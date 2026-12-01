@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { encodeFrame } from "../../src/protocol";
 import { WorkflowCommand } from "../../src/contract/workflow";
 import { EDITOR_CHANNEL, EDITOR_URL, editorMessageKinds, type EditorPacket } from "../../src/editor-host-wire";
 import { EditorHostBoundary } from "../../src/main/editor-host-boundary";
@@ -18,6 +19,7 @@ const state = { botID: botId, botName: "Review", messages: [], working: false, a
   replyingTo: null, pendingFiles: [], components: {}, workflowEnabled: true };
 const extras = { botId, running: false, states: {} };
 const plan = { id: request, goal: "Review", workspace: "/work", steps: [] };
+const panelCommand = { type: "workflow.panel", botId, panel: { kind: "goal", goal: "Review" } } as const;
 const planCommand = { type: "workflow.plan", botId, request, goal: "Review" } as const;
 const statusCommand = { type: "workflow.status", botId, request, after: version } as const;
 const actionCommand = { type: "workflow.action", botId, request, action: "approve" } as const;
@@ -27,6 +29,7 @@ const up = {
   action: { native: true, messages: [{ botling: "action", action: { type: "send", text: "Hello" } }] },
   workflow: { native: true, messages: [
     { botling: "workflow", id, command: planCommand },
+    { botling: "workflow", id, command: panelCommand },
     { botling: "workflow", id, command: { type: "workflow.plan", botId, request, goal: '漢\\\n"'.repeat(1_000),
       revision: { request: id, instruction: '漢\\\n"'.repeat(500) } } },
     { botling: "workflow", id, command: { type: "workflow.status", botId } },
@@ -82,6 +85,8 @@ const down = {
   pluginEvent: { native: false, messages: [{ botling: "pluginEvent", plugin: "plugin", name: "updated", data: null }] },
   workflowReply: { native: true, messages: [
     { botling: "workflowReply", id, status: undefined, error: undefined },
+    { botling: "workflowReply", id, panel: null },
+    { botling: "workflowReply", id, panel: panelCommand.panel },
     { botling: "workflowReply", id, status: { kind: "idle", version: "" } },
     { botling: "workflowReply", id, status: { kind: "planning", version } },
     { botling: "workflowReply", id, status: { kind: "unavailable", version, reason: "headFailed" } },
@@ -225,7 +230,7 @@ it("checks the workflow command against the current shell chat", () => {
   expect(workflowChatDecision(undefined, { botId }, false)).toBe("unavailable");
   expect(workflowChatDecision(planCommand, null, false)).toBe("chatChanged");
   expect(workflowChatDecision(planCommand, { botId }, true)).toBe("chatChanged");
-  for (const command of [planCommand, statusCommand, actionCommand]) {
+  for (const command of [planCommand, statusCommand, actionCommand, panelCommand]) {
     expect(workflowChatDecision(command, { botId: id }, false)).toBe("chatChanged");
     expect(workflowChatDecision(command, { botId }, false)).toBe("allow");
   }
@@ -239,4 +244,20 @@ it.each([
   ["workflow.status", undefined, "unavailable"],
 ] as const)("maps a %s error %s to %s", (type, code, expected) => {
   expect(workflowErrorReason(type, code)).toBe(expected);
+});
+
+
+it("fits the largest escaped workflow draft into a local request and rejects malformed panel packets", () => {
+  const panel = { kind: "planning", request, previous: version, goal: "\u0000".repeat(4_000), draft: "\u0000".repeat(2_000) } as const;
+  const command = { type: "workflow.panel", botId, panel } as const;
+  expect(encodeFrame({ t: "req", req: id, cmd: command }, "fe", { local: true }).ok).toBe(true);
+  fixture("up").check({ botling: "workflow", id, command }, true);
+  fixture("down").check({ botling: "workflowReply", id, panel }, true);
+  for (const broken of [{ ...panel, draft: panel.draft + "x" }, { ...panel, goal: panel.goal + "x" }, { ...panel, request: "../a" }, { ...panel, plan }]) {
+    fixture("up").check({ botling: "workflow", id, command: { ...command, panel: broken } }, false);
+    fixture("down").check({ botling: "workflowReply", id, panel: broken }, false);
+  }
+  fixture("down").check({ botling: "workflowReply", id, panel, error: "disconnected" }, false);
+  fixture("down").check({ botling: "workflowReply", id, panel, status: { kind: "idle", version: "" } }, false);
+  fixture("down").check({ botling: "workflowReply", id, status: { kind: "review", version, plan, expired: false } }, false);
 });

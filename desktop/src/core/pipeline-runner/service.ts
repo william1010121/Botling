@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ContractError } from "../../contract";
-import type { PipelineCardView, WorkflowStatus, WorkflowPlanView, WorkflowPlanningFailure } from "../../contract/workflow";
+import type { WorkflowCommand, PipelineCardView, WorkflowStatus, WorkflowPlanView, WorkflowPlanningFailure } from "../../contract/workflow";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { writeFileAtomic } from "../durable/atomic";
@@ -33,7 +33,7 @@ const savedEntry = z.object({
   expires: z.number().finite(), requested: z.boolean(), run: savedRun,
   retryOf: token.optional(),
   workflow: z.object({ request: token, goal: z.string().min(1).max(4_000), startedAt: z.number().finite().optional(),
-    endedAt: z.number().finite().optional() }).strict().optional(),
+    endedAt: z.number().finite().optional(), dismissed: z.literal(true).optional() }).strict().optional(),
 }).strict();
 type Entry = z.output<typeof savedEntry>;
 type Scope = Entry["scope"];
@@ -183,10 +183,10 @@ export class PipelineService {
     }
   }
 
-  async workflowStatus(owner: string, request?: string, after?: string, inline?: true): Promise<WorkflowStatus> {
+  async workflowStatus(owner: string, request?: string, after?: string, inline?: true, includeExpired?: true): Promise<WorkflowStatus> {
     const read = () => inline
       ? request ? this.inlineView(owner, request) : { kind: "unavailable" as const, version: "" }
-      : this.workflowView(owner, request);
+      : this.workflowView(owner, request, includeExpired);
     const view = read();
     if (!request || view.version !== after || view.kind === "unavailable") return view;
     await new Promise<void>(resolve => {
@@ -204,7 +204,7 @@ export class PipelineService {
     return read();
   }
 
-  async workflowAction(owner: string, request: string, action: "approve" | "cancel" | "request" | "cancel-inline" | "retry"): Promise<WorkflowStatus> {
+  async workflowAction(owner: string, request: string, action: Extract<z.infer<typeof WorkflowCommand>, { type: "workflow.action" }>["action"]): Promise<WorkflowStatus> {
     if (!this.accepting) throw new ContractError("conflict", "Pipelines are unavailable.");
     this.requireOwner(owner);
     if (action === "request" || action === "cancel-inline" || action === "retry") {
@@ -212,6 +212,13 @@ export class PipelineService {
     }
     const entry = this.workflowEntry(owner, request);
     if (!entry) throw new ContractError("not_found", "No such workflow review.");
+    if (action === "dismiss") {
+      if (active(entry.run) || entry.workflow?.startedAt === undefined) {
+        throw new ContractError("conflict", "Only a finished workflow can be dismissed.");
+      }
+      if (!entry.workflow.dismissed) this.persist({ ...entry, workflow: { ...entry.workflow, dismissed: true } });
+      return { kind: "idle", version: "" };
+    }
     if (action === "approve") {
       if (entry.run.state === "ready") this.decide(entry, true);
       const state = this.entries.get(entry.run.id)?.run.state;
@@ -299,9 +306,20 @@ export class PipelineService {
     return { id, goal, workspace: entry.scope.path, steps: this.view(entry).plan.steps };
   }
 
-  private workflowView(owner: string, request?: string): WorkflowStatus {
-    const entry = request ? this.workflowEntry(owner, request) : [...this.entries.values()].reverse().find(
-      item => item.owner === owner && item.workflow && (item.run.state === "running" || item.run.state === "cancelling"));
+  private latestWorkflowRun(owner: string): Entry | undefined {
+    let latestActive: Entry | undefined;
+    let latestFinished: Entry | undefined;
+    for (const entry of this.entries.values()) {
+      if (entry.owner !== owner || entry.workflow?.startedAt === undefined) continue;
+      if (entry.run.state === "running" || entry.run.state === "cancelling") latestActive = entry;
+      else if (entry.workflow.startedAt >= (latestFinished?.workflow?.startedAt ?? -Infinity)) latestFinished = entry;
+    }
+    // Keep the newest terminal result as the acknowledgement boundary. Never fall back to an older dock.
+    return latestActive ?? latestFinished;
+  }
+
+  private workflowView(owner: string, request?: string, includeExpired?: true): WorkflowStatus {
+    const entry = request ? this.workflowEntry(owner, request) : this.latestWorkflowRun(owner);
     if (!entry) {
       if (!request) return { kind: "idle", version: "" };
       const draft = this.drafts.get(workflowTurn(request));
@@ -311,6 +329,8 @@ export class PipelineService {
     }
     const { state } = entry.run;
     const version = this.versions.get(entry.run.id) ?? entry.run.id;
+    if (entry.workflow?.dismissed && !includeExpired) return { kind: "idle", version: "" };
+    if (state === "expired" && includeExpired) return { kind: "review", version, plan: this.workflowPlan(entry), expired: true };
     if (state === "denied" || state === "expired") return { kind: "unavailable", version };
     const plan = this.workflowPlan(entry);
     if (state === "ready") return { kind: "review", version, plan };
@@ -368,10 +388,26 @@ export class PipelineService {
   }
 
   async cancelOwner(owner: string): Promise<void> {
+    for (const [turn, draft] of this.drafts) {
+      if (draft.owner !== owner) continue;
+      clearTimeout(draft.timer);
+      this.drafts.delete(turn);
+      this.wakeWorkflow(draft.request);
+    }
     await Promise.all([...this.entries.values()].filter(entry => entry.owner === owner && active(entry.run)).map(entry => {
       this.dismiss(entry.run.id, "Pipeline owner removed");
       return this.runner(entry).cancel();
     }));
+    const removed = [...this.entries.values()].filter(entry => entry.owner === owner && entry.workflow);
+    if (removed.length === 0) return;
+    const next = new Map(this.entries);
+    for (const entry of removed) next.delete(entry.run.id);
+    this.writeEntries(next);
+    for (const entry of removed) {
+      this.entries.delete(entry.run.id);
+      this.versions.delete(entry.run.id);
+      this.wakeWorkflow(entry.workflow!.request);
+    }
   }
 
   async close(): Promise<void> {
@@ -483,7 +519,7 @@ export class PipelineService {
     }
     const next = new Map(this.entries);
     next.set(entry.run.id, entry);
-    writeFileAtomic(this.file, JSON.stringify({ version: 1, entries: [...next.values()] }));
+    this.writeEntries(next);
     this.entries.set(entry.run.id, entry);
     if (entry.retryOf) this.retries.set(entry.retryOf, entry.run.id);
     if (!entry.workflow) {
@@ -495,6 +531,10 @@ export class PipelineService {
       this.versions.set(entry.run.id, randomUUID());
       this.wakeWorkflow(entry.workflow.request);
     }
+  }
+
+  private writeEntries(entries: ReadonlyMap<string, Entry>): void {
+    writeFileAtomic(this.file, JSON.stringify({ version: 1, entries: [...entries.values()] }));
   }
 
   private deliver({ owner, run }: Entry): void {

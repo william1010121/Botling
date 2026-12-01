@@ -2,6 +2,7 @@
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. Same bridge convention
 // as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`,
 // byte for byte (a member that `Core` or another collaborator calls lost its `private`).
+import { workflowPanel } from "../pipeline-runner/panel";
 import type { PipelineOwner } from "../pipeline-runner/service";
 import { botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
@@ -379,6 +380,7 @@ export class CoreBots {
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
+    if (bot) workflowPanel(bot.store, null);
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
     this.agentsOfRemovedBot(id);
     this.removed.add(id);

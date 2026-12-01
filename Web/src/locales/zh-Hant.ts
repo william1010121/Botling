@@ -550,6 +550,8 @@ export const zhHant: Dictionary = {
   "workflow.reviewUnavailable": "這份 workflow 計畫已無法執行，請重新規劃。",
   "workflow.requestTimedOut": "Botling 未及時回應 workflow 請求，重試前請先查看對話。",
   "workflow.planningTimedOut": "Workflow 規劃逾時，請重試。",
+  "workflow.planningInterrupted": "規劃已中斷，可重新規劃。",
+  "workflow.reviewExpired": "此計畫的審核已逾期。請重新規劃後再執行。",
   "workflow.planningStopped": "主控在完成 workflow 計畫驗證前停止了。",
   "workflow.headFailed": "主控規劃 workflow 時出錯，請查看對話。",
   "workflow.notValidated": "主控未回傳通過驗證的 workflow 計畫，請重新規劃。",

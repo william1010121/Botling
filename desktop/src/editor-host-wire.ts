@@ -2,7 +2,7 @@
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {isChatDiagram,isChatDiagramId} from './contract/chat-diagram';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
-import {WorkflowCommand,WorkflowPlanningFailure,WorkflowReplyError} from './contract/workflow';
+import {WorkflowCommand,WorkflowPanelDraft,WorkflowPlanningFailure,WorkflowReplyError} from './contract/workflow';
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
 export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
 export const EDITOR_URL='botling-chat://chat/chat.html?nativeHost=1';
@@ -72,8 +72,9 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
   composerResult: value => keys(value,['botling','requestID','ok','error','uncertain'])&&typeof value.requestID==='string'&&value.requestID.length>0&&value.requestID.length<=80&&typeof value.ok==='boolean'&&(value.error===undefined||typeof value.error==='string'&&value.error.length<=4096)
    &&(value.uncertain===undefined||value.uncertain===true&&value.ok===false&&value.error===undefined),
   workflowReply: value => {
-   if(!keys(value,['botling','id','status','error'])||!isPreviewRequest(value.id))return false;
+   if(!keys(value,['botling','id','status','error','panel'])||!isPreviewRequest(value.id))return false;
    const status=value.status;
+   if(value.panel!==undefined)return value.error===undefined&&status===undefined&&WorkflowPanelDraft.safeParse(value.panel).success;
    if(value.error!==undefined)return status===undefined&&WorkflowReplyError.safeParse(value.error).success;
    if(status===undefined)return true; // Plan acknowledgement.
    if(!object(status)||typeof status.version!=='string')return false;
@@ -82,7 +83,8 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
     case 'planning':return isPreviewRequest(status.version)&&keys(status,['kind','version']);
     case 'unavailable':return (status.version===''||isPreviewRequest(status.version))&&keys(status,['kind','version','reason'])
      &&(status.reason===undefined||WorkflowPlanningFailure.safeParse(status.reason).success);
-    case 'review':return isPreviewRequest(status.version)&&keys(status,['kind','version','plan'])&&object(status.plan);
+    case 'review':return isPreviewRequest(status.version)&&keys(status,['kind','version','plan','expired'])&&object(status.plan)
+     &&(status.expired===undefined||status.expired===true);
     case 'run':return isPreviewRequest(status.version)&&keys(status,['kind','version','run'])&&object(status.run);
     case 'pipeline':return isPreviewRequest(status.version)&&keys(status,['kind','version','pipeline'])&&object(status.pipeline);
     default:return false;

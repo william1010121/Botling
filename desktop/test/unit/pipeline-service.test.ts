@@ -718,3 +718,68 @@ it("includes unconfirmed shutdown evidence alongside a completed designated repo
   expect(report).toContain("Designated report");
   expect(report).toContain("Original worker evidence\nWorker shutdown could not be confirmed.");
 });
+
+it("keeps an unacknowledged composer result across core restarts and never falls back to an older dock", async () => {
+  const fx = fixture();
+  const run = async (service: PipelineService, result: "done" | "failed") => {
+    const request = randomUUID();
+    const turn = deferred<void>();
+    let turnId = "";
+    service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return turn.promise; });
+    await service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turnId);
+    await expect(service.workflowAction("owner", request, "dismiss")).rejects.toMatchObject({ code: "conflict" });
+    const worker = fx.waitStart("read");
+    await service.workflowAction("owner", request, "approve");
+    await worker;
+    await expect(service.workflowAction("owner", request, "dismiss")).rejects.toMatchObject({ code: "conflict" });
+    const delivered = deferred<string>();
+    fx.owner.report = (id, _report) => delivered.resolve(id);
+    fx.started.at(-1)!.handle.emit({ type: "end", end: result === "done"
+      ? { how: "normal", finalText: "Success", error: null, detail: "success" }
+      : { how: "error", finalText: "", error: "Failed", detail: "error" } });
+    await delivered.promise;
+    turn.resolve();
+    return request;
+  };
+  const older = await run(fx.service, "done");
+  const firstRestart = await fx.restart();
+  expect(await firstRestart.workflowStatus("owner")).toMatchObject({ kind: "run", run: { state: "done", plan: { id: older } } });
+  // Start the next workflow without acknowledging the earlier terminal result.
+  const request = await run(firstRestart, "failed");
+  const secondRestart = await fx.restart();
+  expect(await secondRestart.workflowStatus("owner")).toMatchObject({ kind: "run", run: { state: "failed", plan: { id: request } } });
+  expect(await secondRestart.workflowStatus("other")).toMatchObject({ kind: "idle" });
+  await expect(secondRestart.workflowAction("other", request, "dismiss")).rejects.toMatchObject({ code: "not_found" });
+  expect(await secondRestart.workflowAction("owner", request, "dismiss")).toMatchObject({ kind: "idle" });
+  expect(await secondRestart.workflowAction("owner", request, "dismiss")).toMatchObject({ kind: "idle" });
+  const thirdRestart = await fx.restart();
+  expect(await thirdRestart.workflowStatus("owner")).toMatchObject({ kind: "idle" });
+  expect(await thirdRestart.workflowStatus("owner", request)).toMatchObject({ kind: "idle" });
+  expect(await thirdRestart.workflowStatus("owner", older)).toMatchObject({ kind: "run" });
+  await fx.cancelOwner();
+  const afterRemoval = await fx.restart();
+  expect(await afterRemoval.workflowStatus("owner", request)).toMatchObject({ kind: "unavailable" });
+  expect(await afterRemoval.workflowStatus("owner", older)).toMatchObject({ kind: "unavailable" });
+});
+
+it("restores an expired composer review as read-only and never revisits an interrupted planning turn", async () => {
+  vi.useFakeTimers();
+  const fx = fixture();
+  const request = randomUUID();
+  const interrupted = randomUUID();
+  const start = vi.fn(async () => new Promise<void>(() => {}));
+  let turnId = "";
+  fx.service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return start(); });
+  await fx.service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turnId);
+  fx.service.startWorkflow("owner", interrupted, "Pending goal", undefined, start);
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "review", plan: { id: request } });
+  expect(await restarted.workflowStatus("owner", interrupted)).toMatchObject({ kind: "unavailable" });
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(await restarted.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "review", expired: true });
+  expect(await restarted.workflowStatus("other", request, undefined, undefined, true)).toMatchObject({ kind: "unavailable" });
+  expect(await restarted.workflowAction("owner", request, "approve")).toMatchObject({ kind: "unavailable" });
+  expect(fx.started).toEqual([]);
+  expect(fx.cards).toEqual([]);
+  expect(start).toHaveBeenCalledTimes(2);
+});

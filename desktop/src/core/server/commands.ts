@@ -1,6 +1,7 @@
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). Same bridge convention as `CoreWatch`
 // (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
+import { workflowPanel } from "../pipeline-runner/panel";
 import type { Core } from "../server";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -117,6 +118,7 @@ export class CoreCommands {
         }
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
+      case "workflow.panel": return workflowPanel(this.bot(cmd.botId).store, cmd.panel);
       case "workflow.plan": {
         const bot = this.bot(cmd.botId);
         this.host.pipelines.startWorkflow(bot.id, cmd.request, cmd.goal, cmd.revision, (turnId, goal, previous, instruction) => {
@@ -130,7 +132,7 @@ export class CoreCommands {
         return {};
       }
       case "workflow.status":
-        return this.host.pipelines.workflowStatus(this.bot(cmd.botId).id, cmd.request, cmd.after, cmd.inline);
+        return this.host.pipelines.workflowStatus(this.bot(cmd.botId).id, cmd.request, cmd.after, cmd.inline, cmd.includeExpired);
       case "workflow.action":
         return this.host.pipelines.workflowAction(this.bot(cmd.botId).id, cmd.request, cmd.action);
       case "chat.send":

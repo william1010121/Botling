@@ -16,6 +16,7 @@ import { Core, type CoreOptions } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { saveProjectRow } from "../../src/core/projects";
+import { FileBotStore } from "../../src/core/store/bot-store";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { SWAP_FILE } from "../../src/core/hot-swap";
 import { RESTART_FILE } from "../../src/core/restart-continuation";
@@ -129,6 +130,7 @@ const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryE
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
+  { type: "workflow.panel", cmd: () => ({ type: "workflow.panel", botId: MISSING_BOT }), err: NO_BOT, events: [] },
   { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
   { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },
   { type: "workflow.action", cmd: () => ({ type: "workflow.action", botId: MISSING_BOT, request: PROJECT, action: "cancel" }), err: NO_BOT, events: [] },
@@ -627,4 +629,22 @@ describe("drainForSwap / cancelSwap and prepareRestart / cancelRestart", () => {
     h.core.cancelRestart();
     expect(core.restarting).toBe(false);
   });
+});
+
+
+it("persists the workflow panel in the bot store, ignores corrupt data and clears it on bot removal", async () => {
+  const { core } = openCore({}, false);
+  const project = bots(core).get(PROJECT)!;
+  const command = { type: "workflow.panel", botId: PROJECT };
+  expect(await handle(core, command)).toBeNull();
+  project.store.saveSetting("workflowPanel", { kind: "review", goal: "invalid", request: "bogus" });
+  expect(await handle(core, command)).toBeNull();
+
+  const goal = { kind: "goal", goal: "  查閱紀錄\n  " };
+  expect(await handle(core, { ...command, panel: goal })).toEqual(goal);
+  expect(await handle(core, { ...command, botId: MAIN })).toBeNull();
+  expect(new FileBotStore(project.store.directory).loadSettings()).toHaveProperty("workflowPanel", goal);
+  await core.removeBot(PROJECT, { quiet: true });
+  expect(project.store.loadSettings()).not.toHaveProperty("workflowPanel");
+  await expect(handle(core, { ...command, panel: goal })).rejects.toMatchObject({ code: "not_found" });
 });

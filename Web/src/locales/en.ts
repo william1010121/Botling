@@ -551,6 +551,8 @@ export const en = {
   "workflow.reviewUnavailable": "This workflow plan is no longer available to run. Create a new plan.",
   "workflow.requestTimedOut": "Botling didn't answer the workflow request in time. Check the chat before trying again.",
   "workflow.planningTimedOut": "Workflow planning timed out. Try again.",
+  "workflow.planningInterrupted": "Planning was interrupted. Plan again when you’re ready.",
+  "workflow.reviewExpired": "This review expired. Generate a new plan to run the workflow.",
   "workflow.planningStopped": "The head stopped before it validated a workflow plan.",
   "workflow.headFailed": "The head's planning turn failed. Check the chat for details.",
   "workflow.notValidated": "The head didn't return a validated workflow plan. Try planning again.",

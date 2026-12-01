@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { BotView, Command, CommandType, EventEnvelope, MessageView, ResultOf } from "../../src/contract";
 import { COMMAND_ROUTES } from "../../src/server/intents/commands";
+import { servedAsReq } from "../../src/server/session";
 import { SlotRefusal } from "../../src/server/slots";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { INTERRUPTED_NOTE, type Message, type StreamId } from "../../src/protocol";
@@ -930,4 +931,21 @@ describe("what a re-bind asks again", () => {
     expect(r.events.slice(before)).toEqual([]);
     expect(r.chat().find((m) => m.id === "r1")!.text).toBe("Hello");
   });
+});
+
+
+it("sends workflow drafts, planning and approval through live requests without a replay slot", async () => {
+  const r = await rig();
+  const request = "00000000-0000-4000-8000-000000000001";
+  const commands = [
+    { type: "workflow.panel", botId: "b1", panel: { kind: "goal", goal: "Review" } },
+    { type: "workflow.plan", botId: "b1", request, goal: "Review" },
+    { type: "workflow.action", botId: "b1", request, action: "approve" },
+  ] satisfies Command[];
+  for (const command of commands) {
+    expect(servedAsReq(command.type)).toBe(true);
+    expect(await r.adapter.request(command)).toEqual({ ok: true, result: { read: command.type } });
+    expect(await r.adapter.request(command, { plugin: "example" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  }
+  expect(r.reqs.filter(command => command.type.startsWith("workflow."))).toEqual(commands);
 });

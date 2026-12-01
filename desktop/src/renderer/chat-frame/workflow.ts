@@ -1,6 +1,6 @@
 import { bindInlineWorkflow, type InlineWorkflowController } from "../../../../Web/src/inline-workflow";
-import { WorkflowRequestError, type WorkflowController, type WorkflowPlan, type WorkflowRun } from "../../../../Web/src/workflow";
-import type { WorkflowRunView, WorkflowStatus } from "../../contract/workflow";
+import { WorkflowRequestError, type WorkflowController, type WorkflowPlan, type WorkflowRun, type WorkflowRestoredPanel } from "../../../../Web/src/workflow";
+import type { WorkflowPanelDraft, WorkflowRunView, WorkflowStatus } from "../../contract/workflow";
 import type { FrameMessage, ShellMessage } from "./protocol";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
@@ -51,45 +51,43 @@ function waitForBindingChange(shown: AbortSignal, signal: AbortSignal): Promise<
 class WorkflowChat implements WorkflowController, InlineWorkflowController {
   private track?: AbortController;
   private active?: string;
+  private unsaved?: { panel: WorkflowPanelDraft };
 
   constructor(readonly botId: string) {}
 
-  private call(command: ScopedCommand, signal: AbortSignal = binding.signal): Promise<WorkflowStatus | undefined> {
+  private call(command: ScopedCommand, signal: AbortSignal = binding.signal): Promise<Reply> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(workflowAbortError(signal)); return; }
-      const finish = (status?: WorkflowStatus, error?: ConstructorParameters<typeof WorkflowRequestError>[0]) => {
+      const finish = (reply?: Reply, error: WorkflowRequestError["reason"] | undefined = reply?.error) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         pending.delete(id);
-        if (error) reject(new WorkflowRequestError(error));
-        else resolve(status);
+        if (reply && !error) resolve(reply);
+        else reject(new WorkflowRequestError(error ?? "unavailable"));
       };
       const cancel = () => finish(undefined, workflowAbortError(signal).reason);
       const timer = setTimeout(() => finish(undefined, "requestTimedOut"), requestTimeout);
       signal.addEventListener("abort", cancel, { once: true });
-      pending.set(id, reply => finish(reply.status, reply.error));
-      if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId } })) {
-        finish(undefined, "disconnected");
-      }
+      pending.set(id, finish);
+      if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId } })) finish(undefined, "disconnected");
     });
   }
 
   async pipelineStatus(request: string, after?: string): Promise<WorkflowStatus> {
-    const status = await this.call({ type: "workflow.status", request, after, inline: true });
+    const { status } = await this.call({ type: "workflow.status", request, after, inline: true });
     if (!status) throw new Error("Missing pipeline status.");
     return status;
   }
 
   async pipelineAction(request: string, action: Parameters<InlineWorkflowController["pipelineAction"]>[1]): Promise<WorkflowStatus> {
-    const status = await this.call({ type: "workflow.action", request, action });
+    const { status } = await this.call({ type: "workflow.action", request, action });
     if (!status) throw new Error("Missing pipeline status.");
     return status;
   }
 
-  async plan(goal: string, caller: AbortSignal, previous?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan> {
+  async plan(goal: string, caller: AbortSignal, previous?: WorkflowPlan, instruction?: string, request = crypto.randomUUID()): Promise<WorkflowPlan> {
     const signal = AbortSignal.any([caller, connection.signal, AbortSignal.timeout(planningTimeout)]);
-    const request = crypto.randomUUID();
     let started = false;
     let after: string | undefined;
     while (!signal.aborted) {
@@ -108,7 +106,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
           started = true;
           continue;
         }
-        const status = await this.call({ type: "workflow.status", request, after }, signal);
+        const { status } = await this.call({ type: "workflow.status", request, after }, signal);
         if (signal.aborted) break;
         if (status?.kind === "review") return status.plan;
         if (status?.kind !== "planning") throw new WorkflowRequestError(status?.kind === "unavailable" ? status.reason ?? "notValidated" : "notValidated");
@@ -124,7 +122,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   }
 
   async run(plan: WorkflowPlan): Promise<void> {
-    const result = await this.call({ type: "workflow.action", request: plan.id, action: "approve" }, connection.signal);
+    const { status: result } = await this.call({ type: "workflow.action", request: plan.id, action: "approve" }, connection.signal);
     if (result?.kind !== "run") throw new WorkflowRequestError("reviewUnavailable");
     this.follow(result);
   }
@@ -132,20 +130,63 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   async cancel(): Promise<void> {
     if (!this.active) return;
     const request = this.active;
-    const result = await this.call({ type: "workflow.action", request, action: "cancel" });
+    const { status: result } = await this.call({ type: "workflow.action", request, action: "cancel" });
     if (this.active === request && result?.kind === "run") this.follow(result);
   }
 
-  dismissRun(): void {
-    // Without a specific run ID the server restores only a run still in progress.
+  async dismissRun(): Promise<void> {
+    const request = this.active;
+    if (!request) return;
+    const { status } = await this.call({ type: "workflow.action", request, action: "dismiss" }, connection.signal);
+    if (status?.kind !== "idle") throw new WorkflowRequestError("unavailable");
+    if (this.active !== request) return;
     this.active = undefined;
     this.track?.abort();
+    if (current === this) window.ccb.setWorkflowRun(null);
+  }
+
+  savePanel(panel: WorkflowPanelDraft): void {
+    this.unsaved = { panel };
+    this.flushPanel();
+  }
+
+  private flushPanel(): void {
+    const saved = this.unsaved;
+    if (!saved || current !== this) return;
+    void this.call({ type: "workflow.panel", panel: saved.panel }, connection.signal).then(reply => {
+      if (this.unsaved === saved && reply.panel !== undefined) this.unsaved = undefined;
+    }).catch(() => { /* Keep the latest draft for the next binding. */ });
+  }
+
+  async loadPanel(signal: AbortSignal): Promise<WorkflowRestoredPanel> {
+    const live = AbortSignal.any([signal, binding.signal, connection.signal]);
+    const { panel } = await this.call({ type: "workflow.panel" }, live);
+    if (panel === undefined) throw new WorkflowRequestError("unavailable");
+    if (panel === null) return null;
+    if (panel.kind === "goal") return { kind: "goal", goal: panel.goal, error: panel.interrupted ? "planningInterrupted" : undefined };
+
+    const read = (request: string) => this.call({ type: "workflow.status", request, includeExpired: true }, live);
+    const { status } = await read(panel.request);
+    if (status?.kind === "run") return null;
+    if (status?.kind === "review") return {
+      kind: "review", plan: status.plan, expired: status.expired,
+      draft: panel.kind === "review" ? panel.draft : undefined,
+      error: panel.kind === "review" && panel.interrupted ? "planningInterrupted" : undefined,
+    };
+    if (panel.kind === "planning" && panel.previous) {
+      const { status: previous } = await read(panel.previous);
+      if (previous?.kind === "review") return {
+        kind: "review", plan: previous.plan, expired: previous.expired, draft: panel.draft, error: "planningInterrupted",
+      };
+    }
+    return { kind: "goal", goal: panel.goal, error: panel.kind === "planning" ? "planningInterrupted" : "reviewUnavailable" };
   }
 
   async restore(signal: AbortSignal): Promise<void> {
+    this.flushPanel();
     const request = this.active;
     try {
-      const status = await this.call({ type: "workflow.status", request }, signal);
+      const { status } = await this.call({ type: "workflow.status", request }, signal);
       if (!signal.aborted && this.active === request && status?.kind === "run") this.follow(status);
     } catch { /* The next chat binding takes a fresh snapshot. */ }
   }
@@ -163,7 +204,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
     const request = status.run.plan.id;
     while (!signal.aborted && (status.run.state === "running" || status.run.state === "cancelling")) {
       try {
-        const next = await this.call({ type: "workflow.status", request, after: status.version }, signal);
+        const { status: next } = await this.call({ type: "workflow.status", request, after: status.version }, signal);
         if (signal.aborted) return;
         if (next?.kind !== "run") { window.ccb.setWorkflowRun(null); return; }
         status = next;

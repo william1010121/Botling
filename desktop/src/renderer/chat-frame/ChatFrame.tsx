@@ -273,6 +273,11 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         const decision = workflowChatDecision(command, chat, Boolean(store.getView().subagent));
         if (decision !== "allow") { reply(undefined, decision); return; }
         switch (command?.type) {
+          case "workflow.panel":
+            void client.request<"workflow.panel">(command).then(panel =>
+              postToChat({ botling: "workflowReply", id: message.id, panel }), error =>
+              reply(undefined, workflowErrorReason(command.type, error instanceof RequestFailed ? error.error.code : undefined)));
+            return;
           case "workflow.plan":
           case "workflow.status":
           case "workflow.action": {
