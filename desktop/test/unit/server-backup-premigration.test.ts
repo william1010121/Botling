@@ -1,7 +1,7 @@
 // The backup before a schema migration (protocol v1 §7.6), kept to one copy and bounded in size:
 // - a server.db up to PRE_MIGRATION_FULL_COPY_MAX_BYTES (2 GiB, wal included) is copied whole, as before;
 // - a bigger one gets a small, separate "conversations" file instead (`…-conversations.db`: the `messages` and `bots`
-//   tables, a `meta` that says what it is), never a second multi-GB copy;
+//   tables, private payloads where available, and a `meta` that says what it is), never a second multi-GB copy;
 // - only 1 pre-migration copy is kept, whichever shape it has;
 // - a conversations file is not a server.db: `botlingd restore` refuses it before touching anything, and it is not
 //   reported as "the newest backup" (it cannot restore the server).
@@ -9,15 +9,19 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { messageView } from "../../src/core/bot/view-functions";
 import type { StreamId } from "../../src/protocol";
+import { decodeStoredMessage, encodeMessagePayload } from "../../src/server/botstore/message-codec";
 import { appendEntries, ensureStream } from "../../src/server/log";
+import { readMessagePayload, writeMessagePayload } from "../../src/server/log/message-payload";
 import { newestAnyBackup } from "../../src/server/notes";
 import { RestoreError, restoreBackup } from "../../src/server/restore";
 import {
-  isConversationsBackup, KEEP, listBackups, newestBackup, openReaderDb, openServerStore, PRE_MIGRATION_FULL_COPY_MAX_BYTES, serverDbBytes,
+  isConversationsBackup, KEEP, listBackups, newestBackup, openReaderDb, openServerStore, openWriterDb, PRE_MIGRATION_FULL_COPY_MAX_BYTES, serverDbBytes,
   stampTime, takeBackup, takePreMigrationBackup, type ServerStore,
 } from "../../src/server/store";
 import { MIGRATIONS, type Migration } from "../../src/server/store/schema";
+import { chatLine, messageParent } from "../fixtures/message-codec";
 
 const dirs: string[] = [];
 const stores: ServerStore[] = [];
@@ -71,7 +75,7 @@ describe("pre-migration backup", () => {
     expect(basename(copy)).toMatch(/^server-pre-migration-\d{8}T\d{6}Z-conversations\.db$/);
     expect(isConversationsBackup(copy)).toBe(true);
     expect(stampTime(copy)).not.toBeNull();
-    expect(tables(copy)).toEqual(["bots", "messages", "meta"]);
+    expect(tables(copy)).toEqual(["bots", "message_payloads", "messages", "meta"]);
     const db = openReaderDb(copy);
     try {
       expect(db.prepare("SELECT botId, head, unread, model FROM bots WHERE botId = 'b1'").get()).toEqual({ botId: "b1", head: 7, unread: 2, model: "sonnet" });
@@ -133,7 +137,85 @@ describe("pre-migration backup", () => {
       const copies = listBackups(store.backupsDir, "pre-migration");
       expect(copies).toHaveLength(1);
       expect(isConversationsBackup(copies[0])).toBe(conversations);
+      expect(tables(copies[0])).not.toContain("message_payloads");
       expect(store.meta("schemaVersion")).toBe("2");
+    }
+  });
+
+  it("backs up a schema-17 conversation and opens it twice with migration 18 applied only once", async () => {
+    const dir = tempDir();
+    const options = { compaction: false, preMigrationFullCopyMaxBytes: 0 } as const;
+    const prior = await openServerStore(dir, { ...options, migrations: MIGRATIONS.filter(({ version }) => version <= 17) });
+    try {
+      expect(prior.meta("schemaVersion")).toBe("17");
+      await prior.submit((db) => {
+        ensureStream(db, BOT);
+        const message = { id: "m1", role: "user", text: "kept", time: new Date(0).toISOString() };
+        appendEntries(db, BOT, [{ kind: "message.added", body: { botId: "b1", message } }]);
+      });
+    } finally {
+      await prior.close();
+    }
+    for (const expected of [[18], []]) {
+      const store = await openServerStore(dir, options);
+      try {
+        expect(store.meta("schemaVersion")).toBe("18");
+        expect(store.migrated).toEqual(expected);
+        const [copy] = listBackups(store.backupsDir, "pre-migration");
+        expect(tables(copy)).toEqual(["bots", "messages", "meta"]);
+        expect(metaOf(copy, "sourceSchemaVersion")).toBe("17");
+        const backup = openReaderDb(copy);
+        const live = store.openReader();
+        try {
+          const sql = "SELECT botId, msgId, rev, seq, body FROM messages";
+          const rows = backup.prepare(sql).all();
+          expect(rows).toEqual([expect.objectContaining({ botId: "b1", msgId: "m1" })]);
+          expect(live.prepare(sql).all()).toEqual(rows);
+          expect(readMessagePayload(live, { botId: "b1", msgId: "m1" })).toBeUndefined();
+        } finally {
+          live.close();
+          backup.close();
+        }
+      } finally {
+        await store.close();
+      }
+    }
+  });
+
+  it("both backup shapes preserve the committed parent and payload during an uncommitted update", async () => {
+    const store = await storeWithConversation();
+    const record = chatLine({ session: "persisted", extension: { text: '漢字😀\n"' } });
+    const parent = messageParent(messageView(record));
+    await store.submit((db) => {
+      db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES (?, ?, ?, ?, ?)")
+        .run(parent.botId, parent.msgId, parent.rev, parent.rev, JSON.stringify(parent.body));
+      writeMessagePayload(db, parent, encodeMessagePayload(parent, record));
+    });
+    const writer = openWriterDb(store.file);
+    try {
+      writer.exec("BEGIN IMMEDIATE");
+      const nextRecord = { ...record, text: "uncommitted", session: "uncommitted" };
+      const next = { ...parent, rev: parent.rev + 1, body: messageView(nextRecord) };
+      writer.prepare("UPDATE messages SET rev = ?, body = ? WHERE botId = ? AND msgId = ?")
+        .run(next.rev, JSON.stringify(next.body), next.botId, next.msgId);
+      writeMessagePayload(writer, next, encodeMessagePayload(next, nextRecord));
+      const full = await store.backup();
+      const small = await takePreMigrationBackup(store.file, store.backupsDir, { maxFullBytes: 0 });
+      for (const file of [full, small]) {
+        const db = openReaderDb(file);
+        try {
+          const row = db.prepare("SELECT rev, body FROM messages WHERE botId = ? AND msgId = ?").get(parent.botId, parent.msgId);
+          expect(row).toEqual({ rev: parent.rev, body: JSON.stringify(parent.body) });
+          expect(decodeStoredMessage(parent, readMessagePayload(db, parent))).toEqual({ fidelity: "exact", record });
+          expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        } finally {
+          db.close();
+        }
+      }
+      await expect(restoreBackup(store.dataDir, small)).rejects.toThrow(/conversations only/);
+    } finally {
+      writer.exec("ROLLBACK");
+      writer.close();
     }
   });
 

@@ -36,10 +36,10 @@ export const WRITER_PRAGMAS: readonly string[] = [
  * writes one of them is flushed before its commands settle. Receipts, slot state and kept results (`held`,
  * `cmd.result`, exactly-once per slot); this server's own origin counters (a number sent to a peer is never reused);
  * effects (an effect that started or ended outside must not run again or be forgotten); meta (identity, epochs, audit);
- * retired logIds (D50, a reset was sent).
+ * retired logIds (D50, a reset was sent); verified message payloads (DEC-1, the private half of a fitted message).
  */
 export const DURABLE_TABLES: readonly string[] = [
-  "receipts", "slots", "cancels", "slot_results", "myorigins", "effects", "meta", "retired",
+  "receipts", "slots", "cancels", "slot_results", "myorigins", "effects", "meta", "retired", "message_payloads",
 ];
 
 /** `rows` of the server's own srv: table streams (plugin rows and their grants, D52; audits) are durable too. */
