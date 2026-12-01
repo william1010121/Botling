@@ -8,7 +8,7 @@
 //
 //   on cmd with slot n, floor f, inc i, hash h:
 //     i ≠ my srv: logId                 → cmd.retry{slot, inc}; no receipt, no outcome (D49)
-//     server command on foreign srv:   → refused{invalid}, seq null, queue unchanged
+//     command on foreign srv:          → refused{invalid}, seq null, queue unchanged
 //     f > next                          → cmd.skipped{from: next, to: f-1}; next = f; audit
 //     n < next, receipt(n).hash = h     → the stored outcome again (a skipped slot matches any hash)
 //     n < next, otherwise               → refused{slot conflict}, seq null, nothing stored; audit

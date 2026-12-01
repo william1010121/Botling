@@ -39,6 +39,7 @@ function botIdOf(cmd: Command): string | null {
 }
 
 export interface TargetRefusal {
+  /** Record owned-queue refusals so the sender can continue in order. Only a foreign server can advance its own queue. */
   foreignServer: boolean;
   detail: string;
 }
@@ -46,9 +47,10 @@ export interface TargetRefusal {
 /** A server command belongs only to this owner's server stream. */
 export function checkTarget(target: StreamId, cmd: Command, ownStream: StreamId): TargetRefusal | null {
   const botId = botIdOf(cmd);
-  if (botId !== null && target !== `bot:${botId}`) return { foreignServer: false, detail: `${cmd.type} for bot ${botId} sent to ${target}` };
+  const foreignServer = target.startsWith("srv:") && target !== ownStream;
+  if (botId !== null && target !== `bot:${botId}`) return { foreignServer, detail: `${cmd.type} for bot ${botId} sent to ${target}` };
   if (botId === null && target !== ownStream) {
-    return { foreignServer: target.startsWith("srv:"), detail: `${cmd.type} is a server command, sent to ${target}` };
+    return { foreignServer, detail: `${cmd.type} is a server command, sent to ${target}` };
   }
   return null;
 }

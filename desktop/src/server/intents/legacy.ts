@@ -5,7 +5,7 @@
 // than `holdMs` (50 ms) releases the hold: its later events, and every running turn's, are stored on their own.
 //
 //   copy → admit (read-only):  retry / duplicate / conflict → the slot engine answers as for any command
-//                              server command on a foreign srv: stream → refused before advancing the queue
+//                              command on a foreign srv: stream → refused before advancing the queue
 //                              hold → dropped (a legacy copy is never kept ahead: the handler must not run before its
 //                                     predecessors; the sender's re-send brings it again)
 //                              ready, cancelled → the slot engine stores `cmd.cancelled`
