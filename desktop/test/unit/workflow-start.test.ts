@@ -1,3 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RailWorkerList } from "../../src/renderer/RailWorkers";
+import { markViewed, railWorkers, UNREAD_FOR_MS, type RailMarks } from "../../src/renderer/rail-workers";
 import { existsSync, mkdirSync, renameSync, rmdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { mentionNames } from "../../src/renderer/payload";
@@ -180,6 +184,43 @@ async function activeWorkflow() {
   await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
   return { ...harness, bot, head: bot.head!, turn: bot.turn!, parent: harness.core.bot(harness.id), tool: callTool(bot) };
 }
+
+describe("workflow workers under their project in the rail", () => {
+  it("renders tool-created workers from the project snapshot as a single or expanded workflow job, until seen", async () => {
+    const { bot, parent, core, tool } = await activeWorkflow();
+    try {
+      const name = bot.profile.name;
+      const marks: RailMarks = {
+        viewed: { legacy: new Set(), legacyBefore: 0, completions: new Map() },
+        since: 0, watching: null, folded: new Set(), all: new Set(),
+        jobsOpen: new Set([`${bot.id}|g:${name.toLowerCase()}`]),
+      };
+      const list = (now = Date.now()) => {
+        const { bots } = core.snapshot(parent.id);
+        return railWorkers(bots.find(row => row.id === parent.id)!, bots, now, marks);
+      };
+      const draw = () => renderToStaticMarkup(createElement(RailWorkerList, {
+        botId: parent.id, name: parent.profile.name, list: list(), now: Date.now(), lang: "en",
+        actions: { onOpen() {}, onSettle() {}, onAll() {}, onToggleJob() {} },
+      }));
+      await tool("app_handoff", { name: "find-cause", instructions: "Read results." });
+      expect(list()).toMatchObject({ total: 1, items: [{ kind: "worker", ownerId: bot.id }] });
+      const single = draw();
+      await Promise.all(["compare-runs", "check-report"].map(step => tool("app_handoff", { name: step, instructions: "Read results." })));
+      expect(list()).toMatchObject({ total: 3, items: [{ kind: "job", title: name, shown: [{}, {}, {}] }] });
+      const expanded = draw();
+      await tool("app_workflow_finish", { summary: "Compared both runs." });
+      expect(list()).toMatchObject({ total: 3, unread: 3 });
+      expect(list(Date.now() + UNREAD_FOR_MS + 1)).toMatchObject({ total: 0, items: [] });
+      marks.viewed = markViewed(marks.viewed, bot.id, bot.view().subagentRows);
+      expect(list()).toMatchObject({ total: 0, items: [] });
+      expect(single).toContain(`class="rail-wk-name">${name} › find-cause</span>`);
+      for (const step of ["find-cause", "compare-runs", "check-report"]) {
+        expect(expanded).toContain(`class="rail-wk-name">${name} › ${step}</span>`);
+      }
+    } finally { await core.shutdown(); }
+  });
+});
 
 describe("workflow boundaries", () => {
   it("rejects inactive, unsent, detached, guest, plugin and tidy turns", async () => {
