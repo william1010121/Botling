@@ -4,11 +4,11 @@ import { method, str, type ApiAccess } from "./define";
 
 // ── cards.*: what a chat's cards and their commands show, for the plugins that ship with Botling and say so ──
 /** The gate of the chat's cards: the `cards.*` rows and `chat.setData` (host-events.ts `cardsAllowed`) check by it, so its words exist once. */
-export const CARDS_ACCESS: ApiAccess = {
+export const CARDS_ACCESS = {
   permission: "cards",
   what: "Reading and running a chat's cards",
   shipped: "Only a plugin shipped with Botling may use a chat's cards.",
-};
+} satisfies ApiAccess;
 
 const BotParams = z.object({ plugin: str(214), bot: str(64) });
 const CardKey = z.string().min(1).max(110).regex(/^pin\/[A-Za-z0-9-]{1,100}$/);

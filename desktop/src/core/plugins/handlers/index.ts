@@ -1,6 +1,6 @@
 // Every area's handlers, assembled once for requests.ts. A method is in exactly one area (its name starts with `<area>.`).
 import type { ApiMethodName, ApiParams } from "../../../contract/plugin-api-table";
-import type { PluginsOptions } from "../types";
+import type { Handler } from "./types";
 import { botsHandlers } from "./bots";
 import { chatHandlers } from "./chat";
 import { sessionsHandlers } from "./sessions";
@@ -24,7 +24,7 @@ import { hooksHandlers } from "./hooks";
 import { replyTagsHandlers } from "./replyTags";
 
 /** One handler per method of the whole table: a row in any area with no handler here does not compile. */
-export const TABLE_HANDLERS: { [M in ApiMethodName]: (world: PluginsOptions["world"], data: ApiParams<M>) => unknown } = {
+export const TABLE_HANDLERS: { [M in ApiMethodName]: Handler<ApiParams<M>> } = {
   ...botsHandlers,
   ...chatHandlers,
   ...sessionsHandlers,

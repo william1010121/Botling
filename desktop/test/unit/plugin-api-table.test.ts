@@ -7,17 +7,23 @@
 // golden of every `cards.*` row through a real `Plugins`, is plugin-requests-table.test.ts.
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
-import { apiMethod, PLUGIN_API_AREAS, PLUGIN_API_TABLE, type ApiArgs, type ApiMethodName, type ApiResult } from "../../src/contract/plugin-api-table";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import * as contract from "../../src/contract/plugin-api-table";
+import type { ApiAccess, ApiArgs, ApiResult } from "../../src/contract/plugin-api-table";
+import { CARDS_API } from "../../src/contract/plugin-api/cards";
 import { FEATURE_AREAS } from "../../src/core/plugins/app-features";
 import { HANDLER_AREAS } from "../../src/core/plugins/handlers";
 import { asked, needs } from "../../src/core/plugins/host-events";
 import type { InstalledPlugin } from "../../src/core/plugins/registry";
 import { requested, type RequestHost } from "../../src/core/plugins/requests";
 import { createApi } from "../../../Web/host/src/api";
+import { clientFor } from "../../../Web/host/src/api-table";
 import type { CardLibrary, CardState, ShownCard } from "../../../Web/host/src/api-types";
 import { newLoaded } from "../../../Web/host/src/api-types-botling";
 import { tempDir } from "../helpers";
+
+const { apiMethod, PLUGIN_API_AREAS, PLUGIN_API_TABLE } = contract;
+type CardMethod = keyof typeof CARDS_API;
 
 // ---------------------------------------------------------------------------------------------
 // A minimal host: three plugins, the real `asked` / `needs`, a world that records what it was asked.
@@ -26,11 +32,15 @@ const SHIPPED = "botling.cards-user"; // shipped, lists "cards"
 const NO_PERMISSION = "botling.no-cards"; // shipped, does not list "cards"
 const LIBRARY = "lib.cards"; // lists "cards", not shipped
 const BARE = "lib.bare"; // neither
-const PLUGINS: Record<string, { permissions: string[]; shipped: boolean }> = {
+const NOTE_OWNER = "botling.note-owner";
+const NOTE_CLAIMANT = "lib.note-claimant";
+const PLUGINS: Record<string, { permissions: string[]; shipped: boolean; owns?: string[] }> = {
   [SHIPPED]: { permissions: ["cards"], shipped: true },
   [NO_PERMISSION]: { permissions: ["bots", "files", "messages"], shipped: true },
   [LIBRARY]: { permissions: ["cards"], shipped: false },
   [BARE]: { permissions: [], shipped: false },
+  [NOTE_OWNER]: { permissions: ["files"], shipped: true, owns: ["note"] },
+  [NOTE_CLAIMANT]: { permissions: ["files"], shipped: false, owns: ["note"] },
 };
 
 const RUN_STATE = { status: "done" as const, data: "out", error: null, ranAt: 5 };
@@ -52,7 +62,13 @@ function setup(options: { cards?: boolean } = {}) {
     legacyPins: (bot: string) => { calls.push(["legacyPins", bot]); return [{ pin: 1 }]; },
   };
   const world = { cards };
-  const plugin = (name: string) => ({ manifest: { name, ccb: { host: "dist/host.mjs", permissions: PLUGINS[name]!.permissions } } }) as unknown as InstalledPlugin;
+  const plugin = (name: string): InstalledPlugin => {
+    const { permissions, shipped, owns } = PLUGINS[name]!;
+    return {
+      builtIn: shipped, enabled: true, folder: ".", failure: null, installedFrom: null,
+      manifest: { name, version: "1.0.0", ccb: { host: "dist/host.mjs", permissions, owns } },
+    };
+  };
   const host = {
     options: { world },
     codeOf: () => undefined,
@@ -65,8 +81,8 @@ function setup(options: { cards?: boolean } = {}) {
   return { calls, ask };
 }
 
-/** Good arguments for every method of the table: a method added to the table without a row here does not compile (and the first test fails). */
-const SAMPLE: { [M in ApiMethodName]: ApiArgs<M> } = {
+/** The cards fixtures stay with the cards tests. Other areas own their own fixtures. */
+const SAMPLE: { [M in CardMethod]: ApiArgs<M> } = {
   "cards.library": { bot: "main" },
   "cards.shown": { bot: "main" },
   "cards.states": { bot: "main", cards: [{ card: "pin/x", command: "ls", name: "x" }] },
@@ -76,7 +92,7 @@ const SAMPLE: { [M in ApiMethodName]: ApiArgs<M> } = {
   "cards.legacyPins": { bot: "main" },
 };
 /** What the fake world is asked, and what the plugin gets back, for a good call of each method. */
-const GOOD: { [M in ApiMethodName]: { calls: Call[]; reply: unknown } } = {
+const GOOD: { [M in CardMethod]: { calls: Call[]; reply: unknown } } = {
   "cards.library": { calls: [["library", "main"]], reply: CARD_LIBRARY },
   "cards.shown": { calls: [["shown", "main"]], reply: [SHOWN] },
   "cards.states": { calls: [["states", "main", [{ card: "pin/x", command: "ls", name: "x" }]]], reply: [CARD_STATE] },
@@ -85,7 +101,7 @@ const GOOD: { [M in ApiMethodName]: { calls: Call[]; reply: unknown } } = {
   "cards.setNotes": { calls: [["setNotes", "main", [{ date: 1, line: "a line" }]]], reply: null },
   "cards.legacyPins": { calls: [["legacyPins", "main"]], reply: [{ pin: 1 }] },
 };
-const METHODS = Object.keys(PLUGIN_API_TABLE) as ApiMethodName[];
+const METHODS = Object.keys(CARDS_API) as CardMethod[];
 
 const PERMISSION_REFUSAL = 'Reading and running a chat\'s cards needs the "cards" permission in package.json.';
 const SHIPPED_REFUSAL = "Only a plugin shipped with Botling may use a chat's cards.";
@@ -109,8 +125,8 @@ describe("the table's rows", () => {
   });
 
   it("looks a name up as an own key only: prototype keys and unknown names are no row", () => {
-    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "cards.nothing", "cards.", "", "bots.list"]) expect(apiMethod(name), name).toBeUndefined();
-    for (const method of METHODS) expect(apiMethod(method), method).toBe(PLUGIN_API_TABLE[method]);
+    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "cards.nothing", "cards.", ""]) expect(apiMethod(name), name).toBeUndefined();
+    for (const [method, row] of Object.entries(PLUGIN_API_TABLE)) expect(apiMethod(method), method).toBe(row);
   });
 });
 
@@ -200,6 +216,48 @@ describe("the access guard: each guard has a refused call of its own, and the wo
   });
 });
 
+describe("table access for methods with fewer gates or an ownership gate", () => {
+  const name = "cards.library";
+  const what = "Changing a bot's note";
+
+  function useAccess(access: ApiAccess) {
+    vi.spyOn(contract, "apiMethod").mockImplementation((method) => {
+      const row = apiMethod(method);
+      return method === name && row ? { ...row, access } : row;
+    });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("allows a loaded plugin without grants when the row requests none", async () => {
+    useAccess({});
+    const env = setup();
+    await expect(env.ask(name, { plugin: BARE, bot: "main" })).resolves.toEqual(CARD_LIBRARY);
+    await expect(env.ask(name, { plugin: "ghost", bot: "main" })).rejects.toThrow("That plugin is not running.");
+    expect(env.calls).toEqual([["library", "main"]]);
+  });
+
+  it("requires ownership after checking permission and refuses library claims", async () => {
+    useAccess({ permission: "files", owns: "note", what });
+    const env = setup();
+    await expect(env.ask(name, { plugin: BARE, bot: "main" })).rejects.toThrow('needs the "files" permission');
+    for (const plugin of [NO_PERMISSION, NOTE_CLAIMANT]) {
+      await expect(env.ask(name, { plugin, bot: "main" })).rejects.toThrow("is only for the plugin that owns the notes");
+    }
+    expect(env.calls).toEqual([]);
+    await expect(env.ask(name, { plugin: NOTE_OWNER, bot: "main" })).resolves.toEqual(CARD_LIBRARY);
+    expect(env.calls).toEqual([["library", "main"]]);
+  });
+
+  it("still enforces ownership when the row has no permission", async () => {
+    useAccess({ owns: "note", what });
+    const env = setup();
+    await expect(env.ask(name, { plugin: BARE, bot: "main" })).rejects.toThrow("is only for the plugin that owns the notes");
+    expect(env.calls).toEqual([]);
+    await expect(env.ask(name, { plugin: NOTE_OWNER, bot: "main" })).resolves.toEqual(CARD_LIBRARY);
+  });
+});
+
 describe("params that are not the row's: refused before the permission check and before the world", () => {
   const BAD: [string, unknown][] = [
     ["no params at all", null],
@@ -224,7 +282,7 @@ describe("params that are not the row's: refused before the permission check and
     expect(env.calls).toEqual([]);
   });
 
-  const SPECIFIC: [ApiMethodName, string, Record<string, unknown>][] = [
+  const SPECIFIC: [CardMethod, string, Record<string, unknown>][] = [
     ["cards.run", "a card key that is not a pin's", { ...SAMPLE["cards.run"], card: "nope" }],
     ["cards.run", "a card key with a path in it", { ...SAMPLE["cards.run"], card: "pin/../x" }],
     ["cards.run", "no force", { bot: "main", card: "pin/x", command: "ls" }],
@@ -267,6 +325,21 @@ describe("a method that is not in the table or the switch", () => {
 
 // ---------------------------------------------------------------------------------------------
 // The host client: the same names and params on the wire as before the table (key order included).
+
+it("derives a wire call for every row in every area", async () => {
+  const request = vi.fn(async () => null);
+  const { client } = clientFor(request);
+  for (const area of Object.keys(PLUGIN_API_AREAS) as (keyof typeof PLUGIN_API_AREAS)[]) {
+    const entries = Object.entries(client[area]);
+    expect(entries.map(([member]) => `${area}.${member}`).sort()).toEqual(Object.keys(PLUGIN_API_AREAS[area]).sort());
+    for (const [member, call] of entries) {
+      // The raw client forwards arguments without running the core's validation.
+      const args = { marker: "forwarded" };
+      await expect(Reflect.apply(call, undefined, [args])).resolves.toBeNull();
+      expect(request).toHaveBeenLastCalledWith(`${area}.${member}`, args);
+    }
+  }
+});
 
 describe("the host client's cards.* wire", () => {
   const dirs: string[] = [];

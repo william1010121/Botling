@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { apiMethod, type ApiMethod, type ApiMethodName } from "../../contract/plugin-api-table";
 import { TABLE_HANDLERS } from "./handlers";
+import type { Handler } from "./handlers/types";
 import { findConflict, legacyKey } from "../../contract/shortcuts";
 import { commandSurfaces } from "./commands";
 import { ofKind, type Contribution } from "./contributions";
@@ -82,15 +83,15 @@ function workersRequest(host: RequestHost, method: string, params: unknown): Pro
   return host.workers().cancel(plugin.manifest.name, data.taskId);
 }
 
-/**
- * A request for a method of the table: its params must pass the row's schema (and name a loaded plugin), the plugin must list the row's
- * permission, and a row that says `shipped` is for plugins shipped with Botling only. Each refusal comes before the world is touched.
- */
-function tabled(host: RequestHost, method: ApiMethodName, row: ApiMethod, params: unknown): unknown {
-  const { plugin, data } = host.asked(row.params, params);
-  host.needs(plugin, row.access.permission, row.access.what);
-  if (row.access.shipped !== undefined && !host.shipped(plugin.manifest.name)) throw new Error(row.access.shipped);
-  return (TABLE_HANDLERS[method] as (world: PluginsOptions["world"], data: unknown) => unknown)(host.options.world, data);
+/** Resolve the caller, then run the row's gates in order before dispatching. */
+function tabled(host: RequestHost, method: ApiMethodName, row: ApiMethod, params: unknown, owner?: string): unknown {
+  const { plugin, data } = host.asked(row.params, params, owner);
+  const { permission, what, shipped, owns } = row.access;
+  if (permission !== undefined) host.needs(plugin, permission, what);
+  if (shipped !== undefined && !host.shipped(plugin.manifest.name)) throw new Error(shipped);
+  if (owns !== undefined) mustOwnNote(plugin, what);
+  // The lookup selected both the schema and handler using the same method key.
+  return (TABLE_HANDLERS[method] as Handler<unknown>)(host.options.world, data, { host, plugin });
 }
 
 export async function requested(this: RequestHost, method: string, params: unknown, owner?: string): Promise<unknown> {
@@ -111,7 +112,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
   const { world } = this.options;
   // A method of the table (contract/plugin-api-table.ts) is checked and routed from its row, before the switch: the row wins.
   const row = apiMethod(method);
-  if (row) return tabled(this, method as ApiMethodName, row, params);
+  if (row) return tabled(this, method as ApiMethodName, row, params, owner);
   switch (method) {
     case "bots.list":
       return world.bots();
