@@ -5,10 +5,11 @@
 // host until the plugin says otherwise or is turned off.
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import type { SessionFolder as SessionFolderInput } from "../../contract/plugin-session-folder";
 import { writeFileAtomic } from "../durable/atomic";
 
-/** Where a bot's session starts, what else it may use there, and the words the bot hears at each wake (the wake note). */
-export interface SessionFolder { cwd: string; addDirs: string[]; note: string }
+/** The normalized folder kept by the core after filling in the optional API fields. */
+export type SessionFolder = Required<SessionFolderInput>;
 
 export const FOLDER_BOTS_MOST = 500;
 export const FOLDER_NOTE_MAX = 8_000;

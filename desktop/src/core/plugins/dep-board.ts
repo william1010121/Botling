@@ -8,11 +8,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalSlot, slotName } from "../../../../Web/src/plugin-kernel";
+import type { DepBoard, DepEdge, DepFeature, DepFeatureArea, DepMissing, DepNode, DepSlot, SlotGroup } from "../../contract/plugin-dependencies";
 import type { Contribution } from "./contributions";
 import { areaOf, declaredFeatures, FEATURE_AREAS } from "./app-features";
 import { CORE_SLOTS, slotOf } from "./kernel-list";
 import { readKernelFields, title } from "./manifest";
 import type { PluginRegistry } from "./registry";
+
+export type { DepBoard, DepEdge, DepFeature, DepFeatureArea, DepMissing, DepNode, DepSlot, SlotGroup } from "../../contract/plugin-dependencies";
 
 /**
  * What the app's own page provides that no manifest says: the chat (`botling.chat`, desktop/src/renderer/chat-names.ts, kept in
@@ -49,36 +52,6 @@ export interface DepInput {
   /** The parts of the app it calls (`api.usage.view`, `ccb.composer.insert`; app-features.ts): declared for a built-in plugin, none for the rest. Not kernel services. */
   features?: string[];
 }
-
-export interface DepNode {
-  name: string;
-  title: string;
-  version: string;
-  enabled: boolean;
-  builtIn: boolean;
-  failure: string | null;
-  app: boolean;
-  declared: boolean;
-  provides: { services: string[]; slots: string[] };
-  requires: string[];
-  uses: string[];
-  /** The slots it fills now (new names, sorted): what its contributions and `provides.slots` name, while it is on. */
-  fills: string[];
-  /** The parts of the app it calls, sorted (app-features.ts). A layer apart from `uses`: these are not kernel services. */
-  features: string[];
-}
-
-/** An arrow from the plugin that needs a service to a plugin that provides it. `live`: both ends are on. */
-export interface DepEdge { from: string; to: string; service: string; kind: "requires" | "uses"; live: boolean }
-/** A service an enabled plugin requires and no enabled plugin provides; `offProviders` are the plugins that would, but are off. */
-export interface DepMissing { plugin: string; service: string; offProviders: string[] }
-export type SlotGroup = "view" | "menu" | "status" | "hook" | "other";
-export interface DepSlot { slot: string; group: SlotGroup; fills: string[] }
-/** One part of the app that some plugin calls, and the plugins that do. */
-export interface DepFeature { id: string; member: string; plugins: string[] }
-/** An area of the app (the chat's input box, the usage view, ...) with the calls of it that plugins make; areas nobody uses are left out. */
-export interface DepFeatureArea { id: string; side: "host" | "web"; title: string; features: DepFeature[]; plugins: string[] }
-export interface DepBoard { plugins: DepNode[]; edges: DepEdge[]; missing: DepMissing[]; slots: DepSlot[]; featureAreas: DepFeatureArea[] }
 
 const GROUPS: [string, SlotGroup][] = [["view/", "view"], ["menu/", "menu"], ["statusItem/", "status"], ["hook/", "hook"]];
 const groupOf = (id: string): SlotGroup => GROUPS.find(([prefix]) => id.startsWith(prefix))?.[1] ?? "other";
