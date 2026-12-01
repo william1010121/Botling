@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as mermaid from "../../desktop/src/renderer/chat-frame/mermaid-flowchart";
 import { renderMarkdown } from "../src/markdown";
 import {
   enhanceMarkdownCards,
@@ -479,8 +480,10 @@ describe("markdown-cards: diff, json & mermaid fenced blocks", () => {
     expect(rendered.querySelector("script, foreignObject, a")).toBeNull();
 
     const interactive = graph + '\n  click A "https://example.invalid"';
+    const render = vi.spyOn(mermaid, "renderMermaidFlowchart");
     const fallback = renderEnhanced(fence(interactive));
-    await Promise.resolve();
+    expect(render).toHaveBeenCalledOnce();
+    await expect(render.mock.results[0]!.value).resolves.toBeUndefined();
     expect(fallback.querySelector(".md-mermaid-source:not([hidden])")?.textContent).toBe(interactive);
     expect(fallback.querySelector(".md-mermaid-preview svg")).toBeNull();
   });
