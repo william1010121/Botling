@@ -194,6 +194,30 @@ it.each([
   expect(after.snapshot().messages.filter(line => line.role === "bot").at(-1)?.engine).toBe(expected.toLowerCase());
 });
 
+it("settles a headless switch requested while asleep", () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.sub, []);
+
+  expect(bot.head).toBeNull();
+  bot.settings.switchEngine("codex");
+
+  expect(bot.switchTo).toBeNull();
+  expect(bot.engine).toBe("claude");
+  expect(bot.head).toBeNull();
+});
+
+it("settles a pending headless switch when the bot wakes", () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.sub, []);
+  const old = bot.ensureHead();
+  bot.settings.switchEngine("codex");
+  expect(bot.switchTo).toBe("codex");
+
+  old.finish();
+  expect(bot.ensureHead().engine).toBe("claude");
+  expect(bot.switchTo).toBeNull();
+});
+
 it("delivers a Codex routine once during a pending manual handover to Claude", async () => {
   const { root, profiles } = workspace();
   const bot = make(root, profiles.eeg, []);
