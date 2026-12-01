@@ -248,6 +248,14 @@ describe("a bundle that does not match its row is refused", () => {
     expect((await r.web()).find((entry) => entry.name === "a")?.source).toBe("SERVER-A");
   });
 
+  it("sourceByRef refuses a bundle with one changed byte", async () => {
+    const ref = refOf(A1);
+    const rows = new Map<string, unknown>([["plugin:a", plugin("h", ref)]]);
+    const fetch: BundleFetcher = async () => A2;
+    const result = await sourceByRef({ fetch, rows: () => rows, log: () => {} }, "a");
+    expect(result).toEqual({ refused: "the bytes are not the web part its row names", key: `h|${ref}` });
+  });
+
   it("sourceByRef says it refused (not that the server's source is used), and a row that moved on is read again before refusing", async () => {
     const lines: string[] = [];
     const row = (web: string) => new Map<string, unknown>([["plugin:a", plugin("h", web)]]);
