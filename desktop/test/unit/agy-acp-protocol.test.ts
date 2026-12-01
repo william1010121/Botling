@@ -14,7 +14,7 @@ const initialize = {
 };
 const reply = (id: unknown, result: unknown) => ({ jsonrpc: "2.0", id, result });
 
-it.each([999, "1", "constructor", "__proto__"])("fails closed once on an unissued reply ID (%j)", async id => {
+it.each([0, -1, 2, 999, null, true, "1", "constructor", "__proto__"])("fails closed once on an unissued reply ID (%j)", async id => {
   const write = vi.fn();
   const fatal = vi.fn();
   const client = new AgyAcpProtocol(config, write, () => {}, fatal);
@@ -30,12 +30,31 @@ it.each([999, "1", "constructor", "__proto__"])("fails closed once on an unissue
   expect(client.initialized).toBe(false);
 });
 
+it("rejects a fractional ID below the last issued ID after completing initialize", async () => {
+  const fatal = vi.fn();
+  const write = vi.fn();
+  const client = new AgyAcpProtocol(config, write, () => {}, fatal);
+  const started = client.start();
+  const rejected = expect(started).rejects.toThrow("ACP connection closed.");
+  try {
+    client.receive(reply(1, initialize));
+    await vi.waitFor(() => expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ id: 2, method: "session/new" })));
+    client.receive(reply(1.5, { sessionId: "test" }));
+    expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error("Unexpected ACP response."));
+    await rejected;
+  } finally {
+    client.close();
+    await rejected;
+  }
+});
+
 it("drops duplicate replies, even malformed ones, without advancing the next request", async () => {
   const fatal = vi.fn();
   const next = vi.fn();
   const client = new AgyAcpProtocol(config, frame => {
     switch (frame.method) {
       case "initialize":
+        client.receive(reply(frame.id, initialize));
         client.receive(reply(frame.id, initialize));
         break;
       case "session/new":
@@ -62,28 +81,36 @@ it("drops duplicate replies, even malformed ones, without advancing the next req
   }
 });
 
-it("rejects both outstanding requests on close and ignores ACKs after closing", async () => {
-  const first = vi.fn();
-  const second = vi.fn();
+it("rejects all three outstanding requests once and clears their timers on close", async () => {
+  vi.useFakeTimers();
+  const settled = [vi.fn(), vi.fn(), vi.fn()];
+  const pending: Promise<unknown>[] = [];
   const fatal = vi.fn();
-  let nested: Promise<unknown> | undefined;
-  // A synchronous transport can re-enter start while the first initialization write is in progress.
+  // Re-enter start from the transport before the outer start caches initialization.
   const write = vi.fn(() => {
-    if (write.mock.calls.length === 1) nested = client.start().catch(second);
+    const next = settled[write.mock.calls.length];
+    if (next) pending.push(client.start().catch(next));
   });
   const client = new AgyAcpProtocol(config, write, () => {}, fatal);
-  const started = client.start().catch(first);
-  expect(write).toHaveBeenCalledTimes(2);
-  client.close();
-  client.receive(reply(2, initialize));
-  client.receive(reply(1, initialize));
-  client.close();
-  await Promise.all([started, nested]);
-  expect(first).toHaveBeenCalledExactlyOnceWith(new Error("ACP connection closed."));
-  expect(second).toHaveBeenCalledExactlyOnceWith(new Error("ACP connection closed."));
-  expect(write).toHaveBeenCalledTimes(2);
-  expect(fatal).not.toHaveBeenCalled();
-  expect(client.initialized).toBe(false);
+  try {
+    pending.push(client.start().catch(settled[0]));
+    expect(write.mock.calls).toHaveLength(3);
+    client.close();
+    for (const id of [3, 2, 1]) client.receive(reply(id, initialize));
+    client.close();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await Promise.all(pending);
+    for (const rejected of settled) {
+      expect(rejected).toHaveBeenCalledExactlyOnceWith(new Error("ACP connection closed."));
+    }
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(fatal).not.toHaveBeenCalled();
+    expect(client.initialized).toBe(false);
+  } finally {
+    client.close();
+    vi.useRealTimers();
+  }
 });
 
 it.each([{}, { result: initialize, error: {} }])("rejects an ambiguous pending reply (%j)", async fields => {
@@ -95,17 +122,96 @@ it.each([{}, { result: initialize, error: {} }])("rejects an ambiguous pending r
   expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error("Invalid ACP response."));
 });
 
-it("maps -32002 for session/load without exposing provider details", async () => {
+const genericFailure = (code: number | string) =>
+  `ACP request failed (${code}). Conversation retained; check ACP authentication and availability.`;
+
+it.each([
+  { method: "session/load", code: -32002, expected: AGY_CONVERSATION_GONE },
+  { method: "session/load", code: "-32002", expected: AGY_CONVERSATION_GONE },
+  { method: "session/new", code: -32002, expected: genericFailure(-32002) },
+  { method: "session/load", code: -32001, expected: genericFailure(-32001) },
+  { method: "session/new", code: undefined, expected: genericFailure("protocol error") },
+  { method: "session/new", code: { code: 1 }, expected: genericFailure("protocol error") },
+])("sanitizes $method error with code $code", async ({ method, code, expected }) => {
   const fatal = vi.fn();
-  const client = new AgyAcpProtocol({ ...config, resume: true }, frame => {
+  const write = vi.fn();
+  const client = new AgyAcpProtocol({ ...config, resume: method === "session/load" }, frame => {
+    write(frame);
     if (frame.method === "initialize") client.receive(reply(frame.id, initialize));
-    else if (frame.method === "session/load") {
-      expect(frame.params.sessionId).toBe(config.sessionId);
-      client.receive({ jsonrpc: "2.0", id: frame.id, error: { code: -32002, message: "private provider detail" } });
+    else if (frame.method === method) {
+      client.receive({ jsonrpc: "2.0", id: frame.id, error: { code, message: "OAuth URL: https://auth.example.test/?code=private" } });
     }
   }, () => {}, fatal);
-  await expect(client.start()).rejects.toThrow(AGY_CONVERSATION_GONE);
-  expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error(AGY_CONVERSATION_GONE));
+  try {
+    await expect(client.start()).rejects.toEqual(new Error(expected));
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({
+      method,
+      ...(method === "session/load" ? { params: expect.objectContaining({ sessionId: config.sessionId }) } : {}),
+    }));
+    expect(fatal).toHaveBeenCalledExactlyOnceWith(new Error(expected));
+  } finally {
+    client.close();
+  }
+});
+
+it.each(["answer", "close"] as const)("routes a same-ID permission request and defers its response until %s", async action => {
+  let promptIssued!: (id: number) => void;
+  const prompt = new Promise<number>(resolve => { promptIssued = resolve; });
+  const write = vi.fn();
+  const emit = vi.fn();
+  const fatal = vi.fn();
+  const client = new AgyAcpProtocol(config, frame => {
+    write(frame);
+    switch (frame.method) {
+      case "initialize":
+        client.receive(reply(frame.id, initialize));
+        break;
+      case "session/new":
+        client.receive(reply(frame.id, { sessionId: config.sessionId }));
+        break;
+      case "session/set_config_option":
+        client.receive(reply(frame.id, { configOptions: [{ id: "mode", currentValue: "default" }] }));
+        break;
+      case "session/prompt":
+        promptIssued(frame.id);
+        break;
+    }
+  }, emit, fatal);
+  const turn = client.send("fixture message", "fixture-turn");
+  try {
+    const id = await Promise.race([prompt, turn.then(() => { throw new Error("Turn ended before prompt"); })]);
+    const requestId = `acp:${id}`;
+    const writesBeforeRequest = write.mock.calls.length;
+    client.receive({
+      jsonrpc: "2.0",
+      id,
+      method: "session/request_permission",
+      params: {
+        sessionId: config.sessionId,
+        options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }],
+        toolCall: { name: "fixture", title: "Fixture", kind: "execute", rawInput: {} },
+      },
+    });
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "permission", requestId }));
+    expect(write).toHaveBeenCalledTimes(writesBeforeRequest);
+    expect(client.approving).toBe(true);
+    if (action === "answer") {
+      client.answer(requestId, true);
+      expect(write).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+      client.receive(reply(id, { stopReason: "end_turn" }));
+      await expect(turn).resolves.toBe(true);
+    } else {
+      client.close();
+      expect(write).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
+      expect(emit).toHaveBeenCalledWith({ kind: "permissionCancelled", requestId });
+      await expect(turn).resolves.toBeUndefined();
+    }
+    expect(client.approving).toBe(false);
+    expect(fatal).not.toHaveBeenCalled();
+  } finally {
+    client.close();
+    await turn;
+  }
 });
 
 function attachStdout() {
@@ -131,6 +237,20 @@ function fullInitialize(bytes: number) {
   return Buffer.from(line.replace('"padding":""',
     `"padding":"${"界".repeat(Math.floor(paddingBytes / 3))}${"x".repeat(paddingBytes % 3)}"`));
 }
+
+it("skips whitespace-only stdout lines", async () => {
+  const { stdout, child, head, client, exit } = attachStdout();
+  const handled = client.start().catch(() => {});
+  try {
+    stdout.write("   \n\t \r\n");
+    expect(head.retiring).toBe(false);
+  } finally {
+    child.emit("close", 0, null);
+    await head.exited;
+    await handled;
+  }
+  expect(exit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stderr: "" }));
+});
 
 it("accepts an exact-cap UTF-8 frame even when a character crosses chunks", async () => {
   const { stdout, child, head, client, write, exit } = attachStdout();
@@ -158,7 +278,12 @@ it("accepts an exact-cap UTF-8 frame even when a character crosses chunks", asyn
 });
 
 it.each([
-  { label: "a valid reply one byte over the cap", line: () => Buffer.concat([fullInitialize(limit + 1), Buffer.from("\n")]), reason: "ACP frame exceeds limit." },
+  { label: "a valid reply one byte over the cap", line: () => {
+    const frame = fullInitialize(limit + 1);
+    expect(frame.length).toBe(limit + 1);
+    expect(frame.toString("utf8").length).toBeLessThan(limit);
+    return Buffer.concat([frame, Buffer.from("\n")]);
+  }, reason: "ACP frame exceeds limit." },
   { label: "a garbage line", line: () => Buffer.from("not JSON\n"), reason: "Invalid ACP JSON." },
 ])("closes on $label before processing the next reply", async ({ line, reason }) => {
   const { stdout, child, head, client, exit, write } = attachStdout();
