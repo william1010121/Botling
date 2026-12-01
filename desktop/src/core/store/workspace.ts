@@ -8,6 +8,7 @@
 //   <root>/bots/<ID>/            a bot of its own: its working folder (.bot/memory.md, …)
 //   <root>/settings.json         app settings (AppSettings)
 //   <root>/import.json           2.0 only: what the first-launch import brought over
+import { WorkflowRun } from "../../contract/workflow";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +68,7 @@ export interface BotProfile {
   instructionsFile?: string;
   /** A sub bot made by /discuss (`discussion.ts`): a throw-away room. The project bot's lists, notes and tidy leave it out; closing it asks whether to delete its files. */
   ephemeral?: boolean;
+  workflow?: WorkflowRun;
 }
 
 export function mainProfile(root: string, id = MAIN_BOT_ID): BotProfile {
@@ -87,6 +89,7 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
   if (!problem && !(existsSync(folder) && statSync(folder).isDirectory())) problem = `Its folder ${folder} is not there.`;
   const job = typeof project.job === "string" ? project.job : null;
   const parent = typeof project.parent === "string" && project.parent ? project.parent : null;
+  const workflow = parent ? WorkflowRun.safeParse(project.workflow).data : undefined;
   return {
     id: project.id,
     name: project.name,
@@ -107,6 +110,7 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
     ...(project.delegation === "onRequest" ? { delegation: "onRequest" as const } : {}),
     ...(typeof project.instructionsFile === "string" && project.instructionsFile ? { instructionsFile: project.instructionsFile } : {}),
     ...(parent && project.ephemeral === true ? { ephemeral: true } : {}),
+    ...(workflow ? { workflow } : {}),
   };
 }
 

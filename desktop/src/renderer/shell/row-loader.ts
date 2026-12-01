@@ -275,7 +275,8 @@ export class RowLoader {
       return;
     }
     // 2. A frame from the bytes the row names. A row with no reference: `plugins.web` is its source, nothing to run here.
-    if (!plan.ref) {
+    const ref = plan.ref;
+    if (!ref) {
       await this.dropFrame(name);
       this.where.delete(name);
       this.applied.set(name, key);
@@ -288,9 +289,13 @@ export class RowLoader {
     this.fetching.set(name, held);
     let source: string | null;
     try {
-      source = await Promise.race([this.options.fetch({ plugin: name, ref: plan.ref }), letGo]);
-      // Whatever the fetcher is, these bytes are checked against the row's reference before they can run (FU-6).
-      if (source !== null && !bundleMatches(source, plan.ref)) throw new BundleRefusedError("the bytes are not the web part its row names");
+      // Keep verification inside the race so a new row or server can move on while the digest is pending.
+      const checked = this.options.fetch({ plugin: name, ref }).then(async (text) => {
+        if (!this.current(name, key, epoch)) return null;
+        if (!(await bundleMatches(text, ref))) throw new BundleRefusedError("the bytes are not the web part its row names");
+        return text;
+      });
+      source = await Promise.race([checked, letGo]);
     } catch (error) {
       // The old code, if any, keeps running: nothing was undone for a web part that could not be had or was refused.
       // A failure that belongs to a row or a server that is gone is not recorded on the plan of the new one.

@@ -1,3 +1,4 @@
+import { workflowState } from "./workflow-view";
 import { ShellOverlay } from "./ShellOverlay";
 // The left column's Phase 4b parts (1.x's SidePanels.swift): a bot's subagent rows under it
 // (SubagentRows / SubagentRow: running ones and ones that ended in the last 10 minutes, at most 4
@@ -171,17 +172,24 @@ export function StripPeek({ bot, subs, detail, look = "original", top, shown, on
         {detail && <span className="rail-tip-detail">{detail}</span>}
       </button>
       {subs.length > 0 && <div className="subagent-rows">
-        {subs.map(({ bot: sub, depth, owner }) => (
-          <div key={sub.id} className={`subagent-row running sub-bot${sub.id === shown ? " selected" : ""}`} style={depth ? { marginLeft: depth * 14 } : undefined}>
+        {subs.map(({ bot: sub, depth, owner }) => {
+          const state = sub.workflow ? workflowState(sub) : null;
+          return (
+          <div key={sub.id}
+            className={`subagent-row sub-bot${!state || state === "running" ? " running" : ""}${sub.id === shown ? " selected" : ""}`}
+            style={depth ? { marginLeft: depth * 14 } : undefined}>
             <button type="button" className="subagent-open" data-sub-bot={sub.id} title={sub.job ?? undefined} onClick={() => onOpen(sub.id)}
               aria-label={`Sub bot of ${owner.name}: ${sub.name}`}>
               <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
               <OwnerMark head={sub.heads[0] ?? "claude"} avatar={owner.avatar} botId={owner.id} look={look} />
               <span className="subagent-title">{sub.name}</span>
-              <span className="subagent-kind">sub bot</span>
+              {state === "failed" || state === "unavailable" ? <span className="peek-dot failed" aria-label="Workflow failed" title="Workflow failed" />
+                : state === "idle" ? <span className="peek-dot" aria-label="Workflow coordinator idle" title="Workflow coordinator idle" />
+                : <span className="subagent-kind">sub bot</span>}
             </button>
           </div>
-        ))}
+          );
+        })}
       </div>}
     </div>
   );

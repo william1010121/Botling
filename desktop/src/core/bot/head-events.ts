@@ -9,6 +9,7 @@
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
@@ -125,7 +126,7 @@ export class HeadEvents {
   private persist(soon?: boolean) { return this.host.persist(soon); }
   private place(turn: Turn): ChatRecord { return this.host.headRun.place(turn); }
   private placeSubagentTask(ownerId: string, task: BackgroundTask) { return this.host.tasks.placeSubagentTask(ownerId, task); }
-  private recordOutage(found: { turnFailed?: boolean; subagents?: string[]; lostSession?: string | null }) { return this.host.progress.recordOutage(found); }
+  private recordOutage(found: Parameters<Bot["progress"]["recordOutage"]>[0]) { return this.host.progress.recordOutage(found); }
   private refreshScheduleDue() { return this.host.tasks.refreshScheduleDue(); }
   private relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) { return this.host.workers.relayFollowUp(turn, status, record, error); }
   private relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"]) { return this.host.workers.relayIfCallInWork(turn, workerId, news); }
@@ -205,10 +206,15 @@ export class HeadEvents {
     }
     if (item.kind === "init") {
       if (this.engine === "agy") this.store.saveSetting("agyRecovery", undefined);
-      let save = false;
-      if (!this.session.started) { this.sessionStarted(); save = true; }
-      if (item.sessionId && item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId)) { this.sessionRenamed(item.sessionId); save = true; }
-      if (save) { this.store.saveHead(this.session); if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId); }
+      const renamed = item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId) ? item.sessionId : undefined;
+      if (this.session.started && !renamed) return;
+      const canFork = capabilitiesOf(this.engine).forkContext;
+      const previousForkEngine = canFork ? this.host.view().workflowForkEngine : undefined;
+      if (!this.session.started) this.sessionStarted();
+      if (renamed) this.sessionRenamed(renamed);
+      this.store.saveHead(this.session);
+      if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId);
+      if (canFork && previousForkEngine !== this.host.view().workflowForkEngine) this.updated();
       return;
     }
     if (item.kind === "controlResponse") return;
@@ -548,6 +554,10 @@ export class HeadEvents {
     this.updated();
   }
 
+  private workflowCrashed(): void {
+    void this.options.workflowCrash?.(this.owner).catch(() => this.log("Workflow coordinator failure could not be saved."));
+  }
+
   onExit(head: AgentHead, exit: HeadExit) {
     if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead) {
       this.options.ledger.forget(head.pid);
@@ -557,8 +567,9 @@ export class HeadEvents {
     // Gone because of the network (or gone while waiting for it): its session and the subagents still
     // at work are picked up again when the network is back (1.x's `lostToNetwork`).
     const lostToNetwork = !exit.expected && !this.shuttingDown && (this.outage !== null || (exit.code !== 0 && mentionsConnectionError(exit.stderr)));
+    const workflowCrash = !exit.expected && !this.shuttingDown && !lostToNetwork;
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
-    const lostSession = this.session.started ? this.session.sessionId : null;
+    const lostSession = lostToNetwork && this.session.started ? { ...this.session } : null;
     this.detach();
     this.progress.retryingEnded();
     this.progress.codexRetryEnded();
@@ -576,7 +587,7 @@ export class HeadEvents {
     let failedTurn = false;
     if (turn?.open && turn.head === head) {
       // A resume of a session claude (or Antigravity: its conversation is not found) no longer has: start a new session and send the message again, once.
-      if (!this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
+      if (!lostToNetwork && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
         this.log(`resuming session ${this.session.sessionId} failed (${why}: ${exit.stderr.slice(0, 200)}); starting a new session`);
         this.newSession();
         this.store.saveHead(this.session);
@@ -587,9 +598,11 @@ export class HeadEvents {
         void this.deliver(turn);
         return;
       }
+      if (workflowCrash) this.workflowCrashed();
       this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }
+    if (!failedTurn && workflowCrash) this.workflowCrashed();
     const deferred = this.turns.takeBack();
     if (deferred?.open) this.finishTurn(deferred, "failed", `The agent exited (${why}) before it began this message.`);
     // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).

@@ -5,11 +5,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { messageView } from "../../src/core/bot/view-functions";
+import { decodeStoredMessage, encodeMessagePayload } from "../../src/server/botstore/message-codec";
+import { readMessagePayload, writeMessagePayload } from "../../src/server/log/message-payload";
 import {
   BOOT_KEY, DURABLE_TABLES, durabilityGate, lostTail, machineBootId, migrate, OPEN_KEY, openServerStore, openWriterDb, StoreCommitError, Writer,
   type BatchInfo, type Db, type ServerStore,
 } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";
+import { chatLine, messageParent } from "../fixtures/message-codec";
 
 const dirs: string[] = [];
 const stores: ServerStore[] = [];
@@ -50,7 +54,7 @@ describe("durability gate (D75)", () => {
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").all().map((r) => String(r.name)).sort();
       expect(tables).toEqual([...DURABLE_TABLES, ...notDurable].sort());
       expect([...DURABLE_TABLES].sort()).toEqual([
-        "cancels", "effects", "meta", "myorigins", "receipts", "retired", "slot_results", "slots",
+        "cancels", "effects", "message_payloads", "meta", "myorigins", "receipts", "retired", "slot_results", "slots",
       ]);
     } finally {
       db.close();
@@ -145,6 +149,29 @@ describe("durability gate after a failed flush, and a command's own mark (D75 re
   };
   const flushWorks = (db: Db) => { db.exec("DROP TRIGGER temp.spec_fail_flush_i"); db.exec("DROP TRIGGER temp.spec_fail_flush_u"); };
   const nextOf = (db: Db) => db.prepare("SELECT next FROM slots WHERE origin = 'fe'").get()?.next;
+
+  it("withholds a payload acknowledgement after a failed flush and flushes its retry", async () => {
+    const batches: BatchInfo[] = [];
+    const store = await open(tempDir(), { onBatch: (info) => batches.push(info) });
+    const original = chatLine({ session: "private" });
+    const parent = messageParent(messageView(original));
+    const payload = encodeMessagePayload(parent, original);
+    await store.submit(flushFails);
+    await expect(store.submit((db) => {
+      db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES (?, ?, ?, ?, ?)")
+        .run(parent.botId, parent.msgId, parent.rev, parent.rev, JSON.stringify(parent.body));
+      writeMessagePayload(db, parent, payload);
+      return "saved";
+    })).rejects.toBeInstanceOf(StoreCommitError);
+    expect(batches.at(-1)).toMatchObject({ committed: true, durable: false, failed: 1 });
+    await expect(store.submit((db) => {
+      flushWorks(db);
+      const row = db.prepare("SELECT rev, body FROM messages WHERE botId = ? AND msgId = ?").get(parent.botId, parent.msgId);
+      expect(row).toEqual({ rev: parent.rev, body: JSON.stringify(parent.body) });
+      return decodeStoredMessage(parent, readMessagePayload(db, parent));
+    })).resolves.toEqual({ fidelity: "exact", record: original });
+    expect(batches.at(-1)).toMatchObject({ committed: true, durable: true, failed: 0 });
+  });
 
   it("a batch after a failed flush is flushed before it settles, though it writes nothing (a re-send answered from the receipt)", async () => {
     const batches: BatchInfo[] = [];

@@ -146,19 +146,13 @@ interface LedgerFile { version: 3; imported: { file: string; mtimeMs: number }[]
 export class WorkerLedger implements WorkerStore {
   private imported: { file: string; mtimeMs: number }[] = [];
 
-  constructor(readonly file: string, private legacy: LegacySources = {}, private strict = false) {}
+  constructor(readonly file: string, private legacy: LegacySources = {}) {}
 
   load(): WorkerLedgerRecord[] {
     let saved: Partial<LedgerFile> | null = null;
     try { saved = JSON.parse(readFileSync(this.file, "utf8")); }
-    catch (error) {
-      if (this.strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Worker ledger could not be read.");
-      saved = null;
-    }
+    catch { saved = null; }
     const records = saved?.version === 3 && Array.isArray(saved.records) ? saved.records.map(readLedgerRecord).filter((r): r is WorkerLedgerRecord => !!r) : [];
-    if (this.strict && saved !== null && (saved.version !== 3 || !Array.isArray(saved.records) || records.length !== saved.records.length)) {
-      throw new Error("Worker ledger could not be validated.");
-    }
     this.imported = saved?.version === 3 && Array.isArray(saved.imported)
       ? saved.imported.filter((i) => i && str(i.file) && typeof i.mtimeMs === "number") : [];
     const done = new Set(this.imported.map((i) => i.file));

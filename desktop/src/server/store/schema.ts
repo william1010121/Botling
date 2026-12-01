@@ -374,6 +374,20 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   unreferencedTablesMigration,
   legacyReservationsMigration,
+  {
+    version: 18,
+    description: "private message residuals bound to the fitted messages read model",
+    up(db) {
+      db.exec(`
+        CREATE TABLE message_payloads (
+          botId TEXT NOT NULL, msgId TEXT NOT NULL, version INTEGER NOT NULL,
+          parentHash TEXT NOT NULL, residual TEXT NOT NULL,
+          PRIMARY KEY (botId, msgId),
+          FOREIGN KEY (botId, msgId) REFERENCES messages (botId, msgId) ON DELETE CASCADE
+        ) WITHOUT ROWID
+      `);
+    },
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

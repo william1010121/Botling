@@ -21,6 +21,7 @@ Every engine adapter must provide these six primitives over its simplest native 
      - `usage`: token and cost accounting when reported by the engine.
 3. **Botling MCP Attachment** [review]
    - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), and plugin-contributed tools. Codex coordinators can use `app_read` to read UTF-8 text or list directories within the bot’s workspace. Codex advertises it only at `thread/start`. The workspace boundary is best-effort and does not resist a concurrent writer inside the bot’s folder.
+   - Workflow coordinators on engines with app workers can call `app_workflow_finish` to publish a summary and end the workflow. Their Note tools are read-only. [check: workflow-start.test.ts]
    - Product features live in Botling MCP once so engines never re-implement orchestration, Note, Browser, or plugin logic. *(Codex currently carries the same tool set via `thread/start` `dynamicTools` and should migrate toward standard MCP attachment opportunistically.)*
 4. **Unified Approval Callback (`allow / deny`)** [review]
    - Surface tool/command approval requests to Botling and accept a binary `allow` or `deny` decision (with optional deny reason/message).
@@ -38,7 +39,7 @@ Every engine adapter must provide these six primitives over its simplest native 
 
 ## 2. Optional `capabilities` Flags
 
-Capabilities beyond the Core Contract are declared explicitly per engine, in one table: `ENGINE_CAPABILITIES` in `desktop/src/core/agent/capabilities.ts` (`Record<Engine, EngineCapabilities>`; each value cites the file it was read from). The flags below are fields of that table, plus the ones code really branches on (`workerAdapterSteers`, `drawsComponents`, `workspaceWrite`, `toolTransport`, `appWorkers`). `test/unit/engine-capabilities.test.ts` holds the readers that still spell a difference themselves (`WorkerAdapter.steersRunning`, `EFFORTS_BY_ENGINE`, `DELEGATION_CAPS`) to the table. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
+Capabilities beyond the Core Contract are declared explicitly per engine, in one table: `ENGINE_CAPABILITIES` in `desktop/src/core/agent/capabilities.ts` (`Record<Engine, EngineCapabilities>`; each value cites the file it was read from). The flags below are fields of that table, plus the ones code really branches on (`workerAdapterSteers`, `drawsComponents`, `toolTransport`, `appWorkers`). `test/unit/engine-capabilities.test.ts` holds the readers that still spell a difference themselves (`WorkerAdapter.steersRunning`, `EFFORTS_BY_ENGINE`, `DELEGATION_CAPS`) to the table. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
 
 | Capability flag | Meaning | Current support (Claude / Codex / Antigravity) | Graceful behavior when `false` |
 |---|---|---|---|
@@ -46,9 +47,19 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `effortLevels` | Per-session / per-worker reasoning-effort levels the engine's own control takes (the table field re-uses `EFFORTS_BY_ENGINE` in `contract/efforts.ts`; an empty list means no picker). | Claude: low–max · Codex: low–xhigh · Antigravity: low–xhigh (ACP `thinking_level`) | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts (no engine is empty today). |
 | `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
+| `forkContext` | Start a Workflow from the parent’s native session with the coordinator’s own tools and instructions. | Claude: yes · Codex: no · Antigravity: no | Use the parent chat tail. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
-The `externalMcpOptIn` flag describes the per-bot toggle. Codex Workflow steps inherit the external MCP servers enabled in Codex's own configuration. The step's access mode controls the native Codex sandbox. An external MCP server can have its own permissions, including writing files or running code during a read-only step.
+The Workflow coordinator picker stores its context preference per project on this device. Recent chat is the default.
+The full session choice requires a supported engine, the same coordinator and parent engine, and an available parent transcript.
+If the resolved working directories differ or the transcript is missing at startup, the coordinator uses the parent chat tail. [check: workflow-start.test.ts]
+
+Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss
+`app_workflow_finish` and expose parent-only tools. Revisit when Codex supports per-fork tool inventories. [check: engine-capabilities.test.ts]
+
+A Codex Workflow runs in a regular coordinator sub bot. It and its app workers use the same sandbox
+and approval settings as other Codex coordinators and workers. A step described as read-only is a task
+instruction. It does not change the worker's sandbox or external MCP permissions.
 
 ## 3. Adoption Rules
 

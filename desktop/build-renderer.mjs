@@ -2,7 +2,7 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { brotliDecompressSync } from "node:zlib";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inlineTokens } from "../Web/kit/build.mjs";
@@ -10,7 +10,7 @@ import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
 import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 import { PLOTLY_RENDER_SOURCE } from "./builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
-import { PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
+import { findMinFeVersion, fsTree, PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
 /** The bot look "Cute"'s pictures (base64 PNG by character and expression): bundled into the page, and
@@ -36,26 +36,61 @@ function sandboxDocument(script, body, styles = "") {
 /** Builds the desktop renderer shell (renderer.js) and chat frame (chat.js) along with their HTML/CSS assets and FE manifest. */
 export async function buildRenderer({ root = desktopRoot, outdir = join(root, "out/renderer"), development = false } = {}) {
   outdir = resolve(outdir);
-  const repo = resolve(root, ".."), nodePaths = [join(root, "node_modules")];
+  const repo = resolve(root, ".."), nodePaths = [resolve(root, "node_modules")];
   const characters = readCharacters(root);
   const history = Object.fromEntries(HISTORY_NAMES.flatMap((name) => {
     const file = join(repo, HISTORY_DIR, name + ".html");
     return existsSync(file) ? [[name, readFileSync(file, "utf8")]] : [];
   }));
-  // The in-page plugins this build ships (M7-10a). The same bytes go into the bundle (the window's CSP forbids
-  // fetching them) and into fe-build-manifest.json.
-  const feManifest = feBuildManifestFile(root, undefined, { requireMinFeVersion: true });
+  // The manifest needs the build's metafile, and the shell reads it without a fetch. Reserve unmapped
+  // lines for a wrapper that passes the manifest into the shell. The chat output keeps the comments.
+  const manifestBinding = "__BOTLING_EMBEDDED_FE_MANIFEST__";
+  const manifestBanner = "// FE manifest scope";
+  const manifestFooter = "// FE manifest argument";
   // "empty-glob": the in-page plugin folder (shell/inpage-bundled.ts) has no plugin yet.
-  const browser = { bundle: true, format: "iife", target: "chrome130", minify: !development,
-    sourcemap: "linked", legalComments: "eof", write: false, nodePaths, logOverride: { "empty-glob": "silent" } };
-  const bundles = await Promise.all([
-    build({ ...browser, entryPoints: [join(root, "src/renderer/main.tsx")], outfile: join(outdir, "renderer.js"),
-      jsx: "automatic", define: { ...feManifestDefine(feManifest), "process.env.NODE_ENV": JSON.stringify(development ? "development" : "production"), __CHARACTERS__: JSON.stringify(characters) } }),
-    build({ ...browser, entryPoints: [join(root, "src/renderer/chat-frame/entry.ts")], outfile: join(outdir, "chat.js"),
-      define: { __BOARD_SOURCE__: '""', __HISTORICAL_INLINE_TEMPLATES__: JSON.stringify(history) } }),
-  ]);
+  const bundle = await build({
+    absWorkingDir: realpathSync.native(repo), outdir, write: false, metafile: true, bundle: true,
+    format: "iife", target: "chrome130", minify: !development, jsx: "automatic",
+    sourcemap: "linked", legalComments: "eof", nodePaths, logOverride: { "empty-glob": "silent" },
+    entryPoints: {
+      renderer: resolve(root, "src/renderer/main.tsx"),
+      chat: resolve(root, "src/renderer/chat-frame/entry.ts"),
+    },
+    banner: { js: manifestBanner },
+    footer: { js: manifestFooter },
+    define: {
+      __FE_MANIFEST__: manifestBinding,
+      "process.env.NODE_ENV": JSON.stringify(development ? "development" : "production"),
+      __CHARACTERS__: JSON.stringify(characters),
+      __BOARD_SOURCE__: '""',
+      __HISTORICAL_INLINE_TEMPLATES__: JSON.stringify(history),
+    },
+  }).catch(error => {
+    // The manifest check used to run first. Preserve its diagnostic when both inputs are invalid.
+    if (findMinFeVersion(fsTree(repo)) === null) {
+      throw new Error("MIN_FE_VERSION is not defined exactly once under desktop/src", { cause: error });
+    }
+    throw error;
+  });
+  const feManifest = feBuildManifestFile(root, repo, {
+    requireMinFeVersion: true,
+    inputPaths: Object.keys(bundle.metafile.inputs),
+  });
+  const { __FE_MANIFEST__: manifestLiteral } = feManifestDefine(feManifest);
+  const rendererPath = join(outdir, "renderer.js");
+  const renderer = bundle.outputFiles.find(file => file.path === rendererPath)?.text ?? "";
+  const footerStart = renderer.lastIndexOf(`
+${manifestFooter}
+`) + 1;
+  if (!renderer.startsWith(`${manifestBanner}
+`) || footerStart === 0) {
+    throw new Error("renderer.js is missing its FE manifest placeholders");
+  }
+  const withManifest = `((${manifestBinding}) => {${renderer.slice(manifestBanner.length, footerStart)}`
+    + `})(${manifestLiteral});${renderer.slice(footerStart + manifestFooter.length)}`;
   // Read every input before publication. A syntax/missing-asset error keeps the last successful build.
-  const files = new Map(bundles.flatMap(result => result.outputFiles.map(file => [file.path, file.contents])));
+  const files = new Map(bundle.outputFiles.map(file => [file.path, file.contents]));
+  files.set(rendererPath, Buffer.from(withManifest));
   // Linked from index.html. Never `import` CSS from the TSX: esbuild would emit it as renderer.css,
   // which no page links.
   for (const { from, to, tokens, append } of PAGE_ASSETS) {

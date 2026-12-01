@@ -2,6 +2,7 @@
 // options and the plugins, every callback reading the core when asked. What it borrows from `Core` is the narrow `BotOptionsHost` below,
 // used as `this.host.x`; the two sub bot readers it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
+import { failWorkflow, finishWorkflow, resumeWorkflow } from "./workflow";
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { launchSettings, readSettings } from "../settings";
@@ -20,6 +21,7 @@ import type { CoreBots } from "./bots";
 /** What `CoreBotOptions` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
 export type BotOptionsHost = Readonly<Pick<Core,
   // Core's own state
+  | "bots"
   | "activated"
   | "buildTally"
   | "components"
@@ -28,7 +30,6 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "maintainer"
   | "maintainerId"
   | "options"
-  | "pipelines"
   | "plugins"
   | "profiles"
   | "usage"
@@ -73,7 +74,9 @@ export class CoreBotOptions {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       engineModels: options.engineModels,
-      pipelineTool: (name, args, current, turnId) => this.host.pipelines.tool(profile.id, name, args, current, turnId),
+      workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
+      workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
+      workflowFinish: profile.workflow ? (caller, args) => finishWorkflow(this.host, caller, args) : undefined,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,

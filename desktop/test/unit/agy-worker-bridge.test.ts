@@ -14,10 +14,10 @@ import {AgyAcpHead} from '../../src/core/agent/agy-acp-head';
 const heads:AgyAcpHead[]=[];
 afterEach(async()=>{await Promise.all(heads.splice(0).map(h=>h.terminate()));fixture.workers.length=0;});
 const settle=()=>new Promise<void>(r=>setImmediate(r));
-async function setup(worker=false,routines?:(args:Record<string,unknown>)=>unknown,browser?:BotToolRunner){
+async function setup(worker=false,routines?:(args:Record<string,unknown>)=>unknown,browser?:BotToolRunner,workflow=false){
  const dir=mkdtempSync(join(tmpdir(),'agy-bridge-offline-')),cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const events:any[]=[],prompts:string[]=[],acknowledged:{available:boolean,ok:boolean,decide:boolean}={available:false,ok:true,decide:true};
- const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,browser,canStartReport:()=>acknowledged.available,...(routines?{routines}:{})},{onItem:i=>events.push(i),onExit(){}});heads.push(head);
+ const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,browser,workflow,canStartReport:()=>acknowledged.available,...(routines?{routines}:{})},{onItem:i=>events.push(i),onExit(){}});heads.push(head);
  await (head as any).connectTools(cwd,home);
  (head as any).protocol={send:async(text:string)=>{
    prompts.push(text);
@@ -51,6 +51,17 @@ it('uncertain report reconciliation needs no approval card and never replays the
 it('worker profiles expose no nested worker transport even with fixture capability gates',async()=>{
  const h=await setup(true);expect(h.bridge.tools.map((t:any)=>t.name)).toEqual(['read_file','write_file','run_command']);
  h.bridge.grant('botling_app_handoff',{instructions:'forbidden'});await expect(h.bridge.invoke('app_handoff',{instructions:'forbidden'})).rejects.toThrow('Unsupported');expect(fixture.workers).toEqual([]);
+});
+
+it.each([
+  { workflow: false, worker: false, finish: false },
+  { workflow: true, worker: false, finish: true },
+  { workflow: true, worker: true, finish: false },
+])("lists workflow finish according to the ACP bridge role ($workflow/$worker)", async ({ workflow, worker, finish }) => {
+  const { bridge } = await setup(worker, undefined, undefined, workflow);
+  const { tools } = await bridge.rpc("tools/list", {});
+  const names = tools.map((tool: { name: string }) => tool.name);
+  expect(names.includes("app_workflow_finish")).toBe(finish);
 });
 
 it('lists runtime variants on the coordinator bridge and hands the selected exact ID to an ACP worker', async () => {

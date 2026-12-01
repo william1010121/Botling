@@ -31,8 +31,8 @@ export function inpagePluginFolders(root) {
  * the shell's files (the desktop renderer build's inputs, M7-10c), neither of which a plugin-only change moves (fe-shell-manifest.mjs,
  * scripts/check-shell-version.mjs). `requireMinFeVersion`: a real build passes it and fails when the constant is not found (M7-10c);
  * a scratch root of a test has none and gets `null`. */
-export function feBuildManifest(root, repoRoot = resolve(root, ".."), { requireMinFeVersion = false } = {}) {
-  const shell = shellManifest(fsTree(repoRoot), shellInputs(repoRoot));
+export function feBuildManifest(root, repoRoot = resolve(root, ".."), { requireMinFeVersion = false, inputPaths } = {}) {
+  const shell = shellManifest(fsTree(repoRoot), shellInputs(repoRoot, inputPaths));
   if (requireMinFeVersion && shell.minFeVersion === null) throw new Error("MIN_FE_VERSION is not defined exactly once under desktop/src: the build would write minFeVersion: null into fe-build-manifest.json");
   return { version: 1, shell, plugins: inpagePluginFolders(root).map(({ name, folder }) => ({ name, codeHash: folderHash(folder) })) };
 }

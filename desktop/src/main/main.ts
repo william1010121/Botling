@@ -19,7 +19,7 @@ import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNat
 import { windowPicture } from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
-import { allowInlineVisualNavigation, CHAT_CSP, CHAT_FILES, preloadFiles, rendererFiles, rendererResponse } from "./renderer-loading";
+import { allowInlineVisualNavigation, allowShellChatNavigation, CHAT_CSP, CHAT_FILES, preloadFiles, rendererFiles, rendererResponse } from "./renderer-loading";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, updateChannel, Updater } from "./updates";
@@ -491,7 +491,7 @@ app.on("web-contents-created", (_, contents: WebContents) => {
     const parent = details.frame?.parent ?? null;
     let allowed = false;
     if (details.url === CHAT_URL || details.url.startsWith(`${CHAT_URL}?`)) {
-      allowed = (!hasNativeEditorHost(contents)||details.url.startsWith(`${CHAT_URL}?panel=`)) && parent === mainFrame && (!initiator || initiator === mainFrame);
+      allowed = allowShellChatNavigation({ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost(contents), shell: mainFrame });
     } else if (isInlineVisualUrl(details.url)) {
       allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
     } else if (details.url.startsWith(PAGE_PREFIX)) {

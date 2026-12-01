@@ -119,6 +119,13 @@ test("renderer-wiring: column order mirrors App.tsx", () => {
   assert.deepEqual(keysAfter("renderer-wiring", "desktop/test/fixtures/column-layout/entry.tsx", without(['<ColumnDivider column="browser" />', ""])), ["column-order"]);
 });
 
+test("main-wiring: the app chat navigation uses the guard and real Electron inputs", () => {
+  assert.deepEqual(keysAfter("main-wiring", M, without(["      allowed = allowShellChatNavigation(", "      const allowedBySomethingElse = allowShellChatNavigation("])),
+    ["shell-chat-navigation"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost(contents), shell: mainFrame",
+    "navigation: details, chatUrl: CHAT_URL, native: false, shell: parent"])), ["shell-chat-navigation-input"]);
+});
+
 test("main-wiring: startup order, paint chain, hardening, windows", () => {
   const startup = "desktop/src/main/startup.ts";
   assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);

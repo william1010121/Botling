@@ -11,7 +11,7 @@ import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-
 
 export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.read", "chat.shown", "doctor.run", "worker.cwd", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
-  "plugins.secret", "workflow.panel", "workflow.plan", "workflow.action",
+  "plugins.secret",
 ]);
 export function servedAsReq(type: CommandType): boolean {
   const kind = routeOf(type).kind;

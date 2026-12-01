@@ -1,5 +1,4 @@
-// The front end's connection-state machine (protocol v1 §13.3): the only states the UI may show. M1 has one server, so
-// the states that need a roster or other machines ("machine stale", "gone", "needs pairing") never occur here (M2).
+// The front end's connection-state machine (protocol v1 §13.3): the only states the UI may show.
 //
 // The shown state is derived from a few facts, in this order:
 //   update required    welcome.minFeVersion is above this front end (or no common protocol); final until a reload

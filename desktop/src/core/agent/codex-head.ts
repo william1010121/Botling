@@ -96,6 +96,7 @@ export class CodexThreads {
 export interface CodexHeadConfig {
   /** The bot tools (core/bot-tools.ts: the browser pane, the Note): the coordinator's and its workers'. */
   browser?: BotToolRunner;
+  workflow?: boolean;
   restartWorkers?: WorkerRecord[];
   /** After an explicit restart (its time): the workers the ledger says it interrupted are checked and resumed. */
   restartRecovery?: number;
@@ -118,7 +119,6 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
-  pipelineAccess?: "read" | "write";
   workerNotify?: (args: Record<string, unknown>) => unknown;
   workerInstructionsFor?: () => string;
   model?: string | null;
@@ -186,7 +186,7 @@ export class CodexHead implements HeadAdapter {
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
-      workerNotify: config.workerNotify, pipelineAccess: config.pipelineAccess, asyncOutput: outputs => this.perform(outputs),
+      workerNotify: config.workerNotify, workflow: config.workflow, asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
       restoredWorkers: config.workerInstructions && !config.workerCore ? config.threads.workers(config.sessionId) : [],
@@ -218,9 +218,8 @@ export class CodexHead implements HeadAdapter {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.read(chunk));
-    const pipeline = !!this.config.pipelineAccess;
     child.stderr.on("data", (chunk: string) => {
-      if (!pipeline) this.stderrTail = (this.stderrTail + chunk).slice(-8_000);
+      this.stderrTail = (this.stderrTail + chunk).slice(-8_000);
     });
     child.stdin.on("error", () => { /* EPIPE once it exited */ });
     let reported = false;
@@ -233,18 +232,15 @@ export class CodexHead implements HeadAdapter {
       this.buffer = "";
       this.stopEditors();
       this.exitedResolve();
-      // Pipeline failures use the app's safe protocol messages. Engine stderr stays out of the run.
-      const reason = pipeline ? this.failure ?? (extra || undefined) : undefined;
-      const stderr = pipeline ? "" : [this.failure, this.stderrTail.trim(), extra].filter(Boolean).join("\n");
+      const stderr = [this.failure, this.stderrTail.trim(), extra].filter(Boolean).join("\n");
       // Its workers' turns went with it: their runs end (failed), and their reports wait in the journal for the next head.
-      this.perform(this.session.exited(reason ?? stderr));
+      this.perform(this.session.exited(stderr));
       this.handlers.onExit({
-        code: !pipeline && this.failure ? 1 : code, signal, stderr, ...(reason ? { reason } : {}),
+        code: this.failure ? 1 : code, signal, stderr,
         expected: this.expected, silent: !this.printed,
       });
     };
-    child.once("error", (error) => report(null, null, pipeline
-      ? "Codex could not launch its app-server." : cliStartError("codex", this.config.command, error)));
+    child.once("error", (error) => report(null, null, cliStartError("codex", this.config.command, error)));
     child.once("close", (code, signal) => report(code, signal));
     this.perform(this.session.start());
   }

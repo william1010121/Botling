@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeFileAtomic } from "./durable/atomic";
 import { readJSON } from "./store/bot-store";
 import { characterPrefix } from "./briefing";
+import type { WorkflowRun } from "../contract/workflow";
 import { Layout } from "./store/workspace";
 
 /** The shapes new projects get, in order (`Workspace.avatars`, the main bot's circle left out). */
@@ -107,9 +108,10 @@ export function folderURLText(folder: string): string {
  * Adds a row to projects.json (1.x's format: {id, name, folder as a file URL, avatar}; a bot of its own
  * also its `job`, and the `plugin` that made it), keeping the rows and keys there.
  */
-export function saveProjectRow(root: string, row: { id: string; name: string; folder: string; avatar: string; job?: string; plugin?: string; parent?: string; createdAt?: number; handoff?: string; delegation?: "onRequest"; instructionsFile?: string; ephemeral?: boolean }) {
+export function saveProjectRow(root: string, row: { id: string; name: string; folder: string; avatar: string; job?: string; plugin?: string; parent?: string; createdAt?: number; handoff?: string; delegation?: "onRequest"; instructionsFile?: string; ephemeral?: boolean; workflow?: WorkflowRun }) {
   const rows = projectRows(root);
-  rows.push({ id: row.id, name: row.name, folder: folderURLText(row.folder), avatar: row.avatar, ...(row.job !== undefined ? { job: row.job } : {}), ...(row.plugin ? { plugin: row.plugin } : {}), ...(row.parent ? { parent: row.parent, ...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}), ...(row.handoff ? { handoff: row.handoff } : {}) } : {}), ...(row.delegation ? { delegation: row.delegation } : {}), ...(row.instructionsFile ? { instructionsFile: row.instructionsFile } : {}), ...(row.parent && row.ephemeral ? { ephemeral: true } : {}) });
+  rows.push({ id: row.id, name: row.name, folder: folderURLText(row.folder), avatar: row.avatar, ...(row.job !== undefined ? { job: row.job } : {}), ...(row.plugin ? { plugin: row.plugin } : {}), ...(row.parent ? { parent: row.parent, ...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}), ...(row.handoff ? { handoff: row.handoff } : {}) } : {}), ...(row.delegation ? { delegation: row.delegation } : {}), ...(row.instructionsFile ? { instructionsFile: row.instructionsFile } : {}), ...(row.parent && row.ephemeral ? { ephemeral: true } : {}),
+    ...(row.parent && row.workflow ? { workflow: row.workflow } : {}) });
   mkdirSync(root, { recursive: true });
   writeFileAtomic(Layout.projectsFile(root), JSON.stringify(rows));
 }

@@ -110,6 +110,7 @@ export interface DbBotStoresOptions {
    * called for a write that failed. An observer that throws does not change the write's outcome.
    */
   onCommitted?: (botId: string, directory: string) => void;
+  onRetireExports?: (directory: string) => void;
 }
 
 /** One server.db's bot stores: shared caches, one read connection, writes through the writer. */
@@ -128,6 +129,9 @@ export class DbBotStores {
     state.directory = directory;
     return new DbBotStore(this, state, botId, directory);
   }
+
+  /** @internal */
+  retireExports(directory: string): void { this.options.onRetireExports?.(directory); }
 
   /** @internal */
   read(): Db {
@@ -191,6 +195,8 @@ export class DbBotStore implements BotStore {
     readonly botId: string,
     readonly directory: string,
   ) {}
+
+  retireExports(): void { this.host.retireExports(this.directory); }
 
   /** Resolves once this bot's writes submitted so far are committed; rejects with the failure that stopped them. */
   durable(): Promise<void> { return settle(this.state); }

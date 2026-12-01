@@ -6,9 +6,6 @@ import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
 import { capabilitiesOf } from "../agent/capabilities";
-import { pipelineCapabilities } from "../agent/pipeline-access";
-import { appTools } from "../app-tools/registry";
-import { workspaceRead } from "../app-tools/read";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp-head";
 import { codexWorkerConfig } from "../agent/codex-types";
@@ -19,9 +16,6 @@ import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
-import type { MonitorEvent } from "../pipeline-runner/monitor";
-import type { ResolvedStep } from "../pipeline-runner/spec";
-import { isPipelineTool } from "../pipeline-runner/tools";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
@@ -40,6 +34,7 @@ import type { SubagentHistory } from "../store/subagent-store";
 import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
+import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
 import { WorkerCore, WorkerLedger, workerNoteLine, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { projectWorker } from "../worker-projection";
 import { BotContext } from "./context";
@@ -92,7 +87,7 @@ export class BotWorkers {
   private prompts(): BotPrompts { return this.host.prompts(); }
   private sessionStart(resume: boolean, prompts: BotPrompts): SessionStart { return this.host.headRun.sessionStart(resume, prompts); }
   private emitSteps(turn: Turn) { this.host.emitSteps(turn); }
-  private recordOutage(arg: { turnFailed?: boolean; subagents?: string[]; lostSession?: string | null }) { this.host.progress.recordOutage(arg); }
+  private recordOutage(arg: Parameters<Bot["progress"]["recordOutage"]>[0]) { this.host.progress.recordOutage(arg); }
   private addBackgroundTask(id: string, kind: BackgroundKind, title: string) { this.host.addBackgroundTask(id, kind, title); }
   private endSubagentTasks(ownerId: string) { this.host.tasks.endSubagentTasks(ownerId); }
   private endBackground(id: string, status: string, summary: string | null) { this.host.endBackground(id, status, summary); }
@@ -253,8 +248,7 @@ export class BotWorkers {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
-    const core = new WorkerCore({
-      ...options, adapters: [...options.adapters, ...extra],
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile),
       advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
@@ -275,7 +269,7 @@ export class BotWorkers {
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
-    // Once the facade that asked for it is made (it may be made while this bot is).
+    registerWorkflowWorkers(this.owner.profile, coordinator, core);
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
     queueMicrotask(() => core.projectAll());
     return core;
@@ -283,7 +277,7 @@ export class BotWorkers {
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
-    return this.options.launch?.().claudeWorkers !== "native";
+    return !!this.profile.workflow || this.options.launch?.().claudeWorkers !== "native";
   }
 
   ensureClaudeWorkers(): ClaudeWorkers {
@@ -341,36 +335,6 @@ export class BotWorkers {
     };
   }
 
-  pipelineWorker(step: ResolvedStep, id: string, cwd: string, directory: string, projected: (record: WorkerLedgerRecord) => void,
-    observed: (event: MonitorEvent) => void): WorkerCore {
-    const sink = (item: HeadItem) => {
-      if (item.kind === "toolResult") observed({ failed: item.failed });
-      if (item.kind === "permission") core.answer(item.requestId, false, item.input, "Outside the approved pipeline tool scope.");
-    };
-    const adapter = this.foreignAdapter(step.engine, () => id, sink, { step, cwd, directory });
-    const ledger = new WorkerLedger(join(directory, "worker-ledger.json"), {}, true);
-    const core = new WorkerCore({
-      adapters: [adapter], store: {
-        save: records => ledger.save(records),
-        load: () => {
-          const records = ledger.load();
-          if (records.length > 1 || records.some(record => record.id !== id || record.ownerSessionId !== id ||
-            record.engine !== step.engine || record.adapter !== adapter.kind)) throw new Error("Pipeline worker ledger identity mismatch.");
-          return records;
-        },
-      },
-      port: { ack: "none", deliver: () => "taken" }, sink: { item: sink },
-      ownerSessionId: () => id, newId: () => id, closeReason: () => "restart", confirmClose: true,
-      advertisedModel: (engine, model) => step.engine === engine && step.model === model,
-      projected, log: () => {},
-    });
-    return core;
-  }
-
-  pipelineCanResume(record: WorkerLedgerRecord): boolean {
-    return record.adapter !== "claude-process" || record.engineData.sessionStarted === true;
-  }
-
   private workerModels(engine: Engine, choices: ReturnType<Bot["choices"]>) {
     return defaultWorkerModel(engine, undefined, {
       ...choices,
@@ -379,39 +343,14 @@ export class BotWorkers {
     });
   }
 
-  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: HeadItem) => void,
-    pipeline?: { step: ResolvedStep; cwd: string; directory: string }) {
-    const autoApprove = pipeline?.step.access === "write" && pipelineCapabilities(engine).workspaceWrite === "unsandboxed";
-    if (engine === "claude") {
-      const options = this.claudeOptions();
-      if (!pipeline) return new ClaudeWorkerAdapter(options, (c,h) => new ClaudeHead(c,h));
-      const read = workspaceRead(pipeline.cwd);
-      const tools = appTools("codex").filter(tool => tool.name === "app_read");
-      const adapter = new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
-        (config, handlers) => autoApprove
-          ? new ClaudeHead({ ...config, addDirs: [], autoMode: false, bypassPermissions: true, effort: pipeline.step.effort }, handlers)
-          : new ClaudeHead({
-              ...config, tools: [], allowedTools: [], harmlessTools: [], pipelineReadOnly: true,
-              appMcp: { server: "botling", tools }, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
-              autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
-            }, {
-              ...handlers,
-              onAppTool: async (name, args) => {
-                if (name !== "app_read") throw new Error("Unavailable to pipeline workers.");
-                const { success, payload } = read(args);
-                if (!success) throw new Error("Path unavailable in the approved workspace.");
-                return payload;
-              },
-            }));
-      return Object.assign(adapter, { cleanup: async (record: Readonly<WorkerLedgerRecord>) => adapter.stop(record) });
-    }
-    const home = pipeline?.directory ?? join(this.store.directory, "worker-profiles", engine);
+  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: HeadItem) => void) {
+    if (engine === "claude") return new ClaudeWorkerAdapter(this.claudeOptions(), (c,h) => new ClaudeHead(c,h));
+    const home = join(this.store.directory, "worker-profiles", engine);
     return new AgyAcpAdapter({
-      command: "", acpHome: home, workerEngine: engine, cwd: pipeline?.cwd ?? this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
+      command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
       workerBypassPermissions: () => {
-        if (pipeline) return autoApprove;
         const launch = this.options.launch?.();
         return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
       },
@@ -423,33 +362,17 @@ export class BotWorkers {
         const config = this.options.agyConfig?.(this.profile, worker);
         if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
         return new AgyAcpHead({
-          ...config, acpHome: pipeline ? worker.acpHome : join(config.acpHome, "workers", basename(worker.acpHome!)),
-          skillRoots: pipeline ? [] : start.skillRoots, addDirs: pipeline ? [] : this.owner.options.worktree?.()?.addDirs,
-          ...(pipeline ? { pipelineReadOnly: !autoApprove, browser: undefined, effort: pipeline.step.effort } : {}),
+          ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)),
+          skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs,
         }, handlers);
       }
       const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
-      if (!base || (!pipeline && !worker.workerNotify)) throw new Error("Codex worker runtime unavailable.");
+      if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
-        workerNotify: worker.workerNotify ?? (() => { throw new Error("Pipeline workers report through their final response."); }),
-        browser: worker.browser, ...(pipeline ? {
-          pipelineAccess: pipeline.step.access, autoMode: false, bypassPermissions: false, effort: pipeline.step.effort,
-          writableRoots: [], skillRoots: [], browser: undefined, workerFast: null,
-        } : {}),
+        workerNotify: worker.workerNotify, browser: worker.browser,
       }, { ...handlers,
-        onExit: pipeline ? exit => {
-          if (!exit.expected) {
-            const phase = head.session.threadId ? "turn" : "startup";
-            this.log(`Codex pipeline worker exited: pid=${head.pid} phase=${phase} code=${exit.code ?? "none"} signal=${exit.signal ?? "none"}`);
-          }
-          handlers.onExit({ ...exit, stderr: "" });
-        } : handlers.onExit,
         onItem: item => {
-          if (pipeline && item.kind === "result" && !item.ok) {
-            handlers.onItem({ ...item, error: "Codex Workflow turn failed.", text: "" });
-            return;
-          }
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {
@@ -460,7 +383,6 @@ export class BotWorkers {
     }, {
       item,
       defaults: () => {
-        if (pipeline) return { model: pipeline.step.model, effort: pipeline.step.effort };
         const choices = this.owner.choices();
         const { model } = this.workerModels(engine, choices);
         if (engine === "agy") return { model, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
@@ -480,13 +402,6 @@ export class BotWorkers {
    * Notes and change this bot's own (a worker only reads).
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
-    if (isPipelineTool(name)) {
-      const active = this.turn;
-      const current = () => !!active?.open && this.turn === active && !active.plugin && !active.guest &&
-        active.origin !== "tidy" && !this.shuttingDown;
-      if (caller !== "coordinator" || !active || !this.options.pipelineTool || !current()) throw new Error("Pipeline tools require an active coordinator.");
-      return this.options.pipelineTool(name, args, current, active.id);
-    }
     if (name === LIST_MODELS_TOOL) {
       if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
       const engine = args?.engine;
@@ -504,7 +419,7 @@ export class BotWorkers {
       this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
       return { engine, ...result };
     }
-    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
+    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
     return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });

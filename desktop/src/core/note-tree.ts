@@ -2,8 +2,11 @@
 // note into it (`matchTree`, `applyTree`). Moved out of note-db.ts (M7-S14a); `NoteDb` stays there, and note-db.ts still
 // exports every name it exported before.
 import { randomBytes } from "node:crypto";
+import type { NotePathStep } from "../contract/note-shapes";
 import type { StoreDb } from "./store-open";
 import { noteTree, routesThatCount, type BlockKind, type ExportItem, type TreeBlock, type TreeFork, type TreeItem, type TreeRoute } from "./note-cells";
+
+export type { NotePathStep } from "../contract/note-shapes";
 
 export const NOTE_SCHEMA = 1;
 export const ROOT = "root";
@@ -16,8 +19,6 @@ export interface BlockRow {
 export interface RouteRow { id: string; branch_id: string; name: string; sort_key: string; rev: number; implicit: number; deleted_at: number | null }
 export interface NoteRow { id: string; bot: string; rev: number; schema_version: number; mode: NoteMode; mode_reason: string | null; exported_text: string | null; exported_mtime: number | null; migrated_at: number | null }
 
-/** A step of where an item sits: the fork and the route of it the item is in. */
-export interface NotePathStep { fork: string; forkId: string; route: string; routeId: string }
 export interface OutlineBlock { id: string; kind: BlockKind; rev: number; first: string; lines: number }
 export interface OutlineFork { id: string; kind: "branch"; name: string; rev: number; routes: { id: string; name: string; rev: number; items: OutlineItem[] }[] }
 export type OutlineItem = OutlineBlock | OutlineFork;

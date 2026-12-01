@@ -100,8 +100,10 @@ export interface BotOptions {
   ledger: ProcessLedger;
   emit: (event: Event) => void;
   log: (line: string) => void;
+  workflowResume?: (bot: Bot) => void;
+  workflowCrash?: (bot: Bot) => Promise<void>;
+  workflowFinish?: (caller: Bot, args: Record<string, unknown>) => Promise<{ finished: true }>;
   /** No answer in this time counts as "Don't allow" (1.x: 10 minutes). */
-  pipelineTool?: (name: import("../pipeline-runner/tools").PipelineTool, args: Record<string, unknown>, current: () => boolean, turnId: string) => Promise<unknown>;
   approvalTimeoutMs: number;
   /** An idle head tidies and goes to sleep after this long. */
   idleMs: number;

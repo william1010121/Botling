@@ -52,7 +52,7 @@ export interface SlotEntry {
 }
 
 export interface PromptInput {
-  profile: Pick<BotProfile, "name" | "role" | "folder" | "memoryPath" | "job"> & { instructions?: string | null; id?: string; parent?: string | null };
+  profile: Pick<BotProfile, "name" | "role" | "folder" | "memoryPath" | "job" | "workflow"> & { instructions?: string | null; id?: string; parent?: string | null };
   /** A sub bot: its project bot's name, for what its prompt says about who it reports to. */
   parentName?: string | null;
   results?: ResultPublishing;
@@ -114,6 +114,7 @@ export interface PromptFlags {
   /** The bot is the main bot / a sub bot. */
   main: boolean;
   sub: boolean;
+  workflow: boolean;
   /** The app worktree the session stands in (never the main bot's, never the project folder itself). */
   tree: string | null;
   /** Results the engine may publish (Codex and Antigravity have no Artifact tool). */

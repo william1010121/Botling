@@ -8,69 +8,21 @@
 // host says so before the listener's plugin can ask anything (host.ts `announceNow`), so whatever it
 // reads is at least that new and no later change goes untold.
 import type { TaskView, WaitingView } from "../contract";
-import type { AgyWorker } from "./agy-usage-db";
+import type { AgyWorker } from "../contract/agy-usage";
+import type { BotSummary, CurrentChat, WorkspaceChange, WorkspaceKind, WorkspaceKinds } from "../contract/plugin-workspace";
 
-export const WORKSPACE_KINDS = ["bots", "tasks", "memory", "waiting", "results", "current"] as const;
-export type WorkspaceKind = (typeof WORKSPACE_KINDS)[number];
+export type { BotSummary, CurrentChat, WorkspaceChange, WorkspaceKind } from "../contract/plugin-workspace";
+
+export const WORKSPACE_KINDS: WorkspaceKinds = ["bots", "tasks", "memory", "waiting", "results", "current"];
 
 /** The event the host is sent when the workspace changed; a plugin listens with `workspace.onChange`. */
 export const WORKSPACE_EVENT = "workspace.changed";
-
-/** A bot as plugins see it. The main bot's id is "main", as in `bots.list`. */
-export interface BotSummary {
-  id: string;
-  name: string;
-  role: "main" | "manager" | "bot";
-  /** A sub bot's project bot (null: not a sub bot). */
-  parent: string | null;
-  /** The name of its folder (not the path). */
-  folder: string;
-  /** Its primary head. */
-  engine: "claude" | "codex" | "agy";
-  busy: boolean;
-  asleep: boolean;
-  /** The face's shape, which its avatar is drawn from (`face`). */
-  avatar: string;
-  pinned: boolean;
-  /** When it last did something (ISO time), if ever. */
-  lastActivity: string | null;
-  /** What it is for (a bot of its own), if it has a job. */
-  job: string | null;
-  /** Its subagents at work, and whether a guest bot answers in its chat now. */
-  subagents: number;
-  guest: boolean;
-  /** Its tool approvals waiting for the user. */
-  approvals: number;
-  /** The app's own words for its state: `key` says which dot to draw. */
-  status: { key: string; text: string };
-  /** The main bot's latest reply as written (cut at 400 characters); null for any other bot. */
-  lastReply: string | null;
-}
 
 /** Its memory.md's sections, as the whiteboard and Waiting on you read them. */
 export interface MemorySections { currentStatus: string[]; inProgress: string[]; decided: string[]; waitingOnYou: string[] }
 export interface DoneDayView { day: string; done: number; manual: number }
 export interface ResultLink { label: string; url: string }
 export interface PendingApproval { tool: string; text: string; at: string | null }
-
-/**
- * The chat the user has open in the main window (`workspace.current`; kind "current" in `onChange`, naming the bot
- * shown before and the one shown now). The renderer says so (`chat.shown`); null until it has, or with no chat shown.
- */
-export interface CurrentChat {
-  /** As in `bots` ("main": the main bot). */
-  botId: string;
-  /** Its primary head, as in `bots`. */
-  engine: "claude" | "codex" | "agy";
-  /** That head's session (Claude: the session id its log file is named by; Codex: the thread id); null: none started yet. */
-  sessionId: string | null;
-  /** Every head of the chat and its session, the primary first. */
-  heads: { engine: "claude" | "codex" | "agy"; sessionId: string | null }[];
-  /** What the main area shows of it: the chat, the Storage tab, a plugin's tab, or a subagent's run. */
-  view: "chat" | "storage" | "tab" | "subagent";
-  /** With view "tab": "<plugin>/<view id>"; otherwise null. */
-  tab: string | null;
-}
 
 /** What the main window last said it shows (`chat.shown`), by the core's bot id. */
 export interface ShownChat { botId: string; view: CurrentChat["view"]; tab: string | null }
@@ -100,9 +52,6 @@ export interface WorkspaceSource {
   /** The agy workers the agy head session `sessionId` started; absent: a world with no registry (plugins get []). */
   agyWorkers?(sessionId: string): AgyWorker[];
 }
-
-/** What `onChange` tells. */
-export interface WorkspaceChange { stamp: string; botIds: string[]; kinds: WorkspaceKind[] }
 
 /** Each bot's data as text, by kind: what a change is noticed by. */
 export type WorkspaceDigest = Record<string, Partial<Record<WorkspaceKind, string>>>;

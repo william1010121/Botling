@@ -15,7 +15,7 @@ import { FrameSplitter, packFrame } from "../../src/protocol/frame";
 import type { Message } from "../../src/protocol";
 import { MAX_BUNDLE_BYTES } from "../../src/contract/bundle-ref";
 import { ServerClient, localBundleFetcher, serverPaths, serverScriptFor, type CoreClientOptions } from "../../src/main-v3/server-client";
-import { unixDial } from "../../src/server/unix-dial";
+import { unixDial } from "../../src/fe-link/unix-dial";
 import { v3DataDir } from "../../src/main-v3/paths";
 import { FakeClock, FakeServer, flush, SRV_STREAM } from "./fe-link-harness";
 

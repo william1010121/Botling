@@ -3,7 +3,6 @@
 // engine-specific effort readers) must agree with it, so drift fails here until their cards migrate them to the table.
 import { describe, expect, it } from "vitest";
 import { ENGINE_CAPABILITIES, capabilitiesOf } from "../../src/core/agent/capabilities";
-import { pipelineCapabilities } from "../../src/core/agent/pipeline-access";
 import { agyWorkerRuntimeEnabled } from "../../src/core/agent/agy-capabilities";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
 import { CLAUDE_EFFORTS } from "../../src/core/agent/claude-worker-launch";
@@ -27,6 +26,7 @@ describe("ENGINE_CAPABILITIES", () => {
   });
 
   it("matches the contract's table of flags (docs/engine-contract.md §2)", () => {
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].forkContext)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].inTurnSteer)).toEqual([true, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].externalMcpOptIn)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
@@ -57,11 +57,6 @@ describe("ENGINE_CAPABILITIES", () => {
     for (const level of ["low", "medium", "high", "xhigh", "max"]) {
       expect(codexEffort(level) !== null, `codex ${level}`).toBe(ENGINE_CAPABILITIES.codex.effortLevels.includes(level as never));
     }
-  });
-
-  it("is what pipelineCapabilities reads", () => {
-    for (const engine of ENGINES) expect(pipelineCapabilities(engine)).toEqual({ workspaceWrite: ENGINE_CAPABILITIES[engine].workspaceWrite });
-    expect(ENGINES.map((e) => pipelineCapabilities(e).workspaceWrite)).toEqual(["unsandboxed", "sandboxed", "unsandboxed"]);
   });
 
   it("is what the Antigravity worker gate reads", () => {
@@ -122,8 +117,8 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
 
   it("has a row in this file for every boolean member added by E6 and E10-0 plus the earlier contract flags", () => {
     const known = new Set([
-      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "drawsComponents",
-      "workspaceWrite", "toolTransport", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
+      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "forkContext", "quotaProbe", "isolatedGit", "drawsComponents",
+      "toolTransport", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
       "promptCacheWindow", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
     ]);

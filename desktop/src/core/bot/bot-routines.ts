@@ -73,6 +73,7 @@ export class BotRoutines {
 
   /** routines.cron (made with the old bot.json routines, or the main bot's daily summary) and scheduled-routines.json beside it. */
   setUpRoutines() {
+    if (this.profile.workflow) return;
     const file = join(this.profile.folder, this.paths.routines);
     this.routineFile = new RoutineFile(file);
     this.scheduledStore = new ScheduledRoutineStore(join(dirname(file), "scheduled-routines.json"));

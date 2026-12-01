@@ -2,7 +2,30 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { preloadFiles, rendererFiles, rendererResponse } from "../../src/main/renderer-loading";
+import { allowShellChatNavigation, preloadFiles, rendererFiles, rendererResponse } from "../../src/main/renderer-loading";
+const chatUrl = "botling-chat://chat/chat.html";
+const parentChat = `${chatUrl}?passiveChat=1`;
+const shell = {}, child = {};
+const canNavigate = (url: string, native: boolean, parent: object | null, initiator?: object | null) =>
+  allowShellChatNavigation({ navigation: { url, frame: { parent }, initiator }, chatUrl, native, shell });
+
+it("allows only the exact Workflow parent URL or explicit panel query in a native shell", () => {
+  expect(canNavigate(parentChat, true, shell, shell)).toBe(true);
+  expect(canNavigate(`${chatUrl}?panel=plugin/view`, true, shell, shell)).toBe(true);
+  for (const url of [chatUrl, `${parentChat}&nativeHost=1`, `${parentChat}#other`, `${chatUrl}?panel`, `${chatUrl}?x=panel=1`]) {
+    expect(canNavigate(url, true, shell, shell), url).toBe(false);
+  }
+  expect(canNavigate(chatUrl, false, shell)).toBe(true);
+  expect(canNavigate(`${chatUrl}?x=panel=1`, false, shell)).toBe(true);
+  expect(canNavigate(`${chatUrl}/other`, false, shell)).toBe(false);
+});
+
+it.each([true, false])("derives the parent and initiator from the navigation event (native=%s)", native => {
+  expect(canNavigate(parentChat, native, shell, null)).toBe(true);
+  expect(canNavigate(parentChat, native, null, shell)).toBe(false);
+  expect(canNavigate(parentChat, native, child, shell)).toBe(false);
+  expect(canNavigate(parentChat, native, shell, child)).toBe(false);
+});
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {

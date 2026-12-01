@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
 import { connReduce, initialConn } from "../../src/fe-link/connection-state";
+import { IMMEDIATE_NOTICE } from "../../src/main-v3/adapter-types";
 import { noticeText, READ_COMMANDS } from "../../src/main-v3/renderer-adapter";
-import type { Message, StreamId } from "../../src/protocol";
+import { WelcomeServer, type ConnectionState, type Message, type StreamId } from "../../src/protocol";
 import { storeKeyOf } from "../../src/server/botlingd";
 import { BotlingdEngine } from "../../src/server/botlingd-engine";
 import type { EngineHost, TurnEngine } from "../../src/server/effects";
@@ -201,6 +202,36 @@ describe("BotlingdEngine: a step boundary keeps the text so far in the reply lin
     expect(fed).toEqual(["turn.started", "message.added", "turn.steps", "turn.steps"]);
   });
 
+});
+
+it("parses server status independently of the front-end connection state", () => {
+  const server = { id: "srv2", name: "Remote", since: null };
+  for (const state of ["live", "stale", "gone"]) {
+    expect(WelcomeServer.safeParse({ ...server, state })).toMatchObject({ success: true, data: { state } });
+  }
+  expect(WelcomeServer.safeParse({ ...server, state: "needs pairing" }).success).toBe(false);
+});
+
+describe("connection notices", () => {
+  const base = initialConn(0);
+
+  it("maps each connection state to its notice", () => {
+    expect(noticeText({ ...base, state: "connecting" })).toMatch(/^Connecting to the Botling server/);
+    expect(noticeText({ ...base, state: "live" })).toBeNull();
+    expect(noticeText({ ...base, state: "offline", asOf: new Date(2026, 0, 2, 3, 4).getTime() }))
+      .toMatch(/^Offline · as of 03:04\./);
+    expect(noticeText({ ...base, state: "catching up" })).toBe("Catching up…");
+    expect(noticeText({ ...base, state: "history restored" })).toMatch(/^This machine's history was restored from a backup/);
+    expect(noticeText({ ...base, state: "update required", minFeVersion: "3.9.1" })).toContain("(version 3.9.1 or later)");
+  });
+
+  it.each(["machine stale", "gone", "needs pairing", "unknown"])("shows fallback text for %s", (state) => {
+    expect(noticeText({ ...base, state: state as ConnectionState })).toBe(`Botling server: ${state}.`);
+  });
+
+  it("shows restore and update notices immediately", () => {
+    expect([...IMMEDIATE_NOTICE].sort()).toEqual(["history restored", "update required"]);
+  });
 });
 
 describe("the srv: stream and a restore", () => {

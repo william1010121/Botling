@@ -22,7 +22,7 @@ import { ContentService } from "./content";
 import { lineContentRef } from "./content/line-content";
 import { PluginContentRead } from "./content/plugin-read";
 import { effectCheckpointSink, ensureBot } from "./effects";
-import { BotExports } from "./exports";
+import { BotExports, botExportCallbacks } from "./exports";
 import { fixedIds } from "./fixed-ids";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LiveChannel } from "./live";
@@ -141,11 +141,9 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     settled: (botId) => stores.settled(botId),
     onError: (botId, error) => log(`exports of ${botId}: ${String((error as Error)?.message ?? error)}`),
   })), "exports", (exports) => exports.close());
-  const stores: DbBotStores = yield* lifetime.acquire("botStores", Effect.sync(() => new DbBotStores(store, {
-    onCommitted: (botId, directory) => exports.committed(botId, directory),
-  })), "bot stores", (stores) => stores.close());
-  yield* lifetime.finalize("botDurability", "bot stores", () => stores.durable());
   const opened = new Map<string, string>();
+  const stores: DbBotStores = yield* lifetime.acquire("botStores", Effect.sync(() => new DbBotStores(store, botExportCallbacks(opened, exports))), "bot stores", (stores) => stores.close());
+  yield* lifetime.finalize("botDurability", "bot stores", () => stores.durable());
   const coreEngine = new CoreEngine();
   // Installing a developer build (botling.dev): the script waits for this process and reopens the app on these folders.
   const shell = yield* lifetime.acquire("shell", Effect.sync(() => new ShellBridge({

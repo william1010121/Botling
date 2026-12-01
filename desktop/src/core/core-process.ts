@@ -29,6 +29,15 @@ import { ROUTINE_TICK_MS } from "./routines";
 
 type Env = Record<string, string | undefined>;
 
+// BOTLING_AGENT uses the historical value "claude" for the live runtime, including when it launches Codex.
+const LIVE_AGENT_MODE = "claude";
+const isLiveAgent = (env: Env) => env.BOTLING_AGENT === LIVE_AGENT_MODE;
+const cliTools = {
+  claude: { pathEnv: "BOTLING_CLAUDE_PATH", fakePathEnv: null },
+  codex: { pathEnv: "BOTLING_CODEX_PATH", fakePathEnv: "BOTLING_FAKE_CODEX" },
+};
+const cliCommand = (env: Env, tool: keyof typeof cliTools) => env[cliTools[tool].pathEnv] ?? tool;
+
 /** How long a quit waits for the awake bots' tidy (see `quitTidyMs` below). */
 export const QUIT_TIDY_MS = 10_000;
 
@@ -42,7 +51,6 @@ function allowedTools(tools: string[], session: SessionStart): string[] {
 
 function headConfigFor(env: Env, dataDir: string) {
   return (profile: BotProfile, session: SessionStart): HeadConfig => {
-    const kind = env.BOTLING_AGENT ?? "fake";
     // The subagents' model and their 1-hour prompt cache (AgentProcess.swift's `launchEnvironment`); one the
     // app's own environment sets is left as it is.
     const extra: Record<string, string> = { ...(session.pluginEnv ?? {}) };
@@ -72,10 +80,10 @@ function headConfigFor(env: Env, dataDir: string) {
       // Claude Code's auto mode and the rules for blocked calls the user allowed (AgentProcess.swift).
       ...claudeSessionPermissionConfig(session),
     };
-    if (kind === "claude") {
+    if (isLiveAgent(env)) {
       return {
         ...common,
-        command: env.BOTLING_CLAUDE_PATH ?? "claude",
+        command: cliCommand(env, "claude"),
         harmless: env.BOTLING_HARMLESS !== "0",
         harmlessTools: (env.BOTLING_HARMLESS_TOOLS ?? "").split(",").filter(Boolean),
         systemPrompt: session.systemPrompt,
@@ -103,7 +111,6 @@ function headConfigFor(env: Env, dataDir: string) {
  */
 function codexConfigFor(env: Env) {
   return (profile: BotProfile, session: SessionStartCodex, threads: CodexThreads): CodexHeadConfig => {
-    const kind = env.BOTLING_AGENT ?? "fake";
     const common = {
       cwd: profile.folder, sessionId: session.sessionId, resume: session.resume, threads,
       instructions: session.systemPrompt, workerInstructions: session.workerInstructions, ...(session.workerInstructionsFor ? { workerInstructionsFor: session.workerInstructionsFor } : {}),
@@ -120,7 +127,7 @@ function codexConfigFor(env: Env) {
       // Plugins' skills (engine-skills.ts), as Codex skills of its app-server.
       skillRoots: session.skillRoots ?? [],
     };
-    if (kind === "claude") return { ...common, command: env.BOTLING_CODEX_PATH ?? "codex" };
+    if (isLiveAgent(env)) return { ...common, command: cliCommand(env, "codex") };
     const script = env.BOTLING_FAKE_CODEX;
     if (!script) throw new Error("BOTLING_AGENT=fake needs BOTLING_FAKE_CODEX (path to fake-codex.mjs) for a Codex head.");
     return { ...common, command: process.execPath, prefixArgs: [script], env: { ELECTRON_RUN_AS_NODE: "1" } };
@@ -134,12 +141,13 @@ function codexConfigFor(env: Env) {
  */
 function engineCliFor(env: Env) {
   return (engine: "claude" | "codex"): EngineCli | null => {
-    if ((env.BOTLING_AGENT ?? "fake") === "claude") {
-      const command = engine === "claude" ? env.BOTLING_CLAUDE_PATH ?? "claude" : env.BOTLING_CODEX_PATH ?? "codex";
+    if (isLiveAgent(env)) {
+      const command = cliCommand(env, engine);
       return { file: resolveExecutable(command, childEnvironment()), args: [], env: {} };
     }
-    const script = env.BOTLING_FAKE_CODEX;
-    if (engine !== "codex" || !script) return null;
+    const { fakePathEnv } = cliTools[engine];
+    const script = fakePathEnv ? env[fakePathEnv] : undefined;
+    if (!script) return null;
     const fake = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("FAKE_CODEX_") && entry[1] !== undefined));
     return { file: process.execPath, args: [script], env: { ...fake, ELECTRON_RUN_AS_NODE: "1" } };
   };
@@ -147,22 +155,27 @@ function engineCliFor(env: Env) {
 
 /** The models the local Codex offers (`model/list`): the real CLI, or the fake app-server. */
 function codexModelsFor(env: Env) {
-  const kind = env.BOTLING_AGENT ?? "fake";
-  if (kind === "claude") return cachedModels(() => askModels({ file: env.BOTLING_CODEX_PATH ?? "codex" }));
+  if (isLiveAgent(env)) return cachedModels(() => askModels({ file: cliCommand(env, "codex") }));
   const script = env.BOTLING_FAKE_CODEX;
   return script ? cachedModels(() => askModels({ file: process.execPath, prefixArgs: [script], env: { ELECTRON_RUN_AS_NODE: "1" } })) : null;
 }
 
 function queryModelsFor(env: Env, dataDir: string) {
-  return modelDiscoveryService(async (engine, folder) => {
-    if ((env.BOTLING_AGENT ?? "fake") !== "claude") return discoveryFailure(engine, "unsupported", "Live discovery is disabled for the test runtime.");
-    if (engine === "agy") {
+  const query = {
+    claude: (cwd: string) => discoverModels("claude", { file: cliCommand(env, "claude"), cwd }),
+    codex: (cwd: string) => discoverModels("codex", { file: cliCommand(env, "codex"), cwd }),
+    agy: async () => {
       try {
         const command = resolveAgyRuntime(readSettings(Layout.settings(dataDir)), dataDir);
-        return await discoverModels(engine, { file: command });
-      } catch { return discoveryFailure(engine, "unavailable", "Configure and verify the official ACP runtime in Settings → Engines and subagents, then retry."); }
-    }
-    return discoverModels(engine, { file: engine === "claude" ? env.BOTLING_CLAUDE_PATH ?? "claude" : env.BOTLING_CODEX_PATH ?? "codex", cwd: folder });
+        return await discoverModels("agy", { file: command });
+      } catch {
+        return discoveryFailure("agy", "unavailable", "Configure and verify the official ACP runtime in Settings → Engines and subagents, then retry.");
+      }
+    },
+  };
+  return modelDiscoveryService(async (engine, folder) => {
+    if (!isLiveAgent(env)) return discoveryFailure(engine, "unsupported", "Live discovery is disabled for the test runtime.");
+    return query[engine](folder);
   });
 }
 
@@ -214,7 +227,7 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
   // The plugins shipped with the app (step M11): main names them, a headless core reads out/builtin-plugins.
   const builtinPlugins = env.BOTLING_BUILTIN_PLUGINS || join(outDir, "builtin-plugins");
   const checkCommand = env.BOTLING_CHECK_COMMAND ? env.BOTLING_CHECK_COMMAND : nodeLine(checkScript);
-  const real = env.BOTLING_AGENT === "claude" && env.BOTLING_CORE_PROBE !== "1";
+  const real = isLiveAgent(env) && env.BOTLING_CORE_PROBE !== "1";
   const queryModels = queryModelsFor(env, dataDir);
   return {
     ...(real ? { quotaRetriever: retrieveQuota } : {}),
@@ -254,8 +267,8 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     // Whether Claude's API answers again, while a bot waits for the network (BOTLING_NETWORK_PROBE_URL: another address, for tests).
     networkProbe: () => probeNetwork(env.BOTLING_NETWORK_PROBE_URL || probeEndpoint()),
     engineCli: engineCliFor(env),
-    ...((env.BOTLING_AGENT ?? "fake") === "claude" ? {
-      codexSkills: roots => discoverCodexSkills(env.BOTLING_CODEX_PATH ?? "codex", roots),
+    ...(isLiveAgent(env) ? {
+      codexSkills: roots => discoverCodexSkills(cliCommand(env, "codex"), roots),
     } : {}),
     codexModels: codexModelsFor(env),
     engineModels: (engine, profile) => queryModels(engine, profile.folder),

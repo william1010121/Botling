@@ -1,7 +1,6 @@
 // The content reference of a plugin's web bundle and the refusal that goes with it. Both sides use these: the renderer's row loader
 // (`renderer/shell/row-loader.ts`) and the main process's bundle readers (`main-v3/*`), so main never
 // imports renderer code. Pure: no I/O, no DOM, no Node built-ins.
-import { Sha256 } from "./sha256";
 
 /** The largest web bundle: the same cap the server keeps (server/content/plugin-bundle.ts) and `plugins.web` allows. */
 export const MAX_BUNDLE_BYTES = 5_000_000;
@@ -27,16 +26,22 @@ export class BundleRefusedError extends Error {
   constructor(message: string) { super(message); this.name = "BundleRefusedError"; }
 }
 
-const sha256Of = (bytes: Uint8Array): string => `sha256:${new Sha256().update(bytes).hex()}`;
-
 /**
  * Whether `text` is, as UTF-8, exactly the content `ref` names. Every consumer of a `BundleFetcher` asks this of what it got, so a
  * fetcher that skipped its own check (or a fake) cannot put other bytes in front of a frame.
  */
-export function bundleMatches(text: string, ref: string): boolean {
+export async function bundleMatches(text: string, ref: string): Promise<boolean> {
   if (typeof text !== "string" || !WEB_REF.test(ref)) return false;
   const bytes = new TextEncoder().encode(text);
-  return bytes.byteLength <= MAX_BUNDLE_BYTES && sha256Of(bytes) === ref;
+  if (bytes.byteLength > MAX_BUNDLE_BYTES) return false;
+  try {
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `sha256:${hex}` === ref;
+  } catch {
+    // An unavailable digest is a verification refusal. Callers must not fall back to unchecked source.
+    return false;
+  }
 }
 
 /** The bundle's text, checked against the reference. Rejects when it cannot be had; rejects with `BundleRefusedError` when it does not match. */

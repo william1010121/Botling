@@ -48,9 +48,9 @@ const call = (name: string) => fakeCommand({ type: "plugins.call", name, method:
 const byId = (type: string, id: string) => fakeCommand({ type, id, botId: BOT, messageId: "m", tabId: "t", url: "https://x.test/" });
 const PLUGIN_GRANT = { type: "plugin.grant", plugin: "my.plugin", codeHash: H1, tier: "write", reads: [], requests: [] } as Command;
 
-it("refuses attempts by an installed plugin to approve a workflow", () => {
-  const command = { type: "workflow.action", botId: "00000000-0000-4000-8000-000000000001",
-    request: "00000000-0000-4000-8000-000000000002", action: "approve" } as const;
+it("refuses attempts by an installed plugin to control a workflow", () => {
+  const command = { type: "workflow.control", botId: "00000000-0000-4000-8000-000000000001",
+    subBotId: "00000000-0000-4000-8000-000000000002", action: "stop" } as const;
   expect(grantAllows({ ...row(), author: "builtin" }, via(), command, NAME).ok).toBe(false);
 });
 

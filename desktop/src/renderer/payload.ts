@@ -8,6 +8,7 @@ import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
 import { characterURL, faceURL, type Look } from "./avatars";
 import { chatLinkMenu, menuItems, slashMenu } from "./plugin-commands";
+import { workflowCardView } from "./workflow-view";
 import { appSlashCommands } from "./discuss";
 
 /** What the chat frame needs besides the page's own state: turn states. */
@@ -194,7 +195,7 @@ const isOffered = (other: BotView) => other.role === "main" || isMaintainer(othe
 
 /** The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot. A /discuss room (`ephemeral`) is never one. */
 export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: string[]; allMentions: string[] } {
-  const bots = allBots.filter((other) => !other.ephemeral);
+  const bots = allBots.filter((other) => !other.ephemeral && !other.workflow);
   const callable = bots.filter((other) => other.id !== bot.id);
   const first = callable.filter(isOffered);
   const rest = callable.filter((other) => !isOffered(other));
@@ -252,6 +253,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     return {
       id: message.id,
       role: message.role,
+      ...(message.workflow ? { workflow: workflowCardView(message.workflow, message.text, Date.parse(message.time), bot.id, bots) } : {}),
       text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
       stamp: stamp(shown, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,

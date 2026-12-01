@@ -3,6 +3,9 @@
 // Follows the bridge convention from M7-S41 (`core/bot/context.ts`).
 import { join } from "node:path";
 import { ContractError, type BotView, type ChatSnapshot, type Event, type HeadsView, type MessageView, type ResultOf, type RoutineView, type SubagentRowView } from "../../contract";
+import { capabilitiesOf } from "../agent/capabilities";
+import { claudeEnvironment } from "../agent/runner";
+import { hasClaudeTranscript } from "../claude-files";
 import { backgroundTaskOutput } from "../background-work";
 import type { BackgroundTask } from "../background-tasks";
 import type { Bot } from "../bot";
@@ -10,7 +13,7 @@ import type { BotContext } from "./context";
 import { displayName, hasTwo, resolvePrimary, roundsText, type Engine } from "../heads";
 import { MAX_PAGE_BYTES, PAGE_BYTES, pageBack, sliceViews } from "../history-page";
 import type { BotStore } from "../store/bot-store";
-import type { ChatRecord } from "../store/records";
+import { isOpenQuestion, type ChatRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
 import type { SubagentBook, SubagentRecord } from "../subagents";
 import { addSample, speedView, type RequestEvent, type SpeedTotals } from "../token-speed";
@@ -115,7 +118,9 @@ export class BotViews {
   view(): BotView {
     const phases = this.members.map(bot => bot.phase);
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
+    const forkEngine = this.workflowForkEngine();
     return {
+      ...(forkEngine ? { workflowForkEngine: forkEngine } : {}),
       id: this.id,
       name: this.profile.name.slice(0, 200),
       role: this.profile.role,
@@ -133,6 +138,13 @@ export class BotViews {
       job: this.profile.job?.slice(0, 4_000) ?? null,
       ...(this.profile.parent ? { parent: this.profile.parent } : {}),
       ...(this.profile.ephemeral ? { ephemeral: true as const } : {}),
+      ...(this.profile.workflow ? {
+        workflow: { ...this.profile.workflow },
+        workflowProgress: {
+          waiting: this.records.some(record => record.role === "bot" && isOpenQuestion(record) && !record.sourceID),
+          latest: firstLine(this.records.findLast(record => record.role === "bot" && record.text.trim())?.text ?? "").slice(0, 200) || undefined,
+        },
+      } : {}),
       subagentRows: this.subagentRows(),
       guest: this.options.guest?.() ?? null,
       callIns: this.options.callIns?.() ?? [],
@@ -141,6 +153,15 @@ export class BotViews {
       lastActivity: this.records.length ? iso(this.records.at(-1)!.date) : null,
       tokenSpeed: this.tokenSpeed(),
     };
+  }
+
+  private workflowForkEngine(): Engine | undefined {
+    const parent = this.owner;
+    if (this.profile.role !== "manager" || this.profile.parent || this.profile.plugin || parent.shuttingDown ||
+      !capabilitiesOf(parent.engine).forkContext || !parent.session.started) return;
+    const config = parent.head?.nativeConfig;
+    const cwd = parent.options.worktree?.()?.cwd ?? parent.profile.folder;
+    if (hasClaudeTranscript(cwd, parent.session.sessionId, claudeEnvironment(config?.env))) return parent.engine;
   }
 
   /** The head turn's token speed: the member whose head last finished a request. */

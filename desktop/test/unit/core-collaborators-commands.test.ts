@@ -17,7 +17,7 @@ function commandsHost(overrides: Partial<Record<keyof CommandsHost, unknown>> = 
     get activated() { return state.activated; },
     epoch: "epoch-1", event: (event: unknown) => { events.push(event); }, log: vi.fn(), options: { dataDir: "/nowhere" }, seq: 0,
     bot: vi.fn(), botView: vi.fn(), bots: new Map(), checkBot: calls.checkBot, closeSubBot: vi.fn(), discussSubBot: vi.fn(), mainBot: () => null,
-    makeBot: vi.fn(), order: [], profiles: [], removeBot: vi.fn(),
+    makeBot: vi.fn(), makeSubBot: vi.fn(), order: [], profiles: [], removeBot: vi.fn(),
     agentMessageCommand: vi.fn(), agentStopCommand: vi.fn(), agentTargets: vi.fn(), agentView: vi.fn(), agents: {}, groupAgents: vi.fn(), moveAgent: vi.fn(),
     maintainer: { revertPlugin: calls.revertPlugin, removePlugin: vi.fn() }, pluginStore: {}, plugins,
     attachmentFile: vi.fn(), language: vi.fn(), pending: {}, send: calls.send,
@@ -25,7 +25,7 @@ function commandsHost(overrides: Partial<Record<keyof CommandsHost, unknown>> = 
     componentInfos: vi.fn(), components: {}, componentsTick: vi.fn(), developerProject: vi.fn(), pinOwner: vi.fn(), reportComponent: vi.fn(), reportFeedback: vi.fn(), scanComponents: vi.fn(),
     calledInAnswer: vi.fn(), calledInGroupAnswer: vi.fn(), calledInPick: vi.fn(),
     addProject: vi.fn(), imported: [], projectFiles: {},
-    agyInstaller: {}, doctor: {}, pipelines: {}, skills: {}, storage: {}, usage: {},
+    agyInstaller: {}, doctor: {}, skills: {}, storage: {}, usage: {},
     ...overrides,
   };
   // `members` keeps its getter (`activated`), so it is passed on as it is, not spread.

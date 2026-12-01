@@ -8,6 +8,8 @@ import { ENGINES, isEngine, makeHeads, headsJSON, type Engine } from "./heads";
 
 import { EFFORT_LEVELS, EFFORTS_BY_ENGINE, type EffortLevel } from "../contract/efforts";
 export { EFFORT_LEVELS, EFFORTS_BY_ENGINE, type EffortLevel };
+const DEFAULT_ENGINE = "claude";
+
 export type EngineModels = Record<Engine, string | null>;
 export type EngineEfforts = Record<Engine, EffortLevel | null>;
 const levelFor = (engine: Engine, value: unknown): EffortLevel | null => (EFFORTS_BY_ENGINE[engine] as readonly unknown[]).includes(value) ? value as EffortLevel : null;
@@ -39,7 +41,7 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 export function engineDefaultsFor(raw: Record<string, unknown>): EngineDefaults {
   const list = Array.isArray(raw.defaultEngines) ? raw.defaultEngines.filter(isEngine) : [];
   const engines = ENGINES.filter((engine) => list.includes(engine));
-  if (!engines.length) engines.push("claude");
+  if (!engines.length) engines.push(DEFAULT_ENGINE);
   const models = raw.defaultEngineModels && typeof raw.defaultEngineModels === "object" ? raw.defaultEngineModels as Record<string, unknown> : {};
   const efforts = raw.defaultEfforts && typeof raw.defaultEfforts === "object" ? raw.defaultEfforts as Record<string, unknown> : {};
   return {
@@ -116,12 +118,12 @@ export function seedBotChoices(raw: Record<string, unknown>, setSetting: (key: s
   const touched = ["defaultEngines", "defaultPrimaryEngine", "defaultEngineModels", "defaultEfforts"].some((key) => raw[key] !== undefined);
   if (!touched) return;
   const choices = botChoicesFromDefaults(engineDefaultsFor(raw));
-  if (choices.engines.length > 1 || choices.engines[0] !== "claude" || choices.primary) {
+  if (choices.engines.length > 1 || choices.engines[0] !== DEFAULT_ENGINE || choices.primary) {
     // The bot follows the app's primary (answerWith left out) until it picks one of its own.
     setSetting("heads", headsJSON(makeHeads(choices.engines, null, { codexModel: choices.codexModel })));
     setSetting("engine", choices.primary ?? choices.engines[0]);
   } else if (choices.codexModel) {
-    setSetting("heads", headsJSON(makeHeads(["claude"], null, { codexModel: choices.codexModel })));
+    setSetting("heads", headsJSON(makeHeads([DEFAULT_ENGINE], null, { codexModel: choices.codexModel })));
   }
   if (choices.model) setSetting("model", choices.model);
   if (ENGINES.some((engine) => choices.efforts[engine])) setSetting("efforts", Object.fromEntries(ENGINES.flatMap((engine) => (choices.efforts[engine] ? [[engine, choices.efforts[engine]]] : []))));

@@ -9,7 +9,7 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { openReaderDb } from "./connection";
-import { backupDb, openDb, type SqlRow } from "./sqlite";
+import { backupDb, openDb, type Db, type SqlRow } from "./sqlite";
 
 export type BackupKind = "daily" | "pre-migration" | "manual";
 
@@ -30,7 +30,7 @@ export const PRE_MIGRATION_FULL_COPY_MAX_BYTES = 2 * 1024 ** 3;
 /** The `meta` key that marks a conversations-only file (never a whole server.db); `restore` refuses such a file. */
 export const CONVERSATIONS_ONLY_KEY = "conversationsOnly";
 /** The tables a conversations-only backup holds. */
-const CONVERSATION_TABLES = ["bots", "messages"] as const;
+const CONVERSATION_TABLES = ["bots", "messages", "message_payloads"] as const;
 
 const CONVERSATIONS_NAME = /^server-[a-z-]+-\d{8}T\d{6}Z-conversations(?:-\d+)?\.db$/;
 /** Whether a backup file is a conversations-only copy (by its name `server-<kind>-<stamp>-conversations.db`). */
@@ -127,8 +127,28 @@ export async function takePreMigrationBackup(file: string, backupsDir: string, o
 
 const PAGE = 2_000;
 
+function copyRows(target: Db, table: typeof CONVERSATION_TABLES[number], rows: SqlRow[]): void {
+  for (const row of rows) {
+    const entries = Object.entries(row);
+    const cols = entries.map(([column]) => column);
+    target.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+      .run(...entries.map(([, value]) => value));
+  }
+}
+
+function copyMessagePages(source: Db, target: Db, table: "messages" | "message_payloads"): void {
+  const first = source.prepare(`SELECT * FROM ${table} ORDER BY botId, msgId LIMIT ?`);
+  const next = source.prepare(`SELECT * FROM ${table} WHERE (botId, msgId) > (?, ?) ORDER BY botId, msgId LIMIT ?`);
+  let rows = first.all(PAGE);
+  while (rows.length > 0) {
+    copyRows(target, table, rows);
+    const last = rows[rows.length - 1];
+    rows = next.all(last.botId, last.msgId, PAGE);
+  }
+}
+
 /**
- * Copies the `bots` and `messages` tables of the database `file` into a new, small database `dest` (atomically placed),
+ * Copies the conversation tables of database `file` into a small database `dest` (atomically placed),
  * from one read transaction, so the copy is the state of one committed moment. The file says what it is
  * (`meta.conversationsOnly`, when: `backupAt`, and the source's schema version) and holds no `streams`, so it is not a
  * server.db and `restore` refuses it.
@@ -146,21 +166,11 @@ async function conversationsBackupFile(file: string, dest: string, takenAt: numb
     }
     target.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID");
     target.exec("BEGIN");
-    const copy = (table: string, rows: SqlRow[]): void => {
-      for (const row of rows) {
-        const cols = Object.keys(row);
-        target.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => row[c]));
-      }
-    };
-    copy("bots", source.prepare("SELECT * FROM bots").all());
-    let last: [string, string] | null = null;
-    for (;;) {
-      const rows: SqlRow[] = last
-        ? source.prepare("SELECT * FROM messages WHERE (botId, msgId) > (?, ?) ORDER BY botId, msgId LIMIT ?").all(last[0], last[1], PAGE)
-        : source.prepare("SELECT * FROM messages ORDER BY botId, msgId LIMIT ?").all(PAGE);
-      if (!rows.length) break;
-      copy("messages", rows);
-      last = [String(rows[rows.length - 1].botId), String(rows[rows.length - 1].msgId)];
+    copyRows(target, "bots", source.prepare("SELECT * FROM bots").all());
+    copyMessagePages(source, target, "messages");
+    // The source may predate the payload migration. Copy parents first for the foreign key.
+    if (source.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message_payloads'").get()) {
+      copyMessagePages(source, target, "message_payloads");
     }
     const meta = target.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
     meta.run(BACKUP_AT_KEY, String(Math.floor(takenAt)));

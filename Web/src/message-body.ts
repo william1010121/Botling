@@ -1,4 +1,4 @@
-import { mountInlineWorkflows } from "./inline-workflow";
+import { workflowCard } from "./workflow-card";
 import { inlineCard } from "./inline-card";
 import { findMessageRow } from "./message-navigation";
 import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
@@ -18,19 +18,29 @@ import { liveElement, stepsElement } from "./steps";
 import type { ChatState, ComponentInfo, DisplayView, FileView, MessageView, StepView } from "./types";
 import { escapeHTML, queuedBadge } from "./util";
 
-// Notice labels identify the app's install and pipeline confirmation presentation.
-function confirmationKind(message: MessageView): "approval" | "install" | undefined {
-  if (message.role !== "notice" || message.choices?.length !== 2) return;
+// Notice labels identify the app's install confirmation presentation.
+function installConfirmation(message: MessageView): boolean {
+  if (message.role !== "notice" || message.choices?.length !== 2) return false;
   const [primary, secondary] = message.choices;
-  if (primary?.label === "Run pipeline" && secondary?.label === "Decline" &&
-      /^Pipeline (?:retry )?approval\n/.test(message.text)) return "approval";
-  if (primary?.label === "Install" && secondary?.label === "Don't install") return "install";
+  return primary?.label === "Install" && secondary?.label === "Don't install";
 }
 
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
-  const confirmation = confirmationKind(message);
+  if (message.workflow && botId) {
+    const view = message.workflow;
+    bubble.classList.add("workflow-bubble");
+    const act = (action: "open" | "stop" | "continue" | "remove") => post({ type: "workflowCard", botID: botId, messageID: message.id, action });
+    bubble.append(workflowCard(view, {
+      open: () => act("open"),
+      stop: () => act("stop"),
+      resume: () => act("continue"),
+      remove: () => act("remove"),
+    }));
+    return bubble;
+  }
+  const confirmation = installConfirmation(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));
   if (message.steps?.length) bubble.append(stepsElement(message.id, message.steps, message.earlier === true));
   const displays = (message.displays ?? (message.display ? [message.display] : []))
@@ -52,17 +62,15 @@ export function botBody(message: MessageView, components: Record<string, Compone
   let from = 0;
   let pieces = 0;
   const appendText = (to: number) => {
-    let piece = message.text.slice(from, to);
-    if (confirmation === "approval" && from === 0) piece = piece.replace(/^Pipeline (?:retry )?approval\n\n/, "");
+    const piece = message.text.slice(from, to);
     from = to;
     if (!piece.trim()) return;
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
     enhanceMarkdownCards(text, message.streaming === true && to === message.text.length);
-    const workflow = message.role === "bot" && !message.streaming && mountInlineWorkflows(text, botId);
     // A long bot reply folds behind an expand control (long-reply.ts); one with a chart card in it is read whole.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, workflow || overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -169,10 +177,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
     bubble.append(open);
   }
   if (confirmation) {
-    const title = confirmation === "install" ? t("card.install")
-      : t(message.text.startsWith("Pipeline retry ") ? "wfcard.retryReview" : "wfcard.nativeApproval");
     bubble.append(inlineCard({
-      kind: confirmation, icon: confirmation === "approval" ? "shield" : "puzzle", title,
+      kind: "install", icon: "puzzle", title: t("card.install"),
       state: message.open ? "pending" : "idle", body: [...bubble.childNodes],
     }));
   }
@@ -354,7 +360,7 @@ export function ignoredQuestion(message: MessageView): HTMLElement {
 /** The question's options: the 「choices」 component, or plain buttons without one. */
 function choicesElement(message: MessageView, components: Record<string, ComponentInfo>): HTMLElement {
   const choices = message.choices!;
-  const confirmation = confirmationKind(message);
+  const confirmation = installConfirmation(message);
   const onAnswer = message.open
     ? (answer: ComponentAnswer) => {
         const action = answerAction(message.id, answer);

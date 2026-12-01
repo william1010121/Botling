@@ -3,10 +3,10 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { type ApprovalAskView, type PluginsView, type PluginView, type ResultOf } from "../../contract";
-import { type StreamId } from "../../protocol";
+import type { JSONValue } from "../../contract/json-value";
+import type { LineContentRef, MessageDecoration as PluginDecoration } from "../../contract/plugin-chat-shapes";
 import { type Overrides } from "../../contract/shortcuts";
 import { type HostCommand, type HostTiming } from "./host-client";
-import { type JSONValue } from "./manifest";
 import { type Sealer } from "./secrets";
 import { type WorkspaceSource } from "../workspace";
 import { type AppWorld } from "./app-seam";
@@ -25,12 +25,11 @@ export type AppAnswer = { index: number } | { text: string };
 export interface PluginStatusItem { id: string; text: string; icon: string | null; tooltip: string | null; command: string | null }
 /** A chat as a plugin may read it (`chat.messages`): its newest lines as kept, its name and unread count. `tasks` is always empty (task cards were removed in 2.5). */
 export interface PluginChat { botId: string; name: string; unread: number; messages: unknown[]; tasks: never[] }
-/** What a plugin's web part draws among a chat's messages (`chat.decorate`, chat extension v2). */
-export interface MessageDecoration { plugin: string; key: string; fold?: string[]; after?: string; under?: string; data?: JSONValue }
+/** A plugin decoration with its owner attached and obsolete task references discarded. */
+export type MessageDecoration = Omit<PluginDecoration, "tasks" | "data"> & { plugin: string; data?: JSONValue };
 /** The components of a bot's note insert menu (`notes.components`). */
 export interface NoteComponents { folder: string; readOnly: boolean; components: NoteComponent[] }
-/** A reference to a content item as plugins get it (`content.read`): owner, hash and the entry that holds it. */
-export interface LineContentRef { owner: string; id: string; entry: { stream: StreamId; seq: number } }
+export type { LineContentRef } from "../../contract/plugin-chat-shapes";
 
 /** What the core lends the plugins. */
 export interface PluginWorld {
@@ -106,8 +105,8 @@ export interface PluginWorld {
   createBot(plugin: string, title: string, name: string, job: string, avatar: string | undefined, more?: PluginBotExtras): BotInfo & { created: boolean };
   /** Botling 3 content read/fetch (`content.read`, `content.fetch`). Absent in 2.x. */
   content?: {
-    read(ref: { owner: string; id: string; entry: { stream: StreamId; seq: number } }, offset: number, length: number): Promise<Uint8Array>;
-    fetch?(storageDir: string, ref: { owner: string; id: string; entry: { stream: StreamId; seq: number } }): Promise<string>;
+    read(ref: LineContentRef, offset: number, length: number): Promise<Uint8Array>;
+    fetch?(storageDir: string, ref: LineContentRef): Promise<string>;
   };
   /**
    * Botling 3 only (M5-09): the content reference of the file a chat line's link names (the line's `content_names` row, its hash

@@ -22,7 +22,7 @@ export const V2_SECTIONS: V2SectionLayout = [
     "v2.work-heads",
     "v2.work-no-reply", "v2.work-no-reply-agy",
     "v2.work-blocked", "v2.work-blocked-codex", "v2.work-blocked-agy",
-    "v2.work-relay", "v2.work-sub",
+    "v2.work-relay", "v2.work-sub", "workflow.coordinator",
   ] },
   { section: "state", fragments: [
     "v2.state-memory", "v2.state-follow",

@@ -94,7 +94,7 @@ export interface WorkerRecord {
 }
 
 export interface CodexConfig {
-  pipelineAccess?: "read" | "write";
+  workflow?: boolean;
   workerNotify?: (args: Record<string, unknown>) => unknown;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   cwd: string;
@@ -154,7 +154,6 @@ export function writableRootsConfig(roots: readonly string[] | undefined): Recor
 export type Call =
   | { kind: "initialize" | "skillRoots" | "thread" | "turn" | "interrupt" | "other" }
   | { kind: "nativeSkills"; common: string }
-  | { kind: "pipelineConfig" }
   | { kind: "coordinatorInstructions"; thread: string }
   | { kind: "steer"; input: Input }
   | { kind: "restartCoordinatorRead"; turn: string }
@@ -174,7 +173,7 @@ export interface Approval {
 
 /** Codex's coordinator: no shell, no native subagents, no web search (`coordinatorConfig`). */
 export const COORDINATOR_CONFIG = { "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled" };
-export const PIPELINE_READ_TOOLS = codexDynamicTools(appTools("codex").filter(tool => tool.name === "app_read"));
+export const WORKFLOW_COORDINATOR_TOOLS = codexDynamicTools(appTools("codex", { workflow: true }));
 export const MANAGED_TOOLS: Record<string, unknown>[] = codexDynamicTools(appTools("codex"));
 /** The longest hand-off the worker core takes. */
 export const MAX_HANDOFF = 64_000;

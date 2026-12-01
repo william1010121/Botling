@@ -1,3 +1,4 @@
+import { WORKFLOW_FINISH_TOOL } from "../contract/workflow";
 import type { BotToolName, ToolCaller } from "./bot-tools";
 import type { RestartEntry } from './restart-continuation';
 import type { CommandMonitor } from "./agent/monitors";
@@ -446,7 +447,11 @@ export class Bot {
 
   ensureClaudeWorkers(): ClaudeWorkers { return this.workers.ensureClaudeWorkers(); }
 
-  botTool(name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> { return this.workers.botTool(name, args, caller); }
+  async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
+    if (name !== WORKFLOW_FINISH_TOOL) return this.workers.botTool(name, args, caller);
+    if (caller !== "coordinator" || !this.options.workflowFinish) throw new Error("Only a workflow coordinator can finish a workflow.");
+    return this.options.workflowFinish(this, args);
+  }
 
   private workerReport(text: string, workerId?: string): boolean { return this.workers.workerReport(text, workerId); }
 

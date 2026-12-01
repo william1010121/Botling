@@ -1,8 +1,10 @@
 // A built-in plugin updated in the running app (src/core/plugins/overrides.ts, registry.ts `rescan`, scripts/push-builtin-plugin.mjs):
 // a newer built copy pushed into <core data>/builtin-overrides runs in place of the shipped one, with the shipped one's rights, and is
 // dropped when it is not what the app was told to trust (no stamp, changed files, a link, an old build, a broken manifest).
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../helpers";
 import { PluginRegistry } from "../../src/core/plugins/registry";
@@ -189,13 +191,85 @@ describe("the registry with a pushed copy of a built-in plugin", () => {
     expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
   });
 
+  it("refuses a nested symlink even if its target is inside the push and its bytes match the stamp", () => {
+    const { dir, registry, overrides, shipped } = setup();
+    const built = plugin(join(dir, "built"), "botling.catchup", "1.2.0", "pushed");
+    const target = join("dist", "web.js");
+    const duplicate = join("dist", "extra", "duplicate.js");
+    mkdirSync(join(built, "dist", "extra"));
+    writeFileSync(join(built, duplicate), readFileSync(join(built, target)));
+    const made = placeOverride({ built, name: "botling.catchup", root: overrides, now: Date.now() + 2_000 });
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+
+    rmSync(join(made.folder, duplicate));
+    symlinkSync(join(made.folder, target), join(made.folder, duplicate));
+    expect(folderHash(made.folder)).toBe(made.hash);
+    expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
+  });
+
+  it("refuses a push containing a FIFO without blocking", (context) => {
+    const { overrides, push, shipped } = setup();
+    const made = push();
+    const fifo = join(made.folder, "dist", "pipe");
+    const created = spawnSync("mkfifo", [fifo], { timeout: 2_000 });
+    if (created.error && "code" in created.error && created.error.code === "ENOENT") {
+      context.skip();
+      return;
+    }
+    expect(created.error).toBeUndefined();
+    expect(created.status).toBe(0);
+    expect(lstatSync(fifo).isFIFO()).toBe(true);
+
+    const bundled = buildSync({
+      stdin: {
+        contents: `
+          import { PushedCopies } from "../../src/core/plugins/overrides";
+          const [root, shipped] = process.argv.slice(2);
+          const copy = new PushedCopies(root, undefined, () => true).find("botling.catchup", shipped);
+          process.stdout.write(copy?.folder ?? shipped);
+        `,
+        resolveDir: __dirname,
+      },
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      write: false,
+    }).outputFiles[0]!.text;
+    const shippedFolder = join(shipped, "botling.catchup");
+    const selected = spawnSync(process.execPath, ["-", overrides, shippedFolder], {
+      input: bundled, encoding: "utf8", timeout: 2_000, killSignal: "SIGKILL",
+    });
+    expect(selected.error).toBeUndefined();
+    expect(selected.status).toBe(0);
+    expect(selected.stdout).toBe(shippedFolder);
+  });
+
+  it.runIf(typeof process.getuid === "function" && process.getuid() !== 0)("refuses a push whose folder hash cannot be read", () => {
+    const { dir, registry, overrides, shipped } = setup();
+    const built = plugin(join(dir, "built"), "botling.catchup", "1.2.0", "pushed");
+    writeFileSync(join(built, "extra.txt"), "included in the hash");
+    const made = placeOverride({ built, name: "botling.catchup", root: overrides, now: Date.now() + 2_000 });
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+
+    const extra = join(made.folder, "extra.txt");
+    chmodSync(extra, 0o000);
+    try {
+      expect(() => folderHash(made.folder)).toThrow(/EACCES/);
+      expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
+    } finally {
+      chmodSync(extra, 0o644);
+    }
+  });
+
   it("a stamp that is a link is ignored", () => {
     const { registry, push, shipped, stamp, dir } = setup();
     push();
     const text = readFileSync(stamp(), "utf8");
     rmSync(stamp());
-    writeFileSync(join(dir, "elsewhere.json"), text);
-    symlinkSync(join(dir, "elsewhere.json"), stamp());
+    const elsewhere = join(dir, "elsewhere.json");
+    writeFileSync(elsewhere, text);
+    chmodSync(elsewhere, 0o644);
+    symlinkSync(elsewhere, stamp());
     expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
   });
 
@@ -267,10 +341,57 @@ describe("the registry with a pushed copy of a built-in plugin", () => {
     expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
   });
 
-  it("a pushed copy older than the shipped one (a semver) is ignored", () => {
-    const { registry, push, shipped } = setup("1.3.0");
-    push("1.2.0");
+  it("a pushed copy with different content runs even when its semver is lower", () => {
+    const { registry, push } = setup("1.3.0");
+    const made = push("1.2.0");
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+  });
+
+  it("a valid push stops replacing the shipped plugin once both folders contain the same bytes", () => {
+    const { registry, push, shipped } = setup();
+    const made = push("1.2.0", "pushed", Date.now() + 60_000);
+    const plugins = registry();
+    expect(plugins.plugin("botling.catchup")!.folder).toBe(made.folder);
+
+    const shippedFolder = join(shipped, "botling.catchup");
+    cpSync(made.folder, shippedFolder, { recursive: true });
+    expect(folderHash(shippedFolder)).toBe(made.hash);
+    plugins.rescan();
+    const running = plugins.plugin("botling.catchup")!;
+    expect(running.folder).toBe(shippedFolder);
+    expect(running.pushed).toBeUndefined();
+  });
+
+  it("refuses a symlinked push folder or an escaping stamp even when the target bytes match the stamp", () => {
+    const { dir, registry, push, shipped, stamp } = setup();
+    const made = push();
+    const outside = join(dir, made.dir);
+    renameSync(made.folder, outside);
+    symlinkSync(outside, made.folder, "dir");
+    const shippedFolder = join(shipped, "botling.catchup");
+    expect(registry().plugin("botling.catchup")!.folder).toBe(shippedFolder);
+
+    rmSync(made.folder);
+    const body = JSON.parse(readFileSync(stamp(), "utf8")) as Record<string, unknown>;
+    writeFileSync(stamp(), JSON.stringify({ ...body, dir: `../${made.dir}` }));
+    expect(registry().plugin("botling.catchup")!.folder).toBe(shippedFolder);
+  });
+
+  it("refuses a symlinked overrides root even when it points to a valid push", () => {
+    const { dir, registry, push, overrides, shipped } = setup();
+    const made = push();
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+    const outside = join(dir, "real-overrides");
+    renameSync(overrides, outside);
+    symlinkSync(outside, overrides, "dir");
     expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
+  });
+
+  it("refuses a push when the shipped folder cannot be hashed", () => {
+    const { dir, overrides, push } = setup();
+    push();
+    const copies = new PushedCopies(overrides, () => {}, () => true);
+    expect(copies.find("botling.catchup", join(dir, "missing"), () => "1.2.0")).toBeNull();
   });
 
   it("only a shipped plugin can be replaced: a pushed folder for a name Botling does not ship, or a library plugin, is never used", () => {
@@ -487,6 +608,20 @@ describe("push-builtin-plugin", () => {
 });
 
 describe("a pushed copy runs only while the app's developer mode is on", () => {
+  it("refuses truthy values other than boolean true and keeps the push for when Developer mode is enabled", () => {
+    let mode: unknown = 1;
+    const { registry, push, shipped, stamp } = setup("1.2.0", () => mode as boolean);
+    const made = push();
+    const originalStamp = readFileSync(stamp(), "utf8");
+    for (const value of [1, "yes"]) {
+      mode = value;
+      expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
+      expect(readFileSync(stamp(), "utf8")).toBe(originalStamp);
+    }
+    mode = true;
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+  });
+
   it("developer mode off (or not given, or failing to answer): the shipped copy runs, the push is left in place, the log says so once", () => {
     for (const mode of [() => false, undefined, () => { throw new Error("settings unreadable"); }] as const) {
       const { dir, shipped, lib, overrides, push, stamp } = setup();
@@ -545,9 +680,12 @@ describe("a pushed copy runs only while the app's developer mode is on", () => {
   });
 
   it("a shipped manifest that cannot be read leaves the shipped folder as it is (no pushed copy)", () => {
-    const { overrides, push } = setup();
-    push();
-    expect(new PushedCopies(overrides, () => {}, () => true).find("botling.catchup", "/nowhere", () => null)).toBeNull();
+    const { overrides, push, shipped } = setup();
+    const made = push();
+    const copies = new PushedCopies(overrides, () => {}, () => true);
+    const shippedFolder = join(shipped, "botling.catchup");
+    expect(copies.find("botling.catchup", shippedFolder)?.folder).toBe(made.folder);
+    expect(copies.find("botling.catchup", shippedFolder, () => null)).toBeNull();
   });
 });
 

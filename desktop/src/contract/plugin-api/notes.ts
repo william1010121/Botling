@@ -1,5 +1,2 @@
-// The `notes` area of the plugin host API's method table: no row yet (its methods are still `case`s of core/plugins/requests.ts and
-// hand-written members of Web/host/src/api.ts). To move one: declare its rows here, put the handlers in core/plugins/handlers/notes.ts, delete the case.
-import type { ApiArea } from "./define";
-
-export const NOTES_API = {} as const satisfies ApiArea;
+// The notes API rows. Add matching handlers in core/plugins/handlers/notes.ts. P9 removes the shadowed switch cases.
+export { EMPTY_API as NOTES_API } from "./define";

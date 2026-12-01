@@ -4,7 +4,7 @@
 // refused before it reaches the socket, and the log names it, its reason and what it was for.
 import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BotSnapView, decodeFrame, encodeFrame, encodeResFrames, FRAME_LIMIT, FrameSplitter,
@@ -362,8 +362,6 @@ describe("no frame over the limit is attempted silently", () => {
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const path = join(dir, name);
-        // C16 moved the client-side dialer under src/server. Its socket writes originate from the client.
-        if (relative(root, path) === "unix-dial.ts") continue;
         if (statSync(path).isDirectory()) walk(path);
         else if (path.endsWith(".ts")) files.push(path);
       }

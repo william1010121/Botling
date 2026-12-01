@@ -1,20 +1,22 @@
+import { canStartWorkflow } from "../workflow-view";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
-import { workflowChatDecision, workflowErrorReason } from "./workflow-shell";
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
 import { setReportOpener } from "../report-opener";
 import { chatQuoteAnswered } from "../composer-quote";
 import { shellOverlayActive } from "../ShellOverlay";
-import { nativeEditor, postToChat, observeEditorLayout } from "../editor-surface";
+import { nativeEditor, postToChat as postToPrimaryChat, observeEditorLayout } from "../editor-surface";
 import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ContractId } from "../../contract/editor-card";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import { WorkflowCommand, type WorkflowReplyError, type WorkflowStatus } from "../../contract/workflow";
-import type { ApprovalAskView, BotView } from "../../contract";
+import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
+import { WorkflowControl, workflowGoal } from "../../contract/workflow";
+import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
@@ -23,6 +25,7 @@ import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
+import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
 import { WEB, CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
 import { newSinceMark, withNewSince } from "../sub-bot-nav";
 import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
@@ -34,9 +37,11 @@ import { leaveMarks, pinnedNumber } from "../app-shared";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 
 /** The reused chat page, in a frame. */
-export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskDone, bubbleBot = null, look = "original", stripLine = "" }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
+export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
   /** A plugin's `ccb.page.openChat`: show that bot's chat (at that line, when given). The app page checks the bot. */
   onOpenChat?: (botId: string, messageId?: string) => void;
+  /** An additional chat in the shell uses its own iframe and leaves focus where it is. */
+  passive?: boolean;
   /** The bot's newest line, for the report preview's strip (FloatingChat). */
   stripLine?: string;
   /** The bot whose strip the report preview offers (ReportViewer): only while its native chat can show there, i.e. the
@@ -48,13 +53,17 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   const [report, setReport] = useState<{botId: string; url: string} | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const placeholder = useRef<HTMLDivElement>(null);
+  const editor = useCallback(() => passive ? undefined : nativeEditor(), [passive]);
+  const postToChat = useCallback((message: ShellMessage) => {
+    if (passive) frame.current?.contentWindow?.postMessage(message, CHAT_TARGET);
+    else postToPrimaryChat(message);
+  }, [passive]);
   const [snapshot, setSnapshot] = useState<{image:string;revision:number} | null>(null);
   useEffect(() => {
-    const bridge = nativeEditor();
+    const bridge = editor();
     if (bridge && placeholder.current) return observeEditorLayout(placeholder.current, bridge, () => true);
-  }, []);
+  }, [editor]);
   const ready = useRef(false);
-  const workflowEditorBot = useRef<string | undefined>(undefined);
   const view = useSyncExternalStore(store.subscribeChat, store.getChatView);
   useEffect(() => { setReport(null); }, [view.chat?.botId]);
   // The report preview's bubble (the same BotBubble as the Note tab and the browser's full screen): shows this bot's real
@@ -77,7 +86,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     return () => { cancelAnimationFrame(frame); clearTimeout(settle); window.removeEventListener("keydown", onKey); };
   }, [chatOverReport]);
   // A plugin frame's `ccb.openLink` of a Markdown file (the Note tab): the same report preview, for the bot it names.
-  useEffect(() => setReportOpener((botId, url) => setReport({ botId, url })), []);
+  useEffect(() => passive ? undefined : setReportOpener((botId, url) => setReport({ botId, url })), [passive]);
   // The line the next message answers (the page's Reply), per chat.
   const [replying, setReplying] = useState<{ botId: string; id: string } | null>(null);
   const replyingRef = useRef(replying);
@@ -90,7 +99,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const current = store.getChatView();
     const chat = current.chat;
     const bot = current.bots.find((candidate) => candidate.id === chat?.botId);
-    if ((!nativeEditor() && !target) || !ready.current || !chat || !bot) return null;
+    if ((!editor() && !target) || !ready.current || !chat || !bot) return null;
     let quoted: { id: string; who: string; preview: string } | null = null;
     const reply = replyingRef.current;
     if (reply?.botId === chat.botId) {
@@ -109,7 +118,17 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     });
     // Back in a project bot from its sub bot: "New while you were in Release" over what came meanwhile.
     if (!current.subagent) {
-      state.workflowEnabled = !WEB && !bot.problem && !!bot.folder && !bot.ephemeral;
+      state.workflowEnabled = !WEB && canStartWorkflow(bot);
+      if (state.workflowEnabled) {
+        state.workflowEfforts = EFFORTS_BY_ENGINE;
+        state.workflowForkContext = {
+          claude: bot.workflowForkEngine === "claude",
+          codex: bot.workflowForkEngine === "codex",
+          agy: bot.workflowForkEngine === "agy",
+        };
+      }
+      const chosen = state.answerWith?.chosen;
+      state.workflowDefaultEngine = chosen === "claude" || chosen === "codex" || chosen === "agy" ? chosen : bot.heads[0];
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
         id, role: "divider", text, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
         attachments: null, replyTo: null, replyPreview: null, openable: false, reactionEnabled: false }));
@@ -117,7 +136,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const traceId = inputTrace()?.mark("shell.state.send", () => ({ chat: state.botID, ...inputTrace()!.snapshot() }));
     return { state, extras, libraryVersion: current.libraryVersion, resyncs: current.resyncs,
       ...(traceId ? { traceId } : {}) };
-  }, postToChat), [store]);
+  }, postToChat), [store, editor, postToChat]);
   const push = useCallback(() => channel.flush(true), [channel]);
   // A slot of the kernel changed (the chat plugin came or went, the feed caught up with a new plugin list): the menus are sent again.
   const slots = useChatSlotsVersion();
@@ -131,29 +150,29 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     void client.request({ type: "plugins.web" }).then((result) => {
       const text = JSON.stringify(result.specs);
       const target = frame.current?.contentWindow;
-      if ((!nativeEditor() && !target) || !ready.current || text === lastSpecs.current) return;
+      if ((!editor() && !target) || !ready.current || text === lastSpecs.current) return;
       lastSpecs.current = text;
       const message: ShellMessage = { botling: "plugins", specs: result.specs };
       postToChat(message);
     }, () => {});
-  }, [client]);
+  }, [client, editor, postToChat]);
   useEffect(() => { if (ready.current) pushPlugins(); }, [pushPlugins, plugins]);
   // The component tokens plugins set: this page's own pages (the Note tab's cards) are built with them from now on, and the chat page, which
   // draws the chat's, Board's and pins' frames, is told the whole set (again when it reloads), so frames on screen change at once.
   const tokenText = JSON.stringify(plugins?.componentTokens ?? {});
-  const pushTokens = useCallback(() => postToChat({ botling: "componentTokens", tokens: store.getView().plugins?.componentTokens ?? {} }), [store]);
+  const pushTokens = useCallback(() => postToChat({ botling: "componentTokens", tokens: store.getView().plugins?.componentTokens ?? {} }), [store, postToChat]);
   useEffect(() => { setComponentTokens(JSON.parse(tokenText)); if (ready.current) pushTokens(); }, [pushTokens, tokenText]);
   // The chat page relays the app's keys too, so it is told which they are (again when it reloads).
   const savedShortcuts = useSyncExternalStore(store.subscribe, () => store.getView().settings?.shortcuts);
   const shortcutBindings = useMemo(() => bindingsFor(savedShortcuts), [savedShortcuts]);
   const pluginKeys = useMemo(() => commandBindings(keybindingsOf(plugins), savedShortcuts), [plugins, savedShortcuts]);
-  const pushShortcuts = useCallback(() => postToChat({ botling: "shortcuts", bindings: shortcutBindings, commands: pluginKeys }), [shortcutBindings, pluginKeys]);
+  const pushShortcuts = useCallback(() => postToChat({ botling: "shortcuts", bindings: shortcutBindings, commands: pluginKeys }), [shortcutBindings, pluginKeys, postToChat]);
   useEffect(() => { if (ready.current) pushShortcuts(); }, [pushShortcuts]);
 
   // The frame owns loss detection and text input. The shell only restores its window before
   // typing, never serializes a key, and keeps explicit shell targets authoritative.
   useEffect(() => {
-    if (nativeEditor()) return;
+    if (editor() || passive) return;
     let recoveryUntil = Date.now() + 3_000;
     let composerIntended = true;
     let shellTargetChosen = false;
@@ -233,7 +252,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       window.removeEventListener("focus", focusChanged);
       window.removeEventListener("focusin", focusChanged);
     };
-  }, []);
+  }, [editor, passive]);
 
   // The handlers the app passes are new functions at each of its renders (every 30 s for the column's clock, and at each
   // event): the frame's listener below reads them here, so it is not made again, and a native chat that is already bound
@@ -245,6 +264,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const onSent = () => handlers.current.onSent();
     const onAsk: typeof handlers.current.onAsk = (view, approve, done) => handlers.current.onAsk(view, approve, done);
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
+    const workflowControls = new Set<string>();
     const buckets = new Map<string, { tokens: number; at: number }>();
     const paced = (key: string) => {
       const now = Date.now();
@@ -265,51 +285,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const receive = (message: FrameMessage | null) => {
       if (!message || typeof message !== "object") return;
       const chat = store.getView().chat;
-      if (message.botling === "workflow") {
-        if (WEB || typeof message.id !== "string") return;
-        const reply = (status?: WorkflowStatus, error?: WorkflowReplyError) =>
-          postToChat({ botling: "workflowReply", id: message.id, status, error });
-        const parsed = WorkflowCommand.safeParse(message.command);
-        const command = parsed.data;
-        const decision = workflowChatDecision(command, chat, Boolean(store.getView().subagent));
-        if (decision !== "allow") {
-          // The outgoing editor sends one final text snapshot before requesting the next chat.
-          // Only the last scoped bot can flush, and only a draft write can use that grant.
-          const flush = decision === "chatChanged" && message.flush === true && command?.type === "workflow.panel"
-            && (command.panel?.kind === "goal" || command.panel?.kind === "review")
-            && workflowEditorBot.current === command.botId;
-          if (!flush) { reply(undefined, decision); return; }
-          workflowEditorBot.current = undefined;
-        } else if (command) workflowEditorBot.current = command.botId;
-        switch (command?.type) {
-          case "workflow.panel":
-            void client.request<"workflow.panel">(command).then(panel =>
-              postToChat({ botling: "workflowReply", id: message.id, panel }), error =>
-              reply(undefined, workflowErrorReason(command.type, error instanceof RequestFailed ? error.error.code : undefined)));
-            return;
-          case "workflow.plan":
-          case "workflow.status":
-          case "workflow.action": {
-            const result: Promise<WorkflowStatus | undefined> = command.type === "workflow.plan"
-              ? client.request(command).then(() => undefined)
-              : client.request<"workflow.status" | "workflow.action">(command);
-            void result.then(status => reply(status), error => {
-              const code = error instanceof RequestFailed ? error.error.code : undefined;
-              reply(undefined, workflowErrorReason(command.type, code));
-            });
-            return;
-          }
-          default: return;
-        }
-      }
       if (message.botling === "stop") {
         // Every turn under way (with two heads, both may work).
         const runs = chat?.runs?.length ? chat.runs : chat?.running ? [chat.running] : [];
         for (const run of runs) void client.request({ type: "turn.stop", botId: chat!.botId, turnId: run.turnId }).catch(onError);
         return;
       }
-      if (composerBarMessage(message)) return;
-      if (floatChatMessage(message)) return;
+      if (!passive && composerBarMessage(message)) return;
+      if (!passive && floatChatMessage(message)) return;
       if (message.botling === "page") {
         // A component frame's page: main serves it from botling-card://page/ under its own CSP.
         const answer = (url: string | null) => {
@@ -338,7 +321,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       switch (action?.type) {
         case "renderChatDiagram": {
           const render = (window as unknown as { botling?: { renderChatDiagram?: (source: string) => Promise<unknown> } }).botling?.renderChatDiagram;
-          void forwardChatDiagram({ id: action.id, source: action.source }, () => nativeEditor()?.current(), postToChat, render);
+          void forwardChatDiagram({ id: action.id, source: action.source }, () => editor()?.current(), postToChat, render);
           return;
         }
         case "composerQuoteResult":
@@ -376,15 +359,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           return;
         }
         case "shellCommand":
-          if (nativeEditor() && (["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"].includes(String(action.command)) || pinnedNumber(String(action.command)) !== null)) {
+          if (editor() && (["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"].includes(String(action.command)) || pinnedNumber(String(action.command)) !== null)) {
             window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: action.command }));
           }
           return;
         case "ready":
-          workflowEditorBot.current = undefined;
           ready.current = true;
           push();
-          resendFloatChrome();
+          if (!passive) resendFloatChrome();
           // A page that (re)loaded has no plugins yet.
           lastSpecs.current = "";
           pushPlugins();
@@ -397,10 +379,42 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "loadHistory":
           void store.loadOlder(typeof action.until === "string" ? action.until : undefined);
           return;
+        case "workflowCard": {
+          if (!chat || store.getView().subagent || action.botID !== chat.botId || !ContractId.safeParse(action.messageID).success) return;
+          const card = chat.messages.find(message => message.id === action.messageID)?.workflow;
+          const coordinator = card && store.getView().bots.find(bot => bot.id === card.subBotId && bot.parent === chat.botId && bot.workflow);
+          if (!coordinator) return;
+          if (action.action === "open") {
+            if (paced("workflow.open")) handlers.current.onOpenChat?.(coordinator.id);
+            return;
+          }
+          const command = WorkflowControl.safeParse({ type: "workflow.control", botId: chat.botId, subBotId: coordinator.id, action: action.action }).data;
+          if (!command || workflowControls.has(coordinator.id)) return;
+          workflowControls.add(coordinator.id);
+          void client.request(command).catch(onError).finally(() => workflowControls.delete(coordinator.id));
+          return;
+        }
         case "send": {
           // Words, or only the files waiting in the input box.
           if (!chat || typeof action.text !== "string") { composerReply(false, "Chat is not ready."); return; }
           const botId = typeof action.botID === "string" ? action.botID : chat.botId;
+          const goal = workflowGoal(action.text);
+          if (goal !== undefined) {
+            const active = store.getView().bots.find(bot => bot.id === chat.botId);
+            if (WEB || !active || !canStartWorkflow(active) || store.getView().subagent || botId !== chat.botId) {
+              composerReply(false, "Switch to the project chat to start a workflow.");
+              return;
+            }
+            const command = Command.safeParse({
+              type: "workflow.start", botId, goal, requestId: action.requestID, coordinator: action.coordinator,
+            }).data;
+            if (command?.type !== "workflow.start") {
+              composerReply(false, goal ? "The workflow goal or coordinator settings are invalid." : "Enter a goal after /workflow.");
+              return;
+            }
+            void client.request(command).then(() => { onSent(); composerReply(true); }, composerFailure);
+            return;
+          }
           const reply = replyingRef.current?.botId === botId ? replyingRef.current.id : undefined;
           const to = action.to === "agy" || action.to === "claude" || action.to === "codex" ? { to: action.to as "agy" | "claude" | "codex" } : {};
           // A worker reference ("Ask <owner>") and no reply: the words go to this bot naming the worker.
@@ -672,10 +686,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           return;
       }
     };
-    const bridge = nativeEditor();
+    const bridge = editor();
     if (bridge) return bridge.subscribe(packet => {
-      if ("unbound" in packet) { workflowEditorBot.current = undefined; ready.current = false; lastSpecs.current = ""; channel.reset(); }
-      else if ("bound" in packet) { workflowEditorBot.current = undefined; ready.current = true; lastSpecs.current = ""; push(); pushPlugins(); pushTokens(); }
+      if ("unbound" in packet) { ready.current = false; lastSpecs.current = ""; channel.reset(); }
+      else if ("bound" in packet) { ready.current = true; lastSpecs.current = ""; push(); pushPlugins(); pushTokens(); }
       else if ("snapshot" in packet) setSnapshot(packet.snapshot ? {image:packet.snapshot,revision:packet.revision} : null);
       else receive(packet.message as FrameMessage);
     });
@@ -684,12 +698,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [client, push, pushPlugins, pushTokens, store, channel]);
+  }, [client, push, pushPlugins, pushTokens, store, channel, editor, postToChat, passive]);
 
   const viewer = report && report.botId === view.chat?.botId ? <ReportViewer url={report.url} onClose={() => setReport(null)}
     bubble={bubble ? { bot: bubble, look, on: reportChat, onOpen: setReportChat, line: stripLine } : undefined} /> : null;
-  if (nativeEditor()) return <>{viewer}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
-    {snapshot && <img data-native-chat-snapshot="" src={snapshot.image} onLoad={() => nativeEditor()?.snapshotReady(snapshot.revision)} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", position: "absolute", inset: 0, pointerEvents: "none" }} />}
+  if (editor()) return <>{viewer}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
+    {snapshot && <img data-native-chat-snapshot="" src={snapshot.image} onLoad={() => editor()?.snapshotReady(snapshot.revision)} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", position: "absolute", inset: 0, pointerEvents: "none" }} />}
   </div></>;
+  if (passive) return <>{viewer}<iframe className="workflow-parent-chat" ref={frame}
+    src={`${CHAT_PAGE}?${WORKFLOW_PARENT_CHAT_QUERY}`} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
   return <>{viewer}<iframe id="chat-frame" ref={frame} src={inputTrace() ? `${CHAT_PAGE}?${TEST_TRACE_QUERY}=1` : CHAT_PAGE} sandbox={CHAT_SANDBOX} allow={CHAT_FRAME_ALLOW} title="Chat" /></>;
 }

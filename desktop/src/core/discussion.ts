@@ -13,8 +13,9 @@
 //        deleteFiles absent/false: exactly the old close (a room just leaves, saying nothing to its project bot, and its files stay).
 //        deleteFiles true: only for a room (anything else is refused, bad_request, nothing closed); after it is closed its scratch files are deleted
 //        (`deleteDiscussionFiles`), its archive/ and the chat archive stay. `filesDeleted` (only then): false when some file could not be deleted.
-import { lstatSync, readdirSync, realpathSync, rmSync, rmdirSync, type Stats } from "node:fs";
+import { readdirSync, realpathSync, rmSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
+import { guardedDirectory, PLAIN_ID } from "./sub-bot-files";
 import { handoffFolder } from "./sub-bots";
 
 /** The name of a new room; a second one is numbered ("Discuss 2") by `makeSubBot`. */
@@ -28,17 +29,10 @@ export const DISCUSSION_TEXT = [
   "The room is thrown away: when the user leaves, they choose whether its notes are deleted.",
 ].join(" ");
 
-/** An id that is one plain name (L-006): it becomes a path part below. */
-const PLAIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-/**
- * Empties `folder` (everything in it but the names in `keep`), when it really is `expected`: a real folder whose own real path is the
- * one it should have, with no link anywhere on the way (L-002). A link inside it is removed as a link, never followed. Absent: nothing to do.
- */
+/** Keeps named entries in a room while removing its other scratch files. */
 function empty(folder: string, expected: string, keep: readonly string[]): boolean {
-  let info: Stats;
-  try { info = lstatSync(folder); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
-  if (!info.isDirectory() || realpathSync.native(folder) !== expected) return false;
+  const directory = guardedDirectory(folder, expected);
+  if (directory !== "present") return directory === "absent";
   // Each entry on its own, under the path that was just checked: one that cannot be removed does not stop the others.
   let all = true;
   for (const name of readdirSync(folder)) {

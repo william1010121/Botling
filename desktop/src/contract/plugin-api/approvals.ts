@@ -1,5 +1,2 @@
-// The `approvals` area of the plugin host API's method table: no row yet (its methods are still `case`s of core/plugins/requests.ts and
-// hand-written members of Web/host/src/api.ts). To move one: declare its rows here, put the handlers in core/plugins/handlers/approvals.ts, delete the case.
-import type { ApiArea } from "./define";
-
-export const APPROVALS_API = {} as const satisfies ApiArea;
+// The approvals API rows. Add matching handlers in core/plugins/handlers/approvals.ts. P9 removes the shadowed switch cases.
+export { EMPTY_API as APPROVALS_API } from "./define";

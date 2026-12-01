@@ -12,7 +12,7 @@ import type {
   DepBoard, Dispose, EngineCli, JSONValue, Keybinding, NoteAsset, NoteCardState, NoteComponent, NoteLocalized, NoteOutline, NoteParsed, NoteSave,
   RoutinesList, SessionBot, TaskView, UsageView, WaitingView,
 } from "./api-types";
-import type { ApiArgs, ApiMethodName, ApiResult } from "./api-table";
+import { addTableMethods, clientFor } from "./api-table";
 import type { BotlingApi, HostSide, Loaded } from "./api-types-botling";
 
 // Everything api.ts exported before the split is still exported from here (the types and constants live in the two files below).
@@ -40,8 +40,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   // The code this instance was loaded from: a request says so, and the core refuses one from code it has since replaced.
   const code = plugin.spec.fingerprint;
   const ask = (method: string, params: Record<string, JSONValue> = {}) => host.request(method, { ...params, plugin: name, code });
-  // A method of the table (api-table.ts): its name, arguments and result come from the one row the core checks the ask by.
-  const call = async <M extends ApiMethodName>(method: M, args: ApiArgs<M>): Promise<ApiResult<M>> => (await ask(method, args as Record<string, JSONValue>)) as ApiResult<M>;
+  const calls = clientFor(ask);
   const limit = (opts: { limit?: number } | undefined) => (opts?.limit === undefined ? {} : { limit: opts.limit });
   let stored: Record<string, unknown> | null = null;
   const storageFile = join(plugin.spec.storageDir, "storage.json");
@@ -68,7 +67,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   own(() => plugin.children.endAll());
   const where = { get cwd() { return plugin.spec.storageDir; } };
 
-  return {
+  return addTableMethods({
     plugin: {
       name, version: plugin.spec.version, dir: plugin.spec.dir ?? dirname(plugin.spec.main), storageDir: plugin.spec.storageDir,
       ...(plugin.spec.appDataDir ? { appDataDir: plugin.spec.appDataDir } : {}),
@@ -187,13 +186,13 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       run: async (botId, command, key, opts) => (await ask("approvals.run", { bot: botId, command, key, ...(opts?.minIntervalMs === undefined ? {} : { minIntervalMs: opts.minIntervalMs }) })) as CommandRun & { started: boolean },
     },
     cards: {
-      library: (botId) => call("cards.library", { bot: botId }),
-      shown: async (botId) => (await call("cards.shown", { bot: botId })) ?? [],
-      states: async (botId, cards) => (await call("cards.states", { bot: botId, cards })) ?? [],
-      run: async (botId, card, command, force) => (await call("cards.run", { bot: botId, card, command, force })) === true,
-      ask: (botId, card, command, component) => call("cards.ask", { bot: botId, card, command, name: component }),
-      setNotes: async (botId, notes) => { await call("cards.setNotes", { bot: botId, notes }); },
-      legacyPins: (botId) => call("cards.legacyPins", { bot: botId }),
+      library: (botId) => calls["cards.library"]({ bot: botId }),
+      shown: async (botId) => (await calls["cards.shown"]({ bot: botId })) ?? [],
+      states: async (botId, cards) => (await calls["cards.states"]({ bot: botId, cards })) ?? [],
+      run: async (botId, card, command, force) => (await calls["cards.run"]({ bot: botId, card, command, force })) === true,
+      ask: (botId, card, command, component) => calls["cards.ask"]({ bot: botId, card, command, name: component }),
+      setNotes: async (botId, notes) => { await calls["cards.setNotes"]({ bot: botId, notes }); },
+      legacyPins: (botId) => calls["cards.legacyPins"]({ bot: botId }),
     },
     settings: {
       get: <T>(key: string) => plugin.spec.settings[key] as T,
@@ -268,5 +267,5 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     },
     web: { handle: expose },
     notify: (text) => notify(text),
-  };
+  }, calls);
 }

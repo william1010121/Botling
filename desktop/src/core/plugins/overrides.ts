@@ -1,6 +1,6 @@
 // A built-in plugin updated while the app runs (the user's wish: "most things hot reload, only the core does not").
 //
-// The shipped copy (the app build's own `builtin-plugins`) stays the default. A newer build of one shipped plugin may be pushed into
+// The shipped copy (the app build's own `builtin-plugins`) stays the default. A different build of one shipped plugin may be pushed into
 // `<core data>/builtin-overrides` (Plugins in plugins/index.ts: always that one folder, never one the environment names) by `desktop/scripts/push-builtin-plugin.sh <name>` (scripts/push-builtin-plugin.mjs, run by the
 // developer after a merge); the registry then runs that copy in place of the shipped one, with the shipped one's rights (it is a
 // built-in), and the plugin reloads the way a library plugin does: the folder watch or the reconciliation scan sees new files, the program part is swapped
@@ -19,7 +19,8 @@
 //   - the stamp is a plain file of this user, not writable by others, naming this plugin and a folder of this plugin's own;
 //   - the folder is a plain folder of this user, not writable by others, with no link in it, whose files hash to the stamp's hash
 //     (any file changed, added or removed after the push is ignored);
-//   - it passes the same plugin check as any plugin (`loadPlugin`), keeps the shipped plugin's name, and is not an older semver;
+//   - it passes the same plugin check as any plugin (`loadPlugin`), keeps the shipped plugin's name, and differs from the shipped
+//     copy by folder hash. An identical copy leaves the shipped plugin active without pushed metadata;
 //   - it was pushed after this app build was laid down: a newer build drops it (the stale stamp and folders are removed), so a new
 //     install never runs a push made for an older one.
 // It is not a security boundary against code that can already write the user's files (it can forge a stamp, as it can edit the
@@ -27,10 +28,9 @@
 // developer's own command off the path. Only the user's own program writes here: plugins get a storage folder of their own and no
 // path to this one.
 import { lstatSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { folderHash } from "./catalog";
 import { loadPlugin, type PluginManifest } from "./manifest";
-import { compareVersions } from "./versions";
 
 /** The stamp's file name for a plugin, in the overrides folder. */
 export const stampFile = (name: string): string => `${name}.push.json`;
@@ -60,17 +60,10 @@ function ownedAndClosed(stat: { uid: number; mode: number }): boolean {
   return (stat.mode & 0o022) === 0;
 }
 
-/** Every file of a plain folder (no link, no special file anywhere in it) with its stat signature; null when it is not plain. */
-function plainSignature(folder: string, base = folder): string[] | null {
-  const lines: string[] = [];
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    const path = join(folder, entry.name);
-    if (entry.isDirectory()) { const inner = plainSignature(path, base); if (!inner) return null; lines.push(...inner); continue; }
-    if (!entry.isFile()) return null;
-    const stat = lstatSync(path);
-    lines.push(`${relative(base, path).split(sep).join("/")}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
-  }
-  return lines.sort();
+/** The catalog hash reads file contents, so rule out links and special files first. */
+function isPlainFolder(folder: string): boolean {
+  return readdirSync(folder, { withFileTypes: true }).every((entry) =>
+    entry.isDirectory() ? isPlainFolder(join(folder, entry.name)) : entry.isFile());
 }
 
 /** When the shipped copy of a plugin was laid down: the later of its folder's and its manifest's birth and modification times. */
@@ -107,12 +100,8 @@ export function dropPush(root: string, name: string): void {
   }
 }
 
-/** What the last look at a pushed folder found, by its stat signature (so a repeat scan does not hash every file again). */
-interface Look { dir: string; signature: string; hash: string; ok: boolean }
-
 /** Reads the overrides folder for the registry and app commands: one plugin's pushed copy, or null (the shipped copy runs). */
 export class PushedCopies {
-  private looks = new Map<string, Look>();
   /** The problems already said, by plugin, so repeat scans say each once. */
   private said = new Map<string, string>();
 
@@ -138,13 +127,11 @@ export class PushedCopies {
     let on = false;
     try { on = this.developerMode() === true; } catch { on = false; }
     if (!on) return this.refuse(name, stamp.dir, "developer mode is off (Settings → Developer mode)");
-    const shipped = { folder: shippedFolder, version: shippedVersion() };
-    if (shipped.version === null) return null;
-    const builtVersion: string = shipped.version;
+    const builtVersion = shippedVersion();
+    if (builtVersion === null) return null;
     // A build newer than the push: the push is for an older install. Dropped for good, with its folders.
-    if (stamp.pushedAt + TOLERANCE_MS < shippedLaidDownAt(shipped.folder)) {
+    if (stamp.pushedAt + TOLERANCE_MS < shippedLaidDownAt(shippedFolder)) {
       dropPush(this.root, name);
-      this.looks.delete(name);
       this.say(`Plugin "${name}": the pushed copy is older than this build of the app and was dropped; the build's own copy runs.`);
       return null;
     }
@@ -152,28 +139,23 @@ export class PushedCopies {
     let stat;
     try { stat = lstatSync(folder); } catch { return this.refuse(name, stamp.dir, "its folder is missing"); }
     if (!stat.isDirectory() || !ownedAndClosed(stat)) return this.refuse(name, stamp.dir, "its folder is not a plain folder of this user that others cannot write to");
-    let signature: string;
     try {
-      const lines = plainSignature(folder);
-      if (!lines) return this.refuse(name, stamp.dir, "it holds a link or a special file");
-      signature = lines.join("|");
+      if (!isPlainFolder(folder)) return this.refuse(name, stamp.dir, "it holds a link or a special file");
     } catch {
       return this.refuse(name, stamp.dir, "its folder could not be read");
     }
-    const known = this.looks.get(name);
-    let ok: boolean;
-    if (known && known.dir === stamp.dir && known.signature === signature && known.hash === stamp.folderHash) ok = known.ok;
-    else {
-      try { ok = folderHash(folder) === stamp.folderHash; } catch { ok = false; }
-      this.looks.set(name, { dir: stamp.dir, signature, hash: stamp.folderHash, ok });
+    try {
+      if (folderHash(folder) !== stamp.folderHash) return this.refuse(name, stamp.dir, "its files are not the ones that were pushed");
+    } catch {
+      return this.refuse(name, stamp.dir, "its files are not the ones that were pushed");
     }
-    if (!ok) return this.refuse(name, stamp.dir, "its files are not the ones that were pushed");
     const loaded = loadPlugin(folder, "builtIn");
     if (!loaded.ok) return this.refuse(name, stamp.dir, `it fails the plugin check: ${loaded.problems.join("; ")}`);
     if (loaded.manifest.name !== name) return this.refuse(name, stamp.dir, `its manifest is for "${loaded.manifest.name}"`);
-    const order = compareVersions(loaded.manifest.version, builtVersion);
-    if (order !== null && order < 0) return this.refuse(name, stamp.dir, `its version ${loaded.manifest.version} is older than the build's ${builtVersion}`);
+    let shippedHash: string;
+    try { shippedHash = folderHash(shippedFolder); } catch { return this.refuse(name, stamp.dir, "the build's own folder could not be hashed"); }
     this.said.delete(name);
+    if (stamp.folderHash === shippedHash) return null;
     return { folder, manifest: loaded.manifest, pushedAt: stamp.pushedAt, shippedVersion: builtVersion };
   }
 

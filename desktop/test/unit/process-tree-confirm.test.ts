@@ -1,19 +1,26 @@
 // The process layer says whether a tree really ended (review round 3 #3): a group that survives SIGKILL is reported
 // alive, so no caller takes the terminate's answer as a confirmed exit.
 import * as Effect from "effect/Effect";
-import { once } from "node:events";
+import { ChildProcess, spawn } from "node:child_process";
+import { getEventListeners, once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
+import { groupAlive, groupMembers } from "../../src/core/process/kill-tree";
 
 const kill = vi.hoisted(() => ({
   survive: false,
   blockPid: 0,
   onSignal: undefined as ((signal: NodeJS.Signals) => void) | undefined,
 }));
+vi.mock("node:child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return { ...real, spawn: vi.fn(real.spawn) };
+});
 vi.mock("../../src/core/process/kill-tree", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/core/process/kill-tree")>();
   return {
     ...real,
-    groupAlive: (pid: number) => kill.survive || real.groupAlive(pid),
+    groupAlive: vi.fn((pid: number) => kill.survive || real.groupAlive(pid)),
+    groupMembers: vi.fn(real.groupMembers),
     signalGroup: (pid: number, signal: NodeJS.Signals) => {
       kill.onSignal?.(signal);
       return !kill.survive && kill.blockPid !== pid && real.signalGroup(pid, signal);
@@ -27,6 +34,10 @@ afterEach(() => {
   kill.survive = false;
   kill.blockPid = 0;
   kill.onSignal = undefined;
+  vi.mocked(spawn).mockReset();
+  vi.mocked(groupAlive).mockReset();
+  vi.mocked(groupMembers).mockReset();
+  vi.useRealTimers();
   for (const child of children.splice(0)) child.kill();
 });
 
@@ -62,8 +73,81 @@ it("observes spawn failure without signalling or waiting for a missing process",
   const managed = new PosixGroupAdapter().spawn(process.execPath, [], { cwd: "/no-such-botling-tree-directory" });
   const failed = new Promise<Error>((resolve) => managed.child.once("error", resolve));
   expect(await failed).toMatchObject({ code: "ENOENT" });
+  expect(managed.child.listenerCount("spawn")).toBe(0);
+  expect(managed.child.listenerCount("error")).toBe(0);
   expect(managed.gone?.()).toBe(true);
   expect(await managed.terminate()).toEqual({ killed: [], forced: false });
+});
+
+it.skipIf(process.platform === "win32")("a managed child that has not emitted spawn can be retried when spawn arrives", async () => {
+  const pid = 123_456;
+  const child = Object.assign(new ChildProcess(), { pid });
+  vi.mocked(spawn).mockReturnValueOnce(child);
+  kill.blockPid = pid;
+  const onSignal = vi.fn((signal: NodeJS.Signals) => {
+    if (signal === "SIGTERM") Object.assign(child, { exitCode: 0 });
+  });
+  kill.onSignal = onSignal;
+  const managed = new PosixGroupAdapter().spawn(process.execPath, [], {});
+
+  const stopping = managed.terminate({ graceMs: 30_000 });
+  expect(managed.terminate()).toBe(stopping);
+  expect(await stopping).toEqual({ killed: [], forced: false, alive: true });
+  expect(onSignal).not.toHaveBeenCalled();
+  expect(groupMembers).not.toHaveBeenCalled();
+  expect(managed.gone?.()).toBe(false);
+  expect(child.listenerCount("spawn")).toBe(1);
+  expect(child.listenerCount("error")).toBe(1);
+
+  child.emit("spawn");
+  expect(child.listenerCount("spawn")).toBe(0);
+  expect(child.listenerCount("error")).toBe(0);
+  vi.mocked(groupMembers).mockReturnValueOnce([pid]);
+  vi.mocked(groupAlive).mockReturnValueOnce(false);
+  expect(await managed.terminate({ graceMs: 30_000 })).toEqual({ killed: [pid], forced: false });
+  expect(onSignal.mock.calls).toEqual([["SIGTERM"]]);
+  expect(managed.gone?.()).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("the spawn deadline is independent of grace and clears its listener and timer", async () => {
+  const { terminateTree } = await import("../../src/core/process/supervision");
+  const spawnSettled = new AbortController();
+  const gone = vi.fn(() => false);
+  const onSignal = vi.fn();
+  kill.blockPid = 123_456;
+  kill.onSignal = onSignal;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const timerCount = vi.getTimerCount();
+  const stopping = Effect.runPromise(terminateTree(kill.blockPid, spawnSettled.signal, gone, 30_000, false));
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(getEventListeners(spawnSettled.signal, "abort")).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(getEventListeners(spawnSettled.signal, "abort")).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(timerCount);
+  expect(await stopping).toEqual({ killed: [], forced: false, alive: true });
+  expect(gone).not.toHaveBeenCalled();
+  expect(groupMembers).not.toHaveBeenCalled();
+  expect(onSignal).not.toHaveBeenCalled();
+});
+
+it.skipIf(process.platform === "win32")("rechecks whether the tree is gone after spawn settles before querying or signalling", async () => {
+  const { terminateTree } = await import("../../src/core/process/supervision");
+  const spawnSettled = new AbortController();
+  const gone = vi.fn(() => false);
+  const onSignal = vi.fn();
+  kill.blockPid = 123_456;
+  kill.onSignal = onSignal;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stopping = Effect.runPromise(terminateTree(kill.blockPid, spawnSettled.signal, gone, 30_000, false));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getEventListeners(spawnSettled.signal, "abort")).toHaveLength(1);
+  expect(gone).not.toHaveBeenCalled();
+  gone.mockReturnValue(true);
+  spawnSettled.abort();
+
+  expect(await stopping).toEqual({ killed: [], forced: false });
+  expect(groupMembers).not.toHaveBeenCalled();
+  expect(onSignal).not.toHaveBeenCalled();
 });
 
 it.skipIf(process.platform === "win32")("probes the real descendant after its group leader exits", async () => {
@@ -100,7 +184,7 @@ it.skipIf(process.platform === "win32")("an interrupted terminate force-signals 
   const signals: NodeJS.Signals[] = [];
   kill.blockPid = 123_456;
   kill.onSignal = (signal) => { signals.push(signal); if (signal === "SIGTERM") termSent(); };
-  const stopped = Effect.runPromiseExit(terminateTree(kill.blockPid, Promise.resolve(), () => false, 10_000, false),
+  const stopped = Effect.runPromiseExit(terminateTree(kill.blockPid, AbortSignal.abort(), () => false, 10_000, false),
     { signal: controller.signal });
   await sent;
   controller.abort();

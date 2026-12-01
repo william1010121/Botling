@@ -133,10 +133,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).
-  "workflow.panel": machine,
-  "workflow.plan": machine,
-  "workflow.status": machine,
-  "workflow.action": machine,
+  "workflow.start": machine,
+  "workflow.control": machine,
   "project.files": machine,
   "project.preview": machine,
   "attachment.file": machine,

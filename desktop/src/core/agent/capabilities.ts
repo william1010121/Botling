@@ -5,9 +5,6 @@
 import { EFFORTS_BY_ENGINE, type EffortLevel } from "../../contract/efforts";
 import type { Engine } from "../heads";
 
-/** What a pipeline step with write access gets: the engine's own sandbox, no sandbox (auto-approved), or nothing. */
-export type WorkspaceWrite = "sandboxed" | "unsandboxed" | false;
-
 /** How the app's tools reach the engine: an MCP server it connects to, or `dynamicTools` in the thread/start params. */
 export type ToolTransport = "mcp" | "dynamicTools";
 
@@ -26,14 +23,14 @@ export interface EngineCapabilities {
   effortLevels: readonly EffortLevel[];
   /** Contract flag `externalMcpOptIn`: a bot may opt in to the user's external MCP servers (`agent/external-mcp.ts`). */
   externalMcpOptIn: boolean;
+  /** A Workflow can fork context while using its own coordinator tool inventory. */
+  forkContext: boolean;
   /** Contract flag `quotaProbe`: a read-only subscription quota probe exists (`core/quota.ts`, `core/agy-quota-api.ts`). */
   quotaProbe: boolean;
   /** Contract flag `isolatedGit`: one request approves an isolated `bot/` worktree commit (`agent/isolated-git.ts`). */
   isolatedGit: boolean;
   /** The bot may answer with `<component>` / `<plugin>` requests; false: the app refuses them (`core/bot/decisions.ts:74-76`). */
   drawsComponents: boolean;
-  /** Write mode a pipeline step with write access gets (`pipelineCapabilities`). */
-  workspaceWrite: WorkspaceWrite;
   /** How the app's tools reach the engine. */
   toolTransport: ToolTransport;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
@@ -93,6 +90,7 @@ export interface EngineCapabilities {
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
   claude: {
+    forkContext: true, // head.ts: fork source and a separately registered SDK MCP server
     inTurnSteer: true, // claude-workers.ts:557 (ClaudeWorkers), prompts/delegation.ts:27 (steerWorkerRun)
     workerAdapterSteers: true, // claude-workers.ts:116 (ClaudeWorkerAdapter)
     effortLevels: EFFORTS_BY_ENGINE.claude, // contract/efforts.ts:6
@@ -100,7 +98,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:48 (readClaudeQuota)
     isolatedGit: false, // isolated-git.ts is wired only in codex-types / codex-session-turns / codex-thread
     drawsComponents: true, // bot/decisions.ts:75 (only agy is filtered)
-    workspaceWrite: "unsandboxed", // agent/pipeline-access.ts (before this table): claude → unsandboxed
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
     appWorkers: true, // always on
     workersRunIn: "own-process", // bot/workers.ts:745 (workerHost getter: claude → claudeWorkerHost)
@@ -125,6 +122,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
   },
   codex: {
+    forkContext: false, // 0.172 thread/fork cannot replace inherited dynamic tools
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
     workerAdapterSteers: true, // codex-thread.ts:146 (CodexThreadAdapter)
     effortLevels: EFFORTS_BY_ENGINE.codex, // contract/efforts.ts:7
@@ -132,7 +130,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:13 (QuotaRetriever "codex"), usage.ts codexRateLimits
     isolatedGit: true, // codex-types.ts:3, codex-session-turns.ts, codex-thread.ts
     drawsComponents: true, // bot/decisions.ts:75
-    workspaceWrite: "sandboxed", // pipeline-access.ts (before this table): codex → sandboxed
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
     appWorkers: true, // always on
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), codex-head.ts:457
@@ -157,6 +154,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
+    forkContext: false, // ACP has no session fork
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
     workerAdapterSteers: true, // agy-workers.ts:72 (AgyAcpAdapter)
     effortLevels: EFFORTS_BY_ENGINE.agy, // contract/efforts.ts:8; agy-workers.ts:51 (AGY_WORKER_EFFORTS) is the same list
@@ -164,7 +162,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp-protocol.ts (registerAntigravityQuotaReader)
     isolatedGit: false, // isolated-git.ts is Codex only
     drawsComponents: false, // bot/decisions.ts:75-76 refuses <component> and <plugin> from Antigravity
-    workspaceWrite: "unsandboxed", // pipeline-access.ts (before this table): agy → unsandboxed
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
     appWorkers: true, // agy-capabilities.ts (the source-only release gate, now read from here)
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), agy-workers.ts:370

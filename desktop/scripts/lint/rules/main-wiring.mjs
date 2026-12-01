@@ -69,6 +69,11 @@ export default {
 
       lacks("harden-owned", /createSessionHardener\(ownedContents,\s*permissionAllowed,\s*note\)/, "main must supply ownedContents to the session hardener");
 
+      lacks("shell-chat-navigation", /if \(details\.url === CHAT_URL \|\| details\.url\.startsWith\(`\$\{CHAT_URL\}\?`\)\) \{\s*allowed = allowShellChatNavigation\(/,
+        "the app's chat URL branch must use the shell chat navigation guard");
+      lacks("shell-chat-navigation-input", /allowShellChatNavigation\(\{ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost\(contents\), shell: mainFrame \}\)/,
+        "the shell chat guard must receive Electron navigation details, the native host flag and the actual shell frame");
+
       // Every window main makes stays hidden until it is ready to show.
       let windows = 0;
       for (const [path, source] of [[M, text], [STARTUP, startupText]]) {

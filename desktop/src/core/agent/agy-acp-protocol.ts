@@ -423,11 +423,6 @@ export class AgyAcpProtocol {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }); return;
     }
     const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
-    if (this.config.pipelineReadOnly) {
-      const allowed = bName === "app_read" || (!bName && toolName === "finish");
-      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: allowed ? allow.optionId : deny.optionId } } });
-      return;
-    }
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
     if (this.acpVersion === "1.5") {
       const action = agy15PermissionAction({
