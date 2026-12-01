@@ -32,15 +32,17 @@ export function writeFileAtomic(file: string, text: string): void {
   const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
-    writeSync(fd, text);
-    fsyncSync(fd);
-  } finally {
+    try {
+      writeSync(fd, text);
+      fsyncSync(fd);
+    } catch (error) {
+      try { closeSync(fd); } catch { /* Preserve the write or fsync error. */ }
+      throw error;
+    }
     closeSync(fd);
-  }
-  try {
     replaceFile(temp, file);
   } catch (error) {
-    rmSync(temp, { force: true });
+    try { rmSync(temp, { force: true }); } catch { /* Preserve the original error. */ }
     throw error;
   }
   fsyncDir(dir);
