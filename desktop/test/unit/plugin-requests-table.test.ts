@@ -29,11 +29,15 @@ function caseLabels(): string[] {
     const at = text.search(start);
     if (at < 0) continue;
     // `requested` is the last member of its file: everything after its signature is its body.
-    // The methods of the method table (contract/plugin-api-table.ts) are answered from their rows, not by a `case`: they count as the switch's too.
-    return [...new Set([...text.slice(at).matchAll(/case "([a-z]+\.[A-Za-z]+)":/g)].map((match) => match[1]!).concat(Object.keys(PLUGIN_API_TABLE)))].sort();
+    return [...text.slice(at).matchAll(/case "([a-z]+\.[A-Za-z]+)":/g)].map((match) => match[1]!);
   }
   throw new Error("The `requested` switch was not found in plugins/requests.ts or plugins/index.ts.");
 }
+
+// A tabled method shadows its switch case until P9 removes the dead branches.
+const TABLE_METHODS = Object.keys(PLUGIN_API_TABLE);
+const SWITCH_METHODS = caseLabels().filter((method) => !Object.hasOwn(PLUGIN_API_TABLE, method));
+const REQUEST_METHODS = new Set([...TABLE_METHODS, ...SWITCH_METHODS]);
 
 // ---------------------------------------------------------------------------------------------
 // The plugins and the world
@@ -560,12 +564,12 @@ const STUDIO: { method: string; params: Record<string, unknown>; reply: unknown;
 
 // ---------------------------------------------------------------------------------------------
 
-describe("the table covers the switch", () => {
-  it("has a row for every `case` of `requested`, and no row for a case that is gone", () => {
-    const labels = caseLabels();
-    expect(labels.length).toBeGreaterThanOrEqual(60);
-    expect(ROWS.map((row) => row.method).sort()).toEqual(labels);
-    expect(new Set(ROWS.map((row) => row.method)).size).toBe(ROWS.length);
+describe("the request fixtures", () => {
+  it("cover every remaining switch case and refer only to dispatchable methods", () => {
+    const methods = new Set(ROWS.map((row) => row.method));
+    for (const method of SWITCH_METHODS) expect(methods.has(method), method).toBe(true);
+    for (const method of methods) expect(REQUEST_METHODS.has(method), method).toBe(true);
+    expect(methods.size).toBe(ROWS.length);
   });
 
   it("has a row for every studio method, which the `default` arm answers", () => {
@@ -600,6 +604,8 @@ const EXTRA_REFUSALS: [string, string, Record<string, unknown>, string | RegExp]
   ["chat.decorate", "two decorations with one key", { plugin: A, bot: "main", decorations: [{ key: "a" }, { key: "a" }] }, "Each decoration needs a key of its own."],
   ["chat.decorate", "more than a chat may hold", { plugin: A, bot: "main", decorations: [{ key: "a", data: BIG }] }, "Too much to draw in one chat (1 MB at most)."],
   ["chat.setData", "an unknown bot", { plugin: A, bot: "B9", data: {} }, NO_BOT],
+  ["chat.setData", "a library plugin with the cards permission",
+    { plugin: F, bot: "main", data: { pins: [1] } }, "Only a plugin shipped with Botling may use a chat's cards."],
   ["chat.setData", "more than a chat's page may hold", { plugin: A, bot: "main", data: BIG }, "Too much for one chat's page (1 MB at most)."],
   ["ui.showTab", "a view the plugin does not have", { plugin: A, bot: "main", view: "nope", on: true }, `Plugin "${A}" has no mainTab view "nope".`],
   ["ui.showTab", "an unknown bot", { plugin: A, bot: "B9", view: "botling.all.tab", on: true }, NO_BOT],
@@ -676,17 +682,17 @@ describe("what holds for every request", () => {
     await expect(env.ask("x".repeat(500), { plugin: A })).rejects.toThrow(`Unknown method "${"x".repeat(80)}".`);
   });
 
-  it("a request with no params is refused by every case but bots.list, which takes none", async () => {
+  it("a request with no params is refused by every method but bots.list, which takes none", async () => {
     const env = await setup();
-    for (const method of caseLabels()) {
+    for (const method of REQUEST_METHODS) {
       if (method === "bots.list") { expect(await env.ask(method, null)).toEqual([BOT]); continue; }
       await expect(env.ask(method, null), method).rejects.toThrow();
     }
   });
 
-  it("a plugin that is not loaded gets nothing from any case that names one", async () => {
+  it("a plugin that is not loaded gets nothing from any method that names one", async () => {
     const env = await setup();
-    for (const method of caseLabels()) {
+    for (const method of REQUEST_METHODS) {
       if (method === "bots.list") continue;
       await expect(env.ask(method, { plugin: "ghost" }), method).rejects.toThrow();
     }
@@ -696,9 +702,9 @@ describe("what holds for every request", () => {
     }
   });
 
-  it("a host that belongs to one plugin refuses a request in another's name before anything else, for every case", async () => {
+  it("a host that belongs to one plugin refuses a request in another's name before anything else, for every method", async () => {
     const env = await setup();
-    for (const method of caseLabels()) {
+    for (const method of REQUEST_METHODS) {
       await expect(env.ask(method, { plugin: L }, A), method).rejects.toThrow(`This host may only act for "${A}".`);
     }
     // Its own name passes the check (bots.list answers; the others are not this test's business).

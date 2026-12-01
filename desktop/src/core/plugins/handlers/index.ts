@@ -1,6 +1,7 @@
 // Every area's handlers, assembled once for requests.ts. A method is in exactly one area (its name starts with `<area>.`).
-import type { ApiMethodName, ApiParams } from "../../../contract/plugin-api-table";
-import type { PluginsOptions } from "../types";
+import type { z } from "zod";
+import type { ApiMethodName } from "../../../contract/plugin-api-table";
+import type { HandledMethod } from "./types";
 import { botsHandlers } from "./bots";
 import { chatHandlers } from "./chat";
 import { sessionsHandlers } from "./sessions";
@@ -24,7 +25,7 @@ import { hooksHandlers } from "./hooks";
 import { replyTagsHandlers } from "./replyTags";
 
 /** One handler per method of the whole table: a row in any area with no handler here does not compile. */
-export const TABLE_HANDLERS: { [M in ApiMethodName]: (world: PluginsOptions["world"], data: ApiParams<M>) => unknown } = {
+export const TABLE_HANDLERS = {
   ...botsHandlers,
   ...chatHandlers,
   ...sessionsHandlers,
@@ -46,7 +47,12 @@ export const TABLE_HANDLERS: { [M in ApiMethodName]: (world: PluginsOptions["wor
   ...keybindingsHandlers,
   ...hooksHandlers,
   ...replyTagsHandlers,
-};
+} satisfies Record<ApiMethodName, HandledMethod>;
+
+type Methods = typeof TABLE_HANDLERS;
+export type ApiParams<M extends ApiMethodName> = z.output<Methods[M]["params"]>;
+export type ApiArgs<M extends ApiMethodName> = Omit<z.input<Methods[M]["params"]>, "plugin" | "code">;
+export type ApiResult<M extends ApiMethodName> = z.output<Methods[M]["result"]>;
 
 export const HANDLER_AREAS = {
   bots: botsHandlers,
