@@ -1,4 +1,7 @@
-import { setDiagramRenderer } from "../../../../Web/src/report-block";
+import { setMermaidRenderer } from "../../../../Web/src/markdown-cards";
+import { drawDiagram, setDiagramRenderer } from "../../../../Web/src/report-block";
+import { plotImage } from "../../../../Web/src/plotly-chart";
+import { renderMermaidFlowchart } from "./mermaid-flowchart";
 import { createChatDiagramTransport } from "./diagram-transport";
 // The chat frame (app://botling/chat.html): the Swift app's chat page from Web/src, unchanged,
 // fed with state by the app page. On top of it the desktop adds what the page does not have yet:
@@ -30,7 +33,21 @@ import board from "../../../builtin-plugins/botling.board/package.json";
 
 declare const __BOARD_SOURCE__: string;
 
-if (!WEB) setDiagramRenderer(createChatDiagramTransport(toShell, fromShell, onTransportDisconnect));
+if (!WEB) {
+  setDiagramRenderer(createChatDiagramTransport(toShell, fromShell, onTransportDisconnect));
+  setMermaidRenderer(async (source, preview) => {
+    const diagram = await drawDiagram(source);
+    if (diagram) {
+      try {
+        const image = plotImage(diagram.svg, diagram.ariaLabel);
+        await image.decode();
+        preview.append(image);
+        return;
+      } catch { /* The offline renderer can still draw the saved fence. */ }
+    }
+    await renderMermaidFlowchart(source, preview);
+  });
+}
 
 observeTraceEditor();
 // Local media comes from the currently shown chat's authenticated origin.

@@ -2,13 +2,27 @@ import { isChatDiagram, isDiagramSource, type ChatDiagram } from "../../../src/c
 import { renderDiagram } from "./diagram";
 import { sanitizeChartSvg } from "./lib/chart-svg";
 import { handwritingCss } from "./lib/handwriting";
+import { renderMermaidDiagram } from "./lib/mermaid";
 import { mathCss } from "./lib/math";
 import { parseStaticJson } from "./lib/plotly-figure";
 import { DIAGRAM_CSS } from "./lib/sketch";
 
 export function renderChatDiagram(source: unknown): ChatDiagram {
   if (!isDiagramSource(source)) throw new Error("Diagram input exceeds the chat limit");
-  const { svg, ariaLabel } = renderDiagram(parseStaticJson(source));
+  return prepareChatDiagram(renderDiagram(parseStaticJson(source)));
+}
+
+export async function renderChatDiagramRequest(source: unknown): Promise<ChatDiagram> {
+  // The same worker accepts saved Mermaid fences and report block JSON.
+  if (isDiagramSource(source) && /^(?:flowchart|graph)\s/.test(source.trimStart())) {
+    const diagram = await renderMermaidDiagram(source);
+    if (!diagram) throw new Error("Unsupported Mermaid flowchart");
+    return prepareChatDiagram(diagram);
+  }
+  return renderChatDiagram(source);
+}
+
+function prepareChatDiagram({ svg, ariaLabel }: ChatDiagram): ChatDiagram {
 
   const dimensions = /^<svg [^>]*? viewBox="0 0 (\d+) (\d+)"/.exec(svg);
   const width = Number(dimensions?.[1]), height = Number(dimensions?.[2]);
