@@ -111,7 +111,7 @@
 .md-mermaid-preview { padding: 12px; overflow-x: auto; text-align: center; }
 .md-mermaid-preview[hidden] { display: none; }
 .md-mermaid-preview svg { max-width: 100%; height: auto; }
-.md-mermaid-preview svg[data-mermaid-flowchart] {
+.md-mermaid-preview > :is(svg[data-mermaid-flowchart], img.plot-svg) {
   display: block; margin-inline: auto; max-width: none;
 }
 .md-mermaid-card pre.md-mermaid-source {

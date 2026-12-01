@@ -1,3 +1,12 @@
+export function escXml(val: string): string {
+  return val
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /** Deterministic text width (no DOM): CJK = 1em, with separate estimates for narrow and wide Latin glyphs. */
 export function textWidth(text: string, fontSize: number): number {
   let em = 0;

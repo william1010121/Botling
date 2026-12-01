@@ -30,6 +30,7 @@ it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
     const groups = [...svg!.querySelectorAll("[data-mermaid-group]")];
     expect(groups.map(group => group.getAttribute("data-mermaid-group"))).toEqual(["NN", "GEOM", "KNOWN", "ANON"]);
     expect(groups.map(group => group.querySelectorAll("[data-mermaid-node]").length)).toEqual([4, 2, 5, 3]);
+    expect(svg?.querySelectorAll('[data-mermaid-group="NN"] .sk-region-label tspan').length).toBeGreaterThan(1);
     const labels = [...svg!.querySelectorAll("text")].map(label => label.textContent);
     expect(labels).toEqual(expect.arrayContaining([
       "神經支線: 15 -> 5 -> 1 階層蒸餾 (窗 0:562, ra_s01 白化)",
