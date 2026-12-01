@@ -103,4 +103,5 @@ export function readCodexQuota(env: NodeJS.ProcessEnv = process.env): Promise<Ra
   });
 }
 
-export const retrieveQuota: QuotaRetriever = engine => engine === "claude" ? readClaudeQuota() : readCodexQuota();
+const quotaReaders = { claude: readClaudeQuota, codex: readCodexQuota };
+export const retrieveQuota: QuotaRetriever = engine => quotaReaders[engine]();

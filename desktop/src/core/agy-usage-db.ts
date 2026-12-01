@@ -308,7 +308,7 @@ export function agyWorkerUsage(dataDir: string, workerId: string): AgyUsage | nu
 /** The agy workers the registry lists under the agy head session `sessionId`, oldest first. */
 export function agyWorkerList(records: readonly AgentRecord[], sessionId: string, dataDir: string): AgyWorker[] {
   return records
-    .filter((record) => record.engine === "agy" && record.host.kind === "agy-acp" && record.host.sessionId === sessionId)
+    .filter((record) => record.engine === "agy" && record.host.kind === "agy-acp" && record.host.sessionId === sessionId) // The stored worker engine can differ from its host.
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((record) => ({
       id: record.id, nativeId: record.nativeId,
