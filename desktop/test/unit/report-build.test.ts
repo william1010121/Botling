@@ -176,6 +176,36 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(result.html).not.toContain('<section class="verdict');
   });
 
+  it("warns about long visible prose and missing visuals without blocking a normal build", async () => {
+    const dir = tempDir("report-figure-first");
+    const bodyPath = join(dir, "body.html");
+    const prose = "腦".repeat(120);
+    const offscreen = "𠀀".repeat(500);
+    writeFileSync(bodyPath, `<main class="rp"><h1>EEG</h1>
+      <section class="sec" id="at-limit"><p>${prose}</p><table><tr><td>${offscreen}</td></tr></table></section>
+      <section class="sec" id="over-limit"><p>${prose}<strong>&#x20000;</strong></p>
+        <figure><figcaption>${offscreen}</figcaption></figure></section>
+      <section class="sec" id="empty"><p>結果</p>
+        <!-- <figure>placeholder</figure> -->
+        <details class="more"><summary>細節</summary><figure>${offscreen}</figure>
+          <section class="sec" id="hidden-section"><p>${offscreen}</p></section>
+        </details>
+        <div hidden><figure>${offscreen}</figure></div>
+      </section>
+      <section class="sec" id="nested"><section class="sec" id="child"><figure></figure></section></section>
+      <p>${"字 ".repeat(400)}</p>
+    </main>`);
+    const outPath = join(dir, "page.html");
+    const report = await captureCli([bodyPath, outPath, "--shell", SHELL]);
+    expect(report.code).toBe(0);
+    expect(existsSync(outPath)).toBe(true);
+    const warnings = report.stdout.split("\n").filter(line => line.includes("warn:"));
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toMatch(/over-limit.*121.*120.*figure labels.*details\.more/);
+    expect(warnings[1]).toMatch(/empty.*no visible figure/);
+    expect(warnings[2]).toMatch(/report.*643.*600.*figure labels.*details\.more/);
+  });
+
   it("warns about unreadable assets and unrendered math", async () => {
     const dir = tempDir("report-checks");
     writeFileSync(join(dir, "wide.png"), fakePng(2016, 400, 144));
