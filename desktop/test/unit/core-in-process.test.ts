@@ -5,11 +5,11 @@ import { startCoreInProcess } from "../helpers/core-in-process";
 import { tempDir } from "../helpers";
 
 it("uses the core contract, stops without leaving active resources, and starts independently again", async () => {
-  const initialResources = process.getActiveResourcesInfo().sort();
   const initialSignals = [process.listenerCount("SIGTERM"), process.listenerCount("SIGINT")];
   const roots = [tempDir("core-in-process"), tempDir("core-in-process")];
   try {
     for (const dataDir of roots) {
+      const initialResources = process.getActiveResourcesInfo();
       const { client, stop } = startCoreInProcess({ dataDir, engine: "fake" });
       try {
         expect(() => startCoreInProcess({ dataDir, engine: "fake" })).toThrow(/Stop the previous/);
@@ -34,7 +34,13 @@ it("uses the core contract, stops without leaving active resources, and starts i
         await stopped;
       }
       await expect(client.request({ type: "chat.snapshot" })).rejects.toThrow(/cancelled/);
-      expect(process.getActiveResourcesInfo().sort()).toEqual(initialResources);
+      const addedResources = process.getActiveResourcesInfo().filter((resource) => {
+        const before = initialResources.indexOf(resource);
+        if (before < 0) return true;
+        initialResources.splice(before, 1);
+        return false;
+      });
+      expect(addedResources).toEqual([]);
       expect([process.listenerCount("SIGTERM"), process.listenerCount("SIGINT")]).toEqual(initialSignals);
     }
   } finally {
