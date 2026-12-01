@@ -277,7 +277,7 @@ export class SlotEngine {
     return admit(tx, this.options.log, input, this.begun.get(queueKey(slot))?.get(slot.n)?.hash);
   }
 
-  /** Persist the fence before dispatch, or record a refusal when every reservation still has a live handler. */
+  /** Persist the fence before dispatch, or record a refusal if no reservation can be reclaimed. */
   reserveLegacy(tx: Db, context: CommandContext, slot: Slot, hash: string, skip: Skip | null): {
     recovered?: Slot;
     refusal?: CmdResultMessage;
@@ -285,7 +285,7 @@ export class SlotEngine {
     if (skip) this.skipSlots(tx, queueOf(slot), skip);
     let recovered: Slot | undefined;
     if (legacyReservationsFull(tx)) {
-      [recovered] = this.recoverLegacyReservations(tx, 1);
+      [recovered] = this.recoverLegacyReservations(tx, "reclaim");
       if (!recovered) {
         return { refusal: this.refuseLegacy(tx, slot, hash, "The server has too many unfinished legacy commands.") };
       }
@@ -295,15 +295,15 @@ export class SlotEngine {
     return { recovered };
   }
 
-  /** At startup all reservations are orphaned. At capacity reclaim only as many as needed. */
-  recoverLegacyReservations(tx: Db, limit = Infinity): Slot[] {
+  /** At startup recover orphaned reservations and delete malformed rows. At capacity reclaim one valid orphan. */
+  recoverLegacyReservations(tx: Db, phase: "startup" | "reclaim"): Slot[] {
     const recovered: Slot[] = [];
-    for (const { slot, hash } of oldestLegacyReservations(tx)) {
+    for (const { slot, hash } of oldestLegacyReservations(tx, phase)) {
       if (this.begun.get(queueKey(slot))?.has(slot.n)) continue;
       if (slot.n !== readNext(tx, slot)) continue;
       this.refuseLegacy(tx, slot, hash, LEGACY_OUTCOME_UNKNOWN);
       recovered.push(slot);
-      if (recovered.length >= limit) break;
+      if (phase === "reclaim") break;
     }
     return recovered;
   }
