@@ -21,6 +21,12 @@ it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
     expect(card?.querySelector("pre[hidden]")?.textContent).toBe(fence.split("\n").slice(1, -1).join("\n"));
     const svg = card?.querySelector(".md-mermaid-preview:not([hidden]) svg");
     expect(svg).not.toBeNull();
+    expect(svg?.matches(".sketch")).toBe(true);
+    expect(svg?.querySelectorAll(".sk-region-lane")).toHaveLength(4);
+    expect(svg?.querySelectorAll(".sk-second")).toHaveLength(16);
+    expect(svg?.textContent).toContain("①");
+    expect(svg?.textContent).toContain("⑥");
+    expect(svg?.querySelector('[data-mermaid-node="G1"] .ns')?.textContent).toContain("36 SPD blocks");
     const groups = [...svg!.querySelectorAll("[data-mermaid-group]")];
     expect(groups.map(group => group.getAttribute("data-mermaid-group"))).toEqual(["NN", "GEOM", "KNOWN", "ANON"]);
     expect(groups.map(group => group.querySelectorAll("[data-mermaid-node]").length)).toEqual([4, 2, 5, 3]);
