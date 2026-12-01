@@ -2,6 +2,7 @@ import { isTestFile, makeResult } from "../lib.mjs";
 import { syntaxOf, syntaxLine } from "./hub-members.mjs";
 
 const CORE_SERVER = /^desktop\/src\/(?:core|server)\//;
+const SHARED_READER = "desktop/src/core/state-file.ts";
 const FILE_READ = Symbol("file read");
 const FS_NAMESPACE = Symbol("fs namespace");
 const FS_READER = Symbol("fs reader");
@@ -73,7 +74,7 @@ function isJsonParse(ts, callee) {
     callee.expression.text === "JSON" && callee.name.text === "parse";
 }
 
-function findReads(ts, source, add) {
+function findReads(ts, source, add, sharedReader) {
   const root = { values: importBindings(ts, source) };
   const readers = new Set();
   const parsers = new Map();
@@ -129,7 +130,11 @@ function findReads(ts, source, add) {
   // Summarize file-local named helpers before callers. A parse helper is counted
   // once at its JSON.parse even if several callers pass it a whole file.
   const helpers = source.statements.filter(ts.isFunctionDeclaration);
-  for (const helper of helpers) walk(helper, root, true);
+  for (const helper of helpers) {
+    // The shared reader performs the whole-file parse for its callers.
+    if (sharedReader && helper.name?.text === "inspect") continue;
+    walk(helper, root, true);
+  }
   for (const statement of source.statements) {
     if (!ts.isFunctionDeclaration(statement)) walk(statement, root);
   }
@@ -146,7 +151,7 @@ export default {
       const { ts, source } = syntaxOf(file);
       findReads(ts, source, (node) => {
         result.add("direct-reads", file.path, syntaxLine(source, node), "use the shared state-file reader for persisted state");
-      });
+      }, file.path === SHARED_READER);
     }
     return result.done();
   },

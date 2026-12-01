@@ -79,3 +79,14 @@ test("excludes JSONL lines, unrelated imports, other scopes and overwritten read
     'function otherFunction(raw: string) { JSON.parse(raw); }',
   ].join("\n")), []);
 });
+
+test("exempts only the shared reader's inspect implementation", () => {
+  const path = "desktop/src/core/state-file.ts";
+  const text = [
+    'import { readFileSync } from "node:fs";',
+    'function inspect(fd) { const text = readFileSync(fd, "utf8"); return JSON.parse(text); }',
+    'function other(fd) { return JSON.parse(readFileSync(fd, "utf8")); }',
+  ].join("\n");
+  assert.deepEqual(rule.run([{ path, text }]).violations.map(({ line }) => line), [3]);
+  assert.deepEqual(findingLines(text), [2, 3]);
+});
