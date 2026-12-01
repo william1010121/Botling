@@ -19,7 +19,8 @@ afterEach(async () => {
 function guiHome() {
   const home = tempDir("gui-cli home ");
   const env = {
-    HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    // Use Vitest's Node for the fixture shebang even when the system Node is older.
+    HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     CODEX_HOME: join(home, "existing-codex"), CLAUDE_CONFIG_DIR: join(home, "existing-claude"),
   };
   for (const folder of [env.CODEX_HOME, env.CLAUDE_CONFIG_DIR]) {
