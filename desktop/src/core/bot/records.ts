@@ -11,14 +11,20 @@ import { HISTORY_LIMIT, isOpenQuestion, newId, toSwiftDate, type ChatRecord } fr
 import { interruptedNote, markCutOffTasksTold, stopBackgroundTasks } from "../background-tasks";
 import { ContractError, type Event, type MessageView, type ResultOf } from "../../contract";
 import type { Bot } from "../bot";
-import type { RecordsHost } from "./hosts";
 import type { Engine } from "../heads";
 import type { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type BotOptions, type StoredSpec } from "./types";
 import { messageView, union } from "./view-functions";
 
+/** The Bot members used by the chat log. */
+export type RecordsHost = Readonly<Pick<Bot, "shuttingDown" | "emit" | "updated">> & {
+  readonly delivery: Readonly<Pick<Bot["delivery"], "lineMediaStore">>;
+  readonly questions: Readonly<Pick<Bot["questions"], "refuseIfClosed">>;
+  readonly deliverTo: (...args: Parameters<Bot["deliverTo"]>) => Pick<ReturnType<Bot["deliverTo"]>, "id" | "messageId">;
+};
+
 export class BotRecords {
-  constructor(private readonly host: RecordsHost, private readonly ctx: BotContext) {}
+  constructor(private readonly bot: RecordsHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared context (`ctx`) ----
   private get options(): BotOptions { return this.ctx.options; }
@@ -55,7 +61,7 @@ export class BotRecords {
   fromPartner(partner: Bot, event: Event) {
     switch (event.type) {
       case "bot.updated":
-        return this.host.updated();
+        return this.bot.updated();
       case "message.added":
       case "message.updated": {
         let record = this.records.find((candidate) => candidate.id === event.message.id);
@@ -213,12 +219,12 @@ export class BotRecords {
     this.records.push(record);
     this.persist();
     if (archive) archiveLine(this.paths.archive, record);
-    this.host.emit({ type: "message.added", botId: this.id, message: this.messageView(record) });
+    this.bot.emit({ type: "message.added", botId: this.id, message: this.messageView(record) });
   }
 
   changed(record: ChatRecord) {
     this.persist();
-    this.host.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
+    this.bot.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
   }
 
   remove(record: ChatRecord) {
@@ -226,8 +232,8 @@ export class BotRecords {
     if (at < 0) return;
     this.records.splice(at, 1);
     this.persist();
-    dropLineMedia(this.host.delivery.lineMediaStore, record.id);
-    this.host.emit({ type: "message.removed", botId: this.id, messageId: record.id });
+    dropLineMedia(this.bot.delivery.lineMediaStore, record.id);
+    this.bot.emit({ type: "message.removed", botId: this.id, messageId: record.id });
   }
 
   notice(text: string) {
@@ -240,7 +246,7 @@ export class BotRecords {
    */
   relay(text: string, { files = [], feedback }: { files?: string[]; feedback?: { about: string; words: string } } = {}): ResultOf<"chat.send"> {
     if (this.options.primary) return this.options.primary.relay(text, { files, ...(feedback ? { feedback } : {}) });
-    this.host.questions.refuseIfClosed();
+    this.bot.questions.refuseIfClosed();
     const words = text.trim();
     if (!words) throw new ContractError("bad_request", "Nothing to send.");
     // Its files are kept in the bot's own attachments folder (pictures go to the head as pictures).
@@ -250,7 +256,7 @@ export class BotRecords {
     // A "not right" report shows short in the chat (1.x's `FeedbackNote`).
     if (feedback) line.feedback = feedback;
     this.add(line);
-    const turn = this.host.deliverTo(this.engine, (this.profile.parent ? SUB_BOT_RELAY_PREFIX : RELAY_PREFIX) + words + (kept.length ? `\n\n${attachmentList(kept.map((file) => file.path))}` : ""), line.id);
+    const turn = this.bot.deliverTo(this.engine, (this.profile.parent ? SUB_BOT_RELAY_PREFIX : RELAY_PREFIX) + words + (kept.length ? `\n\n${attachmentList(kept.map((file) => file.path))}` : ""), line.id);
     return { messageId: turn.messageId, turnId: turn.id };
   }
 
@@ -259,8 +265,8 @@ export class BotRecords {
   appMessage(text: string): string | null {
     if (this.options.primary) return this.options.primary.appMessage(text);
     const words = text.trim();
-    if (!words || this.problem || this.profile.problem || this.host.shuttingDown) return null;
-    return this.host.deliverTo(this.engine, words, null, { origin: "app" }).id;
+    if (!words || this.problem || this.profile.problem || this.bot.shuttingDown) return null;
+    return this.bot.deliverTo(this.engine, words, null, { origin: "app" }).id;
   }
 
   /** Marks the chat read when you are looking at it (`markRead`). */
@@ -351,7 +357,7 @@ export class BotRecords {
     if (this.unread !== 0) {
       this.unread = 0;
       if (!this.readOnly) this.store.saveSetting("unread", 0);
-      this.host.updated();
+      this.bot.updated();
     }
     return { read: true };
   }
