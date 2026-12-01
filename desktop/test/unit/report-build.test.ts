@@ -206,6 +206,29 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(warnings[2]).toMatch(/report.*643.*600.*figure labels.*details\.more/);
   });
 
+  it("counts a key-number row as a visual and caps its labels separately from prose", async () => {
+    const dir = tempDir("report-key-numbers");
+    const bodyPath = join(dir, "body.html");
+    const label = "腦 ".repeat(40);
+    writeFileSync(bodyPath, `<main class="rp"><h1>EEG</h1>
+      <section class="sec" id="key-numbers"><div class="blk blk-kpi"><dl class="kpis">
+        <div class="kpi t-info"><dt>${label}<span hidden>淡</span></dt><dd class="kv"><b>86%</b><small>／83%</small></dd></div>
+        <div class="kpi"><dt>${label}<strong>&#x20000;</strong></dt><dd class="kv"><b>6.1×</b><small>／1.8×</small></dd></div>
+        <div class="kpi"><dt>${label}</dt><dd class="kv"><b>+6.5</b><small>pp</small></dd></div>
+        <div class="kpi"><dt>${label}</dt><dd class="kv"><b>+11.3</b><small>pp</small></dd></div>
+      </dl></div></section>
+      <section class="sec" id="fake-row"><div class="blk-kpi"><p>${"字".repeat(121)}</p></div></section>
+      <p>${"字".repeat(479)}</p>
+    </main>`);
+    const report = await captureCli(["--check", bodyPath, "--shell", SHELL]);
+    expect(report.code).toBe(0);
+    const warnings = report.stdout.split("\n").filter(line => line.startsWith("warn:"));
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toMatch(/key-number card label.*41.*40.*details\.more/);
+    expect(warnings[1]).toMatch(/fake-row.*121 visible prose/);
+    expect(warnings[2]).toMatch(/fake-row.*no visible figure/);
+  });
+
   it("warns about unreadable assets and unrendered math", async () => {
     const dir = tempDir("report-checks");
     writeFileSync(join(dir, "wide.png"), fakePng(2016, 400, 144));
