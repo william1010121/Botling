@@ -14,6 +14,7 @@ import { buildPreloads } from "./build-preloads.mjs";
 import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const versionDefine = (root) => ({ __BOTLING_BUILD_VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version) });
 // Keep dependency module identities under node_modules even when link-deps.sh points to a
 // lockfile-specific cache. Fix the working directory too, so emitted paths do not depend on cwd.
 export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/main.cjs"), write = true, metafile = false } = {}) {
@@ -23,7 +24,7 @@ export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/mai
     absWorkingDir: root, preserveSymlinks: true,
     bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof",
     entryPoints: [join(root, "src/main-v3/main.ts")], outfile, external: ["electron", "original-fs"],
-    write, metafile,
+    write, metafile, define: versionDefine(root),
   });
 }
 
@@ -41,7 +42,7 @@ await Promise.all([
   buildPreloads({ root: here, outdir: join(out, "preload") }),
   build({ ...node, entryPoints: [join(here, "src/core/main.ts")], outfile: join(out, "core/main.cjs") }),
   // botlingd, Botling 3's server (src/server/main.ts): the 2.x core inside it, run under Node or Electron as Node.
-  build({ ...node, entryPoints: [join(here, "src/server/main.ts")], outfile: join(out, "server/main.cjs") }),
+  build({ ...node, define: versionDefine(here), entryPoints: [join(here, "src/server/main.ts")], outfile: join(out, "server/main.cjs") }),
   // `botling run`: one task with no GUI under plain Node, driving the core above (src/cli/run.ts, docs/headless-run.md).
   build({ ...node, entryPoints: [join(here, "src/cli/run.ts")], outfile: join(out, "cli/run.cjs") }),
   // The plugin host: Web/host/src/host.ts unchanged
