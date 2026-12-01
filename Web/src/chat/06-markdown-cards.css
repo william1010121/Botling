@@ -187,10 +187,10 @@
   .md-plot-lightbox { padding: 8px; }
   .md-plot-sheet .md-plot-body { padding: 16px 14px 14px; }
 }
-/* A reply with a chart card is read whole, as a chart's reply is opened by design: no fold toggle between its parts. */
-.bubble:has(.md-plot-card) .long-reply-toggle { display: none; }
-.bubble:has(.md-plot-card) .long-reply.collapsed { max-height: none; overflow: visible; }
-.bubble:has(.md-plot-card) .long-reply.collapsed::after { display: none; }
+/* Figure replies are read whole. Mermaid joins this exemption once the async preview is ready. */
+.bubble:has(.md-plot-card, .md-mermaid-card[data-mermaid-state="rendered"]) .long-reply-toggle { display: none; }
+.bubble:has(.md-plot-card, .md-mermaid-card[data-mermaid-state="rendered"]) .long-reply.collapsed { max-height: none; overflow: visible; }
+.bubble:has(.md-plot-card, .md-mermaid-card[data-mermaid-state="rendered"]) .long-reply.collapsed::after { display: none; }
 
 /* Stored inline-chart components share the reply with their original table. */
 .chart-overlay-slot { position: relative; margin: 10px 0; min-width: 0; }
