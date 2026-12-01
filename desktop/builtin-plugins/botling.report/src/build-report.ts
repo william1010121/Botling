@@ -123,6 +123,7 @@ function stripTags(markup: string): string {
 
 const SECTION_PROSE_LIMIT = 120;
 const REPORT_PROSE_LIMIT = 600;
+const KPI_FIELD_LIMIT = 40;
 const NON_PROSE_TAGS = new Set(["figcaption", "h1", "h2", "h3", "h4", "h5", "h6"]);
 const NON_VISIBLE_TAGS = new Set(["details", "script", "style", "template"]);
 
@@ -131,6 +132,56 @@ interface EditorialSection {
   parent: EditorialSection | undefined;
   prose: number;
   hasVisual: boolean;
+}
+
+function textLength(text: string): number {
+  return Array.from(text.replace(/\s/gu, "")).length;
+}
+
+function classNames(node: DefaultTreeAdapterTypes.Element): string[] {
+  return node.attrs.find(attr => attr.name === "class")?.value.split(/\s+/) ?? [];
+}
+
+function isHidden(node: DefaultTreeAdapterTypes.Element): boolean {
+  return NON_VISIBLE_TAGS.has(node.tagName) || node.attrs.some(attr => attr.name === "hidden");
+}
+
+function visibleTextLength(element: DefaultTreeAdapterTypes.Element): number {
+  const pending = [...element.childNodes];
+  let length = 0;
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (defaultTreeAdapter.isTextNode(node)) length += textLength(node.value);
+    if (defaultTreeAdapter.isElementNode(node) && !isHidden(node)) {
+      for (const child of node.childNodes) pending.push(child);
+    }
+  }
+  return length;
+}
+
+/** Only the fields of cards in the shell's key-number row are treated as visual text. */
+function keyNumberFields(node: DefaultTreeAdapterTypes.Element, warn: (message: string) => void): DefaultTreeAdapterTypes.Element[] {
+  if (node.tagName !== "div" || !classNames(node).includes("kpi")) return [];
+  const list = node.parentNode;
+  if (!list || !defaultTreeAdapter.isElementNode(list) || list.tagName !== "dl" || !classNames(list).includes("kpis")) return [];
+  const row = list.parentNode;
+  if (!row || !defaultTreeAdapter.isElementNode(row) || !classNames(row).includes("blk-kpi")) return [];
+
+  const fields = node.childNodes.filter(defaultTreeAdapter.isElementNode).filter(field => !isHidden(field));
+  const label = fields.find(field => field.tagName === "dt");
+  const value = fields.find(field => field.tagName === "dd" && classNames(field).includes("kv"));
+  if (!label || !value) return [];
+  const labelLength = visibleTextLength(label);
+  const valueLength = visibleTextLength(value);
+  if (!labelLength || !valueLength) return [];
+
+  for (const [field, length] of [["label", labelLength], ["value", valueLength]] as const) {
+    if (length > KPI_FIELD_LIMIT) {
+      warn(`key-number card ${field} has ${length} visible characters (limit ${KPI_FIELD_LIMIT}). ` +
+        "Keep only the metric, number, unit or comparison. Move explanations to a closed details.more.");
+    }
+  }
+  return [label, value];
 }
 
 /** Count the author text once, before diagram expansion and KaTeX duplicate it. */
@@ -144,7 +195,7 @@ function checkFigureFirst(body: string, warn: (message: string) => void): void {
   while (pending.length) {
     let { node, section } = pending.pop()!;
     if (defaultTreeAdapter.isTextNode(node)) {
-      const length = Array.from(node.value.replace(/\s/gu, "")).length;
+      const length = textLength(node.value);
       reportProse += length;
       if (section) section.prose += length;
       continue;
@@ -152,8 +203,8 @@ function checkFigureFirst(body: string, warn: (message: string) => void): void {
     if (!defaultTreeAdapter.isElementNode(node)) continue;
 
     const { tagName, attrs, childNodes } = node;
-    if (NON_VISIBLE_TAGS.has(tagName) || attrs.some(attr => attr.name === "hidden")) continue;
-    if (tagName === "section" && attrs.find(attr => attr.name === "class")?.value.split(/\s+/).includes("sec")) {
+    if (isHidden(node)) continue;
+    if (tagName === "section" && classNames(node).includes("sec")) {
       const id = attrs.find(attr => attr.name === "id")?.value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
       const label = `section ${sections.length + 1}${id ? " " + JSON.stringify(Array.from(id).slice(0, 80).join("")) : ""}`;
       section = { label, parent: section, prose: 0, hasVisual: false };
@@ -168,7 +219,12 @@ function checkFigureFirst(body: string, warn: (message: string) => void): void {
       continue;
     }
     if (NON_PROSE_TAGS.has(tagName)) continue;
-    for (let i = childNodes.length - 1; i >= 0; i--) pending.push({ node: childNodes[i]!, section });
+    const fields = keyNumberFields(node, warn);
+    if (fields.length && section) section.hasVisual = true;
+    for (let i = childNodes.length - 1; i >= 0; i--) {
+      const child = childNodes[i]!;
+      if (!defaultTreeAdapter.isElementNode(child) || !fields.includes(child)) pending.push({ node: child, section });
+    }
   }
 
   // Outer sections include their visible subsections. The report total counts each character only once.

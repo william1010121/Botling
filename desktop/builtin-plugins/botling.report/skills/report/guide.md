@@ -1,5 +1,6 @@
 # 讓讀者看圖讀完報告
 
+- **標題後先放一排重點數字卡。** 沿用 `.blk-kpi > .kpis > .kpi`，一排最多四張。大字標數字，旁邊標單位或對照值，例如 86%／83%。每張的標籤和數字欄各以 40 字為上限。這排卡算圖表。
 - **每節先放能回答該節問題的圖。** 每節合計最多兩句圖說，交代看哪裡、看出了什麼。架構或概念先給一張可放大的完整圖，用 ①②③ 標主流程，保留支路與合流。進度或決策畫現況、選項與影響。實驗結果先畫比較與差距，詳見 `ml-experiments.md`。
 - **把研究細節放進圖。** 節點標算子、模型與輸入輸出，邊標張量尺寸，軸與圖例標單位、基準、條件和關鍵數字。關鍵限制也可直接註記在圖上。
 - **其餘預設收合。** 精確數值表、完整公式、方法、來源、重現步驟放在 `<details class="more">`，標題用「細節」，省略 `open`。
@@ -15,6 +16,14 @@
     <h1>一眼看懂的標題</h1>
     <p class="subtitle">一句話交代範圍或讀者要理解的問題。</p>
   </header>
+  <div class="blk blk-kpi">
+    <dl class="kpis">
+      <div class="kpi t-info">
+        <dt>S02／S04 占低信心錯題（R1／R2）</dt>
+        <dd class="kv"><b>86%</b><small>／83%</small></dd>
+      </div>
+    </dl>
+  </div>
   <section class="sec" id="mechanism">
     <h2>核心機制</h2>
     <figure class="blk blk-figure figure-card">
@@ -59,6 +68,6 @@ Botling 內建的 Chromium 會在建置時離線產生一份隨主題變色的 S
 - **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
 ## 建置後實際讀一遍
 
-執行系統提供的 `<report command> body.html /絕對路徑/.bot/artifacts/name.html --strict`。它把本機圖片和公式字型嵌進 HTML，展開圖表 JSON，並檢查標題、圖片、公式和離線資源。每節可見正文超過 120 字、全頁超過 600 字，或 `section.sec` 缺少可見圖表時會警告。字數計入非空白字元，略過標題和圖、圖說、表格、收合區。警告時優先縮短正文，把資訊移到圖上或收合區。
+執行系統提供的 `<report command> body.html /絕對路徑/.bot/artifacts/name.html --strict`。它把本機圖片和公式字型嵌進 HTML，展開圖表 JSON，並檢查標題、圖片、公式和離線資源。每節可見正文超過 120 字、全頁超過 600 字，或 `section.sec` 缺少可見圖表時會警告。字數計入非空白字元，略過標題、圖、圖說、表格、重點數字卡與收合區。數字卡的標籤或數字欄超過 40 字時另發警告。警告時優先縮短正文，把資訊移到圖上或收合區。
 
 執行 `python3 '<skill-dir>/kit/shot.py' /絕對路徑/.bot/artifacts/name.html /tmp/report-check 1280`，另外用 `680` 跑一次。打開淺深色截圖，確認圖與公式看得清楚、寬圖和表格可以在區塊內捲動。
