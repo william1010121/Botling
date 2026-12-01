@@ -446,10 +446,12 @@ export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   const engines = isManifestObject(value.engines) ? value.engines : {};
   const engine = text(engines, "botling", "engines.botling") ?? text(engines, "ccb", "engines.ccb");
   if (engine !== undefined) read.engine = engine;
-  const format = value.botling != null ? "botling" : value.ccb != null ? "ccb" : null;
+  const botling = Object.hasOwn(value, "botling") ? value.botling : undefined;
+  const ccb = Object.hasOwn(value, "ccb") ? value.ccb : undefined;
+  const format = botling != null ? "botling" : ccb != null ? "ccb" : null;
   if (!format) { problems.push("The botling field is missing."); return read; }
   read.format = format;
-  const field = format === "botling" ? value.botling : value.ccb;
+  const field = format === "botling" ? botling : ccb;
   if (!isManifestObject(field)) { problems.push(`${format} has the wrong type.`); return read; }
   const old = format === "ccb";
   const main = text(field, old ? "host" : "main", `${format}.${old ? "host" : "main"}`);
@@ -460,14 +462,15 @@ export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   read.styles = fieldValue(field, "styles", textList, `${format}.styles`) ?? [];
   read.capabilities = fieldValue(field, old ? "permissions" : "capabilities", textList, old ? "ccb.permissions" : "botling.capabilities") ?? [];
   if (old) read.activation = "startup";
-  else if (field.activation != null) {
+  else if (Object.hasOwn(field, "activation") && field.activation != null) {
     const parsed = activation.safeParse(field.activation);
     if (parsed.success) read.activation = parsed.data;
     else problems.push(`botling.activation must be "lazy" or "startup".`);
   }
   let claude = text(field, "claude", `${format}.claude`);
   if (claude !== undefined && !insidePlugin(claude)) { problems.push(`claude "${claude}" must be a relative path inside the plugin folder.`); claude = undefined; }
-  const contributes = readContributions(read.name, field.contributes, claude, !old, folder);
+  const declaration = Object.hasOwn(field, "contributes") ? field.contributes : undefined;
+  const contributes = readContributions(read.name, declaration, claude, !old, folder);
   read.contributions = contributes.contributions;
   problems.push(...contributes.problems);
   read.warnings.push(...contributes.warnings);

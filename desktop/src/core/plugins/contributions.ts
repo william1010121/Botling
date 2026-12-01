@@ -329,7 +329,7 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
     if (!where) { problems.push(`Status item "${f.id}": where "${f.where}" must be ${named(STATUS_SLOTS)}.`); continue; }
     if (ownId("Status item", f.id)) out.push({ kind: "statusItem", plugin, id: f.id, where });
   }
-  if (c.settings != null) {
+  if (Object.hasOwn(c, "settings") && c.settings != null) {
     if (!isManifestObject(c.settings)) problems.push("contributes.settings has the wrong type.");
     else for (const [key, raw] of Object.entries(c.settings)) {
       if (!isManifestObject(raw)) {
@@ -350,7 +350,7 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
       out.push({ kind: "setting", plugin, key, setting });
     }
   }
-  if (c.menus != null) {
+  if (Object.hasOwn(c, "menus") && c.menus != null) {
     if (!isManifestObject(c.menus)) problems.push("contributes.menus has the wrong type.");
     else for (const [key, items] of Object.entries(c.menus)) {
       const slot = menuSlot.safeParse(key);
@@ -386,7 +386,7 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
       }
     }
   }
-  if (c.hooks != null) {
+  if (Object.hasOwn(c, "hooks") && c.hooks != null) {
     if (!Array.isArray(c.hooks)) problems.push("contributes.hooks has the wrong type.");
     else for (const hook of c.hooks) {
       const parsed = hookValue.safeParse(hook);
