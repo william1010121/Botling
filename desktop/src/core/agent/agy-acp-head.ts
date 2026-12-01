@@ -22,6 +22,7 @@ import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { writeAgySkills } from "./agy-acp-skills";
 import { verifyAcpRuntime } from "./agy-acp-verify";
 import { AgyAcpProtocol } from "./agy-acp-protocol";
+import { ndjsonLines } from "./ndjson";
 
 /**
  * Prepended to every turn the main chat head sends to Antigravity, whose built-in persona ignores the system rule. Never shown or
@@ -69,7 +70,6 @@ export class AgyAcpHead implements HeadAdapter {
   private watchExit?: () => void;
   private closingDependents?: Promise<void>;
   private protocol?: AgyAcpProtocol;
-  private buffer = "";
   private expected = false;
   private failure = "";
   private exitedResolve!: () => void;
@@ -165,20 +165,18 @@ export class AgyAcpHead implements HeadAdapter {
     child.stdin.on("error", () => {
       if (!this.stopped) this.transportFailed("ACP input closed.");
     });
-    child.stdout.setEncoding("utf8");
     // Official ACP stderr can contain OAuth entry URLs; never expose it in chat/logs.
     child.stderr.resume();
-    child.stdout.on("data", (chunk: string) => {
-      if (this.buffer.length + chunk.length > 8 * 1024 * 1024) { this.transportFailed("ACP frame exceeds limit."); return; }
-      this.buffer += chunk;
-      let at: number;
-      while ((at = this.buffer.indexOf("\n")) >= 0) {
-        const line = this.buffer.slice(0, at); this.buffer = this.buffer.slice(at + 1);
-        if (!line.trim()) continue;
+    const lines = ndjsonLines({
+      maxLineBytes: 8 * 1024 * 1024,
+      onOversize: () => this.transportFailed("ACP frame exceeds limit."),
+      onLine: line => {
+        if (!line.trim()) return;
         try { this.protocol?.receive(JSON.parse(line)); }
-        catch { this.transportFailed("Invalid ACP JSON."); return; }
-      }
+        catch { this.transportFailed("Invalid ACP JSON."); }
+      },
     });
+    child.stdout.on("data", (chunk: Buffer) => lines.push(chunk));
     let status: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     let close!: () => void;
     const closed = new Promise<void>((resolve) => { close = resolve; });
