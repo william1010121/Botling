@@ -184,7 +184,7 @@ export class StorageBook {
   private readonly state: StateFile<StorageData>;
 
   constructor(readonly file: string, private readonly now: () => number = Date.now) {
-    this.state = stateFile({
+    this.state = stateFile<StorageData>({
       path: file,
       schema: { safeParse: storageSchema },
       fallback: () => ({ v: 1, bots: {} }),
