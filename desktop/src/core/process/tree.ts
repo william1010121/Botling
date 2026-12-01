@@ -63,15 +63,15 @@ function supervise(child: ChildProcessWithoutNullStreams, platform: string): Man
   const windows = platform === "win32";
   // Node emits spawn/error on the next tick. This boundary stays synchronous for
   // callers that register the PID and attach stdio listeners before starting work.
-  const ready = new Promise<void>((resolve) => {
-    const settled = () => {
-      child.off("spawn", settled);
-      child.off("error", settled);
-      resolve();
-    };
-    child.once("spawn", settled);
-    child.once("error", settled);
-  });
+  // Use a latched event so a timed-out wait can unsubscribe and a later retry can still see it.
+  const spawnSettled = new AbortController();
+  const settled = () => {
+    child.off("spawn", settled);
+    child.off("error", settled);
+    spawnSettled.abort();
+  };
+  child.once("spawn", settled);
+  child.once("error", settled);
   let confirmed = pid < 0;
   const gone = () => {
     const exited = child.exitCode !== null || child.signalCode !== null;
@@ -84,7 +84,7 @@ function supervise(child: ChildProcessWithoutNullStreams, platform: string): Man
     child,
     gone,
     terminate: ({ graceMs = 2_000 } = {}) => ending ??= import("./supervision")
-      .then(({ terminateTree }) => runPromise(terminateTree(pid, ready, gone, graceMs, windows)))
+      .then(({ terminateTree }) => runPromise(terminateTree(pid, spawnSettled.signal, gone, graceMs, windows)))
       .then((result) => {
         if (result.alive) ending = undefined;
         return result;

@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect";
 import { groupMembers, killTree, signalGroup } from "./kill-tree";
 import type { TerminateResult } from "./tree";
 
+const SPAWN_SETTLE_TIMEOUT_MS = 2_000;
+
 /** Poll through Effect's clock. The losing wait is interrupted at the deadline. */
 export const waitForExit = Effect.fn("Process.waitForExit")(function* (gone: () => boolean, intervalMs = 25) {
   while (!gone()) yield* Effect.sleep(intervalMs);
@@ -14,9 +16,14 @@ const waitWithin = (gone: () => boolean, millis: number) =>
   );
 
 export const terminateTree = Effect.fn("Process.terminateTree")(function* (
-  pid: number, ready: Promise<void>, gone: () => boolean, graceMs: number, windows: boolean,
+  pid: number, spawnSettled: AbortSignal, gone: () => boolean, graceMs: number, windows: boolean,
 ) {
-  yield* Effect.promise(() => ready);
+  const ready = yield* Effect.callback<boolean>((resume, signal) => {
+    if (spawnSettled.aborted) resume(Effect.succeed(true));
+    else spawnSettled.addEventListener("abort", () => resume(Effect.succeed(true)), { once: true, signal });
+  }).pipe(Effect.timeoutOrElse({ duration: SPAWN_SETTLE_TIMEOUT_MS, orElse: () => Effect.succeed(false) }));
+  // With no spawn/error event, leave the tree unconfirmed and let the caller retry.
+  if (!ready) return { killed: [], forced: false, alive: true };
   if (gone()) return { killed: [], forced: false };
 
   const force = Effect.sync(() => {
