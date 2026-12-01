@@ -27,7 +27,7 @@ import { fixedIds } from "./fixed-ids";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LiveChannel } from "./live";
 import { LogHub } from "./log";
-import { PhaseClock, withinBudgetEffect } from "./phase-clock";
+import { PhaseClock, START_PHASE_LOG_MS, withinBudgetEffect } from "./phase-clock";
 import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
@@ -118,6 +118,19 @@ export async function openIdentity(s: StoreStage): Promise<IdentityStage> {
 export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput, lifetime: DaemonLifetime) {
   const { options, env, paths, log, later, store, serverId, ids } = s;
   const marks = new PhaseMarks(log, "startCore");
+  if (env.BOTLING_CHAT_REBUILD_SHADOW === "1") {
+    const clock = new PhaseClock(log, START_PHASE_LOG_MS);
+    yield* clock.measure("start", "chat rebuild shadow", fromPromise(async () => {
+      try {
+        const { inspectChatRebuild } = await import("./botstore/chat-rebuild");
+        const counts = inspectChatRebuild(() => store.openReader());
+        log(`chat rebuild shadow: ${JSON.stringify(counts)}`);
+      } catch {
+        // Keep the compatibility startup path and suppress errors that may include stored values.
+        log('chat rebuild shadow: {"failed":1}');
+      }
+    }));
+  }
   yield* fromPromise(() => seedCommonSkills(s));
   const hub = yield* lifetime.acquire("readers", Effect.sync(() => new LogHub(store, { serverStreams: true, log })), "log hub", (hub) => hub.close());
   const live = yield* lifetime.acquire("readers", Effect.sync(() => new LiveChannel({
