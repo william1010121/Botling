@@ -893,13 +893,18 @@ it.each([
 });
 
 describe("pipeline worker sandbox", () => {
-  function start(access: "read" | "write", configReply: object) {
+  function begin(access: "read" | "write", resumeThread: string | null = null) {
     const session = new CodexSession(config({
-      pipelineAccess: access, workerInstructions: null, workerNotify: () => {},
+      pipelineAccess: access, workerInstructions: null, workerNotify: () => {}, resumeThread,
       autoMode: true, bypassPermissions: true, writableRoots: ["/outside"], skillRoots: ["/plugin/skills"],
     }));
-    session.start();
+    const initialize = new Out(session.start()).writes[0];
     session.send("Run the approved task");
+    return { session, initialize };
+  }
+
+  function start(access: "read" | "write", configReply: object, resumeThread?: string) {
+    const { session } = begin(access, resumeThread);
     const initialized = new Out(session.receive(recordings.helloAndApproval![0]!));
     expect(initialized.methods).toEqual(["initialized", "config/read"]);
     const configRead = initialized.writes[1];
@@ -908,14 +913,44 @@ describe("pipeline worker sandbox", () => {
     return { session, response };
   }
 
+  const error = { code: -32603, message: "private-codex-rpc-value" };
+
   it.each([
     { result: {} },
+    { result: { config: null } },
     { result: { config: [] } },
     { result: { config: { mcp_servers: [] } } },
-    { error: { code: -32603, message: "private-config-value" } },
+    { error },
+    { error, result: { config: {} } },
   ])("refuses a failed or malformed config/read reply with a safe reason (%j)", configReply => {
     const { response } = start("write", configReply);
     expect(response.all).toEqual([{ kind: "failed", message: "Codex could not read its configuration (config/read)." }]);
+  });
+
+  it("redacts an initialize error before reading the configuration", () => {
+    const { session, initialize } = begin("read");
+    expect(session.receive(JSON.stringify({ id: initialize.id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not initialize its app-server." },
+    ]);
+  });
+
+  it("redacts a thread/start error before sending the task", () => {
+    const { session, response } = start("read", { result: { config: {} } });
+    expect(response.methods).toEqual(["thread/start"]);
+    expect(session.receive(JSON.stringify({ id: response.writes[0].id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not open the Workflow thread." },
+    ]);
+  });
+
+  it("redacts an instruction injection error before continuing a resumed task", () => {
+    const thread = "saved-thread";
+    const { session, response } = start("read", { result: { config: {} } }, thread);
+    expect(response.methods).toEqual(["thread/resume"]);
+    const refresh = new Out(session.receive(JSON.stringify({ id: response.writes[0].id, result: { thread: { id: thread } } })));
+    expect(refresh.methods).toEqual(["thread/inject_items"]);
+    expect(session.receive(JSON.stringify({ id: refresh.writes[0].id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not refresh the Workflow thread instructions." },
+    ]);
   });
 
   it.each(["read", "write"] as const)("opens a %s thread with enabled MCPs and the step's explicit sandbox and approvals", access => {

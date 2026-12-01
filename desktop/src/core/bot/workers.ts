@@ -443,7 +443,7 @@ export class BotWorkers {
             const phase = head.session.threadId ? "turn" : "startup";
             this.log(`Codex pipeline worker exited: pid=${head.pid} phase=${phase} code=${exit.code ?? "none"} signal=${exit.signal ?? "none"}`);
           }
-          handlers.onExit(exit);
+          handlers.onExit({ ...exit, stderr: "" });
         } : handlers.onExit,
         onItem: item => {
           if (pipeline && item.kind === "result" && !item.ok) {

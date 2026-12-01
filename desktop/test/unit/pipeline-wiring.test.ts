@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgyAcpHead } from "../../src/core/agent/agy-acp";
+import { CodexHead } from "../../src/core/agent/codex";
 import { ClaudeHead, headArguments } from "../../src/core/agent/head";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
 import * as killTree from "../../src/core/process/kill-tree";
@@ -53,6 +54,8 @@ function fixture(bypassPermissions = true) {
     agyConfig, codexConfig: (profile, session, threads) => ({
       command: "test-only", cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
       instructions: "", workerInstructions: null, threads,
+      autoMode: true, bypassPermissions: true, writableRoots: ["/outside"], skillRoots: ["/plugin/skills"],
+      browser: async () => null,
     }), emit() {},
   });
   data.add(core);
@@ -253,10 +256,12 @@ it.each([
 });
 
 it.each([
-  { configFails: false, code: 17, signal: null, phase: "turn", reason: "Codex exited (code 17, signal none) before a result." },
-  { configFails: false, code: null, signal: "SIGTERM", phase: "turn", reason: "Codex exited (code none, signal SIGTERM) before a result." },
-  { configFails: true, code: null, signal: "SIGTERM", phase: "startup", reason: "Codex could not read its configuration (config/read)." },
-] as const)("reports a Codex pipeline failure safely ($reason)", async ({ configFails, code, signal, phase, reason }) => {
+  { failure: "exit", code: 17, signal: null, phase: "turn", reason: "Codex exited (code 17, signal none) before a result." },
+  { failure: "signal", code: null, signal: "SIGTERM", phase: "turn", reason: "Codex exited (code none, signal SIGTERM) before a result." },
+  { failure: "config", code: null, signal: "SIGTERM", phase: "startup", reason: "Codex could not read its configuration (config/read)." },
+  { failure: "launch", code: null, signal: null, phase: "startup", reason: "Codex could not launch its app-server." },
+  { failure: "turn", code: 0, signal: null, phase: "turn", reason: "Codex Workflow turn failed." },
+] as const)("reports a Codex pipeline failure safely ($reason)", async ({ failure, code, signal, phase, reason }) => {
   const { bot, core, dataDir, folder } = fixture();
   const id = randomUUID();
   const pid = 2 ** 22 + 12345;
@@ -282,28 +287,49 @@ it.each([
   };
   const log = vi.spyOn(core, "log");
   const settled = deferred<WorkerLedgerRecord>();
-  const codexStep = { ...step, engine: "codex", model: "gpt-6.2" } as const;
+  const codexStep = { ...step, engine: "codex", model: "gpt-6.2", access: failure === "exit" ? "write" : "read" } as const;
+  const start = CodexHead.prototype.start;
+  vi.spyOn(CodexHead.prototype, "start").mockImplementation(function (this: CodexHead) {
+    expect(this.config).toMatchObject({
+      pipelineAccess: codexStep.access, autoMode: false, bypassPermissions: false,
+      writableRoots: [], skillRoots: [], browser: undefined,
+    });
+    if (failure === "exit") {
+      // Simulate a head forwarding stderr so this tests the wrapper's independent filter.
+      const onExit = this["handlers"].onExit;
+      this["handlers"].onExit = exit => onExit({ ...exit, stderr: "private-forwarded-value" });
+    }
+    start.call(this);
+  });
   const worker = bot.workers.pipelineWorker(codexStep, id, folder, join(dataDir, id), record => {
     if (record.status === "failed" && !record.cleanup) settled.resolve(record);
   }, () => {});
   try {
     await worker.handoff("codex-thread", { model: codexStep.model, task: codexStep.task });
-    reply("initialize", { result: {} });
-    if (configFails) {
-      reply("config/read", { error: { code: -32603, message: "private-config-value" } });
-    } else {
-      reply("config/read", { result: { config: {} } });
-      reply("thread/start", { result: { thread: { id: "pipeline-thread" } } });
-      expect(requests.has("turn/start")).toBe(true);
-    }
     stderr.write("private-stderr-value");
     running = false;
-    child.emit("close", code, signal);
-    expect((await settled.promise).report.text).toBe(reason);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining(
-      `Codex pipeline worker exited: pid=${pid} phase=${phase} code=${code ?? "none"} signal=${signal ?? "none"}`,
-    ));
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-(config|stderr)-value/);
+    if (failure === "launch") {
+      child.emit("error", new Error("spawn /private/x ENOENT"));
+    } else {
+      reply("initialize", { result: {} });
+      if (failure === "config") {
+        reply("config/read", { error: { code: -32603, message: "private-config-value" } });
+      } else {
+        reply("config/read", { result: { config: {} } });
+        reply("thread/start", { result: { thread: { id: "pipeline-thread" } } });
+        expect(requests.has("turn/start")).toBe(true);
+        if (failure === "turn") reply("turn/start", { error: { code: -32603, message: "private-turn-value" } });
+      }
+      child.emit("close", code, signal);
+    }
+    const report = (await settled.promise).report;
+    expect(report.text).toBe(reason);
+    if (failure !== "turn") {
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(
+        `Codex pipeline worker exited: pid=${pid} phase=${phase} code=${code ?? "none"} signal=${signal ?? "none"}`,
+      ));
+    }
+    expect(JSON.stringify([log.mock.calls, report])).not.toMatch(/private-(config|stderr|turn|forwarded)-value|spawn \/private\/x ENOENT/);
   } finally { await worker.close(); }
 });
 
