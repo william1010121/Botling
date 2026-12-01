@@ -178,7 +178,8 @@ function checkFigureFirst(body: string, warn: (message: string) => void): void {
     parent.prose += prose;
     parent.hasVisual ||= hasVisual;
   }
-  const shorten = "Keep one or two takeaway sentences. Move dimensions, values and model names to figure labels, and move methods, exact tables and reproduction steps to a closed <details class=\"more\"> (details.more).";
+  const shorten = "Keep one or two takeaway sentences. Move dimensions, values and model names to figure labels, " +
+    "and move methods, exact tables and reproduction steps to a closed <details class=\"more\"> (details.more).";
   for (const { label, prose, hasVisual } of sections) {
     if (prose > SECTION_PROSE_LIMIT) warn(`${label} has ${prose} visible prose characters (limit ${SECTION_PROSE_LIMIT}). ${shorten}`);
     if (!hasVisual) warn(`${label} has no visible figure, diagram, chart or table. Add one that carries the section's evidence, or move the section to a closed details.more.`);
