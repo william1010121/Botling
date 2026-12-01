@@ -24,7 +24,7 @@ import { cardScriptCommand, readCards, splitCardWarning, cardWaiting, type CardS
 export type CardsHost = Readonly<Pick<Bot, "records" | "readOnly" | "changed" | "remove" | "updated" | "messageView">>;
 
 export class BotCards {
-  constructor(private readonly bot: CardsHost, private readonly ctx: BotContext) {}
+  constructor(private readonly host: CardsHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: the names borrowed from `Bot` (one line each) ----
   private get options(): BotOptions { return this.ctx.options; }
@@ -80,9 +80,9 @@ export class BotCards {
   /** A bot with no list yet gets the built-ins and every component its chat has drawn (`giveFirstComponents`), once. */
   giveFirstComponents() {
     const context = this.context;
-    if (!context || this.componentList !== null || this.bot.readOnly) return;
+    if (!context || this.componentList !== null || this.host.readOnly) return;
     const used = new Set<string>();
-    for (const record of this.bot.records) for (const display of (record.displays ?? []) as Display[]) used.add(display.name);
+    for (const record of this.host.records) for (const display of (record.displays ?? []) as Display[]) used.add(display.name);
     // What it has drawn (the built-ins are the library's tag, on no list); Maintainer gives it more (<component> requests). A pin-only component is not a bot's.
     this.componentList = context.library.names.filter((name) => used.has(name) && !context.library.pinOnly(name));
     this.store.saveSetting("components", this.componentList);
@@ -124,7 +124,7 @@ export class BotCards {
   componentsChanged() {
     this.componentsMayHaveChanged = true;
     for (const peer of this.peers) peer.cards.componentsMayHaveChanged = true;
-    this.bot.updated();
+    this.host.updated();
   }
 
   /** The notes that go, unseen, with your next message about its components (`componentStateNote`, `emptyShowNote`). */
@@ -132,12 +132,12 @@ export class BotCards {
     const context = this.context;
     if (!context) return [];
     // Your line before this one (with Botling 3's server, lines sent after it may be in the chat already).
-    const at = this.bot.records.indexOf(user);
-    const before = this.bot.records.slice(0, at >= 0 ? at : -1).findLast((record) => record.role === "user" && record !== user)?.date ?? -Infinity;
+    const at = this.host.records.indexOf(user);
+    const before = this.host.records.slice(0, at >= 0 ? at : -1).findLast((record) => record.role === "user" && record !== user)?.date ?? -Infinity;
     const changed: { date: number; line: string }[] = [];
     const quote = (json: string) => ([...json].length <= 1_500 ? json : `${[...json].slice(0, 1_500).join("")}…`);
     const when = (date: number) => new Date(Date.UTC(2001, 0, 1) + date * 1000).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-    for (const record of this.bot.records) {
+    for (const record of this.host.records) {
       if (record.role !== "bot") continue;
       ((record.displays ?? []) as Display[]).forEach((display, index) => {
         if (typeof display.savedAt === "number" && display.savedAt > before) {
@@ -153,7 +153,7 @@ export class BotCards {
       notes.push(componentsKeptData(lines.join("\n"), folder));
     }
     const names: string[] = [];
-    for (const record of this.bot.records) {
+    for (const record of this.host.records) {
       if (record.role !== "bot" || record.date <= before) continue;
       for (const display of (record.displays ?? []) as Display[]) {
         if (display.data === "null" && !APP_DRAWN.includes(display.name) && displayCommand(display, record.role, context.library) === null && !names.includes(display.name)) names.push(display.name);
@@ -215,7 +215,7 @@ export class BotCards {
    */
   private shownAt(messageId: string, index: number): { record: ChatRecord; display: Display; key: string; detail: boolean } | null {
     const cardOf = /^(.+):card-(\d+)$/.exec(messageId);
-    const record = this.bot.records.find((candidate) => candidate.id === (cardOf ? cardOf[1] : messageId));
+    const record = this.host.records.find((candidate) => candidate.id === (cardOf ? cardOf[1] : messageId));
     if (!record) return null;
     if (!cardOf) {
       const display = (record.displays as Display[] | undefined)?.[index];
@@ -237,11 +237,11 @@ export class BotCards {
     const kept: Display[] = [];
     for (const display of displays) {
       const position = display.id
-        ? this.bot.records.findLastIndex((record) =>
+        ? this.host.records.findLastIndex((record) =>
           record !== reply && record.role === "bot" && ((record.displays ?? []) as Display[]).some((d) => d.id === display.id))
         : -1;
       if (position < 0) { kept.push(display); continue; }
-      const earlier = this.bot.records[position]!;
+      const earlier = this.host.records[position]!;
       const shown = [...(earlier.displays as Display[])];
       const index = shown.findLastIndex((d) => d.id === display.id);
       if (quiet) {
@@ -254,8 +254,8 @@ export class BotCards {
         kept.push(display);
       }
       if (shown.length) earlier.displays = shown; else delete earlier.displays;
-      if (!earlier.text.trim() && !earlier.choices && !earlier.displays && !earlier.steps?.length && !earlier.attachments?.length) this.bot.remove(earlier);
-      else this.bot.changed(earlier);
+      if (!earlier.text.trim() && !earlier.choices && !earlier.displays && !earlier.steps?.length && !earlier.attachments?.length) this.host.remove(earlier);
+      else this.host.changed(earlier);
     }
     if (kept.length) reply.displays = kept; else delete reply.displays;
     return !reply.text.trim() && !reply.choices && !kept.length;
@@ -268,21 +268,21 @@ export class BotCards {
     if (card.startsWith("pin/") || card.startsWith("note/")) return;
     // A card's report is keyed `<line id>:card-<n>/<component>` (`shownAt`).
     const messageId = card.split("/")[0]!.replace(/:card-\d+$/, "");
-    const record = this.bot.records.find((candidate) => candidate.id === messageId);
-    if (record) this.emit({ type: "message.updated", botId: this.id, message: this.bot.messageView(record) });
+    const record = this.host.records.find((candidate) => candidate.id === messageId);
+    if (record) this.emit({ type: "message.updated", botId: this.id, message: this.host.messageView(record) });
   }
 
   /** `ccb.save(data)` of a component in a line: kept there; nothing is sent or answered (`saveComponentData`). */
   componentSave(messageId: string, index: number, data: string): ResultOf<"component.save"> {
     if (this.options.primary) return this.options.primary.cards.componentSave(messageId, index, data);
     const context = this.context;
-    const record = this.bot.records.find((candidate) => candidate.id === messageId);
+    const record = this.host.records.find((candidate) => candidate.id === messageId);
     const display = (record?.displays as Display[] | undefined)?.[index];
     if (!context || !record || record.role !== "bot" || !display || display.name === "choices" || !keepable(data)
-      || displayCommand(display, record.role, context.library) !== null || this.bot.readOnly) return { saved: false };
+      || displayCommand(display, record.role, context.library) !== null || this.host.readOnly) return { saved: false };
     display.data = data;
     display.savedAt = toSwiftDate();
-    this.bot.changed(record);
+    this.host.changed(record);
     return { saved: true };
   }
 
@@ -370,7 +370,7 @@ export class BotCards {
   approveCommand(command: string): boolean {
     if (this.options.primary) return this.options.primary.cards.approveCommand(command);
     const context = this.context;
-    if (!context || this.bot.readOnly) return false;
+    if (!context || this.host.readOnly) return false;
     context.commands.approve(command, this.commandFolder);
     return true;
   }
@@ -387,7 +387,7 @@ export class BotCards {
     const card = `plugin/${key}/${this.id}`;
     const folder = this.commandFolder;
     let started = false;
-    if (run && !this.bot.readOnly && context.commands.isApproved(command, folder)) {
+    if (run && !this.host.readOnly && context.commands.isApproved(command, folder)) {
       const last = context.commands.lastRan(card);
       const busy = context.commands.runOf(card, command, folder)?.status === "running";
       if (!busy && (last === null || Date.now() - last >= run.minIntervalMs)) { started = true; void context.commands.run(card, command, folder, true); }
@@ -433,7 +433,7 @@ export class BotCards {
     const entries = Object.fromEntries(library.names.map((name) => [name, { command: library.command(name), detail: library.detailCommand(name), every: library.refreshInterval(name), sizes: library.sizes(name) }]));
     // `offered`: what the bot may draw (its list, no pin-only one); `pinOnly`: the status components only the pin picker offers, to every bot.
     const pinOnly = library.names.filter((name) => library.pinOnly(name));
-    return { botId: this.id, names: [...library.names], offered: this.offeredComponents(library).filter((name) => !pinOnly.includes(name)), pinOnly, entries, readOnly: this.bot.readOnly, folder: this.commandFolder };
+    return { botId: this.id, names: [...library.names], offered: this.offeredComponents(library).filter((name) => !pinOnly.includes(name)), pinOnly, entries, readOnly: this.host.readOnly, folder: this.commandFolder };
   }
 
   /**
@@ -445,7 +445,7 @@ export class BotCards {
     const context = this.context;
     if (!context) return [];
     const out: ReturnType<Bot["cards"]["cardsShown"]> = [];
-    for (const record of [...this.bot.records].reverse()) {
+    for (const record of [...this.host.records].reverse()) {
       if (record.role !== "bot") continue;
       const author = typeof record.sourceID === "string" ? record.sourceID.toUpperCase() : null;
       const displays = (record.displays ?? []) as Display[];
@@ -491,7 +491,7 @@ export class BotCards {
   cardRun(card: string, command: string, force: boolean): boolean {
     if (this.options.primary) return this.options.primary.cards.cardRun(card, command, force);
     const context = this.context;
-    if (!context || this.bot.readOnly || !BotCards.pluginCard(card) || !context.commands.isApproved(command, this.commandFolder)) return false;
+    if (!context || this.host.readOnly || !BotCards.pluginCard(card) || !context.commands.isApproved(command, this.commandFolder)) return false;
     void context.commands.run(card, command, this.commandFolder, force);
     return true;
   }
@@ -510,7 +510,7 @@ export class BotCards {
   cardApproveFor(command: string, name: string, folder: string, shownDetail: string | null): boolean {
     if (this.options.primary) return this.options.primary.cards.cardApproveFor(command, name, folder, shownDetail);
     const context = this.context;
-    if (!context || this.bot.readOnly || resolvePath(folder) !== resolvePath(this.commandFolder)) return false;
+    if (!context || this.host.readOnly || resolvePath(folder) !== resolvePath(this.commandFolder)) return false;
     return this.approveCard(command, context.library.detailCommand(name), shownDetail, this.commandFolder);
   }
 
@@ -552,7 +552,7 @@ export class BotCards {
     const chat = this.chatData();
     const order = [...offered, ...library.names.filter((name) => !offered.includes(name))];
     return {
-      folder: this.commandFolder, readOnly: this.bot.readOnly,
+      folder: this.commandFolder, readOnly: this.host.readOnly,
       components: order.map((name) => ({
         name, title: library.shortTitle(name), summary: (library.about(name).trim().split("\n")[0] ?? "").slice(0, 300), offered: offered.includes(name),
         command: library.command(name), every: library.refreshInterval(name), sizes: library.sizes(name), icon: library.icon(name), chatData: chat.get(name) ?? null,
@@ -594,7 +594,7 @@ export class BotCards {
     if (!context) return null;
     const folder = this.commandFolder;
     const approved = context.commands.isApproved(command, folder);
-    if (!approved || this.bot.readOnly) return { folder, approved, started: false };
+    if (!approved || this.host.readOnly) return { folder, approved, started: false };
     const run = this.noteRunKey(key);
     const previous = context.commands.runOf(run, command, folder);
     if (previous?.status === "running") return { folder, approved, started: false };

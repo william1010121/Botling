@@ -36,7 +36,7 @@ export type QuestionsHost = Readonly<Pick<Bot,
 };
 
 export class BotQuestions {
-  constructor(private readonly bot: QuestionsHost, private readonly ctx: BotContext) {}
+  constructor(private readonly host: QuestionsHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared context (`ctx`) ----
   get options(): BotOptions { return this.ctx.options; }
@@ -49,7 +49,7 @@ export class BotQuestions {
   get engine(): Engine { return this.ctx.engine; }
   get sharesChat(): boolean { return this.ctx.sharesChat; }
   get singleActionApprovals(): boolean { return this.ctx.singleActionApprovals; }
-  add(record: ChatRecord, opts?: { archive?: boolean }) { this.bot.add(record, opts); }
+  add(record: ChatRecord, opts?: { archive?: boolean }) { this.host.add(record, opts); }
 
   // ---- State this class owns (moved from `Bot`; `Bot` keeps an accessor for each) ----
   /** The tool approvals waiting for an answer, by message id. */
@@ -73,11 +73,11 @@ export class BotQuestions {
   routeWorkerApproval(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>): boolean {
     const port = this.options.agents;
     if (!item.workerId || !port?.approval || isReviewRefusal(item.requestId) || !port.movedOut(this.engine).has(item.workerId)) return false;
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.bot.commandFolder)) {
+    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return true;
     }
-    return port.approval(this.bot.workers.hostFacts(), item.workerId, item, head);
+    return port.approval(this.host.workers.hostFacts(), item.workerId, item, head);
   }
 
   /** The owner's side: a card for a worker it owns that another bot runs; the pick goes back to that bot's `head`. */
@@ -106,9 +106,9 @@ export class BotQuestions {
 
   refuseIfClosed(): void {
     if (this.options.primary) return this.options.primary.questions.refuseIfClosed();
-    if (this.bot.problem) throw new ContractError("conflict", this.bot.problem);
+    if (this.host.problem) throw new ContractError("conflict", this.host.problem);
     if (this.profile.problem) throw new ContractError("conflict", this.profile.problem);
-    if (this.bot.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
+    if (this.host.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
   }
 
   // ------------------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ export class BotQuestions {
   ask(head: AgentHead, item: Extract<StreamItem, { kind: "permission" }>, turn: Turn | null) {
     if (isReviewRefusal(item.requestId)) return this.showReviewRefusal(head, item);
     // A bare tool name or a 1.x rule ("Bash(npm test)", "Edit(//…)", "WebFetch(domain:…)"): permission-rules.ts.
-    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.bot.commandFolder)) {
+    if (!this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.alwaysAllowed, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return;
     }
@@ -136,8 +136,8 @@ export class BotQuestions {
     const timer = setTimeout(() => this.expire(record.id), this.options.approvalTimeoutMs);
     this.approvals.set(record.id, { lasting: !!item.workerId || item.requestId.startsWith("monitor:"), requestId: item.requestId, tool: item.tool, input: item.input, head, timer, expires });
     this.add(record);
-    this.bot.log(`asks to use ${item.tool}`);
-    this.bot.updated();
+    this.host.log(`asks to use ${item.tool}`);
+    this.host.updated();
   }
 
   /**
@@ -158,8 +158,8 @@ export class BotQuestions {
     const timer = setTimeout(() => this.expire(record.id), this.options.approvalTimeoutMs);
     this.approvals.set(record.id, { lasting: true, requestId: item.requestId, tool: item.tool, input: { ...item.input, summary: item.summary }, head, timer, expires });
     this.add(record);
-    this.bot.log(`auto mode blocked ${item.tool}`);
-    this.bot.updated();
+    this.host.log(`auto mode blocked ${item.tool}`);
+    this.host.updated();
   }
 
   /** After the pick on a reviewer refusal: the Codex head hears it, so an allowed call is run again (on a turn the app reviews). */
@@ -168,7 +168,7 @@ export class BotQuestions {
     const what = `\`${String(approval.input.summary ?? "")}\` (${approval.tool})`;
     const worker = typeof approval.input.worker === "string" ? approval.input.worker : null;
     const on = worker ? ` for your worker "${worker}"` : "";
-    this.bot.tellHead(allowed
+    this.host.tellHead(allowed
       ? worker
         ? allowedCodexWorker(what, on)
         : allowedCodex(what)
@@ -205,7 +205,7 @@ export class BotQuestions {
     const frame = this.deniedFrames.get(denial.toolUseId);
     this.deniedFrames.delete(denial.toolUseId);
     const reasonText = frame?.reason || denial.reason;
-    if (this.bot.turn?.origin === "tidy" || this.deniedCalls.has(denial.toolUseId)) return;
+    if (this.host.turn?.origin === "tidy" || this.deniedCalls.has(denial.toolUseId)) return;
     this.deniedCalls.add(denial.toolUseId);
     const call = this.toolCalls.get(denial.toolUseId);
     const tool = denial.tool ?? frame?.tool ?? call?.tool;
@@ -244,8 +244,8 @@ export class BotQuestions {
     const subagent = call?.parent ? `your subagent "${title}"${agent?.name ? ` (named \`${agent.name}\`)` : ""}` : null;
     this.denialAsks.set(record.id, { tool, summary, rule, subagent, allowedBefore });
     this.add(record);
-    this.bot.log(`auto mode blocked ${tool}`);
-    this.bot.updated();
+    this.host.log(`auto mode blocked ${tool}`);
+    this.host.updated();
   }
 
   /** Your pick on a blocked call: allowed, the rule goes to claude and it is told to retry; not, it is told so. */
@@ -255,15 +255,15 @@ export class BotQuestions {
     if (!denial || !choice) return false;
     this.denialAsks.delete(record.id);
     record.chosen = index;
-    this.bot.changed(record);
+    this.host.changed(record);
     const allowed = choice.action === "allowOnce" || choice.action === "alwaysAllow";
     const on = denial.subagent ? ` for ${denial.subagent}` : "";
     const what = `\`${denial.summary}\` (${denial.tool})`;
-    this.bot.log(`${denial.tool} blocked by auto mode: ${allowed ? (choice.action === "alwaysAllow" ? "always allowed" : "allowed once") : "not allowed"}`);
+    this.host.log(`${denial.tool} blocked by auto mode: ${allowed ? (choice.action === "alwaysAllow" ? "always allowed" : "allowed once") : "not allowed"}`);
     if (denial.allowedBefore && index === 0) {
-      this.bot.tellHead(autoModeAgain(what, on));
+      this.host.tellHead(autoModeAgain(what, on));
     } else if (!allowed) {
-      this.bot.tellHead(autoModeDenied(what, on));
+      this.host.tellHead(autoModeDenied(what, on));
     } else {
       if (choice.action === "alwaysAllow") {
         if (!this.alwaysAllowed.includes(denial.rule)) {
@@ -272,12 +272,12 @@ export class BotQuestions {
         }
       } else if (!this.sessionRules.includes(denial.rule)) this.sessionRules.push(denial.rule);
       this.rulesGivenAfter.set(denial.rule, [...this.toolCalls.keys()].at(-1) ?? null);
-      if (this.bot.head?.running) this.bot.head.allow(this.allowRules);
-      this.bot.tellHead(denial.subagent
+      if (this.host.head?.running) this.host.head.allow(this.allowRules);
+      this.host.tellHead(denial.subagent
         ? allowedForSubagent(what, denial.subagent)
         : allowedAutoMode(what));
     }
-    this.bot.updated();
+    this.host.updated();
     return true;
   }
 
@@ -301,48 +301,48 @@ export class BotQuestions {
     clearTimeout(approval.timer);
     this.approvals.delete(id);
     if (deny && approval.head.running) approval.head.answer(approval.requestId, false, approval.input, "No longer needed.");
-    const record = this.bot.records.find((candidate) => candidate.id === id);
+    const record = this.host.records.find((candidate) => candidate.id === id);
     if (record && isOpenQuestion(record)) {
       record.answer = answer;
-      this.bot.changed(record);
+      this.host.changed(record);
     }
-    this.bot.updated();
+    this.host.updated();
   }
 
   /** A button on a question: an approval's action, or a bot's own question answered with the pick's label (`Bot.choose`). */
   choose(messageId: string, index: number, notes?: string): ResultOf<"chat.choose"> {
     // A question group picked by index (a phone, a copy, an older page): that pick answers its first question, the rest are skipped.
-    const group = this.bot.line(messageId);
-    if (group?.questions?.length && group.role === "bot" && !group.permissionTool && !this.bot.appQuestions.has(messageId) && !this.bot.cardPicks.has(messageId)) {
+    const group = this.host.line(messageId);
+    if (group?.questions?.length && group.role === "bot" && !group.permissionTool && !this.host.appQuestions.has(messageId) && !this.host.cardPicks.has(messageId)) {
       return this.answer(messageId, "", [], group.questions.map((_, at): QuestionPick => (at === 0 ? { options: [index] } : { options: [], skipped: true })));
     }
-    const resolved = this.bot.decisions.resolveDecision(messageId, index, notes);
+    const resolved = this.host.decisions.resolveDecision(messageId, index, notes);
     if (resolved !== null) return { accepted: resolved };
     // A question the other head asked: its own to settle.
     const peer = this.peers.find(bot => bot.records.some(candidate => candidate.id === messageId));
     if (peer) return peer.choose(messageId, index, notes);
-    const asked = this.bot.appQuestions.get(messageId);
+    const asked = this.host.appQuestions.get(messageId);
     if (asked) {
-      const record = this.bot.records.find((candidate) => candidate.id === messageId);
+      const record = this.host.records.find((candidate) => candidate.id === messageId);
       if (!record || !isOpenQuestion(record) || !record.choices?.[index]) return { accepted: false };
-      this.bot.appQuestions.delete(messageId);
-      this.bot.appAnswers.delete(messageId);
+      this.host.appQuestions.delete(messageId);
+      this.host.appAnswers.delete(messageId);
       record.chosen = index;
-      this.bot.changed(record);
+      this.host.changed(record);
       asked(index);
       return { accepted: true };
     }
-    const picks = this.bot.cardPicks.get(messageId);
+    const picks = this.host.cardPicks.get(messageId);
     if (picks) {
-      const record = this.bot.records.find((candidate) => candidate.id === messageId);
+      const record = this.host.records.find((candidate) => candidate.id === messageId);
       if (!record || !isOpenQuestion(record) || !picks[index]) return { accepted: false };
-      this.bot.guests.forgetPicks(messageId);
+      this.host.guests.forgetPicks(messageId);
       record.chosen = index;
-      this.bot.changed(record);
-      this.bot.conduct(this.bot.conductor.picked(picks[index]!));
+      this.host.changed(record);
+      this.host.conduct(this.host.conductor.picked(picks[index]!));
       return { accepted: true };
     }
-    const record = this.bot.records.find((candidate) => candidate.id === messageId);
+    const record = this.host.records.find((candidate) => candidate.id === messageId);
     if (!record?.choices?.length) throw new ContractError("not_found", "No such question.");
     const choice = record.choices[index];
     if (!choice) throw new ContractError("bad_request", "No such button.");
@@ -354,15 +354,15 @@ export class BotQuestions {
       record.chosen = index;
       const extra = notes?.trim();
       if (extra) record.answer = extra;
-      this.bot.changed(record);
+      this.host.changed(record);
       // With two heads, the pick goes to the head that asked.
-      this.bot.send(choice.label + (extra ? `\n\n${extra}` : ""), { replyTo: messageId, ...(this.sharesChat ? { to: this.engine } : {}) });
+      this.host.send(choice.label + (extra ? `\n\n${extra}` : ""), { replyTo: messageId, ...(this.sharesChat ? { to: this.engine } : {}) });
       return { accepted: true };
     }
     const approval = this.approvals.get(messageId);
     if (!approval) {
       record.answer = NO_LONGER_NEEDED;
-      this.bot.changed(record);
+      this.host.changed(record);
       return { accepted: false };
     }
     // What a pick means comes from its action, never its words: anything not an allow refuses.
@@ -371,10 +371,10 @@ export class BotQuestions {
     clearTimeout(approval.timer);
     this.approvals.delete(messageId);
     record.chosen = index;
-    this.bot.changed(record);
+    this.host.changed(record);
     approval.head.answer(approval.requestId, allow, approval.input, allow ? undefined : "The user did not allow it.");
     this.tellReviewOutcome(approval, allow);
-    this.bot.log(`${approval.tool}: ${allow ? (always ? "always allowed" : "allowed once") : "not allowed"}`);
+    this.host.log(`${approval.tool}: ${allow ? (always ? "always allowed" : "allowed once") : "not allowed"}`);
     if (always && !this.alwaysAllowed.includes(approval.tool)) {
       this.alwaysAllowed.push(approval.tool);
       this.store.saveSetting("alwaysAllowed", this.alwaysAllowed);
@@ -383,38 +383,38 @@ export class BotQuestions {
         if (other.tool !== approval.tool) continue;
         clearTimeout(other.timer);
         this.approvals.delete(id);
-        const otherRecord = this.bot.records.find((candidate) => candidate.id === id);
-        if (otherRecord) { otherRecord.chosen = index; this.bot.changed(otherRecord); }
+        const otherRecord = this.host.records.find((candidate) => candidate.id === id);
+        if (otherRecord) { otherRecord.chosen = index; this.host.changed(otherRecord); }
         other.head.answer(other.requestId, true, other.input);
       }
     }
-    this.bot.updated();
+    this.host.updated();
     return { accepted: true };
   }
 
   /** `Bot.answer`: the user answered a question in their own words instead of a button. */
   answer(messageId: string, text: string, files: string[] = [], picks?: QuestionPick[]): ResultOf<"chat.answer"> {
     if (picks) return this.answerQuestions(messageId, picks, files);
-    const resolved = this.bot.decisions.resolveDecision(messageId, null, answerLabel(text, files.length));
+    const resolved = this.host.decisions.resolveDecision(messageId, null, answerLabel(text, files.length));
     if (resolved !== null) return { accepted: resolved };
     const peer = this.peers.find(bot => bot.records.some(candidate => candidate.id === messageId));
     if (peer) return peer.answer(messageId, text, files);
     const words = text.trim();
     // A copy of another bot's question: the words go to that bot's question (`Workspace.answer`).
-    const copied = this.bot.appAnswers.get(messageId);
+    const copied = this.host.appAnswers.get(messageId);
     if (copied) {
-      const record = this.bot.records.find((candidate) => candidate.id === messageId);
+      const record = this.host.records.find((candidate) => candidate.id === messageId);
       if (!record || !isOpenQuestion(record) || (!words && !files.length)) return { accepted: false };
       const accepted = copied(words, files);
-      if (accepted) { this.bot.appQuestions.delete(messageId); this.bot.appAnswers.delete(messageId); }
+      if (accepted) { this.host.appQuestions.delete(messageId); this.host.appAnswers.delete(messageId); }
       return { accepted };
     }
-    const record = this.bot.records.find((candidate) => candidate.id === messageId);
+    const record = this.host.records.find((candidate) => candidate.id === messageId);
     // A component's answer on a line with no question: your words (and its pictures) go to the bot as a message (1.x).
     if (!record?.choices?.length && record?.displays?.length) {
       if (!words && !files.length) return { accepted: false };
       this.refuseIfClosed();
-      this.bot.send(words, { files });
+      this.host.send(words, { files });
       return { accepted: true };
     }
     if (!record?.choices?.length) throw new ContractError("not_found", "No such question.");
@@ -425,28 +425,28 @@ export class BotQuestions {
       // Words instead of a button on a blocked call: not allowed, and claude hears what the user said.
       this.denialAsks.delete(messageId);
       record.answer = words;
-      this.bot.changed(record);
-      this.bot.tellHead(deniedWithWords(denial.summary, denial.tool, denial.subagent, shown));
-      this.bot.updated();
+      this.host.changed(record);
+      this.host.tellHead(deniedWithWords(denial.summary, denial.tool, denial.subagent, shown));
+      this.host.updated();
       return { accepted: true };
     }
     if (record.permissionTool) {
       // Words instead of a button: not allowed, and claude hears why.
       const approval = this.approvals.get(messageId);
-      if (!approval) { record.answer = NO_LONGER_NEEDED; this.bot.changed(record); return { accepted: false }; }
+      if (!approval) { record.answer = NO_LONGER_NEEDED; this.host.changed(record); return { accepted: false }; }
       clearTimeout(approval.timer);
       this.approvals.delete(messageId);
       record.answer = words;
-      this.bot.changed(record);
+      this.host.changed(record);
       approval.head.answer(approval.requestId, false, approval.input, `The user did not allow it and said: ${words}`);
       this.tellReviewOutcome(approval, false, words);
-      this.bot.updated();
+      this.host.updated();
       return { accepted: true };
     }
     this.refuseIfClosed();
     record.answer = shown;
-    this.bot.changed(record);
-    this.bot.send(words, { replyTo: messageId, files, ...(this.sharesChat ? { to: this.engine } : {}) });
+    this.host.changed(record);
+    this.host.send(words, { replyTo: messageId, files, ...(this.sharesChat ? { to: this.engine } : {}) });
     return { accepted: true };
   }
 
@@ -455,7 +455,7 @@ export class BotQuestions {
    * gets one message listing each question and its answer (questions.ts), down the same road as words on a question.
    */
   answerQuestions(messageId: string, picks: QuestionPick[], files: string[]): ResultOf<"chat.answer"> {
-    const record = this.bot.line(messageId);
+    const record = this.host.line(messageId);
     const questions = savedQuestions(record?.questions);
     if (!record || !questions) throw new ContractError("not_found", "No such question.");
     const clean = validPicks(questions, picks);
