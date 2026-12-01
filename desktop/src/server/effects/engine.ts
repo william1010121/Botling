@@ -63,7 +63,7 @@ export interface EngineHost {
 
 /** Core-set commands the engine applies synchronously, inside the command's transaction. */
 export type ApplyNowCommand = Extract<Command, {
-  type: "chat.react" | "chat.choose" | "chat.answer" | "chat.ignoreQuestion" | "component.approve" | "settings.set" | "bots.create" | "workflow.start";
+  type: "chat.react" | "chat.choose" | "chat.answer" | "chat.ignoreQuestion" | "component.approve" | "settings.set" | "bots.create";
 }>;
 
 export interface TurnEngine {

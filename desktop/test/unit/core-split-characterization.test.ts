@@ -131,6 +131,7 @@ const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryE
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
+  { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
   { type: "workflow.panel", cmd: () => ({ type: "workflow.panel", botId: MISSING_BOT }), err: NO_BOT, events: [] },
   { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
   { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },

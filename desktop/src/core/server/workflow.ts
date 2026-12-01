@@ -35,9 +35,8 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
   let coordinator = host.bots.get(subBotId);
   if (card && (!coordinator || coordinator.lines().some(line => line.id === firstMessageId))) return { subBotId, messageId };
   if (!capabilitiesOf(parent.engine).appWorkers) throw new ContractError("conflict", "This engine does not support workflow workers.");
-  let folder: string;
   try {
-    folder = projectWorkspaceScope(profile.folder, host.options.dataDir).path;
+    projectWorkspaceScope(profile.folder, host.options.dataDir);
     projectWorkspaceScope(parent.commandFolder, host.options.dataDir);
   } catch {
     throw new ContractError("forbidden", "A workflow requires a project workspace separate from Botling app data.");
@@ -49,7 +48,7 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
     const active = host.profiles.filter(row => row.parent === profile.id && row.workflow && row.workflow.endedAt === undefined).length;
     if (active >= WORKFLOW_PROJECT_LIMIT) throw new ContractError("conflict", `This project already has ${WORKFLOW_PROJECT_LIMIT} active workflows.`);
     const name = characterPrefix(botName(goal), 24);
-    host.makeSubBot({ ...profile, folder }, name, goal, undefined, parent.engine, { workflow: { startedAt: Date.now() }, id: subBotId });
+    host.makeSubBot(profile, name, goal, undefined, parent.engine, { workflow: { startedAt: Date.now() }, id: subBotId });
     coordinator = host.bot(subBotId);
   }
   if (!coordinator.profile.workflow || coordinator.profile.parent !== profile.id || coordinator.shuttingDown) {
@@ -105,14 +104,14 @@ export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record
     if (!parent || parent.shuttingDown || bot.shuttingDown || host.bots.get(profile.id) !== bot) {
       throw new Error("The workflow is no longer available.");
     }
+    const end = { ...workflow, endedAt: Date.now(), outcome: "completed" as const };
+    updateProjectRow(host.options.dataDir, profile.id, { workflow: end });
+    Object.assign(workflow, end);
     const card = parent.lines().find(line => line.workflow?.subBotId === profile.id);
     if (card?.workflow) {
       card.workflow = { ...card.workflow, summary };
       parent.changed(card);
     }
-    const end = { ...workflow, endedAt: Date.now(), outcome: "completed" as const };
-    updateProjectRow(host.options.dataDir, profile.id, { workflow: end });
-    Object.assign(workflow, end);
     parent.appNotice(`Workflow ${JSON.stringify(botName(profile.name))} completed.`, undefined, undefined, { sourceID: profile.id });
     parent.refresh();
     bot.refresh();

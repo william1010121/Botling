@@ -2,7 +2,6 @@
 // settings file and the plugin wiring give a bot. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core`
 // is the narrow `SendHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte.
 import type { Core, ApplyNowCommand } from "../server";
-import { startWorkflow } from "./workflow";
 import { dirname, join, relative } from "node:path";
 import { appCommandFolder, commandGuidePath } from "../plugins/app-command";
 import { rmSync } from "node:fs";
@@ -40,8 +39,6 @@ export type SendHost = Readonly<Pick<Core,
   | "ignoreQuestion"
   | "maintainerId"
   | "makeBot"
-  | "makeSubBot"
-  | "bots"
   | "options"
   | "pending"
   | "plugins"
@@ -62,7 +59,6 @@ export class CoreSend {
   applyNow(cmd: ApplyNowCommand): unknown {
     if (!this.host.activated) throw new ContractError("conflict", "Waiting for the update boot receipt to commit. Please try again shortly.");
     switch (cmd.type) {
-      case "workflow.start": return startWorkflow(this.host, cmd);
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.ignoreQuestion": return this.host.ignoreQuestion(cmd.botId, cmd.messageId);
       case "chat.choose": return this.host.calledInPick(cmd.botId, cmd.messageId, cmd.index) ?? this.host.bot(cmd.botId).choose(cmd.messageId, cmd.index, cmd.text);

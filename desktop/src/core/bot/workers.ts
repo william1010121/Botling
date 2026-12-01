@@ -504,7 +504,7 @@ export class BotWorkers {
       this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
       return { engine, ...result };
     }
-    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
+    if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
     return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });

@@ -14,11 +14,12 @@ export const WORKFLOW_FINISH_TOOL = "app_workflow_finish";
 export const WORKFLOW_PROJECT_LIMIT = 3;
 export const WORKFLOW_WORKER_LIMIT = 8;
 export const WORKFLOW_SUMMARY_BYTES = 4_096;
-export const WorkflowFinishArgs = z.strictObject({ summary: z.string().trim().min(1).max(WORKFLOW_SUMMARY_BYTES) });
+export const WORKFLOW_SUMMARY_MAX_CHARS = 4_096;
+export const WorkflowFinishArgs = z.strictObject({ summary: z.string().trim().min(1).max(WORKFLOW_SUMMARY_MAX_CHARS) });
 export const WorkflowCard = z.strictObject({
   subBotId: ContractId,
   name: z.string().max(200),
-  summary: z.string().max(WORKFLOW_SUMMARY_BYTES).optional(),
+  summary: z.string().max(WORKFLOW_SUMMARY_MAX_CHARS).optional(),
 });
 export type WorkflowCard = z.infer<typeof WorkflowCard>;
 

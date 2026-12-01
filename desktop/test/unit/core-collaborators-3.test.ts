@@ -126,7 +126,6 @@ describe("CoreSend on SendHost", () => {
     const host = hostOf<SendHost>({
       get activated() { return state.activated; },
       bot: () => bot,
-      bots: new Map(),
       botInfo: () => ({ id: "B1" }),
       calledInAnswer: vi.fn(),
       calledInGroupAnswer: vi.fn(),
@@ -136,7 +135,6 @@ describe("CoreSend on SendHost", () => {
       ignoreQuestion: vi.fn(),
       maintainerId: "maintainer",
       makeBot: vi.fn(),
-      makeSubBot: vi.fn(),
       options: { dataDir: "/nowhere/data" },
       pending: { take: calls.take, restore: calls.restore, done: calls.done },
       plugins: {

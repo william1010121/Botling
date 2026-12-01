@@ -34,7 +34,6 @@ const SAME = "a second run sets the same value again";
 export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   // The core set (intent handlers).
   "chat.send": intent,
-  "workflow.start": intent,
   "chat.choose": intent,
   "chat.answer": intent,
   "chat.ignoreQuestion": intent,
@@ -101,6 +100,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
 
   // Legacy apply.
   "workflow.panel": legacy(OUTSIDE, "none", SAME),
+  "workflow.start": legacy(OUTSIDE, "medium", "同一個 requestId 會得到同一組 sub bot 和卡片 ID,重跑不會多開"),
   "workflow.plan": legacy(OUTSIDE, "low", "each live planning request ID is accepted once"),
   "workflow.action": legacy(OUTSIDE, "low", "a workflow can start, stop, or request a separately approved retry"),
   "boot.commit": legacy("the 2.x update handshake (the boot receipt), part of the core's start", "none", "activating again does nothing"),

@@ -267,6 +267,36 @@ const note = (method: string, params: unknown) => JSON.stringify({ method, param
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
 
+describe("Codex head: workflow finish", () => {
+  it.each([false, true])("uses the active coordinator thread and turn (workflow=%s)", async workflow => {
+    const session = new CodexSession(config({ workflow }));
+    function finish(change: Record<string, unknown> = {}) {
+      const call = JSON.parse(toolCall("app_workflow_finish", { summary: "Done" }));
+      Object.assign(call.params, change);
+      return new Out(session.receive(JSON.stringify(call)));
+    }
+    function refused(out: Out) {
+      expect(out.writes[0]?.result).toMatchObject({ success: false });
+      expect(receipt(out)).toMatchObject({ error: expect.stringMatching(/current coordinator turn/i) });
+      expect(out.all.some(item => item.kind === "browser")).toBe(false);
+    }
+    try {
+      ready(session);
+      session.send("Coordinate");
+      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+      if (!workflow) {
+        refused(finish());
+        return;
+      }
+      expect(finish().all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "app_workflow_finish" }));
+      refused(finish({ turnId: "stale" }));
+      refused(finish({ threadId: "worker-thread" }));
+      session.interrupt();
+      refused(finish());
+    } finally { await session.core.close(); }
+  });
+});
+
 describe("Codex head: app_read", () => {
   function fixture() {
     const parent = tempDir("codex-app-read");

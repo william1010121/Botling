@@ -277,7 +277,7 @@ function applyNow(deps: IntentDeps, cmd: ApplyNowCommand) {
 export const INTENT_TYPES: ReadonlySet<string> = new Set([
   "chat.send", "turn.stop", "bots.remove",
   "chat.react", "chat.choose", "chat.answer", "chat.ignoreQuestion", "component.approve", "settings.set", "bots.create",
-  "plugin.grant", "workflow.start",
+  "plugin.grant",
 ]);
 
 /** The core set's apply step (the slot engine's `apply` for `kind: "intent"` commands). */
@@ -295,7 +295,6 @@ export function applyIntent(deps: IntentDeps, context: ApplyContext): { result?:
     case "component.approve":
     case "settings.set":
     case "bots.create":
-    case "workflow.start":
       return applyNow(deps, cmd);
     default:
       throw new Error(`intents: ${cmd.type} is not a core-set command`);

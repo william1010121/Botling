@@ -11,7 +11,7 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
-import { WORKFLOW_FINISH_TOOL, WORKFLOW_SUMMARY_BYTES } from "../../contract/workflow";
+import { WORKFLOW_FINISH_TOOL, WORKFLOW_SUMMARY_MAX_CHARS } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { PIPELINE_TOOLS, isPipelineTool, type PipelineTool } from "../pipeline-runner/tools";
 
@@ -42,7 +42,7 @@ const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
-  summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_BYTES }),
+  summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
   path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
   offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
@@ -355,7 +355,9 @@ const render = (provider: AppToolProvider, names: readonly AppToolName[], option
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
   const names = PROVIDER_TOOLS[provider];
   if (!options.workflow || !capabilitiesOf(provider).appWorkers) return render(provider, names, options);
-  return render(provider, [...names.filter(name => name !== "app_routines" && !isPipelineTool(name)), WORKFLOW_FINISH_TOOL], options);
+  const workflowTools = names.filter(name => name !== "app_routines" && !isPipelineTool(name) &&
+    (!NOTE_TOOL_NAMES.includes(name) || NOTE_READ_TOOL_NAMES.includes(name)));
+  return render(provider, [...workflowTools, WORKFLOW_FINISH_TOOL], options);
 }
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */
