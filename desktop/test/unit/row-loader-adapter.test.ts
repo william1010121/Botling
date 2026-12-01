@@ -5,7 +5,7 @@
 //   - a row that moves to another bundle drops the kept answer and tells the window with one `plugins.updated`, so its frames ask again;
 //     a row of a plugin whose web part was never given from a row tells it nothing.
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Command, EventEnvelope } from "../../src/contract";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
@@ -254,6 +254,19 @@ describe("a bundle that does not match its row is refused", () => {
     const fetch: BundleFetcher = async () => A2;
     const result = await sourceByRef({ fetch, rows: () => rows, log: () => {} }, "a");
     expect(result).toEqual({ refused: "the bytes are not the web part its row names", key: `h|${ref}` });
+  });
+
+  it("sourceByRef refuses the bundle if the platform digest fails", async () => {
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest").mockRejectedValueOnce(new Error("digest unavailable"));
+    try {
+      const ref = refOf(A1);
+      const rows = new Map<string, unknown>([["plugin:a", plugin("h", ref)]]);
+      const fetch: BundleFetcher = async () => A1;
+      const result = await sourceByRef({ fetch, rows: () => rows, log: () => {} }, "a");
+      expect(result).toEqual({ refused: "the bytes are not the web part its row names", key: `h|${ref}` });
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it("sourceByRef says it refused (not that the server's source is used), and a row that moved on is read again before refusing", async () => {

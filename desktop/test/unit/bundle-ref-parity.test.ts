@@ -52,7 +52,7 @@ describe("the bundle reference format is one format in all three places", () => 
       expect(bundlePath(dir, ref) !== null, `server bundlePath ${label}`).toBe(valid);
       expect(readWebBundle(dir, ref) !== null, `server readWebBundle ${label}`).toBe(valid);
       expect(await fetch({ plugin: "a", ref }), `local fetcher ${label}`).toBe(valid ? text : "FALLBACK");
-      expect(bundleMatches(text, ref), `contract bundleMatches ${label}`).toBe(valid);
+      expect(await bundleMatches(text, ref), `contract bundleMatches ${label}`).toBe(valid);
     }
     expect(fetched).toEqual(cases.filter(([, valid]) => !valid).map(([ref]) => ref));
   });
@@ -97,7 +97,7 @@ describe("the size cap is one cap in all three places", () => {
     expect(await fetch({ plugin: "a", ref: refOf(over) })).toBe("FALLBACK");
 
     // The renderer and main check the text they were handed.
-    expect(bundleMatches(atCap, refOf(atCap))).toBe(true);
-    expect(bundleMatches(over, refOf(over))).toBe(false);
+    expect(await bundleMatches(atCap, refOf(atCap))).toBe(true);
+    expect(await bundleMatches(over, refOf(over))).toBe(false);
   }, 60_000);
 });

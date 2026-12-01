@@ -292,6 +292,9 @@ async function oneRun(seed: number, holdResets = false, lossy = false): Promise<
   await flush();
   await link.idle();
   await flush();
+  // The link can be idle while the loader is still verifying the final row's bytes.
+  const finalRows = link.server ? link.table(link.server)?.rows : undefined;
+  if (finalRows) await loader.reconcile(finalRows);
 
   // ---- the properties
   let instance = 0, pending = 0, none = 0;

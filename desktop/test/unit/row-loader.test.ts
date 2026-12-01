@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Kernel } from "../../../Web/src/plugin-kernel";
 import {
   RowLoader, followRows, plansOf, webInstance, type OutcomeItem, type RowsLink,
@@ -266,8 +266,8 @@ describe("a web part that cannot be had, and a row that moves on", () => {
   it("accepts a bundle that starts with a byte order mark when its bytes hash to the reference", async () => {
     const text = "\uFEFFexport const bom = 1;";
     const ref = `sha256:${hex(new TextEncoder().encode(text))}`;
-    expect(bundleMatches(text, ref)).toBe(true);
-    expect(bundleMatches(text + " ", ref)).toBe(false);
+    expect(await bundleMatches(text, ref)).toBe(true);
+    expect(await bundleMatches(text + " ", ref)).toBe(false);
     const { loader } = setup({ fetch: async () => text });
     await loader.reconcile(rowsOf({ a: row(h("a1"), { web: ref }) }));
     expect(loader.webSource("a")?.source).toBe(text);
@@ -277,18 +277,18 @@ describe("a web part that cannot be had, and a row that moves on", () => {
   it("bundleMatches refuses text over the size cap even when it hashes to the reference", async () => {
     const big = "\u4e2d".repeat(Math.ceil((MAX_BUNDLE_BYTES + 1) / 3));
     expect(big.length).toBeLessThan(MAX_BUNDLE_BYTES);
-    expect(bundleMatches(big, `sha256:${hex(big)}`)).toBe(false);
+    expect(await bundleMatches(big, `sha256:${hex(big)}`)).toBe(false);
     const fits = "\u4e2d".repeat(Math.floor(MAX_BUNDLE_BYTES / 3));
-    expect(bundleMatches(fits, `sha256:${hex(fits)}`)).toBe(true);
+    expect(await bundleMatches(fits, `sha256:${hex(fits)}`)).toBe(true);
   });
 
   // F6b fix round (CS-03): the cap's own edge, and the value itself (the tests above use the constant symbolically).
-  it("bundleMatches accepts exactly the cap, and the cap is the 5,000,000 bytes the server keeps", () => {
+  it("bundleMatches accepts exactly the cap, and the cap is the 5,000,000 bytes the server keeps", async () => {
     const atCap = "a".repeat(MAX_BUNDLE_BYTES);
     expect(MAX_BUNDLE_BYTES).toBe(5_000_000);
-    expect(bundleMatches(atCap, refOf(atCap))).toBe(true);
+    expect(await bundleMatches(atCap, refOf(atCap))).toBe(true);
     const over = "a".repeat(MAX_BUNDLE_BYTES + 1);
-    expect(bundleMatches(over, refOf(over))).toBe(false);
+    expect(await bundleMatches(over, refOf(over))).toBe(false);
   });
 
   it("a newer row wins over a fetch still on its way: the stale bytes are never activated", async () => {
@@ -307,6 +307,31 @@ describe("a web part that cannot be had, and a row that moves on", () => {
     expect(f.calls.map((call) => call.ref)).toContain(refOf(A1));
     expect(loader.webSource("a")?.source).toBe(A2);
     expect(seen).not.toContain(A1);
+  });
+
+  it("loads a newer row while the previous digest is still pending", async () => {
+    let entered!: () => void;
+    const digestStarted = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: (digest: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>((resolve) => { release = resolve; });
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementationOnce(() => {
+      entered();
+      return pending;
+    });
+    try {
+      const { loader } = setup();
+      const seen: (string | undefined)[] = [];
+      loader.subscribe(() => seen.push(loader.webSource("a")?.source));
+      const first = loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
+      await digestStarted;
+      const second = loader.reconcile(rowsOf({ a: row(h("a2"), { web: refOf(A2) }) }));
+      await Promise.all([first, second]);
+      expect(loader.webSource("a")?.source).toBe(A2);
+      expect(seen).not.toContain(A1);
+    } finally {
+      release(Uint8Array.from(Buffer.from(hex(A1), "hex")).buffer);
+      digest.mockRestore();
+    }
   });
 
   it("a row that goes while its fetch is on its way is not loaded when the bytes arrive", async () => {
