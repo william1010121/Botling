@@ -269,7 +269,8 @@ it("refuses to publish an archive whose staging file was swapped, and drops noth
   let swapped = false;
   const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
   vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-    if (String(path).endsWith(".partial")) staged = String(path);
+    // The pre-migration backup also stages a .partial file, in backups/: pick only the archive.
+    if (String(path).includes(prefix) && String(path).endsWith(".partial")) staged = String(path);
     return openFile(path, flags, mode);
   });
   vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
@@ -301,7 +302,7 @@ it("creates the staging file exclusively and never writes through a pre-placed l
   let planted: string | undefined;
   const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
   vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-    if (!planted && String(path).endsWith(".partial")) {
+    if (!planted && String(path).includes(prefix) && String(path).endsWith(".partial")) {
       planted = String(path);
       fs.symlinkSync(victim, planted);
     }
