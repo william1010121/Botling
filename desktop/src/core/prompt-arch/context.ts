@@ -55,6 +55,7 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     claude,
     main,
     sub,
+    workflow: Boolean(profile.workflow),
     tree,
     // Codex and Antigravity have no Artifact tool: their results stay local (L-023).
     publishing: codex || agy ? "localOnly" : input.results,

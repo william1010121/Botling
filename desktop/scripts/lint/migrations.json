@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entries": [
-    { "id": "validation-typeof", "count": 667, "status": "open",
+    { "id": "validation-typeof", "count": 665, "status": "open",
       "concept": "validation",
       "old": { "pattern": "\\btypeof\\s+[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\s*(?:===|!==)\\s*[\"'](?:string|number|boolean)[\"']", "globs": ["desktop/src/**"] },
       "new": "Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines)",
@@ -15,7 +15,7 @@
       "ownerCards": ["C4", "C5"],
       "started": "2026-12-01",
       "trigger": "When DEC-4 fixes the boundary, set status bounded with that boundary text." },
-    { "id": "engine-name-compare", "count": 110, "status": "open",
+    { "id": "engine-name-compare", "count": 109, "status": "open",
       "concept": "engine-differences",
       "old": { "ratchet": "engine-name-ratchet" },
       "new": "capability table (core/agent/capabilities.ts), docs/engine-contract.md",
@@ -29,7 +29,7 @@
       "ownerCards": ["F14a", "F14b", "F14c", "F14d"],
       "started": "2026-12-01",
       "trigger": "Counts imports of renderer/payload and uses of the webkit.messageHandlers shim; F14c removes main/shot.ts's import." },
-    { "id": "legacy-command-path", "count": 47, "status": "open",
+    { "id": "legacy-command-path", "count": 45, "status": "open",
       "concept": "command-route",
       "old": { "pattern": "^\\s*\"[\\w.]+\":\\s*legacy\\(", "flags": "m", "globs": ["desktop/src/server/intents/commands.ts"] },
       "new": "intent handlers (run inside the command's transaction)",

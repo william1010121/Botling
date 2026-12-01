@@ -21,7 +21,7 @@
 // subagents/<id>.jsonl (each subagent's steps) is not exported: the bot guides do not point at it, and rewriting a
 // growing step log from rows on every debounce costs far more than the index.
 import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
 import { FileBotStore, readJSON, type ChatFile } from "../../core/store/bot-store";
 import type { ChatRecord } from "../../core/store/records";
@@ -64,6 +64,7 @@ export interface ExportResult {
 
 export class BotExports {
   private readonly bots = new Map<string, BotEntry>();
+  private readonly retired = new Set<string>();
   private readonly clock: Clock;
   private readonly debounceMs: number;
   private reader?: Db;
@@ -75,6 +76,7 @@ export class BotExports {
   }
 
   private entry(botId: string, directory?: string): BotEntry | undefined {
+    if (this.retired.has(botId)) return undefined;
     let entry = this.bots.get(botId);
     if (!entry && directory !== undefined) this.bots.set(botId, entry = { directory, written: new Map() });
     if (entry && directory !== undefined && entry.directory !== directory) {
@@ -84,14 +86,22 @@ export class BotExports {
     return entry;
   }
 
+  /** Drops queued exports and ignores late commits for a permanently removed store. */
+  retire(botId: string): void {
+    const timer = this.bots.get(botId)?.timer;
+    if (timer) this.clock.clearTimeout(timer);
+    this.bots.delete(botId);
+    this.retired.add(botId);
+  }
+
   /** Whether an export of `botId` is waiting for its debounce timer. */
   pending(botId: string): boolean { return !!this.bots.get(botId)?.timer; }
 
   /** A commit touched bot `botId` (kept in `directory`): export within `debounceMs`. */
   committed(botId: string, directory: string): void {
     if (this.closed) return;
-    const entry = this.entry(botId, directory)!;
-    if (entry.timer) return; // joins the export already scheduled
+    const entry = this.entry(botId, directory);
+    if (!entry || entry.timer) return; // joins the export already scheduled
     entry.timer = this.clock.setTimeout(() => {
       entry.timer = undefined;
       this.tryExport(botId);
@@ -119,7 +129,8 @@ export class BotExports {
   start(bots: Iterable<{ botId: string; directory: string }>): ExportResult[] {
     const results: ExportResult[] = [];
     for (const { botId, directory } of bots) {
-      const entry = this.entry(botId, directory)!;
+      const entry = this.entry(botId, directory);
+      if (!entry) continue;
       entry.written.clear(); // know nothing: compare with the files themselves
       const result = this.tryExport(botId);
       if (result) results.push(result);
@@ -157,6 +168,21 @@ export class BotExports {
     this.reader?.close();
     this.reader = undefined;
   }
+}
+
+/** Connects database store events to the exports for currently opened stores. */
+export function botExportCallbacks(opened: Map<string, string>, exports: BotExports) {
+  return {
+    onCommitted: (botId: string, directory: string) => exports.committed(botId, directory),
+    onRetireExports: (directory: string) => {
+      for (const [key, path] of opened) {
+        // A second head exports to its own partner-<engine> directory inside the primary store.
+        if (path !== directory && dirname(path) !== directory) continue;
+        exports.retire(key);
+        opened.delete(key);
+      }
+    },
+  };
 }
 
 /** What `file` should hold for `committed`, as JSON of its payload; null: leave the file as it is. */

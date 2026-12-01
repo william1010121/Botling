@@ -51,7 +51,7 @@ export function SwitchBar({ bot, view, web, seenFailed, workersMenu, setWorkersM
       </span>
       {/* Navigation v5: sub bots left of the switch; the workers' badge sits at the right. */}
       <div className="board-switch-left">
-        <SubBotNav nav={nav} open={subBotsOpen} onOpenChange={setSubBotsOpen} onOpen={selectBot}
+        <SubBotNav lang={view.settings?.effectiveLanguage} nav={nav} open={subBotsOpen} onOpenChange={setSubBotsOpen} onOpen={selectBot}
           flash={cameFlash} forward={cameFrom ? { name: cameFrom.name } : null}
           keys={{ menu: shortcutLabel("subBots"), back: shortcutLabel("roomBack"), forward: shortcutLabel("roomForward") }}
           pinned={pinnedSubBots} pinKeys={PINNED_KEYS.map((id) => shortcutLabel(id))}

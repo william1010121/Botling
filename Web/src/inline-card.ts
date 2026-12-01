@@ -114,6 +114,7 @@ export interface CardSpec {
   state?: CardState;
   /** The status chip's words; default is the state's own. Hidden in the idle state. */
   statusText?: string;
+  statusIcon?: IconName;
   /** Icon buttons at the end of the head. */
   actions?: HTMLElement[];
   /** Body parts. Flush: the body has no padding (a chart fills it). */
@@ -154,7 +155,7 @@ export function inlineCard(spec: CardSpec): HTMLElement {
     const chip = el("span", "ic-status");
     chip.title = words;
     chip.setAttribute("role", "status");
-    chip.innerHTML = `${chipIcons[state]}<span class="ic-status-text">${escapeText(words)}</span>`;
+    chip.innerHTML = `${spec.statusIcon ? icon(spec.statusIcon, 13) : chipIcons[state]}<span class="ic-status-text">${escapeText(words)}</span>`;
     head.append(chip);
   }
   const actions = [...(spec.actions ?? [])];

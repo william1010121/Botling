@@ -9,7 +9,7 @@ vi.mock('../../src/renderer/chat-frame/transport', () => ({
   get nativeChat() { return port.native; },
 }));
 import { composerHost } from '../../../Web/src/composer-host';
-import { readOriginal } from '../../src/renderer/chat-frame/composer-transport';
+import { readOriginal, syncWorkflowDefault } from '../../src/renderer/chat-frame/composer-transport';
 beforeEach(() => {
   port.sent.length = 0; port.native = undefined; document.body.innerHTML = '<div class="composer"></div>';
   document.documentElement.dataset.chat = 'A';
@@ -27,6 +27,27 @@ it('waits for backend acceptance, ignores unrelated acknowledgements and never w
   reply(port.sent[0]); await pending; expect(accepted).toBe(true);
   console.log(`Simulated transport: request enqueue ${(enqueued - start).toFixed(1)} ms; delayed acceptance ${(performance.now() - start).toFixed(1)} ms; no model response emitted`);
 });
+it("sends the picker's default coordinator until the bot has a saved choice", async () => {
+  syncWorkflowDefault("no-saved-coordinator", "codex");
+  try {
+    const send = async (text: string, coordinator?: { engine: string; model: string | null; effort: string | null }) => {
+      const pending = composerHost!.send({ type: "send", botID: "no-saved-coordinator", text });
+      const packet = port.sent.at(-1);
+      expect(packet.action.coordinator).toEqual(coordinator);
+      reply(packet);
+      await pending;
+    };
+    await send("/workflow Review", { engine: "codex", model: null, effort: null });
+    const choice = { engine: "claude", model: "sonnet", effort: "high" };
+    composerHost!.saveWorkflowCoordinator!("no-saved-coordinator", choice);
+    await send("/workflow Review", choice);
+    await send("Regular message");
+  } finally {
+    syncWorkflowDefault("no-saved-coordinator", undefined);
+    localStorage.removeItem("botling.workflow.coordinator.no-saved-coordinator");
+  }
+});
+
 it('shows an attachment before reading, preserves its bytes, retains failures and retries explicitly', async () => {
   const bytes = new Uint8Array([0, 1, 2, 254, 255]);
   composerHost!.upload!(new File([bytes], 'original.png', { type: 'image/png' }));

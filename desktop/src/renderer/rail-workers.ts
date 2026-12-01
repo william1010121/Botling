@@ -36,7 +36,7 @@ export interface RailWorkerItem {
   row: SubagentRowView;
   ownerId: string;
   /** The sub bot it belongs to (its label), null for the bot's own. */
-  subBot: { id: string; name: string } | null;
+  subBot: { id: string; name: string; workflow?: true } | null;
   /** Its owner and job (`<owner>|<group id>`), or its row id when it was opened for no job. */
   groupKey: string;
   state: RailWorkerState;
@@ -161,7 +161,8 @@ function subBotsUnder(bot: BotView, bots: BotView[], depth = 0): BotView[] {
 export function railWorkers(bot: BotView, bots: BotView[], now: number, marks: RailMarks): RailWorkerList {
   const items = merged(sorted([
     ...collect(bot, now, marks, null, true),
-    ...subBotsUnder(bot, bots).flatMap((sub) => collect(sub, now, marks, { id: sub.id, name: sub.name }, true)),
+    ...subBotsUnder(bot, bots).flatMap((sub) => collect(sub, now, marks,
+      { id: sub.id, name: sub.name, ...(sub.workflow ? { workflow: true } : {}) }, true)),
   ]), marks);
   const workers = items.flatMap((entry) => (entry.kind === "job" ? entry.members.filter((item) => item.listed) : [entry]));
   const total = workers.length, unread = workers.filter((item) => item.unread).length;

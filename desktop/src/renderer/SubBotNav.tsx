@@ -3,12 +3,18 @@
 // "‹ botling / Release ▾". The menu lists the sub bots by section (sub-bot-nav.ts); ↑↓ ↵ Esc work in it.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BotView } from "../contract";
+import { Icon } from "./icons";
 import { ShellOverlay } from "./ShellOverlay";
 import { filterSubBotRows, SUB_BOT_SEARCH_FROM, subBotSections, subBotsButton, type HeaderNav, type SubBotBadge, type SubBotRow } from "./sub-bot-nav";
 
 /** A sub bot's square face with its status dot (`dot` false: the face alone). */
-export function SubBotFace({ row, dot = true }: { row: Pick<SubBotRow, "initial" | "tint" | "dot">; dot?: boolean }) {
-  return <span className="sbn-face" data-tint={row.tint} aria-hidden="true">{row.initial}{dot && <i className="sbn-dot" data-dot={row.dot} />}</span>;
+export function SubBotFace({ row, dot = true, workflow = false }: { row: Pick<SubBotRow, "initial" | "tint" | "dot">; dot?: boolean; workflow?: boolean }) {
+  return (
+    <span className="sbn-face" data-tint={row.tint} aria-hidden="true" title={workflow ? "Workflow" : undefined}>
+      {workflow ? <Icon name="workflow" size={13} /> : row.initial}
+      {dot && <i className="sbn-dot" data-dot={row.dot} />}
+    </span>
+  );
 }
 
 function Badge({ badge }: { badge: SubBotBadge }) {
@@ -31,9 +37,9 @@ function MenuRow({ row, current, onOpen, pins, pinnedAt = -1 }: { row: SubBotRow
     : row.badge && <Badge badge={row.badge} />;
   const button = (
     <button type="button" role="menuitem" className={`sbn-row${current ? " current" : ""}`} data-sub-bot={row.id} aria-current={current ? "page" : undefined}
-      aria-label={[row.name, row.purpose, row.status, dotWords[row.dot], pinned ? "pinned" : null].filter(Boolean).join(", ")} onClick={() => onOpen(row.id)}>
+      aria-label={[row.name, row.workflow ? "Workflow" : null, row.purpose, row.status, dotWords[row.dot], pinned ? "pinned" : null].filter(Boolean).join(", ")} onClick={() => onOpen(row.id)}>
       {pinnedAt >= 0 && <span className="sbn-handle" aria-hidden="true">⋮⋮</span>}
-      <SubBotFace row={row} />
+      <SubBotFace row={row} workflow={Boolean(row.workflow)} />
       <span className="sbn-text">
         <span className="sbn-line1"><b>{row.name}</b>{corner}</span>
         {row.purpose && <span className="sbn-purpose">{row.purpose}</span>}
@@ -91,8 +97,8 @@ function NewSubBotForm({ onNew, onDone }: { onNew: (name: string, purpose: strin
 }
 
 /** The menu below the button: optional search (12+), sections, a footer of keys. `parent`: the breadcrumb's menu, its project bot first. */
-export function SubBotPicker({ rows, currentId = null, parent = null, backKey = "", onOpen, onClose, pinned, pinKeys = [], onPin, onMovePin, onNew, onArchive, startNew = false }: {
-  rows: SubBotRow[]; currentId?: string | null; parent?: BotView | null; backKey?: string;
+export function SubBotPicker({ rows, currentId = null, parent = null, backKey = "", onOpen, onClose, pinned, pinKeys = [], onPin, onMovePin, onNew, onArchive, startNew = false, lang }: {
+  rows: SubBotRow[]; currentId?: string | null; parent?: BotView | null; backKey?: string; lang?: string | null;
   onOpen: (botId: string) => void; onClose: (refocus: boolean) => void;
   /** Pinned sub bot ids in order, and the ⌘⌥1–9 labels (Pinned section, ☆ Pin, drag). */
   pinned?: readonly string[]; pinKeys?: readonly string[]; onPin?: (botId: string) => void; onMovePin?: (botId: string, to: number) => void;
@@ -107,8 +113,11 @@ export function SubBotPicker({ rows, currentId = null, parent = null, backKey = 
   const box = useRef<HTMLDivElement>(null);
   const searching = rows.length >= SUB_BOT_SEARCH_FROM;
   const shown = searching ? filterSubBotRows(rows, query) : rows;
-  // The breadcrumb's menu keeps the bots list's order (the one shown ticked); the button's menu groups by state.
-  const sections = parent ? [{ title: "Sub bots", rows: shown }] : searching && query.trim() ? [{ title: "Matches", rows: shown }] : subBotSections(shown, pinned);
+  // Ended workflows have their own section, including in the breadcrumb and filtered results.
+  const ongoing = shown.filter((row) => row.workflow?.endedAt === undefined);
+  const ended = shown.filter((row) => row.workflow?.endedAt !== undefined);
+  const sections = parent ? [{ title: "Sub bots", rows: ongoing }] : searching && query.trim() ? [{ title: "Matches", rows: ongoing }] : subBotSections(ongoing, pinned);
+  if (ended.length) sections.push({ title: lang === "zh-Hant" ? "已結束" : "Ended", rows: ended });
   const current = currentId ? rows.find((row) => row.id === currentId) ?? null : null;
   useEffect(() => {
     if (making) return;
@@ -155,7 +164,7 @@ export function SubBotPicker({ rows, currentId = null, parent = null, backKey = 
             </span>
           </button>
         )}
-        {sections.map((section) => (
+        {sections.filter((section) => section.rows.length > 0).map((section) => (
           <div key={section.title} role="group" aria-label={section.title}>
             <div className="sbn-head">{section.title}</div>
             {section.rows.map((row, index) => <MenuRow key={row.id} row={row} current={row.id === currentId} onOpen={onOpen} pins={parent ? null : pins}
@@ -180,7 +189,8 @@ export function SubBotPicker({ rows, currentId = null, parent = null, backKey = 
  * The header's left side. `open`/`onOpenChange`: the menu (⌘⇧S toggles it from App). `flash`: the button's 600 ms blue ring
  * after coming back from a sub bot; `forward`: the faint "⌘] Release" hint beside it then.
  */
-export function SubBotNav({ nav, open, onOpenChange, onOpen, flash = false, forward = null, keys, pinned, pinKeys, onPin, onMovePin, onNew, canAdd = false, onArchive }: {
+export function SubBotNav({ nav, open, onOpenChange, onOpen, flash = false, forward = null, keys, pinned, pinKeys, onPin, onMovePin, onNew, canAdd = false, onArchive, lang }: {
+  lang?: string | null;
   nav: HeaderNav; open: boolean; onOpenChange: (open: boolean) => void; onOpen: (botId: string) => void;
   flash?: boolean; forward?: { name: string } | null;
   keys: { menu: string; back: string; forward: string };
@@ -194,7 +204,7 @@ export function SubBotNav({ nav, open, onOpenChange, onOpen, flash = false, forw
     onOpenChange(false);
     if (refocus) anchor.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
   };
-  const menuExtras = { pinned, pinKeys, onPin, onMovePin, onNew };
+  const menuExtras = { pinned, pinKeys, onPin, onMovePin, onNew, lang };
   if (nav.kind === "none") {
     if (!onNew || !canAdd) return null;
     // None yet: the place stays empty (the header as before) until hovered or ⌘⇧S, then "+ Sub bot".
@@ -219,7 +229,7 @@ export function SubBotNav({ nav, open, onOpenChange, onOpen, flash = false, forw
           <SubBotFace row={nav.current} dot={false} /><span className="sbn-word">{nav.current.name}</span><span className="sbn-caret" aria-hidden="true">▾</span>
         </button>
         {open && <ShellOverlay><SubBotPicker rows={nav.rows} currentId={nav.current.id} parent={nav.parent} backKey={keys.back} onOpen={choose} onClose={close}
-          onNew={onNew} onArchive={onArchive ? (botId) => { onOpenChange(false); onArchive(botId); } : undefined} /></ShellOverlay>}
+          lang={lang} onNew={onNew} onArchive={onArchive ? (botId) => { onOpenChange(false); onArchive(botId); } : undefined} /></ShellOverlay>}
       </span>
     );
   }

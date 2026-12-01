@@ -1,3 +1,4 @@
+import { refreshWorkflowTimes } from "./workflow-card";
 // The chat's background work, as one row under the bot's latest reply (the app puts there every task
 // still running, and those finished since your latest line, and none under the others): up to four small icons with counts, only those there are —
 // subagents still working, other work still waiting (background commands, Monitors, scheduled
@@ -493,7 +494,7 @@ export function taskTicking(): boolean {
 }
 
 const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-const anyRunning = () => typeof document !== "undefined" && !!document.querySelector(".task-item.running");
+const anyRunning = () => typeof document !== "undefined" && !!document.querySelector(".task-item.running, [data-workflow-since]");
 
 /**
  * The once-a-second tick runs only while a running task's line is on the page and the page is shown: an
@@ -516,6 +517,7 @@ function taskLinesDrawn(): void {
   if (ticker !== null || typeof window === "undefined" || hidden()) return;
   ticker = window.setInterval(() => {
     tickTaskChips();
+    refreshWorkflowTimes(document, Date.now());
     if (!anyRunning() || hidden()) syncTaskTicks();
   }, 1000);
 }
@@ -525,7 +527,10 @@ export function startTaskTicks(): void {
   if (listening || typeof document === "undefined") return;
   listening = true;
   document.addEventListener("visibilitychange", () => {
-    if (!hidden()) tickTaskChips();
+    if (!hidden()) {
+      tickTaskChips();
+      refreshWorkflowTimes(document, Date.now());
+    }
     syncTaskTicks();
   });
   syncTaskTicks();

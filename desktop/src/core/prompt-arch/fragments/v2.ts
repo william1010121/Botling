@@ -10,6 +10,8 @@ import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
 import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, pluginSubBotLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
+import { WORKFLOW_FINISH_TOOL, WORKFLOW_WORKER_LIMIT } from "../../../contract/workflow";
+import { capabilitiesOf } from "../../agent/capabilities";
 import { progressFile } from "../../sub-bots";
 import { L } from "./locals";
 
@@ -297,11 +299,12 @@ function botFacts(ctx: PromptContext): string {
     `Kind: ${kind}`,
     tree ? `Folder: ${profile.folder} (the project)` : `Folder: ${profile.folder} (your working folder)`,
     ...(tree ? [`Worktree: ${worktreeSessionLine(tree, profile.folder)}`] : []),
-    `Memory: ${memory}`,
-    `Archive: ${paths.archive} (read only)`,
+    ...(!ctx.flags.workflow ? [`Memory: ${memory}`, `Archive: ${paths.archive} (read only)`] : []),
     `Artifacts folder: ${paths.artifacts}`,
-    `Your files: ${owned}, and the handoff.md and progress.md files under .bot/subagents/<id>/${sub ? " named in your first message" : ""}`,
-    `Note: ${paths.note}`,
+    ...(!ctx.flags.workflow ? [
+      `Your files: ${owned}, and the handoff.md and progress.md files under .bot/subagents/<id>/${sub ? " named in your first message" : ""}`,
+      `Note: ${paths.note}`,
+    ] : []),
     `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
   );
 }
@@ -348,19 +351,21 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.reply-slot", section: "reply", when: (ctx) => slotTexts(ctx, "reply.output").length > 0, text: (ctx) => slotTexts(ctx, "reply.output").join("\n") },
   { id: "v2.work-main-routing", section: "work", when: whenKind(["mainBot"]), text: mainRoutingText, why: "B13 / M8: Main bot's numbered routing rules (1–6), project-list memory reads, <open-question>, and engine-accurate worker/file routing." },
   { id: "v2.work-maintainer", section: "work", when: whenKind(["maintainer"]), text: maintainerWorkText, why: "B14 / M8: Direct component-editor route per engine/transport (no legacy maintainerEditorRoute patch) + pointer to botling-maintainer skill & PLUGINS.md." },
-  { id: "v2.work-delegation", section: "work", when: (ctx) => isClaude(ctx) && ctx.flags.appWorkers && !ctx.flags.onRequest && !ctx.flags.customRules, text: () => WORK_DELEGATION },
-  { id: "v2.work-native", section: "work", when: (ctx) => isClaude(ctx) && ctx.flags.nativeSubagents && !ctx.flags.onRequest && !ctx.flags.customRules, text: () => WORK_NATIVE,
+  { id: "v2.work-delegation", section: "work", when: (ctx) => !ctx.flags.workflow && isClaude(ctx) && ctx.flags.appWorkers && !ctx.flags.onRequest && !ctx.flags.customRules,
+    text: () => WORK_DELEGATION },
+  { id: "v2.work-native", section: "work", when: (ctx) => !ctx.flags.workflow && isClaude(ctx) && ctx.flags.nativeSubagents && !ctx.flags.onRequest && !ctx.flags.customRules,
+    text: () => WORK_NATIVE,
     why: "M8 / L-023: Claude native-subagent mode delegates via Agent tool and SendMessage (never app_handoff/app_send_message)." },
-  { id: "v2.work-on-request", section: "work", when: (ctx) => isClaude(ctx) && ctx.flags.onRequest && !ctx.flags.customRules,
+  { id: "v2.work-on-request", section: "work", when: (ctx) => !ctx.flags.workflow && isClaude(ctx) && ctx.flags.onRequest && !ctx.flags.customRules,
     text: (ctx) => (ctx.flags.nativeSubagents ? WORK_ON_REQUEST_NATIVE : WORK_ON_REQUEST_APP),
     why: "M8: delegation onRequest bots do work themselves unless asked to delegate." },
-  { id: "v2.work-codex", section: "work", when: (ctx) => isCodex(ctx) && !ctx.flags.customRules, text: () => WORK_CODEX,
+  { id: "v2.work-codex", section: "work", when: (ctx) => !ctx.flags.workflow && isCodex(ctx) && !ctx.flags.customRules, text: () => WORK_CODEX,
     why: "M7 (B17, B18): shrinks Codex's delegation policy to coordinator rules + scope contract; receipt/reuse/isolated_git details live in Codex tool descriptions and worker rules live in the worker prompt." },
-  { id: "v2.work-agy", section: "work", when: (ctx) => agyWorkers(ctx) && !ctx.flags.customRules, text: () => WORK_AGY,
+  { id: "v2.work-agy", section: "work", when: (ctx) => !ctx.flags.workflow && agyWorkers(ctx) && !ctx.flags.customRules, text: () => WORK_AGY,
     why: "M7 / L-023: Antigravity coordinator mode with its exact tool set (app_handoff, app_send_message with task_id+run, app_cancel_task, app_task_checkpoint, app_reconcile_report; no monitors)." },
   { id: "v2.work-agy-direct", section: "work", when: agyDirect, text: () => WORK_AGY_DIRECT,
     why: "M7 / L-023: Antigravity direct MCP mode when worker runtime is disabled (no app_handoff or worker tools)." },
-  { id: "v2.work-rules", section: "work", when: (ctx) => ctx.flags.customRules, text: (ctx) => {
+  { id: "v2.work-rules", section: "work", when: (ctx) => !ctx.flags.workflow && ctx.flags.customRules, text: (ctx) => {
     if (ctx.flags.claude) {
       const line = ctx.kind === "mainBot"
         ? ctx.input.rules.claudeMainLine()
@@ -378,16 +383,26 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-blocked-codex", section: "work", when: isCodex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
   { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
-  { id: "v2.work-sub", section: "work", when: whenKind(["subBot"]), text: () => WORK_SUB },
-  { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
+  { id: "workflow.coordinator", section: "work", when: (ctx) => ctx.flags.workflow && capabilitiesOf(ctx.engine).appWorkers,
+    text: (ctx) => lines(
+      "Coordinate the user's workflow. Start independent steps in parallel with app_handoff as soon as their instructions are ready.",
+      `Set group to ${JSON.stringify(ctx.input.profile.name)}, with at most ${WORKFLOW_WORKER_LIMIT} workers at a time.`,
+      "Choose each worker's engine, model and effort. Give each a self-contained task with the user's scope, authorization phase and owned files. State read-only constraints in the task.",
+      "Give workers the artifacts folder named in <bot> for deliverables. End the turn while they run and verify evidence when their reports arrive.",
+      `Begin without a plan review. When the work is ready to close, call ${WORKFLOW_FINISH_TOOL} with the evidenced summary.`,
+    ) },
+  { id: "v2.work-sub", section: "work", when: (ctx) => !ctx.flags.workflow && ctx.kind === "subBot", text: () => WORK_SUB },
+  { id: "v2.state-memory", section: "state", when: (ctx) => !ctx.flags.workflow, text: () => STATE_MEMORY },
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
-  { id: "v2.state-archive", section: "state", when: isClaude, text: () => STATE_ARCHIVE },
-  { id: "v2.state-archive-delegated", section: "state", when: (ctx) => isCodex(ctx) || agyWorkers(ctx), text: () => STATE_ARCHIVE_DELEGATED,
+  { id: "v2.state-archive", section: "state", when: (ctx) => !ctx.flags.workflow && isClaude(ctx), text: () => STATE_ARCHIVE },
+  { id: "v2.state-archive-delegated", section: "state", when: (ctx) => !ctx.flags.workflow && (isCodex(ctx) || agyWorkers(ctx)), text: () => STATE_ARCHIVE_DELEGATED,
     why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, and archive/memory operations are delegated to workers." },
-  { id: "v2.state-archive-direct", section: "state", when: agyDirect, text: () => STATE_ARCHIVE_DIRECT, why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
-  { id: "v2.state-note", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
+  { id: "v2.state-archive-direct", section: "state", when: (ctx) => !ctx.flags.workflow && agyDirect(ctx), text: () => STATE_ARCHIVE_DIRECT,
+    why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
+  { id: "v2.state-note", section: "state", when: (ctx) => !ctx.flags.workflow,
+    text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },
-  { id: "v2.state-routines", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
+  { id: "v2.state-routines", section: "state", when: (ctx) => !ctx.flags.workflow, text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
   { id: "v2.state-sub-bots", section: "state", when: canHaveSubBots, text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },
   { id: "v2.state-slot", section: "state", when: (ctx) => slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
   { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
@@ -436,7 +451,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.bot", section: "bot", text: botFacts },
   { id: "v2.bot-plugin-sub", section: "bot", when: (ctx) => !!(ctx.desktop?.profile.parent && ctx.desktop.profile.plugin && ctx.desktop.profile.folder && ctx.desktop.profile.id),
     text: (ctx) => pluginSubBotLine(progressFile(ctx.desktop!.profile.folder!, ctx.desktop!.profile.id!)) },
-  { id: "v2.bot-job", section: "bot", when: (ctx) => (ctx.input.profile.job ?? "") !== "", text: (ctx) => `Job: ${ctx.input.profile.job}` },
+  { id: "v2.bot-job", section: "bot", when: (ctx) => !ctx.flags.workflow && (ctx.input.profile.job ?? "") !== "", text: (ctx) => `Job: ${ctx.input.profile.job}` },
   { id: "v2.bot-instructions-file", section: "bot", when: (ctx) => !!ctx.desktop?.profile.instructionsFile, text: (ctx) => instructionsFileLine(ctx.desktop!.profile.instructionsFile!) },
   { id: "v2.bot-instructions", section: "bot", when: (ctx) => ctx.kind !== "maintainer" && (ctx.input.profile.instructions ?? "") !== "", text: (ctx) => `The user's instructions for this bot:\n${ctx.input.profile.instructions!}` },
   // M8b: the very last line of the text, after every shared and cacheable part and the user's own words: only a bot given extra skills by name has it (special-skills.ts).

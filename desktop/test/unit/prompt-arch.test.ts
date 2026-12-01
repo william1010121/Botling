@@ -80,6 +80,7 @@ function makeMatrixCtx(opts: {
   plugin?: string;
   customRules?: boolean;
   specialSkills?: readonly string[];
+  workflow?: boolean;
   slots?: DesktopLayer["slots"];
 }): PromptContext {
   const prof = makeProfile(opts.kind, opts.suffix ?? "1");
@@ -87,7 +88,7 @@ function makeMatrixCtx(opts: {
     ? { ...DEFAULT_ORCHESTRATION_RULES, claudeLine: () => [{ id: "x", kind: "P" as const, text: "Custom orchestration line." }] }
     : DEFAULT_ORCHESTRATION_RULES;
   const input: NormalInput = normalize({
-    profile: { ...prof, instructions: opts.instructions ?? null },
+    profile: { ...prof, instructions: opts.instructions ?? null, ...(opts.workflow ? { workflow: { startedAt: 1 } } : {}) },
     language: "en",
     results: "artifactUnlessSensitive",
     engine: opts.engine,
@@ -373,6 +374,17 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     });
     collect(composeAgyWorker(agyCtx).manifest);
 
+    for (const engine of ENGINES) {
+      const params = { kind: "subBot", engine, claudeWorkers: true, delegation: "always", withHeads: false } as const;
+      const ordinary = composeSystem(makeMatrixCtx(params)).text;
+      const workflow = composeSystem(makeMatrixCtx({ ...params, workflow: true }));
+      collect(workflow.manifest);
+      expect(workflow.text).toContain("app_workflow_finish");
+      expect(ordinary).not.toContain("app_workflow_finish");
+      expect(workflow.text).not.toMatch(/memory\.md|routines\.cron|progress\.md/);
+      expect(absolutesOutsideInvariants(workflow.text)).toBeLessThanOrEqual(absolutesOutsideInvariants(ordinary));
+      for (const sec of parseSections(workflow.text).sections) expect(sec.body.length).toBeLessThanOrEqual(V2_SECTION_BUDGETS[sec.id]);
+    }
     const dead = ALL_FRAGMENTS.filter((f) => !used.has(f.id)).map((f) => f.id);
     expect(dead).toEqual([]);
   });

@@ -13,15 +13,16 @@ import { inputTrace } from "../input-trace";
 import "./shim";
 import "./component-frames";
 import "./composer-bar";
+import { syncWorkflowDefault } from "./composer-transport";
 import { installInputRecovery } from "./input-focus";
 import "../../../../Web/src/main";
 import { installEscapeStop } from "./escape-stop";
 import { mountFloatChrome } from "./float-chrome";
-import { setWorkflowChat } from "./workflow";
 import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
 import type { FrameExtras } from "../payload";
 import { WEB } from "./protocol";
+import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
 import { toShell, fromShell, onTransportDisconnect, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
 import { setMediaSource } from "../../../../Web/src/markdown";
 import { localMediaSource } from "../../contract/attachment-url";
@@ -124,7 +125,7 @@ fromShell(message => {
     inputTrace()?.mark("frame.early.snapshot", () => ({ early, ...inputTrace()!.snapshot() }));
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
-    setWorkflowChat(state.workflowEnabled ? state.botID : null);
+    syncWorkflowDefault(state.botID, state.workflowEnabled ? state.workflowDefaultEngine : undefined);
     window.ccb.setState(state);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
@@ -199,7 +200,8 @@ function keepTyped(early: { text: string; cursor: number }) {
   inputTrace()?.mark("frame.keepTyped.after", () => inputTrace()!.snapshot());
 }
 
-const takeFocusBack = nativeChat ? () => false : installInputRecovery(composerView, toShell);
+const passiveChat = location.search === `?${WORKFLOW_PARENT_CHAT_QUERY}`;
+const takeFocusBack = nativeChat || passiveChat ? () => false : installInputRecovery(composerView, toShell);
 
 nativeChat?.subscribe(packet => {
   if ("bound" in packet) {

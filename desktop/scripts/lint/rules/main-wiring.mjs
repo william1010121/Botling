@@ -64,6 +64,11 @@ export default {
       const def = /const ownedContents\s*=[^\n]*/.exec(text)?.[0] ?? "";
       if (!def.includes("appContents.has(") || !def.includes("isNativeEditorHost(")) fail("harden-owned", M, 1, "ownedContents must be defined from appContents.has( and isNativeEditorHost(");
 
+      lacks("shell-chat-navigation", /if \(details\.url === CHAT_URL \|\| details\.url\.startsWith\(`\$\{CHAT_URL\}\?`\)\) \{\s*allowed = allowShellChatNavigation\(/,
+        "the app's chat URL branch must use the shell chat navigation guard");
+      lacks("shell-chat-navigation-input", /allowShellChatNavigation\(\{ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost\(contents\), shell: mainFrame \}\)/,
+        "the shell chat guard must receive Electron navigation details, the native host flag and the actual shell frame");
+
       // Every window main makes stays hidden until it is ready to show.
       const re = /new BrowserWindow\(/g;
       let windows = 0;

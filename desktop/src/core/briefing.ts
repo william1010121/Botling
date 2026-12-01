@@ -5,7 +5,7 @@
 //   system prompt tells it to Grep;
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
-import { messageIdNote, reactionsChangedNote, reactionsIntroNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
+import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChatNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -105,7 +105,7 @@ function groupOptions(questions: Question[]): string {
   return `questions: ${questions.map((question, index) => `${index + 1}. ${question.question || "?"} (${question.multiple ? "several: " : ""}${question.options.map((option) => option.label).join(" / ")})`).join("; ")}`;
 }
 
-export function recentChat(records: ChatRecord[], options: Clock & { archive: string; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null }): string {
+export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null }): string {
   const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
     let text = trimmed(record.text);
     if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
@@ -123,7 +123,8 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
     return [`[${shortStamp(record.date, options)}] ${options.head ? headSpeaker(record, options.head) : speaker(record.role)}: ${text}`];
   });
   if (!lines.length) return "";
-  return recentChatNote(options.archive, lines.join("\n"));
+  const history = lines.join("\n");
+  return options.archive ? recentChatNote(options.archive, history) : historicalChatNote(history);
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */
@@ -149,7 +150,8 @@ function archiveSpeaker(record: ChatRecord): string {
 }
 
 /** Adds a line to this month's archive file (`Bot.archive`). */
-export function archiveLine(folder: string, record: ChatRecord) {
+export function archiveLine(folder: string | null, record: ChatRecord) {
+  if (!folder) return;
   const entry = archiveEntry(record);
   if (!entry) return;
   try {
@@ -159,8 +161,8 @@ export function archiveLine(folder: string, record: ChatRecord) {
 }
 
 /** `Bot.archiveAll`: a chat from before the archive, written once, a file per month. */
-export function archiveAll(folder: string, records: ChatRecord[]) {
-  if (existsSync(folder)) return;
+export function archiveAll(folder: string | null, records: ChatRecord[]) {
+  if (!folder || existsSync(folder)) return;
   const months = new Map<string, string[]>();
   for (const record of records) {
     const entry = archiveEntry(record);

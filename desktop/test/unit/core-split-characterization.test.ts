@@ -9,15 +9,13 @@
 //   (6) `drainForSwap` / `cancelSwap` and `prepareRestart` / `cancelRestart`.
 // The behavior of `Core` and `Bot` that other code relies on is in `core-bot-behavior.test.ts`.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ContractError, PROTOCOL_VERSION, parseInbound, type Outbound } from "../../src/contract";
 import { Core, type CoreOptions } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { saveProjectRow } from "../../src/core/projects";
-import { workflowPanel } from "../../src/core/pipeline-runner/panel";
-import { FileBotStore } from "../../src/core/store/bot-store";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { SWAP_FILE } from "../../src/core/hot-swap";
 import { RESTART_FILE } from "../../src/core/restart-continuation";
@@ -131,10 +129,8 @@ const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryE
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
-  { type: "workflow.panel", cmd: () => ({ type: "workflow.panel", botId: MISSING_BOT }), err: NO_BOT, events: [] },
-  { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
-  { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },
-  { type: "workflow.action", cmd: () => ({ type: "workflow.action", botId: MISSING_BOT, request: PROJECT, action: "cancel" }), err: NO_BOT, events: [] },
+  { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
+  { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
     pick: (r) => ({ keys: keys(r), bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
     ok: { keys: ["bots", "chat", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
@@ -632,54 +628,67 @@ describe("drainForSwap / cancelSwap and prepareRestart / cancelRestart", () => {
   });
 });
 
+describe("retiring the PipelineRunner ledger at boot", () => {
+  const runningId = "1b7e283e-45ec-472e-ad57-ed926c957ece";
+  const cancellingId = "09c0349d-6169-428f-8265-2fc2badd5ec0";
+  const retired = (id: string) => `retired-pipeline:${id}`;
 
-it("persists the workflow panel in the bot store, ignores corrupt data and clears it on bot removal", async () => {
-  const { core } = openCore({}, false);
-  const project = bots(core).get(PROJECT)!;
-  const command = { type: "workflow.panel", botId: PROJECT };
-  expect(await handle(core, command)).toBeNull();
-  project.store.saveSetting("workflowPanel", { kind: "review", goal: "invalid", request: "bogus" });
-  expect(await handle(core, command)).toBeNull();
+  it("keeps one stopped notice per active run and removes the ledger and worker profiles", async () => {
+    const prior = { id: "3c870a3e-65c7-4c52-a383-05a858fefb88", role: "notice", date: 0, moveNotice: retired(runningId), text: "Pipeline already migrated." };
+    const { core, dir, out } = openCore({}, true, [prior]);
+    const file = join(dir, "pipelines.json");
+    const workers = join(dir, "pipeline-workers");
+    const outside = tempDir("retired-pipeline-outside");
+    writeFileSync(join(outside, "keep.txt"), "outside the retired profiles");
+    mkdirSync(join(workers, "old-worker"), { recursive: true });
+    writeFileSync(join(workers, "old-worker", "worker-ledger.json"), "old ledger");
+    symlinkSync(outside, join(workers, "linked-worker"), "dir");
+    const entry = (id: string, state: string, owner = PROJECT) => ({ owner, run: { id, state, plan: { goal: "private goal" } } });
+    writeFileSync(file, JSON.stringify({ version: 1, entries: [
+      entry(runningId, "running"), entry(cancellingId, "cancelling"),
+      entry("7765df44-1788-40e8-a7b4-e5e135adeed9", "running"),
+      entry("28166704-d291-4c58-a062-fd524dd1ebb8", "ready"),
+      entry("0b383bdf-a12e-4704-a372-cc0a1634bf66", "done"),
+      entry("a139983e-d2df-4264-9d2f-1788b18e099b", "running", MISSING_BOT),
+    ] }));
 
-  const goal = { kind: "goal", goal: "  查閱紀錄\n  " };
-  expect(await handle(core, { ...command, panel: goal })).toEqual(goal);
-  expect(await handle(core, { ...command, botId: MAIN })).toBeNull();
-  expect(workflowPanel(new FileBotStore(project.store.directory))).toEqual(goal);
-  await core.removeBot(PROJECT, { quiet: true });
-  expect(project.store.loadSettings()).not.toHaveProperty("workflowPanel");
-  await expect(handle(core, { ...command, panel: goal })).rejects.toMatchObject({ code: "not_found" });
-});
+    await handle(core, { type: "boot.commit" });
+    await handle(core, { type: "boot.commit" });
+    const lines = core.bot(PROJECT).lines();
+    expect(lines.filter(line => line.moveNotice?.startsWith("retired-pipeline:"))).toHaveLength(3);
+    expect(lines.filter(line => line.moveNotice === retired(runningId))).toEqual([expect.objectContaining(prior)]);
+    expect(lines.find(line => line.moveNotice === retired(cancellingId))?.text).toMatch(/stopped.*\/workflow/);
+    const chat = readFileSync(join(dir, "projects", PROJECT, "chat.json"), "utf8");
+    expect(chat).toContain(retired(cancellingId));
+    expect(chat).not.toContain("private goal");
+    expect(eventsOf(out).some(event => event.type === "turn.started")).toBe(false);
+    expect(existsSync(workers)).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("outside the retired profiles");
+  });
 
+  it.each(["malformed", "future version", "symlink", "read-only chat", "chat write"] as const)("keeps the old ledger and profiles after a %s failure", async failure => {
+    const { core, dir, logs } = openCore();
+    const file = join(dir, "pipelines.json");
+    const workers = join(dir, "pipeline-workers");
+    const valid = JSON.stringify({ version: 1, entries: [{ owner: PROJECT, run: { id: runningId, state: "running" } }] });
+    mkdirSync(workers);
+    if (failure === "symlink") {
+      const outside = join(tempDir("retired-pipeline-file"), "outside.json");
+      writeFileSync(outside, valid);
+      symlinkSync(outside, file);
+    } else {
+      const ledger = failure === "malformed" ? '{"version":1,"entries":[{}]}' :
+        failure === "future version" ? valid.replace('"version":1', '"version":2') : valid;
+      writeFileSync(file, ledger);
+      if (failure === "read-only chat") vi.spyOn(core.bot(PROJECT), "readOnly", "get").mockReturnValue(true);
+      if (failure === "chat write") vi.spyOn(core.bot(PROJECT), "appNotice").mockImplementationOnce(() => { throw new Error("Save failed"); });
+    }
 
-it("clearing an absent workflow draft leaves the bot settings file absent", () => {
-  const directory = tempDir("workflow-clear-empty");
-  expect(workflowPanel(new FileBotStore(directory), null)).toBeNull();
-  expect(existsSync(join(directory, "bot.json"))).toBe(false);
-});
-
-it("removes a bot even if clearing its workflow draft fails", async () => {
-  const { core, logs } = openCore({}, false);
-  const project = bots(core).get(PROJECT)!;
-  project.store.saveSetting("workflowPanel", { kind: "goal", goal: "Review" });
-  const write = vi.spyOn(project.store, "saveSetting").mockImplementationOnce(() => { throw new Error("Write failed"); });
-  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
-  expect(write).toHaveBeenCalledWith("workflowPanel", undefined);
-  expect(core.hasBot(PROJECT)).toBe(false);
-  expect(logs).toContain("Could not clear the removed bot's workflow draft.");
-});
-
-it("forwards includeExpired from the workflow status command", async () => {
-  const { core } = openCore({}, false);
-  const status = vi.spyOn(core.pipelines, "workflowStatus").mockResolvedValue({ kind: "idle", version: "" });
-  await handle(core, { type: "workflow.status", botId: PROJECT, request: PROJECT, includeExpired: true });
-  expect(status).toHaveBeenCalledWith(PROJECT, PROJECT, undefined, undefined, true);
-});
-
-it("removes a bot even when clearing its workflow ledger rejects", async () => {
-  const { core, logs } = openCore({}, false);
-  const clear = vi.spyOn(core.pipelines, "cancelOwner").mockRejectedValueOnce(new Error("Ledger write failed"));
-  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
-  expect(clear).toHaveBeenCalledWith(PROJECT);
-  expect(core.hasBot(PROJECT)).toBe(false);
-  expect(logs).toContain("Could not clear the removed bot's workflow ledger.");
+    await handle(core, { type: "boot.commit" });
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(workers)).toBe(true);
+    expect(core.bot(PROJECT).lines().some(line => line.moveNotice === retired(runningId))).toBe(false);
+    expect(logs).toContain("Could not retire the pipeline ledger. It will be retried on next startup.");
+  });
 });

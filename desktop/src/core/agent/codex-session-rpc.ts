@@ -7,7 +7,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -324,12 +324,8 @@ export class CodexSessionRpc {
         return [...this.restartRun(worker.id,RESTART_NOTE+"\nOriginal assignment (scope remains unchanged):\n"+(record.ownershipInstructions??record.instructions)),...this.pendingChanged()];
       }
       case "initialize": {
-        if (error) return [{ kind: "failed", message: this.config.pipelineAccess
-          ? "Codex could not initialize its app-server." : message(error) }];
+        if (error) return [{ kind: "failed", message: message(error) }];
         const initialized: CodexOutput = { kind: "write", value: { jsonrpc: "2.0", method: "initialized" } };
-        if (this.config.pipelineAccess) {
-          return [initialized, this.request("config/read", { cwd: this.config.cwd }, { kind: "pipelineConfig" })];
-        }
         const roots = this.config.skillRoots ?? [];
         const common = codexSharedRoot(roots);
         // Ask Codex about its native skills before mounting the shared root. A disabled or invalid local copy
@@ -345,30 +341,18 @@ export class CodexSessionRpc {
         if (!extraRoots.length) return [this.startThread()];
         return [this.request(CODEX_SKILLS_MOUNT, { extraRoots: [...extraRoots] }, { kind: "skillRoots" })];
       }
-      case "pipelineConfig": {
-        const config = result?.config;
-        const servers = config?.mcp_servers;
-        if (error || !config || typeof config !== "object" || Array.isArray(config) ||
-            (servers != null && (typeof servers !== "object" || Array.isArray(servers)))) {
-          return [{ kind: "failed", message: "Codex could not read its configuration (config/read)." }];
-        }
-        // Workflow steps inherit Codex's MCP servers, whose actions have their own permissions.
-        return [this.startThread()];
-      }
       case "skillRoots":
         // An app-server that does not know the method (an older Codex): the thread starts without the plugins' skills.
         return [this.startThread()];
       case "thread": {
         const thread = result?.thread?.id;
-        if (error || typeof thread !== "string") return [{ kind: "failed", message: this.config.pipelineAccess
-          ? "Codex could not open the Workflow thread." : message(error) }];
+        if (error || typeof thread !== "string") return [{ kind: "failed", message: message(error) }];
         if(this.config.strictResume && thread!==this.config.resumeThread)return [{kind:"failed",message:"Restart resume returned a different thread. No prompt was sent."}];
         if (this.config.resumeThread && (this.managed || this.config.workerNotify)) return [this.refreshInstructions(this.config.instructions, thread, { kind: "coordinatorInstructions", thread })];
         return this.coordinatorReady(thread);
       }
       case "coordinatorInstructions":
-        if (error) return [{ kind: "failed", message: this.config.pipelineAccess
-          ? "Codex could not refresh the Workflow thread instructions." : `Could not refresh coordinator instructions: ${message(error)}` }];
+        if (error) return [{ kind: "failed", message: `Could not refresh coordinator instructions: ${message(error)}` }];
         return this.coordinatorReady(call.thread);
       case "monitorCommand":
         return this.completeMonitor(call.id, result, error);
@@ -588,7 +572,7 @@ export class CodexSessionRpc {
     params.config = codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions);
     if (this.managed) {
       params.environments = [];
-      params.dynamicTools = MANAGED_TOOLS;
+      params.dynamicTools = this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
     }
     if (this.config.workerNotify) {
@@ -596,23 +580,9 @@ export class CodexSessionRpc {
       Object.assign(params, codexWorkerTier(this.config.workerFast));
       params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }
-    if (this.config.pipelineAccess) {
-      params.approvalPolicy = "never";
-      params.approvalsReviewer = "user";
-      params.sandbox = this.config.pipelineAccess === "read" ? "read-only" : "workspace-write";
-      params.dynamicTools = this.config.pipelineAccess === "read" ? PIPELINE_READ_TOOLS : [];
-      params.config = {
-        "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
-        "features.plugins": false, "features.apps": false, "features.hooks": false, web_search: "disabled",
-        "features.shell_tool": this.config.pipelineAccess === "write",
-        sandbox_workspace_write: {
-          writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true,
-        },
-      };
-    }
     if (this.config.model) params.model = this.config.model;
     // Its other folders are writable too, as in 1.x (`sandbox_workspace_write.writable_roots`).
-    if (!this.config.pipelineAccess && this.config.writableRoots?.length) params.config = { ...(params.config as Record<string, unknown> | undefined), ...writableRootsConfig(this.config.writableRoots) };
+    if (this.config.writableRoots?.length) params.config = { ...(params.config as Record<string, unknown> | undefined), ...writableRootsConfig(this.config.writableRoots) };
     if (this.config.resumeThread) {
       // Tools are fixed when a thread starts; resume cannot change them.
       delete params.dynamicTools;

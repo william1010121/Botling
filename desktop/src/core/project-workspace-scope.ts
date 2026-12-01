@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
-export function pipelineScope(folder: string, dataDir: string) {
+export function projectWorkspaceScope(folder: string, dataDir: string) {
   const path = realpathSync.native(folder);
   const stat = statSync(path, { bigint: true });
   const data = realpathSync.native(dataDir);
@@ -11,7 +11,7 @@ export function pipelineScope(folder: string, dataDir: string) {
     return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
   if (!stat.isDirectory() || inside(path, data) || inside(data, path) || path.length > 2_000) {
-    throw new Error("The pipeline requires a project workspace separate from Botling app data.");
+    throw new Error("This requires a project workspace separate from Botling app data.");
   }
   return { path, identity: `${stat.dev}:${stat.ino}` };
 }

@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type ResultOf } from "../../src/contract";
+import { EDITOR_CHANNEL, type EditorPacket } from "../../src/editor-host-wire";
+import { editorBridge } from "../../src/preload/editor-bridge";
+import { MainRegion } from "../../src/renderer/app/MainRegion";
+import { Client } from "../../src/renderer/client";
+import { defaultMemory } from "../../src/renderer/floating-chat";
+import { WorkspaceStore } from "../../src/renderer/store";
+
+it("opens the workflow card over its parent without requesting focus, then restores the parent chat on collapse", async () => {
+  const parent: BotView = { id: "project", name: "Project", role: "manager", avatar: "square", folder: "/work",
+    phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
+  const workflow: BotView = { ...parent, id: "workflow", name: "Coordinator", parent: parent.id, workflow: { startedAt: 1 } };
+  const fetch = vi.fn(async (id = parent.id): Promise<ResultOf<"chat.snapshot">> => ({
+    epoch: "test", seq: 0, bots: [parent, workflow], imported: null, components: {},
+    plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+    chat: { botId: id, messages: id === parent.id ? [{
+      id: "card", role: "notice", time: "2026-12-02T00:00:00.000Z", text: "Goal", workflow: { subBotId: workflow.id, name: workflow.name },
+    }] : [], running: null, live: [], runs: [], heads: null },
+  }));
+  const store = new WorkspaceStore(fetch);
+  await store.select(parent.id);
+  let respond: (message: unknown) => void = () => {};
+  const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
+    post(envelope) {
+      const { id } = RequestEnvelope.parse(envelope);
+      queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { specs: [] } }));
+    },
+  });
+  const listeners = new Map<string, (event: unknown, packet: unknown) => void>();
+  const send = vi.fn();
+  const bridge = editorBridge({ on: (channel, listener) => listeners.set(channel, listener), send }, "shell");
+  vi.stubGlobal("botling", { editorHost: bridge });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 900, 720));
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const stamp = { surfaceId: "surface", documentGeneration: "document" };
+  const deliver = (message: EditorPacket["message"]) => listeners.get(EDITOR_CHANNEL.shell)!({}, { stamp, message });
+  const packets = () => send.mock.calls.filter(([channel]) => channel === EDITOR_CHANNEL.down).map(([, packet]) => packet.message);
+  const fail = vi.fn();
+  try {
+    await act(async () => root.render(createElement(MainRegion, {
+      client, store, view: store.getView(), bot: parent, tab: null, storageOn: false, topBar: null, alerts: null, storagePage: null, workerBar: null, errorBar: null,
+      paneOpen: false, noteKey: null, noteOpen: false, noteDocked: false, noteArea: () => null, openNoteChat() {}, stripLine: "", floatMemory: defaultMemory(),
+      runBuiltin() {}, ask() {}, fail, setError() {}, askAbout: null, setAskAbout() {},
+    })));
+    await act(async () => listeners.get(EDITOR_CHANNEL.bound)!({}, stamp));
+    await act(async () => deliver({ botling: "action", action: { type: "workflowCard", action: "open", botID: parent.id, messageID: "card" } }));
+    expect(store.getView().chat?.botId).toBe(parent.id);
+    expect(host.querySelector("iframe.workflow-parent-chat")).toBeTruthy();
+    expect(host.querySelector("#chat-frame")?.getAttribute("data-float-place")).toBe("workflow");
+    expect(packets()).toContainEqual(expect.objectContaining({ botling: "state", state: expect.objectContaining({ botID: workflow.id }) }));
+    expect(packets()).toContainEqual(expect.objectContaining({ botling: "floatChrome", chrome: expect.objectContaining({ name: workflow.name }) }));
+    expect(packets()).not.toContainEqual(expect.objectContaining({ botling: "focus" }));
+    expect(focus).not.toHaveBeenCalled();
+    expect(fail).not.toHaveBeenCalled();
+    await act(async () => deliver({ botling: "floatAct", act: "collapse" }));
+    expect(host.querySelector("iframe.workflow-parent-chat")).toBeNull();
+    expect(host.querySelector("#chat-frame")?.getAttribute("data-float-place")).toBeNull();
+    expect(packets().filter(p => p.botling === "state").at(-1)?.state.botID).toBe(parent.id);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    measure.mockRestore();
+    focus.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

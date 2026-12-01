@@ -105,7 +105,7 @@ let directory: () => NoteBot[] = () => [];
 /** Where the bots are (server.ts). */
 export function setNoteBots(list: () => NoteBot[]): void { directory = list; }
 
-export interface NoteToolContext { botId: string; caller: ToolCaller; bots?: () => NoteBot[]; service?: NoteService }
+export interface NoteToolContext { botId: string; caller: ToolCaller; readOnly?: boolean; bots?: () => NoteBot[]; service?: NoteService }
 
 const str = (args: Record<string, unknown>, key: string, required = false): string | undefined => {
   const value = args[key];
@@ -144,6 +144,7 @@ const place = (args: Record<string, unknown>) => ({
 
 /** One app_note_* call: its result for the model, or a thrown error it reads (nothing was changed). */
 export function runNoteTool(name: NoteToolName, args: Record<string, unknown>, context: NoteToolContext): unknown {
+  if (context.readOnly && isWriteTool(name)) throw new Error("Workflow coordinators can read Notes only.");
   const bots = (context.bots ?? directory)();
   const self = bots.find((bot) => bot.id === context.botId);
   if (!self) throw new Error("Notes are not available for this session.");

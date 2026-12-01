@@ -124,6 +124,7 @@ export class BotGroup {
     const own = new Set(originals ?? []);
     const kept = (files ?? []).flatMap((file) => keep(file, attachmentsFolder(this.profile), new Date(), { original: own.has(file) }) ?? []);
     if (!words && !kept.length) throw new ContractError("bad_request", "The files could not be read.");
+    if (!from) this.options.workflowResume?.(this.host);
     const two = hasTwo(this.headsSettings);
     const { record: made, target, quoted } = this.userRecord(ids?.userId ?? newId(), words, toSwiftDate(), { replyTo, to: decisionOwner ?? to, via });
     if (kept.length) made.attachments = kept.map((file) => ({ url: file.url, kind: file.kind }));

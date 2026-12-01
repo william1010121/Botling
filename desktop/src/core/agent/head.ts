@@ -70,14 +70,16 @@ export interface HeadConfig {
    */
   harmless?: boolean;
   harmlessTools?: string[];
-  /** Read-only Claude pipeline workers exclude custom settings, hooks, plugins and external MCP servers. */
-  pipelineReadOnly?: boolean;
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
   /** false: nothing is asked about (`asksPermission` off): no permission prompt tool. */
   askPermission?: boolean;
   /** With `resume`: go on in a copy of that session (`--fork-session`), leaving it as it was. */
   forkSession?: boolean;
+  /** Fork from this session into the separately allocated sessionId. */
+  forkFromSession?: string;
+  /** Resume a fork with its own instructions, independently of the source snapshot. */
+  useCurrentSystemPrompt?: boolean;
   /** false: its transcript is not kept (`--no-session-persistence`). */
   persistSession?: boolean;
   /** Tools it may not use at all (`--disallowedTools`, beside AskUserQuestion when it asks). */
@@ -137,7 +139,12 @@ export function headArguments(config: HeadConfig): string[] {
     config.resume ? "--resume" : "--session-id", config.sessionId,
     "--permission-mode", config.harmless ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
   ];
-  if (config.forkSession && config.resume) args.push("--fork-session");
+  if (config.forkFromSession && !config.resume) args.push("--resume", config.forkFromSession, "--fork-session");
+  else if (config.forkSession && config.resume) args.push("--fork-session");
+  if (config.forkFromSession || config.useCurrentSystemPrompt) {
+    args.push("--system-prompt-snapshot", "off");
+    if (!engineLayerOn(config) && !config.lean) args.push("--strict-mcp-config");
+  }
   if (config.persistSession === false && !config.harmless) args.push("--no-session-persistence");
   // Approvals are asked on stdout and answered on stdin.
   if (config.askPermission !== false) args.push("--permission-prompt-tool", "stdio");
@@ -174,7 +181,6 @@ export function headArguments(config: HeadConfig): string[] {
   const external = layer ? safeExternalMcpForLaunch(config.externalMcp, config.pluginMcp, app?.server) : {};
   const servers = { ...external, ...(layer ? config.pluginMcp ?? {} : {}), ...(app ? { [app.server]: { type: "sdk", name: app.server } } : {}) };
   if (app || (layer && Object.keys(servers).length)) args.push("--mcp-config", JSON.stringify({ mcpServers: servers }));
-  if (config.pipelineReadOnly) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", '{"disableAllHooks":true}');
   if (config.harmless) {
     args.push("--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--tools", (config.harmlessTools ?? []).join(","));
   }

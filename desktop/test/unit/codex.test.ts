@@ -44,7 +44,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_pipeline_preflight", "app_pipeline_run", "app_pipeline_status", "app_pipeline_cancel", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -266,6 +266,36 @@ const toolCall = (tool: string, args: unknown, turn = "t1") => JSON.stringify({ 
 const note = (method: string, params: unknown) => JSON.stringify({ method, params });
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
+
+describe("Codex head: workflow finish", () => {
+  it.each([false, true])("uses the active coordinator thread and turn (workflow=%s)", async workflow => {
+    const session = new CodexSession(config({ workflow }));
+    function finish(change: Record<string, unknown> = {}) {
+      const call = JSON.parse(toolCall("app_workflow_finish", { summary: "Done" }));
+      Object.assign(call.params, change);
+      return new Out(session.receive(JSON.stringify(call)));
+    }
+    function refused(out: Out) {
+      expect(out.writes[0]?.result).toMatchObject({ success: false });
+      expect(receipt(out)).toMatchObject({ error: expect.stringMatching(/current coordinator turn/i) });
+      expect(out.all.some(item => item.kind === "browser")).toBe(false);
+    }
+    try {
+      ready(session);
+      session.send("Coordinate");
+      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+      if (!workflow) {
+        refused(finish());
+        return;
+      }
+      expect(finish().all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "app_workflow_finish" }));
+      refused(finish({ turnId: "stale" }));
+      refused(finish({ threadId: "worker-thread" }));
+      session.interrupt();
+      refused(finish());
+    } finally { await session.core.close(); }
+  });
+});
 
 describe("Codex head: app_read", () => {
   function fixture() {
@@ -890,92 +920,4 @@ it.each([
   const turn = started.writes.find(w => w.method === "turn/start");
   const active = new Out(session.receive(JSON.stringify({ id: turn.id, result: { turn: { id: "worker-turn" } } })));
   expect(active.of("subagentRuntime")).toMatchObject([{ id: accepted.task_id, runtime: { reasoningEffort: expectedEffort } }]);
-});
-
-describe("pipeline worker sandbox", () => {
-  function begin(access: "read" | "write", resumeThread: string | null = null) {
-    const session = new CodexSession(config({
-      pipelineAccess: access, workerInstructions: null, workerNotify: () => {}, resumeThread,
-      autoMode: true, bypassPermissions: true, writableRoots: ["/outside"], skillRoots: ["/plugin/skills"],
-    }));
-    const initialize = new Out(session.start()).writes[0];
-    session.send("Run the approved task");
-    return { session, initialize };
-  }
-
-  function start(access: "read" | "write", configReply: object, resumeThread?: string) {
-    const { session } = begin(access, resumeThread);
-    const initialized = new Out(session.receive(recordings.helloAndApproval![0]!));
-    expect(initialized.methods).toEqual(["initialized", "config/read"]);
-    const configRead = initialized.writes[1];
-    expect(configRead.params).toEqual({ cwd: "/tmp/bot" });
-    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, ...configReply })));
-    return { session, response };
-  }
-
-  const error = { code: -32603, message: "private-codex-rpc-value" };
-
-  it.each([
-    { result: {} },
-    { result: { config: null } },
-    { result: { config: [] } },
-    { result: { config: { mcp_servers: [] } } },
-    { error },
-    { error, result: { config: {} } },
-  ])("refuses a failed or malformed config/read reply with a safe reason (%j)", configReply => {
-    const { response } = start("write", configReply);
-    expect(response.all).toEqual([{ kind: "failed", message: "Codex could not read its configuration (config/read)." }]);
-  });
-
-  it("redacts an initialize error before reading the configuration", () => {
-    const { session, initialize } = begin("read");
-    expect(session.receive(JSON.stringify({ id: initialize.id, error }))).toEqual([
-      { kind: "failed", message: "Codex could not initialize its app-server." },
-    ]);
-  });
-
-  it("redacts a thread/start error before sending the task", () => {
-    const { session, response } = start("read", { result: { config: {} } });
-    expect(response.methods).toEqual(["thread/start"]);
-    expect(session.receive(JSON.stringify({ id: response.writes[0].id, error }))).toEqual([
-      { kind: "failed", message: "Codex could not open the Workflow thread." },
-    ]);
-  });
-
-  it("redacts an instruction injection error before continuing a resumed task", () => {
-    const thread = "saved-thread";
-    const { session, response } = start("read", { result: { config: {} } }, thread);
-    expect(response.methods).toEqual(["thread/resume"]);
-    const refresh = new Out(session.receive(JSON.stringify({ id: response.writes[0].id, result: { thread: { id: thread } } })));
-    expect(refresh.methods).toEqual(["thread/inject_items"]);
-    expect(session.receive(JSON.stringify({ id: refresh.writes[0].id, error }))).toEqual([
-      { kind: "failed", message: "Codex could not refresh the Workflow thread instructions." },
-    ]);
-  });
-
-  it.each(["read", "write"] as const)("opens a %s thread with enabled MCPs and the step's explicit sandbox and approvals", access => {
-    const { response, session } = start(access, {
-      result: { config: { mcp_servers: {
-        disabled: { enabled: false }, explicit: { enabled: true }, implicit: { command: "test-mcp" },
-      } } },
-    });
-    expect(response.methods).toEqual(["thread/start"]);
-    const launch = response.writes.find(write => write.method === "thread/start");
-    expect(launch.params).toMatchObject({
-      approvalPolicy: "never", approvalsReviewer: "user",
-      sandbox: access === "read" ? "read-only" : "workspace-write",
-    });
-    expect(launch.params.config).toEqual({
-      "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
-      "features.hooks": false, "features.apps": false, "features.plugins": false, web_search: "disabled",
-      "features.shell_tool": access === "write",
-      sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
-    });
-    expect(launch.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(access === "read" ? ["app_read"] : []);
-    const turn = new Out(session.receive(JSON.stringify({ id: launch.id, result: { thread: { id: "pipeline-thread" } } }))).params("turn/start");
-    expect(turn).toMatchObject({
-      approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: access === "read" ? { type: "readOnly", networkAccess: false } :
-        { type: "workspaceWrite", writableRoots: ["/tmp/bot"], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
-    });
-  });
 });

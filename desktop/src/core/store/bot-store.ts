@@ -53,6 +53,8 @@ export type ChatFile = (typeof CHAT_FILES)[number];
 export interface BotStore {
   /** The bot's data folder (other files of the bot, such as its worker ledger, live there). */
   readonly directory: string;
+  /** Cancels derived file writes before a closed store's directory is permanently removed. */
+  retireExports?(): void;
   loadMessages(): { records: ChatRecord[]; dropped: number };
   saveMessages(records: ChatRecord[]): void;
   loadSettings(requireReadable?: boolean): Record<string, unknown>;

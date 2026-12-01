@@ -1,9 +1,8 @@
+import type { WorkflowCoordinator } from "../../contract/workflow";
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
-import { workflowPanel } from "../pipeline-runner/panel";
-import type { PipelineOwner } from "../pipeline-runner/service";
-import { botCreated } from "../prompt-arch/notes";
+import { appNote, botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +30,6 @@ export type BotsHost = Readonly<Pick<Core,
   | "maintainerId"
   | "mainBotId"
   | "options"
-  | "pipelines"
   | "plugins"
   // Core's own functions
   | "checkBot"
@@ -63,28 +61,6 @@ export class CoreBots {
   profiles: BotProfile[] = [];
 
   newBot!: (profile: BotProfile) => Bot;
-
-  pipelineOwner(id: string): PipelineOwner | undefined {
-    const bot = this.bots.get(id);
-    const query = this.host.options.engineModels;
-    if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral) return;
-    return {
-      folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
-      models: engine => query(engine, bot.profile),
-      worker: (step, workerId, cwd, projected, observed) => bot.workers.pipelineWorker(step, workerId, cwd,
-        join(this.host.options.dataDir, "pipeline-workers", workerId), projected, observed),
-      report: (pipelineId, text) => {
-        const key = `pipeline:${pipelineId}`;
-        if (!bot.lines().some(line => line.moveNotice === key)) bot.appNotice(text, undefined, undefined, { moveNotice: key });
-      },
-      canResume: record => bot.workers.pipelineCanResume(record),
-      approve: (text, choose) => {
-        const message = bot.appNotice(text, [{ label: "Run pipeline", recommended: true }, { label: "Decline" }],
-          index => choose(index === 0));
-        return { close: outcome => bot.settleAppQuestion(message, { answer: outcome }) };
-      },
-    };
-  }
 
   /** Bots taken out of the left column: what they still say goes nowhere. */
   removed = new Set<string>();
@@ -208,20 +184,37 @@ export class CoreBots {
 
   /** The rows a project bot's subagent list shows for its sub bots: each opens as a chat with an input box. */
   subBotRows(parentId: string): SubagentRowView[] {
-    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => ({
-      id: profile.id, title: profile.name.slice(0, 400), status: "running" as const, head: "claude" as const, outputTokens: null,
-      startedAt: profile.createdAt ?? 0, endedAt: null, unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
-    }));
+    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => {
+      const workflow = profile.workflow;
+      return {
+        id: profile.id, title: profile.name.slice(0, 400), status: workflow?.outcome ?? "running",
+        head: workflow ? this.bots.get(profile.id)?.engine ?? null : "claude", outputTokens: null,
+        startedAt: workflow?.startedAt ?? profile.createdAt ?? 0, endedAt: workflow?.endedAt ?? null,
+        unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
+      };
+    });
   }
 
-  /** The note a project bot wakes with when it has sub bots: who, and the progress file to read instead of waking them. */
+  /** A project bot wakes with progress-file references for sub bots and live status for active workflows. */
   subBotNote(profile: BotProfile): string {
-    return subBotBriefing(this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id)).map((sub) => {
+    const subs = this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id));
+    const progress = subBotBriefing(subs.filter((sub) => !sub.workflow).map((sub) => {
       const file = progressFile(profile.folder, sub.handoff ?? sub.id);
       let status: string | null = null;
       try { status = progressStatus(readFileSync(file, "utf8")); } catch { /* not written yet */ }
       return { name: sub.name, progress: file, working: Boolean(this.bots.get(sub.id)?.view().working), status };
     }), profile.role === "main" ? "Main bot" : profile.name);
+    const workflows = subs.filter((sub) => sub.workflow && sub.workflow.endedAt === undefined).map((sub) => {
+      const bot = this.bots.get(sub.id);
+      const view = bot?.view();
+      const rows = view?.subagentRows ?? [];
+      const count = (status: SubagentRowView["status"]) => rows.filter((row) => row.status === status).length;
+      const last = bot?.lines().findLast((row) => row.role === "bot" && row.text.trim());
+      const status = view?.problem || !view ? "unavailable" : view.working ? "working" : view.approvals ? "needs approval" : "idle";
+      const workers = `${count("running")} running, ${count("completed")} completed, ${count("failed")} failed`;
+      return `- ${JSON.stringify(botName(sub.name))} (${status}): ${workers}${last ? `; ${JSON.stringify(firstLine(last.text).slice(0, 200))}` : ""}`;
+    });
+    return [progress, workflows.length ? `${appNote("Active workflows")}\n${workflows.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
   /** The store of the bot kept in `directory`: 2.x's files, or Botling 3's server store (`CoreOptions.botStore`). */
@@ -230,10 +223,16 @@ export class CoreBots {
   }
 
   /** A new bot runs on one engine, as a single head (saved before it is made). */
-  singleEngine(id: string, engine: Engine) {
+  singleEngine(id: string, engine: Engine, coordinator?: WorkflowCoordinator) {
     const store = this.storeOf(Layout.bot(this.host.options.dataDir, id));
     store.saveSetting("heads", headsJSON(singleHead(engine)));
     store.saveSetting("engine", engine);
+    if (coordinator) {
+      const fields = { claude: "model", codex: "codexModel", agy: "agyModel" } as const;
+      store.saveSetting(fields[engine], coordinator.model ?? undefined);
+      store.saveSetting("efforts", coordinator.effort ? { [engine]: coordinator.effort } : undefined);
+      store.saveSetting("effort", undefined);
+    }
   }
 
   /** The app's engine defaults saved into a new bot's bot.json before it is made (`seedEngineDefaults`). */
@@ -278,19 +277,11 @@ export class CoreBots {
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
-    if (bot) {
-      try { workflowPanel(bot.store, null); }
-      catch { this.host.log("Could not clear the removed bot's workflow draft."); }
-    }
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
     this.host.agentsOfRemovedBot(id);
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
-    // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
-    const pipelineCancellation = this.host.pipelines.cancelOwner(id).catch(() => {
-      this.host.log("Could not clear the removed bot's workflow ledger.");
-    });
     this.bots.delete(id);
     removeProjectRow(this.host.options.dataDir, id);
     if (profile.plugin) {
@@ -324,7 +315,6 @@ export class CoreBots {
     this.host.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);
     // It stops at once (no tidy); its chat files stay where they are.
     await bot?.shutdown({ tidy: false }).catch((error) => this.host.log(`stopping ${profile.name}: ${(error as Error).message}`));
-    await pipelineCancellation;
     return { removed: true };
   }
 }
