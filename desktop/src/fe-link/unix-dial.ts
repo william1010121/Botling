@@ -2,7 +2,7 @@
 // big-endian length and the JSON text. Node only (no Electron), so tests run it against a plain `net` server.
 import { createConnection } from "node:net";
 import { FrameSplitter, packFrame } from "../protocol/frame";
-import type { Dial } from "../fe-link";
+import type { Dial } from "./link-types";
 
 export interface UnixDialOptions {
   path: string;

@@ -6,9 +6,9 @@ import type { SocketHandlers } from "../../src/fe-link";
 import { decodeFrame, encodeFrame, type Message } from "../../src/protocol";
 import { AdminClient, AdminRefused } from "../../src/server/admin-client";
 import { ShellBridge, type ShellWindow } from "../../src/server/shell-bridge";
-import { unixDial } from "../../src/server/unix-dial";
+import { unixDial } from "../../src/fe-link/unix-dial";
 
-vi.mock("../../src/server/unix-dial", () => ({ unixDial: vi.fn() }));
+vi.mock("../../src/fe-link/unix-dial", () => ({ unixDial: vi.fn() }));
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });

@@ -12,7 +12,7 @@ const deferred = new Set([
   "src/server/admin-client.ts",
   "src/server/plugin-cli.ts",
   "src/server/restore.ts",
-  "src/server/unix-dial.ts",
+  "src/fe-link/unix-dial.ts",
 ]);
 // Zod initializes its locale catalog on startup (63 locale files in the calibration trace).
 const startupPackages = new Set(["effect", "zod"]);
