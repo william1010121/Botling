@@ -22,8 +22,8 @@
 // Other legacy commands retain the original behavior: if the receipt did not commit, they can run again.
 import type { Command } from "../../contract";
 import { ContractError } from "../../contract";
-import { queueKey, type CmdBody } from "../../protocol";
-import { checkTarget, cmdHash, SlotRefusal, requiredSlotScope, type ApplyContext, type BegunEnd, type ReceiveOptions, type ReceiveStatus, type SlotEngine } from "../slots";
+import { queueKey, type CmdBody, type Slot } from "../../protocol";
+import { checkTarget, cmdHash, SlotRefusal, requiredSlotScope, type Admission, type ApplyContext, type BegunEnd, type CmdResultMessage, type ReceiveOptions, type ReceiveStatus, type SlotEngine } from "../slots";
 import type { TxScope, TurnEngine } from "../effects";
 import { legacyReservation, LEGACY_OUTCOME_UNKNOWN } from "../slots/legacy-reservations";
 import { routeOf } from "./commands";
@@ -65,7 +65,12 @@ export class LegacyApply {
     const input = { slot: body.slot, floor: body.floor, inc: body.inc, cmd: body.cmd, scope, basis: body.basis, via: body.via, hash };
     // Set inside the admission transaction when the slot is marked begun (SlotEngine.begin).
     const begun: { end?: (how: BegunEnd) => void } = {};
-    let admission;
+    let admission: Admission & {
+      denied: boolean;
+      start?: () => Promise<Ran>;
+      recovered?: Slot;
+      refusal?: CmdResultMessage;
+    };
     try {
       admission = await this.scope.submit((tx, context) => {
         const admitted = this.slots().admission(tx, input);
