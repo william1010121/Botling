@@ -40,8 +40,8 @@
 ## 看組成、分布與不確定性
 
 - 圓餅圖／Pie Chart — 少量互斥分類各占總量多少？ — 合計 100%，最多五片，直接標值。 — mkfig `pie`
-- 矩形樹圖／Treemap — 各分類和子項在總量中占多少？ — 比的是矩形面積，同色框表示同一父群。很小的格子在表格補標。 — recipe `treemap`
-- 100% 堆疊長條圖／100% Stacked Bar Chart — 各組比例如何？ — 每條總長固定，中段無共同起點，細值附表。 — mkfig `barh` 正規化堆疊
+- 矩形樹圖／Treemap — 各分類和子項在總量中占多少？ — 比的是矩形面積，同色框表示同一父群。小格的精確值放進 `details.more` 的表格。 — recipe `treemap`
+- 100% 堆疊長條圖／100% Stacked Bar Chart — 各組比例如何？ — 每條總長固定，中段無共同起點，精確值表放進 `details.more`。 — mkfig `barh` 正規化堆疊
 - 堆疊長條圖／Stacked Bar Chart — 各組總量及分項規模如何？ — 讀全長與各段長度。總量與占比是不同問題，交代計量單位。 — mkfig `bar` 的 `bottom`
 - 堆疊面積圖／Stacked Area Chart — 總量及各部分如何隨時間改變？ — 讀色帶的垂直厚度和頂線，色帶順序全程固定。 — mkfig `stackplot`
 - 馬賽克圖／Mosaic Plot — 兩個類別變數的聯合分布如何？ — 欄寬是邊際比例，切片高度是條件比例，面積是聯合比例。 — mkfig `Rectangle`
@@ -151,7 +151,7 @@
 | 模組 | 呼叫格式 | 使用時注意 |
 |---|---|---|
 | `sankey` | `plot([(來源, 去向, 正流量), …], unit="kg")` | 限來源與去向各一欄，流量用相同單位。中繼節點用 Plotly `sankey`。輸入端點順序決定圖中順序，可重排以減少交叉。 |
-| `treemap` | `plot({父群: [(項目, 正數), …]})` | 一層群組加一層項目。小格由圖外表格補齊。 |
+| `treemap` | `plot({父群: [(項目, 正數), …]})` | 一層群組加一層項目。小格的精確值放進 `details.more` 的表格。 |
 | `gantt` | `plot([(名稱, 開始, 結束), …], xlabel="天", dependencies=[(前置, 後續)], milestones=[(名稱, 時點)])` | 共用數值軸，名稱唯一。後兩項選填。 |
 | `dumbbell` | `plot([(分類, 值一, 值二), …], xlabel="分", series=("前", "後"))` | 兩次共用單位與分類。 |
 | `small_multiples` | `plot([(面板名, x值, y值), …], xlabel="週", ylabel="件")` | 共用軸與單位，跨圖也固定範圍。 |

@@ -124,8 +124,11 @@ function stripTags(markup: string): string {
 const SECTION_PROSE_LIMIT = 120;
 const REPORT_PROSE_LIMIT = 600;
 const KPI_FIELD_LIMIT = 40;
-const NON_PROSE_TAGS = new Set(["figcaption", "h1", "h2", "h3", "h4", "h5", "h6"]);
-const NON_VISIBLE_TAGS = new Set(["details", "script", "style", "template"]);
+const CAPTION_LIMIT = 90;
+const CAPTION_SENTENCE_LIMIT = 2;
+const CAPTION_SENTENCES = new Intl.Segmenter("zh-Hant", { granularity: "sentence" });
+const NON_PROSE_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+const NON_VISIBLE_TAGS = new Set(["script", "style", "template"]);
 
 interface EditorialSection {
   label: string;
@@ -143,41 +146,65 @@ function classNames(node: DefaultTreeAdapterTypes.Element): string[] {
 }
 
 function isHidden(node: DefaultTreeAdapterTypes.Element): boolean {
-  return NON_VISIBLE_TAGS.has(node.tagName) || node.attrs.some(attr => attr.name === "hidden");
+  return NON_VISIBLE_TAGS.has(node.tagName) || node.attrs.some(attr => attr.name === "hidden") ||
+    (node.tagName === "details" && !node.attrs.some(attr => attr.name === "open"));
 }
 
-function visibleTextLength(element: DefaultTreeAdapterTypes.Element): number {
-  const pending = [...element.childNodes];
-  let length = 0;
+function visibleText(element: DefaultTreeAdapterTypes.Element): string {
+  const pending = [...element.childNodes].reverse();
+  const parts: string[] = [];
   while (pending.length) {
     const node = pending.pop()!;
-    if (defaultTreeAdapter.isTextNode(node)) length += textLength(node.value);
+    if (defaultTreeAdapter.isTextNode(node)) parts.push(node.value);
     if (defaultTreeAdapter.isElementNode(node) && !isHidden(node)) {
-      for (const child of node.childNodes) pending.push(child);
+      for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]!);
     }
   }
-  return length;
+  return parts.join("");
 }
 
-/** Only the fields of cards in the shell's key-number row are treated as visual text. */
-function keyNumberFields(node: DefaultTreeAdapterTypes.Element, warn: (message: string) => void): DefaultTreeAdapterTypes.Element[] {
-  if (node.tagName !== "div" || !classNames(node).includes("kpi")) return [];
+function warningLabel(text: string, limit: number): string {
+  const clean = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
+  return clean ? " " + JSON.stringify(Array.from(clean).slice(0, limit).join("")) : "";
+}
+
+function checkCaption(node: DefaultTreeAdapterTypes.Element, section: EditorialSection | undefined, warn: (message: string) => void): void {
+  const text = visibleText(node);
+  const length = textLength(text);
+  const sentences = [...CAPTION_SENTENCES.segment(text)].filter(part => part.segment.trim()).length;
+  if (length <= CAPTION_LIMIT && sentences <= CAPTION_SENTENCE_LIMIT) return;
+  const where = section ? ` in ${section.label}` : "";
+  warn(`figure caption${where} has ${length} visible characters (limit ${CAPTION_LIMIT}) and ${sentences} sentences (limit ${CAPTION_SENTENCE_LIMIT}). ` +
+    "Keep how to read the figure and its takeaway. Move extra numbers to figure labels and explanations to a closed details.more.");
+}
+
+function isKeyNumberCard(node: DefaultTreeAdapterTypes.Element): boolean {
+  if (!classNames(node).includes("kpi")) return false;
   const list = node.parentNode;
-  if (!list || !defaultTreeAdapter.isElementNode(list) || list.tagName !== "dl" || !classNames(list).includes("kpis")) return [];
+  if (!list || !defaultTreeAdapter.isElementNode(list)) return false;
+  if (classNames(list).includes("kpi-grid")) return true;
+  if (node.tagName !== "div" || list.tagName !== "dl" || !classNames(list).includes("kpis")) return false;
   const row = list.parentNode;
-  if (!row || !defaultTreeAdapter.isElementNode(row) || !classNames(row).includes("blk-kpi")) return [];
+  return !!row && defaultTreeAdapter.isElementNode(row) && classNames(row).includes("blk-kpi");
+}
+
+/** Only label and value fields in valid cards are treated as visual text. */
+function keyNumberFields(node: DefaultTreeAdapterTypes.Element, index: number, warn: (message: string) => void): DefaultTreeAdapterTypes.Element[] {
+  if (!isKeyNumberCard(node)) return [];
 
   const fields = node.childNodes.filter(defaultTreeAdapter.isElementNode).filter(field => !isHidden(field));
   const label = fields.find(field => field.tagName === "dt");
   const value = fields.find(field => field.tagName === "dd" && classNames(field).includes("kv"));
   if (!label || !value) return [];
-  const labelLength = visibleTextLength(label);
-  const valueLength = visibleTextLength(value);
+  const labelText = visibleText(label);
+  const labelLength = textLength(labelText);
+  const valueLength = textLength(visibleText(value));
   if (!labelLength || !valueLength) return [];
 
   for (const [field, length] of [["label", labelLength], ["value", valueLength]] as const) {
     if (length > KPI_FIELD_LIMIT) {
-      warn(`key-number card ${field} has ${length} visible characters (limit ${KPI_FIELD_LIMIT}). ` +
+      const card = `${index}${warningLabel(labelText.replace(/\s+/gu, " "), 24)}`;
+      warn(`key-number card ${card} ${field} has ${length} visible characters (limit ${KPI_FIELD_LIMIT}). ` +
         "Keep only the metric, number, unit or comparison. Move explanations to a closed details.more.");
     }
   }
@@ -188,13 +215,14 @@ function keyNumberFields(node: DefaultTreeAdapterTypes.Element, warn: (message: 
 function checkFigureFirst(body: string, warn: (message: string) => void): void {
   const sections: EditorialSection[] = [];
   const root = parseFragment(body);
-  const pending: Array<{ node: DefaultTreeAdapterTypes.ChildNode; section?: EditorialSection }> =
-    root.childNodes.map(node => ({ node })).reverse();
+  const pending: Array<{ node: DefaultTreeAdapterTypes.ChildNode; section?: EditorialSection; inVisual: boolean }> =
+    root.childNodes.map(node => ({ node, inVisual: false })).reverse();
   let reportProse = 0;
+  let cardCount = 0;
 
   while (pending.length) {
-    let { node, section } = pending.pop()!;
-    if (defaultTreeAdapter.isTextNode(node)) {
+    let { node, section, inVisual } = pending.pop()!;
+    if (defaultTreeAdapter.isTextNode(node) && !inVisual) {
       const length = textLength(node.value);
       reportProse += length;
       if (section) section.prose += length;
@@ -204,26 +232,32 @@ function checkFigureFirst(body: string, warn: (message: string) => void): void {
 
     const { tagName, attrs, childNodes } = node;
     if (isHidden(node)) continue;
-    if (tagName === "section" && classNames(node).includes("sec")) {
-      const id = attrs.find(attr => attr.name === "id")?.value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
-      const label = `section ${sections.length + 1}${id ? " " + JSON.stringify(Array.from(id).slice(0, 80).join("")) : ""}`;
+    if (!inVisual && tagName === "section" && classNames(node).includes("sec")) {
+      const id = attrs.find(attr => attr.name === "id")?.value ?? "";
+      const label = `section ${sections.length + 1}${warningLabel(id, 80)}`;
       section = { label, parent: section, prose: 0, hasVisual: false };
       sections.push(section);
     }
 
-    const visual = tagName === "figure" || tagName === "table" || tagName === "svg" ||
-      (tagName === "img" && attrs.some(attr => attr.name === "src" && attr.value.trim())) ||
-      (tagName === "div" && attrs.some(attr => /^(data-diagram|data-chart|data-plotly)$/.test(attr.name) && attr.value.trim()));
-    if (visual) {
-      if (section) section.hasVisual = true;
+    if (tagName === "figcaption") {
+      checkCaption(node, section, warn);
       continue;
     }
+    const visual = tagName === "table" || tagName === "svg" ||
+      (tagName === "img" && attrs.some(attr => attr.name === "src" && attr.value.trim())) ||
+      ((tagName === "div" || tagName === "figure") &&
+        attrs.some(attr => /^(data-diagram|data-chart|data-plotly)$/.test(attr.name) && attr.value.trim()));
+    if (visual && section) section.hasVisual = true;
+    inVisual ||= visual;
     if (NON_PROSE_TAGS.has(tagName)) continue;
-    const fields = keyNumberFields(node, warn);
-    if (fields.length && section) section.hasVisual = true;
+    const fields = keyNumberFields(node, cardCount + 1, warn);
+    if (fields.length) {
+      cardCount++;
+      if (section) section.hasVisual = true;
+    }
     for (let i = childNodes.length - 1; i >= 0; i--) {
       const child = childNodes[i]!;
-      if (!defaultTreeAdapter.isElementNode(child) || !fields.includes(child)) pending.push({ node: child, section });
+      if (!defaultTreeAdapter.isElementNode(child) || !fields.includes(child)) pending.push({ node: child, section, inVisual });
     }
   }
 
