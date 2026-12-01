@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
@@ -109,19 +109,18 @@ it("maps -32002 for session/load without exposing provider details", async () =>
 });
 
 function attachStdout() {
+  const stdin = new PassThrough();
   const stdout = new PassThrough();
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout, stderr: new PassThrough() });
+  const stderr = new PassThrough();
+  const stdio: ManagedProcess["child"]["stdio"] = [stdin, stdout, stderr, null, null];
+  const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
   const exit = vi.fn();
   const write = vi.fn();
   const head = new AgyAcpHead(config, { onItem: () => {}, onExit: exit });
   const client = new AgyAcpProtocol(config, write, () => {}, () => {});
   // Attach an in-memory child to production stdout wiring without an OS-specific ACP binary.
-  const fixture = head as unknown as {
-    protocol: AgyAcpProtocol;
-    attachTransport(process: Pick<ManagedProcess, "child">, release: () => void): void;
-  };
-  fixture.protocol = client;
-  fixture.attachTransport({ child: child as unknown as ManagedProcess["child"] }, () => {});
+  head["protocol"] = client;
+  head["attachTransport"]({ child, pid: 0, terminate: async () => ({ killed: [], forced: false, alive: false }) }, () => {});
   return { stdout, child, head, client, exit, write };
 }
 
