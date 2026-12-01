@@ -50,6 +50,9 @@ describe("report package content", () => {
     expect(freeGuide).toContain("進度或決策");
     expect(freeGuide).toContain("實驗結果");
     expect(freeGuide).toContain("最多兩句圖說");
+    expect(freeGuide).toContain("每節可見正文超過 120 字");
+    expect(freeGuide).toContain("全頁超過 600 字");
+    expect(freeGuide).toContain("數字卡的標籤或數字欄超過 40 字");
     expect(freeGuide).toContain('class="more"');
     expect(freeGuide).toContain("$$");
     expect(freeGuide).toContain("絕不臆測歸因");
