@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
 import { WorkflowFinishArgs, WORKFLOW_PROJECT_LIMIT, WORKFLOW_SUMMARY_BYTES, type WorkflowRun, type WorkflowSnapshot, workflowWorkers } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
@@ -6,7 +8,10 @@ import { characterPrefix } from "../briefing";
 import { historicalChatNote } from "../prompt-arch/notes";
 import { projectWorkspaceScope } from "../project-workspace-scope";
 import { botName, updateProjectRow } from "../projects";
-import { toSwiftDate } from "../store/records";
+import { fromSwiftDate, toSwiftDate } from "../store/records";
+import { Layout } from "../store/workspace";
+import { guardedDirectory, PLAIN_ID } from "../sub-bot-files";
+import { handoffFolder } from "../sub-bots";
 import type { Bot } from "../bot";
 import { drainWorkflow, workflowEnding } from "../bot/workflow";
 import type { Core } from "../server";
@@ -146,8 +151,108 @@ export async function failWorkflow(host: FinishHost, bot: Bot): Promise<void> {
   }, true);
 }
 
+type CleanupHost = Readonly<Pick<Core, "bots" | "options" | "closeSubBot" | "log">>;
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const SCAN_MS = 6 * 60 * 60 * 1000;
+
+function expired(bot: Bot, now: number): boolean {
+  const workflow = bot.profile.workflow;
+  if (workflow?.endedAt === undefined) return false;
+  const cutoff = now - RETENTION_MS;
+  return Math.max(workflow.endedAt, workflow.lastActivityAt ?? workflow.endedAt) < cutoff &&
+    !bot.lines().some(({ role, date }) => fromSwiftDate(date) >= cutoff &&
+      (role === "user" || role === "bot" || role === "relay"));
+}
+
+/** A replaced store must also be left alone during startup, before Bot construction writes settings. */
+export function safeWorkflowStore(data: string, id: string): boolean {
+  if (!plainWorkflowId(id)) return false;
+  try {
+    return guardedDirectory(Layout.bot(data, id), Layout.bot(realpathSync.native(data), id)) !== "unsafe";
+  } catch {
+    return false;
+  }
+}
+
+function plainWorkflowId(id: string): boolean {
+  return PLAIN_ID.test(id) && !Object.hasOwn(Object.prototype, id);
+}
+
+async function removeWorkflow(host: CleanupHost, bot: Bot, workflow: WorkflowRun, automatic = false): Promise<void> {
+  const id = bot.id;
+  if (!plainWorkflowId(id)) {
+    throw new ContractError("bad_request", "Invalid workflow ID.");
+  }
+  const parent = workflowParent(host, bot);
+  const data = host.options.dataDir;
+  const folder = parent.profile.folder;
+  const locations = (dataRoot: string, projectRoot: string) => [
+    Layout.bot(dataRoot, id), join(projectRoot, ".bot", "sub-bots", id), handoffFolder(projectRoot, id),
+  ];
+  const paths = locations(data, folder);
+  let expected: string[];
+  try {
+    expected = locations(realpathSync.native(data), projectWorkspaceScope(folder, data).path);
+  } catch {
+    throw new ContractError("conflict", "Workflow cleanup needs its project workspace and app data directory.");
+  }
+  const checkedPaths = () => expected.filter((path, index) => {
+    const state = guardedDirectory(paths[index]!, path);
+    if (state === "unsafe") throw new ContractError("conflict", "A workflow directory is unsafe to delete.");
+    return state === "present";
+  });
+  // Refuse before stopping or flushing anything to a redirected store.
+  checkedPaths();
+  await drainWorkflow(workflow, async () => {
+    workflowParent(host, bot);
+    if (automatic && !expired(bot, Date.now())) return;
+    checkedPaths();
+    const card = workflowCardRecord(parent, id);
+    // Workflows completed before durable step snapshots still have their live final rows.
+    if (card?.workflow && !card.workflow.snapshot && workflow.outcome && workflow.endedAt !== undefined) {
+      card.workflow = { ...card.workflow, snapshot: {
+        outcome: workflow.outcome, startedAt: workflow.startedAt, endedAt: workflow.endedAt, workers: workflowWorkers(bot.view().subagentRows),
+      } };
+      parent.changed(card);
+    }
+    await host.closeSubBot(id);
+    // Closing flushes the store. Revalidate every path before removing any of them.
+    if (host.bots.has(id)) throw new ContractError("conflict", "The workflow is still open.");
+    bot.store.retireExports?.();
+    for (const path of checkedPaths()) rmSync(path, { recursive: true, force: true });
+  });
+}
+
+const cleanupClocks = new WeakMap<CleanupHost, { timer: ReturnType<typeof setInterval>; pending?: Promise<void> }>();
+
+export function startWorkflowCleanup(host: CleanupHost): void {
+  const clock: NonNullable<ReturnType<typeof cleanupClocks.get>> = { timer: setInterval(scan, SCAN_MS) };
+  cleanupClocks.set(host, clock);
+  clock.timer.unref?.();
+  scan();
+
+  function scan() {
+    if (clock.pending) return;
+    const now = Date.now();
+    const removals = [...host.bots.values()].flatMap(bot => {
+      const workflow = bot.profile.workflow;
+      if (!workflow || workflowEnding(workflow) || !expired(bot, now)) return [];
+      return [removeWorkflow(host, bot, workflow, true).catch(() => host.log("Could not clean up an expired workflow."))];
+    });
+    if (removals.length) clock.pending = Promise.all(removals).then(() => { delete clock.pending; });
+  }
+}
+
+export function stopWorkflowCleanup(host: CleanupHost): Promise<void> | undefined {
+  const clock = cleanupClocks.get(host);
+  if (!clock) return;
+  clearInterval(clock.timer);
+  cleanupClocks.delete(host);
+  return clock.pending;
+}
+
 export async function controlWorkflow(
-  host: StartHost & Pick<Core, "closeSubBot">,
+  host: CleanupHost & Pick<Core, "bot">,
   cmd: Extract<Command, { type: "workflow.control" }>,
 ): Promise<ResultOf<"workflow.control">> {
   const parent = host.bot(cmd.botId);
@@ -160,17 +265,7 @@ export async function controlWorkflow(
   if (workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending.");
   if (cmd.action === "remove") {
     if (workflow.endedAt === undefined) throw new ContractError("conflict", "Only an ended workflow can be removed.");
-    await drainWorkflow(workflow, async () => {
-      workflowParent(host, bot);
-      // Workflows completed before durable step snapshots still have their live final rows.
-      if (card.workflow && !card.workflow.snapshot && workflow.outcome && workflow.endedAt !== undefined) {
-        card.workflow = { ...card.workflow, snapshot: {
-          outcome: workflow.outcome, startedAt: workflow.startedAt, endedAt: workflow.endedAt, workers: workflowWorkers(bot.view().subagentRows),
-        } };
-        parent.changed(card);
-      }
-      await host.closeSubBot(bot.id);
-    });
+    await removeWorkflow(host, bot, workflow);
   } else if (cmd.action === "stop") {
     if (workflow.endedAt === undefined) {
       await drainWorkflow(workflow, async () => {

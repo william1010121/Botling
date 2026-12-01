@@ -61,6 +61,7 @@ import { CoreCommands } from "./server/commands";
 import { CorePluginSide } from "./server/plugin-side";
 import { CoreSend } from "./server/send";
 import { CoreEvents } from "./server/events";
+import { safeWorkflowStore, startWorkflowCleanup, stopWorkflowCleanup } from "./server/workflow";
 
 // AppOp, AppAnswer, CoreOptions, ApplyNowCommand and BotMaking live in ./server/options (M7-S70b) and are re-exported here.
 import type { CoreOptions } from "./server/options";
@@ -266,6 +267,12 @@ export class Core {
     const appMaintainer = maintainerProfile(options.dataDir, "", this.maintainerId);
     fine.lap("maintainer profile");
     const profiles = [...loaded.profiles, appMaintainer];
+    // Keep unsafe workflow rows on disk so they can be loaded after the store path is restored.
+    const available = profiles.filter(profile => {
+      if (!profile.workflow || safeWorkflowStore(options.dataDir, profile.id)) return true;
+      this.log("A workflow store is unsafe to open.");
+      return false;
+    });
     fine.lap("old main bot chat check");
     marks.lap("usage book, projects, maintainer profile");
     const editorBinding = maintainerEditorBinding(appMaintainer, options.dataDir, options.headConfig, this.maintainerId);
@@ -274,7 +281,7 @@ export class Core {
     // The agent registry, before any bot: the first start adopts every host book (running ones were cut off with the app).
     (this as { agents: AgentRegistry }).agents = new AgentRegistry(new AgentStore(options.dataDir, (line) => this.log(line)));
     if (this.agents.fresh) {
-      try { const adopted = this.agents.adopt(migrationRecords(profiles)); if (adopted) this.log(`agents.json made from the bots' subagent lists (${adopted})`); }
+      try { const adopted = this.agents.adopt(migrationRecords(available)); if (adopted) this.log(`agents.json made from the bots' subagent lists (${adopted})`); }
       catch (error) { this.log(`agents.json migration: ${(error as Error).message}`); }
     }
     this.agents.onChange((record, previous) => this.agentChanged(record, previous));
@@ -288,7 +295,7 @@ export class Core {
     // Startup timing: where each Bot's construction went (bot.ts), summed over the bots, with the slowest of each step.
     const buildTally = options.phaseLog ? new PhaseTally() : undefined;
     this.buildTally = buildTally;
-    for (const profile of profiles) {
+    for (const profile of available) {
       const began = performance.now();
       this.newBot(profile);
       this.order.push(profile.id);
@@ -454,6 +461,7 @@ export class Core {
       this.memoryWatch.start();
     }
     marks.lap("memory watch");
+    startWorkflowCleanup(this);
     marks.total("activate total");
   }
 
@@ -687,6 +695,8 @@ export class Core {
   cancelRestart(...a: Parameters<CoreSwap["cancelRestart"]>) { return this.coreSwap.cancelRestart(...a); }
 
   async shutdown() {
+    const cleanup = stopWorkflowCleanup(this);
+    if (cleanup) await cleanup;
     // Re-snapshot synchronously: completion/cancellation after confirmation wins over intent.
     const journal=new RestartJournal(this.options.dataDir);
     if(this.restarting)journal.checkpoint([...this.bots.values()].flatMap(bot=>bot.restartEntries()));

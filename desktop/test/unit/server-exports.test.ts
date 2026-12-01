@@ -120,6 +120,25 @@ function expectSameExports(fileDir: string, dbDir: string) {
   }
 }
 
+it("does not recreate a retired directory on a pending export, late commit, or startup export", async () => {
+  const directory = join(dataDir, "workflow");
+  const botId = "workflow";
+  const store = stores.open(botId, directory);
+  store.saveMessages([line(1)]);
+  await stores.settled(botId);
+  expect(clock.pending).toBe(1);
+  exports.retire(botId);
+  expect(clock.pending).toBe(0);
+
+  store.saveMessages([line(2)]);
+  await stores.settled(botId);
+  clock.advance(500);
+  expect(await exports.turnEnded(botId, directory)).toBeNull();
+  expect(exports.start([{ botId, directory }])).toEqual([]);
+  expect(existsSync(directory)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 describe("golden: exports equal what 2.x's file store writes", () => {
   it("a scripted chat (lines, displays, pins, specs, tasks, subagents, edits) exports the same files in the same place", async () => {
     const twoX = temp("botling-exports-2x-"), three = temp("botling-exports-3x-");

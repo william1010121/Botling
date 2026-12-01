@@ -2,7 +2,7 @@
 // named stage (`IdentityStage`, `CoreStage`, `RuntimeStage`, `SessionStage`; see botlingd-start-context.ts). `Botlingd.start` calls them in order; `assembleDaemon` and `listenAll` stay in
 // botlingd.ts because they build and drive the `Botlingd` itself.
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -141,11 +141,18 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     settled: (botId) => stores.settled(botId),
     onError: (botId, error) => log(`exports of ${botId}: ${String((error as Error)?.message ?? error)}`),
   })), "exports", (exports) => exports.close());
+  const opened = new Map<string, string>();
   const stores: DbBotStores = yield* lifetime.acquire("botStores", Effect.sync(() => new DbBotStores(store, {
     onCommitted: (botId, directory) => exports.committed(botId, directory),
+    onRetireExports: (directory) => {
+      for (const [key, path] of opened) {
+        if (path !== directory && dirname(path) !== directory) continue;
+        exports.retire(key);
+        opened.delete(key);
+      }
+    },
   })), "bot stores", (stores) => stores.close());
   yield* lifetime.finalize("botDurability", "bot stores", () => stores.durable());
-  const opened = new Map<string, string>();
   const coreEngine = new CoreEngine();
   // Installing a developer build (botling.dev): the script waits for this process and reopens the app on these folders.
   const shell = yield* lifetime.acquire("shell", Effect.sync(() => new ShellBridge({
