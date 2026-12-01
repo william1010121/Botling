@@ -154,7 +154,12 @@ export class BotHead {
   /** The session goes by this id from now on (the id its process reported). */
   sessionRenamed(sessionId: string) { this.session.sessionId = sessionId; }
   /** An earlier session goes on as it was (a conversation saved, or the one a lost network cut off): it is resumed, so no wake briefing. */
-  sessionResumed(sessionId: string) { this.session = { sessionId, started: true, ...(this.session.lastModelAt !== undefined ? { lastModelAt: this.session.lastModelAt } : {}) }; this.briefing = false; }
+  sessionResumed(session: string | Readonly<HeadState>) {
+    this.session = typeof session === "string"
+      ? { sessionId: session, started: true, ...(this.session.lastModelAt !== undefined ? { lastModelAt: this.session.lastModelAt } : {}) }
+      : { ...session };
+    this.briefing = false;
+  }
   /** An earlier session goes on as `session` says (a restart or a core swap handed it over). */
   sessionAdopted(session: HeadState) { this.session = session; }
   /** The session was handed over (`adopted`): its first message goes as it is, once. */

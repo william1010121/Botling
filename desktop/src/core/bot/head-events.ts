@@ -125,7 +125,7 @@ export class HeadEvents {
   private persist(soon?: boolean) { return this.host.persist(soon); }
   private place(turn: Turn): ChatRecord { return this.host.headRun.place(turn); }
   private placeSubagentTask(ownerId: string, task: BackgroundTask) { return this.host.tasks.placeSubagentTask(ownerId, task); }
-  private recordOutage(found: { turnFailed?: boolean; subagents?: string[]; lostSession?: string | null }) { return this.host.progress.recordOutage(found); }
+  private recordOutage(found: Parameters<Bot["progress"]["recordOutage"]>[0]) { return this.host.progress.recordOutage(found); }
   private refreshScheduleDue() { return this.host.tasks.refreshScheduleDue(); }
   private relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) { return this.host.workers.relayFollowUp(turn, status, record, error); }
   private relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"]) { return this.host.workers.relayIfCallInWork(turn, workerId, news); }
@@ -563,7 +563,7 @@ export class HeadEvents {
     const lostToNetwork = !exit.expected && !this.shuttingDown && (this.outage !== null || (exit.code !== 0 && mentionsConnectionError(exit.stderr)));
     const workflowCrash = !exit.expected && !this.shuttingDown && !lostToNetwork;
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
-    const lostSession = this.session.started ? this.session.sessionId : null;
+    const lostSession = lostToNetwork && this.session.started ? { ...this.session } : null;
     this.detach();
     this.progress.retryingEnded();
     this.progress.codexRetryEnded();

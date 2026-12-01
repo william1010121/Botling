@@ -154,7 +154,7 @@ describe("BotProgress over a ProgressHost", () => {
     const host: ProgressHost = {
       head: null, session: { sessionId: "s-1", started: true }, turn: null, get shuttingDown() { return state.shuttingDown; }, problem: null, tidying: false,
       approvals: new Map(),
-      headRun: { sessionResumed(id) { calls.push(`sessionResumed:${id}`); } },
+      headRun: { sessionResumed(session) { calls.push(`sessionResumed:${session.sessionId}`); } },
       decisions: { withSavedMemory: (prompt) => ({ words: `memory+${prompt}`, briefed: ["l1"] }) },
       clearIdle() { calls.push("clearIdle"); },
       checkSettingsHold() { calls.push("checkSettingsHold"); },
@@ -175,15 +175,15 @@ describe("BotProgress over a ProgressHost", () => {
   it("recordOutage merges what it is told and tells the host to settle and redraw", () => {
     const { book, calls } = progress();
     book.recordOutage({ subagents: ["a"] });
-    book.recordOutage({ turnFailed: true, subagents: ["a", "b"], lostSession: "old" });
-    expect(book.outage).toMatchObject({ turnFailed: true, subagents: ["a", "b"], lostSession: "old" });
+    book.recordOutage({ turnFailed: true, subagents: ["a", "b"], lostSession: { sessionId: "old", started: true } });
+    expect(book.outage).toMatchObject({ turnFailed: true, subagents: ["a", "b"], lostSession: { sessionId: "old", started: true } });
     expect(book.outageBlocksStall()).toBe(true);
     expect(calls).toEqual(["clearIdle", "updated", "clearIdle", "updated"]);
   });
 
   it("within the warm window a lost session is resumed with its memory, and the divider is posted", async () => {
     const { book, added, delivered, saved, calls } = progress();
-    book.recordOutage({ lostSession: "old" });
+    book.recordOutage({ lostSession: { sessionId: "old", started: true } });
     book.networkRestored(Date.now() + 1000);
     expect(book.outage).toBeNull();
     expect(added.map((record) => record.role)).toEqual(["divider"]);
@@ -198,7 +198,7 @@ describe("BotProgress over a ProgressHost", () => {
 
   it("after the warm window the note goes to the engine as a plain app turn, with no session resumed", () => {
     const { book, delivered, calls } = progress();
-    book.recordOutage({ lostSession: "old" });
+    book.recordOutage({ lostSession: { sessionId: "old", started: true } });
     book.networkRestored(Date.now() + WARM_WINDOW_MS + 60_000);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toMatchObject({ origin: "app", briefed: undefined });

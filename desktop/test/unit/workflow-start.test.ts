@@ -600,6 +600,31 @@ describe("workflow coordinator exits", () => {
       expect(parent.lines().find(line => line.workflow)?.workflow?.snapshot?.outcome).toBe("failed");
     } finally { await core.shutdown(); }
   });
+});
+
+describe("head network recovery", () => {
+  it("resumes an ordinary bot's warm session with its original prompt hash and model clock", async () => {
+    const { core, id, send } = await setup();
+    const bot = core.bot(id);
+    try {
+      await send({ type: "chat.send", botId: id, text: "Read results." });
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      const head = bot.head!;
+      const handlers = Reflect.get(head, "handlers") as HeadHandlers;
+      handlers.onItem({ kind: "init", sessionId: bot.session.sessionId });
+      handlers.onItem({ kind: "delta", text: "Reading." });
+      const session = { ...bot.session };
+      expect(session).toMatchObject({ started: true, promptHash: expect.any(String), lastModelAt: expect.any(Number) });
+
+      Reflect.apply(Reflect.get(head, "finish"), head, [false, "API Error: Connection refused (ECONNREFUSED)"]);
+      expect(bot.outage?.lostSession).toEqual(session);
+      bot.networkRestored();
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      expect(bot.outage).toBeNull();
+      expect(bot.session).toEqual(session);
+      expect(Reflect.get(bot.head!, "config")).toMatchObject({ sessionId: session.sessionId, resume: true });
+    } finally { await core.shutdown(); }
+  });
 
   it.each([[true, false], [true, true], [false, false]])("resumes a network-lost coordinator and keeps app workers (open turn: %s, silent exit: %s)", async (open, silent) => {
     const { bot, head, turn, parent, core, tool } = await activeWorkflow();
@@ -615,7 +640,7 @@ describe("workflow coordinator exits", () => {
       const crash = vi.spyOn(bot.options, "workflowCrash");
       Reflect.apply(Reflect.get(head, "finish"), head, [false, "API Error: Connection refused (ECONNREFUSED)", silent]);
       expect(crash).not.toHaveBeenCalled();
-      expect(bot.outage?.lostSession).toBe(sessionId);
+      expect(bot.outage?.lostSession?.sessionId).toBe(sessionId);
       bot.networkRestored();
       await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
       expect(bot.outage).toBeNull();

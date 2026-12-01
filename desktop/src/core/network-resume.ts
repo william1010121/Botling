@@ -9,6 +9,7 @@ import { networkBack } from "./prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { HeadState } from "./store/bot-store";
 
 /** 1.x's `Outage`. */
 export interface Outage {
@@ -18,8 +19,8 @@ export interface Outage {
   turnFailed: boolean;
   /** Subagents it cut off, by the id of the tool call that started them. */
   subagents: string[];
-  /** The process went away too: the session to `--resume` while its cache is warm. */
-  lostSession: string | null;
+  /** The disconnected head's session and cache metadata, for a warm resume. */
+  lostSession: Readonly<HeadState> | null;
 }
 
 /** Back within this long, the session (and its subagents) go on where they were: the prompt cache (1-hour TTL) is still warm. */

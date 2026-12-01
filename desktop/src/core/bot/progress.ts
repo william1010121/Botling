@@ -22,7 +22,7 @@ export interface ProgressHost {
   readonly problem: string | null;
   readonly tidying: boolean;
   readonly approvals: ReadonlyMap<string, unknown>;
-  readonly headRun: { sessionResumed(sessionId: string): void };
+  readonly headRun: { sessionResumed(session: Readonly<HeadState>): void };
   readonly decisions: { withSavedMemory(prompt: string): { words: string; briefed: string[] } };
   clearIdle(): void;
   checkSettingsHold(): void;
@@ -46,7 +46,7 @@ export class BotProgress {
   private log(line: string) { this.ctx.log(line); }
   private get head() { return this.host.head; }
   private get session() { return this.host.session; }
-  private sessionResumed(sessionId: string) { this.host.headRun.sessionResumed(sessionId); }
+  private sessionResumed(session: Readonly<HeadState>) { this.host.headRun.sessionResumed(session); }
   private get turn() { return this.host.turn; }
   private get shuttingDown() { return this.host.shuttingDown; }
   private get problem() { return this.host.problem; }
@@ -83,7 +83,7 @@ export class BotProgress {
   /** Quiet spells already reminded of ("": its own turn; else a subagent's id), once each (`stallReminded`). */
   private stallReminded = new Set<string>();
 
-  recordOutage({ turnFailed = false, subagents = [], lostSession = null }: { turnFailed?: boolean; subagents?: string[]; lostSession?: string | null }) {
+  recordOutage({ turnFailed = false, subagents = [], lostSession = null }: Partial<Pick<Outage, "turnFailed" | "subagents" | "lostSession">>) {
     const record: Outage = this.outage ? { ...this.outage, subagents: [...this.outage.subagents] } : { since: Date.now(), turnFailed: false, subagents: [], lostSession: null };
     if (turnFailed) record.turnFailed = true;
     for (const id of subagents) if (!record.subagents.includes(id)) record.subagents.push(id);

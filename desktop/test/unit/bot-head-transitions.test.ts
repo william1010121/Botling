@@ -235,7 +235,7 @@ describe("session: every write", () => {
     const deliver = vi.spyOn(r.peek, "deliverTo").mockReturnValue({} as any);
     const save = vi.spyOn(r.peek.store, "saveHead");
     const now = Date.now();
-    r.peek.progress.outage = { since: now - 1_000, subagents: [], turnFailed: false, lostSession: lost };
+    r.peek.progress.outage = { since: now - 1_000, subagents: [], turnFailed: false, lostSession: { sessionId: lost, started: true } };
     r.peek.networkRestored(now);
     expect(r.peek.outage).toBeNull();
     expect(r.peek.session).toEqual({ sessionId: lost, started: true });
@@ -250,13 +250,13 @@ describe("session: every write", () => {
     const before = { ...r.peek.session }, lost = uuid();
     vi.spyOn(r.peek, "deliverTo").mockReturnValue({} as any);
     const now = Date.now();
-    r.peek.progress.outage = { since: now - WARM_WINDOW_MS - 60_000, subagents: [], turnFailed: false, lostSession: lost };
+    r.peek.progress.outage = { since: now - WARM_WINDOW_MS - 60_000, subagents: [], turnFailed: false, lostSession: { sessionId: lost, started: true } };
     r.peek.networkRestored(now);
     expect(r.peek.session).toEqual(before);
     expect(r.peek.briefing).toBe(true);
     r.peek.ensureHead();
     const running = { ...r.peek.session };
-    r.peek.progress.outage = { since: now - 1_000, subagents: [], turnFailed: false, lostSession: lost };
+    r.peek.progress.outage = { since: now - 1_000, subagents: [], turnFailed: false, lostSession: { sessionId: lost, started: true } };
     r.peek.networkRestored(now);
     expect(r.peek.session).toEqual(running);
   });
@@ -947,7 +947,7 @@ describe("shared chat catch-up", () => {
     const record = row({ text: "prior peer reply for network resume" });
     b.add(record);
     const now = Date.now();
-    peek.progress.outage = { since: now - 1000, subagents: [], turnFailed: false, lostSession: randomUUID() };
+    peek.progress.outage = { since: now - 1000, subagents: [], turnFailed: false, lostSession: { sessionId: randomUUID(), started: true } };
     b.networkRestored(now);
     await waitFor("the resume briefing to reach the head", () => b.turn?.sent);
     expect(fixture.heads[0].sent.at(-1).split(record.text)).toHaveLength(2);
