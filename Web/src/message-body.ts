@@ -367,18 +367,6 @@ export function ignoredQuestion(message: MessageView): HTMLElement {
 /** The question's options: the 「choices」 component, or plain buttons without one. */
 function choicesElement(message: MessageView, components: Record<string, ComponentInfo>): HTMLElement {
   const choices = message.choices!;
-  if (message.workflow && botId) {
-    const view = message.workflow;
-    bubble.classList.add("workflow-bubble");
-    const act = (action: "open" | "stop" | "continue" | "remove") => post({ type: "workflowCard", botID: botId, messageID: message.id, action });
-    bubble.append(workflowCard(view, {
-      open: () => act("open"),
-      stop: () => act("stop"),
-      resume: () => act("continue"),
-      remove: () => act("remove"),
-    }));
-    return bubble;
-  }
   const confirmation = confirmationKind(message);
   const onAnswer = message.open
     ? (answer: ComponentAnswer) => {
