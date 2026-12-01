@@ -10,7 +10,7 @@
 // The harness is the real FeLink over fe-link-harness's FakeServer (a second server for a switch), a fake clock that also times the
 // fetches, and the real RendererAdapter / RowLoader / Kernel.
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventEnvelope } from "../../src/contract";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
@@ -64,11 +64,21 @@ class HotServer extends FakeServer {
   }
 }
 
+// The fake clock models network delays. Keep OS crypto scheduling outside its timing assertions.
+beforeEach(() => {
+  vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+    const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+    const name = typeof algorithm === "string" ? algorithm : algorithm.name;
+    return Uint8Array.from(createHash(name).update(bytes).digest()).buffer;
+  });
+});
+
 const links: FeLink[] = [];
 const adapters: RendererAdapter[] = [];
 afterEach(async () => {
   for (const adapter of adapters.splice(0)) adapter.stop();
   for (const link of links.splice(0)) await link.stop();
+  vi.restoreAllMocks();
 });
 
 let epochs = 0;

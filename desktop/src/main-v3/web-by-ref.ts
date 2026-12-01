@@ -49,7 +49,7 @@ export async function sourceByRef(by: BySource, name: string): Promise<ByRef | n
     let outcome: { source: string } | { refused: string };
     try {
       const source = await by.fetch({ plugin: name, ref: web.ref });
-      outcome = bundleMatches(source, web.ref) ? { source } : { refused: "the bytes are not the web part its row names" };
+      outcome = await bundleMatches(source, web.ref) ? { source } : { refused: "the bytes are not the web part its row names" };
     } catch (error) {
       const why = String((error as Error)?.message ?? error).slice(0, 120);
       if (!(error instanceof BundleRefusedError)) {
