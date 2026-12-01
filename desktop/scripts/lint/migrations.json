@@ -50,7 +50,7 @@
       "ownerCards": ["E14a", "E14b"],
       "started": "2026-12-01",
       "trigger": "E14a (agy-acp.ts) and E14b (codex-head.ts) move the two hand-written splitters." },
-    { "id": "pending-reply-map", "count": 6, "status": "open",
+    { "id": "pending-reply-map", "count": 4, "status": "open",
       "concept": "pending-requests",
       "old": { "pattern": "new Map<[^\\n]*\\{\\s*resolve\\b[^\\n]*\\breject\\b[^\\n]*\\}\\s*>\\(\\)", "globs": ["desktop/src/**"] },
       "new": "PendingRequests (core/pending-requests.ts, or the part of JsonRpcPeer that card C17a exports)",
