@@ -215,8 +215,10 @@ describe("workflow workers under their project in the rail", () => {
       marks.viewed = markViewed(marks.viewed, bot.id, bot.view().subagentRows);
       expect(list()).toMatchObject({ total: 0, items: [] });
       expect(single).toContain(`class="rail-wk-name">${name} › find-cause</span>`);
+      expect(expanded).toContain(`class="rail-wk-name">${name}</span>`);
+      expect(expanded).not.toContain(`${name} › `);
       for (const step of ["find-cause", "compare-runs", "check-report"]) {
-        expect(expanded).toContain(`class="rail-wk-name">${name} › ${step}</span>`);
+        expect(expanded).toContain(`class="rail-wk-name">${step}</span>`);
       }
     } finally { await core.shutdown(); }
   });

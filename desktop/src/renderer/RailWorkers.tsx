@@ -78,7 +78,8 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
   const state = railJobState(job);
   const meta = railJobMeta(job, now, lang);
   const parts = railJobParts(job, now, lang);
-  const subBot = job.subBot?.workflow && job.title === job.subBot.name ? null : job.subBot;
+  const workflowJob = job.subBot?.workflow && job.title === job.subBot.name;
+  const subBot = workflowJob ? null : job.subBot;
   // Its state is not a class: the worker rows' state colours (green "Done", red "Failed") are not its second line's.
   const classes = ["rail-wk-row", "rail-wk-job", job.open ? "open" : "", job.selected ? "selected" : ""].filter(Boolean).join(" ");
   return (
@@ -101,7 +102,8 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
       </div>
       {job.open && (
         <div className="rail-wk-members">
-          {job.shown.map((item) => <WorkerItem key={item.row.id} item={item} now={now} lang={lang} actions={actions} />)}
+          {/* The workflow name is already in the job header. */}
+          {job.shown.map((item) => <WorkerItem key={item.row.id} item={workflowJob ? { ...item, subBot: null } : item} now={now} lang={lang} actions={actions} />)}
           <More more={job.more} showingAll={job.showingAll} label={w.moreLabel(job.title, job.more)} onClick={() => actions.onAll(job.key)} lang={lang} />
         </div>
       )}
