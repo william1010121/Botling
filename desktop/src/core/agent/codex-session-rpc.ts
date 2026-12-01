@@ -324,7 +324,8 @@ export class CodexSessionRpc {
         return [...this.restartRun(worker.id,RESTART_NOTE+"\nOriginal assignment (scope remains unchanged):\n"+(record.ownershipInstructions??record.instructions)),...this.pendingChanged()];
       }
       case "initialize": {
-        if (error) return [{ kind: "failed", message: message(error) }];
+        if (error) return [{ kind: "failed", message: this.config.pipelineAccess
+          ? "Codex could not initialize its app-server." : message(error) }];
         const initialized: CodexOutput = { kind: "write", value: { jsonrpc: "2.0", method: "initialized" } };
         if (this.config.pipelineAccess) {
           return [initialized, this.request("config/read", { cwd: this.config.cwd }, { kind: "pipelineConfig" })];
@@ -347,11 +348,11 @@ export class CodexSessionRpc {
       case "pipelineConfig": {
         const config = result?.config;
         const servers = config?.mcp_servers;
-        if (error || !config || typeof config !== "object" ||
-            (servers != null && (typeof servers !== "object" || Array.isArray(servers) ||
-              Object.values(servers).some(server => !server || typeof server !== "object" || !("enabled" in server) || server.enabled !== false)))) {
-          return [{ kind: "failed", message: "Pipeline cannot start with unverified Codex MCP configuration." }];
+        if (error || !config || typeof config !== "object" || Array.isArray(config) ||
+            (servers != null && (typeof servers !== "object" || Array.isArray(servers)))) {
+          return [{ kind: "failed", message: "Codex could not read its configuration (config/read)." }];
         }
+        // Workflow steps inherit Codex's MCP servers, whose actions have their own permissions.
         return [this.startThread()];
       }
       case "skillRoots":
@@ -359,13 +360,15 @@ export class CodexSessionRpc {
         return [this.startThread()];
       case "thread": {
         const thread = result?.thread?.id;
-        if (error || typeof thread !== "string") return [{ kind: "failed", message: message(error) }];
+        if (error || typeof thread !== "string") return [{ kind: "failed", message: this.config.pipelineAccess
+          ? "Codex could not open the Workflow thread." : message(error) }];
         if(this.config.strictResume && thread!==this.config.resumeThread)return [{kind:"failed",message:"Restart resume returned a different thread. No prompt was sent."}];
         if (this.config.resumeThread && (this.managed || this.config.workerNotify)) return [this.refreshInstructions(this.config.instructions, thread, { kind: "coordinatorInstructions", thread })];
         return this.coordinatorReady(thread);
       }
       case "coordinatorInstructions":
-        if (error) return [{ kind: "failed", message: `Could not refresh coordinator instructions: ${message(error)}` }];
+        if (error) return [{ kind: "failed", message: this.config.pipelineAccess
+          ? "Codex could not refresh the Workflow thread instructions." : `Could not refresh coordinator instructions: ${message(error)}` }];
         return this.coordinatorReady(call.thread);
       case "monitorCommand":
         return this.completeMonitor(call.id, result, error);

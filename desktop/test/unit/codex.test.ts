@@ -896,11 +896,13 @@ describe("pipeline worker sandbox", () => {
   function start(access: "read" | "write", configReply: object) {
     const session = new CodexSession(config({
       pipelineAccess: access, workerInstructions: null, workerNotify: () => {},
-      bypassPermissions: true, writableRoots: ["/outside"],
+      autoMode: true, bypassPermissions: true, writableRoots: ["/outside"], skillRoots: ["/plugin/skills"],
     }));
     session.start();
     session.send("Run the approved task");
-    const configRead = new Out(session.receive(recordings.helloAndApproval![0]!)).writes.find(w => w.method === "config/read");
+    const initialized = new Out(session.receive(recordings.helloAndApproval![0]!));
+    expect(initialized.methods).toEqual(["initialized", "config/read"]);
+    const configRead = initialized.writes[1];
     expect(configRead.params).toEqual({ cwd: "/tmp/bot" });
     const response = new Out(session.receive(JSON.stringify({ id: configRead.id, ...configReply })));
     return { session, response };
@@ -927,8 +929,12 @@ describe("pipeline worker sandbox", () => {
     expect(launch.params).toMatchObject({
       approvalPolicy: "never", approvalsReviewer: "user",
       sandbox: access === "read" ? "read-only" : "workspace-write",
-      config: { "features.hooks": false, "features.apps": false, "features.plugins": false, "features.shell_tool": access === "write",
-        sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } },
+    });
+    expect(launch.params.config).toEqual({
+      "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
+      "features.hooks": false, "features.apps": false, "features.plugins": false, web_search: "disabled",
+      "features.shell_tool": access === "write",
+      sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
     });
     expect(launch.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(access === "read" ? ["app_read"] : []);
     const turn = new Out(session.receive(JSON.stringify({ id: launch.id, result: { thread: { id: "pipeline-thread" } } }))).params("turn/start");

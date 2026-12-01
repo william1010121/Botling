@@ -157,7 +157,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
     },acpHome:join(this.config.acpHome!,'workers',record.id),sessionId:record.conversationId||randomUUID(),resume:!!record.conversationId,systemPrompt:this.workerPolicy()};
     try{
       live.head=this.factory(config,{onItem:item=>{if(current())this.item(record,live,item,end);},
-        onExit:e=>end({how:e.expected?'cancelled':'exited',finalText:null,error:e.stderr||'ACP worker exited before a result.',detail:'exit'})});
+        onExit: exit => {
+          const fallback = workerEngine === 'codex'
+            ? `Codex exited (code ${exit.code ?? 'none'}, signal ${exit.signal ?? 'none'}) before a result.`
+            : 'ACP worker exited before a result.';
+          end({ how: exit.expected ? 'cancelled' : 'exited', finalText: null, error: exit.reason || exit.stderr || fallback, detail: 'exit' });
+        }});
       live.head.start();live.head.send(words,randomUUID());
     }catch(error){
       live.ended=true;void live.head?.terminate().catch(()=>undefined);

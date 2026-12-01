@@ -41,9 +41,11 @@ Capabilities beyond the Core Contract are declared explicitly per engine. UI con
 |---|---|---|---|
 | `inTurnSteer` | Inject user/coordinator words directly into an in-progress turn (`steer` / `turn/steer`). | Claude: yes · Codex: yes · Antigravity: no | Queue the message for the next turn (or report busy for running workers); omit mid-turn steer wording from prompts. |
 | `effortLevels` | Per-session / per-worker reasoning-effort selector (`EFFORTS_BY_ENGINE`). | Claude: yes · Codex: yes · Antigravity: no | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts. |
-| `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
+| `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide the per-bot external MCP toggle for that engine. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
+
+The `externalMcpOptIn` flag describes the per-bot toggle. Codex Workflow steps inherit the external MCP servers enabled in Codex's own configuration. The step's access mode controls the native Codex sandbox. An external MCP server can have its own permissions, including writing files or running code during a read-only step.
 
 ## 3. Adoption Rules
 
