@@ -19,8 +19,15 @@ export function legacyReservationsFull(tx: Db): boolean {
 }
 
 export function oldestLegacyReservations(tx: Db): { slot: Slot; hash: string }[] {
-  return tx.prepare("SELECT origin, originEpoch, target, n, cmdHash FROM legacy_reservations ORDER BY id").all()
-    .map(({ cmdHash, ...slot }) => ({ slot: Slot.parse(slot), hash: String(cmdHash) }));
+  const rows = tx.prepare("SELECT origin, originEpoch, target, n, cmdHash FROM legacy_reservations ORDER BY id").all();
+  const reservations: { slot: Slot; hash: string }[] = [];
+  for (const { cmdHash, ...slot } of rows) {
+    const parsed = Slot.safeParse(slot);
+    if (parsed.success) reservations.push({ slot: parsed.data, hash: String(cmdHash) });
+  }
+  // Malformed slots stay in the table and count toward capacity. Never log their contents or parse errors.
+  if (reservations.length !== rows.length) console.warn("[botlingd] Skipping malformed legacy reservation slots.");
+  return reservations;
 }
 
 export function insertLegacyReservation(tx: Db, slot: Slot, hash: string): void {

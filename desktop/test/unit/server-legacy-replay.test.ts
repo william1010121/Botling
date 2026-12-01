@@ -4,27 +4,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Command } from "../../src/contract";
+import type { Core } from "../../src/core/server";
 import { CmdBody } from "../../src/protocol";
 import {
   LEGACY_OUTCOME_UNKNOWN, LEGACY_RESERVATION_LIMIT, legacyReservation,
 } from "../../src/server/slots/legacy-reservations";
 import { cmdHash } from "../../src/server/slots";
 import { durabilityGate, migrate, openServerStore, openWriterDb, Writer, type BatchInfo, type Db } from "../../src/server/store";
+import { fixture as workerFixture, PROJECT, W1 } from "../agent-owner-fake";
 import { entriesOf, harness, outcomeOf, type Harness } from "./server-intents-harness";
 import { EPOCH_A, memoryStore } from "./server-slots-harness";
 
-const cases: Array<[string, Command]> = [
+const pluginCases: Array<[string, Command]> = [
   ["plugins.command", { type: "plugins.command", id: "note.refresh" }],
   ["plugins.linkCommand", { type: "plugins.linkCommand", id: "note.open", botId: "B1", messageId: "m1", url: "https://example.test" }],
   ["plugins.tabCommand", { type: "plugins.tabCommand", id: "note.open", botId: "B1", tabId: "t1", url: "https://example.test" }],
   ["plugins.call", { type: "plugins.call", name: "note", method: "refresh", params: {}, from: "frame" }],
 ];
-const call = cases[3][1];
+const agentMessage = { type: "agent.message", botId: PROJECT, subagentId: W1, text: "Also check the second result." } as const;
+const cardRedo = { type: "card.redo", botId: PROJECT, taskId: W1 } as const;
+const componentCommand = { type: "component.command", botId: PROJECT, messageId: "card-message", index: 0,
+  command: "printf fixture", folder: "/fixture", force: true } as const;
+const cases: ReadonlyArray<readonly [string, Command]> = [
+  ...pluginCases, ...[agentMessage, cardRedo, componentCommand].map((cmd) => [cmd.type, cmd] as const),
+];
+const call = pluginCases[3][1];
 const unknownOutcome = { kind: "refused", reason: "invalid", detail: LEGACY_OUTCOME_UNKNOWN };
 const options = { scope: "local" } as const;
 
 const runtimes: Harness[] = [];
 const dirs: string[] = [];
+const cores: Core[] = [];
 async function start(shared?: Parameters<typeof harness>[1]): Promise<Harness> {
   const h = await harness({}, shared);
   runtimes.push(h);
@@ -32,11 +42,13 @@ async function start(shared?: Parameters<typeof harness>[1]): Promise<Harness> {
   return h;
 }
 afterEach(async () => {
+  for (const core of cores.splice(0)) await core.shutdown();
   const opened = runtimes.splice(0);
   for (const h of opened) h.close();
   for (const writer of new Set(opened.map((h) => h.writer))) await writer.close();
   for (const db of new Set(opened.map((h) => h.db))) db.close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 
 function bodyOf(h: Harness, cmd: Command, n = 1, floor = 1, origin = "desktop"): CmdBody {
@@ -56,20 +68,62 @@ function failReceipt(db: Db): void {
   `);
 }
 
-it.each(cases)("%s returns the committed result when the first reply was lost", async (_type, cmd) => {
-  const h = await start();
-  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: { updated: true } });
-  const body = bodyOf(h, cmd);
+async function expectReplay(h: Harness, body: CmdBody, expected: unknown): Promise<void> {
   const first = await h.runtime.receive(body, { ...options, reply: () => { /* connection dropped */ } });
-  expect(outcomeOf(first)).toEqual({ kind: "applied", result: { result: { updated: true } } });
+  expect(outcomeOf(first)).toEqual(expected);
   const reply = vi.fn();
   const resent = await h.runtime.receive(body, { ...options, reply });
   expect(first.status).toBe("result");
   if (first.status !== "result") throw new Error("missing first result");
   expect(resent).toEqual({ ...first, fresh: false });
   expect(reply).toHaveBeenCalledExactlyOnceWith(first.message);
-  expect(run).toHaveBeenCalledExactlyOnceWith(cmd);
   expect(reservationCount(h.db)).toBe(0);
+}
+
+it.each(pluginCases)("%s returns the committed result when the first reply was lost", async (_type, cmd) => {
+  const h = await start();
+  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: { updated: true } });
+  await expectReplay(h, bodyOf(h, cmd), { kind: "applied", result: { result: { updated: true } } });
+  expect(run).toHaveBeenCalledExactlyOnceWith(cmd);
+});
+
+function useCoreHandler(h: Harness) {
+  const f = workerFixture("codex");
+  cores.push(f.core);
+  // Permit calls through the real dispatcher without activating background services.
+  f.core.activated = true;
+  const run = vi.spyOn(h.engine, "run").mockImplementation((cmd) => f.core.handle(cmd, new AbortController().signal));
+  return { ...f, run };
+}
+
+it("agent.message gives the worker engine the user's line once when the first reply was lost", async () => {
+  const h = await start();
+  const f = useCoreHandler(h);
+  const agentId = f.registry.byNative(PROJECT, "codex", W1)!.id;
+  await expectReplay(h, bodyOf(h, agentMessage), { kind: "applied", result: { agentId, how: "steered", run: 1 } });
+  expect(f.host.sent).toEqual([{ id: W1, text: agentMessage.text }]);
+});
+
+it("card.redo returns the core's original refusal when the first reply was lost", async () => {
+  const h = await start();
+  const { run } = useCoreHandler(h);
+  await expectReplay(h, bodyOf(h, cardRedo), {
+    kind: "refused", reason: "invalid", detail: "not_found: There is no card for that worker.",
+  });
+  expect(run).toHaveBeenCalledExactlyOnceWith(cardRedo);
+});
+
+it("component.command dispatches one approved run when the first reply was lost", async () => {
+  const h = await start();
+  const { core, bots } = useCoreHandler(h);
+  const bot = bots.get(PROJECT)!;
+  const cmd = { ...componentCommand, folder: bot.commandFolder };
+  bot.records.push({ id: cmd.messageId, role: "bot", text: "", date: 0,
+    displays: [{ name: "fixture", data: "null", command: cmd.command }] });
+  core.components.commands.approve(cmd.command, cmd.folder);
+  const launch = vi.spyOn(core.components.commands, "run").mockResolvedValue(undefined);
+  await expectReplay(h, bodyOf(h, cmd), { kind: "applied", result: { accepted: true } });
+  expect(launch).toHaveBeenCalledExactlyOnceWith(`${cmd.messageId}/0`, cmd.command, cmd.folder, true);
 });
 
 it.each(cases)("%s survives a restart after the handler ran but its receipt failed", async (_type, cmd) => {
@@ -198,20 +252,49 @@ async function seedReservations(h: Harness): Promise<CmdBody[]> {
   return bodies;
 }
 
-it.each([false, true])("reclaims the oldest idle reservation at capacity (oldest is active: %s)", async (oldestIsActive) => {
+async function corruptReservation(h: Harness, { slot }: CmdBody): Promise<void> {
+  await h.writer.submit((tx) => {
+    tx.prepare("UPDATE legacy_reservations SET origin = '' WHERE origin = ? AND originEpoch = ? AND target = ? AND n = ?")
+      .run(slot.origin, slot.originEpoch, slot.target, slot.n);
+  });
+}
+
+it("starts with a malformed reservation and still settles a valid orphan", async () => {
+  const h = await start();
+  const body = bodyOf(h, call);
+  const hash = cmdHash({ cmd: call, ...options });
+  await h.writer.submit((tx) => {
+    const seed = tx.prepare("INSERT INTO legacy_reservations (origin, originEpoch, target, n, cmdHash) VALUES (?, ?, ?, ?, ?)");
+    seed.run("", body.slot.originEpoch, body.slot.target, body.slot.n, "private-corrupted-row-content");
+    seed.run(body.slot.origin, body.slot.originEpoch, body.slot.target, body.slot.n, hash);
+  });
+  h.close();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const restarted = await start({ db: h.db, writer: h.writer, slots: new Map() });
+  expect(warn).toHaveBeenCalledExactlyOnceWith("[botlingd] Skipping malformed legacy reservation slots.");
+  expect(reservationCount(h.db)).toBe(1);
+  expect(await restarted.runtime.scope.submit((tx) => restarted.runtime.slots.next(tx, body.slot))).toBe(2);
+  const run = vi.spyOn(restarted.engine, "run");
+  expect(outcomeOf(await restarted.runtime.receive(body, options))).toEqual(unknownOutcome);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it.each(["idle", "active", "malformed"] as const)("reclaims the oldest idle reservation at capacity (oldest: %s)", async (oldestState) => {
   const h = await start();
   const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
   const [oldest, second, younger] = await seedReservations(h);
   expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT);
-  const finish = oldestIsActive ? h.runtime.slots.begin(oldest.slot, cmdHash({ cmd: call, ...options })) : undefined;
+  if (oldestState === "malformed") await corruptReservation(h, oldest);
+  const finish = oldestState === "active" ? h.runtime.slots.begin(oldest.slot, cmdHash({ cmd: call, ...options })) : undefined;
   try {
-    const reclaimed = oldestIsActive ? second : oldest;
-    const untouched = oldestIsActive ? oldest : second;
+    const reclaimed = oldestState === "idle" ? oldest : second;
+    const untouched = oldestState === "idle" ? second : oldest;
+    const untouchedSlot = oldestState === "malformed" ? { ...untouched.slot, origin: "" } : untouched.slot;
     const fresh = bodyOf(h, call, 1, 1, "new-origin");
     expect(outcomeOf(await h.runtime.receive(fresh, options))).toMatchObject({ kind: "applied" });
     expect(await h.runtime.scope.submit((tx) => h.runtime.slots.next(tx, fresh.slot))).toBe(2);
     expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT - 1);
-    expect(legacyReservation(h.db, untouched.slot)).toBeDefined();
+    expect(legacyReservation(h.db, untouchedSlot)).toBeDefined();
     expect(legacyReservation(h.db, younger.slot)).toBeDefined();
     expect(legacyReservation(h.db, reclaimed.slot)).toBeUndefined();
     expect(outcomeOf(await h.runtime.receive(reclaimed, options))).toEqual(unknownOutcome);
@@ -221,14 +304,15 @@ it.each([false, true])("reclaims the oldest idle reservation at capacity (oldest
   }
 });
 
-it("stores a refusal when all reservations are active and continues the new origin's FIFO queue", async () => {
+it.each([false, true])("stores a refusal when nothing can be reclaimed (malformed row: %s)", async (malformed) => {
   const h = await start();
   const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
   const bodies = await seedReservations(h);
+  if (malformed) await corruptReservation(h, bodies[0]);
   const hash = cmdHash({ cmd: call, ...options });
-  const finishes = bodies.map(({ slot }) => h.runtime.slots.begin(slot, hash));
+  const finishes = (malformed ? bodies.slice(1) : bodies).map(({ slot }) => h.runtime.slots.begin(slot, hash));
   try {
-    const body = bodyOf(h, call);
+    const body = bodyOf(h, agentMessage);
     const refused = { kind: "refused", reason: "invalid", detail: "The server has too many unfinished legacy commands." };
     const reply = vi.fn();
     expect(outcomeOf(await h.runtime.receive(body, { ...options, reply }))).toEqual(refused);
@@ -236,7 +320,7 @@ it("stores a refusal when all reservations are active and continues the new orig
     expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT);
     expect(outcomeOf(await h.runtime.receive(body, options))).toEqual(refused);
     expect(run).not.toHaveBeenCalled();
-    const next = bodyOf(h, { type: "plugins.enable", name: "note", enabled: true }, 2);
+    const next = bodyOf(h, { type: "chat.read", botId: PROJECT }, 2);
     expect(outcomeOf(await h.runtime.receive(next, options))).toMatchObject({ kind: "applied" });
     expect(run).toHaveBeenCalledExactlyOnceWith(next.cmd);
   } finally {
