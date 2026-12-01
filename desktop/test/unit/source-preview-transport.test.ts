@@ -86,3 +86,56 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
     vi.unstubAllGlobals();
   }
 });
+
+it("forwards scoped workflow panel commands and allows one final snapshot from the outgoing editor", async () => {
+  const bot: BotView = { id: "B", name: "Bot", role: "manager", avatar: "square", folder: "/w", phase: "awake",
+    working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
+  const store = new WorkspaceStore(async (botId = "B") => ({ epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }],
+    imported: null, components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+    chat: { botId, messages: [], running: null, live: [], runs: [], heads: null } }));
+  await store.select("B");
+  const panel = { kind: "goal", goal: "Latest draft" } as const;
+  const request = vi.fn(async (command: Command) => command.type === "workflow.panel" ? command.panel ?? panel : { specs: [] });
+  const down: unknown[] = [];
+  const ipc = new Map<string, (event: unknown, data: unknown) => void>();
+  const stamp = { surfaceId: "workflow-surface", documentGeneration: "workflow-editor" };
+  const bridge = editorBridge({ on: (ch, fn) => ipc.set(ch, fn), send(ch, packet) {
+    if (ch === EDITOR_CHANNEL.down) down.push((packet as EditorPacket).message);
+  } }, "shell");
+  vi.stubGlobal("botling", { editorHost: bridge });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  const command = { type: "workflow.panel", botId: "B" } as const;
+  const id = "00000000-0000-4000-8000-000000000001";
+  const send = async (body: Command, allowed: boolean, flush?: true) => {
+    const message = { botling: "workflow", id, command: body, ...(flush && { flush }) };
+    expect(editorMessageAllowed("up", message)).toBe(true);
+    request.mockClear();
+    down.length = 0;
+    await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message }));
+    expect(request.mock.calls).toEqual(allowed ? [[body]] : []);
+    expect(down).toContainEqual(allowed
+      ? { botling: "workflowReply", id, panel }
+      : { botling: "workflowReply", id, status: undefined, error: "chatChanged" });
+  };
+  try {
+    await act(async () => root.render(createElement(ChatFrame, { client: { request } as unknown as Client,
+      store, onAsk: vi.fn(), onSent: vi.fn(), onError: vi.fn() })));
+    await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, stamp));
+    await send(command, true);
+    await act(async () => store.select("C"));
+    await send(command, false);
+    await send({ ...command, panel }, false);
+    await send({ ...command, panel }, true, true);
+    await send({ ...command, panel }, false, true);
+    await send({ ...command, botId: "C" }, true);
+    await send({ ...command, panel }, false, true);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    vi.unstubAllGlobals();
+  }
+});

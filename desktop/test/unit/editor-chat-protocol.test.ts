@@ -261,3 +261,14 @@ it("fits the largest escaped workflow draft into a local request and rejects mal
   fixture("down").check({ botling: "workflowReply", id, panel, status: { kind: "idle", version: "" } }, false);
   fixture("down").check({ botling: "workflowReply", id, status: { kind: "review", version, plan, expired: false } }, false);
 });
+
+it("only allows the outgoing workflow marker on a goal or review snapshot", () => {
+  const packet = { botling: "workflow", id, flush: true };
+  fixture("up").check({ ...packet, command: panelCommand }, true);
+  fixture("up").check({ ...packet, command: { ...panelCommand, panel: { kind: "review", goal: "Review", request } } }, true);
+  for (const command of [actionCommand, { ...panelCommand, panel: undefined }, { ...panelCommand, panel: null },
+    { ...panelCommand, panel: { kind: "planning", goal: "Review", request } }]) {
+    fixture("up").check({ ...packet, command }, false);
+  }
+  fixture("up").check({ ...packet, command: panelCommand, flush: false }, false);
+});

@@ -45,6 +45,7 @@ class Chat {
   private readonly list: HTMLElement;
   private readonly composer: Composer;
   setWorkflow(controller: WorkflowController | null): void { this.composer.workflow.setController(controller); }
+  flushWorkflowDraft(switching?: true): boolean { return this.composer.workflow.flushDraft(switching); }
   setWorkflowRun(run: WorkflowRun | null): void { this.composer.workflow.setRun(run); }
   /**
    * Each message drawn: its element, and the key it was drawn from. `message` and `mark` are what
@@ -718,6 +719,7 @@ declare global {
     ccb: {
       setState(state: ChatState): void;
       setWorkflow(controller: WorkflowController | null): void;
+      flushWorkflowDraft(switching?: true): boolean;
       setWorkflowRun(run: WorkflowRun | null): void;
       /** The drafts the app kept, by chat: sent once when the page loads. */
       setDrafts(drafts: Record<string, Draft>): void;
@@ -785,6 +787,7 @@ window.ccb = {
     chat.setState(state);
   },
   setWorkflow: controller => chat.setWorkflow(controller),
+  flushWorkflowDraft: switching => chat.flushWorkflowDraft(switching),
   setWorkflowRun: run => chat.setWorkflowRun(run),
   setDrafts: (drafts) => chat.setDrafts(drafts),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),

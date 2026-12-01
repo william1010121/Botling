@@ -133,7 +133,7 @@ export class RendererAdapter {
         if (!parsed.success) return { ok: false, error: { code: "bad_request", message: "Malformed request attribution (via)." } };
         validVia = parsed.data;
         if (workflow || cmd.type === "chat.snapshot" || cmd.type === "chat.history" || READ_COMMANDS.has(cmd.type)) {
-          return { ok: false, error: { code: "forbidden", message: "not sent: read commands cannot carry plugin attribution" } };
+          return { ok: false, error: { code: "forbidden", message: "not sent: this command cannot carry plugin attribution" } };
         }
         return await this.command(cmd, validVia);
       }

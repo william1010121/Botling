@@ -380,14 +380,19 @@ export class CoreBots {
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
-    if (bot) workflowPanel(bot.store, null);
+    if (bot) {
+      try { workflowPanel(bot.store, null); }
+      catch { this.log("Could not clear the removed bot's workflow draft."); }
+    }
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
     this.agentsOfRemovedBot(id);
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
     // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
-    const pipelineCancellation = this.host.pipelines.cancelOwner(id);
+    const pipelineCancellation = this.host.pipelines.cancelOwner(id).catch(() => {
+      this.log("Could not clear the removed bot's workflow ledger.");
+    });
     this.bots.delete(id);
     removeProjectRow(this.options.dataDir, id);
     if (profile.plugin) {

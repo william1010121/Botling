@@ -4,7 +4,7 @@
 //   hello (first frame; local token, constant-time compare)  → the core's welcome; the desktop window ("desktop")
 //                                                              answers the core's app ops (shell bridge)
 //   cmd                                                      → scope `local` (the desktop window on its own server)
-//   req                                                      → read commands only (servedAsReq)
+//   req                                                      → reads and selected live local commands (servedAsReq)
 //   content.find / content.open / shell.done                 → served here only (local-only rows of the role table)
 //
 // Frames are length-prefixed on the socket and checked with the protocol's role table (decodeFrame "fe", local): a

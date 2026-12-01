@@ -35,7 +35,7 @@ export const CHAT_FRAME_ALLOW = WEB ? "clipboard-write; fullscreen" : "fullscree
 export type FrameMessage =
   /** Something the chat page posted for "the app" (`Action` in Web/src/types.ts). */
   | { botling: "action"; reportPreview?: boolean; linkSource?: "user" | "component"; linkExternal?: boolean; linkMessageId?:string; linkPinId?:string; action: { type: string; [key: string]: unknown } }
-  | { botling: "workflow"; id: string; command: Extract<Command, { type: `workflow.${string}` }> }
+  | { botling: "workflow"; id: string; flush?: true; command: Extract<Command, { type: `workflow.${string}` }> }
   /** The Stop button the desktop adds to the input box. */
   | { botling: "stop" }
   /** Launch focus recovery belongs only to the composer until the user chooses another control. */

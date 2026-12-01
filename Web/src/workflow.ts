@@ -24,7 +24,7 @@ export interface WorkflowController {
   run(plan: WorkflowPlan): Promise<void>;
   cancel(): Promise<void>;
   dismissRun?(): void | Promise<void>;
-  savePanel?(panel: WorkflowPanelDraft): void;
+  savePanel?(panel: WorkflowPanelDraft, switching?: true): void;
   loadPanel?(signal: AbortSignal): Promise<WorkflowRestoredPanel>;
 }
 
@@ -136,6 +136,8 @@ export class WorkflowLauncher {
   private dockError = false;
   private dismissing?: WorkflowRun;
   private hydration?: AbortController;
+  private draftTimer?: ReturnType<typeof setTimeout>;
+  private queuedDraft?: Stage;
   private menu: HTMLElement | null = null;
   private lifetime: AbortController | null = null;
 
@@ -154,6 +156,7 @@ export class WorkflowLauncher {
   /** The app's controller, or null where the chat cannot run workflows (the button then hides). */
   setController(controller: WorkflowController | null): void {
     if (this.controller !== controller) {
+      this.flushDraft();
       this.hydration?.abort();
       this.hydration = undefined;
       this.hidePanel();
@@ -168,8 +171,8 @@ export class WorkflowLauncher {
       void controller.loadPanel(hydration.signal).then(stage => {
         if (hydration.signal.aborted) return;
         this.panelState.initialized = true;
-        this.panelState.stage = stage;
         if (!stage) return;
+        this.panelState.stage = stage;
         // Commit the fallback so a late reply from the old document cannot reopen it.
         if (stage.error === "planningInterrupted") this.savePanel(stage);
         this.renderPanel(stage, false);
@@ -187,7 +190,11 @@ export class WorkflowLauncher {
 
   close(focus = true): void {
     this.invalidateAttempt();
-    this.show(null);
+    if (this.panelState.initialized) this.show(null);
+    else {
+      this.panelState.stage = null;
+      this.hidePanel();
+    }
     if (focus) this.button.focus();
   }
 
@@ -200,7 +207,14 @@ export class WorkflowLauncher {
     this.button.setAttribute("aria-expanded", "false");
   }
 
-  openGoal(goal = this.seed()): void { this.show({ kind: "goal", goal: goal.slice(0, 4_000) }); }
+  openGoal(goal = this.seed()): void {
+    const stage: GoalStage = { kind: "goal", goal: goal.slice(0, 4_000) };
+    if (this.controller?.loadPanel && !this.panelState.initialized) {
+      // Opening the editor is provisional until the read succeeds or the user edits/submits.
+      this.panelState.stage = stage;
+      this.renderPanel(stage, true);
+    } else this.show(stage);
+  }
 
   /** Shows the head's plan for review (also what the planning call returns). */
   showPlan(plan: WorkflowPlan): void { this.show({ kind: "review", plan }); }
@@ -219,8 +233,31 @@ export class WorkflowLauncher {
     this.drawDock();
   }
 
-  private savePanel(stage: Stage | null): void {
-    const save = this.controller?.savePanel?.bind(this.controller);
+  flushDraft(switching?: true): boolean {
+    const stage = this.queuedDraft;
+    this.clearDraftTimer();
+    if (stage) this.savePanel(stage, switching);
+    return Boolean(stage);
+  }
+
+  private clearDraftTimer(): void {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = undefined;
+    this.queuedDraft = undefined;
+  }
+
+  private queueDraft(stage: Stage): void {
+    this.panelState.initialized = true;
+    this.hydration?.abort();
+    this.hydration = undefined;
+    this.clearDraftTimer();
+    this.queuedDraft = stage;
+    this.draftTimer = setTimeout(() => this.flushDraft(), 300);
+  }
+
+  private savePanel(stage: Stage | null, switching?: true): void {
+    const controller = this.controller;
+    const save = controller?.savePanel && ((panel: WorkflowPanelDraft) => controller.savePanel?.(panel, switching));
     if (!save) return;
     if (!stage || stage.kind === "planning") { save(stage); return; }
     const interrupted = stage.error === "planningInterrupted" ? true : undefined;
@@ -235,6 +272,7 @@ export class WorkflowLauncher {
     state.stage = stage;
     state.initialized = true;
     if (state !== this.panelState) return;
+    this.clearDraftTimer();
     this.hydration?.abort();
     this.hydration = undefined;
     this.savePanel(stage);
@@ -251,6 +289,10 @@ export class WorkflowLauncher {
       this.button.setAttribute("aria-expanded", "true");
       this.lifetime = new AbortController();
       const signal = this.lifetime.signal;
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) this.flushDraft();
+      }, { signal });
+      window.addEventListener("pagehide", () => this.flushDraft(), { signal });
       document.addEventListener("pointerdown", (event) => {
         const target = event.target as Node;
         if (this.menu && !this.menu.contains(target)) this.closeMenu();
@@ -292,9 +334,10 @@ export class WorkflowLauncher {
     go.addEventListener("click", submit);
     box.addEventListener("input", () => {
       stage.goal = box.value;
-      this.savePanel(stage);
+      this.queueDraft(stage);
       go.disabled = !stage.goal.trim();
     });
+    box.addEventListener("blur", () => this.flushDraft());
     box.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); } });
     go.disabled = !stage.goal.trim();
     if (focus) queueMicrotask(() => box.focus());
@@ -363,8 +406,9 @@ export class WorkflowLauncher {
     input.value = stage.draft ?? "";
     input.addEventListener("input", () => {
       stage.draft = input.value;
-      this.savePanel(stage);
+      this.queueDraft(stage);
     });
+    input.addEventListener("blur", () => this.flushDraft());
     const send = iconButton("wf-icon-btn wf-revise-send", icons.send, w("revise"), () => void this.requestPlan(plan.goal, plan, input.value.trim()));
     send.disabled = !!(busy || expired);
     input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void this.requestPlan(plan.goal, plan, input.value.trim()); } });

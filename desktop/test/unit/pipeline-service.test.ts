@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as pipelineAccess from "../../src/core/agent/pipeline-access";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
+import { PipelineRunner } from "../../src/core/pipeline-runner/runner";
 import { PipelineService, type PipelineOwner } from "../../src/core/pipeline-runner/service";
 import type { PipelineTool } from "../../src/core/pipeline-runner/tools";
 import { WorkerCore, WorkerLedger, type RunHandle, type WorkerAdapter } from "../../src/core/worker-core";
@@ -741,7 +742,16 @@ it("keeps an unacknowledged composer result across core restarts and never falls
     turn.resolve();
     return request;
   };
-  const older = await run(fx.service, "done");
+  const legacy = await run(fx.service, "done");
+  const upgraded = await fx.restart(() => {
+    const ledger = join(fx.data, "pipelines.json");
+    const saved = JSON.parse(readFileSync(ledger, "utf8")) as { entries: { workflow: { persistedDock?: true } }[] };
+    delete saved.entries[0]!.workflow.persistedDock;
+    writeFileSync(ledger, JSON.stringify(saved));
+  });
+  expect(await upgraded.workflowStatus("owner")).toMatchObject({ kind: "idle" });
+  expect(await upgraded.workflowStatus("owner", legacy)).toMatchObject({ kind: "run" });
+  const older = await run(upgraded, "done");
   const firstRestart = await fx.restart();
   expect(await firstRestart.workflowStatus("owner")).toMatchObject({ kind: "run", run: { state: "done", plan: { id: older } } });
   // Start the next workflow without acknowledging the earlier terminal result.
@@ -755,6 +765,8 @@ it("keeps an unacknowledged composer result across core restarts and never falls
   const thirdRestart = await fx.restart();
   expect(await thirdRestart.workflowStatus("owner")).toMatchObject({ kind: "idle" });
   expect(await thirdRestart.workflowStatus("owner", request)).toMatchObject({ kind: "idle" });
+  // A stale review pointer left by quitting during approval can still recognize the run.
+  expect(await thirdRestart.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "run" });
   expect(await thirdRestart.workflowStatus("owner", older)).toMatchObject({ kind: "run" });
   await fx.cancelOwner();
   const afterRemoval = await fx.restart();
@@ -782,4 +794,33 @@ it("restores an expired composer review as read-only and never revisits an inter
   expect(fx.started).toEqual([]);
   expect(fx.cards).toEqual([]);
   expect(start).toHaveBeenCalledTimes(2);
+});
+
+
+it("cleans up only the removed owner's panel state even when runner cancellation rejects", async () => {
+  const fx = fixture();
+  const begin = (owner: string) => {
+    const request = randomUUID();
+    let turn = "";
+    fx.service.startWorkflow(owner, request, "Review", undefined, id => { turn = id; return new Promise(() => {}); });
+    return { request, turn };
+  };
+  const ownReady = begin("owner");
+  const otherReady = begin("other");
+  for (const [owner, { turn }] of [["owner", ownReady], ["other", otherReady]] as const) {
+    await fx.service.tool(owner, "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turn);
+  }
+  const ownPending = begin("owner");
+  const otherPending = begin("other");
+  const cancel = vi.spyOn(PipelineRunner.prototype, "cancel").mockRejectedValueOnce(new Error("Cancellation failed"));
+  try {
+    await fx.cancelOwner();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fx.log).toHaveBeenCalledWith("Could not cancel every pipeline for the removed bot.");
+    expect(await fx.service.workflowStatus("owner", ownPending.request)).toMatchObject({ kind: "unavailable" });
+    expect(await fx.service.workflowStatus("other", otherPending.request)).toMatchObject({ kind: "planning" });
+    const restarted = await fx.restart();
+    expect(await restarted.workflowStatus("owner", ownReady.request)).toMatchObject({ kind: "unavailable" });
+    expect(await restarted.workflowStatus("other", otherReady.request)).toMatchObject({ kind: "review" });
+  } finally { cancel.mockRestore(); }
 });

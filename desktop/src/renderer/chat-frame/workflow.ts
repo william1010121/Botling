@@ -55,7 +55,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
 
   constructor(readonly botId: string) {}
 
-  private call(command: ScopedCommand, signal: AbortSignal = binding.signal): Promise<Reply> {
+  private call(command: ScopedCommand, signal: AbortSignal = binding.signal, flush?: true): Promise<Reply> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(workflowAbortError(signal)); return; }
@@ -70,7 +70,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
       const timer = setTimeout(() => finish(undefined, "requestTimedOut"), requestTimeout);
       signal.addEventListener("abort", cancel, { once: true });
       pending.set(id, finish);
-      if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId } })) finish(undefined, "disconnected");
+      if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId }, ...(flush && { flush }) })) finish(undefined, "disconnected");
     });
   }
 
@@ -145,15 +145,16 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
     if (current === this) window.ccb.setWorkflowRun(null);
   }
 
-  savePanel(panel: WorkflowPanelDraft): void {
+  savePanel(panel: WorkflowPanelDraft, switching?: true): void {
     this.unsaved = { panel };
-    this.flushPanel();
+    this.flushPanel(switching);
   }
 
-  private flushPanel(): void {
+  flushPanel(switching?: true): void {
     const saved = this.unsaved;
     if (!saved || current !== this) return;
-    void this.call({ type: "workflow.panel", panel: saved.panel }, connection.signal).then(reply => {
+    const flush = saved.panel?.kind === "goal" || saved.panel?.kind === "review" ? switching : undefined;
+    void this.call({ type: "workflow.panel", panel: saved.panel }, connection.signal, flush).then(reply => {
       if (this.unsaved === saved && reply.panel !== undefined) this.unsaved = undefined;
     }).catch(() => { /* Keep the latest draft for the next binding. */ });
   }
@@ -222,6 +223,7 @@ export function setWorkflowChat(botId: string | null): void {
     window.ccb.setWorkflow(current);
     return;
   }
+  if (current && current.botId !== botId && !window.ccb.flushWorkflowDraft?.(true)) current.flushPanel(true);
   binding.abort();
   binding = new AbortController();
   let next = botId === null ? null : chats.get(botId);
@@ -237,6 +239,7 @@ export function setWorkflowChat(botId: string | null): void {
 
 onTransportDisconnect(() => {
   // Leave the current composer attached so an interrupted attempt can show its error and draft.
+  window.ccb.flushWorkflowDraft?.();
   const error = new WorkflowRequestError("disconnected");
   connection.abort(error);
   binding.abort(error);

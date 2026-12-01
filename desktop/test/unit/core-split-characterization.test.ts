@@ -16,6 +16,7 @@ import { Core, type CoreOptions } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { saveProjectRow } from "../../src/core/projects";
+import { workflowPanel } from "../../src/core/pipeline-runner/panel";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { SWAP_FILE } from "../../src/core/hot-swap";
@@ -643,8 +644,33 @@ it("persists the workflow panel in the bot store, ignores corrupt data and clear
   const goal = { kind: "goal", goal: "  查閱紀錄\n  " };
   expect(await handle(core, { ...command, panel: goal })).toEqual(goal);
   expect(await handle(core, { ...command, botId: MAIN })).toBeNull();
-  expect(new FileBotStore(project.store.directory).loadSettings()).toHaveProperty("workflowPanel", goal);
+  expect(workflowPanel(new FileBotStore(project.store.directory))).toEqual(goal);
   await core.removeBot(PROJECT, { quiet: true });
   expect(project.store.loadSettings()).not.toHaveProperty("workflowPanel");
   await expect(handle(core, { ...command, panel: goal })).rejects.toMatchObject({ code: "not_found" });
+});
+
+
+it("clearing an absent workflow draft leaves the bot settings file absent", () => {
+  const directory = tempDir("workflow-clear-empty");
+  expect(workflowPanel(new FileBotStore(directory), null)).toBeNull();
+  expect(existsSync(join(directory, "bot.json"))).toBe(false);
+});
+
+it("removes a bot even if clearing its workflow draft fails", async () => {
+  const { core, logs } = openCore({}, false);
+  const project = bots(core).get(PROJECT)!;
+  project.store.saveSetting("workflowPanel", { kind: "goal", goal: "Review" });
+  const write = vi.spyOn(project.store, "saveSetting").mockImplementationOnce(() => { throw new Error("Write failed"); });
+  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
+  expect(write).toHaveBeenCalledWith("workflowPanel", undefined);
+  expect(core.hasBot(PROJECT)).toBe(false);
+  expect(logs).toContain("Could not clear the removed bot's workflow draft.");
+});
+
+it("forwards includeExpired from the workflow status command", async () => {
+  const { core } = openCore({}, false);
+  const status = vi.spyOn(core.pipelines, "workflowStatus").mockResolvedValue({ kind: "idle", version: "" });
+  await handle(core, { type: "workflow.status", botId: PROJECT, request: PROJECT, includeExpired: true });
+  expect(status).toHaveBeenCalledWith(PROJECT, PROJECT, undefined, undefined, true);
 });

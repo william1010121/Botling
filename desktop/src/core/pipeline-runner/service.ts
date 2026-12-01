@@ -33,7 +33,7 @@ const savedEntry = z.object({
   expires: z.number().finite(), requested: z.boolean(), run: savedRun,
   retryOf: token.optional(),
   workflow: z.object({ request: token, goal: z.string().min(1).max(4_000), startedAt: z.number().finite().optional(),
-    endedAt: z.number().finite().optional(), dismissed: z.literal(true).optional() }).strict().optional(),
+    endedAt: z.number().finite().optional(), dismissed: z.literal(true).optional(), persistedDock: z.literal(true).optional() }).strict().optional(),
 }).strict();
 type Entry = z.output<typeof savedEntry>;
 type Scope = Entry["scope"];
@@ -312,7 +312,7 @@ export class PipelineService {
     for (const entry of this.entries.values()) {
       if (entry.owner !== owner || entry.workflow?.startedAt === undefined) continue;
       if (entry.run.state === "running" || entry.run.state === "cancelling") latestActive = entry;
-      else if (entry.workflow.startedAt >= (latestFinished?.workflow?.startedAt ?? -Infinity)) latestFinished = entry;
+      else if (entry.workflow.persistedDock && entry.workflow.startedAt >= (latestFinished?.workflow?.startedAt ?? -Infinity)) latestFinished = entry;
     }
     // Keep the newest terminal result as the acknowledgement boundary. Never fall back to an older dock.
     return latestActive ?? latestFinished;
@@ -394,10 +394,11 @@ export class PipelineService {
       this.drafts.delete(turn);
       this.wakeWorkflow(draft.request);
     }
-    await Promise.all([...this.entries.values()].filter(entry => entry.owner === owner && active(entry.run)).map(entry => {
+    const cancellations = await Promise.allSettled([...this.entries.values()].filter(entry => entry.owner === owner && active(entry.run)).map(async entry => {
       this.dismiss(entry.run.id, "Pipeline owner removed");
       return this.runner(entry).cancel();
     }));
+    if (cancellations.some(result => result.status === "rejected")) this.log("Could not cancel every pipeline for the removed bot.");
     const removed = [...this.entries.values()].filter(entry => entry.owner === owner && entry.workflow);
     if (removed.length === 0) return;
     const next = new Map(this.entries);
@@ -437,6 +438,7 @@ export class PipelineService {
     if (!runner) {
       runner = new PipelineRunner(structuredClone(entry.run), {
         changed: run => {
+          if (!this.entries.has(run.id)) return;
           this.persist({ ...entry, run });
           if (!active(run)) {
             this.runners.delete(run.id);
@@ -512,10 +514,13 @@ export class PipelineService {
 
   private persist(entry: Entry): void {
     if (entry.workflow && entry.run.state !== "ready") {
-      const previous = this.entries.get(entry.run.id)?.workflow ?? entry.workflow;
+      const previousEntry = this.entries.get(entry.run.id);
+      const previous = previousEntry?.workflow ?? entry.workflow;
       const startedAt = previous.startedAt ?? (entry.run.state === "running" ? Date.now() : undefined);
       const endedAt = previous.endedAt ?? (startedAt !== undefined && !active(entry.run) ? Date.now() : undefined);
-      entry = { ...entry, workflow: { ...entry.workflow, startedAt, endedAt } };
+      // Legacy terminal rows had no dismissal record. Only observe completions made by this version.
+      const persistedDock = endedAt !== undefined && previousEntry && active(previousEntry.run) ? true : previous.persistedDock;
+      entry = { ...entry, workflow: { ...entry.workflow, startedAt, endedAt, persistedDock } };
     }
     const next = new Map(this.entries);
     next.set(entry.run.id, entry);

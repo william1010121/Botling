@@ -39,8 +39,12 @@ const keys=(v:Record<string,any>,allowed:string[])=>Object.keys(v).every(key=>al
 const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
  up: {
   // Workflow packets still go through the shell's current-chat check and the server's machine scope.
-  workflow: value => keys(value,['botling','id','command'])&&isPreviewRequest(value.id)
-   &&WorkflowCommand.safeParse(value.command).success,
+  workflow: value => {
+   if(!keys(value,['botling','id','command','flush'])||!isPreviewRequest(value.id))return false;
+   const command=WorkflowCommand.safeParse(value.command).data;
+   return Boolean(command&&(value.flush===undefined||(value.flush===true&&command.type==='workflow.panel'&&
+    (command.panel?.kind==='goal'||command.panel?.kind==='review'))));
+  },
   composerBarAsk: value => keys(value,['botling']),
   composerBarFrame: value => keys(value,['botling','frame','data'])&&barFrame(value.frame),
   // The floating chat's buttons (or Esc) and how far its header or corner grip was dragged.

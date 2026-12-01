@@ -11,7 +11,7 @@ import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { INTERRUPTED_NOTE, type Message, type StreamId } from "../../src/protocol";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { NOTICE_ID, READ_COMMANDS, RendererAdapter, noticeText, pendingLineId } from "../../src/main-v3/renderer-adapter";
-import { BOT, FakeClock, FakeServer, flush } from "./fe-link-harness";
+import { BOT, FakeClock, FakeServer, flush, SERVER_ID, SRV_STREAM } from "./fe-link-harness";
 import type { StreamItem } from "../../src/core/agent/stream";
 import { headTurnContent } from "../../src/core/head-turn";
 import { parseHeadTags } from "../../src/core/heads";
@@ -936,6 +936,14 @@ describe("what a re-bind asks again", () => {
 
 it("sends workflow drafts, planning and approval through live requests without a replay slot", async () => {
   const r = await rig();
+  const plugin = {
+    codeHash: "sha256:" + "11".repeat(32), author: "user", grants: {},
+    manifest: { tier: "read", reads: [], requests: [], owns: [], provides: [], requires: [], uses: [], clients: [], needsShell: [] },
+  };
+  r.server.sendWire({ t: "rows", stream: SRV_STREAM, logId: "incown01", after: 0, to: 1,
+    rows: [{ key: "plugin:example", rev: 1, body: plugin }], more: false });
+  await flush();
+  expect(r.link.table(SERVER_ID)?.rows.get("plugin:example")).toEqual(plugin);
   const request = "00000000-0000-4000-8000-000000000001";
   const commands = [
     { type: "workflow.panel", botId: "b1", panel: { kind: "goal", goal: "Review" } },
@@ -945,7 +953,7 @@ it("sends workflow drafts, planning and approval through live requests without a
   for (const command of commands) {
     expect(servedAsReq(command.type)).toBe(true);
     expect(await r.adapter.request(command)).toEqual({ ok: true, result: { read: command.type } });
-    expect(await r.adapter.request(command, { plugin: "example" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(await r.adapter.request(command, { plugin: "example" })).toMatchObject({ ok: false, error: { code: "forbidden", message: "not sent: this command cannot carry plugin attribution" } });
   }
   expect(r.reqs.filter(command => command.type.startsWith("workflow."))).toEqual(commands);
 });

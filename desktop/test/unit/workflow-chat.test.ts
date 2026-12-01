@@ -249,11 +249,13 @@ async function freshEditor() {
   const { setWorkflowChat: select } = await import("../../src/renderer/chat-frame/workflow");
   const root = document.createElement("div");
   const launcher = new WorkflowLauncher(root);
+  const setWorkflow = vi.fn<Window["ccb"]["setWorkflow"]>(controller => launcher.setController(controller));
   vi.stubGlobal("ccb", {
-    setWorkflow: (controller: Parameters<typeof launcher.setController>[0]) => launcher.setController(controller),
+    setWorkflow,
+    flushWorkflowDraft: (switching?: true) => launcher.flushDraft(switching),
     setWorkflowRun: (run: Parameters<typeof launcher.setRun>[0]) => launcher.setRun(run),
   });
-  return { root, launcher, select };
+  return { root, launcher, select, setWorkflow };
 }
 
 function replyPanel(call: Call, panel: WorkflowPanelDraft): void {
@@ -411,6 +413,11 @@ it("shows a recovered failed dock until its dismissal is acknowledged", async ()
     expect(fresh.launcher.dock.querySelector("[role=alert]")).not.toBeNull();
 
     fresh.launcher.dock.querySelector<HTMLButtonElement>('.wf-icon-btn[aria-label="Dismiss"]')!.click();
+    reply(dismiss!, failed); // A successful request with a non-idle payload is not a dismissal.
+    await drained();
+    expect(fresh.launcher.dock.hidden).toBe(false);
+
+    fresh.launcher.dock.querySelector<HTMLButtonElement>('.wf-icon-btn[aria-label="Dismiss"]')!.click();
     acknowledged = true;
     reply(dismiss!, { kind: "idle", version: "" });
     await drained();
@@ -422,6 +429,114 @@ it("shows a recovered failed dock until its dismissal is acknowledged", async ()
     await drained();
     expect(reopened.launcher.dock.hidden).toBe(true);
     reopened.select(null);
+  } finally {
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});
+
+it("restores the run when the editor quit before clearing its approved review", async () => {
+  const request = crypto.randomUUID();
+  const status: WorkflowStatus = { kind: "run", version: request, run: {
+    plan: { id: request, workspace: "/project", goal: "Review", steps: [] },
+    state: "done", steps: [], report: "Finished",
+  } };
+  wire.send.mockImplementation(call => {
+    if (call.command.type === "workflow.panel") replyPanel(call, { kind: "review", goal: "Review", request });
+    else if (call.command.type === "workflow.status") reply(call, status);
+    return true;
+  });
+  try {
+    const fresh = await freshEditor();
+    fresh.select("approved-before-quit");
+    await drained();
+    expect(fresh.launcher.dock.dataset.state).toBe("done");
+    expect(fresh.launcher.isOpen()).toBe(false);
+    expect(wire.send.mock.calls.some(([call]) => call.command.type === "workflow.action")).toBe(false);
+    fresh.select(null);
+  } finally {
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});
+
+it("invalidates a transport panel read when the bot changes even without a launcher abort", async () => {
+  const reads: Call[] = [];
+  wire.send.mockImplementation(call => {
+    if (call.command.type === "workflow.panel") reads.push(call);
+    else reply(call, { kind: "idle", version: "" });
+    return true;
+  });
+  try {
+    const editor = await freshEditor();
+    editor.select("first");
+    const controller = editor.setWorkflow.mock.lastCall![0]!;
+    const pending = controller.loadPanel!(new AbortController().signal);
+    const verdict = expect(pending).rejects.toBeInstanceOf(Error);
+    const own = reads.at(-1)!;
+    editor.select("second");
+    replyPanel(own, { kind: "goal", goal: "Only for first" });
+    await verdict;
+    expect(editor.launcher.isOpen()).toBe(false);
+    editor.select(null);
+  } finally {
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});
+
+it("resends the unsaved draft at rebind even after an older write is acknowledged", async () => {
+  const bot = "rebind-draft";
+  const writes: Call[] = [];
+  wire.send.mockImplementation(call => {
+    const { command } = call;
+    if (command.type === "workflow.status") reply(call, { kind: "idle", version: "" });
+    if (command.type === "workflow.panel") {
+      if (command.panel === undefined) replyPanel(call, null);
+      else writes.push(call);
+    }
+    return true;
+  });
+  try {
+    const editor = await freshEditor();
+    editor.select(bot);
+    editor.launcher.openGoal();
+    const input = editor.root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    const type = (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new Event("blur"));
+    };
+    type("older");
+    type("newer");
+    expect(writes).toHaveLength(2);
+    replyPanel(writes[0]!, { kind: "goal", goal: "older" });
+    reply(writes[1]!, undefined, "disconnected");
+    await drained();
+
+    editor.select(null);
+    // Even the final outgoing flush fails. The next binding must retry the newest text.
+    expect(writes.at(-1)).toMatchObject({ flush: true, command: { panel: { goal: "newer" } } });
+    reply(writes.at(-1)!, undefined, "disconnected");
+    const before = writes.length;
+    editor.select(bot);
+    expect(writes.slice(before)).toEqual([expect.objectContaining({
+      command: { type: "workflow.panel", botId: bot, panel: { kind: "goal", goal: "newer", interrupted: undefined } },
+    })]);
+    replyPanel(writes.at(-1)!, { kind: "goal", goal: "newer" });
+    await drained();
+
+    input.value = "flushed on disconnect";
+    // Switching the DOM recreated the textarea.
+    const resumed = editor.root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    resumed.value = input.value;
+    resumed.dispatchEvent(new Event("input"));
+    for (const disconnect of wire.disconnected) disconnect();
+    expect(writes.at(-1)?.command).toMatchObject({ panel: { goal: "flushed on disconnect" } });
+    editor.select(bot);
+    replyPanel(writes.at(-1)!, { kind: "goal", goal: "flushed on disconnect" });
+    await drained();
+    editor.select(null);
   } finally {
     vi.unstubAllGlobals();
     wire.send.mockReset();
