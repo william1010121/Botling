@@ -412,18 +412,24 @@ describe("markdown-cards: diff, json & mermaid fenced blocks", () => {
     expect(renderEnhanced(`\`\`\`json\n${str500}\n\`\`\``).querySelector(".md-json-card")).not.toBeNull();
   });
 
-  it("upgrades mermaid blocks with Diagram badge, safe source fallback, and extensible render hook", async () => {
+  it("upgrades mermaid blocks with Diagram badge, safe source fallback, and a render override", async () => {
     const md = "```mermaid\ngraph LR\n  A --> B\n```";
 
-    // Without external renderer -> safe source fallback
-    const fallbackRoot = renderEnhanced(md);
+    // The built-in renderer keeps invalid syntax as text.
+    const fallbackRoot = renderEnhanced(md.replace("A --> B", "A -->"));
     const fallbackCard = fallbackRoot.querySelector<HTMLElement>(".md-card.md-mermaid-card")!;
     expect(fallbackCard).not.toBeNull();
     expect(fallbackCard.querySelector(".md-card-badge")?.textContent).toBe("Diagram");
     expect(fallbackCard.dataset.mermaidState).toBe("source");
     expect(fallbackCard.querySelector<HTMLElement>(".md-mermaid-preview")!.hidden).toBe(true);
     expect(fallbackCard.querySelector<HTMLElement>(".md-mermaid-source")!.hidden).toBe(false);
-    expect(fallbackCard.querySelector(".md-mermaid-source")?.textContent).toContain("A --> B");
+    expect(fallbackCard.querySelector(".md-mermaid-source")?.textContent).toContain("A -->");
+
+    // An unclosed fence never reaches the renderer.
+    const render = vi.fn(() => {});
+    setMermaidRenderer(render);
+    expect(renderEnhanced(md.slice(0, -3)).querySelector(".md-mermaid-source:not([hidden])")).not.toBeNull();
+    expect(render).not.toHaveBeenCalled();
 
     // With async renderer that populates preview -> switches to rendered state
     setMermaidRenderer(async (source, container) => {
@@ -460,6 +466,23 @@ describe("markdown-cards: diff, json & mermaid fenced blocks", () => {
     const syncEmpty = renderEnhanced(md).querySelector<HTMLElement>(".md-mermaid-card")!;
     expect(syncEmpty.dataset.mermaidState).toBe("source");
     expect(syncEmpty.querySelector<HTMLElement>(".md-mermaid-preview")!.hidden).toBe(true);
+  });
+
+  it("treats untrusted Mermaid labels as SVG text and keeps link directives in source", async () => {
+    const literal = "<script>bad()</script>";
+    const graph = 'flowchart TD\n  A["' + literal + '<br/>Next"] --> B';
+    const fence = (source: string) => "```mermaid\n" + source + "\n```";
+    const rendered = renderEnhanced(fence(graph));
+    await vi.waitFor(() => expect(rendered.querySelector('[data-mermaid-state="rendered"]')).not.toBeNull());
+    expect(rendered.querySelectorAll("[data-mermaid-node]")).toHaveLength(2);
+    expect([...rendered.querySelectorAll('[data-mermaid-node="A"] tspan')].map(el => el.textContent)).toEqual([literal, "Next"]);
+    expect(rendered.querySelector("script, foreignObject, a")).toBeNull();
+
+    const interactive = graph + '\n  click A "https://example.invalid"';
+    const fallback = renderEnhanced(fence(interactive));
+    await Promise.resolve();
+    expect(fallback.querySelector(".md-mermaid-source:not([hidden])")?.textContent).toBe(interactive);
+    expect(fallback.querySelector(".md-mermaid-preview svg")).toBeNull();
   });
 });
 
