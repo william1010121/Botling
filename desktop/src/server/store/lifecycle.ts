@@ -10,6 +10,7 @@ import { takeBackup, takePreMigrationBackup } from "./backup";
 import { runStartupVacuum } from "./compaction";
 import { BOOT_KEY, commitFlushed, durabilityGate, externalDiskNote, lostTail, machineBootId, OPEN_KEY, openReaderDb, openWriterDb } from "./connection";
 import type { OpenStoreOptions, ServerStore } from "./index";
+import { archiveRetiredTables } from "./migrations/v16-unreferenced-tables";
 import { migrate, MIGRATIONS, schemaVersion, SchemaTooNewError, type Migration } from "./schema";
 import type { Db } from "./sqlite";
 import { Writer } from "./writer";
@@ -49,9 +50,10 @@ const backupBeforeMigration = Effect.fn("ServerStore.backupBeforeMigration")(fun
 
 function initialize(db: Db, dataDir: string, migrations: readonly Migration[], options: OpenStoreOptions) {
   const migrated = migrate(db, migrations);
+  const hasMeta = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get());
+  if (hasMeta) archiveRetiredTables(db);
   const durability = durabilityGate(db);
   const current = options.bootId === undefined ? machineBootId() : options.bootId;
-  const hasMeta = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get());
   const diskNote = externalDiskNote(dataDir);
   // An external disk can lose power while this machine stays up. Treat its boot as unknown.
   const external = options.externalDisk ?? diskNote !== null;

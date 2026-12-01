@@ -54,3 +54,55 @@ the lint fails when the two differ.
 | `plugin-name-literals` | plugin-capabilities | open | 76 | `["'](?:botling\.(?:board\|cards\|catchup\|chat-extras\|component-studio\|deps\|design\|dev\|git\|note\|orchestration\|pin-area\|report\|routines\|terminal\|usage\|whiteboard))["']` in `desktop/src/**`, `Web/src/**` | capabilities declared in the plugin manifest | P13a, P13b, P13c, P13d | 2026-12-01 | The pattern lists today's plugin ids; a literal of a plugin added later is not counted until the list is extended. |
 | `whole-host-constructor` | collaborator-host | open | 10 | `constructor\([^)]*\bhost: (?:Core\|Bot)\b` in `desktop/src/core/**` | a small XHost = Readonly<Pick<...>> declared in the collaborator's own file | C9, C9b, C10, C11, C14, CB1, CB2, CB3, CB4, CB5, CB6, CB7, CB8, CB9 | 2026-12-01 | Counts constructors that take the whole Core or Bot; merged cards lower the number, run --update after merging. |
 <!-- migrations:end -->
+
+## `server.db` v16 · archive retired tables before removal (C23b, DEC-3)
+
+The [table audit](decisions/unreferenced-tables.md) found 16 tables whose readers and writers were retired.
+The plan counted 15 because it omitted the v10 `chunk_cache`. The migration covers exactly these tables:
+
+| Retired feature | Tables |
+|---|---|
+| Peer log and remote-content caches | `peerlogs`, `peerlog_entries`, `peer_content`, `peer_content_refs`, `peer_content_lines`, `chunk_cache` |
+| Pairing, preferences, and remote fetch | `roster`, `prefs`, `grants` |
+| Command forwarding | `forwardq`, `forwarddead`, `fwdcancels` |
+| Media processing | `variants`, `media_jobs`, `content_meta` |
+| 2.x import ID mapping | `import_ids` |
+
+v16 records a pending cleanup in `meta`. Botling applies all schema migrations, then handles the pending cleanup
+at startup. It saves every populated target table, its rows, and its indexes to one
+`server.db.unreferenced-tables-<UTC timestamp>-<UUID>.db` beside `server.db`. Empty or absent tables add no
+archive data. A fresh database creates no archive.
+
+The cleanup holds the SQLite write lock while copying synchronously, which can delay startup for large tables.
+The log records row counts per archived table and the archive size in bytes. Botling checks the staged SQLite file,
+syncs it, renames it and syncs the containing directory. It then drops the target tables and clears the pending
+marker in one transaction. If cleanup fails, the applied schema version stays current and the tables and marker
+stay available for a retry on the next open. A retry copies the current rows again, so a failure after publishing
+the archive can leave an additional complete archive file.
+
+### Recovering archived rows
+
+Open the archive directly with SQLite. `PRAGMA quick_check` should return `ok`, and `.tables` lists the
+populated tables that were recovered. Copy the archive as a file to keep a standalone copy of these tables.
+
+```sh
+sqlite3 -readonly '/path/to/server.db.unreferenced-tables-<timestamp>-<UUID>.db'
+```
+
+If you need the rows alongside other server data, use an offline working copy of `server.db`. In the archive
+shell, run `.schema <table>` to retrieve the table and index definitions. Open the working copy with `sqlite3 -bail`,
+attach the archive, then recreate each desired table with its saved definition. Copy the rows inside SQLite
+to preserve binary data and text containing NUL bytes. For example, for `prefs` on a v16 copy:
+
+```sql
+ATTACH DATABASE '/path/to/archive.db' AS retired;
+BEGIN IMMEDIATE;
+CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT, hlc TEXT, writer TEXT) WITHOUT ROWID;
+INSERT INTO main.prefs SELECT * FROM retired.prefs;
+COMMIT;
+DETACH DATABASE retired;
+```
+
+Recreate any saved indexes for the restored tables in the same transaction. The archive is for row recovery.
+A downgrade to 3.x requires a separate, full pre-migration backup of a schema that build supports. Paths in
+the archived rows may refer to files outside SQLite, such as media variants or peer chunks.

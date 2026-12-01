@@ -383,7 +383,7 @@ describe("an existing database", () => {
       }
       db.prepare("UPDATE streams SET head = 3, headHash = ? WHERE stream = ?").run(prev, A);
       db.exec("COMMIT");
-      expect(migrate(db)).toEqual([15]);
+      expect(migrate(db, MIGRATIONS.filter((m) => m.version <= 15))).toEqual([15]);
       expect(db.prepare("SELECT count(*) AS n FROM entries WHERE okey IS NOT NULL OR base IS NOT NULL").get()!.n).toBe(0);
       expect(readAll(db, A).entries).toEqual(old);
       expect(verifyStream(db, A)).toMatchObject({ ok: true });

@@ -4,7 +4,7 @@
 // verifies, readers behind the tail get a snap), the read models stay whole, the latest bot.updated / settings.updated
 // of the `srv:` stream stay available to `SummaryRows.reconcile`, it runs once, a stop or crash keeps the log whole, and
 // a low disk skips the VACUUM.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ import { REBASE_HANGING_SQL } from "../../src/server/log/log-store";
 import { Botlingd } from "../../src/server/botlingd";
 import type { BotlingdOptions } from "../../src/server/botlingd-config";
 import { pruneInBackground, PRUNED_KEY, runStartupVacuum, startBackgroundPrune, VACUUMED_KEY, type CompactionOptions, type PruneDeps, type PruneReport } from "../../src/server/store/compaction";
-import { LATEST_SCHEMA_VERSION, migrate, openServerStore, Writer, type Db, type WriterOptions } from "../../src/server/store";
+import { LATEST_SCHEMA_VERSION, listBackups, migrate, MIGRATIONS, openServerStore, schemaVersion, Writer, type Db, type WriterOptions } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
@@ -28,20 +28,22 @@ const SRV = "srv:s1" as StreamId;
 const dirs: string[] = [];
 const dbs: Db[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
+const diffStorageSchema = MIGRATIONS.filter(({ version }) => version <= 15);
+const upgradeFrom14 = MIGRATIONS.filter(({ version }) => version > 14).map(({ version }) => version);
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
   for (const db of dbs.splice(0)) if (db.isOpen) db.close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function open(): { db: Db; file: string; dir: string } {
+function open(migrations = MIGRATIONS): { db: Db; file: string; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "botling-compact-"));
   dirs.push(dir);
   const file = join(dir, "server.db");
   const db = openDb(file);
   dbs.push(db);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF; PRAGMA foreign_keys = ON;");
-  migrate(db);
+  migrate(db, migrations);
   return { db, file, dir };
 }
 
@@ -545,9 +547,9 @@ describe("when it runs at all", () => {
   });
 
   it("openServerStore does not prune and does not VACUUM while the prune is still to do, and opens at once", async () => {
-    const { dir, db } = open();
+    const { dir, db } = open(diffStorageSchema);
     fillBot(db, A, 400);
-    downgradeTo14(db); // one migration (v15) to apply
+    downgradeTo14(db); // apply v15 and later migrations
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     db.close();
     const lines: string[] = [];
@@ -555,7 +557,7 @@ describe("when it runs at all", () => {
     const store = await openServerStore(dir, { compaction: { ...SMALL, log: (text) => lines.push(text) } });
     try {
       expect(performance.now() - started).toBeLessThan(5_000);
-      expect(store.migrated).toEqual([15]);
+      expect(store.migrated).toEqual(upgradeFrom14);
       expect(store.meta(PRUNED_KEY)).toBeUndefined();
       expect(store.meta(VACUUMED_KEY)).toBeUndefined();
       const reader = store.openReader();
@@ -570,7 +572,7 @@ describe("when it runs at all", () => {
   });
 
   it("openServerStore VACUUMs once the prune is done, before the pre-migration backup, and a fresh file is left alone", async () => {
-    const { dir, db } = open();
+    const { dir, db } = open(diffStorageSchema);
     fillBot(db, A, 400);
     await prune(db, { keepEntries: 10 });
     downgradeTo14(db);
@@ -578,14 +580,20 @@ describe("when it runs at all", () => {
     db.close();
     const store = await openServerStore(dir, { compaction: SMALL });
     try {
-      expect(store.migrated).toEqual([15]);
+      expect(store.migrated).toEqual(upgradeFrom14);
       expect(store.meta(VACUUMED_KEY)).toBeDefined();
-      const reader = store.openReader();
+      const backups = listBackups(store.backupsDir, "pre-migration");
+      expect(backups).toHaveLength(1);
+      // Measure VACUUM in the backup it precedes. Dropping the retired tables later frees new pages.
+      const reader = openDb(backups[0], { readOnly: true });
       try {
+        expect(schemaVersion(reader)).toBe(14);
         expect(Number(reader.pragma("auto_vacuum"))).toBe(2);
         expect(Number(reader.pragma("freelist_count"))).toBe(0);
       } finally { reader.close(); }
-      expect(existsSync(join(dir, "backups"))).toBe(true);
+      // The live file keeps incremental auto_vacuum, so the pages freed by the table cleanup can be given back later.
+      const live = store.openReader();
+      try { expect(Number(live.pragma("auto_vacuum"))).toBe(2); } finally { live.close(); }
     } finally {
       await store.close();
     }
@@ -599,7 +607,7 @@ describe("when it runs at all", () => {
 
 describe("a v14 file upgraded to v15 (diff storage): the prune still runs and what it keeps reads back the same", () => {
   it("prunes after the upgrade; the chain verifies, kept entries read back exactly as before, diff rows were rebased", async () => {
-    const { dir, db } = open();
+    const { dir, db } = open(diffStorageSchema);
     // A real v14 file: whole bodies (short ones, never diffs), no okey/base columns.
     const short = (id: string, i: number): AppendItem => line("alpha", id, `v14 ${i}`, i < 7 ? "message.added" : "message.updated");
     tx(db, () => {
@@ -616,7 +624,7 @@ describe("a v14 file upgraded to v15 (diff storage): the prune still runs and wh
 
     const store = await openServerStore(dir, { compaction: false });
     try {
-      expect(store.migrated).toEqual([15]);
+      expect(store.migrated).toEqual(upgradeFrom14);
       // After the upgrade the same objects are written again, now as diffs (the bodies are big and change a little).
       await store.submit((tx2) => {
         for (let i = 0; i < 60; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}${i}`)]);

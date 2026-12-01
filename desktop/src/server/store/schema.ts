@@ -2,6 +2,7 @@
 // runs in its own BEGIN IMMEDIATE … COMMIT, so a crash during a migration leaves the previous version intact.
 // A migration is never edited once released: add the next one.
 import { randomUUID } from "node:crypto";
+import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-tables";
 import type { Db } from "./sqlite";
 
 export interface Migration {
@@ -370,6 +371,7 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec(V15);
     },
   },
+  unreferencedTablesMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
