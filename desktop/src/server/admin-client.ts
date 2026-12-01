@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { PendingRequests } from "../core/pending-requests";
 import type { FeSocket } from "../fe-link";
-import { unixDial } from "./unix-dial";
+import { unixDial } from "../fe-link/unix-dial";
 import { decodeFrame, encodeFrame, type AdminOp, type Message } from "../protocol";
 
 export interface CliIo {
