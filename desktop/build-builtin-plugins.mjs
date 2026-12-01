@@ -54,7 +54,7 @@ async function buildPlugin(root, source, folder, nodePaths, browser) {
   const parts = manifest.ccb ?? {};
   const config = readConfig(source);
   // build.json may also map imports onto other files (`alias`, from desktop/) and load other file types as text (`loaders`).
-  const alias = Object.fromEntries(Object.entries(config.alias ?? {}).map(([name, target]) => [name, resolve(root, target)]));
+  const alias = { ...Object.fromEntries(Object.entries(config.alias ?? {}).map(([name, target]) => [name, resolve(root, target)])), "@botling/plugin-sdk": join(root, "plugin-sdk/index.ts") };
   const shared = { bundle: true, legalComments: "eof", nodePaths, alias, loader: config.loaders ?? {} };
   if (parts.web) await build({ ...shared, entryPoints: [join(source, "src/web.ts")], format: "esm", target: browser, minify: true, outfile: join(folder, parts.web) });
   const native = config.nativeModules ?? [];

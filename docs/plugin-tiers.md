@@ -63,7 +63,7 @@ Mobile over public HTTPS is a possible phase 2 of the remote server and needs it
 The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 18, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
 
 - **Split out first** (small, Tier 2, rarely changed, little vendored code): `botling.deps`, `botling.whiteboard`, `botling.usage`. They prove the catalog flow.
-- **Wait for the plugin SDK** (`@botling/plugin-sdk`, not started): `botling.report`, `botling.catchup`, `botling.cards` (Tier 1, changing daily; splitting them now means every change touches two repos), and `botling.pin-area`, `botling.chat-extras`, `ccb-latex` (large vendored copies). They move when the SDK has cut the vendored copy to close to nothing.
+- **Wait for the plugin SDK** (`@botling/plugin-sdk`, skeleton in `desktop/plugin-sdk` (P14a)): `botling.report`, `botling.catchup`, `botling.cards` (Tier 1, changing daily; splitting them now means every change touches two repos), and `botling.pin-area`, `botling.chat-extras`, `ccb-latex` (large vendored copies). They move when the SDK has cut the vendored copy to close to nothing.
 - **Stay built in:** `botling.note`, `botling.board`, `botling.routines`, `botling.orchestration`, `botling.design`, and the Tier 2 plugins not named above (`botling.git`, `botling.terminal`, `botling.component-studio`, `botling.dev`) until someone decides otherwise.
 
 ## Governance Rules
