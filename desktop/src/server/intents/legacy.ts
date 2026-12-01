@@ -24,7 +24,10 @@
 import type { Command } from "../../contract";
 import { ContractError } from "../../contract";
 import { queueKey, type CmdBody, type Slot } from "../../protocol";
-import { checkTarget, cmdHash, SlotRefusal, requiredSlotScope, type Admission, type ApplyContext, type BegunEnd, type CmdResultMessage, type ReceiveOptions, type ReceiveStatus, type SlotEngine } from "../slots";
+import {
+  checkTarget, cmdHash, SlotRefusal, requiredSlotScope,
+  type Admission, type ApplyContext, type BegunEnd, type CmdResultMessage, type ReceiveOptions, type ReceiveStatus, type SlotEngine,
+} from "../slots";
 import { serverStreamOf, type TxScope, type TurnEngine } from "../effects";
 import { legacyReservation, LEGACY_OUTCOME_UNKNOWN } from "../slots/legacy-reservations";
 import { routeOf } from "./commands";
