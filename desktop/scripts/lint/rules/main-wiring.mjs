@@ -3,6 +3,7 @@
 import { fileAt, lineOf, makeResult, matching, stripComments } from "../lib.mjs";
 
 const M = "desktop/src/main/main.ts";
+const STARTUP = "desktop/src/main/startup.ts";
 const V3 = "desktop/src/main-v3/main.ts";
 const BROWSER_HOST = "desktop/src/main/browser-host.ts";
 
@@ -18,6 +19,9 @@ export default {
     const r = makeResult();
     const fail = r.router(PENDING);
     const main = fileAt(files, M);
+    const startup = fileAt(files, STARTUP);
+    if (!startup) fail("anchor", STARTUP, 1, "the main startup plan is missing");
+    const startupText = startup ? stripComments(startup.text) : "";
     if (!main) {
       fail("anchor", M, 1, `${M} is gone; update this rule to the new place of the code it guards`);
     } else {
@@ -33,12 +37,11 @@ export default {
 
       // Saved settings are read only after the core is started: asked before core.start() the core cannot answer.
       const readyAt = text.indexOf("app.whenReady().then(");
-      const body = readyAt === -1 ? "" : text.slice(readyAt);
-      const start = body.indexOf("core.start();");
-      if (start === -1) fail("settings-after-core-start", M, 1, "app.whenReady().then( body has no core.start();");
-      const reads = [...body.matchAll(/settings\.get"|applySavedSettings\(\)/g)];
-      if (readyAt !== -1 && reads.length === 0) fail("settings-after-core-start", M, 1, "the ready handler no longer applies the saved settings (applySavedSettings())");
-      for (const m of reads) if (start !== -1 && m.index < start) fail("settings-after-core-start", M, lineOf(main.text, readyAt + m.index), "settings.get / applySavedSettings() before core.start(): the core cannot answer yet");
+      if (!/app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(text) || /settings\.get"|applySavedSettings\(\)/.test(text.slice(readyAt))) fail("settings-after-core-start", M, 1, "the ready handler must leave reading settings to the startup plan");
+      const start = startupText.indexOf("core.start();");
+      const reads = [...startupText.matchAll(/settings\.get"|applySavedSettings\(\)/g)];
+      if (start === -1 || reads.length === 0) fail("settings-after-core-start", STARTUP, 1, "the startup plan must start the core and apply saved settings");
+      for (const m of reads) if (start !== -1 && m.index < start) fail("settings-after-core-start", STARTUP, lineOf(startupText, m.index), "settings.get / applySavedSettings() before core.start(): the core cannot answer yet");
       const saved = text.indexOf("function applySavedSettings");
       const savedBody = saved === -1 ? "" : text.slice(saved, matching(text, text.indexOf("{", saved)) + 1);
       if (!savedBody.includes('type: "settings.get"') || !savedBody.includes("applyAppTheme(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'applySavedSettings must send { type: "settings.get" } and call applyAppTheme(');
@@ -47,7 +50,7 @@ export default {
       const paint = text.indexOf("function paintBackgrounds");
       const paintBody = paint === -1 ? "" : text.slice(paint, matching(text, text.indexOf("{", paint)) + 1);
       if (!paintBody.includes("window.setBackgroundColor(color)") || !paintBody.includes("syncNativeEditorBackgrounds()")) fail("paint-chain", M, paint === -1 ? 1 : lineOf(main.text, paint), "paintBackgrounds must call window.setBackgroundColor(color) and syncNativeEditorBackgrounds()");
-      lacks("paint-chain", /nativeTheme\.on\("updated",\s*paintBackgrounds\)/, 'main must register nativeTheme.on("updated", paintBackgrounds)');
+      if (!/nativeTheme\.on\("updated",\s*paintBackgrounds\)/.test(startupText)) fail("paint-chain", STARTUP, 1, 'startup must register nativeTheme.on("updated", paintBackgrounds)');
       const theme = text.indexOf("function applyAppTheme");
       const themeBody = theme === -1 ? "" : text.slice(theme, matching(text, text.indexOf("{", theme)) + 1);
       if (!themeBody.includes("paintBackgrounds()")) fail("paint-chain", M, theme === -1 ? 1 : lineOf(main.text, theme), "applyAppTheme must call paintBackgrounds()");
@@ -57,23 +60,26 @@ export default {
       lacks("traffic-light", /titleBarStyle:\s*process\.platform === "darwin" \? "hiddenInset"/, 'the main window needs titleBarStyle: process.platform === "darwin" ? "hiddenInset"');
 
       // Permission checks use the one ownedContents helper (the app's own contents and the native editor host).
-      const harden = text.indexOf("function hardenSession");
-      const hardenBody = harden === -1 ? "" : text.slice(harden, matching(text, text.indexOf("{", harden)) + 1);
+      const harden = startupText.indexOf("function hardenSession");
+      const hardenBody = harden === -1 ? "" : startupText.slice(harden, matching(startupText, startupText.indexOf("{", harden)) + 1);
       const owned = hardenBody.match(/owned:\s*ownedContents\(contents\)/g) ?? [];
-      if (owned.length !== 2) fail("harden-owned", M, harden === -1 ? 1 : lineOf(main.text, harden), `hardenSession must pass owned: ownedContents(contents) to permissionAllowed exactly twice (found ${owned.length})`);
+      if (owned.length !== 2) fail("harden-owned", STARTUP, harden === -1 ? 1 : lineOf(startupText, harden), `hardenSession must pass owned: ownedContents(contents) to permissionAllowed exactly twice (found ${owned.length})`);
       const def = /const ownedContents\s*=[^\n]*/.exec(text)?.[0] ?? "";
       if (!def.includes("appContents.has(") || !def.includes("isNativeEditorHost(")) fail("harden-owned", M, 1, "ownedContents must be defined from appContents.has( and isNativeEditorHost(");
 
+      lacks("harden-owned", /createSessionHardener\(ownedContents,\s*permissionAllowed,\s*note\)/, "main must supply ownedContents to the session hardener");
+
       // Every window main makes stays hidden until it is ready to show.
-      const re = /new BrowserWindow\(/g;
       let windows = 0;
-      for (let m = re.exec(text); m; m = re.exec(text)) {
-        windows++;
-        const open = m.index + m[0].length - 1;
-        const arg = text.slice(open, matching(text, open, "(", ")") + 1);
-        if (!/\bshow:\s*false\b/.test(arg)) fail("window-show-false", M, lineOf(main.text, m.index), "new BrowserWindow without show: false (a window must not appear before it is told to)");
+      for (const [path, source] of [[M, text], [STARTUP, startupText]]) {
+        for (const m of source.matchAll(/new BrowserWindow\(/g)) {
+          windows++;
+          const open = m.index + m[0].length - 1;
+          const arg = source.slice(open, matching(source, open, "(", ")") + 1);
+          if (!/\bshow:\s*false\b/.test(arg)) fail("window-show-false", path, lineOf(source, m.index), "new BrowserWindow without show: false (a window must not appear before it is told to)");
+        }
       }
-      if (windows === 0) fail("window-show-false", M, 1, "no new BrowserWindow( found in main.ts any more; update this rule");
+      if (windows === 0) fail("window-show-false", STARTUP, 1, "no new BrowserWindow( found in main or startup; update this rule");
     }
 
     for (const p of [M, BROWSER_HOST]) {

@@ -120,16 +120,19 @@ test("renderer-wiring: column order mirrors App.tsx", () => {
 });
 
 test("main-wiring: startup order, paint chain, hardening, windows", () => {
+  const startup = "desktop/src/main/startup.ts";
   assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["  core.start();", "  applySavedSettings();\n  core.start();"])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["    applySavedSettings,", '    applySavedSettings: () => core.call({ type: "settings.get" }),'])), ["settings-after-core-start"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light"]);
   assert.deepEqual(keysAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["show: false", "show: true"])), ["window-show-false"]);
+  assert.deepEqual(keysAfter("main-wiring", M, append("new BrowserWindow({ show: true });")), ["window-show-false"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('import "../main/main";')), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append("const w = BrowserWindow;")), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('const lazy = require("../main/hidden-mode");')), []);

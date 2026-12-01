@@ -2,7 +2,7 @@ import { createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagra
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, net, type WebContents, type Session } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, net, type WebContents } from "electron";
 import { dirname, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -51,6 +51,7 @@ import { PROTOCOL_VERSION, type EventEnvelope, type UpdateView } from "../contra
 import { createMainCommandTable } from "./commands/registry";
 import { createPostHandler } from "./commands/post";
 import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
+import { createHiddenWindow, createSessionHardener, runStartup, startupPlan } from "./startup";
 
 // Startup milestones (startup-marks.ts), written to <logs>/startup.log once the log folder is known.
 const startup = new StartupMarks({ file: null });
@@ -380,21 +381,9 @@ function broadcast(event: EventEnvelope) {
   }
 }
 
-const hardened = new WeakSet<Session>();
 /** The app's own pages: its windows' shells, and the native chat view (the main chat) in them. */
 const ownedContents = (contents: WebContents | null | undefined) => !!contents && (appContents.has(contents.id) || isNativeEditorHost(contents));
-function hardenSession(target: Session) {
-  if (hardened.has(target)) return;
-  hardened.add(target);
-  target.setPermissionRequestHandler((contents, permission, callback, details) => {
-    const ok = permissionAllowed({ permission, owned: ownedContents(contents), requestingUrl: details?.requestingUrl ?? contents?.getURL() ?? "" });
-    if (!ok) note(`denied permission ${permission} for ${contents?.getURL() ?? "?"}`);
-    callback(ok);
-  });
-  target.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
-    permissionAllowed({ permission, owned: ownedContents(contents), requestingUrl: requestingOrigin }));
-  target.on("will-download", (event) => { event.preventDefault(); note("blocked a download"); });
-}
+const hardenSession = createSessionHardener(ownedContents, permissionAllowed, note);
 
 // ----------------------------------------------------------------------------------------------
 // IPC from the app's renderer
@@ -528,9 +517,9 @@ function traceFrameIdentity(frame:{processId:number;routingId:number;frameTreeNo
   try{return frame?{processId:frame.processId,routingId:frame.routingId,frameTreeNodeId:frame.frameTreeNodeId}:null;}catch{return null;}
 }
 function createWindow() {
-  const window = new BrowserWindow({
+  const window = createHiddenWindow(BrowserWindow, {
     width: 1120, height: 820, minWidth: 640, minHeight: 480,
-    title: "Botling", backgroundColor: windowBackground(appDark()), show: false,
+    title: "Botling", backgroundColor: windowBackground(appDark()),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
       preload: join(preloadDir, "preload.cjs"),
@@ -672,8 +661,8 @@ function serveApp() {
 
 /** A hidden window of the shot's, an app window (its host page talks to main as the app page does). */
 function shotWindow(size: { width: number; height: number }): BrowserWindow {
-  const window = new BrowserWindow({
-    width: size.width, height: size.height, useContentSize: true, show: false, paintWhenInitiallyHidden: true, backgroundColor: "#0E0E10",
+  const window = createHiddenWindow(BrowserWindow, {
+    width: size.width, height: size.height, useContentSize: true, paintWhenInitiallyHidden: true, backgroundColor: "#0E0E10",
     // The one window is resized per surface, and the tile page of `--sizes all` is about 3900px tall: not cut to the screen.
     enableLargerThanScreen: true,
     webPreferences: { preload: join(preloadDir, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true },
@@ -685,40 +674,46 @@ function shotWindow(size: { width: number; height: number }): BrowserWindow {
   return window;
 }
 
-app.whenReady().then(async () => {
-  startup.mark("app.ready");
-  applyMenu(shortcutOverrides);
-  // The app starts dark, as 1.x's windows (`preferredColorScheme(.dark)`), until the saved Settings → Appearance → App
-  // look arrives (applySavedSettings, once the core is started); pages and component frames that ask (prefers-color-scheme) follow it (Phase 5c).
-  nativeTheme.themeSource = "dark";
-  // A window's background (seen while resizing, before its page draws) follows the look, and so does the native chat view's
-  // (seen when it is shown again: after another window covered the app, or a shell overlay hid it). A browser tab's page view
-  // stays white (browser-host.ts): that is what a web page without a background of its own expects.
-  nativeTheme.on("updated", paintBackgrounds);
-  hardenSession(session.defaultSession);
-  serveApp();
-  if (shotMode) {
-    const giveUp = setTimeout(() => { process.stderr.write("Gave up: drawing took over 3 minutes.\n"); app.exit(3); }, 180_000);
-    void runShot(process.argv, shotWindow, (text) => process.stdout.write(text + "\n"), (text) => process.stderr.write(text + "\n"), (theme) => { nativeTheme.themeSource = theme; })
-      .then((code) => code, (error) => { process.stderr.write(`It could not draw: ${(error as Error).message}\n`); return 3; })
-      .then((code) => {
-        clearTimeout(giveUp);
-        try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* Chromium may still write its profile there */ }
-        app.exit(code);
-      });
-    return;
-  }
-  startup.mark("recovery.done");
-  if(traceContext){try{traceWriter=await InputTraceWriter.open(traceContext);}catch(error){note('Synthetic trace disabled: '+String(error));}}
-  app.on("activate", () => { if (!mainWindow) createWindow(); });
-  startup.mark("core.start");
-  core.start();
-  // Only now: asked before core.start() the core cannot answer, and the saved look and shortcuts were lost on every restart.
-  applySavedSettings();
-  createWindow();
-  checkForRelease();
-  setInterval(checkForRelease, CHECK_EVERY_MS).unref();
-});
+function startShot() {
+  const giveUp = setTimeout(() => { process.stderr.write("Gave up: drawing took over 3 minutes.\n"); app.exit(3); }, 180_000);
+  void runShot(process.argv, shotWindow, (text) => process.stdout.write(text + "\n"), (text) => process.stderr.write(text + "\n"), (theme) => { nativeTheme.themeSource = theme; })
+    .then((code) => code, (error) => { process.stderr.write(`It could not draw: ${(error as Error).message}\n`); return 3; })
+    .then((code) => {
+      clearTimeout(giveUp);
+      try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* Chromium may still write its profile there */ }
+      app.exit(code);
+    });
+}
+
+app.whenReady().then(runStartup(startupPlan(
+  {
+    markReady: () => startup.mark("app.ready"),
+    applyMenu: () => applyMenu(shortcutOverrides),
+    nativeTheme,
+    paintBackgrounds,
+    session,
+    hardenSession,
+    serveApp,
+    startShot: shotMode ? startShot : undefined,
+  },
+  {
+    markRecovered: () => startup.mark("recovery.done"),
+    registerActivate: () => { app.on("activate", () => { if (!mainWindow) createWindow(); }); },
+    markCoreStart: () => startup.mark("core.start"),
+    core,
+    applySavedSettings,
+    createWindow,
+    scheduleReleaseChecks: () => {
+      checkForRelease();
+      setInterval(checkForRelease, CHECK_EVERY_MS).unref();
+    },
+  },
+  traceContext ? {
+    open: () => InputTraceWriter.open(traceContext),
+    assign: (writer) => { traceWriter = writer; },
+    failed: (error) => note('Synthetic trace disabled: ' + String(error)),
+  } : undefined,
+)));
 
 app.on("second-instance", () => {
   const window=mainWindow;
