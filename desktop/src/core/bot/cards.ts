@@ -3,13 +3,10 @@ import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // (`componentNote`, `componentNotes`), the `<show>` cards of its chat (`updateCards`, `displayViews`, `previews`), a card's
 // commands and their approval (`componentCommand`, `componentApprove`, `componentDetail`, `pluginCommand`), `ccb.save`, and
 // the cards a plugin keeps (botling.board's pins, the Note tab's cards). It owns four fields: `cardNotes`, `componentList`,
-// `briefedComponents`, `componentsMayHaveChanged`. It follows the bridge convention of `core/bot/context.ts`: the moved
-// bodies are what they were in `Bot` and say `this.options`, `this.host.records`, `this.host.changed(...)`; the BRIDGE BLOCK below is
-// every name it borrows from the shared context; what it needs from the `Bot` itself is `CardsHost` (hosts.ts). `Bot` keeps a one-line delegate for every name moved here.
+// `briefedComponents`, `componentsMayHaveChanged`. `Bot` passes its `CardsHost` members and shared `BotContext`.
 import { componentNoJson, componentsKeptData } from "../prompt-arch/notes";
 import type { ApprovalAskView, Event, MessageView, ResultOf, WorkerCardView } from "../../contract";
 import type { Bot } from "../bot";
-import type { CardsHost } from "./hosts";
 import type { BotContext } from "./context";
 import { detailValues, type CommandStatus } from "../components/commands";
 import { APP_DRAWN, COMPONENT_LIMIT, componentRoles, countedComponents, safeName, type ComponentKnowledge, type ComponentLibrary } from "../components/library";
@@ -22,6 +19,9 @@ import type { BotOptions } from "./types";
 import { join } from "node:path";
 import { keepable, resolvePath } from "./view-functions";
 import { cardScriptCommand, readCards, splitCardWarning, cardWaiting, type CardShow } from "../worker-cards";
+
+/** The Bot members used by cards and components. */
+export type CardsHost = Readonly<Pick<Bot, "records" | "readOnly" | "changed" | "remove" | "updated" | "messageView">>;
 
 export class BotCards {
   constructor(private readonly host: CardsHost, private readonly ctx: BotContext) {}

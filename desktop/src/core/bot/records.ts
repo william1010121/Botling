@@ -11,11 +11,17 @@ import { HISTORY_LIMIT, isOpenQuestion, newId, toSwiftDate, type ChatRecord } fr
 import { interruptedNote, markCutOffTasksTold, stopBackgroundTasks } from "../background-tasks";
 import { ContractError, type Event, type MessageView, type ResultOf } from "../../contract";
 import type { Bot } from "../bot";
-import type { RecordsHost } from "./hosts";
 import type { Engine } from "../heads";
 import type { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type BotOptions, type StoredSpec } from "./types";
 import { messageView, union } from "./view-functions";
+
+/** The Bot members used by the chat log. */
+export type RecordsHost = Readonly<Pick<Bot, "shuttingDown" | "emit" | "updated">> & {
+  readonly delivery: Readonly<Pick<Bot["delivery"], "lineMediaStore">>;
+  readonly questions: Readonly<Pick<Bot["questions"], "refuseIfClosed">>;
+  readonly deliverTo: (...args: Parameters<Bot["deliverTo"]>) => Pick<ReturnType<Bot["deliverTo"]>, "id" | "messageId">;
+};
 
 export class BotRecords {
   constructor(private readonly host: RecordsHost, private readonly ctx: BotContext) {}

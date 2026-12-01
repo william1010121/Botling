@@ -3,8 +3,8 @@
 // "allow" rules, a worker's approval routed to its owner, and the user's pick (`choose`) or words (`answer`,
 // `answerQuestions`) on any question line. It owns the approvals and the rules the user has given; every other name its
 // bodies read is borrowed from the shared BotContext (the bridge block below: `options`, `store`, `owner`, `peers`,
-// `profile`, `sharesChat` ...) or from the `Bot` it belongs to through `this.host`, typed as the narrow `QuestionsHost`
-// (hosts.ts). `log` and `tellHead` go to the host on purpose: tests replace both on an instance
+// `profile`, `sharesChat` ...) or from the `Bot` it belongs to through `QuestionsHost`.
+// `log` and `tellHead` go to the bot on purpose: tests replace both on an instance
 // (`Object.assign(fake, { log, tellHead })`, `vi.spyOn(bot, "tellHead")`), and `tellHead` stays in `Bot`.
 // `add` keeps its one forwarder: a test calls `bot.questions.add(...)`.
 import { allowedAutoMode, allowedCodex, allowedCodexWorker, allowedForSubagent, autoModeAgain, autoModeDenied, deniedCodex, deniedWithWords } from "../prompt-arch/notes";
@@ -21,14 +21,24 @@ import type { Engine } from "../heads";
 import type { SubagentBook } from "../subagents";
 import type { BotStore } from "../store/bot-store";
 import type { Bot } from "../bot";
-import type { QuestionsHost } from "./hosts";
 import type { BotContext } from "./context";
 import type { BotOptions, Denial } from "./types";
+
+/** The Bot members used by approvals and answers, including their chat, worker and delivery paths. */
+export type QuestionsHost = Readonly<Pick<Bot,
+  | "records" | "head" | "problem" | "turn" | "shuttingDown" | "commandFolder"
+  | "conductor" | "appQuestions" | "appAnswers" | "cardPicks" | "conduct"
+  | "log" | "add" | "changed" | "updated" | "line" | "send" | "tellHead"
+>> & {
+  readonly workers: Readonly<Pick<Bot["workers"], "hostFacts">>;
+  readonly decisions: Readonly<Pick<Bot["decisions"], "resolveDecision">>;
+  readonly guests: Readonly<Pick<Bot["guests"], "forgetPicks">>;
+};
 
 export class BotQuestions {
   constructor(private readonly host: QuestionsHost, private readonly ctx: BotContext) {}
 
-  // ---- Bridge: the names borrowed from the shared context (one line each); what it needs from the `Bot` is `QuestionsHost` (hosts.ts) ----
+  // ---- Bridge: shared context (`ctx`) ----
   get options(): BotOptions { return this.ctx.options; }
   get store(): BotStore { return this.ctx.store; }
   get subagents(): SubagentBook { return this.ctx.subagents; }
