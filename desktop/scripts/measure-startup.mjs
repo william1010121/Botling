@@ -1,5 +1,5 @@
 // From desktop/ on the Linux test host: npm run build && node scripts/measure-startup.mjs --runs 10
-// Compare C24c flag off/on with --flag BOTLING_CHAT_<FLAG>=1. Every invocation starts with the same synthetic history.
+// Compare C24c flag off/on with --flag BOTLING_<NAME>=1. Every invocation starts with the same synthetic history.
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -16,7 +16,7 @@ const limitMs = 30_000;
 const stages = ["open the store", "identity", "core", "runtime and recovery", "plugin rows and content", "sessions", "listen"];
 const moduleMarker = "b10:module ";
 
-function fixtureEnv(root, dataDir, socket, flags) {
+function fixtureEnv(root, dataDir, socket) {
   return {
     HOME: root,
     XDG_CACHE_HOME: join(root, "cache"),
@@ -30,7 +30,6 @@ function fixtureEnv(root, dataDir, socket, flags) {
     BOTLING_AGENT: "fake",
     BOTLING_FAKE_CLI: join(fixture, "fake-claude.mjs"),
     BOTLING_FAKE_CODEX: join(fixture, "fake-codex.mjs"),
-    ...flags,
   };
 }
 
@@ -107,7 +106,7 @@ async function startOnce(env, probeFile) {
 export async function measureStartup({ runs = 10, flags = {}, traceModules = false } = {}) {
   if (!Number.isSafeInteger(runs) || runs < 1 || runs > 50) throw new Error("--runs expects 1–50");
   for (const [key, value] of Object.entries(flags)) {
-    if (!/^BOTLING_CHAT_[A-Z_]+$/.test(key) || !/^[01]$/.test(value)) throw new Error("--flag expects BOTLING_CHAT_<NAME>=0 or =1");
+    if (!/^BOTLING_[A-Z0-9_]+$/.test(key) || !/^[01]$/.test(value)) throw new Error("--flag expects BOTLING_<NAME>=0 or =1");
   }
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), "b10-"));
   // Sessions enforce the macOS socket limit even on Linux. Keep the socket separate on long TMPDIR paths.
@@ -115,7 +114,7 @@ export async function measureStartup({ runs = 10, flags = {}, traceModules = fal
   try {
     if (Buffer.byteLength(join(root, "s")) > 103) socketDir = mkdtempSync(join(realpathSync.native("/tmp"), "b10-"));
     const dataDir = join(root, "d");
-    const env = fixtureEnv(root, dataDir, join(socketDir, "s"), {});
+    const env = fixtureEnv(root, dataDir, join(socketDir, "s"));
     const seed = join(root, "seed.cjs");
     const probe = join(root, "probe.cjs");
     const { build } = await import("esbuild");
@@ -130,7 +129,8 @@ export async function measureStartup({ runs = 10, flags = {}, traceModules = fal
 
     const logFile = join(dataDir, "botlingd.log");
     const samples = [];
-    const runEnv = { ...env, ...flags };
+    // The fixture owns its data directory, socket and fake engine even when a caller passes --flag.
+    const runEnv = { ...flags, ...env };
     for (let index = 0; index < runs; index++) {
       rmSync(logFile);
       const { totalMs } = await startOnce(runEnv, probe);
@@ -169,9 +169,9 @@ async function main(args) {
     else if (args[index] === "--flag") {
       const flag = args[++index] ?? "";
       const equals = flag.indexOf("=");
-      if (equals < 0) throw new Error("--flag expects BOTLING_CHAT_<NAME>=0 or =1");
+      if (equals < 0) throw new Error("--flag expects BOTLING_<NAME>=0 or =1");
       options.flags[flag.slice(0, equals)] = flag.slice(equals + 1);
-    } else throw new Error("usage: node scripts/measure-startup.mjs [--runs N] [--trace-modules] [--flag BOTLING_CHAT_<NAME>=0|1]");
+    } else throw new Error("usage: node scripts/measure-startup.mjs [--runs N] [--trace-modules] [--flag BOTLING_<NAME>=0|1]");
   }
   const result = await measureStartup(options);
   const report = { total: summarize(result.samples.map(({ totalMs }) => totalMs)) };
