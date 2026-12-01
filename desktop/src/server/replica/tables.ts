@@ -1,23 +1,20 @@
 // A server's own `srv:<serverId>` table (protocol v1 §8.2, §7.3 `rows`; M3 step 6): keyed rows with `rev`, tombstones,
 // and catch-up by rev.
 //
-// - `rev` is the table's counter: the next rev is MAX(rev) + 1 of the stream, the rule M2's roster store already uses
-//   for its `audit:` rows (roster/store.ts `writeAudits`), so both writers share one counter. MAX(rev) never goes down:
-//   the tombstone purge keeps the row that holds the top rev.
+// - `rev` is the table's counter: `putRow` and `deleteRow` both use MAX(rev) + 1 for the stream.
+//   The tombstone purge keeps the row that holds the top rev.
 // - A delete is a tombstone: `deleted = 1`, and `body` keeps `{"deletedAt": ms}` (the server's own clock) so the purge
 //   knows its age; the wire form carries no body (`{key, rev, deleted: true}`). Tombstones older than 30 days are
 //   purged, and `meta.rowsPurged:<stream>` remembers the highest rev purged.
 // - Catch-up (`readCatchUp`): every row with `rev > after`, sorted by `rev`, read in one read transaction, as one
 //   batch (cut into `rows` frames sharing `after`/`to`, the last `more: false`); the reader's table then equals the
 //   owner's at `to`. A reader whose cursor is below the purge mark (it could miss a purged tombstone) or above `to`
-//   (the owner was restored to an older table) gets the whole table with `after: 0`, which replaces its copy
-//   (`applyRows`).
+//   (the server was restored to an older table) gets the whole table with `after: 0`, which replaces its copy.
 // - Writes go through `putRow` / `deleteRow` inside a writer command; an unchanged body is not written again (no new rev).
 //   `putRow` writes only the kinds this version knows (its own rows).
-// - Plan change N4: rows of a kind this version does not know (`plugin:<name>` from D52, later kinds) are kept, read,
-//   caught up and passed on verbatim, and ignored by what reads the known kinds; nothing here refuses or drops them.
+// - Catch-up sends stored rows without revalidating their bodies. Consumers select the row kinds they use.
 //
-// Only `rows` go to peers (M3 brief Q1); the `srv:` entry stream stays the local window's feed.
+// The front end receives `rows` for the attached server's own table alongside its `srv:` log feed.
 import { canonicalJson, type Cursor, type LogId, type MessageOf, type StreamId, type WireMessage } from "../../protocol";
 import { listRetired } from "../log/log-store";
 import { FRAME_LIMIT } from "../../protocol/frame";
@@ -159,8 +156,7 @@ export function readCatchUp(db: Db, stream: string, after: number, options: { fr
   return inRead(db, () => {
     const logId = tableLogId(db, stream);
     if (!logId) throw new Error(`readCatchUp: no stream ${stream}`);
-    // A copy of a peer's table (step 7) is at the owner's `to`, which can be above its own top row (a whole-table
-    // batch carries no tombstones): its head is kept in `streams.head` and passed in here.
+    // A supplied head overrides the highest stored row rev. The own-table feed uses the stored rev.
     const to = options.head ? options.head(db) : tableRev(db, stream);
     const whole = after > to || after < purgedRev(db, stream);
     const from = whole ? 0 : after;
@@ -219,7 +215,7 @@ export function applyRows(copy: TableCopy, parts: readonly Rows[]): TableCopy {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Own-table feed (single-machine): serves this server's own `srv:<self>` table rows to local front ends.
+// Own-table feed: serves this server's own `srv:<self>` table rows to attached front ends.
 
 /** How often the own table's rev is checked for rows written outside `notify`. */
 export const OWN_TABLE_POLL_MS = 1_000;

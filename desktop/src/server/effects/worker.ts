@@ -5,7 +5,6 @@
 //          turn   a turn kept aside in this process is released (the same core Turn); otherwise the engine starts it
 //                 from the row (chat.send: the user's text and ids; an answer's or routine's turn: its words and ids)
 //          remove the engine removes the bot (idempotent), then the row is `finished`
-//          callin the call-in runner (server/callin/guest.ts) runs the guest's turn and ends the row itself (M5-02b)
 //
 // A row is `started` (committed) before the engine is asked, so a turn is begun at most once: a crash after that makes
 // it `interrupted` at the next start (recovery.ts), never started again. The turn's row ends with its `turn.finished`

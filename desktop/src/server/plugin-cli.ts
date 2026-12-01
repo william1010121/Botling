@@ -1,6 +1,5 @@
 // `botlingd plugins` and `botlingd plugins grant <name> --tier read|request|write` (M5-14c), over the running botlingd's
-// local socket (pairing/admin-client.ts). The words are the user-approved ones of M5-14b / M5-14d; input and output are
-// injected, so tests drive the same code.
+// Unix socket (`admin-client.ts`). The command takes an injected client and I/O so tests can drive the same code.
 //
 //   plugins                               one line per plugin: <name>  <tier word>  (code <first 8 of the hash>[, carried
 //                                         from <old 8>][; asks more than code <old 8>: <what grew>; allow it again])
