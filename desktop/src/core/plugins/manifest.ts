@@ -5,6 +5,7 @@
 // one, as one shape with its contributions (contributions.ts). Loading still goes by `ccb` alone.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
+import { z } from "zod";
 import { legacyKey } from "../../contract/shortcuts";
 import { contributionApi, insidePlugin, readContributions, type Contribution, type FolderView } from "./contributions";
 
@@ -106,97 +107,101 @@ export const API_VERSION = { major: 2, minor: 9 } as const;
 /** The range a plugin that needs nothing newer declares (what Maintainer's new plugins and the library's own manifests say). */
 export const ENGINE_RANGE = `^${API_VERSION.major}.0.0`;
 
-// ---------------------------------------------------------------------------------------------
-// Decoding as Swift's JSONDecoder would: wrong types fail with where.
-
+// The install gate reports the first structural error, in field declaration order.
 class DecodeError extends Error {}
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const manifestObject = z.custom<Record<string, unknown>>((value) => !!value && typeof value === "object" && !Array.isArray(value));
+const isObject = (value: unknown): value is Record<string, unknown> => manifestObject.safeParse(value).success;
+const textValue = z.string();
+const textList = z.array(textValue);
+const requiredText = z.string({ error: (issue) => issue.input == null ? "missing" : undefined });
+const kernelName = textValue.regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/);
+
+function fields<S extends z.ZodRawShape>(shape: S) {
+  return z.preprocess((value) => {
+    const object = manifestObject.safeParse(value);
+    return object.success ? Object.fromEntries(Object.entries(object.data).filter(([, entry]) => entry != null)) : value;
+  }, z.object(shape));
+}
+
+/** JSON dictionaries validate in input order, including own keys Zod records skip. */
+function dictionary<T>(item: z.ZodType<T>, { required = false, omitProto = false } = {}) {
+  return z.unknown().transform((raw, ctx): Record<string, T> => {
+    const parsed = manifestObject.safeParse(raw);
+    if (!parsed.success) {
+      ctx.issues.push({ code: "custom", input: raw, message: required && raw == null ? "missing" : "wrong type" });
+      return z.NEVER;
+    }
+    const entries: [string, T][] = [];
+    for (const [key, value] of Object.entries(parsed.data)) {
+      const result = item.safeParse(value);
+      if (!result.success) {
+        const issue = result.error.issues[0]!;
+        ctx.issues.push({ code: "custom", input: value, path: [key, ...issue.path], message: issue.message });
+        return z.NEVER;
+      }
+      if (!omitProto || key !== "__proto__") entries.push([key, result.data]);
+    }
+    return Object.fromEntries(entries);
+  });
+}
+
+const optionalText = textValue.optional();
+const optionalTexts = textList.optional();
+const optionalFlag = z.boolean().optional();
+const setting = fields({
+  type: requiredText,
+  title: requiredText,
+  default: z.custom<JSONValue>().optional(), // Already decoded by JSON.parse. Preserve the value verbatim.
+  options: optionalTexts,
+  secret: optionalFlag,
+  env: optionalText,
+  hidden: optionalFlag,
+});
+const token = z.union([textValue, z.number().transform(String)]);
+const componentTokens = fields({
+  sets: dictionary(dictionary(token), { required: true, omitProto: true }),
+  setting: requiredText,
+}).transform(({ setting, sets }) => ({ setting, sets }));
+const command = { id: requiredText, title: requiredText };
+const ccbManifest = fields({
+  permissions: optionalTexts,
+  web: optionalText,
+  host: optionalText,
+  claude: optionalText,
+  styles: optionalTexts,
+  owns: z.unknown().transform((input) => {
+    if (!Array.isArray(input)) return undefined;
+    return [...new Set(input.filter((name): name is string => kernelName.safeParse(name).success))];
+  }).optional(),
+  contributes: fields({
+    commands: z.array(fields({ ...command, key: optionalText })).optional(),
+    settings: dictionary(setting, { omitProto: true }).optional(),
+    componentTokens: componentTokens.optional(),
+    components: optionalText,
+    panels: z.array(fields({ ...command, icon: optionalText })).optional(),
+  }).optional(),
+}).transform((parsed) => {
+  if (parsed.owns === undefined) delete parsed.owns;
+  return parsed;
+});
+const installManifest = fields({
+  name: requiredText,
+  version: requiredText,
+  displayName: optionalText,
+  description: optionalText,
+  license: optionalText,
+  engines: dictionary(textValue).optional(),
+  scripts: dictionary(textValue).optional(),
+  ccb: ccbManifest.optional(),
+});
 
 function decodeManifest(value: unknown): PluginManifest {
-  const at = (path: string[]) => path.join(".");
-  const need = (object: Record<string, unknown>, key: string, path: string[]): unknown => {
-    if (!(key in object) || object[key] === null) throw new DecodeError(`missing ${at([...path, key])}`);
-    return object[key];
-  };
-  const string = (value: unknown, path: string[]) => { if (typeof value !== "string") throw new DecodeError(`${at(path)} has the wrong type`); return value; };
-  const optString = (object: Record<string, unknown>, key: string, path: string[]) => (object[key] === undefined || object[key] === null ? undefined : string(object[key], [...path, key]));
-  const strings = (value: unknown, path: string[]) => { if (!Array.isArray(value)) throw new DecodeError(`${at(path)} has the wrong type`); return value.map((item, index) => string(item, [...path, String(index)])); };
-  const dict = (value: unknown, path: string[]) => { if (!isObject(value)) throw new DecodeError(`${at(path)} has the wrong type`); return value; };
-  if (!isObject(value)) throw new DecodeError("The given data was not a JSON object.");
-  const manifest: PluginManifest = { name: string(need(value, "name", []), ["name"]), version: string(need(value, "version", []), ["version"]) };
-  for (const key of ["displayName", "description", "license"] as const) { const v = optString(value, key, []); if (v !== undefined) manifest[key] = v; }
-  for (const key of ["engines", "scripts"] as const) {
-    if (value[key] === undefined || value[key] === null) continue;
-    const object = dict(value[key], [key]);
-    manifest[key] = Object.fromEntries(Object.entries(object).map(([k, v]) => [k, string(v, [key, k])]));
-  }
-  if (value.ccb !== undefined && value.ccb !== null) {
-    const ccb = dict(value.ccb, ["ccb"]);
-    const out: NonNullable<PluginManifest["ccb"]> = {};
-    if (ccb.permissions != null) out.permissions = strings(ccb.permissions, ["ccb", "permissions"]);
-    for (const key of ["web", "host", "claude"] as const) { const v = optString(ccb, key, ["ccb"]); if (v !== undefined) out[key] = v; }
-    if (ccb.styles != null) out.styles = strings(ccb.styles, ["ccb", "styles"]);
-    if (Array.isArray(ccb.owns)) out.owns = [...new Set(ccb.owns.filter((name): name is string => typeof name === "string" && KERNEL_NAME.test(name)))];
-    if (ccb.contributes != null) {
-      const c = dict(ccb.contributes, ["ccb", "contributes"]);
-      const contributes: NonNullable<NonNullable<PluginManifest["ccb"]>["contributes"]> = {};
-      const path = ["ccb", "contributes"];
-      if (c.commands != null) {
-        if (!Array.isArray(c.commands)) throw new DecodeError(`${at([...path, "commands"])} has the wrong type`);
-        contributes.commands = c.commands.map((item, index) => {
-          const p = [...path, "commands", String(index)];
-          const command = dict(item, p);
-          const out: PluginCommand = { id: string(need(command, "id", p), [...p, "id"]), title: string(need(command, "title", p), [...p, "title"]) };
-          const key = optString(command, "key", p);
-          if (key !== undefined) out.key = key;
-          return out;
-        });
-      }
-      if (c.settings != null) {
-        const settings = dict(c.settings, [...path, "settings"]);
-        contributes.settings = {};
-        for (const [name, raw] of Object.entries(settings)) {
-          const p = [...path, "settings", name];
-          const setting = dict(raw, p);
-          const out: PluginSetting = { type: string(need(setting, "type", p), [...p, "type"]), title: string(need(setting, "title", p), [...p, "title"]) };
-          if (setting.default !== undefined && setting.default !== null) out.default = setting.default as JSONValue;
-          if (setting.options != null) out.options = strings(setting.options, [...p, "options"]);
-          if (setting.secret != null) { if (typeof setting.secret !== "boolean") throw new DecodeError(`${at([...p, "secret"])} has the wrong type`); out.secret = setting.secret; }
-          const env = optString(setting, "env", p);
-          if (env !== undefined) out.env = env;
-          if (setting.hidden != null) { if (typeof setting.hidden !== "boolean") throw new DecodeError(`${at([...p, "hidden"])} has the wrong type`); out.hidden = setting.hidden; }
-          contributes.settings[name] = out;
-        }
-      }
-      if (c.componentTokens != null) {
-        const p = [...path, "componentTokens"];
-        const given = dict(c.componentTokens, p);
-        const sets: Record<string, Record<string, string>> = {};
-        for (const [value, raw] of Object.entries(dict(need(given, "sets", p), [...p, "sets"]))) {
-          const set = dict(raw, [...p, "sets", value]);
-          // A number is spelled as written (1.4); the names and values are checked where they are used (`cleanTokens`).
-          sets[value] = Object.fromEntries(Object.entries(set).map(([name, token]) => [name, typeof token === "number" && Number.isFinite(token) ? String(token) : string(token, [...p, "sets", value, name])]));
-        }
-        contributes.componentTokens = { setting: string(need(given, "setting", p), [...p, "setting"]), sets };
-      }
-      const components = optString(c, "components", path);
-      if (components !== undefined) contributes.components = components;
-      if (c.panels != null) {
-        if (!Array.isArray(c.panels)) throw new DecodeError(`${at([...path, "panels"])} has the wrong type`);
-        contributes.panels = c.panels.map((item, index) => {
-          const p = [...path, "panels", String(index)];
-          const panel = dict(item, p);
-          const out: PluginPanel = { id: string(need(panel, "id", p), [...p, "id"]), title: string(need(panel, "title", p), [...p, "title"]) };
-          const icon = optString(panel, "icon", p);
-          if (icon !== undefined) out.icon = icon;
-          return out;
-        });
-      }
-      out.contributes = contributes;
-    }
-    manifest.ccb = out;
-  }
-  return manifest;
+  const result = installManifest.safeParse(value);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0]!;
+  const path = issue.path.join(".");
+  if (!path) throw new DecodeError("The given data was not a JSON object.");
+  throw new DecodeError(issue.message === "missing" ? `missing ${path}` : `${path} has the wrong type`);
 }
 
 /** Reads and checks a plugin folder: its manifest, or the problems (`PluginRegistry.load`). */
@@ -209,8 +214,6 @@ export function loadPlugin(folder: string, origin: PluginOrigin = "incoming"): {
     return { ok: false, problems: ["package.json could not be read."] };
   }
 }
-
-const inside = (path: string) => !path.startsWith("/") && !path.split("/").includes("..");
 
 /** Pre-install static gate (ADR-006 M6): the largest an image file in a plugin folder may be. */
 export const MAX_IMAGE_BYTES = 512 * 1024;
@@ -365,13 +368,13 @@ export function checkPluginIssues(folder: string, origin: PluginOrigin = "incomi
   }
   for (const [label, path] of [["web", ccb.web], ["host", ccb.host], ["claude", ccb.claude], ["contributes.components", ccb.contributes?.components]] as const) {
     if (path === undefined) continue;
-    if (!inside(path)) add("PATH_OUTSIDE_FOLDER", `${label} "${path}" must be a relative path inside the plugin folder.`);
+    if (!insidePlugin(path)) add("PATH_OUTSIDE_FOLDER", `${label} "${path}" must be a relative path inside the plugin folder.`);
     else if (!existsSync(join(folder, path))) add("PATH_MISSING", `${label} points to "${path}", which does not exist.`);
   }
   if (ccb.claude !== undefined && !existsSync(join(folder, ccb.claude, ".claude-plugin", "plugin.json"))) {
     add("CLAUDE_PLUGIN_JSON_MISSING", `The Claude part "${ccb.claude}" must contain .claude-plugin/plugin.json.`);
   }
-  for (const style of ccb.styles ?? []) if (!inside(style) || !existsSync(join(folder, style))) add("STYLE_MISSING", `"${style}" in styles does not exist.`);
+  for (const style of ccb.styles ?? []) if (!insidePlugin(style) || !existsSync(join(folder, style))) add("STYLE_MISSING", `"${style}" in styles does not exist.`);
   for (const permission of ccb.permissions ?? []) {
     if (!PERMISSION_NAMES.includes(permission)) add("PERMISSION_UNKNOWN", `Unknown permission "${permission}" (allowed: ${PERMISSION_NAMES.join(", ")}).`);
   }
@@ -543,8 +546,6 @@ export interface KernelFields {
 /** The highest kernel field version this Botling reads. */
 export const KERNEL_FIELDS_VERSION = 1;
 
-const KERNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-
 /**
  * The kernel fields of a package.json: null for a third-party plugin (ignored), for a built-in without `kernel`, or for
  * one whose `kernel` this Botling does not read; never throws. A wrong entry is left out and named in `problems`
@@ -569,8 +570,9 @@ export function readKernelFields(value: unknown, builtIn: boolean): { fields: Ke
     if (!Array.isArray(list)) { problems.push(`${format}.${group}.${key} has the wrong type.`); return []; }
     const out: string[] = [];
     for (const name of list) {
-      if (typeof name !== "string" || !KERNEL_NAME.test(name)) problems.push(`${format}.${group}.${key} has a name that is not one: ${JSON.stringify(name)}.`);
-      else if (!out.includes(name)) out.push(name);
+      const parsed = kernelName.safeParse(name);
+      if (!parsed.success) problems.push(`${format}.${group}.${key} has a name that is not one: ${JSON.stringify(name)}.`);
+      else if (!out.includes(parsed.data)) out.push(parsed.data);
     }
     return out;
   };
