@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import { withFileLock, writeFileAtomic } from "./durable/atomic";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
 import { watchCommand } from "./routine-watch";
+import { parseCronFields, type CronFields } from "../contract/cron";
 
 // ------------------------------------------------------------------------------------------------
 // Time in a zone
@@ -79,35 +80,28 @@ const sameDay = (a: LocalParts, b: LocalParts) => a.year === b.year && a.month =
 export class CronSchedule {
   private constructor(
     readonly text: string,
-    private minutes: Set<number>, private hours: Set<number>, private days: Set<number>, private months: Set<number>, private weekdays: Set<number>,
-    private daysRestricted: boolean, private weekdaysRestricted: boolean,
+    private readonly fields: CronFields,
   ) {}
 
   static parse(text: string): CronSchedule | null {
-    const fields = text.split(/\s+/).filter(Boolean);
-    if (fields.length !== 5) return null;
-    const minutes = values(fields[0]!, 0, 59);
-    const hours = values(fields[1]!, 0, 23);
-    const days = values(fields[2]!, 1, 31);
-    const months = values(fields[3]!, 1, 12);
-    const weekdays = values(fields[4]!, 0, 7);
-    if (!minutes || !hours || !days || !months || !weekdays) return null;
-    if (weekdays.has(7)) weekdays.add(0);
-    return new CronSchedule(fields.join(" "), minutes, hours, days, months, weekdays, fields[2] !== "*", fields[4] !== "*");
+    const fields = parseCronFields(text);
+    if (fields === null) return null;
+    const normalized = [fields.minute, fields.hour, fields.dom, fields.month, fields.dow].join(" ");
+    return new CronSchedule(normalized, fields);
   }
 
   private dayMatches(parts: LocalParts): boolean {
-    const day = this.days.has(parts.day);
-    const weekday = this.weekdays.has(parts.weekday);
-    if (this.daysRestricted && this.weekdaysRestricted) return day || weekday;
-    if (this.daysRestricted) return day;
-    if (this.weekdaysRestricted) return weekday;
+    const day = this.fields.days.has(parts.day);
+    const weekday = this.fields.weekdays.has(parts.weekday);
+    if (this.fields.daysRestricted && this.fields.weekdaysRestricted) return day || weekday;
+    if (this.fields.daysRestricted) return day;
+    if (this.fields.weekdaysRestricted) return weekday;
     return true;
   }
 
   matches(ms: number, zone: string | null): boolean {
     const parts = localParts(ms, zone);
-    return this.minutes.has(parts.minute) && this.hours.has(parts.hour) && this.months.has(parts.month) && this.dayMatches(parts);
+    return this.fields.minutes.has(parts.minute) && this.fields.hours.has(parts.hour) && this.fields.months.has(parts.month) && this.dayMatches(parts);
   }
 
   /** The latest minute at or before `now` on `now`'s local day when this runs (`lastTime(atOrBefore:notBefore: startOfDay)`). */
@@ -117,9 +111,9 @@ export class CronSchedule {
     for (let guard = 0; guard < 2_000; guard++) {
       const parts = localParts(minute, zone);
       if (!sameDay(parts, today)) return null;
-      if (!this.months.has(parts.month) || !this.dayMatches(parts)) return null; // The whole day cannot match.
-      if (!this.hours.has(parts.hour)) { minute -= (parts.minute + 1) * MINUTE; continue; }
-      if (this.minutes.has(parts.minute)) return minute;
+      if (!this.fields.months.has(parts.month) || !this.dayMatches(parts)) return null; // The whole day cannot match.
+      if (!this.fields.hours.has(parts.hour)) { minute -= (parts.minute + 1) * MINUTE; continue; }
+      if (this.fields.minutes.has(parts.minute)) return minute;
       minute -= MINUTE;
     }
     return null;
@@ -131,9 +125,9 @@ export class CronSchedule {
     const limit = after + 366 * 24 * 3600_000;
     while (time <= limit) {
       const parts = localParts(time, zone);
-      if (!this.months.has(parts.month) || !this.dayMatches(parts)) { time += ((23 - parts.hour) * 60 + (60 - parts.minute)) * MINUTE; continue; }
-      if (!this.hours.has(parts.hour)) { time += (60 - parts.minute) * MINUTE; continue; }
-      if (this.minutes.has(parts.minute)) return time;
+      if (!this.fields.months.has(parts.month) || !this.dayMatches(parts)) { time += ((23 - parts.hour) * 60 + (60 - parts.minute)) * MINUTE; continue; }
+      if (!this.fields.hours.has(parts.hour)) { time += (60 - parts.minute) * MINUTE; continue; }
+      if (this.fields.minutes.has(parts.minute)) return time;
       time += MINUTE;
     }
     return null;
@@ -141,54 +135,27 @@ export class CronSchedule {
 
   /** `HH:mm` when it runs once a day at one time; null otherwise. */
   get dailyTime(): { hour: number; minute: number } | null {
-    if (this.minutes.size !== 1 || this.hours.size !== 1) return null;
-    return { hour: [...this.hours][0]!, minute: [...this.minutes][0]! };
+    if (this.fields.minutes.size !== 1 || this.fields.hours.size !== 1) return null;
+    return { hour: [...this.fields.hours][0]!, minute: [...this.fields.minutes][0]! };
   }
 
   /** "Every day 08:15", "Weekdays 09:00", or the cron fields (English: 2.0's page is in English). */
   get description(): string {
-    const fields = this.text.split(" ");
+    const { dom, month, dow, weekdays } = this.fields;
     const time = this.dailyTime;
-    if (!time || fields[2] !== "*" || fields[3] !== "*") return this.text;
+    if (!time || dom !== "*" || month !== "*") return this.text;
     const clock = `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
-    switch (fields[4]) {
+    switch (dow) {
       case "*": return `Every day ${clock}`;
       case "1-5": return `Weekdays ${clock}`;
       case "0,6": case "6,0": case "6-7": return `Weekends ${clock}`;
       default: {
         const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        return `${[...this.weekdays].filter((day) => day !== 7).sort((a, b) => a - b).map((day) => names[day]).join(", ")} ${clock}`;
+        return `${[...weekdays].sort((a, b) => a - b).map((day) => names[day]).join(", ")} ${clock}`;
       }
     }
   }
 }
-
-function values(field: string, low: number, high: number): Set<number> | null {
-  const result = new Set<number>();
-  for (const part of field.split(",")) {
-    const pieces = part.split("/");
-    if (pieces.length > 2) return null;
-    const step = pieces.length === 2 ? int(pieces[1]!) : 1;
-    if (step === null || step <= 0) return null;
-    let from: number, to: number;
-    const head = pieces[0]!;
-    if (head === "*") { from = low; to = high; }
-    else if (head.includes("-")) {
-      const [a, b] = head.split("-");
-      const x = int(a ?? ""), y = int(b ?? "");
-      if (x === null || y === null || x > y || x < low || y > high || head.split("-").length !== 2) return null;
-      from = x; to = y;
-    } else {
-      const single = int(head);
-      if (single === null || single < low || single > high) return null;
-      from = single; to = pieces.length === 2 ? high : single;
-    }
-    for (let value = from; value <= to; value += step) result.add(value);
-  }
-  return result.size ? result : null;
-}
-
-const int = (text: string): number | null => (/^\d+$/.test(text) ? Number(text) : null);
 
 // ------------------------------------------------------------------------------------------------
 // routines.cron
