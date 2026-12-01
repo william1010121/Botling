@@ -63,6 +63,9 @@ it("refuses directories as pinned content or previews", async () => {
 });
 
 it("serves previews and pinned copies with the default CSP, nosniff and no-store", async () => {
+  expect(PREVIEW_CSP).toContain("sandbox allow-scripts");
+  expect(PREVIEW_CSP).not.toContain("allow-same-origin");
+
   const path = join(dir, "page.html");
   writeFileSync(path, "<p>preview</p>");
   const preview = await previewResponse(path, head());
@@ -80,6 +83,7 @@ it("returns the exact range status, headers and bytes for copies and path pins",
   writeFileSync(path, content);
   const cases = [
     { range: undefined, status: 200, contentRange: null, length: "10", body: content },
+    { range: "bytes=0-4", status: 206, contentRange: "bytes 0-4/10", length: "5", body: "01234" },
     { range: "bytes=5-100", status: 206, contentRange: "bytes 5-9/10", length: "5", body: "56789" },
     { range: "bytes=9-9", status: 206, contentRange: "bytes 9-9/10", length: "1", body: "9" },
     { range: "bytes=-3", status: 206, contentRange: "bytes 7-9/10", length: "3", body: "789" },
