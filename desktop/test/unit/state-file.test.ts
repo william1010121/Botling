@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { constants, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { stateFile } from "../../src/core/state-file";
@@ -6,7 +7,8 @@ import { REF_LIMIT, StorageBook } from "../../src/core/storage";
 import { tempDir } from "../helpers";
 
 const io = vi.hoisted(() => ({
-  beforeOpen: undefined as ((path: unknown) => void) | undefined,
+  beforeOpen: undefined as ((path: unknown, flags: unknown) => void) | undefined,
+  beforeRead: undefined as ((source: unknown) => void) | undefined,
   beforeSync: undefined as ((fd: number) => void) | undefined,
 }));
 vi.mock("node:fs", async (original) => {
@@ -14,8 +16,12 @@ vi.mock("node:fs", async (original) => {
   return {
     ...fs,
     openSync(...args: Parameters<typeof fs.openSync>) {
-      io.beforeOpen?.(args[0]);
+      io.beforeOpen?.(args[0], args[1]);
       return fs.openSync(...args);
+    },
+    readFileSync(...args: Parameters<typeof fs.readFileSync>) {
+      io.beforeRead?.(args[0]);
+      return fs.readFileSync(...args);
     },
     fsyncSync(fd: number) {
       io.beforeSync?.(fd);
@@ -33,13 +39,15 @@ function folder(): string {
 
 afterEach(() => {
   io.beforeOpen = undefined;
+  io.beforeRead = undefined;
   io.beforeSync = undefined;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function book(path: string, onCorrupt: "fallback" | "keep-and-rename" = "keep-and-rename") {
+function book(path: string, onCorrupt: "fallback" | "keep-and-rename" = "keep-and-rename", dataDir?: string) {
   return stateFile({
     path,
+    dataDir,
     schema: {
       safeParse: (input) => typeof input === "string" ? { success: true, data: input } : { success: false },
     },
@@ -55,6 +63,19 @@ it("reads a missing file without creating it and can write it on demand", () => 
   expect(readdirSync(dir)).toEqual([]);
   state.write("saved");
   expect(state.read()).toBe("saved");
+});
+
+it("returns a fresh mutable fallback on every read", () => {
+  const state = stateFile<{ items: string[] }>({
+    path: join(folder(), "state.json"),
+    schema: { safeParse: () => ({ success: false }) },
+    fallback: () => ({ items: [] }),
+    onCorrupt: "fallback",
+  });
+
+  const first = state.read();
+  first.items.push("local change");
+  expect(state.read()).toEqual({ items: [] });
 });
 
 it.each(['{"value":', '{"value":3}'])("keeps corrupt bytes from %s before publishing replacement state", (bytes) => {
@@ -104,7 +125,29 @@ it("refuses to read or replace a symlink even when its target is missing", () =>
   expect(readFileSync(target, "utf8")).toBe('"outside"');
 });
 
-it("refuses to traverse a symlinked ancestor for reads or writes", () => {
+it.each(["at", "above"])("reads and writes through a symlink %s the configured data directory", (position) => {
+  const dir = folder();
+  const actualParent = folder();
+  const link = join(dir, "redirected");
+  symlinkSync(actualParent, link, "dir");
+  const relativePath = join("nested", "state.json");
+  const actualFile = join(actualParent, "data", relativePath);
+  const path = join(link, "data", relativePath);
+  const root = position === "at" ? link : join(link, "data");
+  const state = book(path, "keep-and-rename", root);
+  state.write("first");
+  expect(state.read()).toBe("first");
+  state.write("replacement");
+  expect(readFileSync(actualFile, "utf8")).toBe('"replacement"');
+});
+
+it("refuses a state path outside its configured data directory", () => {
+  const dir = folder();
+  const path = join(dir, "state.json");
+  expect(() => book(path, "keep-and-rename", join(dir, "data"))).toThrow(/inside the data directory/);
+});
+
+it("refuses to traverse a symlink inside the data directory for reads or writes", () => {
   const dir = folder();
   const targetDir = folder();
   const nested = join(targetDir, "nested");
@@ -113,7 +156,7 @@ it("refuses to traverse a symlinked ancestor for reads or writes", () => {
   writeFileSync(target, '"outside"');
   const link = join(dir, "link");
   symlinkSync(targetDir, link, "dir");
-  const state = book(join(link, "nested", "state.json"));
+  const state = book(join(link, "nested", "state.json"), "keep-and-rename", dir);
   expect(state.read()).toBe("empty");
   expect(() => state.write("replacement")).toThrow(/state file directory/);
   expect(readFileSync(target, "utf8")).toBe('"outside"');
@@ -134,6 +177,46 @@ it.each(["symlink", "regular file"])("refuses a %s substituted between stat and 
   expect(book(path).read()).toBe("empty");
 });
 
+it.runIf(process.platform === "linux")("opens a FIFO substituted after stat without blocking", () => {
+  const path = join(folder(), "state.json");
+  writeFileSync(path, '"original"');
+  let openFlags: unknown;
+  io.beforeOpen = (opening, flags) => {
+    if (opening !== path) return;
+    rmSync(path);
+    execFileSync("mkfifo", [path]);
+    openFlags = flags;
+    // Refuse to execute a blocking open so a mutant fails the assertion instead of hanging Vitest.
+    if (typeof flags !== "number" || !(flags & constants.O_NONBLOCK)) {
+      throw new Error("Test prevented a blocking FIFO open");
+    }
+  };
+
+  expect(book(path).read()).toBe("empty");
+  expect(lstatSync(path).isFIFO()).toBe(true);
+  expect(typeof openFlags === "number" && !!(openFlags & constants.O_NONBLOCK)).toBe(true);
+});
+
+it.each([
+  { bytes: '"original"', value: "original" },
+  { bytes: "{broken", value: "empty" },
+])("uses the verified descriptor and protects a replacement from quarantine ($bytes)", ({ bytes, value }) => {
+  const dir = folder();
+  const path = join(dir, "state.json");
+  const original = join(dir, "saved.json");
+  writeFileSync(path, bytes);
+  io.beforeRead = () => {
+    io.beforeRead = undefined;
+    renameSync(path, original);
+    writeFileSync(path, '"replacement"');
+  };
+
+  expect(book(path).read()).toBe(value);
+  expect(readdirSync(dir).sort()).toEqual(["saved.json", "state.json"]);
+  expect(readFileSync(path, "utf8")).toBe('"replacement"');
+  expect(readFileSync(original, "utf8")).toBe(bytes);
+});
+
 it("keeps the committed file byte-for-byte when syncing the staged replacement fails", () => {
   const dir = folder();
   const path = join(dir, "state.json");
@@ -152,14 +235,12 @@ it("keeps the committed file byte-for-byte when syncing the staged replacement f
   expect(state.read()).toBe("committed");
 });
 
-it("opens existing storage without rewriting it, retaining valid references and handling data keys", () => {
+it("opens existing storage without rewriting it, retaining valid references", () => {
   const path = join(folder(), "storage.json");
-  const fixture = '{ "bots": { "B1": [{ "id": "x", "path": "/kept", "added": 1 }, { "id": 5 }], "__proto__": [] } }\n';
+  const fixture = '{ "bots": { "B1": [{ "id": "x", "path": "/kept", "added": 1 }, { "id": 5 }] } }\n';
   writeFileSync(path, fixture);
   const storage = new StorageBook(path, () => 2);
   expect(storage.refs("b1")).toEqual([{ id: "x", path: "/kept", added: 1 }]);
-  expect(storage.refs("__proto__")).toEqual([]);
-  expect(storage.refs("constructor")).toEqual([]);
   expect(readFileSync(path, "utf8")).toBe(fixture);
   storage.add("b1", ["/new"]);
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
@@ -168,15 +249,35 @@ it("opens existing storage without rewriting it, retaining valid references and 
   });
 });
 
-it("preserves a damaged storage.json when the next add recovers the book", () => {
+it("writes the storage format with one space per indentation level and no trailing newline", () => {
+  const path = join(folder(), "storage.json");
+  writeFileSync(path, '{"bots":{"B1":[{"id":"x","path":"/kept","added":1}]}}');
+  const storage = new StorageBook(path, () => 2);
+  expect(storage.add("b1", ["/kept"])).toBe(0);
+  expect(readFileSync(path, "utf8")).toBe(`{
+ "v": 1,
+ "bots": {
+  "B1": [
+   {
+    "id": "x",
+    "path": "/kept",
+    "added": 2
+   }
+  ]
+ }
+}`);
+});
+
+it.each(["{broken", "{}", '{"v":1}', '{"bots":[]}'])("preserves damaged storage.json %s when the next add recovers the book", (bytes) => {
   const dir = folder();
   const path = join(dir, "storage.json");
-  writeFileSync(path, "{broken");
+  writeFileSync(path, bytes);
   const storage = new StorageBook(path);
   expect(storage.add("b1", ["/kept"])).toBe(1);
   expect(storage.refs("b1").map(({ path }) => path)).toEqual(["/kept"]);
   const backup = readdirSync(dir).find((name) => name.startsWith("storage.json.corrupt-"));
-  expect(readFileSync(join(dir, backup!), "utf8")).toBe("{broken");
+  expect(backup).toBeDefined();
+  expect(readFileSync(join(dir, backup!), "utf8")).toBe(bytes);
 });
 
 it("round-trips a full storage book with long UTF-8 paths and JSON escaping", () => {

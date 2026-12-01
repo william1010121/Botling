@@ -163,20 +163,19 @@ interface StorageData {
   bots: Record<string, StorageRef[]>;
 }
 
+function emptyStorage(): StorageData {
+  return { v: 1, bots: Object.create(null) as StorageData["bots"] };
+}
+
 function storageSchema(value: unknown) {
   const bots = (value as { bots?: unknown } | undefined)?.bots;
   if (!bots || typeof bots !== "object" || Array.isArray(bots)) return { success: false } as const;
 
-  const entries: [string, StorageRef[]][] = [];
+  const data = emptyStorage();
   for (const [botId, refs] of Object.entries(bots)) {
-    if (Array.isArray(refs)) entries.push([botId, refs.filter(isRef)]);
+    if (Array.isArray(refs)) data.bots[botId] = refs.filter(isRef);
   }
-  const data: StorageData = { v: 1, bots: Object.fromEntries(entries) };
   return { success: true, data } as const;
-}
-
-function refsOf(bots: StorageData["bots"], key: string): StorageRef[] {
-  return Object.hasOwn(bots, key) ? bots[key]! : [];
 }
 
 /** The per-bot references in storage.json. Invalid reference entries are dropped as before. */
@@ -187,7 +186,7 @@ export class StorageBook {
     this.state = stateFile<StorageData>({
       path: file,
       schema: { safeParse: storageSchema },
-      fallback: () => ({ v: 1, bots: {} }),
+      fallback: emptyStorage,
       onCorrupt: "keep-and-rename",
       space: 1,
     });
@@ -199,14 +198,14 @@ export class StorageBook {
   }
 
   refs(botId: string): StorageRef[] {
-    return refsOf(this.state.read().bots, botId.toUpperCase());
+    return this.state.read().bots[botId.toUpperCase()] ?? [];
   }
 
   /** Remembers absolute paths for a bot (a path it has already moves to the top, as added now). How many were new. */
   add(botId: string, paths: string[]): number {
     const { bots } = this.state.read();
     const key = botId.toUpperCase();
-    let refs = refsOf(bots, key);
+    let refs = bots[key] ?? [];
     let added = 0;
     const at = this.now();
     for (const path of paths) {
@@ -225,7 +224,7 @@ export class StorageBook {
     const bare = id.startsWith("r:") ? id.slice(2) : id;
     const { bots } = this.state.read();
     const key = botId.toUpperCase();
-    const refs = refsOf(bots, key);
+    const refs = bots[key] ?? [];
     const kept = refs.filter((ref) => ref.id !== bare);
     if (kept.length === refs.length) return false;
     bots[key] = kept;
