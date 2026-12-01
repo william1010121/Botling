@@ -342,6 +342,7 @@ export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "pr
 export interface ChatState {
   /** This chat offers the Workflow coordinator model picker and the /workflow command. */
   workflowEnabled?: boolean;
+  workflowForkContext?: Record<"claude" | "codex" | "agy", boolean>;
   workflowDefaultEngine?: "claude" | "codex" | "agy";
   workflowEfforts?: Record<"claude" | "codex" | "agy", readonly string[]>;
   /** The head's own token speed; absent or null: nothing timed yet. */

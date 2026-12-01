@@ -2,17 +2,21 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RailWorkerList } from "../../src/renderer/RailWorkers";
 import { markViewed, railWorkers, UNREAD_FOR_MS, type RailMarks } from "../../src/renderer/rail-workers";
-import { existsSync, mkdirSync, renameSync, rmdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mentionNames } from "../../src/renderer/payload";
 import { profilePaths } from "../../src/core/prompts";
 import { historicalChatNote } from "../../src/core/prompt-arch/notes";
 import { finishWorkflow } from "../../src/core/server/workflow";
+import { WORKFLOW_FINISH_TOOL } from "../../src/contract/workflow";
+import { projectFolderName } from "../../src/core/claude-files";
 import { workflowWorkerPolicy } from "../../src/core/bot/workflow";
 import type { Bot } from "../../src/core/bot";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { HeadConfig, HeadHandlers } from "../../src/core/agent/head";
+import { headArguments, type HeadConfig, type HeadHandlers } from "../../src/core/agent/head";
+import { headsJSON, singleHead } from "../../src/core/heads";
+import { BotStore } from "../../src/core/store/bot-store";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
 import { Command, MessageView } from "../../src/contract";
@@ -32,8 +36,9 @@ vi.mock("../../src/core/agent/head", async (original) => {
       readonly completionDependencies = [];
       running = false;
       constructor(readonly config: HeadConfig, readonly handlers: HeadHandlers) {}
+      get nativeConfig() { return this.config; }
       start() { this.running = true; }
-      send() {}
+      readonly send = vi.fn();
       interrupt() {}
       gone() { return !this.running; }
       finish(expected = true, stderr = "", silent = false) {
@@ -46,9 +51,30 @@ vi.mock("../../src/core/agent/head", async (original) => {
   };
 });
 
-async function setup(appDataScope = false, alias = false) {
+vi.mock("../../src/core/agent/codex", async (original) => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  return {
+    ...await original<typeof import("../../src/core/agent/codex")>(),
+    CodexHead: class {
+      readonly capabilities = HEAD_CAPABILITIES.codex;
+      readonly engine = "codex";
+      readonly pid = 0;
+      readonly exited = Promise.resolve();
+      readonly send = vi.fn();
+      running = false;
+      start() { this.running = true; }
+      interrupt() {}
+      gone() { return !this.running; }
+      finish() { this.running = false; }
+      async terminate() { this.finish(); return { killed: [], forced: false }; }
+    },
+  };
+});
+
+async function setup(appDataScope = false, alias = false, engine: "claude" | "codex" = "claude") {
   const id = randomUUID().toUpperCase();
   const dataDir = tempDir("workflow-data");
+  const claudeConfig = join(dataDir, "claude");
   const folder = appDataScope ? dataDir : tempDir("workflow-project");
   const siblingId = randomUUID().toUpperCase();
   const parentFolder = alias ? join(tempDir("workflow-alias"), "alias") : folder;
@@ -56,15 +82,40 @@ async function setup(appDataScope = false, alias = false) {
   mkdirSync(join(folder, ".bot"), { recursive: true });
   saveProjectRow(dataDir, { id, name: "Project", folder: parentFolder, avatar: "circle" });
   saveProjectRow(dataDir, { id: siblingId, name: "Other", folder: tempDir("other-project"), avatar: "circle" });
-  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [] }; }, emit() {}, deferStartup: true,
+  if (engine === "codex") {
+    const settings = new BotStore(Layout.bot(dataDir, id));
+    settings.saveSetting("engine", engine);
+    settings.saveSetting("heads", headsJSON(singleHead(engine)));
+  }
+  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [], env: { CLAUDE_CONFIG_DIR: claudeConfig } }; },
+    codexConfig(profile, c, threads) { return { ...c, command: "/never-spawn", cwd: profile.folder, threads, instructions: c.systemPrompt }; },
+    emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   const send = (input: object) => core.handle(Command.parse(input), new AbortController().signal);
   await send({ type: "boot.commit" });
   const request = () => ({ type: "workflow.start", botId: id, goal: "Compare results", requestId: randomUUID() });
-  return { id, siblingId, core, dataDir, send, request, folder: parentFolder };
+  const writeTranscript = (cwd: string, sessionId: string) => {
+    const directory = join(claudeConfig, "projects", projectFolderName(realpathSync.native(cwd)));
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, sessionId.toLowerCase() + ".jsonl"), "{}\n");
+  };
+  return { id, siblingId, core, dataDir, send, request, folder: parentFolder, writeTranscript };
 }
 
 describe("workflow.start", () => {
+  it.each(["claude", "codex"] as const)("advertises the parent's fork engine only with an available session (%s)", async engine => {
+    const { core, id, folder, writeTranscript } = await setup(false, false, engine);
+    try {
+      const parent = core.bot(id);
+      parent.ensureHead();
+      expect(parent.views.view().workflowForkEngine).toBeUndefined();
+      parent.headRun.sessionStarted();
+      expect(parent.views.view().workflowForkEngine).toBeUndefined();
+      writeTranscript(folder, parent.session.sessionId);
+      expect(parent.views.view().workflowForkEngine).toBe(engine === "claude" ? engine : undefined);
+    } finally { await core.shutdown(); }
+  });
+
   it("replays a request once, adds one parent card, and sends the parent context", async () => {
     const { id, siblingId, core, send, request } = await setup();
     try {
@@ -86,6 +137,74 @@ describe("workflow.start", () => {
       await vi.waitFor(() => expect(finished.turn?.sent).toBe(true));
       await callTool(finished)("app_workflow_finish", { summary: "Compared both runs." });
       await expect(send(request())).resolves.toMatchObject({ subBotId: expect.any(String) });
+    } finally { await core.shutdown(); }
+  });
+
+  it.each([
+    { engine: "claude", optIn: undefined, started: true, forks: false },
+    { engine: "claude", optIn: false, started: true, forks: false },
+    { engine: "claude", optIn: true, started: false, forks: false },
+    { engine: "claude", optIn: true, started: true, forks: true },
+    { engine: "codex", optIn: true, started: true, forks: false },
+    { engine: "codex", coordinator: "claude", optIn: true, started: true, forks: false },
+    { engine: "claude", optIn: true, started: true, transcript: false, forks: false },
+    { engine: "claude", optIn: true, started: true, worktree: true, forks: false },
+    { engine: "claude", optIn: true, started: true, worktree: true, alias: true, forks: true },
+  ] as const)("uses the requested context when available %j", async (fixture) => {
+    const { engine, optIn, started, forks } = fixture;
+    const coordinator = "coordinator" in fixture ? fixture.coordinator : engine;
+    const alias = "alias" in fixture;
+    const { core, id, send, request, folder, writeTranscript } = await setup(false, alias, engine);
+    try {
+      const parent = core.bot(id);
+      expect(parent.engine).toBe(engine);
+      if ("worktree" in fixture) {
+        const cwd = alias ? realpathSync.native(folder) : tempDir("workflow-parent-worktree");
+        parent.options.worktree = () => ({ cwd, addDirs: [] });
+      }
+      const source = parent.session.sessionId;
+      if (started && !("transcript" in fixture)) {
+        writeTranscript(parent.options.worktree?.()?.cwd ?? folder, source);
+        // Leave a transcript under the child's cwd too to isolate the cwd gate from the file check.
+        if ("worktree" in fixture && !alias) writeTranscript(folder, source);
+      }
+      if (started) parent.headRun.sessionStarted();
+      const tail = "Compare the two runs.";
+      parent.appNotice(tail);
+      await send({ ...request(), coordinator: { engine: coordinator, model: null, effort: null, ...(optIn === undefined ? {} : { forkContext: optIn }) } });
+      const child = [...core.bots.values()].find(bot => bot.profile.parent === id)!;
+      await vi.waitFor(() => expect(child.head?.send).toHaveBeenCalledTimes(1));
+      const words = vi.mocked(child.head!.send).mock.calls[0]?.[0];
+      expect(words).toContain("Compare results");
+      if (forks) {
+        expect(words).not.toContain(tail);
+        const config = Reflect.get(child.head!, "config") as HeadConfig;
+        const args = headArguments(config);
+        expect(args[args.indexOf("--resume") + 1]).toBe(source);
+        expect(args[args.indexOf("--append-system-prompt") + 1]).toContain(WORKFLOW_FINISH_TOOL);
+        expect(args[args.indexOf("--session-id") + 1]).toBe(child.session.sessionId);
+        expect(child.session.sessionId).not.toBe(source);
+        expect(args).toEqual(expect.arrayContaining(["--fork-session", "--strict-mcp-config", "--system-prompt-snapshot", "off"]));
+        expect(toolNames(child)).toContain("app_workflow_finish");
+        expect(toolNames(child)).not.toContain("app_routines");
+        expect(toolNames(child)).not.toContain("app_note_insert");
+        expect(parent.session.sessionId).toBe(source);
+
+        const saved = { ...child.session, started: true };
+        await callTool(child)("app_workflow_finish", { summary: "Compared both runs." });
+        child.headRun.sessionResumed(saved);
+        const resumed = child.ensureHead();
+        const resumedArgs = headArguments(Reflect.get(resumed, "config") as HeadConfig);
+        expect(resumedArgs[resumedArgs.indexOf("--resume") + 1]).toBe(saved.sessionId);
+        expect(resumedArgs[resumedArgs.indexOf("--system-prompt-snapshot") + 1]).toBe("off");
+        expect(resumedArgs).not.toContain("--fork-session");
+        expect(toolNames(child)).toContain("app_workflow_finish");
+        expect(toolNames(child)).not.toContain("app_routines");
+      } else {
+        expect(words).toContain(JSON.stringify(tail));
+        if (coordinator === "claude") expect(headArguments(Reflect.get(child.head!, "config") as HeadConfig)).not.toContain("--fork-session");
+        expect(child.store.loadSettings().workflowForkSessionId).toBeUndefined();
+      }
     } finally { await core.shutdown(); }
   });
 

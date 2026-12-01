@@ -9,6 +9,7 @@
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
@@ -208,7 +209,11 @@ export class HeadEvents {
       let save = false;
       if (!this.session.started) { this.sessionStarted(); save = true; }
       if (item.sessionId && item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId)) { this.sessionRenamed(item.sessionId); save = true; }
-      if (save) { this.store.saveHead(this.session); if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId); }
+      if (save) {
+        this.store.saveHead(this.session);
+        if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId);
+        if (capabilitiesOf(this.engine).forkContext) this.updated();
+      }
       return;
     }
     if (item.kind === "controlResponse") return;

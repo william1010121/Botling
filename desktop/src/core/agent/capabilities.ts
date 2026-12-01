@@ -23,6 +23,8 @@ export interface EngineCapabilities {
   effortLevels: readonly EffortLevel[];
   /** Contract flag `externalMcpOptIn`: a bot may opt in to the user's external MCP servers (`agent/external-mcp.ts`). */
   externalMcpOptIn: boolean;
+  /** A Workflow can fork context while using its own coordinator tool inventory. */
+  forkContext: boolean;
   /** Contract flag `quotaProbe`: a read-only subscription quota probe exists (`core/quota.ts`, `core/agy-quota-api.ts`). */
   quotaProbe: boolean;
   /** Contract flag `isolatedGit`: one request approves an isolated `bot/` worktree commit (`agent/isolated-git.ts`). */
@@ -88,6 +90,7 @@ export interface EngineCapabilities {
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
   claude: {
+    forkContext: true, // head.ts: fork source and a separately registered SDK MCP server
     inTurnSteer: true, // claude-workers.ts:557 (ClaudeWorkers), prompts/delegation.ts:27 (steerWorkerRun)
     workerAdapterSteers: true, // claude-workers.ts:116 (ClaudeWorkerAdapter)
     effortLevels: EFFORTS_BY_ENGINE.claude, // contract/efforts.ts:6
@@ -119,6 +122,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
   },
   codex: {
+    forkContext: false, // 0.172 thread/fork cannot replace inherited dynamic tools
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
     workerAdapterSteers: true, // codex-thread.ts:146 (CodexThreadAdapter)
     effortLevels: EFFORTS_BY_ENGINE.codex, // contract/efforts.ts:7
@@ -150,6 +154,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
+    forkContext: false, // ACP has no session fork
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
     workerAdapterSteers: true, // agy-workers.ts:72 (AgyAcpAdapter)
     effortLevels: EFFORTS_BY_ENGINE.agy, // contract/efforts.ts:8; agy-workers.ts:51 (AGY_WORKER_EFFORTS) is the same list

@@ -54,6 +54,8 @@ export const BotView = z.strictObject({
   /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
   workflow: WorkflowRun.optional(),
+  /** The parent engine with a saved session eligible as Workflow context. */
+  workflowForkEngine: Engine.optional(),
   workflowProgress: z.strictObject({ waiting: z.boolean(), latest: z.string().max(200).optional() }).optional(),
   /** Its subagents sent off by the bot itself (not ones a subagent sent), newest kept. */
   subagentRows: z.array(SubagentRowView).max(100),

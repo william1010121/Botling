@@ -9,6 +9,7 @@ export class WorkflowModelPicker {
   private lifetime?: AbortController;
   private botId: string | null = null;
   private efforts?: Record<Coordinator["engine"], readonly string[]>;
+  private forkContext?: Record<Coordinator["engine"], boolean>;
   private engine: Coordinator["engine"] = "claude";
 
   constructor(private readonly root: HTMLElement, onOpen: () => void) {
@@ -23,11 +24,13 @@ export class WorkflowModelPicker {
     };
   }
 
-  sync(botId: string | null, engine: Coordinator["engine"] = "claude", efforts?: Record<Coordinator["engine"], readonly string[]>): void {
+  sync(botId: string | null, engine: Coordinator["engine"] = "claude", efforts?: Record<Coordinator["engine"], readonly string[]>,
+    forkContext?: Record<Coordinator["engine"], boolean>): void {
     if (botId !== this.botId) this.close();
     this.botId = botId;
     this.engine = engine;
     this.efforts = efforts;
+    this.forkContext = forkContext;
     this.button.hidden = !botId || !composerHost?.modelCatalog;
     if (botId) this.drawButton(composerHost?.workflowCoordinator?.(botId) ?? { engine, model: null, effort: null });
   }
@@ -68,7 +71,7 @@ export class WorkflowModelPicker {
     });
 
     let choice = composerHost?.workflowCoordinator?.(botId) ?? { engine: this.engine, model: null, effort: null };
-    const save = (next: { engine: string; model: string | null; effort: string | null }) => {
+    const save = (next: { engine: string; model: string | null; effort: string | null; forkContext?: boolean }) => {
       const saved = composerHost?.saveWorkflowCoordinator?.(botId, next);
       if (!saved) return false;
       choice = saved;
@@ -85,6 +88,14 @@ export class WorkflowModelPicker {
     const engine = field(t("workflow.model.engine"));
     const model = field(t("workflow.model.model"));
     const effort = field(t("workflow.model.effort"));
+    const context = field(t("workflow.model.context"));
+    context.add(new Option(t("workflow.model.context.tail"), "tail"));
+    context.add(new Option(t("workflow.model.context.fork"), "fork"));
+    const showContext = () => {
+      context.parentElement!.hidden = !this.forkContext?.[choice.engine];
+      context.value = choice.forkContext ? "fork" : "tail";
+    };
+    showContext();
     const status = el("div", "model-footer");
     status.setAttribute("role", "status");
     panel.append(status);
@@ -128,7 +139,7 @@ export class WorkflowModelPicker {
       showEfforts(catalog);
     };
     engine.onchange = () => {
-      if (save({ engine: engine.value, model: null, effort: null })) void load();
+      if (save({ engine: engine.value, model: null, effort: null })) { showContext(); void load(); }
     };
     model.onchange = () => {
       if (!save({ ...choice, model: model.value || null, effort: null })) model.value = choice.model ?? "";
@@ -137,6 +148,7 @@ export class WorkflowModelPicker {
     effort.onchange = () => {
       if (!save({ ...choice, effort: effort.value || null })) effort.value = choice.effort ?? "";
     };
+    context.onchange = () => { save({ ...choice, forkContext: context.value === "fork" }); showContext(); };
     engine.focus();
     void load();
   }

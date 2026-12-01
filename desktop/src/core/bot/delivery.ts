@@ -1,6 +1,7 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
+import { workflowForkGoal } from "./workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
@@ -161,7 +162,7 @@ export class BotDelivery {
     }
     const brief = waking && this.briefing;
     try {
-      const words = this.compose(turn, brief);
+      const words = this.compose(turn, brief, workflowForkGoal(head, turn.userId));
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
       head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, this.turnImages(turn));
@@ -271,9 +272,8 @@ export class BotDelivery {
     return { note, ids };
   }
 
-  compose(turn: Turn, brief: boolean): string {
+  compose(turn: Turn, brief: boolean, words = turn.words): string {
     // What the other head said since this one last heard: ahead of the words (`pendingNote`).
-    let words = turn.words;
     if (this.pendingNote && turn.origin !== "tidy") {
       words = `${this.pendingNote}\n\n${words}`;
       turn.about.push(...this.pendingAbout);

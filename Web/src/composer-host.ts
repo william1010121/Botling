@@ -27,7 +27,7 @@ export type { WorkflowCoordinator };
 
 export interface ComposerHost {
   workflowCoordinator?(botID: string): WorkflowCoordinator | undefined;
-  saveWorkflowCoordinator?(botID: string, choice: { engine: string; model: string | null; effort: string | null }): WorkflowCoordinator | undefined;
+  saveWorkflowCoordinator?(botID: string, choice: { engine: string; model: string | null; effort: string | null; forkContext?: boolean }): WorkflowCoordinator | undefined;
   modelSettings?(botID: string): Promise<ModelPreferences>;
   modelCatalog?(botID: string, engine: ModelEngine): Promise<ModelCatalog>;
   configureModels?(botID: string, change: ModelChange): Promise<ModelPreferences>;

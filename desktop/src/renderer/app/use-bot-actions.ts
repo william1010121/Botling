@@ -5,6 +5,7 @@ import { confirmClose } from "../discuss";
 import { openReport } from "../report-opener";
 import { rowTarget } from "../rail-parts";
 import type { AgentMoveTo } from "../Rail";
+import { openWorkflowChat } from "./use-workflow-chat";
 import { newSubBotAsk } from "../sub-bot-nav";
 import type { WorkspaceStore, WorkspaceView } from "../store";
 
@@ -24,10 +25,10 @@ export interface BotActionsInput {
 /** What a click on a bot does: show its chat, add a project, close a sub bot, ask for a new one, make a bot, remove one, open a result. */
 export function useBotActions({ client, store, fail, setError, chat, setClosingSubBot, setSubBotsOpen, setMakingBot, setCreating, setRemoving }: BotActionsInput) {
   /** A bot's chat again. */
-  const selectBot = useCallback((botId: string) => {
+  const selectBot = useCallback((botId: string, fullChat = false) => {
     setError(null);
-    void store.select(botId);
-  }, [client, store]);
+    if (fullChat || !openWorkflowChat(store, botId, fail)) void store.select(botId);
+  }, [store, fail, setError]);
 
   // "Add project": main's folder picker; the new (or existing) project's chat is shown.
   const addProject = useCallback(() => {
