@@ -70,3 +70,12 @@ export interface NoteCardState {
   /** The newest JSON the chat drew this component with (to show before the first run); null: none. */
   chatData: string | null;
 }
+
+export type { AgyCall, AgyUsage, AgyWorker } from "./agy-usage";
+export type { BotSummary, CurrentChat, WorkspaceChange, WorkspaceKind } from "./plugin-workspace";
+export type { DepBoard, DepEdge, DepFeature, DepFeatureArea, DepMissing, DepNode, DepSlot } from "./plugin-dependencies";
+export type { LineContentRef, MessageDecoration } from "./plugin-chat-shapes";
+export type { NoteCard, NoteFork, NotePathStep, NoteRoute } from "./note-shapes";
+export type { SessionFolder } from "./plugin-session-folder";
+export type { TaskView, WaitingView } from "./views";
+export type { UsageView } from "./views-settings";

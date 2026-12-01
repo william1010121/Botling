@@ -1,8 +1,11 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { closeStore, openStore, type StoreDb } from "./store-open";
+import type { AgyCall, AgyUsage, AgyWorker } from "../contract/agy-usage";
 import type { AgentRecord } from "./agent-registry";
 import { agyWindowOf } from "./agy-window";
+
+export type { AgyCall, AgyUsage, AgyWorker } from "../contract/agy-usage";
 
 /**
  * Antigravity's own record of what each model call used: `<GEMINI_HOME>/antigravity-acp/conversations/<sessionId>.db`,
@@ -10,34 +13,6 @@ import { agyWindowOf } from "./agy-window";
  * step). The field numbers are not documented; they follow T3 Code's antigravityUsageReader (ported, not run). The file
  * is opened read only and never locked for long, so agy's own writes are never held up.
  */
-
-/** One model call (an attempt: a retry is a call of its own), its tokens as Botling counts them. */
-export interface AgyCall {
-  /** ms since 1970; null when the row carries no time. */
-  at: number | null;
-  model: string;
-  /** Input tokens not read from the cache. */
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  /** Thinking tokens, part of `output`. */
-  reasoning: number;
-  /** A retry of the call before it (the same generation tried again). */
-  retry: boolean;
-  /** Stable for the call across reads (agy's own id when it has one). */
-  key: string;
-}
-export interface AgyUsage {
-  sessionId: string;
-  calls: AgyCall[];
-  total: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
-  retries: number;
-  /** The models the calls used, in the order first seen. */
-  models: string[];
-  /** The model's full context window from agy's ACP `usage_update` (`workspace.agyUsage` only); null: none reported yet. */
-  window?: number | null;
-}
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -328,21 +303,6 @@ export function agyWorkerConversation(dataDir: string, workerId: string): { home
 export function agyWorkerUsage(dataDir: string, workerId: string): AgyUsage | null {
   const found = agyWorkerConversation(dataDir, workerId);
   return found ? agyUsage(found.home, found.sessionId) : null;
-}
-
-/** An agy worker an agy head started (`workspace.agyWorkers`). */
-export interface AgyWorker {
-  /** Its registry id (`ag-…`). */
-  id: string;
-  /** Its worker id: the folder its agy home is (`workers/<nativeId>`), what `agyWorkerUsage` takes. */
-  nativeId: string;
-  /** Its agy conversation (the registry's, else the one its folder holds); null: none started yet. */
-  sessionId: string | null;
-  name: string;
-  state: AgentRecord["state"];
-  model: string | null;
-  createdAt: number;
-  endedAt: number | null;
 }
 
 /** The agy workers the registry lists under the agy head session `sessionId`, oldest first. */
