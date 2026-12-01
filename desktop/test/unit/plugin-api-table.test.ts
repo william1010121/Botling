@@ -12,7 +12,7 @@ import * as contract from "../../src/contract/plugin-api-table";
 import type { ApiAccess, ApiArgs, ApiResult } from "../../src/contract/plugin-api-table";
 import { CARDS_API } from "../../src/contract/plugin-api/cards";
 import { FEATURE_AREAS } from "../../src/core/plugins/app-features";
-import { HANDLER_AREAS } from "../../src/core/plugins/handlers";
+import { HANDLER_AREAS, TABLE_HANDLERS } from "../../src/core/plugins/handlers";
 import { asked, needs } from "../../src/core/plugins/host-events";
 import type { InstalledPlugin } from "../../src/core/plugins/registry";
 import { requested, type RequestHost } from "../../src/core/plugins/requests";
@@ -116,7 +116,7 @@ describe("the table's rows", () => {
 
   it("every cards.* row needs the \"cards\" permission and a plugin shipped with Botling, with the words the plugin has always been told", () => {
     for (const method of METHODS) {
-      expect(PLUGIN_API_TABLE[method].access, method).toEqual({
+      expect(PLUGIN_API_TABLE[method], method).toEqual({
         permission: "cards",
         what: "Reading and running a chat's cards",
         shipped: "Only a plugin shipped with Botling may use a chat's cards.",
@@ -165,7 +165,7 @@ describe("a good call", () => {
   it.each(METHODS)("%s: the declared result schema accepts what the handler answers, and refuses another shape", async (method) => {
     const env = setup();
     const reply = await env.ask(method, { plugin: SHIPPED, ...SAMPLE[method] });
-    const { result } = PLUGIN_API_TABLE[method];
+    const { result } = TABLE_HANDLERS[method];
     expect(result.safeParse(reply).success).toBe(true);
     expect(result.safeParse({ nothing: "like it" }).success).toBe(false);
   });
@@ -223,7 +223,7 @@ describe("table access for methods with fewer gates or an ownership gate", () =>
   function useAccess(access: ApiAccess) {
     vi.spyOn(contract, "apiMethod").mockImplementation((method) => {
       const row = apiMethod(method);
-      return method === name && row ? { ...row, access } : row;
+      return method === name && row ? access : row;
     });
   }
 
@@ -328,16 +328,13 @@ describe("a method that is not in the table or the switch", () => {
 
 it("derives a wire call for every row in every area", async () => {
   const request = vi.fn(async () => null);
-  const { client } = clientFor(request);
-  for (const area of Object.keys(PLUGIN_API_AREAS) as (keyof typeof PLUGIN_API_AREAS)[]) {
-    const entries = Object.entries(client[area]);
-    expect(entries.map(([member]) => `${area}.${member}`).sort()).toEqual(Object.keys(PLUGIN_API_AREAS[area]).sort());
-    for (const [member, call] of entries) {
-      // The raw client forwards arguments without running the core's validation.
-      const args = { marker: "forwarded" };
-      await expect(Reflect.apply(call, undefined, [args])).resolves.toBeNull();
-      expect(request).toHaveBeenLastCalledWith(`${area}.${member}`, args);
-    }
+  const calls = clientFor(request);
+  expect(Object.keys(calls).sort()).toEqual(Object.keys(PLUGIN_API_TABLE).sort());
+  for (const [method, call] of Object.entries(calls)) {
+    // The host forwards arguments as given. The core validates them once received.
+    const args = { marker: "forwarded" };
+    await expect(Reflect.apply(call, undefined, [args])).resolves.toBeNull();
+    expect(request).toHaveBeenLastCalledWith(method, args);
   }
 });
 

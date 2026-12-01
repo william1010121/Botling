@@ -1,4 +1,2 @@
 // The workers API rows. Add matching handlers in core/plugins/handlers/workers.ts. P9 removes the shadowed switch cases.
-import type { ApiArea } from "./define";
-
-export const WORKERS_API = {} as const satisfies ApiArea;
+export { EMPTY_API as WORKERS_API } from "./define";

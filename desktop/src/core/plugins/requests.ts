@@ -5,9 +5,9 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { apiMethod, type ApiMethod, type ApiMethodName } from "../../contract/plugin-api-table";
+import { apiMethod, type ApiAccess, type ApiMethodName } from "../../contract/plugin-api-table";
 import { TABLE_HANDLERS } from "./handlers";
-import type { Handler } from "./handlers/types";
+import type { HandledMethod, Handler } from "./handlers/types";
 import { findConflict, legacyKey } from "../../contract/shortcuts";
 import { commandSurfaces } from "./commands";
 import { ofKind, type Contribution } from "./contributions";
@@ -84,14 +84,15 @@ function workersRequest(host: RequestHost, method: string, params: unknown): Pro
 }
 
 /** Resolve the caller, then run the row's gates in order before dispatching. */
-function tabled(host: RequestHost, method: ApiMethodName, row: ApiMethod, params: unknown, owner?: string): unknown {
-  const { plugin, data } = host.asked(row.params, params, owner);
-  const { permission, what, shipped, owns } = row.access;
+function tabled(host: RequestHost, method: ApiMethodName, access: ApiAccess, params: unknown, owner?: string): unknown {
+  const handler: HandledMethod = TABLE_HANDLERS[method];
+  const { plugin, data } = host.asked(handler.params, params, owner);
+  const { permission, what, shipped, owns } = access;
   if (permission !== undefined) host.needs(plugin, permission, what);
   if (shipped !== undefined && !host.shipped(plugin.manifest.name)) throw new Error(shipped);
   if (owns !== undefined) mustOwnNote(plugin, what);
   // The lookup selected both the schema and handler using the same method key.
-  return (TABLE_HANDLERS[method] as Handler<unknown>)(host.options.world, data, { host, plugin });
+  return (handler.run as Handler<unknown>)(host.options.world, data, { host, plugin });
 }
 
 export async function requested(this: RequestHost, method: string, params: unknown, owner?: string): Promise<unknown> {
