@@ -1,6 +1,8 @@
 // The process layer says whether a tree really ended (review round 3 #3): a group that survives SIGKILL is reported
 // alive, so no caller takes the terminate's answer as a confirmed exit.
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -66,6 +68,31 @@ it("observes spawn failure without signalling or waiting for a missing process",
   expect(await managed.terminate()).toEqual({ killed: [], forced: false });
 });
 
+it.skipIf(process.platform === "win32")("times out without signalling an unsettled spawn and can retry after it settles", async () => {
+  const { terminateTree } = await import("../../src/core/process/supervision");
+  const spawnSettled = new AbortController();
+  const gone = vi.fn(() => false);
+  const onSignal = vi.fn(() => gone.mockReturnValue(true));
+  kill.blockPid = 123_456;
+  kill.onSignal = onSignal;
+  const stop = terminateTree(kill.blockPid, spawnSettled.signal, gone, 0, false);
+
+  await Effect.runPromise(Effect.gen(function* () {
+    const waiting = yield* Effect.forkChild(stop);
+    yield* TestClock.adjust(1_999);
+    expect(waiting.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust(1);
+    expect(yield* Fiber.join(waiting)).toEqual({ killed: [], forced: false, alive: true });
+    expect(gone).not.toHaveBeenCalled();
+    expect(onSignal).not.toHaveBeenCalled();
+
+    const retry = yield* Effect.forkChild(stop);
+    spawnSettled.abort();
+    expect(yield* Fiber.join(retry)).toMatchObject({ forced: false });
+    expect(onSignal.mock.calls).toEqual([["SIGTERM"]]);
+  }).pipe(Effect.provide(TestClock.layer())));
+});
+
 it.skipIf(process.platform === "win32")("probes the real descendant after its group leader exits", async () => {
   const managed = new PosixGroupAdapter().spawn(process.execPath, ["-e", `
     const { spawn } = require("node:child_process");
@@ -100,7 +127,7 @@ it.skipIf(process.platform === "win32")("an interrupted terminate force-signals 
   const signals: NodeJS.Signals[] = [];
   kill.blockPid = 123_456;
   kill.onSignal = (signal) => { signals.push(signal); if (signal === "SIGTERM") termSent(); };
-  const stopped = Effect.runPromiseExit(terminateTree(kill.blockPid, Promise.resolve(), () => false, 10_000, false),
+  const stopped = Effect.runPromiseExit(terminateTree(kill.blockPid, AbortSignal.abort(), () => false, 10_000, false),
     { signal: controller.signal });
   await sent;
   controller.abort();
