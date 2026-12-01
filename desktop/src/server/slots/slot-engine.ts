@@ -8,6 +8,7 @@
 //
 //   on cmd with slot n, floor f, inc i, hash h:
 //     i ≠ my srv: logId                 → cmd.retry{slot, inc}; no receipt, no outcome (D49)
+//     server command on foreign srv:   → refused{invalid}, seq null, queue unchanged
 //     f > next                          → cmd.skipped{from: next, to: f-1}; next = f; audit
 //     n < next, receipt(n).hash = h     → the stored outcome again (a skipped slot matches any hash)
 //     n < next, otherwise               → refused{slot conflict}, seq null, nothing stored; audit
@@ -15,7 +16,7 @@
 //     n ∈ cancels                       → cmd.cancelled
 //     carries `via` (a plugin's)        → cmd.refused{grant} unless device scope ∩ the grant at via.codeHash allows (M5-15)
 //     origin invalid / scope forbids    → cmd.refused{scope | origin}
-//     target or basis check fails       → cmd.refused{invalid | changed} (§11.5)
+//     remaining target or basis fails  → cmd.refused{invalid | changed} (§11.5)
 //     apply throws SlotRefusal          → cmd.refused{reason} (the apply's writes rolled back)
 //     else                              → the apply's intent entries + cmd.applied{slot, result}
 //   then receipt(n, h, outcome), next = n + 1, commit, cmd.result{slot, outcome, logId, seq}, held slots in turn.
@@ -39,9 +40,10 @@ import type { Command } from "../../contract";
 import { queueKey, Scope, type CmdBody, type Cursor, type LogId, type MessageOf, type Outcome, type Slot, type Via } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
 import { SERVER_NAME } from "../botlingd-config";
+import { serverStreamOf } from "../effects/log-ops";
 import { ownTableStream, readRowBody } from "../replica/tables";
 import type { Command as StoreCommand, CommandContext, Db } from "../store";
-import { checkBasis, checkTarget, dbBasisReader, localOnly } from "./basis";
+import { checkBasis, checkTarget, dbBasisReader, localOnly, type TargetRefusal } from "./basis";
 import { grantAllows, pluginCommandNeedsGrant } from "./grant-check";
 import { cmdHash } from "./hash";
 import { keepResult } from "./kept-results";
@@ -96,7 +98,7 @@ export type Admission =
 export interface Skip { from: number; to: number }
 
 export type ReceiveStatus =
-  /** `fresh`: this copy decided the slot now; otherwise the stored outcome (or a conflict) was sent again. */
+  /** `fresh`: this copy committed the outcome now. Replayed and unrecorded results have `fresh: false`. */
   | { status: "result"; message: CmdResultMessage; fresh: boolean }
   | { status: "retry"; message: CmdRetryMessage }
   | { status: "held" }
@@ -189,6 +191,7 @@ export function admit(tx: Db, log: SlotLog, input: SlotInput, begunHash?: string
 
 type Step =
   | { kind: "result"; message: CmdResultMessage; fresh: boolean; next: number }
+  | { kind: "unrecorded"; message: CmdResultMessage }
   | { kind: "retry"; message: CmdRetryMessage }
   | { kind: "hold"; next: number };
 
@@ -264,6 +267,10 @@ export class SlotEngine {
     if (step.kind === "retry") {
       options.reply?.(step.message);
       return { status: "retry", message: step.message };
+    }
+    if (step.kind === "unrecorded") {
+      options.reply?.(step.message);
+      return { status: "result", message: step.message, fresh: false };
     }
     if (step.kind === "result") options.reply?.(step.message);
     this.settleBelow(queueOf(input.slot), step.next);
@@ -412,6 +419,12 @@ export class SlotEngine {
   private step(tx: Db, input: SlotInput): Step {
     const admission = this.admission(tx, input);
     if (admission.kind === "retry") return { kind: "retry", message: { t: "cmd.retry", slot: input.slot, inc: admission.inc } };
+    const targetRefusal = checkTarget(input.slot.target, input.cmd, serverStreamOf(tx));
+    if (targetRefusal?.foreignServer) {
+      const outcome = { kind: "refused", reason: "invalid", detail: truncate(targetRefusal.detail) } as const;
+      // Admission checked this inc against the owner's log. Looking up the foreign stream could create it.
+      return { kind: "unrecorded", message: { t: "cmd.result", slot: input.slot, outcome, logId: input.inc, seq: null } };
+    }
     const queue = queueOf(input.slot);
     const next = admission.skip ? this.skipSlots(tx, queue, admission.skip) : readNext(tx, queue);
     switch (admission.kind) {
@@ -423,7 +436,7 @@ export class SlotEngine {
       case "hold":
         return { kind: "hold", next };
       case "ready": {
-        const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input);
+        const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input, targetRefusal);
         const next = this.recordOutcome(tx, input.slot, input.hash, outcome, seq);
         return { kind: "result", message: this.result(tx, input.slot, outcome, seq), fresh: true, next };
       }
@@ -454,17 +467,18 @@ export class SlotEngine {
     return { outcome: { kind: "cancelled" }, seq: at.seq };
   }
 
-  /** Scope, target, basis, then the apply step in its own savepoint; a refusal rolls the apply's writes back. */
-  private decide(tx: Db, input: SlotInput): { outcome: Outcome; seq: number } {
+  /** Scope, remaining target checks, basis, then the apply step in its own savepoint. */
+  private decide(tx: Db, input: SlotInput, targetRefusal: TargetRefusal | null): { outcome: Outcome; seq: number } {
     const { log } = this.options;
     let outcome: Outcome;
     const denied = this.denies(tx, { slot: input.slot, cmd: input.cmd, scope: input.scope, via: input.via });
     if (denied) {
       outcome = { kind: "refused", reason: denied.reason, ...(denied.detail ? { detail: truncate(denied.detail) } : {}) };
+    } else if (targetRefusal) {
+      outcome = { kind: "refused", reason: "invalid", detail: truncate(targetRefusal.detail) };
     } else {
       tx.exec("SAVEPOINT slot_apply");
       try {
-        checkTarget(input.slot.target, input.cmd);
         checkBasis(tx, this.basis, log, input.slot.target, input.cmd, input.basis);
         const applied = this.options.apply({ tx, slot: input.slot, cmd: input.cmd, scope: input.scope, basis: input.basis, ...(input.via ? { via: input.via } : {}), log });
         if (applied && typeof (applied as unknown as PromiseLike<unknown>).then === "function") {
