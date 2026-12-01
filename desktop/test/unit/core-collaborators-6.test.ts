@@ -36,6 +36,7 @@ function setup(optionsExtra: object = {}) {
     agentWiring: () => ({ wiring: true }),
     agyWorkerPrompt: () => "agy",
     botInfo: () => ({}),
+    bots: new Map(),
     buildTally: undefined,
     codexWorkerPrompt: () => "codex",
     components: {},

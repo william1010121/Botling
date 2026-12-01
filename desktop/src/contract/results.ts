@@ -17,7 +17,7 @@ import type { CommandType, WebPluginSpecView } from "./commands";
 /** Commands the renderer may send. */
 export const RENDERER_COMMANDS = new Set<CommandType>([
   "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
-  "workflow.plan", "workflow.status", "workflow.action", "workflow.panel",
+  "workflow.start", "workflow.plan", "workflow.status", "workflow.action", "workflow.panel",
   "heads.set", "heads.answerWith", "handoff.stop", "rounds.stop", "routines.list", "routines.change",
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
@@ -126,6 +126,7 @@ export interface Results {
   "worker.cwd": { cwd: string | null };
   "worker.file": { route: "preview" | "reveal" | "open" };
   "link.authorize": { result: boolean; linked: boolean };
+  "workflow.start": { subBotId: string; messageId: string };
   "workflow.panel": WorkflowPanelDraft;
   "workflow.plan": Record<string, never>;
   "workflow.status": WorkflowStatus;

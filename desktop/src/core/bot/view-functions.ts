@@ -212,6 +212,7 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
 /** A chat line as the contract shows it (what 1.x's ChatPayload.Message is built from). */
 export function messageView(record: ChatRecord, approval?: { expires: number }, subagents?: Pick<SubagentBook, "get">, displays?: DisplayData[]): MessageView {
   const view: MessageView = { id: record.id, role: record.role, text: record.text.slice(0, 400_000), time: swiftDateISO(record.date) };
+  if (record.workflow) view.workflow = record.workflow;
   if (record.turnID && /^[A-Za-z0-9_.:-]{1,64}$/.test(record.turnID)) view.turnId = record.turnID;
   if (record.state) view.state = record.state;
   if (record.choices?.length) {

@@ -10,6 +10,18 @@ export const WorkflowRun = z.strictObject({
 });
 export type WorkflowRun = z.infer<typeof WorkflowRun>;
 
+export const WORKFLOW_FINISH_TOOL = "app_workflow_finish";
+export const WORKFLOW_PROJECT_LIMIT = 3;
+export const WORKFLOW_WORKER_LIMIT = 8;
+export const WORKFLOW_SUMMARY_BYTES = 4_096;
+export const WorkflowFinishArgs = z.strictObject({ summary: z.string().trim().min(1).max(WORKFLOW_SUMMARY_BYTES) });
+export const WorkflowCard = z.strictObject({
+  subBotId: ContractId,
+  name: z.string().max(200),
+  summary: z.string().max(WORKFLOW_SUMMARY_BYTES).optional(),
+});
+export type WorkflowCard = z.infer<typeof WorkflowCard>;
+
 const goalDraft = z.string().max(4_000);
 const revisionDraft = z.string().max(2_000).optional();
 const requestId = z.string().uuid();
@@ -22,12 +34,14 @@ export const WorkflowPanelDraft = z.discriminatedUnion("kind", [
 export type WorkflowPanelDraft = z.infer<typeof WorkflowPanelDraft>;
 
 export const WORKFLOW_COMMANDS = [
+  z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: z.string().trim().min(1).max(4_000), requestId }),
   z.strictObject({ type: z.literal("workflow.panel"), botId: ContractId, panel: WorkflowPanelDraft.optional() }),
   z.strictObject({ type: z.literal("workflow.plan"), botId: ContractId, request: z.string().uuid(),
     goal: z.string().trim().min(1).max(4_000), revision: z.strictObject({
       request: z.string().uuid(), instruction: z.string().trim().min(1).max(2_000),
     }).optional() }),
-  z.strictObject({ type: z.literal("workflow.status"), botId: ContractId, request: z.string().uuid().optional(), after: z.string().uuid().optional(), inline: z.literal(true).optional(), includeExpired: z.literal(true).optional() }),
+  z.strictObject({ type: z.literal("workflow.status"), botId: ContractId, request: z.string().uuid().optional(),
+    after: z.string().uuid().optional(), inline: z.literal(true).optional(), includeExpired: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("workflow.action"), botId: ContractId, request: z.string().uuid(), action: z.enum(["approve", "cancel", "request", "cancel-inline", "retry", "dismiss"]) }),
 ] as const;
 export const WorkflowCommand = z.discriminatedUnion("type", WORKFLOW_COMMANDS);

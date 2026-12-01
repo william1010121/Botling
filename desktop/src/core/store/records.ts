@@ -9,7 +9,7 @@
 // Swift's decoder ignores keys it does not know, and fails the *whole* file if one element has a
 // wrong type. So 2.0 keeps every key it does not understand as it was, writes 1.x-typed values
 // for the keys 1.x knows, and adds its own keys (`turnID`, `state`, `error`) beside them.
-import type { WorkflowRun } from "../../contract/workflow";
+import type { WorkflowCard, WorkflowRun } from "../../contract/workflow";
 import { randomUUID } from "node:crypto";
 import type { Question, QuestionPick } from "../questions";
 import type { WorkerCardRecord } from "../worker-cards";
@@ -81,6 +81,7 @@ export interface ChartOverlayRecord {
 
 /** `ChatMessage` in Models.swift, plus 2.0's own keys. Unknown keys are kept as they were. */
 export interface ChatRecord {
+  workflow?: WorkflowCard;
   id: string;
   role: Role;
   text: string;

@@ -1,6 +1,7 @@
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
+import { appNote } from "../prompt-arch/notes";
 import { workflowPanel } from "../pipeline-runner/panel";
 import type { Core } from "../server";
 import { randomUUID } from "node:crypto";
@@ -19,6 +20,7 @@ import { botName } from "../projects";
 import { ContractError, type Command, type ResultOf, type SettingsChange, type SettingsView } from "../../contract";
 import { filePath, pageInCard } from "../page-preview";
 import { PAGE_COMPONENT } from "../preview-url";
+import { startWorkflow } from "./workflow";
 import { profilePaths } from "../prompts";
 import { storageItems } from "../storage";
 import { usageView } from "../usage";
@@ -47,6 +49,7 @@ export type CommandsHost = Readonly<Pick<Core,
   | "discussSubBot"
   | "mainBot"
   | "makeBot"
+  | "makeSubBot"
   | "order"
   | "profiles"
   | "removeBot"
@@ -133,12 +136,13 @@ export class CoreCommands {
         }
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
+      case "workflow.start": return startWorkflow(this.host, cmd);
       case "workflow.panel": return workflowPanel(this.host.bot(cmd.botId).store, cmd.panel);
       case "workflow.plan": {
         const bot = this.host.bot(cmd.botId);
         this.host.pipelines.startWorkflow(bot.id, cmd.request, cmd.goal, cmd.revision, (turnId, goal, previous, instruction) => {
           const words = [
-            "(App: The user asked the current head to plan a workflow for the review panel. Use the pipeline-runner skill and call app_pipeline_preflight with the proposed PipelineSpec. Use app_list_models if needed to find available models. Stop after successful preflight and briefly summarize. Leave execution to the user's review.)",
+            appNote("The user asked the current head to plan a workflow for the review panel. Use the pipeline-runner skill and call app_pipeline_preflight with the proposed PipelineSpec. Use app_list_models if needed to find available models. Stop after successful preflight and briefly summarize. Leave execution to the user's review."),
             `Workflow goal: ${JSON.stringify(goal)}`,
             ...(previous ? [`Previous validated steps: ${JSON.stringify(previous.steps)}`, `Revision: ${JSON.stringify(instruction)}`] : []),
           ].join("\n\n");

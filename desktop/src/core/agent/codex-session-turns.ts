@@ -19,6 +19,7 @@ import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResul
 import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
 import { isPipelineTool } from "../pipeline-runner/tools";
+import { WORKFLOW_FINISH_TOOL } from "../../contract/workflow";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workspaceRead } from "../app-tools/read";
@@ -509,6 +510,10 @@ export class CodexSessionTurns {
       }
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
+    }
+    if (tool === WORKFLOW_FINISH_TOOL && (!this.config.workflow || !this.turn?.id || params.turnId !== this.turn.id ||
+      params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
+      return [{ kind: "write", value: reply({ error: "Workflow completion requires the current coordinator turn." }, false) }];
     }
     if (tool && tool !== LIST_MODELS_TOOL && !isPipelineTool(tool) && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.

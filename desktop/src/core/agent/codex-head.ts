@@ -96,6 +96,7 @@ export class CodexThreads {
 export interface CodexHeadConfig {
   /** The bot tools (core/bot-tools.ts: the browser pane, the Note): the coordinator's and its workers'. */
   browser?: BotToolRunner;
+  workflow?: boolean;
   restartWorkers?: WorkerRecord[];
   /** After an explicit restart (its time): the workers the ledger says it interrupted are checked and resumed. */
   restartRecovery?: number;
@@ -186,7 +187,7 @@ export class CodexHead implements HeadAdapter {
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
-      workerNotify: config.workerNotify, pipelineAccess: config.pipelineAccess, asyncOutput: outputs => this.perform(outputs),
+      workerNotify: config.workerNotify, workflow: config.workflow, pipelineAccess: config.pipelineAccess, asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
       restoredWorkers: config.workerInstructions && !config.workerCore ? config.threads.workers(config.sessionId) : [],

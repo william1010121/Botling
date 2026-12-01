@@ -2,6 +2,7 @@
 // settings file and the plugin wiring give a bot. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core`
 // is the narrow `SendHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte.
 import type { Core, ApplyNowCommand } from "../server";
+import { startWorkflow } from "./workflow";
 import { dirname, join, relative } from "node:path";
 import { appCommandFolder, commandGuidePath } from "../plugins/app-command";
 import { rmSync } from "node:fs";
@@ -39,6 +40,8 @@ export type SendHost = Readonly<Pick<Core,
   | "ignoreQuestion"
   | "maintainerId"
   | "makeBot"
+  | "makeSubBot"
+  | "bots"
   | "options"
   | "pending"
   | "plugins"
@@ -59,6 +62,7 @@ export class CoreSend {
   applyNow(cmd: ApplyNowCommand): unknown {
     if (!this.host.activated) throw new ContractError("conflict", "Waiting for the update boot receipt to commit. Please try again shortly.");
     switch (cmd.type) {
+      case "workflow.start": return startWorkflow(this.host, cmd);
       case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
       case "chat.ignoreQuestion": return this.host.ignoreQuestion(cmd.botId, cmd.messageId);
       case "chat.choose": return this.host.calledInPick(cmd.botId, cmd.messageId, cmd.index) ?? this.host.bot(cmd.botId).choose(cmd.messageId, cmd.index, cmd.text);
@@ -202,7 +206,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, !!profile.workflow || claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
   }
 
   /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */

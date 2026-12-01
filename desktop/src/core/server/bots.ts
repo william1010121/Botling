@@ -67,7 +67,7 @@ export class CoreBots {
   pipelineOwner(id: string): PipelineOwner | undefined {
     const bot = this.bots.get(id);
     const query = this.host.options.engineModels;
-    if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral) return;
+    if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral || bot.profile.workflow) return;
     return {
       folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
       models: engine => query(engine, bot.profile),

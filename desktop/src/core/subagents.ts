@@ -333,6 +333,7 @@ export class SubagentBook {
       if (item.description) existing.description = item.description;
       if (item.prompt) existing.prompt = item.prompt;
       if (item.type) existing.type = item.type;
+      if (item.group) existing.group = item.group;
       existing.background = item.background;
       if (item.execution) existing.execution = item.execution;
       return true;

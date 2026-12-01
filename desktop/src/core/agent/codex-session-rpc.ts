@@ -7,7 +7,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -588,7 +588,7 @@ export class CodexSessionRpc {
     params.config = codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions);
     if (this.managed) {
       params.environments = [];
-      params.dynamicTools = MANAGED_TOOLS;
+      params.dynamicTools = this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
     }
     if (this.config.workerNotify) {

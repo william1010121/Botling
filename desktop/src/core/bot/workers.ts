@@ -40,6 +40,7 @@ import type { SubagentHistory } from "../store/subagent-store";
 import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
+import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
 import { WorkerCore, WorkerLedger, workerNoteLine, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { projectWorker } from "../worker-projection";
 import { BotContext } from "./context";
@@ -253,8 +254,7 @@ export class BotWorkers {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
-    const core = new WorkerCore({
-      ...options, adapters: [...options.adapters, ...extra],
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile),
       advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
@@ -275,7 +275,7 @@ export class BotWorkers {
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
-    // Once the facade that asked for it is made (it may be made while this bot is).
+    registerWorkflowWorkers(this.owner.profile, coordinator, core);
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
     queueMicrotask(() => core.projectAll());
     return core;
@@ -283,7 +283,7 @@ export class BotWorkers {
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
-    return this.options.launch?.().claudeWorkers !== "native";
+    return !!this.profile.workflow || this.options.launch?.().claudeWorkers !== "native";
   }
 
   ensureClaudeWorkers(): ClaudeWorkers {

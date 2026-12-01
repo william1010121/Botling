@@ -81,6 +81,7 @@ export interface WorkerCoreOptions {
   ownerSessionId(): string;
   /** Workers at work at once (absent: no limit). More wait for a slot, listed at work with a line saying so. */
   maxRunning?(): number;
+  workflow?: { group: string; refuseStart(): string | undefined };
   log(line: string): void;
   /** Only the current conversation's workers are listed and take commands (Antigravity); default: all of the member's. */
   sessionScoped?: boolean;
@@ -267,6 +268,8 @@ export class WorkerCore implements WorkerHost {
     const r = this.records.get(id);
     return r ? structuredClone(r) : undefined;
   }
+
+  runningIds(): string[] { return this.runs.running; }
 
   /** Every record (copies), oldest first: for a facade's own views. */
   all(): WorkerLedgerRecord[] { return [...this.records.values()].map((r) => structuredClone(r)); }
@@ -549,7 +552,7 @@ export class WorkerCore implements WorkerHost {
       type: request.type, ownerSessionId: this.options.ownerSessionId(), run: 0, status: "new", report: noReport(), conversationId: null,
       processes: [], createdAt: this.now(), runStartedAt: null, endedAt: null, engineData: { ...(prepared.engineData ?? {}) },
     };
-    const group = firstText(args.group)?.trim().slice(0, 80);
+    const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);
@@ -557,7 +560,10 @@ export class WorkerCore implements WorkerHost {
     // kept as one more; the ledger keeps it too, as a running record).
     this.trim(r.id);
     const error = await this.ops.exclusive(r.id, () => this.launch(r, instructions, true, false), "wait");
-    if (error) throw new Error(error);
+    if (error) {
+      if (r.status === "new") this.records.delete(r.id);
+      throw new Error(error);
+    }
     return { accepted: true, task_id: r.id, run: r.run };
   }
 
@@ -712,7 +718,9 @@ export class WorkerCore implements WorkerHost {
   get completionDependencies(): WorkerDependency[] { return this.runs.completionDependencies; }
   get running(): string[] { return this.runs.running; }
   slotsChanged(): void { this.runs.slotsChanged(); }
-  private launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean) { return this.runs.launch(r, words, fresh, sameRun); }
+  private launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean) {
+    return this.options.workflow?.refuseStart() ?? this.runs.launch(r, words, fresh, sameRun);
+  }
   private onEvent(id: string, live: Live, event: WorkerEvent) { this.runs.onEvent(id, live, event); }
   private cancelApprovals(r: WorkerLedgerRecord, live: Live) { this.runs.cancelApprovals(r, live); }
   private deliver(r: WorkerLedgerRecord) { this.runs.deliver(r); }

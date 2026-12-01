@@ -34,6 +34,7 @@ const SAME = "a second run sets the same value again";
 export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   // The core set (intent handlers).
   "chat.send": intent,
+  "workflow.start": intent,
   "chat.choose": intent,
   "chat.answer": intent,
   "chat.ignoreQuestion": intent,

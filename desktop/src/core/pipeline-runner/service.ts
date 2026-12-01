@@ -11,7 +11,7 @@ import type { WorkerCore, WorkerLedgerRecord } from "../worker-core";
 import { monitorStateSchema, type MonitorEvent } from "./monitor";
 import { pipelineText, UNCONFIRMED_RESTART, UNCONFIRMED_SHUTDOWN } from "./report";
 import { PipelineRunner, pipelineRun, retryablePipelineSteps, type PipelineRun } from "./runner";
-import { pipelineScope } from "./scope";
+import { projectWorkspaceScope } from "../project-workspace-scope";
 import { pipelinePlanSchema, preflightPipeline, validateGraph, type ResolvedStep } from "./spec";
 import type { PipelineTool } from "./tools";
 
@@ -421,7 +421,7 @@ export class PipelineService {
     await Promise.all([...this.runners.values()].map(runner => runner.close()));
   }
 
-  private scope(owner: string) { return pipelineScope(this.requireOwner(owner).folder(), this.dataDir); }
+  private scope(owner: string) { return projectWorkspaceScope(this.requireOwner(owner).folder(), this.dataDir); }
   private requireOwner(id: string): PipelineOwner {
     const owner = this.owner(id);
     if (!owner) throw new Error("The pipeline owner is unavailable.");

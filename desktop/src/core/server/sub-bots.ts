@@ -267,11 +267,12 @@ export class CoreSubBots {
   }
 
   /** Makes the hidden sub bot: a Bot of its own (head, chat.json, subagents.json) under `parent`, in the same folder, no worktree. */
-  makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine, extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"] } = {}): string {
+  makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine,
+    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"]; id?: string } = {}): string {
     const taken = new Set(this.host.profiles.filter((profile) => profile.parent === parent.id).map((profile) => profile.name.toLowerCase()));
     let name = botName(rawName) || "Sub bot";
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${botName(rawName) || "Sub bot"} ${n}`;
-    const id = randomUUID().toUpperCase();
+    const id = extras.id ?? randomUUID().toUpperCase();
     if (!extras.workflow) mkdirSync(join(parent.folder, ".bot", "sub-bots", id), { recursive: true });
     this.host.seedEngineDefaults(id);
     // It runs on the engine of the worker it took over (`subBotEngine`), as a single head: the app's defaults would otherwise decide.

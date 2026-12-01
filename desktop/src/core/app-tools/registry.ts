@@ -11,10 +11,12 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
-import { PIPELINE_TOOLS, type PipelineTool } from "../pipeline-runner/tools";
+import { WORKFLOW_FINISH_TOOL, WORKFLOW_SUMMARY_BYTES } from "../../contract/workflow";
+import { capabilitiesOf } from "../agent/capabilities";
+import { PIPELINE_TOOLS, isPipelineTool, type PipelineTool } from "../pipeline-runner/tools";
 
 export type AppToolProvider = "claude" | "agy" | "codex";
-export type AppToolName = PipelineTool
+export type AppToolName = typeof WORKFLOW_FINISH_TOOL | PipelineTool
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
   | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
@@ -30,6 +32,7 @@ export type CodexDynamicTool = { type: "function"; name: string; description: st
 export interface AppToolOptions {
   /** The providers this host exposes to app_handoff (all three by default). */
   engines?: readonly string[];
+  workflow?: boolean;
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
@@ -39,6 +42,7 @@ const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
+  summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_BYTES }),
   name: () => text,
   path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
   offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
@@ -139,7 +143,12 @@ const listModelsForm: ToolForm = {
   params: ["engine"], required: ["engine"],
 };
 
+const workflowFinishForm: ToolForm = {
+  description: "Complete this workflow, publish the summary to the project chat, and stop its coordinator and workers.",
+  params: ["summary"], required: ["summary"],
+};
 const APP_TOOLS: readonly AppToolDef[] = [
+  { name: WORKFLOW_FINISH_TOOL, forms: { claude: workflowFinishForm, codex: workflowFinishForm, agy: workflowFinishForm } },
   { name: "app_read", forms: { codex: {
     description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
     params: ["path", "offset", "limit"], required: ["path"],
@@ -344,7 +353,9 @@ const render = (provider: AppToolProvider, names: readonly AppToolName[], option
 
 /** A provider's app tools, as MCP lists them. */
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
-  return render(provider, PROVIDER_TOOLS[provider], options);
+  const names = PROVIDER_TOOLS[provider];
+  if (!options.workflow || !capabilitiesOf(provider).appWorkers) return render(provider, names, options);
+  return render(provider, [...names.filter(name => name !== "app_routines" && !isPipelineTool(name)), WORKFLOW_FINISH_TOOL], options);
 }
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */
