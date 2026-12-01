@@ -7,8 +7,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, statSync, type Stats } from "node:fs";
 import { basename, extname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFileAtomic } from "./durable/atomic";
-import { readJSON } from "./store/bot-store";
+import { stateFile, type StateFile } from "./state-file";
 import { fromSwiftDate } from "./store/records";
 import type { StorageItemView, StorageKind } from "../contract";
 
@@ -159,37 +158,55 @@ function isRef(value: unknown): value is StorageRef {
   return !!ref && typeof ref === "object" && typeof ref.id === "string" && typeof ref.path === "string" && ref.path.startsWith("/") && typeof ref.added === "number";
 }
 
-/**
- * The references every bot's Storage keeps, in one app file (`{ v: 1, bots: { <BOT ID>: [ref…] } }`). An unreadable or
- * odd file reads as none (and is replaced on the next change); entries that are not references are dropped.
- */
-export class StorageBook {
-  constructor(readonly file: string, private readonly now: () => number = Date.now) {}
+interface StorageData {
+  v: 1;
+  bots: Record<string, StorageRef[]>;
+}
 
-  private read(): Record<string, StorageRef[]> {
-    let value: unknown;
-    try { value = readJSON(this.file); } catch { return {}; }
-    const bots = (value as { bots?: unknown } | undefined)?.bots;
-    if (!bots || typeof bots !== "object" || Array.isArray(bots)) return {};
-    const out: Record<string, StorageRef[]> = {};
-    for (const [botId, refs] of Object.entries(bots as Record<string, unknown>)) if (Array.isArray(refs)) out[botId] = refs.filter(isRef);
-    return out;
+function storageSchema(value: unknown) {
+  const bots = (value as { bots?: unknown } | undefined)?.bots;
+  if (!bots || typeof bots !== "object" || Array.isArray(bots)) return { success: false } as const;
+
+  const entries: [string, StorageRef[]][] = [];
+  for (const [botId, refs] of Object.entries(bots)) {
+    if (Array.isArray(refs)) entries.push([botId, refs.filter(isRef)]);
+  }
+  const data: StorageData = { v: 1, bots: Object.fromEntries(entries) };
+  return { success: true, data } as const;
+}
+
+function refsOf(bots: StorageData["bots"], key: string): StorageRef[] {
+  return Object.hasOwn(bots, key) ? bots[key]! : [];
+}
+
+/** The per-bot references in storage.json. Invalid reference entries are dropped as before. */
+export class StorageBook {
+  private readonly state: StateFile<StorageData>;
+
+  constructor(readonly file: string, private readonly now: () => number = Date.now) {
+    this.state = stateFile({
+      path: file,
+      schema: { safeParse: storageSchema },
+      fallback: () => ({ v: 1, bots: {} }),
+      onCorrupt: "keep-and-rename",
+      space: 1,
+    });
   }
 
-  private write(bots: Record<string, StorageRef[]>): void {
+  private save(bots: StorageData["bots"]): void {
     const kept = Object.fromEntries(Object.entries(bots).filter(([, refs]) => refs.length));
-    writeFileAtomic(this.file, JSON.stringify({ v: 1, bots: kept }, null, 1));
+    this.state.write({ v: 1, bots: kept });
   }
 
   refs(botId: string): StorageRef[] {
-    return this.read()[botId.toUpperCase()] ?? [];
+    return refsOf(this.state.read().bots, botId.toUpperCase());
   }
 
   /** Remembers absolute paths for a bot (a path it has already moves to the top, as added now). How many were new. */
   add(botId: string, paths: string[]): number {
-    const bots = this.read();
+    const { bots } = this.state.read();
     const key = botId.toUpperCase();
-    let refs = bots[key] ?? [];
+    let refs = refsOf(bots, key);
     let added = 0;
     const at = this.now();
     for (const path of paths) {
@@ -199,20 +216,20 @@ export class StorageBook {
       refs = [{ id: before?.id ?? randomUUID(), path, added: at }, ...refs.filter((ref) => ref.path !== path)];
     }
     bots[key] = refs.slice(0, REF_LIMIT);
-    this.write(bots);
+    this.save(bots);
     return added;
   }
 
   /** Forgets a reference (`r:<id>` or its bare id); the file itself is never touched. Whether it was there. */
   remove(botId: string, id: string): boolean {
     const bare = id.startsWith("r:") ? id.slice(2) : id;
-    const bots = this.read();
+    const { bots } = this.state.read();
     const key = botId.toUpperCase();
-    const refs = bots[key] ?? [];
+    const refs = refsOf(bots, key);
     const kept = refs.filter((ref) => ref.id !== bare);
     if (kept.length === refs.length) return false;
     bots[key] = kept;
-    this.write(bots);
+    this.save(bots);
     return true;
   }
 }
