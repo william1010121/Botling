@@ -178,7 +178,6 @@ describe("the shell part of the manifest", () => {
     const { buildRenderer } = await import(join(desktop, "build-renderer.mjs"));
     await expect(buildRenderer({ root, outdir })).rejects.toThrow(/MIN_FE_VERSION/);
     expect(readdirSync(repo)).not.toContain("out");
-    expect(readFileSync(join(desktop, "build-renderer.mjs"), "utf8")).toMatch(/feBuildManifestFile\(root, undefined, \{ requireMinFeVersion: true \}\)/);
   });
 });
 

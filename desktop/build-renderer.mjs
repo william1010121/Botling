@@ -10,7 +10,7 @@ import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
 import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 import { PLOTLY_RENDER_SOURCE } from "./builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
-import { PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
+import { findMinFeVersion, fsTree, PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
 /** The bot look "Cute"'s pictures (base64 PNG by character and expression): bundled into the page, and
@@ -65,6 +65,12 @@ export async function buildRenderer({ root = desktopRoot, outdir = join(root, "o
       __BOARD_SOURCE__: '""',
       __HISTORICAL_INLINE_TEMPLATES__: JSON.stringify(history),
     },
+  }).catch(error => {
+    // The manifest check used to run first. Preserve its diagnostic when both inputs are invalid.
+    if (findMinFeVersion(fsTree(repo)) === null) {
+      throw new Error("MIN_FE_VERSION is not defined exactly once under desktop/src", { cause: error });
+    }
+    throw error;
   });
   const feManifest = feBuildManifestFile(root, repo, {
     requireMinFeVersion: true,
