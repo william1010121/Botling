@@ -218,7 +218,10 @@ export class CodexHead implements HeadAdapter {
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.read(chunk));
-    child.stderr.on("data", (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-8_000); });
+    const pipeline = !!this.config.pipelineAccess;
+    child.stderr.on("data", (chunk: string) => {
+      if (!pipeline) this.stderrTail = (this.stderrTail + chunk).slice(-8_000);
+    });
     child.stdin.on("error", () => { /* EPIPE once it exited */ });
     let reported = false;
     const report = (code: number | null, signal: NodeJS.Signals | null, extra = "") => {
@@ -230,12 +233,18 @@ export class CodexHead implements HeadAdapter {
       this.buffer = "";
       this.stopEditors();
       this.exitedResolve();
-      const why = [this.failure, this.stderrTail.trim(), extra].filter(Boolean).join("\n");
+      // Pipeline failures use the app's safe protocol messages. Engine stderr stays out of the run.
+      const reason = pipeline ? this.failure ?? (extra || undefined) : undefined;
+      const stderr = pipeline ? "" : [this.failure, this.stderrTail.trim(), extra].filter(Boolean).join("\n");
       // Its workers' turns went with it: their runs end (failed), and their reports wait in the journal for the next head.
-      this.perform(this.session.exited(why));
-      this.handlers.onExit({ code: this.failure ? 1 : code, signal, stderr: why, expected: this.expected, silent: !this.printed });
+      this.perform(this.session.exited(reason ?? stderr));
+      this.handlers.onExit({
+        code: !pipeline && this.failure ? 1 : code, signal, stderr, ...(reason ? { reason } : {}),
+        expected: this.expected, silent: !this.printed,
+      });
     };
-    child.once("error", (error) => report(null, null, cliStartError("codex", this.config.command, error)));
+    child.once("error", (error) => report(null, null, pipeline
+      ? "Codex could not launch its app-server." : cliStartError("codex", this.config.command, error)));
     child.once("close", (code, signal) => report(code, signal));
     this.perform(this.session.start());
   }

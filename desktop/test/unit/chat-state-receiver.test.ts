@@ -152,12 +152,13 @@ it("restores a planning panel after workflow availability changes in chat state 
     ...initial, state: { ...initial.state, workflowEnabled: enabled }, libraryVersion: 1, resyncs: 1,
   }), receive);
   type WorkflowCall = Extract<FrameMessage, { botling: "workflow" }>;
-  const plans: WorkflowCall[] = [];
+  const plans: { id: string; request: string }[] = [];
   let pollSent!: (call: WorkflowCall) => void;
   const poll = new Promise<WorkflowCall>(resolve => { pollSent = resolve; });
   const send = vi.spyOn(window.parent, "postMessage").mockImplementation((message: FrameMessage) => {
     if (message.botling !== "workflow") return;
-    if (message.command.type === "workflow.plan") plans.push(message);
+    if (message.command.type === "workflow.plan") plans.push({ id: message.id, request: message.command.request });
+    if (message.command.type === "workflow.panel") receive({ botling: "workflowReply", id: message.id, panel: message.command.panel ?? null });
     if (message.command.type === "workflow.status") {
       if (message.command.request) pollSent(message);
       else receive({ botling: "workflowReply", id: message.id, status: { kind: "idle", version: "" } });
@@ -184,7 +185,7 @@ it("restores a planning panel after workflow availability changes in chat state 
 
     receive({ botling: "workflowReply", id: plans[0].id });
     const call = await poll;
-    expect(call.command).toMatchObject({ type: "workflow.status", botId: workflowBot.id, request: plans[0].command.request });
+    expect(call.command).toMatchObject({ type: "workflow.status", botId: workflowBot.id, request: plans[0].request });
     expect(plans).toHaveLength(1);
     document.querySelector<HTMLButtonElement>(".wf-ghost")!.click();
     expect(document.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft.value);

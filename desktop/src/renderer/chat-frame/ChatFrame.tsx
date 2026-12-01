@@ -13,8 +13,8 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import type { WorkflowReplyError, WorkflowStatus } from "../../contract/workflow";
-import { Command, type ApprovalAskView, type BotView } from "../../contract";
+import { WorkflowCommand, type WorkflowReplyError, type WorkflowStatus } from "../../contract/workflow";
+import type { ApprovalAskView, BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
@@ -54,6 +54,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     if (bridge && placeholder.current) return observeEditorLayout(placeholder.current, bridge, () => true);
   }, []);
   const ready = useRef(false);
+  const workflowEditorBot = useRef<string | undefined>(undefined);
   const view = useSyncExternalStore(store.subscribeChat, store.getChatView);
   useEffect(() => { setReport(null); }, [view.chat?.botId]);
   // The report preview's bubble (the same BotBubble as the Note tab and the browser's full screen): shows this bot's real
@@ -268,11 +269,24 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         if (WEB || typeof message.id !== "string") return;
         const reply = (status?: WorkflowStatus, error?: WorkflowReplyError) =>
           postToChat({ botling: "workflowReply", id: message.id, status, error });
-        const parsed = Command.safeParse(message.command);
+        const parsed = WorkflowCommand.safeParse(message.command);
         const command = parsed.data;
         const decision = workflowChatDecision(command, chat, Boolean(store.getView().subagent));
-        if (decision !== "allow") { reply(undefined, decision); return; }
+        if (decision !== "allow") {
+          // The outgoing editor sends one final text snapshot before requesting the next chat.
+          // Only the last scoped bot can flush, and only a draft write can use that grant.
+          const flush = decision === "chatChanged" && message.flush === true && command?.type === "workflow.panel"
+            && (command.panel?.kind === "goal" || command.panel?.kind === "review")
+            && workflowEditorBot.current === command.botId;
+          if (!flush) { reply(undefined, decision); return; }
+          workflowEditorBot.current = undefined;
+        } else if (command) workflowEditorBot.current = command.botId;
         switch (command?.type) {
+          case "workflow.panel":
+            void client.request<"workflow.panel">(command).then(panel =>
+              postToChat({ botling: "workflowReply", id: message.id, panel }), error =>
+              reply(undefined, workflowErrorReason(command.type, error instanceof RequestFailed ? error.error.code : undefined)));
+            return;
           case "workflow.plan":
           case "workflow.status":
           case "workflow.action": {
@@ -367,6 +381,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           }
           return;
         case "ready":
+          workflowEditorBot.current = undefined;
           ready.current = true;
           push();
           resendFloatChrome();
@@ -659,8 +674,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     };
     const bridge = nativeEditor();
     if (bridge) return bridge.subscribe(packet => {
-      if ("unbound" in packet) { ready.current = false; lastSpecs.current = ""; channel.reset(); }
-      else if ("bound" in packet) { ready.current = true; lastSpecs.current = ""; push(); pushPlugins(); pushTokens(); }
+      if ("unbound" in packet) { workflowEditorBot.current = undefined; ready.current = false; lastSpecs.current = ""; channel.reset(); }
+      else if ("bound" in packet) { workflowEditorBot.current = undefined; ready.current = true; lastSpecs.current = ""; push(); pushPlugins(); pushTokens(); }
       else if ("snapshot" in packet) setSnapshot(packet.snapshot ? {image:packet.snapshot,revision:packet.revision} : null);
       else receive(packet.message as FrameMessage);
     });

@@ -99,6 +99,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "updates.stage": app,
 
   // Legacy apply.
+  "workflow.panel": legacy(OUTSIDE, "none", SAME),
   "workflow.plan": legacy(OUTSIDE, "low", "each live planning request ID is accepted once"),
   "workflow.action": legacy(OUTSIDE, "low", "a workflow can start, stop, or request a separately approved retry"),
   "boot.commit": legacy("the 2.x update handshake (the boot receipt), part of the core's start", "none", "activating again does nothing"),

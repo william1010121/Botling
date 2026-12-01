@@ -11,6 +11,7 @@ export function workflowChatDecision(
   if (!command) return "unavailable";
   if (!chat || inSubagent) return "chatChanged";
   switch (command.type) {
+    case "workflow.panel":
     case "workflow.plan":
     case "workflow.status":
     case "workflow.action":

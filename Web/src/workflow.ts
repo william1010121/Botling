@@ -2,7 +2,7 @@
 // progress dock over the box once a run is going. It is the face of the app's PipelineRunner (`app_pipeline_preflight` /
 // `_run` / `_status` / `_cancel` and the one-click approval card): the page only draws views and calls a `WorkflowController`;
 // the app owns the plan, the approval and the run. With no controller the button stays hidden.
-import type { WorkflowPlanningFailure, WorkflowPlanView, WorkflowReplyError, WorkflowReviewStep } from "../../desktop/src/contract/workflow";
+import type { WorkflowPanelDraft, WorkflowPlanningFailure, WorkflowPlanView, WorkflowReplyError, WorkflowReviewStep } from "../../desktop/src/contract/workflow";
 import { ENGINE_ICONS, ENGINE_NAMES, type EngineKey } from "./engine-icons";
 import { t, type Key } from "./i18n";
 
@@ -20,13 +20,15 @@ export interface WorkflowRun {
 }
 
 export interface WorkflowController {
-  plan(goal: string, signal: AbortSignal, plan?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan>;
+  plan(goal: string, signal: AbortSignal, plan?: WorkflowPlan, instruction?: string, request?: string): Promise<WorkflowPlan>;
   run(plan: WorkflowPlan): Promise<void>;
   cancel(): Promise<void>;
-  dismissRun?(): void;
+  dismissRun?(): void | Promise<void>;
+  savePanel?(panel: WorkflowPanelDraft, switching?: true): void;
+  loadPanel?(signal: AbortSignal): Promise<WorkflowRestoredPanel>;
 }
 
-type WorkflowError = WorkflowReplyError | WorkflowPlanningFailure | "requestTimedOut" | "planningTimedOut";
+type WorkflowError = WorkflowReplyError | WorkflowPlanningFailure | "requestTimedOut" | "planningTimedOut" | "planningInterrupted" | "reviewExpired";
 
 export class WorkflowRequestError extends Error {
   constructor(readonly reason: WorkflowError) { super(reason); }
@@ -111,10 +113,13 @@ function getStepProgress(run: WorkflowRun, id: string): StepProgress | undefined
   return run.progress.get(id);
 }
 
-type Stage = { kind: "goal"; goal: string; error?: WorkflowError } | { kind: "planning"; goal: string }
-  | { kind: "review"; plan: WorkflowPlan; busy?: "revising" | "starting"; error?: WorkflowError; draft?: string };
+type GoalStage = { kind: "goal"; goal: string; error?: WorkflowError };
+type ReviewStage = { kind: "review"; plan: WorkflowPlan; error?: WorkflowError; draft?: string; expired?: true };
+export type WorkflowRestoredPanel = GoalStage | ReviewStage | null;
+type Stage = GoalStage | { kind: "planning"; goal: string; request: string }
+  | (ReviewStage & ({ busy?: "starting" } | { busy: "revising"; request: string }));
 
-type WorkflowPanelState = { stage: Stage | null; attempt?: AbortController };
+type WorkflowPanelState = { stage: Stage | null; attempt?: AbortController; initialized?: true };
 
 export class WorkflowLauncher {
   readonly button: HTMLButtonElement;
@@ -128,7 +133,11 @@ export class WorkflowLauncher {
   private expanded = false;
   private reportOpen = false;
   private cancelling = false;
-  private stopError = false;
+  private dockError = false;
+  private dismissing?: WorkflowRun;
+  private hydration?: AbortController;
+  private draftTimer?: ReturnType<typeof setTimeout>;
+  private queuedDraft?: Stage;
   private menu: HTMLElement | null = null;
   private lifetime: AbortController | null = null;
 
@@ -147,12 +156,29 @@ export class WorkflowLauncher {
   /** The app's controller, or null where the chat cannot run workflows (the button then hides). */
   setController(controller: WorkflowController | null): void {
     if (this.controller !== controller) {
+      this.flushDraft();
+      this.hydration?.abort();
+      this.hydration = undefined;
       this.hidePanel();
       this.setRun(null, false);
       this.controller = controller;
       this.panelState = (controller && this.panels.get(controller)) || { stage: null };
       if (controller) this.panels.set(controller, this.panelState);
       if (this.panelState.stage) this.renderPanel(this.panelState.stage, false);
+    }
+    if (controller?.loadPanel && !this.panelState.initialized && !this.hydration) {
+      const hydration = this.hydration = new AbortController();
+      void controller.loadPanel(hydration.signal).then(stage => {
+        if (hydration.signal.aborted) return;
+        this.panelState.initialized = true;
+        if (!stage) return;
+        this.panelState.stage = stage;
+        // Commit the fallback so a late reply from the old document cannot reopen it.
+        if (stage.error === "planningInterrupted") this.savePanel(stage);
+        this.renderPanel(stage, false);
+      }).catch(() => { /* Rebinding can request the saved panel again. */ }).finally(() => {
+        if (this.hydration === hydration) this.hydration = undefined;
+      });
     }
     this.button.hidden = !controller;
     const label = w("open");
@@ -164,7 +190,11 @@ export class WorkflowLauncher {
 
   close(focus = true): void {
     this.invalidateAttempt();
-    this.show(null);
+    if (this.panelState.initialized) this.show(null);
+    else {
+      this.panelState.stage = null;
+      this.hidePanel();
+    }
     if (focus) this.button.focus();
   }
 
@@ -177,7 +207,14 @@ export class WorkflowLauncher {
     this.button.setAttribute("aria-expanded", "false");
   }
 
-  openGoal(goal = this.seed()): void { this.show({ kind: "goal", goal }); }
+  openGoal(goal = this.seed()): void {
+    const stage: GoalStage = { kind: "goal", goal: goal.slice(0, 4_000) };
+    if (this.controller?.loadPanel && !this.panelState.initialized) {
+      // Opening the editor is provisional until the read succeeds or the user edits/submits.
+      this.panelState.stage = stage;
+      this.renderPanel(stage, true);
+    } else this.show(stage);
+  }
 
   /** Shows the head's plan for review (also what the planning call returns). */
   showPlan(plan: WorkflowPlan): void { this.show({ kind: "review", plan }); }
@@ -190,15 +227,55 @@ export class WorkflowLauncher {
 
   /** The newest status from the app (`app_pipeline_status`); null clears the dock. */
   setRun(run: WorkflowRun | null, expanded = this.expanded): void {
-    if (!run) { this.reportOpen = false; this.stopError = false; }
+    if (!run) { this.reportOpen = false; this.dockError = false; }
     this.run = run;
     this.expanded = expanded;
     this.drawDock();
   }
 
+  flushDraft(switching?: true): boolean {
+    const stage = this.queuedDraft;
+    this.clearDraftTimer();
+    if (stage) this.savePanel(stage, switching);
+    return Boolean(stage);
+  }
+
+  private clearDraftTimer(): void {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = undefined;
+    this.queuedDraft = undefined;
+  }
+
+  private queueDraft(stage: Stage): void {
+    this.panelState.initialized = true;
+    this.hydration?.abort();
+    this.hydration = undefined;
+    this.clearDraftTimer();
+    this.queuedDraft = stage;
+    this.draftTimer = setTimeout(() => this.flushDraft(), 300);
+  }
+
+  private savePanel(stage: Stage | null, switching?: true): void {
+    const controller = this.controller;
+    const save = controller?.savePanel && ((panel: WorkflowPanelDraft) => controller.savePanel?.(panel, switching));
+    if (!save) return;
+    if (!stage || stage.kind === "planning") { save(stage); return; }
+    const interrupted = stage.error === "planningInterrupted" ? true : undefined;
+    if (stage.kind === "goal") save({ kind: "goal", goal: stage.goal, interrupted });
+    else if (stage.busy === "revising") save({
+      kind: "planning", goal: stage.plan.goal, request: stage.request, previous: stage.plan.id, draft: stage.draft,
+    });
+    else save({ kind: "review", goal: stage.plan.goal, request: stage.plan.id, draft: stage.draft, interrupted });
+  }
+
   private show(stage: Stage | null, state = this.panelState): void {
     state.stage = stage;
+    state.initialized = true;
     if (state !== this.panelState) return;
+    this.clearDraftTimer();
+    this.hydration?.abort();
+    this.hydration = undefined;
+    this.savePanel(stage);
     if (stage) this.renderPanel(stage, true);
     else this.hidePanel();
   }
@@ -212,6 +289,10 @@ export class WorkflowLauncher {
       this.button.setAttribute("aria-expanded", "true");
       this.lifetime = new AbortController();
       const signal = this.lifetime.signal;
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) this.flushDraft();
+      }, { signal });
+      window.addEventListener("pagehide", () => this.flushDraft(), { signal });
       document.addEventListener("pointerdown", (event) => {
         const target = event.target as Node;
         if (this.menu && !this.menu.contains(target)) this.closeMenu();
@@ -253,8 +334,10 @@ export class WorkflowLauncher {
     go.addEventListener("click", submit);
     box.addEventListener("input", () => {
       stage.goal = box.value;
+      this.queueDraft(stage);
       go.disabled = !stage.goal.trim();
     });
+    box.addEventListener("blur", () => this.flushDraft());
     box.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); } });
     go.disabled = !stage.goal.trim();
     if (focus) queueMicrotask(() => box.focus());
@@ -293,14 +376,14 @@ export class WorkflowLauncher {
   }
 
   private drawReview(stage: Extract<Stage, { kind: "review" }>): HTMLElement[] {
-    const { plan, busy, error } = stage;
+    const { plan, busy, error, expired } = stage;
     const groups = waves(plan.steps);
     const widest = Math.max(...groups.map((group) => group.length));
     const order = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
     const list = el("div", "wf-steps");
     groups.forEach((group, index) => {
       if (index) list.append(el("span", "wf-link"));
-      list.append(group.length > 1 ? this.parallelWave(plan, group, order, !!busy) : this.stepRow(plan, group[0], order, true, !!busy));
+      list.append(group.length > 1 ? this.parallelWave(plan, group, order, !!(busy || expired)) : this.stepRow(plan, group[0], order, true, !!(busy || expired)));
     });
     const warn = plan.steps.filter((step) => step.workspaceWrite === "unsandboxed");
     const parts: HTMLElement[] = [this.head(w("review"), w("meta", { n: plan.steps.length, p: widest })), this.goalLine(plan.goal), list];
@@ -318,12 +401,16 @@ export class WorkflowLauncher {
     const input = el("input", "wf-revise");
     input.type = "text";
     input.placeholder = w("revisePlaceholder");
-    input.disabled = !!busy;
+    input.disabled = !!(busy || expired);
     input.maxLength = 2_000;
     input.value = stage.draft ?? "";
-    input.addEventListener("input", () => { stage.draft = input.value; });
+    input.addEventListener("input", () => {
+      stage.draft = input.value;
+      this.queueDraft(stage);
+    });
+    input.addEventListener("blur", () => this.flushDraft());
     const send = iconButton("wf-icon-btn wf-revise-send", icons.send, w("revise"), () => void this.requestPlan(plan.goal, plan, input.value.trim()));
-    send.disabled = !!busy;
+    send.disabled = !!(busy || expired);
     input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void this.requestPlan(plan.goal, plan, input.value.trim()); } });
     const field = el("label", "wf-revise-field");
     if (busy === "revising") input.placeholder = w("planning");
@@ -331,9 +418,10 @@ export class WorkflowLauncher {
     const run = el("button", "wf-primary");
     run.type = "button";
     run.disabled = !!busy;
-    run.innerHTML = `${busy === "starting" ? icons.state.running : icons.play}<span>${w(busy === "starting" ? "starting" : "run")}</span>`;
-    run.addEventListener("click", () => void this.approve(plan));
-    if (error) parts.push(this.error(error));
+    run.innerHTML = expired ? `${icons.spark}<span>${w("plan")}</span>`
+      : `${busy === "starting" ? icons.state.running : icons.play}<span>${w(busy === "starting" ? "starting" : "run")}</span>`;
+    run.addEventListener("click", () => void (expired ? this.requestPlan(plan.goal) : this.approve(plan)));
+    if (expired || error) parts.push(this.error(expired ? "reviewExpired" : error));
     parts.push(this.foot(field, run));
     return parts;
   }
@@ -385,7 +473,7 @@ export class WorkflowLauncher {
     const access = el("span", `wf-access ${step.access}`);
     access.innerHTML = step.access === "write" ? icons.write : icons.read;
     access.title = w(step.workspaceWrite === "sandboxed" ? "access.sandboxed" :
-      step.workspaceWrite === "unsandboxed" ? "access.unsandboxed" : "access.read");
+      step.workspaceWrite === "unsandboxed" ? "access.unsandboxed" : step.engine === "codex" ? "access.codexRead" : "access.read");
     row.append(el("span", "wf-num", String(order.get(step.id))), text, pick, access);
     return row;
   }
@@ -425,11 +513,12 @@ export class WorkflowLauncher {
 
   private async requestPlan(goal: string, previous?: WorkflowPlan, instruction?: string): Promise<void> {
     const state = this.panelState;
-    if (!this.controller || (previous && !instruction) || state.attempt) return;
+    if (!this.controller || (previous && (!instruction || (state.stage?.kind === "review" && state.stage.expired))) || state.attempt) return;
     const attempt = state.attempt = new AbortController();
-    this.show(previous ? { kind: "review", plan: previous, busy: "revising", draft: instruction } : { kind: "planning", goal });
+    const request = crypto.randomUUID();
+    this.show(previous ? { kind: "review", plan: previous, busy: "revising", request, draft: instruction } : { kind: "planning", goal, request });
     try {
-      const plan = await this.controller.plan(goal.trim(), attempt.signal, previous, instruction);
+      const plan = await this.controller.plan(goal.trim(), attempt.signal, previous, instruction, request);
       if (state.attempt === attempt) this.show({ kind: "review", plan }, state);
     } catch (cause) {
       const error = workflowError(cause);
@@ -441,14 +530,15 @@ export class WorkflowLauncher {
 
   private async approve(plan: WorkflowPlan): Promise<void> {
     const state = this.panelState;
-    if (!this.controller || state.stage?.kind !== "review" || state.stage.plan !== plan || state.attempt) return;
+    if (!this.controller || state.stage?.kind !== "review" || state.stage.plan !== plan || state.stage.expired || state.attempt) return;
     const attempt = state.attempt = new AbortController();
-    this.show({ kind: "review", plan, busy: "starting" });
+    const { draft } = state.stage;
+    this.show({ kind: "review", plan, busy: "starting", draft });
     try {
       await this.controller.run(plan);
       if (state.attempt === attempt) this.show(null, state);
     } catch (cause) {
-      if (state.attempt === attempt) this.show({ kind: "review", plan, error: workflowError(cause) }, state);
+      if (state.attempt === attempt) this.show({ kind: "review", plan, draft, error: workflowError(cause) }, state);
     } finally {
       if (state.attempt === attempt) state.attempt = undefined;
     }
@@ -458,13 +548,29 @@ export class WorkflowLauncher {
     if (!this.controller || this.cancelling) return;
     const controller = this.controller;
     this.cancelling = true;
-    this.stopError = false;
+    this.dockError = false;
     this.drawDock();
     try { await controller.cancel(); }
-    catch { if (this.controller === controller) this.stopError = true; }
+    catch { if (this.controller === controller) this.dockError = true; }
     finally {
       this.cancelling = false;
       if (this.controller === controller) this.drawDock();
+    }
+  }
+
+  private async dismiss(run: WorkflowRun): Promise<void> {
+    if (this.run !== run || this.dismissing === run) return;
+    this.dismissing = run;
+    this.dockError = false;
+    this.drawDock();
+    try {
+      await this.controller?.dismissRun?.();
+      if (this.run === run) this.setRun(null);
+    } catch {
+      if (this.run === run) this.dockError = true;
+    } finally {
+      if (this.dismissing === run) this.dismissing = undefined;
+      if (this.run === run) this.drawDock();
     }
   }
 
@@ -527,13 +633,13 @@ export class WorkflowLauncher {
       const stop = iconButton("wf-icon-btn wf-stop", icons.stop, w("stop"), () => void this.stop());
       stop.disabled = kind === "cancelling" || this.cancelling;
       bar.append(stop);
-    } else bar.append(iconButton("wf-icon-btn", icons.close, w("dismiss"), () => {
-      if (this.run !== run) return;
-      this.controller?.dismissRun?.();
-      this.setRun(null);
-    }));
+    } else {
+      const dismiss = iconButton("wf-icon-btn", icons.close, w("dismiss"), () => void this.dismiss(run));
+      dismiss.disabled = this.dismissing === run;
+      bar.append(dismiss);
+    }
     const parts: HTMLElement[] = [bar];
-    if (this.stopError && kind === "running") parts.push(this.error());
+    if (this.dockError) parts.push(this.error());
     if (this.expanded) {
       const list = el("div", "wf-dock-steps");
       for (const group of waves(run.steps)) {

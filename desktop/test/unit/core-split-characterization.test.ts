@@ -16,6 +16,8 @@ import { Core, type CoreOptions } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { saveProjectRow } from "../../src/core/projects";
+import { workflowPanel } from "../../src/core/pipeline-runner/panel";
+import { FileBotStore } from "../../src/core/store/bot-store";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { SWAP_FILE } from "../../src/core/hot-swap";
 import { RESTART_FILE } from "../../src/core/restart-continuation";
@@ -129,6 +131,7 @@ const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryE
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
+  { type: "workflow.panel", cmd: () => ({ type: "workflow.panel", botId: MISSING_BOT }), err: NO_BOT, events: [] },
   { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
   { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },
   { type: "workflow.action", cmd: () => ({ type: "workflow.action", botId: MISSING_BOT, request: PROJECT, action: "cancel" }), err: NO_BOT, events: [] },
@@ -627,4 +630,56 @@ describe("drainForSwap / cancelSwap and prepareRestart / cancelRestart", () => {
     h.core.cancelRestart();
     expect(core.restarting).toBe(false);
   });
+});
+
+
+it("persists the workflow panel in the bot store, ignores corrupt data and clears it on bot removal", async () => {
+  const { core } = openCore({}, false);
+  const project = bots(core).get(PROJECT)!;
+  const command = { type: "workflow.panel", botId: PROJECT };
+  expect(await handle(core, command)).toBeNull();
+  project.store.saveSetting("workflowPanel", { kind: "review", goal: "invalid", request: "bogus" });
+  expect(await handle(core, command)).toBeNull();
+
+  const goal = { kind: "goal", goal: "  查閱紀錄\n  " };
+  expect(await handle(core, { ...command, panel: goal })).toEqual(goal);
+  expect(await handle(core, { ...command, botId: MAIN })).toBeNull();
+  expect(workflowPanel(new FileBotStore(project.store.directory))).toEqual(goal);
+  await core.removeBot(PROJECT, { quiet: true });
+  expect(project.store.loadSettings()).not.toHaveProperty("workflowPanel");
+  await expect(handle(core, { ...command, panel: goal })).rejects.toMatchObject({ code: "not_found" });
+});
+
+
+it("clearing an absent workflow draft leaves the bot settings file absent", () => {
+  const directory = tempDir("workflow-clear-empty");
+  expect(workflowPanel(new FileBotStore(directory), null)).toBeNull();
+  expect(existsSync(join(directory, "bot.json"))).toBe(false);
+});
+
+it("removes a bot even if clearing its workflow draft fails", async () => {
+  const { core, logs } = openCore({}, false);
+  const project = bots(core).get(PROJECT)!;
+  project.store.saveSetting("workflowPanel", { kind: "goal", goal: "Review" });
+  const write = vi.spyOn(project.store, "saveSetting").mockImplementationOnce(() => { throw new Error("Write failed"); });
+  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
+  expect(write).toHaveBeenCalledWith("workflowPanel", undefined);
+  expect(core.hasBot(PROJECT)).toBe(false);
+  expect(logs).toContain("Could not clear the removed bot's workflow draft.");
+});
+
+it("forwards includeExpired from the workflow status command", async () => {
+  const { core } = openCore({}, false);
+  const status = vi.spyOn(core.pipelines, "workflowStatus").mockResolvedValue({ kind: "idle", version: "" });
+  await handle(core, { type: "workflow.status", botId: PROJECT, request: PROJECT, includeExpired: true });
+  expect(status).toHaveBeenCalledWith(PROJECT, PROJECT, undefined, undefined, true);
+});
+
+it("removes a bot even when clearing its workflow ledger rejects", async () => {
+  const { core, logs } = openCore({}, false);
+  const clear = vi.spyOn(core.pipelines, "cancelOwner").mockRejectedValueOnce(new Error("Ledger write failed"));
+  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
+  expect(clear).toHaveBeenCalledWith(PROJECT);
+  expect(core.hasBot(PROJECT)).toBe(false);
+  expect(logs).toContain("Could not clear the removed bot's workflow ledger.");
 });

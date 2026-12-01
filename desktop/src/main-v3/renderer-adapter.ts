@@ -134,13 +134,14 @@ export class RendererAdapter {
   async request(cmd: Command, via?: RequestVia): Promise<AdapterAnswer> {
     if (this.stopped) return closingAnswer();
     try {
+      const workflow = cmd.type.startsWith("workflow.");
       let validVia: RequestVia | undefined;
       if (via !== undefined) {
         const parsed = RequestViaSchema.safeParse(via);
         if (!parsed.success) return { ok: false, error: { code: "bad_request", message: "Malformed request attribution (via)." } };
         validVia = parsed.data;
-        if (cmd.type === "chat.snapshot" || cmd.type === "chat.history" || READ_COMMANDS.has(cmd.type)) {
-          return { ok: false, error: { code: "forbidden", message: "not sent: read commands cannot carry plugin attribution" } };
+        if (workflow || cmd.type === "chat.snapshot" || cmd.type === "chat.history" || READ_COMMANDS.has(cmd.type)) {
+          return { ok: false, error: { code: "forbidden", message: "not sent: this command cannot carry plugin attribution" } };
         }
         return await this.command(cmd, validVia);
       }
@@ -148,7 +149,8 @@ export class RendererAdapter {
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
       if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
-      if (cmd.type === "plugins.secret") return await this.read(cmd);
+      // Keep editor drafts and one-click Workflow requests out of the replayable outbox.
+      if (workflow || cmd.type === "plugins.secret") return await this.read(cmd);
       if (READ_COMMANDS.has(cmd.type)) return await this.read(cmd);
       return await this.command(cmd);
     } catch (error) {

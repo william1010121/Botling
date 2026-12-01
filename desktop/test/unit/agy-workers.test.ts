@@ -14,9 +14,9 @@ const toolUse=(id:string,tool:string,title:string,detail:string):StreamItem=>({k
 const toolResult=(id:string,output:string,failed:boolean):StreamItem=>({kind:'toolResult',id,output,failed,parent:null,launch:null});
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();});
-function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void){
+function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void, workerEngine?: AgyConfig["workerEngine"]){
  const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean,offered:{id:string,text:string}[],deliver():void}[]=[];
- const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
+ const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,workerEngine,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
   const state:(typeof starts)[number]={config,h,sent:[],answers:[],stopped:false,offered:[],deliver(){}};starts.push(state);
   const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
  });managers.push(m);return {m,events,reports,starts,home};
@@ -255,6 +255,17 @@ it('a worker that crashes mid-message still shows the words it streamed',async()
  w.h.onItem({kind:'delta',text:'half a '});w.h.onItem({kind:'delta',text:'sentence'});
  w.h.onExit({code:1,signal:null,stderr:'fixture crashed',expected:false,silent:false});await settle();
  expect(h.events.filter(e=>e.kind==='subagentText').map(e=>e.text)).toEqual(['half a sentence']);
+});
+
+it.each([
+ ['agy', 'ACP worker exited before a result.'],
+ ['codex', 'Codex exited (code 17, signal none) before a result.'],
+] as const)('reports the non-pipeline %s worker exit without stderr',async(engine,reason)=>{
+ const h=harness(undefined,false,undefined,engine);
+ const {task_id:id}=await h.m.tool('app_handoff',{engine,instructions:'task'});
+ h.starts[0]!.h.onExit({code:17,signal:null,stderr:'',expected:false,silent:true});
+ await settle();
+ expect(h.reports).toEqual([{id,text:expect.stringContaining(reason)}]);
 });
 
 it('worker crash produces one failed report only after cleanup',async()=>{

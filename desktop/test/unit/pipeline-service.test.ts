@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as pipelineAccess from "../../src/core/agent/pipeline-access";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
+import { PipelineRunner } from "../../src/core/pipeline-runner/runner";
 import { PipelineService, type PipelineOwner } from "../../src/core/pipeline-runner/service";
 import type { PipelineTool } from "../../src/core/pipeline-runner/tools";
 import { WorkerCore, WorkerLedger, type RunHandle, type WorkerAdapter } from "../../src/core/worker-core";
@@ -180,19 +181,21 @@ it("refuses preflight if the engine lacks workspace write capability", async () 
   expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
 });
 
-it("discloses each write mode in preflight and on the approval card before any step starts", async () => {
+it("discloses access modes and the Codex read-only MCP exception in preflight and on the approval card before any step starts", async () => {
   const fx = fixture();
   const preflight = await fx.prepare(
     { ...step("codex-write"), access: "write" },
     { ...step("claude-write"), model: "claude:exact-model", access: "write" },
     { ...step("agy-write"), model: "agy:exact-model", access: "write" },
     { ...step("claude-read"), model: "claude:exact-model" },
+    step("codex-read"),
   );
   expect(preflight).toMatchObject({ state: "ready", plan: { steps: [
     { id: "codex-write", workspaceWrite: "sandboxed" },
     { id: "claude-write", workspaceWrite: "unsandboxed" },
     { id: "agy-write", workspaceWrite: "unsandboxed" },
     { id: "claude-read", access: "read" },
+    { id: "codex-read", access: "read" },
   ] } });
   expect(preflight).not.toHaveProperty("plan.steps.3.workspaceWrite");
   await fx.tool("app_pipeline_run", { pipeline_id: preflight.pipeline_id });
@@ -201,6 +204,7 @@ it("discloses each write mode in preflight and on the approval card before any s
   expect(card).toContain("claude-write · claude:exact-model · Workspace write (no sandbox, auto-approved)");
   expect(card).toContain("agy-write · agy:exact-model · Workspace write (no sandbox, auto-approved)");
   expect(card).toContain("claude-read · claude:exact-model · Read only");
+  expect(card).toContain("codex-read · codex:exact-model · Read only (external MCPs may write)");
   expect(fx.started).toEqual([]);
 });
 
@@ -542,7 +546,7 @@ it("persists one separately approved retry and reuses successful dependency resu
   const attempt = retry.pipeline.attempt;
   expect(fx.cards).toHaveLength(2);
   expect(fx.cards[1]!.text).toContain("write-output · codex:exact-model · Workspace write (sandboxed)");
-  expect(fx.cards[1]!.text).toContain("collect · codex:exact-model · Read only");
+  expect(fx.cards[1]!.text).toContain("collect · codex:exact-model · Read only (external MCPs may write)");
   expect(fx.cards[1]!.text).toContain("Reused completed steps: read-input");
   expect(fx.cards[1]!.text).not.toContain("read-input · codex:");
   await expect(fx.tool("app_pipeline_run", { pipeline_id: attempt })).rejects.toThrow("native approval");
@@ -714,4 +718,163 @@ it("includes unconfirmed shutdown evidence alongside a completed designated repo
   const report = await terminal.promise;
   expect(report).toContain("Designated report");
   expect(report).toContain("Original worker evidence\nWorker shutdown could not be confirmed.");
+});
+
+it("keeps an unacknowledged composer result across core restarts and never falls back to an older dock", async () => {
+  const fx = fixture();
+  const run = async (service: PipelineService, result: "done" | "failed") => {
+    const request = randomUUID();
+    const turn = deferred<void>();
+    let turnId = "";
+    service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return turn.promise; });
+    await service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turnId);
+    await expect(service.workflowAction("owner", request, "dismiss")).rejects.toMatchObject({ code: "conflict" });
+    const worker = fx.waitStart("read");
+    await service.workflowAction("owner", request, "approve");
+    await worker;
+    await expect(service.workflowAction("owner", request, "dismiss")).rejects.toMatchObject({ code: "conflict" });
+    const delivered = deferred<string>();
+    fx.owner.report = (id, _report) => delivered.resolve(id);
+    fx.started.at(-1)!.handle.emit({ type: "end", end: result === "done"
+      ? { how: "normal", finalText: "Success", error: null, detail: "success" }
+      : { how: "error", finalText: "", error: "Failed", detail: "error" } });
+    await delivered.promise;
+    turn.resolve();
+    return request;
+  };
+  const legacy = await run(fx.service, "done");
+  const upgraded = await fx.restart(() => {
+    const ledger = join(fx.data, "pipelines.json");
+    const saved = JSON.parse(readFileSync(ledger, "utf8")) as { entries: { workflow: { persistedDock?: true } }[] };
+    delete saved.entries[0]!.workflow.persistedDock;
+    writeFileSync(ledger, JSON.stringify(saved));
+  });
+  expect(await upgraded.workflowStatus("owner")).toMatchObject({ kind: "idle" });
+  expect(await upgraded.workflowStatus("owner", legacy)).toMatchObject({ kind: "run" });
+  const older = await run(upgraded, "done");
+  const firstRestart = await fx.restart();
+  expect(await firstRestart.workflowStatus("owner")).toMatchObject({ kind: "run", run: { state: "done", plan: { id: older } } });
+  // Start the next workflow without acknowledging the earlier terminal result.
+  const request = await run(firstRestart, "failed");
+  const secondRestart = await fx.restart();
+  expect(await secondRestart.workflowStatus("owner")).toMatchObject({ kind: "run", run: { state: "failed", plan: { id: request } } });
+  expect(await secondRestart.workflowStatus("other")).toMatchObject({ kind: "idle" });
+  await expect(secondRestart.workflowAction("other", request, "dismiss")).rejects.toMatchObject({ code: "not_found" });
+  expect(await secondRestart.workflowAction("owner", request, "dismiss")).toMatchObject({ kind: "idle" });
+  expect(await secondRestart.workflowAction("owner", request, "dismiss")).toMatchObject({ kind: "idle" });
+  const thirdRestart = await fx.restart();
+  expect(await thirdRestart.workflowStatus("owner")).toMatchObject({ kind: "idle" });
+  expect(await thirdRestart.workflowStatus("owner", request)).toMatchObject({ kind: "idle" });
+  // A stale review pointer left by quitting during approval can still recognize the run.
+  expect(await thirdRestart.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "run" });
+  expect(await thirdRestart.workflowStatus("owner", older)).toMatchObject({ kind: "run" });
+  await fx.cancelOwner();
+  const afterRemoval = await fx.restart();
+  expect(await afterRemoval.workflowStatus("owner", request)).toMatchObject({ kind: "unavailable" });
+  expect(await afterRemoval.workflowStatus("owner", older)).toMatchObject({ kind: "unavailable" });
+});
+
+it("restores an expired composer review as read-only and never revisits an interrupted planning turn", async () => {
+  vi.useFakeTimers();
+  const fx = fixture();
+  const request = randomUUID();
+  const interrupted = randomUUID();
+  const start = vi.fn(async () => new Promise<void>(() => {}));
+  let turnId = "";
+  fx.service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return start(); });
+  await fx.service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turnId);
+  fx.service.startWorkflow("owner", interrupted, "Pending goal", undefined, start);
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "review", plan: { id: request } });
+  expect(await restarted.workflowStatus("owner", interrupted)).toMatchObject({ kind: "unavailable" });
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(await restarted.workflowStatus("owner", request, undefined, undefined, true)).toMatchObject({ kind: "review", expired: true });
+  expect(await restarted.workflowStatus("other", request, undefined, undefined, true)).toMatchObject({ kind: "unavailable" });
+  expect(await restarted.workflowAction("owner", request, "approve")).toMatchObject({ kind: "unavailable" });
+  expect(fx.started).toEqual([]);
+  expect(fx.cards).toEqual([]);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+
+it("cleans up only the removed owner's panel state even when runner cancellation rejects", async () => {
+  const fx = fixture();
+  const begin = (owner: string) => {
+    const request = randomUUID();
+    let turn = "";
+    fx.service.startWorkflow(owner, request, "Review", undefined, id => { turn = id; return new Promise(() => {}); });
+    return { request, turn };
+  };
+  const ownReady = begin("owner");
+  const otherReady = begin("other");
+  for (const [owner, { turn }] of [["owner", ownReady], ["other", otherReady]] as const) {
+    await fx.service.tool(owner, "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turn);
+  }
+  const ownPending = begin("owner");
+  const otherPending = begin("other");
+  const cancel = vi.spyOn(PipelineRunner.prototype, "cancel").mockRejectedValueOnce(new Error("Cancellation failed"));
+  try {
+    await fx.cancelOwner();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fx.log).toHaveBeenCalledWith("Could not cancel every pipeline for the removed bot.");
+    expect(await fx.service.workflowStatus("owner", ownPending.request)).toMatchObject({ kind: "unavailable" });
+    expect(await fx.service.workflowStatus("other", otherPending.request)).toMatchObject({ kind: "planning" });
+    const restarted = await fx.restart();
+    expect(await restarted.workflowStatus("owner", ownReady.request)).toMatchObject({ kind: "unavailable" });
+    expect(await restarted.workflowStatus("other", otherReady.request)).toMatchObject({ kind: "review" });
+  } finally { cancel.mockRestore(); }
+});
+
+it("restores a cancelled composer dock after restart", async () => {
+  const fx = fixture();
+  const request = randomUUID();
+  let turn = "";
+  fx.service.startWorkflow("owner", request, "Review", undefined, id => {
+    turn = id;
+    return new Promise(() => {});
+  });
+  await fx.service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turn);
+  const worker = fx.waitStart("read");
+  await fx.service.workflowAction("owner", request, "approve");
+  await worker;
+  const stopped = deferred<void>();
+  fx.owner.report = () => stopped.resolve();
+  const cancel = fx.service.workflowAction("owner", request, "cancel");
+  expect(await fx.service.workflowStatus("owner", request)).toMatchObject({ kind: "run", run: { state: "cancelling" } });
+  expect(await cancel).toMatchObject({ kind: "run", run: { state: "cancelled" } });
+  await stopped.promise;
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner")).toMatchObject({
+    kind: "run", run: { state: "cancelled", plan: { id: request } },
+  });
+});
+
+it("ignores a late runner update after the owner was removed", async () => {
+  const fx = fixture();
+  const request = randomUUID();
+  let turn = "";
+  fx.service.startWorkflow("owner", request, "Review", undefined, id => {
+    turn = id;
+    return new Promise(() => {});
+  });
+  const { pipeline_id } = await fx.service.tool("owner", "app_pipeline_preflight", {
+    spec: { version: 1, steps: [step("read")] },
+  }, () => true, turn) as Result;
+  let lateRunner: PipelineRunner | undefined;
+  const cancel = vi.spyOn(PipelineRunner.prototype, "cancel").mockImplementationOnce(function (this: PipelineRunner) {
+    lateRunner = this;
+    return Promise.reject(new Error("Runner was delayed"));
+  });
+  try {
+    await fx.cancelOwner();
+  } finally {
+    cancel.mockRestore();
+  }
+  expect(lateRunner).toBeDefined();
+  // Deliver a runner transition after ledger removal, as if that runner continued after the failure.
+  await lateRunner!.cancel();
+  expect(lateRunner!.snapshot().state).toBe("cancelled");
+  expect(readFileSync(join(fx.data, "pipelines.json"), "utf8")).not.toContain(pipeline_id);
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner", request)).toMatchObject({ kind: "unavailable" });
 });

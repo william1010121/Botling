@@ -1,6 +1,7 @@
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
+import { workflowPanel } from "../pipeline-runner/panel";
 import type { PipelineOwner } from "../pipeline-runner/service";
 import { botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
@@ -277,13 +278,19 @@ export class CoreBots {
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
+    if (bot) {
+      try { workflowPanel(bot.store, null); }
+      catch { this.host.log("Could not clear the removed bot's workflow draft."); }
+    }
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
     this.host.agentsOfRemovedBot(id);
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
     // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
-    const pipelineCancellation = this.host.pipelines.cancelOwner(id);
+    const pipelineCancellation = this.host.pipelines.cancelOwner(id).catch(() => {
+      this.host.log("Could not clear the removed bot's workflow ledger.");
+    });
     this.bots.delete(id);
     removeProjectRow(this.host.options.dataDir, id);
     if (profile.plugin) {

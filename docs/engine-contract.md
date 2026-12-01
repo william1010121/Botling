@@ -48,6 +48,8 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
+The `externalMcpOptIn` flag describes the per-bot toggle. Codex Workflow steps inherit the external MCP servers enabled in Codex's own configuration. The step's access mode controls the native Codex sandbox. An external MCP server can have its own permissions, including writing files or running code during a read-only step.
+
 ## 3. Adoption Rules
 
 <!-- rules -->
