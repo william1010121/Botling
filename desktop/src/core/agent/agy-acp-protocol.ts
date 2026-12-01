@@ -1,7 +1,3 @@
-import * as Deferred from "effect/Deferred";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { AgyTurnClock, agyPromptRequest } from "../token-speed";
@@ -17,16 +13,19 @@ import { settingsChange, type HotSettings } from "./hot-settings";
 import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj, type Pending } from "./agy-acp-wire";
+import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj } from "./agy-acp-wire";
+import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
+
+const ACP_CLOSED = "ACP connection closed.";
 
 /** Tested independently from process launch: no prompt is sent before the entire handshake. */
 export class AgyAcpProtocol {
   private releaseQuota?: () => void;
   /** What agy's conversation file says each turn used (its calls, retries and models), when there is one. */
   private dbUsage?: AgyTurnUsage;
-  private seq = 0;
-  private readonly pending = new Map<number, Pending>();
-  private readonly connection = Scope.makeUnsafe();
+  private lastRequestId = 0;
+  private readonly peer: JsonRpcPeer;
+  private feedReply!: (chunk: string) => void;
   private approvals = new Map<string, { id: string | number; allow: string; deny: string; title: string; input: Obj }>();
   private tools = new Set<string>();
   private completedTools = new Set<string>();
@@ -81,27 +80,38 @@ export class AgyAcpProtocol {
     } = {},
   ) {
     this.mode = config.bypassPermissions === true ? "yolo" : "default";
-    Effect.runSync(Scope.addFinalizer(this.connection, Effect.sync(() => {
-      for (const { reply } of this.pending.values()) Deferred.doneUnsafe(reply, Effect.fail(new Error("ACP connection closed.")));
-      this.pending.clear();
-    })));
+    this.peer = new JsonRpcPeer({
+      write: line => {
+        const frame = obj(JSON.parse(line));
+        this.lastRequestId = frame.id;
+        try { this.write(frame); }
+        catch { throw new Error("ACP request could not be written."); }
+      },
+      onData: handler => { this.feedReply = handler; },
+    }, {
+      maxLineBytes: Infinity, // ACP's splitter already bounded the wire line.
+      onUnmatched: ({ id }) => {
+        if (typeof id === "number" && Number.isSafeInteger(id) && id > 0 && id <= this.lastRequestId) return;
+        this.fail(new Error("Unexpected ACP response."));
+      },
+    });
   }
   private call(method: string, params: Obj, timeout = 30_000): Promise<Obj> {
-    if (this.closed) return Promise.reject(new Error("ACP connection closed."));
-    const id = ++this.seq;
-    const reply = Deferred.makeUnsafe<Obj, Error>();
-    // Enter synchronously at the stdio boundary: a peer may reply from within write().
-    return Effect.runPromise(Effect.acquireUseRelease(
-      Effect.sync(() => this.pending.set(id, { method, reply })),
-      () => Effect.try({
-        try: () => this.write({ jsonrpc: "2.0", id, method, params }),
-        catch: () => new Error("ACP request could not be written."),
-      }).pipe(Effect.andThen(Deferred.await(reply)), Effect.timeoutOrElse({
-        duration: timeout,
-        orElse: () => Effect.fail(new Error(`ACP ${method} timed out.`)),
-      })),
-      () => Effect.sync(() => { this.pending.delete(id); }),
-    ));
+    return new Promise((resolve, reject) => this.peer.requestWith(method, params, { timeoutMs: timeout }, (error, result) => {
+      if (error) return reject(error instanceof JsonRpcTimeoutError ? new Error(`ACP ${method} timed out.`) : error);
+      const frame = obj(result);
+      const hasError = Object.hasOwn(frame, "error");
+      if (Object.hasOwn(frame, "result") === hasError) {
+        this.fail(new Error("Invalid ACP response."));
+        return reject(new Error(ACP_CLOSED));
+      }
+      if (!hasError) return resolve(obj(frame.result));
+      // Avoid relaying authentication URLs/codes or secrets in server error details.
+      const value: unknown = obj(frame.error).code;
+      const code = typeof value === "string" ? Number(value) : typeof value === "number" ? value : 0;
+      reject(new Error(method === "session/load" && code === -32002 ? AGY_CONVERSATION_GONE
+        : `ACP request failed (${code || "protocol error"}). Conversation retained; check ACP authentication and availability.`));
+    }));
   }
   start(): Promise<void> {
     return this.initialization ??= this.initialize().catch(error => { this.fail(error); throw error; });
@@ -328,22 +338,8 @@ export class AgyAcpProtocol {
       const message = obj(value);
       if (message.jsonrpc !== "2.0") throw new Error("Invalid ACP frame.");
       if (!message.method && message.id !== undefined) {
-        const pending = this.pending.get(message.id);
-        if (!pending) {
-          // IDs are never reused. A duplicate or late response for an issued ID
-          // cannot advance the current request. A never-issued ID remains a protocol fault.
-          if (Number.isSafeInteger(message.id) && message.id > 0 && message.id <= this.seq) return;
-          throw new Error("Unexpected ACP response.");
-        }
-        if (Object.hasOwn(message, "result") === Object.hasOwn(message, "error")) throw new Error("Invalid ACP response.");
-        this.pending.delete(message.id);
-        // Avoid relaying authentication URLs/codes or secrets in server error details.
-        if (Object.hasOwn(message, "error")) {
-          const code = Number(obj(message.error).code);
-          const error = pending.method === "session/load" && code === -32002 ? AGY_CONVERSATION_GONE
-            : `ACP request failed (${code || "protocol error"}). Conversation retained; check ACP authentication and availability.`;
-          Deferred.doneUnsafe(pending.reply, Effect.fail(new Error(error)));
-        } else Deferred.doneUnsafe(pending.reply, Effect.succeed(obj(message.result)));
+        // Settle by ID before interpreting the ACP envelope, so stale replies are always dropped.
+        this.feedReply(JSON.stringify({ id: message.id, result: message }) + "\n");
         return;
       }
       if (message.method === "session/request_permission") { this.permission(message); return; }
@@ -484,7 +480,7 @@ export class AgyAcpProtocol {
   close() {
     if (this.closed) return;
     this.closed = true; this.ready = false;
-    Effect.runSync(Scope.close(this.connection, Exit.void));
+    this.peer.close(ACP_CLOSED);
     this.cancelTurn();
     this.releaseQuota?.(); this.releaseQuota = undefined;
     this.transport.onPolicy?.("stopped", "Session process stopped; no active tool permission.");

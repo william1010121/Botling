@@ -42,18 +42,28 @@ the lint fails when the two differ.
 | id | concept | status | count | old form (what is counted) | new form | owner cards | started | trigger / boundary |
 |---|---|---|---|---|---|---|---|---|
 | `validation-typeof` | validation | open | 676 | `\btypeof\s+[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\s*(?:===\|!==)\s*["'](?:string\|number\|boolean)["']` in `desktop/src/**` | Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines) | C20b, C20c, C20d, C20e, C20f, P12 | 2026-12-01 | Proxy count: every property typeof check in desktop/src; checks that are not input validation stay until a boundary is set. Review when C20b-f are merged. |
-| `effect-outside-lifecycle` | effect | open | 70 | ratchet `effect-boundary` | plain async code; Effect only for lifecycle code, through the shared runtime in core/effect/runtime.ts | C4, C5 | 2026-12-01 | When DEC-4 fixes the boundary, set status bounded with that boundary text. |
+| `effect-outside-lifecycle` | effect | open | 64 | ratchet `effect-boundary` | plain async code; Effect only for lifecycle code, through the shared runtime in core/effect/runtime.ts | C4, C5 | 2026-12-01 | When DEC-4 fixes the boundary, set status bounded with that boundary text. |
 | `engine-name-compare` | engine-differences | open | 128 | ratchet `engine-name-ratchet` | capability table (core/agent/capabilities.ts), docs/engine-contract.md | E6, E8, E9, E10-0, E10a, E10b, E10c | 2026-12-01 | Construction sites that must stay move into core/agent/factory.ts (E8); then set bounded for what remains. |
 | `chat-row-payload-shim` | chat-row-shape | open | 7 | `from\s*["'](?:\.{1,2}/)+(?:renderer/)?payload["']\|\bwebkit\.messageHandlers` in `desktop/src/**` | contract types in src/contract (one row shape) | F14a, F14b, F14c, F14d | 2026-12-01 | Counts imports of renderer/payload and uses of the webkit.messageHandlers shim; F14c removes main/shot.ts's import. |
 | `legacy-command-path` | command-route | open | 47 | `^\s*"[\w.]+":\s*legacy\(` in `desktop/src/server/intents/commands.ts` | intent handlers (run inside the command's transaction) | C22a, C22b, C22c | 2026-12-01 | DEC-5 decides which legacy commands are converted; the rest get status bounded with the reason. |
 | `error-message-string` | error-text | open | 50 | `String\(\((\w+) as Error\)\?\.message \?\? \1\)` in `desktop/src/**`, `Web/src/**`, `desktop/builtin-plugins/**` | errorText(error) from core/error-text.ts | S3 | 2026-12-01 | S3 replaces the exact form by script; the entry closes at 0 and then forbids the old form. |
-| `line-splitter-buffer` | line-framing | open | 2 | `\.buffer\.indexOf\("\\n"\)` in `desktop/src/**` | ndjsonLines (core/agent/ndjson.ts) | E14a, E14b | 2026-12-01 | E14a (agy-acp.ts) and E14b (codex-head.ts) move the two hand-written splitters. |
+| `line-splitter-buffer` | line-framing | open | 1 | `\.buffer\.indexOf\("\\n"\)` in `desktop/src/**` | ndjsonLines (core/agent/ndjson.ts) | E14a, E14b | 2026-12-01 | E14a (agy-acp.ts) and E14b (codex-head.ts) move the two hand-written splitters. |
 | `pending-reply-map` | pending-requests | open | 6 | `new Map<[^\n]*\{\s*resolve\b[^\n]*\breject\b[^\n]*\}\s*>\(\)` in `desktop/src/**` | PendingRequests (core/pending-requests.ts, or the part of JsonRpcPeer that card C17a exports) | C17a | 2026-12-01 | Counts Map declarations whose value holds resolve and reject; maps typed through a named Pending alias are not counted. |
 | `state-file-read` | state-file | open | 60 | `JSON\.parse\(\s*(?:\w+\.)?readFileSync\(` in `desktop/src/**` | StateFile<T> (core/state-file.ts) | C20a, C20b, C20c, C20d, C20e, C20f | 2026-12-01 | Counts JSON.parse(readFileSync(...)) reads; reads that are not state files (fixtures, package.json) stay until the batches are listed. |
 | `plugin-imports-app-internals` | plugin-sdk | open | 106 | ratchet `layer-imports:plugin-host\|*` | the plugin SDK / plugin API | P14d, P14e, P14f, P14g, P14h, P14i | 2026-12-01 | Same edges as the layer-imports plugin-host allowlist; P14d-i move them to the SDK. |
 | `plugin-name-literals` | plugin-capabilities | open | 76 | `["'](?:botling\.(?:board\|cards\|catchup\|chat-extras\|component-studio\|deps\|design\|dev\|git\|note\|orchestration\|pin-area\|report\|routines\|terminal\|usage\|whiteboard))["']` in `desktop/src/**`, `Web/src/**` | capabilities declared in the plugin manifest | P13a, P13b, P13c, P13d | 2026-12-01 | The pattern lists today's plugin ids; a literal of a plugin added later is not counted until the list is extended. |
 | `whole-host-constructor` | collaborator-host | open | 10 | `constructor\([^)]*\bhost: (?:Core\|Bot)\b` in `desktop/src/core/**` | a small XHost = Readonly<Pick<...>> declared in the collaborator's own file | C9, C9b, C10, C11, C14, CB1, CB2, CB3, CB4, CB5, CB6, CB7, CB8, CB9 | 2026-12-01 | Counts constructors that take the whole Core or Bot; merged cards lower the number, run --update after merging. |
 <!-- migrations:end -->
+
+## ACP framing and pending replies (E14a)
+
+The existing 8 MiB ACP stdout cap now counts UTF-8 bytes per line, excluding the line terminator.
+The previous check counted UTF-16 code units across the incoming chunk and buffered text.
+The error remains `ACP frame exceeds limit.`.
+
+E14a moved ACP stdout to `ndjsonLines`, reducing hand-written stdout splitters from 2 to 1.
+Reusing `JsonRpcPeer` reduced wire reply maps in `core/agent` from 4 to 3.
+The `Pending` type in `desktop/src/core/agent/agy-acp-wire.ts` is unused and remains for a cleanup card.
 
 ## `server.db` v16 · archive retired tables before removal (C23b, DEC-3)
 
