@@ -22,7 +22,7 @@ function plugin(root: string, name: string, version: string, marker: string) {
 const running: Plugins[] = [];
 afterEach(async () => { for (const plugins of running.splice(0)) await plugins.shutdown(); });
 
-async function setup(developerMode: (() => boolean) | null = () => true) {
+async function setup(developerMode: (() => boolean) | null = () => true, terminate = async () => {}) {
   const dir = tempDir("builtin-overrides-host");
   const shipped = join(dir, "builtin");
   plugin(shipped, "botling.catchup", "1.2.0", "shipped");
@@ -51,7 +51,7 @@ async function setup(developerMode: (() => boolean) | null = () => true) {
           if (message.method === "load") line({ id: message.id, result: { loaded: message.params.plugins.map((spec: { name: string }) => spec.name), failed: [] } });
           if (message.method === "shutdown") line({ id: message.id, result: null });
         },
-        terminate: async () => {},
+        terminate,
       };
     },
   };
@@ -68,6 +68,14 @@ async function setup(developerMode: (() => boolean) | null = () => true) {
 }
 
 describe("a pushed built-in plugin in the running app", () => {
+  it("lets core shutdown finish when plugin host exit is unconfirmed", async () => {
+    const { plugins, logs } = await setup(undefined, async () => { throw new Error("private termination error"); });
+    await expect(plugins.shutdown()).resolves.toBeUndefined();
+    expect(plugins.host.pid).toBe(4245);
+    expect(logs).toContain("plugin host: termination could not be confirmed");
+    expect(logs.join("\n")).not.toContain("private termination error");
+  });
+
   it("the plugin host is told to load the new program part, from the pushed folder, and the chat page gets the new web part", async () => {
     const { dir, plugins, loads, push } = await setup();
     expect(loads()).toHaveLength(1);

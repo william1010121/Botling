@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
-import { SHELL_STORAGE_QUOTA_BYTES, validateShellStorageNamespace } from "../renderer/shell/storage";
+import { SHELL_STORAGE_QUOTA_BYTES, validateShellStorageNamespace } from "../contract/shell-storage";
 
 export const SHELL_STORAGE_CHANNEL = "botling:shellStorage";
 export const SHELL_STORAGE_FILE = "shell-storage.json";

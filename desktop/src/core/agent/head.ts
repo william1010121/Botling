@@ -20,6 +20,7 @@ import { registerMemoryProbe } from "../memory-probes";
 import { CLI_LINE_TOO_LONG, claudeEnvironment, splitLines } from "./runner";
 import { cliStartError, resolveExecutable } from "../process/executable";
 import { parseLine, type StreamItem } from "./stream";
+import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 
 export interface HeadConfig {
   /** `claude`, or the fake CLI's interpreter for tests. */
@@ -215,6 +216,8 @@ export interface HeadExit {
   expected: boolean;
   /** It printed nothing at all before exiting (a resume of an unknown session, a bad flag). */
   silent: boolean;
+  /** The exit notification is terminal, but the old group still owns its execution slot. */
+  groupUnconfirmed?: true;
 }
 
 export interface HeadHandlers {
@@ -224,7 +227,9 @@ export interface HeadHandlers {
   onAppTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
 }
 
-export class ClaudeHead {
+export class ClaudeHead implements HeadAdapter {
+  readonly engine = "claude" as const;
+  readonly capabilities = HEAD_CAPABILITIES.claude;
   private process: ManagedProcess | null = null;
   private buffer = "";
   /** A stdout line passed MAX_CLI_LINE_CHARS: the CLI is being ended and its output is no longer read. */
@@ -254,6 +259,9 @@ export class ClaudeHead {
   get pid() {
     return this.process?.pid ?? -1;
   }
+
+  /** The launch config a restart resumes from (`HeadAdapter.nativeConfig`). */
+  get nativeConfig(): HeadConfig { return this.config; }
 
   start() {
     const args = [...(this.config.prefixArgs ?? []), ...headArguments(this.config)];

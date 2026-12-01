@@ -1,7 +1,7 @@
 // Usage and speed of a worker's run, one copy (shared-core spec 2.4). One output counter for every engine,
 // `thread:<conversation>:run<n>` = this run's output so far, so exclusiveOutputTokens (it reads `thread:` keys)
 // can attribute every engine's worker tokens.
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import type { WorkerEvent } from "./events";
 
 /**
@@ -28,8 +28,8 @@ export class RunAccounting {
   constructor(private ids: { workerId: string; run: number; segment?: number; conversationId(): string | null }) {}
 
   /** usage → [usage item (cost = delta), subagentOutput item (this run's output so far)] */
-  usage(e: Extract<WorkerEvent, { type: "usage" }>): CodexItem[] {
-    const items: CodexItem[] = [{ kind: "usage", totalCost: Number.isFinite(e.cost) && e.cost > 0 ? e.cost : 0, tokens: e.tokens }];
+  usage(e: Extract<WorkerEvent, { type: "usage" }>): HeadItem[] {
+    const items: HeadItem[] = [{ kind: "usage", totalCost: Number.isFinite(e.cost) && e.cost > 0 ? e.cost : 0, tokens: e.tokens }];
     if (Number.isSafeInteger(e.tokens.output) && e.tokens.output > 0) {
       this.output += e.tokens.output;
       items.push({ kind: "subagentOutput", id: this.ids.workerId, counter: runCounter(this.ids.conversationId(), this.ids.workerId, this.ids.run, this.ids.segment), tokens: this.output });
@@ -38,7 +38,7 @@ export class RunAccounting {
   }
 
   /** request → request item with scope = workerId */
-  request(e: Extract<WorkerEvent, { type: "request" }>): CodexItem {
+  request(e: Extract<WorkerEvent, { type: "request" }>): HeadItem {
     return { kind: "request", request: { ...e.request, scope: this.ids.workerId } };
   }
 

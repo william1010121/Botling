@@ -15,6 +15,7 @@ import { commandScope } from "../../src/protocol";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
+import { until } from "../helpers";
 import { EPOCH_A } from "./server-slots-harness";
 
 const root = testRoot("plugin-grant-command");
@@ -31,14 +32,8 @@ const REMOTE = { local: false } as const;
 const encoder = new TextEncoder();
 let folders = 0;
 
-async function waitFor<T>(probe: () => T | null | undefined | false, what: string, ms = 10_000): Promise<T> {
-  const started = Date.now();
-  for (;;) {
-    const value = probe();
-    if (value) return value;
-    if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 2));
-  }
+function waitFor<T>(probe: () => T | null | undefined | false, what: string, ms = 10_000): Promise<T> {
+  return until(probe, { timeout: ms, every: 2, what }) as Promise<T>;
 }
 
 function samplePluginRow(over: {

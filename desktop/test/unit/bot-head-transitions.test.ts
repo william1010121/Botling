@@ -30,9 +30,10 @@ const fixture = vi.hoisted(() => {
   }
   return { heads, Head };
 });
-vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class extends fixture.Head {} }));
-vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class extends fixture.Head {} }));
-vi.mock("../../src/core/agent/agy-acp", () => ({ verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head {} }));
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
+vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
 import { HeadEvents } from "../../src/core/bot/head-events";
 import { WARM_WINDOW_MS } from "../../src/core/network-resume";
@@ -50,6 +51,11 @@ afterEach(async () => {
 });
 
 const flush = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 async function waitFor(what: string, ok: () => unknown) {
   for (let i = 0; i < 400; i++) { if (ok()) return; await new Promise((r) => setImmediate(r)); }
   throw new Error(`gave up waiting for ${what}`);
@@ -385,6 +391,323 @@ describe("briefing: every write", () => {
       expect(head.sent[0].split(text)).toHaveLength(2);
       expect(head.sent[1]).not.toContain(text);
     }
+  });
+
+  it.each([
+    { label: "termination confirms exit", confirmed: true, probeUnknown: false },
+    { label: "termination reports a live group", confirmed: false, probeUnknown: false },
+    { label: "termination completes but the group probe is unknown", confirmed: false, probeUnknown: true },
+  ])("handOver gates promotion on old tree confirmation when $label", async ({ confirmed, probeUnknown }) => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    old.pid = 123;
+    const forget = vi.spyOn(r.peek.options.ledger, "forget");
+    const called = deferred();
+    const terminated = deferred<{ killed: number[]; forced: boolean; alive?: boolean }>();
+    if (probeUnknown) old.gone = () => undefined;
+    old.terminate = vi.fn(() => { called.resolve(); return terminated.promise; });
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await called.promise;
+
+    // The leader reported exit, but its tree is still being checked.
+    expect(old.running).toBe(false);
+    expect(forget).not.toHaveBeenCalled();
+    const waiting = r.peek.newTurn("app", "after the handoff", null);
+    r.peek.route(waiting);
+    await r.b.handOver();
+    expect(r.peek.queue).toEqual([waiting]);
+    expect(fixture.heads).toEqual([old]);
+
+    terminated.resolve({ killed: [123], forced: true, ...(confirmed || probeUnknown ? {} : { alive: true }) });
+    await handoff;
+    expect(old.terminate).toHaveBeenCalledOnce();
+    if (confirmed) {
+      expect(forget).toHaveBeenCalledExactlyOnceWith(123);
+      expect(maintenance).toHaveBeenCalledTimes(2);
+      expect(r.b.engine).toBe("codex");
+      expect(r.peek.queue).toEqual([]);
+      expect(fixture.heads.at(-1).sent.flatMap((text: string) => text.match(/after the handoff/g) ?? [])).toHaveLength(1);
+    } else {
+      expect(forget).not.toHaveBeenCalled();
+      expect(maintenance).toHaveBeenCalledOnce();
+      expect(r.b.engine).toBe("claude");
+      expect(r.b.switching).toBe(true);
+      expect(r.peek.queue).toEqual([waiting]);
+      expect(r.b.restartEntries()).toEqual([expect.objectContaining({ blocked: expect.stringContaining("process tree had not finished") })]);
+      expect(r.b.settings.applySleepingSwitch()).toBe(false);
+      expect(() => r.peek.ensureHead()).toThrow("The previous head's process tree has not finished");
+      expect(r.b.records.some(record => record.role === "error" && record.text.includes("Handoff is paused"))).toBe(true);
+    }
+  });
+
+  it.each(["send", "advance", "switch back"] as const)("handOver releases a paused queue on %s after the tree is gone", async (trigger) => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    let gone = false;
+    old.gone = () => gone;
+    old.terminate = vi.fn().mockResolvedValue({ killed: [], forced: true, alive: true });
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBe(old);
+    const waiting = r.peek.newTurn("app", "held once", null);
+    r.b.turns.enqueue(waiting);
+
+    gone = true;
+    if (trigger === "send") r.peek.route(r.peek.newTurn("app", "following message", null));
+    else if (trigger === "advance") r.b.next();
+    else await r.b.setHeads(["claude", "codex"]);
+    await waitFor("the held message to dispatch after the old group is gone", () => fixture.heads.at(-1)?.sent.length);
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.engine).toBe(trigger === "switch back" ? "claude" : "codex");
+    expect(maintenance).toHaveBeenCalledTimes(trigger === "switch back" ? 1 : 2);
+    expect(old.terminate).toHaveBeenCalledOnce();
+    expect(fixture.heads.slice(1).flatMap(head => head.sent).filter(text => text.includes("held once"))).toHaveLength(1);
+  });
+
+  it.each(["maintenance", "prompt"] as const)("handOver releases a live old head when %s fails before retirement", async (phase) => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const finish = vi.spyOn(old, "finish");
+    if (phase === "maintenance") vi.spyOn(r.b, "maintenance").mockRejectedValueOnce(new Error("maintenance failed"));
+    else vi.spyOn(r.b, "prompts").mockImplementationOnce(() => { throw new Error("prompt failed"); });
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.switching).toBe(false);
+    expect(old.running).toBe(true);
+    expect(finish).not.toHaveBeenCalled();
+    expect(r.b.records.some(record => record.role === "error" && record.text.includes("Handoff could not finish"))).toBe(true);
+  });
+
+  it("handOver ignores reentry while the old head is still writing", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const started = deferred();
+    const written = deferred<string>();
+    const maintenance = vi.spyOn(r.b, "maintenance").mockImplementation((_words, _timeout, head) => {
+      if (head !== old) return Promise.resolve("OK");
+      started.resolve();
+      return written.promise;
+    });
+    r.peek.switchTo = "codex";
+    const first = r.b.handOver();
+    await started.promise;
+    const idle = vi.spyOn(r.b, "clearIdle");
+    const reentry = r.b.handOver();
+    const reentered = idle.mock.calls.length;
+    written.resolve("OK");
+    await Promise.all([first, reentry]);
+    expect(reentered).toBe(0);
+    expect(maintenance.mock.calls.filter(([, , head]) => head === old)).toHaveLength(1);
+    expect(r.b.engine).toBe("codex");
+  });
+
+  it("handOver leaves retirement to shutdown once shutdown has started", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const finish = vi.spyOn(old, "finish");
+    const started = deferred();
+    const written = deferred<string>();
+    vi.spyOn(r.b, "maintenance").mockImplementation(() => { started.resolve(); return written.promise; });
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await started.promise;
+    r.b.shuttingDown = true;
+    written.resolve("OK");
+    await handoff;
+    expect(finish).not.toHaveBeenCalled();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.engine).toBe("claude");
+  });
+
+  it.each([true, false])("handOver does not promote after shutdown during tree confirmation (%s)", async confirmed => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    old.pid = 683;
+    const forget = vi.spyOn(r.peek.options.ledger, "forget");
+    const confirming = deferred();
+    const terminated = deferred<{ killed: number[]; forced: boolean; alive?: boolean }>();
+    old.terminate = () => { confirming.resolve(); return terminated.promise; };
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await confirming.promise;
+    expect(forget).not.toHaveBeenCalled();
+
+    await r.b.shutdown({ tidy: false });
+    terminated.resolve({ killed: [683], forced: true, alive: !confirmed });
+    await handoff;
+
+    expect(r.b.engine).toBe("claude");
+    expect(r.b.settings.switchTo).toBe("codex");
+    expect(fixture.heads).toEqual([old]);
+    expect(maintenance).toHaveBeenCalledOnce();
+    expect(r.b.records.some(record => record.text === "Handoff → Codex")).toBe(false);
+    if (confirmed) {
+      expect(forget).toHaveBeenCalledExactlyOnceWith(683);
+      expect(r.b.settings.retiringHead).toBeNull();
+    } else {
+      expect(forget).not.toHaveBeenCalled();
+      expect(r.b.settings.retiringHead).toBe(old);
+    }
+  });
+
+  it("ensureHead refuses a new process if the handoff divider triggers shutdown", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const add = r.b.add.bind(r.b);
+    let shutdown: Promise<void> | undefined;
+    vi.spyOn(r.b, "add").mockImplementation((record, options) => {
+      const result = add(record, options);
+      if (record.text === "Handoff → Codex") shutdown = r.b.shutdown({ tidy: false });
+      return result;
+    });
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(shutdown).toBeDefined();
+    await shutdown;
+    expect(fixture.heads).toEqual([old]);
+    expect(maintenance).toHaveBeenCalledOnce();
+  });
+
+  async function pausedHandoff(engines: Engine[]) {
+    const r = rig(engines);
+    const old = r.peek.ensureHead();
+    const probe = vi.fn<() => boolean>().mockReturnValue(false);
+    old.gone = probe;
+    old.terminate = vi.fn().mockResolvedValue({ killed: [], forced: true, alive: true });
+    vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBe(old);
+    const waiting = r.peek.newTurn("app", "waiting during handoff", null);
+    r.b.turns.enqueue(waiting);
+    return { r, old, probe, waiting };
+  }
+
+  it("setHeads directly retries a paused handoff when switching to a different target", async () => {
+    const { r, old, probe, waiting } = await pausedHandoff(["claude", "codex", "agy"]);
+    probe.mockReturnValue(true);
+    await r.b.setHeads(["agy"]);
+    expect(r.b.engine).toBe("agy");
+    expect(r.b.settings.switchTo).toBeNull();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(old.terminate).toHaveBeenCalledOnce();
+    expect(r.b.turn).toBe(waiting);
+    expect(fixture.heads[1].sent.filter((text: string) => text.includes("waiting during handoff"))).toHaveLength(1);
+  });
+
+  it("setHeads releases a queued turn when a failed handoff is cancelled", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const waiting = r.peek.newTurn("app", "stay on the old head", null);
+    r.b.turns.enqueue(waiting);
+    vi.spyOn(r.b, "maintenance").mockRejectedValueOnce(new Error("handoff write failed"));
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.queue).toEqual([waiting]);
+
+    await r.b.setHeads(["claude", "codex"]);
+    expect(r.b.settings.switchTo).toBeNull();
+    expect(r.b.queue).toEqual([]);
+    expect(r.b.turn).toBe(waiting);
+    expect(old.sent.filter((text: string) => text.includes("stay on the old head"))).toHaveLength(1);
+  });
+
+  it("retryHandoff leaves the tree and queue alone during swap hold", async () => {
+    const { r, old, probe, waiting } = await pausedHandoff(["claude", "codex"]);
+    probe.mockReturnValue(true).mockClear();
+    r.b.holdForSwap(true);
+    await r.b.settings.retryHandoff();
+    expect(probe).not.toHaveBeenCalled();
+    expect(r.b.settings.retiringHead).toBe(old);
+    expect(r.b.queue).toEqual([waiting]);
+    expect(fixture.heads).toEqual([old]);
+
+    r.b.holdForSwap(false);
+    await waitFor("queue delivery on the replacement head", () => fixture.heads[1]?.sent.length);
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.queue).toEqual([]);
+    expect(r.b.turn).toBe(waiting);
+  });
+
+  it("next defers a pending switch until the drain releases, then sends through the new head", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const waiting = r.peek.newTurn("app", "in the queue", null);
+    r.b.turns.enqueue(waiting);
+    const drain = deferred();
+    r.b.turns.startDrain({ head: old, ...drain });
+    expect(r.b.switchReady).toBe(false);
+    r.b.next();
+    expect(r.b.turn).toBeNull();
+    expect(r.b.queue).toEqual([waiting]);
+    r.b.turns.drained(old);
+    r.b.next();
+    await waitFor("the queue to dispatch on the new head", () => fixture.heads[1]?.sent.length);
+    expect(r.b.engine).toBe("codex");
+    expect(fixture.heads[1].sent).toHaveLength(1);
+    expect(old.sent).toHaveLength(0);
+  });
+
+  it("handOver rechecks the target when the user restores the old engine during retirement", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const retiring = deferred();
+    const allowExit = deferred();
+    old.terminate = async () => {
+      retiring.resolve();
+      await allowExit.promise;
+      return { killed: [], forced: false };
+    };
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await retiring.promise;
+
+    await r.b.setHeads(["claude", "codex"]);
+    allowExit.resolve();
+    await handoff;
+    expect(maintenance).toHaveBeenCalledOnce();
+    expect(r.b.engine).toBe("claude");
+    expect(r.peek.switchTo).toBeNull();
+    expect(r.peek.switching).toBe(false);
+    expect(fixture.heads).toEqual([old]);
+  });
+
+  it("handOver rechecks engine membership after confirming the old tree", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const retiring = deferred();
+    const terminated = deferred<{ killed: number[]; forced: boolean }>();
+    old.terminate = () => { retiring.resolve(); return terminated.promise; };
+    vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await retiring.promise;
+    r.b.headsSettings.engines = ["claude"];
+    terminated.resolve({ killed: [], forced: false });
+    await handoff;
+    expect(r.b.engine).toBe("claude");
+    expect(fixture.heads).toEqual([old]);
+  });
+
+  it("adoptRestart queues each waiting turn once without inventing a legacy Codex coordinator turn", () => {
+    const r = rig(["codex"]);
+    const next = vi.spyOn(r.b, "next").mockImplementation(() => {});
+    const queued = ["first", "second"].map(id => ({
+      origin: "app", words: id, userId: null, turnId: id, messageId: id, handoffId: null, conducted: false,
+    }));
+    r.b.adoptRestart({ botId: r.b.id, engine: "codex", sessionId: "original", continue: true, queued });
+    expect(next).toHaveBeenCalledOnce();
+    expect(r.b.queue.map(turn => turn.id)).toEqual(["first", "second"]);
   });
 });
 

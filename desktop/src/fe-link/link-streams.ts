@@ -1,5 +1,8 @@
 // The stream half of FeLink (single-machine): session ending and timers, command send/outcomes, stream batches/snaps/resets,
 // own `plugin:` rows, requests and connection model.
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { HistoryPage, outcomeOf, slotKey } from "../protocol";
 import type { Entry, LogId, Message, MessageOf, Outcome, Slot, StreamId, Target } from "../protocol";
 import type { Rows } from "../protocol/table-rows";
@@ -23,13 +26,11 @@ export class LinkStreams {
   private get liveStale() { return this.host.liveStale; }
   private get subs() { return this.host.subs; }
   private get listeners() { return this.host.listeners; }
-  private get requests() { return this.host.requests; }
-  private get resParts() { return this.host.resParts; }
   private get visibleAt() { return this.host.visibleAt; }
   private get cancelNoted() { return this.host.cancelNoted; }
   private get unsettledCounts() { return this.host.unsettledCounts; }
   private get unsettledStopped() { return this.host.unsettledStopped; }
-  private get timers() { return this.host.timers; }
+  private readonly timers: LinkTimers = {};
   private get stopped() { return this.host.stopped; }
   private get final() { return this.host.final; }
   private get local() { return this.host.local; }
@@ -63,7 +64,7 @@ export class LinkStreams {
 
   sendOutbox(session: Session): void {
     if (!this.canSend()) return;
-    for (const item of this.outbox.unresolved()) this.trySend(session, item);
+    for (const item of this.outbox.unresolved()) this.trySend(session, item.slot);
   }
 
   private isQueueStopped(slot: Slot): boolean {
@@ -94,9 +95,10 @@ export class LinkStreams {
     }
   }
 
-  trySend(session: Session, item: OutboxItem): void {
-    const key = slotKey(item.slot);
-    if (session.sent.has(key) || session.closed || this.isQueueStopped(item.slot)) return;
+  trySend(session: Session, slot: Slot): void {
+    const key = slotKey(slot);
+    const item = this.outbox.forSend(key);
+    if (!item || session.sent.has(key) || session.closed || this.isQueueStopped(item.slot)) return;
     const inc = this.incFor(item.slot.target);
     if (!inc) return;
     if (item.retryInc && item.retryInc !== inc && this.refusedUnder.get(key) === inc) return;
@@ -312,14 +314,12 @@ export class LinkStreams {
 
   onRetry(session: Session, retry: MessageOf<"cmd.retry">): void {
     const key = slotKey(retry.slot);
-    const item = this.outbox.get(key);
-    if (!item || (item.state !== "waiting" && item.state !== "held")) return;
+    if (!this.outbox.forSend(key)) return;
     const refused = this.sentUnder.get(key);
     if (refused) this.refusedUnder.set(key, refused);
-    void this.outbox.retry(retry.slot, retry.inc).then((updated) => {
+    void this.outbox.retry(retry.slot, retry.inc).then(() => {
       session.sent.delete(key);
-      const current = updated ?? this.outbox.get(key);
-      if (current && this.session === session && this.canSend()) this.trySend(session, current);
+      if (this.session === session && this.canSend()) this.trySend(session, retry.slot);
     }, (error) => this.emit({ type: "error", error }));
   }
 
@@ -341,7 +341,7 @@ export class LinkStreams {
     this.unsettledStopped.delete(key);
     if (result.kind === "moved") {
       this.visibleAt.set(slotKey(result.item.slot), this.clock.now());
-      if (this.session && this.canSend()) this.trySend(this.session, result.item);
+      if (this.session && this.canSend()) this.trySend(this.session, result.item.slot);
     } else {
       this.emit({ type: "outcome", item: result.item });
       if (result.kind === "delivered") await this.settle(slot.target);
@@ -367,40 +367,47 @@ export class LinkStreams {
   ask(message: Message & { req: string }, kind: PendingRequest["kind"], stream?: string): Promise<unknown> {
     const session = this.session;
     if (!session?.welcomed) return Promise.reject(new Error("fe-link: not attached"));
-    return new Promise((resolve, reject) => {
-      this.requests.set(message.req, { resolve: resolve as (value: never) => void, reject, kind, stream });
-      if (!this.send(session, message)) { this.finishRequest(message.req); reject(new Error("fe-link: not sent")); }
-    });
+    return Effect.runPromise(Effect.callback<unknown, Error>((resume) => {
+      session.requests.set(message.req, {
+        resolve: (value) => resume(Effect.succeed(value)),
+        reject: (error) => resume(Effect.fail(error)),
+        kind, stream,
+      });
+      if (!this.send(session, message)) {
+        this.finishRequest(session, message.req);
+        resume(Effect.fail(new Error("fe-link: not sent")));
+      }
+    }));
   }
 
-  private finishRequest(req: string): void {
-    this.requests.delete(req);
-    this.resParts.drop(req);
+  private finishRequest(session: Session, req: string): void {
+    session.requests.delete(req);
+    session.resParts.drop(req);
   }
 
-  onContentAnswer(message: ContentAnswer): void {
-    const pending = this.requests.get(message.req);
+  onContentAnswer(session: Session, message: ContentAnswer): void {
+    const pending = session.requests.get(message.req);
     if (!pending || pending.kind !== "content") return;
-    this.finishRequest(message.req);
-    pending.resolve(message as never);
+    this.finishRequest(session, message.req);
+    pending.resolve(message);
   }
 
-  onResPart(part: MessageOf<"res.part">): void {
-    const pending = this.requests.get(part.req);
-    if (!pending || pending.kind === "content") { this.resParts.drop(part.req); return; }
-    const joined = this.resParts.push(part, { local: this.local });
+  onResPart(session: Session, part: MessageOf<"res.part">): void {
+    const pending = session.requests.get(part.req);
+    if (!pending || pending.kind === "content") { session.resParts.drop(part.req); return; }
+    const joined = session.resParts.push(part, { local: this.local });
     if (!joined.ok) {
-      this.finishRequest(part.req);
+      this.finishRequest(session, part.req);
       pending.reject(Object.assign(new Error(`fe-link: ${joined.detail}`), { wire: { code: "internal", message: joined.detail.slice(0, 2_000) } }));
       return;
     }
-    if (joined.message) this.onAnswer(joined.message);
+    if (joined.message) this.onAnswer(session, joined.message);
   }
 
-  onAnswer(message: MessageOf<"res"> | MessageOf<"history.page">): void {
-    const pending = this.requests.get(message.req);
+  onAnswer(session: Session, message: MessageOf<"res"> | MessageOf<"history.page">): void {
+    const pending = session.requests.get(message.req);
     if (!pending || pending.kind === "content" || (message.t === "history.page" && pending.kind !== message.t)) return;
-    this.finishRequest(message.req);
+    this.finishRequest(session, message.req);
     if (message.t === "res" && !message.ok) {
       pending.reject(Object.assign(new Error(message.error.message), { wire: message.error }));
     } else if (pending.kind === "history.page") {
@@ -410,30 +417,35 @@ export class LinkStreams {
       } else if (this.cursors.isRetired(parsed.data.stream, parsed.data.logId)) {
         pending.reject(new Error("fe-link: a page of a retired logId"));
       } else {
-        pending.resolve(parsed.data as never);
+        pending.resolve(parsed.data);
       }
     } else if (message.t === "res") {
-      pending.resolve(message.result as never);
+      pending.resolve(message.result);
     }
   }
 
+  finishRequests(session: Session): void {
+    for (const [req, pending] of session.requests) {
+      this.finishRequest(session, req);
+      pending.reject(new Error("fe-link: the session ended"));
+    }
+    session.resParts.drop();
+  }
+
   endSession(session: Session, why: string): void {
-    if (session.closed) return;
-    try { session.socket?.close(); } catch { /* already gone */ }
     this.onClosed(session, why);
   }
 
   onClosed(session: Session, _why: string): void {
-    if (session.closed) return;
+    if (session.closed || this.session !== session) return;
     session.closed = true;
-    if (session.welcomed) this.emit({ type: "attached", attached: false });
-    if (this.session === session) this.session = null;
+    this.session = null;
     this.clearTimer("ping");
     this.clearTimer("dead");
-    for (const [req, pending] of this.requests) { this.finishRequest(req); pending.reject(new Error("fe-link: the session ended")); }
-    this.resParts.drop();
+    Effect.runSync(Scope.close(session.scope, Exit.void));
     this.cursors.detach();
     this.ownRows.detach();
+    if (session.welcomed) this.emit({ type: "attached", attached: false });
     for (const stream of this.subs) {
       const view = this.receiver.view(stream);
       if (view && !this.liveStale.has(stream)) { this.liveStale.add(stream); this.emit({ type: "live", stream, view: { ...view }, stale: true }); }
@@ -449,17 +461,17 @@ export class LinkStreams {
     const delay = fast ? Math.min(this.backoff, fastMs) : this.backoff;
     this.backoff = Math.min(this.backoff * 2, fast ? Math.min(fastMs, maxMs) : maxMs);
     this.clearTimer("reconnect");
-    this.timers.reconnect = this.clock.setTimeout(() => { this.timers.reconnect = undefined; this.dial(); }, delay);
+    this.timers.reconnect = this.schedule(this.host.lifetime, () => { this.timers.reconnect = undefined; this.dial(); }, delay);
   }
 
   armOffline(): void {
     if (this.timers.offline !== undefined || this.conn.offline) return;
-    this.timers.offline = this.clock.setTimeout(() => { this.timers.offline = undefined; this.reduce({ type: "offline" }); }, this.options.offlineAfterMs ?? 10_000);
+    this.timers.offline = this.schedule(this.host.lifetime, () => { this.timers.offline = undefined; this.reduce({ type: "offline" }); }, this.options.offlineAfterMs ?? 10_000);
   }
 
   armPing(session: Session): void {
     this.clearTimer("ping");
-    this.timers.ping = this.clock.setTimeout(() => {
+    this.timers.ping = this.schedule(session.scope, () => {
       this.timers.ping = undefined;
       if (this.session === session) this.send(session, { t: "ping", at: this.clock.now() });
     }, this.options.pingAfterMs ?? 15_000);
@@ -467,7 +479,7 @@ export class LinkStreams {
 
   armDead(session: Session): void {
     this.clearTimer("dead");
-    this.timers.dead = this.clock.setTimeout(() => {
+    this.timers.dead = this.schedule(session.scope, () => {
       this.timers.dead = undefined;
       if (this.session !== session) return;
       this.send(session, { t: "bye", reason: "dead" });
@@ -476,9 +488,23 @@ export class LinkStreams {
   }
 
   clearTimer(name: keyof LinkTimers): void {
-    const handle = this.timers[name];
-    if (handle !== undefined) this.clock.clearTimeout(handle);
-    this.timers[name] = undefined;
+    const scope = this.timers[name];
+    delete this.timers[name];
+    if (scope) Effect.runSync(Scope.close(scope, Exit.void));
+  }
+
+  /** Use the injected clock at the synchronous socket boundary, including for backoff. */
+  schedule(parent: Scope.Scope, fn: () => void, ms: number): Scope.Closeable {
+    const scope = Scope.forkUnsafe(parent);
+    const timer = Effect.acquireRelease(
+      Effect.sync(() => this.clock.setTimeout(() => {
+        Effect.runSync(Scope.close(scope, Exit.void));
+        fn();
+      }, ms)),
+      (handle) => Effect.sync(() => this.clock.clearTimeout(handle)),
+    );
+    Effect.runSync(Scope.provide(timer, scope));
+    return scope;
   }
 
   updateCatching(): void {

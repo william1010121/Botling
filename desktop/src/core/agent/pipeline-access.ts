@@ -1,13 +1,7 @@
 import type { Engine } from "../heads";
+import { ENGINE_CAPABILITIES, type WorkspaceWrite } from "./capabilities";
 
-type WorkspaceWrite = "sandboxed" | "unsandboxed" | false;
-
-/** Pipeline approval grants the selected engine's write mode for this step. */
+/** Pipeline approval grants the selected engine's write mode for this step (read from `ENGINE_CAPABILITIES`). */
 export function pipelineCapabilities(engine: Engine): { workspaceWrite: WorkspaceWrite } {
-  switch (engine) {
-    case "codex": return { workspaceWrite: "sandboxed" };
-    case "claude":
-    case "agy": return { workspaceWrite: "unsandboxed" };
-    default: return { workspaceWrite: false };
-  }
+  return { workspaceWrite: ENGINE_CAPABILITIES[engine].workspaceWrite };
 }

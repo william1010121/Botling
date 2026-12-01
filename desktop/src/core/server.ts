@@ -50,6 +50,7 @@ import { ReleaseNotices, confirmHealthyWhen } from "./self-update";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
+import { CoreBotOptions } from "./server/bot-options";
 import { CorePluginWorld } from "./server/plugin-world";
 import { CoreSubBots } from "./server/sub-bots";
 import { CoreAgents } from "./server/agents";
@@ -76,7 +77,7 @@ export class Core {
   readonly epoch = randomUUID().slice(0, 18);
   activated = false;
   readonly ledger: ProcessLedger;
-  /** Startup timing only: set while the constructor makes the bots (read by `CoreBots.build`). */
+  /** Startup timing only: set while the constructor makes the bots (read by `CoreBotOptions.build`). */
   buildTally?: PhaseTally;
   /** What the bots used and the subscriptions' limits (spending.json, rate-limits.json, codex-rate-limits.json; Phase 5c). */
   readonly usage: UsageBook;
@@ -94,6 +95,8 @@ export class Core {
 
   private madeBots?: CoreBots;
   private get coreBots(): CoreBots { return (this.madeBots ??= new CoreBots(this)); }
+  private madeBotOptions?: CoreBotOptions;
+  private get coreBotOptions(): CoreBotOptions { return (this.madeBotOptions ??= new CoreBotOptions(this, this.coreBots)); }
   private madePluginWorld?: CorePluginWorld;
   private get corePluginWorld(): CorePluginWorld { return (this.madePluginWorld ??= new CorePluginWorld(this)); }
   private madeSubBots?: CoreSubBots;
@@ -277,7 +280,7 @@ export class Core {
     this.agents.onChange((record, previous) => this.agentChanged(record, previous));
     marks.lap("agent registry");
     this.newBot = (profile) => {
-      const bot = this.coreBots.build(profile, threads, editorBinding);
+      const bot = this.coreBotOptions.build(profile, threads, editorBinding);
       this.bots.set(profile.id, bot);
       return bot;
     };
@@ -468,12 +471,8 @@ export class Core {
 
   followClaudeParts(...a: Parameters<CoreWatch["followClaudeParts"]>) { return this.coreWatch.followClaudeParts(...a); }
 
-  checkStalls(...a: Parameters<CoreWatch["checkStalls"]>) { return this.coreWatch.checkStalls(...a); }
-
   private watchRuns(...a: Parameters<CoreWatch["watchRuns"]>) { return this.coreWatch.watchRuns(...a); }
 
-
-  checkNetwork(...a: Parameters<CoreWatch["checkNetwork"]>) { return this.coreWatch.checkNetwork(...a); }
 
   developerBriefing(...a: Parameters<CoreWatch["developerBriefing"]>) { return this.coreWatch.developerBriefing(...a); }
 

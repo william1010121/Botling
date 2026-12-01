@@ -224,6 +224,7 @@ def draw(mode, base, script, args, dpi=DEFAULT_DPI):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         sys.exit(__doc__)
+    print("mkfig.py: unmaintained; use mkplotly.py; removed in the next version", file=sys.stderr)
     base_out, script_path, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
     os.makedirs(os.path.dirname(os.path.abspath(base_out)), exist_ok=True)
     for theme in ("light", "dark"):

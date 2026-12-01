@@ -3,7 +3,7 @@
 // (SubBotNav.tsx draws it). A sub bot is a room the user opened on purpose; it is never a row of the left column.
 import type { BotView, RoutineView, WaitingView } from "../contract";
 import { cadence, clock, distance, groupOf, standing, type Tone } from "../../../Web/src/routine-words";
-import { elapsedText } from "./rail-idle";
+import { formatDuration } from "../contract/duration";
 
 /** The status dot on a row's square face: blue at work, green an unread report, orange waits on you, red a problem, grey idle. */
 export type SubBotDot = "working" | "new" | "asks" | "error" | "idle";
@@ -87,7 +87,7 @@ function plainRow(bot: BotView, waiting: WaitingView, now: number, routines: rea
     : doing ?? (bot.working || bot.subagents > 0 ? ["Working", bot.subagents > 0 ? plural(bot.subagents, "worker") : null].filter(Boolean).join(" · ") : null);
   const since = bot.lastActivity ? Date.parse(bot.lastActivity) : NaN;
   const badge: SubBotBadge | null = dot === "asks" ? { kind: "asks", text: "asks" } : dot === "new" ? { kind: "new", text: "new" }
-    : dot === "error" ? { kind: "error", text: "error" } : dot === "idle" && Number.isFinite(since) ? { kind: "time", text: elapsedText(Math.max(0, now - since)) } : null;
+    : dot === "error" ? { kind: "error", text: "error" } : dot === "idle" && Number.isFinite(since) ? { kind: "time", text: formatDuration(Math.max(0, now - since), { style: "short" }) } : null;
   const initial = bot.name.trim().charAt(0).toUpperCase() || "?";
   const next = soonest(routines);
   const state = routineStanding(routines, next !== null);

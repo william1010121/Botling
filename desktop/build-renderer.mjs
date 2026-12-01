@@ -2,12 +2,13 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { brotliDecompressSync } from "node:zlib";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inlineTokens } from "../Web/kit/build.mjs";
 import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
+import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 import { PLOTLY_RENDER_SOURCE } from "./builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
 import { PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
 
@@ -86,9 +87,7 @@ export async function buildRenderer({ root = desktopRoot, outdir = join(root, "o
   files.set(join(outdir, FE_MANIFEST_FILE), feManifest);
   for (const [file, contents] of files) {
     mkdirSync(dirname(file), { recursive: true });
-    const temporary = `${file}.${process.pid}.tmp`;
-    try { writeFileSync(temporary, contents); renameSync(temporary, file); }
-    finally { rmSync(temporary, { force: true }); }
+    writeFileAtomic(file, contents);
   }
   return outdir;
 }

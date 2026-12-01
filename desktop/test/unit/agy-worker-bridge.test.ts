@@ -10,7 +10,7 @@ vi.mock('../../src/core/agent/agy-worker-router',()=>({createAgyWorkerHead:(conf
  const worker={config,handlers,answers:[] as any[],stopped:false,start(){handlers.onItem({kind:'init',sessionId:config.sessionId});},send(){},answer(...args:any[]){this.answers.push(args);},async terminate(){this.stopped=true;return {killed:[],forced:false};}};fixture.workers.push(worker);return worker;
 }}));
 import type { BotToolRunner } from '../../src/core/bot-tools';
-import {AgyAcpHead} from '../../src/core/agent/agy-acp';
+import {AgyAcpHead} from '../../src/core/agent/agy-acp-head';
 const heads:AgyAcpHead[]=[];
 afterEach(async()=>{await Promise.all(heads.splice(0).map(h=>h.terminate()));fixture.workers.length=0;});
 const settle=()=>new Promise<void>(r=>setImmediate(r));

@@ -34,15 +34,12 @@ export const WRITER_PRAGMAS: readonly string[] = [
 /**
  * The tables whose rows are, or stand behind, something this server told another process (D75). A transaction that
  * writes one of them is flushed before its commands settle. Receipts, slot state and kept results (`held`,
- * `cmd.result`, exactly-once per slot); the forward queue and its cancels and dead letters (a front end dropped its
- * copy on `held`); this server's own origin counters (a number sent to a peer is never reused); effects (an effect
- * that started or ended outside must not run again or be forgotten); the roster and prefs (statements and pairings
- * sent to peers and devices); fetch grants; meta (identity, epochs, audit); retired logIds (D50, a reset was sent);
- * import ids (an import is not redone).
+ * `cmd.result`, exactly-once per slot); this server's own origin counters (a number sent to a peer is never reused);
+ * effects (an effect that started or ended outside must not run again or be forgotten); meta (identity, epochs, audit);
+ * retired logIds (D50, a reset was sent).
  */
 export const DURABLE_TABLES: readonly string[] = [
-  "receipts", "slots", "cancels", "slot_results", "forwardq", "forwarddead", "fwdcancels", "myorigins", "effects",
-  "roster", "prefs", "grants", "meta", "retired", "import_ids",
+  "receipts", "slots", "cancels", "slot_results", "myorigins", "effects", "meta", "retired",
 ];
 
 /** `rows` of the server's own srv: table streams (plugin rows and their grants, D52; audits) are durable too. */

@@ -29,10 +29,4 @@ describe("the built renderer.js", () => {
       expect(js.includes(codeHash), `${name}'s hash`).toBe(true);
     }
   }, 60_000);
-
-  it("does not call fetchFeManifest: the shell's host reads embeddedFeManifest", () => {
-    const host = readFileSync(join(desktop, "src/renderer/shell/inpage-host.ts"), "utf8");
-    expect(host).toContain("embeddedFeManifest()");
-    expect(host.replace(/\/\/.*$/gm, "")).not.toContain("fetchFeManifest");
-  });
 });

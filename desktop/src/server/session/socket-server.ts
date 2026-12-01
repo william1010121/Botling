@@ -2,20 +2,11 @@
 // that is 0700), one Session per connection. A socket file left by a botlingd that died is removed when nothing answers
 // on it; one that answers belongs to a running botlingd (the data-folder lock refuses a second one before this).
 import { chmodSync, existsSync, lstatSync, rmSync } from "node:fs";
-import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { Session, type SessionHost, type SessionOptions } from "./session";
+import { socketAnswers } from "./socket-probe";
 
-/** True when something accepts connections on `path`. */
-export function socketAnswers(path: string, timeoutMs = 1_000): Promise<boolean> {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (answer: boolean) => { if (done) return; done = true; socket.destroy(); resolve(answer); };
-    const socket: Socket = createConnection(path);
-    socket.once("connect", () => finish(true));
-    socket.once("error", () => finish(false));
-    setTimeout(() => finish(false), timeoutMs).unref?.();
-  });
-}
+export { socketAnswers };
 
 export class SessionServer {
   private server: Server | null = null;
@@ -52,8 +43,9 @@ export class SessionServer {
     for (const session of [...this.sessions]) session.bye("closing", "botlingd is stopping");
     const server = this.server;
     this.server = null;
+    // Node removes the Unix socket bound by this server. If listen failed before binding, the path can belong
+    // to another server (or be a regular file), so this cleanup must not unlink it.
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(this.path, { force: true });
   }
 
   private accept(socket: Socket): void {

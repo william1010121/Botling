@@ -1,6 +1,6 @@
 import {expect,it} from 'vitest';
 import {botPrompts,desktopPrompts} from '../../src/core/prompts';
-import {AgyAcpProtocol} from '../../src/core/agent/agy-acp';
+import {AgyAcpProtocol} from '../../src/core/agent/agy-acp-protocol';
 import {reportSlots} from '../report-section';
 
 it('delivers report rules and conditional permission instructions on new and resumed ACP sessions',async()=>{

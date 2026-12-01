@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { canonicalSlot } from "../../../Web/src/plugin-kernel";
 import type { BotView, PluginsView, ResultView, SubagentRowView, WaitingItemView } from "../../src/contract";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
@@ -59,7 +60,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   document.body.innerHTML = "";
   localStorage.clear();
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  setReactActEnvironment(false);
 });
 
 /** What the page's surfaces see of the host: the page reads the renderer's own host, so a test host answers for it. */
@@ -67,9 +68,9 @@ const seenBy = (one: InPageHost) => vi.spyOn(inPageHost, "unavailable").mockImpl
 
 // ---------------------------------------------------------------- fixtures
 const settledRow = (n: number): SubagentRowView => ({ id: `w${n}`, title: `Worker ${n}`, status: n === 2 ? "running" : "completed", head: "claude", startedAt: 1_000 + n, endedAt: n === 2 ? null : 2_000 + n, unsettledAt: null, settled: true, prompt: `Do job ${n}` });
-const mainBot = { id: "main", name: "Main bot", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "robot", subagentRows: [1, 2, 3, 4, 5, 6, 7].map(settledRow) } as unknown as BotView;
-const projectBot = { id: "site", name: "Site", role: "manager", heads: ["claude"], phase: "awake", working: true, approvals: 0, unread: 0, avatar: "square", subagentRows: [settledRow(1)] } as unknown as BotView;
-const subBot = { id: "sub", name: "Sub", role: "project", parent: "site", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "square", subagentRows: [] } as unknown as BotView;
+const mainBot = foreign<BotView>({ id: "main", name: "Main bot", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "robot", subagentRows: [1, 2, 3, 4, 5, 6, 7].map(settledRow) });
+const projectBot = foreign<BotView>({ id: "site", name: "Site", role: "manager", heads: ["claude"], phase: "awake", working: true, approvals: 0, unread: 0, avatar: "square", subagentRows: [settledRow(1)] });
+const subBot = foreign<BotView>({ id: "sub", name: "Sub", role: "project", parent: "site", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "square", subagentRows: [] });
 const waitingItems: WaitingItemView[] = [
   { botId: "site", text: "Pick a color", messageId: "m1" },
   { botId: "ghost", text: "Memory: ship it?", messageId: null },
@@ -90,7 +91,7 @@ function props(bot: BotView, over: Partial<RightPanelProps> = {}): RightPanelPro
 }
 
 async function mount(element: ReturnType<typeof createElement>) {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const element_ = document.createElement("div");
   document.body.append(element_);
   const root = createRoot(element_);
@@ -112,7 +113,7 @@ function same(name: string, markup: string) {
 }
 const panelMarkup = async (element: ReturnType<typeof createElement>) => { const view = await mount(element); const markup = view.element.innerHTML; await view.unmount(); return markup; };
 
-const client = { request: vi.fn(async (command: any) => (command.type === "plugins.web" ? { specs: [] } : { result: null })), onEvent: () => () => {} } as unknown as Client;
+const client = foreign<Client>({ request: vi.fn(async (command: { type: string }) => (command.type === "plugins.web" ? { specs: [] } : { result: null })), onEvent: () => () => {} });
 const takeoverElement = () => createElement(TakeoverPage, { client, plugin: "botling.component-studio", view: "botling.component-studio.spec", title: "Component spec", botId: "main", wide: true, plugins: null, onError() {}, onAsk() {} });
 
 // ---------------------------------------------------------------- the goldens (no shell around: the page as a component test draws it)
@@ -146,10 +147,10 @@ describe("the right panel's DOM, as recorded before the blocks moved", () => {
 
 // ---------------------------------------------------------------- forRole, unchanged
 describe("which plugin blocks a bot gets (forRole)", () => {
-  const view = { rightPanelSections: [
+  const view = foreign<PluginsView>({ rightPanelSections: [
     { plugin: "a", id: "a.any", title: "A", forRole: "any" }, { plugin: "b", id: "b.main", title: "B", forRole: "main" },
     { plugin: "c", id: "c.project", title: "C", forRole: "project" }, { plugin: "d", id: "d.bots", title: "D", forRole: "bots" },
-  ] } as unknown as PluginsView;
+  ] });
   const ids = (bot: BotView) => rightPanelSectionsFor(view, bot).map((section) => section.id);
   it("main: any and main; a project bot (manager): any, project and bots; a sub bot (has a parent): the same", () => {
     expect(ids(mainBot)).toEqual(["a.any", "b.main"]);
@@ -371,7 +372,7 @@ describe("the whole page with the plugin away", () => {
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
     const bot = { ...projectBot, id: "B0000000-0000-4000-8000-000000000001" } as BotView;
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: fixturePlugins(), chat: { botId: bot.id, messages: [], running: null, live: [] } };
-    const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
     const page = await mount(createElement(App, { client, store }));
     expect(page.element.querySelector("#chat-frame")).not.toBeNull();
     expect(page.element.querySelector(".detail-panel .panel-unavailable")?.textContent).toBe(UNAVAILABLE);

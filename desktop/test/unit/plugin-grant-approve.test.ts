@@ -16,6 +16,8 @@ import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import { PluginsPanel } from "../../src/renderer/Plugins";
 import { RequestFailed, type Client } from "../../src/renderer/client";
 import { installCommand } from "../../src/renderer/plugin-grant";
+import type { CmdBody } from "../../src/protocol";
+import { fakeCommand, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { Botlingd, readPluginAsks } from "../../src/server/botlingd";
 import { grantAllows } from "../../src/server/slots/grant-check";
 import { putRow } from "../../src/server/replica/tables";
@@ -45,14 +47,14 @@ const view = (plugins: PluginView[]): PluginsView => ({ plugins, broken: [], hos
 function fakeClient() {
   const sent: Command[] = [];
   const waiting: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
-  const client = {
+  const client = foreign<Client>({
     request: (cmd: Command) => {
       sent.push(cmd);
       if (cmd.type === "plugins.store") return new Promise(() => {});
       return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
     },
     onEvent: () => () => {},
-  } as unknown as Client;
+  });
   const grants = () => sent.filter((cmd) => cmd.type === "plugin.grant");
   return { client, grants, settle: async (outcome: "ok" | Error) => act(async () => { const next = waiting.shift()!; if (outcome === "ok") next.resolve({ applied: true }); else next.reject(outcome); }) };
 }
@@ -61,7 +63,7 @@ async function render(element: ReturnType<typeof createElement>) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   await act(async () => root.render(element));
   return { host, rerender: async (next: ReturnType<typeof createElement>) => { await act(async () => root.render(next)); }, done: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
@@ -173,12 +175,12 @@ describe("Settings › Plugins: the install card (2026-11-16: one tap, no tiers)
   it("review fix: a double tap on Update sends one plugins.storeInstall (the update's in-flight guard)", async () => {
     const { client } = fakeClient();
     const sent: Command[] = [];
-    const counting = { ...client, request: (cmd: Command) => { sent.push(cmd); return client.request(cmd); } } as unknown as Client;
-    const catalog = {
+    const counting = foreign<Client>({ ...client, request: (cmd: Command) => { sent.push(cmd); return client.request(cmd); } });
+    const catalog = foreign<PluginStoreView>({
       url: "https://example.invalid/index.json", official: true, fetchedAt: 1, fromCache: false, error: null, offline: false, loading: false, appVersion: "3.0.0", updates: 1,
       entries: [{ name: "reading-coach", title: "陪讀", description: null, version: "0.4.0", license: "MIT", permissions: [], parts: ["web"], minAppVersion: "2.0.0",
         size: 1_000, files: 1, commit: "a".repeat(40), page: "https://example.invalid/reading-coach", state: "update", installedVersion: "0.3.0", status: null }],
-    } as unknown as PluginStoreView;
+    });
     const ui = await render(createElement(PluginsPanel, { client: counting, plugins: view([plugin({ grant: "write" })]), onPanel() {}, onClose() {}, embedded: true, initialStore: catalog }));
     try {
       const button = ui.host.querySelector<HTMLButtonElement>("li.plugin button.plugin-update")!;
@@ -277,7 +279,7 @@ describe("Plugins.view() and readPluginAsks", () => {
       await store.submit((tx) => { putRow(tx, stream, "plugin:wide", { ...row, manifest: { ...row.manifest, reads } }); });
       expect(readPluginAsks(reader, serverId, "wide")).toBeNull();
     }
-    const throwing = { prepare() { throw new Error("database is closed"); } } as unknown as typeof reader;
+    const throwing = foreign<typeof reader>({ prepare() { throw new Error("database is closed"); } });
     expect(readPluginAsks(throwing, serverId, "reading-coach")).toBeNull();
   });
 });
@@ -295,7 +297,7 @@ describe("botlingd: the window's approval lets the plugin's commands through the
       const found = sql<{ body: string }>("SELECT body FROM rows WHERE stream = ? AND key = 'plugin:probe-coach' AND deleted = 0", stream);
       return found ? PluginRow.parse(JSON.parse(found.body)) : null;
     };
-    const shown = () => (JSON.parse((daemon.core as any).lastPlugins).plugins as PluginView[]).find((p) => p.name === "probe-coach");
+    const shown = () => (JSON.parse(daemon.core.lastPlugins).plugins as PluginView[]).find((p) => p.name === "probe-coach");
     try {
       const folder = join(dir, "plugins", "probe-coach");
       mkdirSync(join(folder, "dist"), { recursive: true });
@@ -309,17 +311,17 @@ describe("botlingd: the window's approval lets the plugin's commands through the
 
       const via = { plugin: "probe-coach", codeHash: hash };
       const call = Command.parse({ type: "plugins.call", name: "probe-coach", method: "list", params: null, from: "frame" });
-      const send = { type: "chat.send", botId: "main", text: "hi" } as unknown as Command;
+      const send = fakeCommand({ type: "chat.send", botId: "main", text: "hi" });
       expect(grantAllows(row(), via, call, "This Mac", ["probe-coach"])).toEqual({ ok: false, detail: "plugin probe-coach is not installed on This Mac" });
 
       const cmd = installCommand(shown()!);
       expect(cmd).not.toBeNull();
-      const status = await daemon.runtime.receive({
+      const status = await daemon.runtime.receive(foreign<CmdBody>({
         slot: { origin: "desktop", originEpoch: "a".repeat(32), target: stream, n: 1 }, floor: 1,
         inc: String(sql<{ logId: string }>("SELECT logId FROM streams WHERE stream = ?", stream)!.logId),
         cmd,
-      } as any, { scope: "local" });
-      expect((status as any).message.outcome).toMatchObject({ kind: "applied" });
+      }), { scope: "local" });
+      expect(status).toMatchObject({ status: "result", message: { outcome: { kind: "applied" } } });
       await until(() => shown()?.grant === "write" || null, { timeout: 2_000, every: 20, what: "window shows the grant" });
       expect(grantAllows(row(), via, call, "This Mac", ["probe-coach"])).toEqual({ ok: true });
       expect(grantAllows(row(), via, send, "This Mac", ["probe-coach"])).toEqual({ ok: true });

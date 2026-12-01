@@ -9,7 +9,7 @@ import { moveShortcutsToPlugins, readSettings, settingsView, writeSettings } fro
 import { App } from "../../src/renderer/App";
 import { bottomPanelToggledBy } from "../../src/renderer/BottomPanels";
 import { commandRoute } from "../../src/renderer/plugin-commands";
-import type { Client } from "../../src/renderer/client";
+import { fake, fakeClient, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { apply, WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import type { BotView, PluginsView } from "../../src/contract";
 import { tempDir } from "../helpers";
@@ -21,11 +21,12 @@ const moved = (raw: Record<string, unknown>) => {
   return readSettings(file);
 };
 
+type Cmd = { type: string } & Record<string, unknown>;
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   localStorage.clear();
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  setReactActEnvironment(false);
 });
 
 describe("the Terminal's key", () => {
@@ -43,7 +44,7 @@ describe("the Terminal's key", () => {
 });
 
 describe("bottom panels on the app page", () => {
-  const plugins = { bottomPanels: [{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }, { plugin: "x", id: "x.p", title: "X" }] } as unknown as PluginsView;
+  const plugins = fake<PluginsView>({ bottomPanels: [{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }, { plugin: "x", id: "x.p", title: "X" }] });
   it("finds the panel a command toggles; none for another command, a panel without one or no plugins view", () => {
     expect(bottomPanelToggledBy(plugins, "botling.terminal.toggle")?.id).toBe("botling.terminal.panel");
     expect(bottomPanelToggledBy(plugins, "x.toggle")).toBeNull();
@@ -80,10 +81,10 @@ describe("bottom panels on the app page", () => {
     };
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: pluginsView, chat: { botId: BOT, messages: [], running: null, live: [] } };
-    const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
-    const requests: any[] = [];
-    const client = {
-      request: vi.fn(async (command: any) => {
+    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+    const requests: Cmd[] = [];
+    const client = fakeClient(
+      vi.fn(async (command: Cmd) => {
         requests.push(command);
         if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
         if (command.type === "card.page") return { url: `botling-card://page/${requests.length}` };
@@ -91,13 +92,12 @@ describe("bottom panels on the app page", () => {
         if (command.type === "plugins.list") return { plugins: [] }; // Plugins.tsx reads list.plugins for the frame's stamp
         return { result: null };
       }),
-      onEvent: () => () => {},
-    } as unknown as Client;
+    );
 
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     await act(async () => root.render(createElement(App, { client, store })));
     cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
 
@@ -155,10 +155,10 @@ describe("bottom panels on the app page", () => {
 });
 
 describe("where a plugin command runs", () => {
-  const plugins = {
-    plugins: [{ name: "botling.terminal", parts: ["web", "host"], commands: [{ id: "botling.terminal.toggle", registered: true }] }],
+  const plugins = foreign<PluginsView>({
+    plugins: [{ name: "botling.terminal", parts: ["web", "host"], commands: [{ id: "botling.terminal.toggle", title: "Toggle", registered: true }] }],
     bottomPanels: [{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }],
-  } as unknown as PluginsView;
+  });
   it("sends a bottom panel's toggle to the page even though the plugin's program part registered it (the chat frame's relayed Mod+J used to reach that no-op)", () => {
     expect(commandRoute(plugins, "botling.terminal.toggle")).toBe("bottomPanel");
   });

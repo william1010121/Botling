@@ -4,7 +4,8 @@
 // only the CLI leaves those running, unseen and still spending, so "stop" must end the whole tree.
 // Each OS does that differently, so the core only talks to this interface.
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
-import { groupAlive, groupMembers, killTree, signalGroup } from "./kill-tree";
+import { runPromise } from "../effect/runtime";
+import { groupAlive } from "./kill-tree";
 
 export interface TerminateResult {
   /** Process ids that were signalled (the leader's group or tree). */
@@ -41,8 +42,9 @@ export interface TreeHandle {
  */
 export async function endTree(handle: TreeHandle, graceMs?: number, started?: Promise<TerminateResult>): Promise<boolean> {
   // `started`: a terminate of it already asked (its answer is awaited, not a second one).
-  const result = await (started ?? handle.terminate(graceMs)).catch(() => null);
-  return handle.gone?.() ?? (!!result && !result.alive);
+  const result = await (started ?? Promise.resolve().then(() => handle.terminate(graceMs))).catch(() => null);
+  try { return handle.gone?.() ?? (!!result && !result.alive); }
+  catch { return false; }
 }
 
 export interface ProcessTreeAdapter {
@@ -56,7 +58,42 @@ export function processTreeAdapter(platform: NodeJS.Platform = process.platform)
   return platform === "win32" ? new WindowsTreeAdapter() : new PosixGroupAdapter(platform);
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function supervise(child: ChildProcessWithoutNullStreams, platform: string): ManagedProcess {
+  const pid = child.pid ?? -1;
+  const windows = platform === "win32";
+  // Node emits spawn/error on the next tick. This boundary stays synchronous for
+  // callers that register the PID and attach stdio listeners before starting work.
+  const ready = new Promise<void>((resolve) => {
+    const settled = () => {
+      child.off("spawn", settled);
+      child.off("error", settled);
+      resolve();
+    };
+    child.once("spawn", settled);
+    child.once("error", settled);
+  });
+  let confirmed = pid < 0;
+  const gone = () => {
+    const exited = child.exitCode !== null || child.signalCode !== null;
+    // Once observed gone, never signal or query this PID as our group again.
+    return confirmed ||= exited && (windows || !groupAlive(pid));
+  };
+  let ending: Promise<TerminateResult> | undefined;
+  return {
+    pid,
+    child,
+    gone,
+    terminate: ({ graceMs = 2_000 } = {}) => ending ??= import("./supervision")
+      .then(({ terminateTree }) => runPromise(terminateTree(pid, ready, gone, graceMs, windows)))
+      .then((result) => {
+        if (result.alive) ending = undefined;
+        return result;
+      }, (error: unknown) => {
+        ending = undefined;
+        throw error;
+      }),
+  };
+}
 
 /**
  * macOS / Linux: the child leads a new session and process group (`setsid`, Node's `detached`),
@@ -73,39 +110,7 @@ export class PosixGroupAdapter implements ProcessTreeAdapter {
   }
 
   spawn(command: string, args: string[], options: Omit<SpawnOptionsWithoutStdio, "detached" | "stdio">): ManagedProcess {
-    const child = spawn(command, args, { ...options, detached: true, stdio: "pipe" });
-    const pid = child.pid;
-    if (pid === undefined) {
-      // spawn failed (ENOENT etc.); the 'error' event carries why. Give a process that is already gone.
-      return { pid: -1, child, terminate: async () => ({ killed: [], forced: false }), gone: () => true };
-    }
-    let ending: Promise<TerminateResult> | null = null;
-    const exited = () => child.exitCode !== null || child.signalCode !== null;
-    return {
-      pid,
-      child,
-      // Its own child: Node knows when the leader exited; the group cannot be another's while it has a member.
-      gone: () => exited() && !groupAlive(pid),
-      terminate: ({ graceMs = 2_000 } = {}) => {
-        ending ??= (async () => {
-          const killed = groupMembers(pid);
-          if (!groupAlive(pid)) return { killed, forced: false };
-          signalGroup(pid, "SIGTERM");
-          const deadline = Date.now() + graceMs;
-          while (Date.now() < deadline) {
-            if (!groupAlive(pid)) return { killed, forced: false };
-            await sleep(25);
-          }
-          signalGroup(pid, "SIGKILL");
-          for (let i = 0; i < 80 && groupAlive(pid); i++) await sleep(25);
-          return groupAlive(pid) ? { killed, forced: true, alive: true } : { killed, forced: true };
-        })();
-        const current = ending;
-        // Only a terminate under way is shared: one that left the tree alive is tried again next time.
-        void current.then((result) => { if (result.alive && ending === current) ending = null; });
-        return current;
-      },
-    };
+    return supervise(spawn(command, args, { ...options, detached: true, stdio: "pipe" }), this.platform);
   }
 }
 
@@ -126,27 +131,6 @@ export class WindowsTreeAdapter implements ProcessTreeAdapter {
   spawn(command: string, args: string[], options: Omit<SpawnOptionsWithoutStdio, "detached" | "stdio">): ManagedProcess {
     // windowsHide: no console window flashes for the CLI. Not detached: detached on Windows means
     // "own console", which is not what is wanted.
-    const child = spawn(command, args, { ...options, windowsHide: true, stdio: "pipe" });
-    const pid = child.pid ?? -1;
-    let ending: Promise<TerminateResult> | null = null;
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-    return {
-      pid,
-      child,
-      gone: () => pid < 0 || child.exitCode !== null || child.signalCode !== null,
-      terminate: ({ graceMs = 2_000 } = {}) => {
-        ending ??= (async () => {
-          if (pid < 0 || child.exitCode !== null) return { killed: [], forced: false };
-          killTree(pid, "SIGKILL"); // taskkill /T /F: there is no polite form console programs honour.
-          const timedOut = await Promise.race([exited.then(() => false), sleep(graceMs).then(() => true)]);
-          if (timedOut) killTree(pid, "SIGKILL");
-          const gone = !timedOut || await Promise.race([exited.then(() => true), sleep(graceMs).then(() => child.exitCode !== null)]);
-          return { killed: [pid], forced: timedOut, ...(gone ? {} : { alive: true }) };
-        })();
-        const current = ending;
-        void current.then((result) => { if (result.alive && ending === current) ending = null; });
-        return current;
-      },
-    };
+    return supervise(spawn(command, args, { ...options, windowsHide: true, stdio: "pipe" }), this.platform);
   }
 }

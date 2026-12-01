@@ -12,9 +12,12 @@ export function botAtWork(bot: { members: readonly { working: boolean; subagents
   return bot.members.some((member) => member.working || member.subagents.running.length > 0);
 }
 
+/** What `CoreSkills` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type SkillsHost = Readonly<Pick<Core, "bots" | "log" | "options" | "plugins" | "skillPlace">>;
+
 export class CoreSkills {
   readonly service: SkillsService;
-  constructor(private readonly host: Core) {
+  constructor(host: SkillsHost) {
     const options = host.options;
     this.service = new SkillsService({
       dataDir: options.dataDir,

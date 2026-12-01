@@ -13,8 +13,10 @@ import { type AppWorld } from "./app-seam";
 import { type StudioWorld } from "./studio-seam";
 import type { OrchestrationWorld } from "../orchestration/plugin-workers";
 import { type PluginBotExtras } from "./request-params";
+import type { BotInfo, EngineCli, NoteCardState, NoteComponent, SessionBot } from "../../contract/plugin-events";
 
-export interface BotInfo { id: string; name: string; role: "main" | "manager" | "bot"; awake: boolean }
+// Shapes the core and the plugin host share are written once, in contract/plugin-events.ts (re-exported here: index.ts re-exports every name).
+export type { BotInfo, EngineCli, NoteCardState, NoteComponent, SessionBot };
 
 /** A question of the app's in the main bot's chat (`ui.quickPick`, `ui.input`). */
 export interface AppQuestion { text: string; choices: { label: string; detail?: string }[]; typed: boolean }
@@ -25,69 +27,12 @@ export interface PluginStatusItem { id: string; text: string; icon: string | nul
 export interface PluginChat { botId: string; name: string; unread: number; messages: unknown[]; tasks: never[] }
 /** What a plugin's web part draws among a chat's messages (`chat.decorate`, chat extension v2). */
 export interface MessageDecoration { plugin: string; key: string; fold?: string[]; after?: string; under?: string; data?: JSONValue }
-/** How Botling starts an engine's CLI here (`engines.cli`), for a plugin's one-shot model call. */
-export interface EngineCli { file: string; args: string[]; env: Record<string, string> }
-
-/** A bot as a plugin that places sessions sees it: where its project is, where its chat files are, and where development work for it goes. */
-export interface SessionBot {
-  id: string; name: string; role: "manager" | "bot"; parent: string | null;
-  /** Its working folder (absolute) and its memory.md, relative to it. */
-  folder: string; memoryPath: string;
-  /** Where its chat files are (a plugin keeps its per-bot files beside them). */
-  storeDir: string;
-  /** Why it cannot run (its folder is gone), or null. */
-  problem: string | null;
-  /** Botling's own source's project: where development work goes (the work drive), else null. */
-  workRoot: string | null;
-}
-
-/** What the core lends the plugins. */
-/** A component as a note's insert menu lists it (`notes.components`). */
-export interface NoteComponent {
-  name: string;
-  /** A short name from about.md's first line; null: none. */
-  title: string | null;
-  /** about.md's first line. */
-  summary: string;
-  /** In the bot's own list (else elsewhere in the library). */
-  offered: boolean;
-  /** Its about.md Command: an empty `<show name="…"></show>` runs it. */
-  command: string | null;
-  /** Its about.md Refresh in seconds. */
-  every: number | null;
-  sizes: string[];
-  icon: string | null;
-  /** The newest JSON the bot's chat drew it with, for a preview; null: none. */
-  chatData: string | null;
-}
+/** The components of a bot's note insert menu (`notes.components`). */
 export interface NoteComponents { folder: string; readOnly: boolean; components: NoteComponent[] }
-/** A note card as it draws now (`notes.cards`). */
-export interface NoteCardState {
-  key: string;
-  name: string;
-  /** Whether the library has that component. */
-  exists: boolean;
-  /** The command it runs: its own command="…", or its component's Command when it has no JSON; null: it shows its JSON. */
-  command: string | null;
-  /** The folder the command runs in (what the ApprovalSheet shows). */
-  folder: string;
-  /** Seconds between reruns (its refresh="…", else about.md's Refresh); null: by hand. */
-  every: number | null;
-  /** "static": no command, `data` is its JSON; "approve": the user has not allowed the command in that folder yet. */
-  status: "static" | "approve" | "idle" | "running" | "done" | "failed";
-  /** JSON to draw: the last run's output, else the card's own JSON ("null"). */
-  data: string;
-  error: string | null;
-  ranAt: number | null;
-  /** Card-page URLs of the local pictures `data` names (what `ccb.card` puts into its page). */
-  images: Record<string, string>;
-  /** The newest JSON the chat drew this component with (to show before the first run); null: none. */
-  chatData: string | null;
-}
-
 /** A reference to a content item as plugins get it (`content.read`): owner, hash and the entry that holds it. */
 export interface LineContentRef { owner: string; id: string; entry: { stream: StreamId; seq: number } }
 
+/** What the core lends the plugins. */
 export interface PluginWorld {
   bots(): BotInfo[];
   /**

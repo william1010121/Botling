@@ -15,7 +15,7 @@
 // Determinism: only `Date` is faked (fixed, moved by hand where a run needs minutes to pass); ids (uuid, turn ids) are
 // replaced by #1, #2 ... in order of first appearance; folders by <dir>. No timer of the bot fires in a run (idle and
 // deferred-start timers are minutes long); the stop runs use interruptGraceMs of a few ms, as the existing tests do.
-// The private names it reads are the ones frozen in bot-private-names.test.ts.
+// The private names it reads are delegates that stay on `Bot` (no test freezes the list any more: a renamed name fails here).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,9 +44,10 @@ const fixture = vi.hoisted(() => {
   }
   return { heads, state, Head };
 });
-vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class extends fixture.Head {} }));
-vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class extends fixture.Head {} }));
-vi.mock("../../src/core/agent/agy-acp", () => ({ verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head {} }));
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
+vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts, PAUSE_NOTE, RESUME_NOTE } from "../../src/core/prompts";
@@ -662,10 +663,11 @@ const GOLDEN: Record<string, string[]> = {
     "h0 interrupt turn=- queue=[] deferred=- draining=yes ignore=0 paused=no",
     "# draining | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=yes ignore=0 paused=no",
     "ev message.added user id=#4 text=\"quick one\"",
+    "ev message.updated user/queued id=#4 text=\"quick one\"",
+    "# message sent while draining | phase=awake working=false connection=- approvals=0 | turn=- queue=[user] deferred=- draining=yes ignore=0 paused=no",
     "ev message.updated user id=#4 text=\"quick one\"",
     "ev turn.started turn=t-#5 msg=#6 head=claude",
     "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "# message sent while draining | phase=awake working=true connection=- approvals=0 | turn=user queue=[] deferred=- draining=yes ignore=0 paused=no",
     "h0 send \"quick one\\n\\n(App: message_id of this message: <uuid>)\"",
     "# drained, message sent | phase=awake working=true connection=- approvals=0 | turn=user queue=[] deferred=- draining=no ignore=0 paused=no",
     "ev message.added bot/done id=#6 text=\"Quick answer\" turn=t-#5 engine=claude",
@@ -838,14 +840,15 @@ const GOLDEN: Record<string, string[]> = {
     "# switch wanted, nothing said yet | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
     "ev message.added user id=#4 text=\"second\"",
     "ev bot.updated phase=switching working=false connection=- approvals=0 subagents=0",
-    "h0 send \"(App: The model is about to change. Write what you are working on and …\"",
     "ev message.updated user/queued id=#4 text=\"second\"",
+    "h0 send \"(App: The model is about to change. Write what you are working on and …\"",
     "# handoff asked of the old head | phase=switching working=false connection=- approvals=0 | turn=tidy queue=[user] deferred=- draining=no ignore=0 paused=no",
     "ev message.added user id=#5 text=\"third\"",
     "ev message.updated user/queued id=#5 text=\"third\"",
     "# third queued while switching | phase=switching working=false connection=- approvals=0 | turn=tidy queue=[user,user] deferred=- draining=no ignore=0 paused=no",
     "h0 finish",
     "ev bot.updated phase=switching working=false connection=- approvals=0 subagents=0",
+    "h0 terminate turn=- queue=[user,user] deferred=- draining=no ignore=0 paused=no",
     "ev message.added divider id=#6 text=\"Handoff → Codex\"",
     "h1 start resume=false model=old",
     "ev bot.updated phase=switching working=false connection=- approvals=0 subagents=0",

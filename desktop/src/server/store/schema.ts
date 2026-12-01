@@ -2,6 +2,8 @@
 // runs in its own BEGIN IMMEDIATE … COMMIT, so a crash during a migration leaves the previous version intact.
 // A migration is never edited once released: add the next one.
 import { randomUUID } from "node:crypto";
+import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-tables";
+import { legacyReservationsMigration } from "./migrations/v17-legacy-reservations";
 import type { Db } from "./sqlite";
 
 export interface Migration {
@@ -370,6 +372,8 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec(V15);
     },
   },
+  unreferencedTablesMigration,
+  legacyReservationsMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -408,6 +412,10 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
       throw error;
     }
     applied.push(migration.version);
+  }
+  if (migrations.includes(legacyReservationsMigration)
+    && !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_reservations'").get()) {
+    throw new Error("Could not open server.db: required migration v17 did not create legacy_reservations.");
   }
   return applied;
 }

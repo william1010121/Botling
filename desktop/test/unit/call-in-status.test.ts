@@ -10,7 +10,10 @@ import { Core } from "../../src/core/server";
 import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { chatState } from "../../src/renderer/payload";
+import type { ChatView } from "../../src/renderer/store";
 import { tempDir } from "../helpers";
+import { fake } from "../helpers/typed-fakes";
+import { conversationsPrivate } from "../helpers/typed-fakes-a";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -28,12 +31,12 @@ function fixture() {
   const events: any[] = [];
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit(event) { events.push(event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const bots: Map<string, Bot> = core.bots;
+  const conversations = core.conversations;
   const caller = bots.get(BOTLING)!, flux = bots.get(FLUX)!;
   const notices: string[] = [];
-  vi.spyOn(caller, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(caller, "appMessage").mockImplementation((() => {}) as any);
+  vi.spyOn(caller, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+  vi.spyOn(caller, "appMessage").mockImplementation(() => null);
   return { dir, core, events, bots, conversations, caller, flux, notices };
 }
 
@@ -64,7 +67,7 @@ describe("a call-in under way", () => {
       expect(caller.callIns).toEqual([{ id: FLUX, state: "answering" }, { id: FLUX, state: "queued" }]);
       // The caller's own bot is at work: its typing bubble shows, and the call-ins still do.
       const chat = { botId: BOTLING, messages: [], running: { turnId: "t1", messageId: "m1" }, live: [] };
-      const state = chatState(caller, chat as any, new Date(), null, { bots: h.core.snapshot().bots }).state;
+      const state = chatState(caller, fake<ChatView>(chat), new Date(), null, { bots: h.core.snapshot().bots }).state;
       expect(state.working).toBe(true);
       expect(state.callIns).toEqual([{ name: "flux-k8s", state: "answering" }, { name: "flux-k8s", state: "queued" }]);
       flux.answer(0);
@@ -80,24 +83,24 @@ describe("a call-in under way", () => {
     const h = fixture();
     try {
       // The turn is begun for real; only handing it to an agent is left out.
-      vi.spyOn(h.flux as any, "deliver").mockImplementation(async () => {});
+      vi.spyOn(h.flux, "deliver").mockImplementation(async () => {});
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
-      await vi.waitFor(() => expect((h.flux as any).turn).toBeTruthy());
+      await vi.waitFor(() => expect(h.flux.turn).toBeTruthy());
       const flux = view(h, FLUX);
       expect(flux.working).toBe(true);
       expect(flux.answeringIn).toBe(BOTLING);
       expect(h.events.some(({ event }) => event.type === "bot.updated" && event.bot.id === FLUX && event.bot.working)).toBe(true);
-      const own = chatState(flux, { botId: FLUX, messages: [], running: null, live: [] } as any, new Date(), null, { bots: h.core.snapshot().bots }).state;
+      const own = chatState(flux, fake<ChatView>({ botId: FLUX, messages: [], running: null, live: [] }), new Date(), null, { bots: h.core.snapshot().bots }).state;
       expect(own.answeringIn).toBe("botling");
-      const turn = (h.flux as any).turn;
+      const turn = h.flux.turn!;
       turn.reply.text = "Deployed.";
-      (h.flux as any).finishTurn(turn, "done");
+      h.flux.finishTurn(turn, "done");
       expect(view(h, FLUX).working).toBe(false);
       await vi.waitFor(() => expect(view(h, FLUX).answeringIn ?? null).toBeNull());
       expect(h.events.findLast(({ event }) => event.type === "bot.updated" && event.bot.id === FLUX)?.event.bot).toMatchObject({ working: false, answeringIn: null });
       // Another hidden turn (a spec desk's fill) is still not "at work".
       void h.flux.groupTurn("Fill the spec.", 1_000, 60_000);
-      await vi.waitFor(() => expect((h.flux as any).turn).toBeTruthy());
+      await vi.waitFor(() => expect(h.flux.turn).toBeTruthy());
       expect(view(h, FLUX).working).toBe(false);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
@@ -109,7 +112,7 @@ describe("a call-in under way", () => {
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
       await vi.waitFor(() => expect(flux.asked).toHaveLength(1));
       h.conversations.receiveBotMention(reply("R2", "還在嗎？請部署 2.3.3"), h.caller);
-      const compose = (words: string) => (h.caller as any).compose((h.caller as any).newTurn("user", words, null), false) as string;
+      const compose = (words: string) => h.caller.compose(h.caller.newTurn("user", words, null), false);
       const prompt = compose("現在進度？");
       expect(prompt).toMatch(/\(App: "flux-k8s" is still answering your @ from \d\d:\d\d\.\)/);
       expect(prompt).toMatch(/\(App: "flux-k8s" is queued to answer your @ from \d\d:\d\d, after another call-in\.\)/);
@@ -128,7 +131,7 @@ describe("a bot's @ that the app does not send", () => {
     const h = fixture();
     try {
       const flux = held(h.flux);
-      h.conversations.followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
+      conversationsPrivate(h.conversations).followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
       expect(h.notices).toHaveLength(1);
       expect(h.notices[0]).toMatch(/^Not sent to flux-k8s with @: /);
@@ -170,7 +173,7 @@ describe("a bot's @ that the app does not send", () => {
   it("says so when the bot it named is gone by its turn, or its turn could not start", async () => {
     const h = fixture();
     try {
-      const bot = vi.spyOn(h.conversations.deps, "bot").mockReturnValue(null);
+      const bot = vi.spyOn(conversationsPrivate(h.conversations).deps, "bot").mockReturnValue(null);
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
       await vi.waitFor(() => expect(h.notices).toHaveLength(1));
       expect(h.notices[0]).toMatch(/flux-k8s/);

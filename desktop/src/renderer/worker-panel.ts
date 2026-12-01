@@ -2,7 +2,7 @@
 // the room's owner family (the room expanded, its parent and sibling sub bots folded), the badge's four looks,
 // the log's "Files changed" and the words "Ask <owner>" sends to the owner bot. All from the rows the bots
 // already carry (`subagentRows`: subagents.json, the worker ledger, Codex worker records); nothing is stored.
-import type { BotView, StepView, SubagentRowView, SubagentView } from "../contract";
+import type { BotView, SubagentRowView, SubagentView } from "../contract";
 
 export const EARLIER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60_000;
@@ -87,18 +87,6 @@ export function workersBadge(rows: (Timed & Pick<SubagentRowView, "id">)[], now:
   return { tone: "today", count: `${today.length} today`, extra: null, tip };
 }
 
-const FILE_EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-
-/** The files a worker edited or wrote (its Edit/Write steps' paths; a Codex file change lists one per line), once each. */
-export function filesChanged(steps: StepView[]): string[] {
-  const seen = new Set<string>();
-  for (const step of steps) {
-    if (step.kind !== "tool" || step.failed || !step.tool || !FILE_EDIT_TOOLS.has(step.tool) || !step.detail) continue;
-    for (const line of step.detail.split("\n")) if (line.trim()) seen.add(line.trim());
-  }
-  return [...seen];
-}
-
 /** A path short enough for the panel: its last three parts. */
 export function shortPath(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -123,12 +111,6 @@ export function readSeenFailed(): Set<string> {
 
 export function writeSeenFailed(seen: ReadonlySet<string>): void {
   try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-200))); } catch { /* storage refused: seen only until reload */ }
-}
-
-/** "4m", "2h", or the clock time for an ended worker. */
-export function elapsed(ms: number): string {
-  const minutes = Math.max(0, Math.round(ms / 60_000));
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export function clock(at: number): string {

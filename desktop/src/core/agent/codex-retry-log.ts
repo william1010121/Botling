@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { closeStore, openStore, type StoreDb } from "../store-open";
 
 /** Codex's log database for this environment (`CODEX_HOME`, else ~/.codex). */
 export function codexLogsFile(env: Record<string, string | undefined> = process.env): string {
@@ -37,9 +37,9 @@ export async function codexRetryAt({ file, thread, attempt, since }: {
   // Thread ids are UUIDs; anything else never reaches the query.
   if (!/^[0-9a-f-]{1,64}$/i.test(thread) || !Number.isFinite(since) || !existsSync(file)) return null;
   const from = Math.floor(since / 1000) - 5;
-  let db: DatabaseSync | undefined;
+  let db: StoreDb | undefined;
   try {
-    db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
+    db = openStore(file, { readOnly: true, timeoutMs: 0 });
     const row = db.prepare("SELECT ts, ts_nanos, substr(feedback_log_body, instr(feedback_log_body, 'retrying sampling request ('), 80) AS body FROM logs"
       + " WHERE thread_id = ? AND ts >= ? AND target = 'codex_core::responses_retry'"
       + " ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1").get(thread, from) as { ts: unknown; ts_nanos: unknown; body: unknown } | undefined;
@@ -51,6 +51,6 @@ export async function codexRetryAt({ file, thread, attempt, since }: {
   } catch {
     return null;
   } finally {
-    try { db?.close(); } catch { /* already closed */ }
+    closeStore(db);
   }
 }

@@ -443,6 +443,7 @@ export function activate(ccb) {
     // allowed, then registered once it loads.
     await grant(1, "write");
     await until(() => sent.some((view) => entry(view)?.commands[0]?.registered === true) || null, { timeout: 10_000, what: "registered announced" });
+    // CS-08: fixed delay kept — "the list never says granted-and-held-back" is a quiet window after the announcement; the view-by-view check below covers every view sent in it.
     await new Promise((resolve) => setTimeout(resolve, 500));
     for (const view of sent) expect(entry(view)?.grant === "write" && entry(view)?.failure === HELD_BACK_NOTICE).toBe(false);
     const texts = sent.map((view) => JSON.stringify(view));
@@ -578,6 +579,7 @@ describe("M5-18a review: the grant is read at the folder's current hash, and not
     const before = pid();
     process.kill(before, "SIGKILL");
     await until(() => unit.view().plugins.find((p) => p.name === "p.lib")?.failure === HELD_BACK_NOTICE || null, { timeout: 8_000, what: "held back after the crash" });
+    // CS-08: fixed delay kept — quiet window: a wrongly restarted program would register its command within it; the command is then refused.
     await new Promise((resolve) => setTimeout(resolve, 300));
     await expect(unit.command("p.lib.v")).rejects.toThrow(/No command/);
   }, 20_000);
@@ -599,6 +601,7 @@ describe("M5-18a review: the grant is read at the folder's current hash, and not
     await until(() => unit.view().plugins.find((p) => p.name === "p.timer")?.failure === HELD_BACK_NOTICE || null, { what: "held back" });
     await until(async () => { try { return (await unit.command("keep.up.ping")) === "up"; } catch { return false; } }, { what: "the other plugin runs again" });
     const settled = readFileSync(tick, "utf8");
+    // CS-08: fixed delay kept — quiet window: a module that was not ended would write another tick (every 50 ms) within it.
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(readFileSync(tick, "utf8")).toBe(settled);
   }, 20_000);

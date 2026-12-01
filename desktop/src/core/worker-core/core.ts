@@ -15,7 +15,10 @@
 //          dispatching ──finishReport(not ok) or restart──▶ dispatching (uncertain: app_reconcile_report decides)
 //          delivered / dispatching in its turn ──checkpoint or same-task follow-up──▶ acknowledged
 import { randomUUID } from "node:crypto";
-import type { CodexItem, WorkerDependency } from "../agent/codex";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import { fromPromise } from "../effect/from-promise";
+import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
 import { defaultWorkerRoute } from "../../contract/worker-default-model";
@@ -23,11 +26,15 @@ import { ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type Recover
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
-import { noReport, whenDone as then, WorkerLives, type Live, type Maybe } from "./lives";
+import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
+import { WorkerOperations, type Maybe } from "./operations";
 import type { LegacySources } from "./migrate";
 import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
+
+// Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
+const QUIT_CLEANUP_WAIT_MS = 6_000;
 
 /** The coordinator end of report delivery (Claude: an app message; Antigravity: a queued report prompt; Codex: a turn with the tool output). */
 export interface CoordinatorPort {
@@ -41,7 +48,7 @@ export interface CoordinatorPort {
 }
 
 /** Where the core's items go: the bot's one worker entry (`Bot.onWorkerOutput`), through the facade that made the core. */
-export interface WorkerSink { item(item: CodexItem): void }
+export interface WorkerSink { item(item: HeadItem): void }
 
 /**
  * How a facade makes its core. A bot injects one per member that keeps the member's ledger (<member store>/
@@ -154,17 +161,14 @@ export class WorkerCore implements WorkerHost {
   private get lives() { return this.runs.lives; }
   private get queued() { return this.runs.queued; }
   private get activeReports() { return this.runs.activeReports; }
-  private closed = false;
+  private closingBy?: "quit" | "restart";
+  private cleanupWaitExpired = false;
+  private get closed() { return this.closingBy !== undefined; }
   private closing?: Promise<void>;
   private lastPending: boolean | null = null;
   /** What each record last showed its projections (`projected`). */
   private shown = new Map<string, string>();
-  /**
-   * The operation under way on each worker, when it has not finished at once: a start, a stop and its cleanup, a
-   * cancel, a recovery, a run's cleanup after its end. One at a time: a follow-up meanwhile is refused (busy), a stop
-   * or cancel waits for it. So a run's cleanup is never cut short, overlapped by a next run, or applied to another run.
-   */
-  private ops = new Map<string, Promise<unknown>>();
+  private readonly ops = new WorkerOperations();
 
   constructor(private options: WorkerCoreOptions) {
     const first = options.adapters[0];
@@ -172,9 +176,10 @@ export class WorkerCore implements WorkerHost {
     this.workerHostKind = first.kind;
     this.steersRunning = first.steersRunning;
     this.runs = new WorkerLives({
-      options, records: this.records, closed: () => this.closed, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
+      options, records: this.records, closingBy: () => this.closingBy, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
+      cleanupWaitExpired: () => this.cleanupWaitExpired,
       emit: (item) => this.emit(item), adapterOf: (r) => this.adapterOf(r), visible: (r) => this.visible(r),
-      exclusive: (id, op, busy) => this.exclusive(id, op, busy), track: (id, work) => this.track(id, work),
+      operations: this.ops,
     });
     const restarted = options.restarted?.() ?? new Set<string>();
     let changed = false;
@@ -196,7 +201,7 @@ export class WorkerCore implements WorkerHost {
     if (changed) this.save();
   }
 
-  private now() { return this.options.now?.() ?? Date.now(); }
+  private now() { return this.options.now?.() ?? Effect.runSync(Clock.currentTimeMillis); }
   private save() {
     this.options.store.save([...this.records.values()]);
     this.signal();
@@ -217,7 +222,7 @@ export class WorkerCore implements WorkerHost {
 
   /** Every record to `projected` once (the bot's projections at start, after an import or a restart). */
   projectAll(): void { this.project(true); }
-  private emit(item: CodexItem) { this.options.sink.item(item); }
+  private emit(item: HeadItem) { this.options.sink.item(item); }
   private adapterOf(r: Pick<WorkerLedgerRecord, "adapter">) { return this.options.adapters.find((a) => a.kind === r.adapter); }
   private visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord {
     return !!r && (!this.options.sessionScoped || r.ownerSessionId === this.options.ownerSessionId());
@@ -243,31 +248,6 @@ export class WorkerCore implements WorkerHost {
     if (pending === this.lastPending) return;
     this.lastPending = pending;
     this.emit({ kind: "managedPending", pending });
-  }
-
-  /**
-   * Runs `op` as the worker's one operation: now when none is under way (an op done at once holds nothing), else after
-   * the one under way (`wait`) or not at all (`busy`'s answer).
-   */
-  private exclusive<T>(id: string, op: () => Maybe<T>, busy: (() => T) | "wait"): Maybe<T> {
-    const current = this.ops.get(id);
-    if (current) return busy === "wait" ? current.then(() => this.exclusive(id, op, busy)) : busy();
-    const result = op();
-    return result instanceof Promise ? this.track(id, result) : result;
-  }
-
-  /**
-   * Work on this worker that has not finished: no other operation starts until it (and the one before it) has. The
-   * promise it returns settles as `work` does, once the worker is free again (an awaited cancel, then a follow-up).
-   */
-  private track<T>(id: string, work: Promise<T>): Promise<T> {
-    const previous = this.ops.get(id);
-    const held: Promise<unknown> = (previous ? Promise.all([previous, work]) : work).catch(() => undefined);
-    this.ops.set(id, held);
-    return held.then(() => {
-      if (this.ops.get(id) === held) this.ops.delete(id);
-      return work;
-    });
   }
 
   private static readonly BUSY: WorkerSendResult = { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
@@ -302,8 +282,8 @@ export class WorkerCore implements WorkerHost {
     if (by) words = `${startedByLine(by)}\n\n${words}`;
     const adapter = this.adapterOf(r);
     if (!adapter) return { ok: false, reason: "This worker's engine is not available here." };
-    if (this.ops.has(r.id)) return WorkerCore.BUSY;
-    if (r.status === "running") {
+    if (this.ops.busy(r.id)) return WorkerCore.BUSY;
+    if (r.status === "running") return this.ops.exclusive<WorkerSendResult>(r.id, () => {
       const live = this.lives.get(r.id);
       if (live?.waiting) {
         // Still waiting for a slot: the words join the run it will start with.
@@ -320,13 +300,15 @@ export class WorkerCore implements WorkerHost {
         if (live) this.onEvent(r.id, live, { type: "userText", text: words, from });
       }
       return steered ? { ok: true, how: "steered", run: r.run } : { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
-    }
+    }, () => WorkerCore.BUSY);
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
     const run = r.run;
-    return this.exclusive(r.id, () => {
+    const owner = r.owner;
+    return this.ops.exclusive(r.id, () => {
       return then(this.recover(r, adapter), (blocker) => {
         if (blocker) return { ok: false, reason: blocker };
-        if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status === "running") return WorkerCore.BUSY;
+        if (this.closed || this.find(r.id) !== r || r.run !== run || r.owner !== owner || r.status === "running") return WorkerCore.BUSY;
+        if (from === "coordinator") this.requirePriorReport(r);
         return then(this.launch(r, words, false, false), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
       });
     }, () => WorkerCore.BUSY);
@@ -344,9 +326,10 @@ export class WorkerCore implements WorkerHost {
     const adapter = this.adapterOf(r);
     if (!adapter) return { ok: false, reason: "This worker's engine is not available here." };
     const run = r.run;
-    return this.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
+    const owner = r.owner;
+    return this.ops.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
       if (blocker) return { ok: false, reason: blocker };
-      if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
+      if (this.closed || this.find(r.id) !== r || r.run !== run || r.owner !== owner || r.status !== "interrupted") return WorkerCore.BUSY;
       beforeLaunch?.();
       return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);
@@ -355,19 +338,26 @@ export class WorkerCore implements WorkerHost {
   /** Clears an interruption or a failed cleanup once the adapter confirms its old processes are gone; else the reason it is blocked. */
   private recover(r: WorkerLedgerRecord, adapter: WorkerAdapter): Maybe<string | null> {
     if (r.recovery !== "required" && r.cleanup !== "failed") return null;
+    const run = r.run;
+    const failed = (error: unknown) => error instanceof Error && error.message ? error.message : "Worker recovery failed.";
     let checked: Maybe<RecoverResult>;
-    try { checked = adapter.recover(r); } catch (error) { return (error as Error).message; }
+    try { checked = adapter.recover(r); } catch (error) { return failed(error); }
     const settle = (result: RecoverResult): string | null => {
-      if (result.state === "blocked") return result.reason;
+      if (this.closed || this.records.get(r.id) !== r || r.run !== run) return "Worker recovery is no longer current.";
+      if (result?.state !== "clean") return result?.state === "blocked" && result.reason ? result.reason : "Worker recovery failed.";
       delete r.recovery;
       delete r.cleanup;
       this.save();
       return null;
     };
-    return checked instanceof Promise ? checked.then(settle, (error: Error) => error.message) : settle(checked);
+    return checked instanceof Promise
+      ? Effect.runPromise(Effect.match(fromPromise(() => checked), {
+        onSuccess: settle,
+        onFailure: failed,
+      }))
+      : settle(checked);
   }
 
-  /** Stops its run (after the operation under way, if any): false when it is not at work by then. */
   /**
    * Stops the run under way now (after the operation under way, if any). False when it is not at work by then, or the
    * run it was asked for has been followed by another meanwhile (that one is not this stop's).
@@ -376,7 +366,7 @@ export class WorkerCore implements WorkerHost {
     const r = this.find(id);
     if (!r || this.closed) return Promise.resolve(false);
     const run = r.run;
-    return Promise.resolve(this.exclusive(r.id, () => {
+    return Promise.resolve(this.ops.exclusive(r.id, () => {
       if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "running") return false;
       return then(this.stop(r), () => true);
     }, "wait"));
@@ -386,10 +376,11 @@ export class WorkerCore implements WorkerHost {
   async cancelManaged(id: string): Promise<boolean> {
     const record = this.find(id);
     if (!record) return true;
+    const run = record.run;
     await this.stopWorker(id);
-    return this.exclusive(id, async () => {
+    return this.ops.exclusive(id, async () => {
       const adapter = this.adapterOf(record);
-      if (!adapter || this.closed || this.records.get(id) !== record || record.status === "running") return false;
+      if (!adapter || this.closed || this.records.get(id) !== record || record.run !== run || record.status === "running") return false;
       if (record.recovery === "required" || record.cleanup === "failed") return (await this.recover(record, adapter)) === null;
       return record.cleanup !== "pending";
     }, "wait");
@@ -398,7 +389,7 @@ export class WorkerCore implements WorkerHost {
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult {
     const r = this.find(id);
     if (!r || this.closed) return { ok: false, reason: "No such worker." };
-    if (owner && (r.report.state === "dispatching" || this.activeReports.has(r.id))) return { ok: false, reason: "Its report is being handed to its coordinator right now; try again in a moment." };
+    if (owner && (r.report.state === "dispatching" || this.activeReports.has(r.id) || this.runs.deliveringReport(r))) return { ok: false, reason: "Its report is being handed to its coordinator right now; try again in a moment." };
     if (owner) r.owner = { ...owner };
     else delete r.owner;
     // A report the coordinator has not settled goes to the owner instead.
@@ -426,11 +417,13 @@ export class WorkerCore implements WorkerHost {
 
   /**
    * The app is quitting (or the bot is removed): every run under way is interrupted (not replayed; a later follow-up
-   * resumes its conversation once its processes are confirmed gone), then every adapter closes.
+   * resumes its conversation once its processes are confirmed gone). On quit, settle cleanup already in progress
+   * before closing the adapters. Cleanup that exceeds the wait stays pending in the ledger for recovery.
    */
   async close(): Promise<void> {
     if (this.closed) return this.closing;
     const by = this.options.closeReason?.() ?? "quit";
+    this.closingBy = by;
     for (const r of this.records.values()) {
       if (r.status !== "running") continue;
       if (by === "restart") {
@@ -442,14 +435,47 @@ export class WorkerCore implements WorkerHost {
       Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: verdict.report, status: "interrupted" } });
       this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
     }
-    this.closed = true;
     this.save();
-    this.closing = Promise.allSettled(this.options.adapters.map(async adapter => adapter.close())).then(results => {
-      if (this.options.confirmClose && results.some(result => result.status === "rejected")) {
-        throw new Error("Worker shutdown could not be confirmed.");
-      }
-    });
+    this.closing = this.closeAdapters(by);
     await this.closing;
+  }
+
+  private async closeAdapters(by: "quit" | "restart"): Promise<void> {
+    if (by === "quit") {
+      const pending = [...this.records.values()].filter((r) => r.cleanup === "pending");
+      if (pending.length > 0) {
+        // Let a terminal event already on the stack register its cleanup before joining its gate.
+        await Promise.resolve();
+        await this.waitForQuitCleanup(pending);
+      }
+    }
+    // Without a cleanup wait, Codex stop drains the adapter's interrupt on this same stack.
+    await Effect.runPromise(Effect.forEach(
+      this.options.adapters,
+      (adapter) => Effect.exit(fromPromise(() => adapter.close())),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.flatMap((exits) => this.options.confirmClose && exits.some((exit) => exit._tag === "Failure")
+        ? Effect.fail(new Error("Worker shutdown could not be confirmed."))
+        : Effect.void),
+    ));
+  }
+
+  private async waitForQuitCleanup(pending: readonly WorkerLedgerRecord[]): Promise<void> {
+    const cleanup = Promise.all(pending.map((r) => this.ops.exclusive(r.id, () => undefined, "wait")));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        // A late reply must not overwrite the journal after shutdown has handed recovery to the next start.
+        this.cleanupWaitExpired = true;
+        resolve();
+      }, QUIT_CLEANUP_WAIT_MS);
+    });
+    try {
+      await Promise.race([cleanup, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ------------------------------------------------------------------------------------------
@@ -530,7 +556,7 @@ export class WorkerCore implements WorkerHost {
     // Room is made among the others: the worker being made is never the one forgotten (with none forgettable it is
     // kept as one more; the ledger keeps it too, as a running record).
     this.trim(r.id);
-    const error = await this.exclusive(r.id, () => this.launch(r, instructions, true, false), "wait");
+    const error = await this.ops.exclusive(r.id, () => this.launch(r, instructions, true, false), "wait");
     if (error) throw new Error(error);
     return { accepted: true, task_id: r.id, run: r.run };
   }
@@ -552,9 +578,7 @@ export class WorkerCore implements WorkerHost {
   async message(args: MessageArgs, receivingTurn?: () => boolean): Promise<MessageResult> {
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     const r = this.owned(args.task_id, args.run);
-    if (this.options.port.ack === "checkpoint" && r.status !== "running" && this.activeReports.get(r.id) !== r.run
-      && (r.report.state === "dispatching" || (r.report.state === "pending" && r.report.attempts === 0)))
-      throw new Error("The prior worker report must be acknowledged before continuation.");
+    this.requirePriorReport(r);
     const words = typeof args.message === "string" ? args.message : "";
     // A plugin's turn (M7-O05): the gate sent it, or refused it; no other turn is gated.
     const run = r.run;
@@ -562,9 +586,17 @@ export class WorkerCore implements WorkerHost {
       ? (seen: number) => seen === run && this.activeReports.get(r.id) === run && receivingTurn() : undefined;
     const gated = await this.options.gateMessage?.(r.id, words, receiving);
     if (gated) return { task_id: r.id, run: gated.run, status: gated.how === "steered" ? "steered" : "accepted" };
+    if (this.closed) throw new Error("Workers are closed: the app is stopping.");
+    this.requirePriorReport(this.owned(r.id, run));
     const sent = await this.sendToWorker(r.id, words, "coordinator");
     if (!sent.ok) throw new Error(sent.reason);
     return { task_id: r.id, run: sent.run, status: sent.how === "steered" ? "steered" : "accepted" };
+  }
+
+  private requirePriorReport(r: WorkerLedgerRecord): void {
+    if (this.options.port.ack === "checkpoint" && r.status !== "running" && this.activeReports.get(r.id) !== r.run
+      && (r.report.state === "dispatching" || (r.report.state === "pending" && r.report.attempts === 0)))
+      throw new Error("The prior worker report must be acknowledged before continuation.");
   }
 
   /**
@@ -639,10 +671,9 @@ export class WorkerCore implements WorkerHost {
     // The run it is for is fixed now. It waits for the operation under way, then checks again: a cancel that run has
     // been followed by another meanwhile is stale and refused, never applied to the newer run.
     const target = r.run;
-    return this.exclusive(r.id, () => {
+    return this.ops.exclusive(r.id, () => {
       if (this.closed) throw new Error("Workers are closed: the app is stopping.");
-      this.owned(id, target);
-      return this.cancelOp(r);
+      return this.cancelOp(this.owned(id, target));
     }, "wait");
   }
 
@@ -659,7 +690,8 @@ export class WorkerCore implements WorkerHost {
     return then(this.recover(r, adapter), (blocker) => {
       if (blocker) throw new Error(blocker);
       // Never a newer run's (none can start meanwhile, but this is the rule).
-      if (this.records.get(r.id) !== r || r.run !== run || r.status === "running") return finish();
+      if (this.closed) throw new Error("Workers are closed: the app is stopping.");
+      if (this.owned(r.id, run) !== r || r.status === "running") return finish();
       if (r.report.state === "pending" || r.report.state === "delivered") r.report.state = "none";
       this.queued.delete(r.id);
       this.activeReports.delete(r.id);

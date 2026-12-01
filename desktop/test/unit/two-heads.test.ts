@@ -201,6 +201,7 @@ describe("two heads in one chat", () => {
     const dir = tempDir("heads"), c = await twoHeads(dir,{BOTLING_CLAIM_WAIT_MS:"20"});
     const sent = await c.call({type:"chat.send",botId:MAIN,text:"/slow"});
     await until(()=>claudeInputs(dir).length===1);
+    // CS-08: fixed delay kept — proves a negative inside the built core: its claim timer (20 ms) has no observable expiry, so the 80 ms window outlasts it; the checks after it (one run, no Codex input) are the marker.
     await new Promise(resolve=>setTimeout(resolve,80));
     expect(codexInputs(dir)).toHaveLength(0);
     expect((await c.chat()).runs).toHaveLength(1);

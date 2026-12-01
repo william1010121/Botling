@@ -153,6 +153,15 @@ export class SerialWriter {
     return result;
   }
 
+  /** After ingress closes, wait for queued steps and any follow-up writes they enqueue. */
+  async drain(): Promise<void> {
+    let pending: Promise<unknown>;
+    do {
+      pending = this.tail;
+      await pending;
+    } while (pending !== this.tail);
+  }
+
   /** Resolves when every step queued so far has finished. */
   idle(): Promise<void> {
     return this.tail.then(() => undefined);

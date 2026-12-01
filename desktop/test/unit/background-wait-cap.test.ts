@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CAP_HOOK, BACKGROUND_WAIT_CAP_MS, backgroundCapDecision } from "../../src/core/agent/background-cap";
+import { until } from "../helpers";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 
 const pre = (tool_name: string, tool_input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
@@ -60,7 +61,7 @@ describe("the hook on a Claude session", () => {
     const head = new ClaudeHead({ ...base, ...config }, { onItem() {}, onExit() {} },
       { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any);
     head.start();
-    return { writes, receive: (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n"), settle: () => new Promise((r) => setTimeout(r, 10)) };
+    return { writes, receive: (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n"), answered: (id: string) => until(() => writes.find((w) => w.response?.request_id === id), { what: `the hook answer ${id}` }) };
   }
   it("is registered for Bash and Monitor in the initialize of every non-harmless session, and answers with the capped input", async () => {
     for (const config of [{}, { siteToolsGuard: { folder: "/tmp/tools" } }, { allowedTools: ["Read"] }]) {
@@ -68,8 +69,7 @@ describe("the hook on a Claude session", () => {
       const hooks = t.writes[0].request.hooks.PreToolUse as any[];
       expect(hooks.find((h) => h.hookCallbackIds?.includes(BACKGROUND_CAP_HOOK))).toMatchObject({ matcher: "^(Bash|Monitor)$" });
       t.receive({ type: "control_request", request_id: "h1", request: { subtype: "hook_callback", callback_id: BACKGROUND_CAP_HOOK, input: pre("Bash", { command: "w", timeout: 3_700_000, run_in_background: true }) } });
-      await t.settle();
-      const answer = t.writes.find((w) => w.response?.request_id === "h1").response.response;
+      const answer = (await t.answered("h1")).response.response;
       expect(answer.hookSpecificOutput.updatedInput.timeout).toBe(3_000_000);
     }
   });

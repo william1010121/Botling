@@ -2,8 +2,9 @@
 // (split out of codex.ts, M7-S11; the protocol `CodexSession` stays there).
 import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
+import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
-import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type CodexItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
+import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -101,7 +102,7 @@ export interface CodexHeadConfig {
   /** The member's core (Bot: its worker ledger and projections); absent: codex-threads/<session>.workers.json. */
   workerCore?: WorkerCoreFactory;
   /** Where its workers' items go (Bot: its one worker entry); absent: `onItem` with the coordinator's. */
-  workerSink?: (item: CodexItem) => void;
+  workerSink?: (item: HeadItem) => void;
   strictResume?: boolean;
   restartTurn?: string;
   /** `codex`, or the fake app-server's interpreter for tests. */
@@ -141,8 +142,9 @@ export interface CodexHeadConfig {
 }
 
 /** One long-lived `codex app-server` for one bot session: `CodexSession` over its stdio. */
-export class CodexHead {
+export class CodexHead implements HeadAdapter {
   readonly engine = "codex" as const;
+  readonly capabilities = HEAD_CAPABILITIES.codex;
   /** The Maintainer's component editors: their own Claude processes. */
   private editors: EditorTransport;
   private process: ManagedProcess | null = null;
@@ -161,7 +163,7 @@ export class CodexHead {
   readonly exited = new Promise<void>((resolve) => (this.exitedResolve = resolve));
   running = false;
 
-  constructor(readonly config: CodexHeadConfig, private handlers: HeadHandlers & { onItem(item: CodexItem): void }, private adapter: ProcessTreeAdapter = processTreeAdapter()) {
+  constructor(readonly config: CodexHeadConfig, private handlers: HeadHandlers & { onItem(item: HeadItem): void }, private adapter: ProcessTreeAdapter = processTreeAdapter()) {
     this.editors = new EditorTransport({
       item: (task, run, item) => this.perform(this.session.componentEditorItem(task, run, item)),
       failed: (task, run, reason, fresh) => this.perform(this.session.componentEditorFailed(task, run, reason, fresh)),
@@ -252,7 +254,7 @@ export class CodexHead {
    * 25 s, as codex 0.163.0 writes its log rows in batches (seen about 10 s late). Found: the same
    * item again with `retryAt` (the bot takes it only while that attempt is still the one it shows).
    */
-  private findRetryTime(item: Extract<CodexItem, { kind: "apiRetry" }>) {
+  private findRetryTime(item: Extract<HeadItem, { kind: "apiRetry" }>) {
     const file = this.config.retryLog === undefined ? codexLogsFile(childEnvironment(this.config.env)) : this.config.retryLog;
     if (!file) return;
     const since = Date.now() - 2_000;

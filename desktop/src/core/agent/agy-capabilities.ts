@@ -1,4 +1,6 @@
-// Source-only release gate. No environment, settings, tool argument or login can change it.
-// The ACP transport for app-managed workers is enabled. Each provider enforces its worker permission policy.
+// Source-only release gate. No environment, settings, tool argument or login can change it: the value is the
+// `appWorkers` field of `ENGINE_CAPABILITIES.agy` (capabilities.ts). Each provider enforces its worker permission policy.
 // Offline tests replace this module; they must also replace every process/engine transport.
-export function agyWorkerRuntimeEnabled(): boolean { return true; }
+import { ENGINE_CAPABILITIES } from "./capabilities";
+
+export function agyWorkerRuntimeEnabled(): boolean { return ENGINE_CAPABILITIES.agy.appWorkers; }

@@ -1,21 +1,15 @@
 // Test tools for the plugin kernel (Web/src/plugin-kernel): a seeded random source, a hand-driven clock for the undo time
 // limit, promises the test settles itself, and a flush that lets every queued promise reaction run.
+import { int, pick, seeded as seededNext } from "./helpers/prng";
 import type { KernelTimers } from "../../Web/src/plugin-kernel";
 
-/** mulberry32: the same seed gives the same numbers on every machine. */
+/** The shared seeded source (test/helpers/prng.ts) with the helpers the kernel tests use. */
 export function seeded(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const next = seededNext(seed);
   return {
     next,
-    int: (below: number) => Math.floor(next() * below),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
+    int: (below: number) => int(next, below),
+    pick: <T>(items: readonly T[]): T => pick(next, items),
     chance: (p: number) => next() < p,
   };
 }

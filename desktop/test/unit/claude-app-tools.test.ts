@@ -8,6 +8,7 @@ import { AGENT_GUARD_HOOK, ClaudeHead, agentGuardDecision, headArguments, type H
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { desktopPrompts, botPrompts, CLAUDE_WORKERS_RULE } from "../../src/core/prompts";
 import { claudeWorkersMode, launchSettings } from "../../src/core/settings";
+import { until } from "../helpers";
 
 const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
 const app = { appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_APP_TOOLS }, agentGuard: CLAUDE_AGENT_GUARD };
@@ -64,8 +65,8 @@ function transport(config: Partial<HeadConfig>, onAppTool?: (name: string, args:
     { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any);
   head.start();
   const receive = (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n");
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  return { head, writes, items, receive, settle };
+  const answered = (...ids: string[]) => until(() => ids.every((id) => writes.some((w) => w.response?.request_id === id)), { what: `the answers to ${ids.join(", ")}` });
+  return { head, writes, items, receive, answered };
 }
 
 describe("the coordinator's initialize", () => {
@@ -94,7 +95,7 @@ describe("the guard", () => {
     hook(t, { tool_name: "Agent", tool_input: { description: "d", prompt: "p", run_in_background: true } }, "h1");
     hook(t, { tool_name: "Agent", tool_input: { description: "d", prompt: "p" } }, "h2");
     hook(t, { tool_name: "Task", tool_input: { description: "d", prompt: "p" } }, "h3");
-    await t.settle();
+    await t.answered("h1", "h2", "h3");
     for (const id of ["h1", "h2", "h3"]) {
       const answer = t.writes.find((w) => w.response?.request_id === id).response.response;
       expect(answer.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
@@ -117,7 +118,7 @@ describe("the in-process app server", () => {
     mcp("m2", { method: "notifications/initialized" });
     mcp("m3", { id: 1, method: "tools/list" });
     mcp("m4", { id: 2, method: "tools/call", params: { name: "app_handoff", arguments: { name: "probe", instructions: "say hi" } } });
-    await t.settle();
+    await t.answered("m1", "m2", "m3", "m4");
     expect(answer("m1").response.mcp_response).toMatchObject({ id: 0, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } });
     expect(answer("m2").response.mcp_response).toEqual({ jsonrpc: "2.0", result: {} });
     expect(answer("m3").response.mcp_response.result.tools.map((tool: any) => tool.name)).toEqual(["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_pipeline_preflight", "app_pipeline_run", "app_pipeline_status", "app_pipeline_cancel", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
@@ -128,7 +129,7 @@ describe("the in-process app server", () => {
     const t = transport(app, async () => { throw new Error("Unknown task_id."); });
     t.receive({ type: "control_request", request_id: "e1", request: { subtype: "mcp_message", server_name: "botling", message: { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "app_send_message", arguments: {} } } } });
     t.receive({ type: "control_request", request_id: "e2", request: { subtype: "mcp_message", server_name: "other", message: { jsonrpc: "2.0", id: 6, method: "tools/list" } } });
-    await t.settle();
+    await t.answered("e1", "e2");
     const result = t.writes.find((w) => w.response?.request_id === "e1").response.response.mcp_response.result;
     expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: "Unknown task_id." }] });
     expect(t.writes.find((w) => w.response?.request_id === "e2").response.subtype).toBe("error");

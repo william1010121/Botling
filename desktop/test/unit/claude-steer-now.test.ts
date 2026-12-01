@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
+import { until } from "../helpers";
 
 const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: [] };
 
@@ -16,7 +17,8 @@ function transport() {
     { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => ({ killed: [], forced: false }) }) } as any);
   head.start();
   const receive = (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n");
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  // The head reads stdout in its "data" handler: once nothing is left in the stream, every line written so far has been handled.
+  const settle = () => until(() => child.stdout.readableLength === 0 && child.stdout.writableLength === 0, { what: "the head to read its stdout" });
   // Its tool policy registered (the Monitor hook's initialize): input goes straight in from here on.
   const init = writes.splice(0).find((w) => w.request?.subtype === "initialize");
   if (init) receive({ type: "control_response", response: { subtype: "success", request_id: init.request_id, response: {} } });

@@ -5,6 +5,7 @@
 // than `holdMs` (50 ms) releases the hold: its later events, and every running turn's, are stored on their own.
 //
 //   copy → admit (read-only):  retry / duplicate / conflict → the slot engine answers as for any command
+//                              command on a foreign srv: stream → refused before advancing the queue
 //                              hold → dropped (a legacy copy is never kept ahead: the handler must not run before its
 //                                     predecessors; the sender's re-send brings it again)
 //                              ready, cancelled → the slot engine stores `cmd.cancelled`
@@ -17,25 +18,21 @@
 //                                      its result, then the slot engine applies it: the apply step only looks up that
 //                                      result (none: a plain error, nothing stored, the sender re-sends)
 //
-// A crash after the handler ran and before the receipt committed loses the receipt: the re-send runs the handler
-// again. commands.ts says, per command, what that second run does.
+// For routes opted into replay protection, admission commits a reservation before the handler can run. Live copies
+// share one run. A reservation without a live run or a receipt settles as outcome unknown on replay (or cancel).
+// Other legacy commands retain the original behavior: if the receipt did not commit, they can run again.
 import type { Command } from "../../contract";
 import { ContractError } from "../../contract";
-import { queueKey, type CmdBody } from "../../protocol";
-import { admit, checkTarget, cmdHash, SlotRefusal, requiredSlotScope, type ApplyContext, type BegunEnd, type ReceiveOptions, type ReceiveStatus, type SlotEngine, type SlotLog } from "../slots";
-import type { TxScope, TurnEngine } from "../effects";
+import { queueKey, type CmdBody, type Slot } from "../../protocol";
+import {
+  checkTarget, cmdHash, SlotRefusal, requiredSlotScope,
+  type Admission, type ApplyContext, type BegunEnd, type CmdResultMessage, type ReceiveOptions, type ReceiveStatus, type SlotEngine,
+} from "../slots";
+import { serverStreamOf, type TxScope, type TurnEngine } from "../effects";
+import { legacyReservation, LEGACY_OUTCOME_UNKNOWN } from "../slots/legacy-reservations";
+import { routeOf } from "./commands";
 
 type Ran = { ok: true; result: unknown } | { ok: false; detail: string };
-
-/** `checkTarget` as a yes / no: false when the command is not for the stream its slot names (a throw also counts as no, L-009). */
-function belongsToTarget(body: CmdBody): boolean {
-  try {
-    checkTarget(body.slot.target, body.cmd);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const keyOf = (slot: { origin: string; originEpoch: string; target: string; n: number }, hash: string) => `${queueKey(slot)}#${slot.n}#${hash}`;
 
@@ -45,7 +42,6 @@ export class LegacyApply {
 
   constructor(
     private readonly scope: TxScope,
-    private readonly log: SlotLog,
     private readonly engine: TurnEngine,
     private readonly slots: () => SlotEngine,
     /** Holds the event tap's own writes (EventTap.hold); returns the release. */
@@ -57,25 +53,51 @@ export class LegacyApply {
   async receive(body: CmdBody, options: ReceiveOptions): Promise<ReceiveStatus> {
     // The caller's stated scope, never the frame's own `body.scope` (M5-19 I1); a missing one throws before anything is stored.
     const scope = requiredSlotScope(options, "legacy");
+    const route = routeOf(body.cmd.type);
+    const protectedRoute = route.kind === "legacy" && route.replay === "reserveSlot";
     const hash = cmdHash({ cmd: body.cmd, scope, basis: body.basis, via: body.via });
+    const input = { slot: body.slot, floor: body.floor, inc: body.inc, cmd: body.cmd, scope, basis: body.basis, via: body.via, hash };
     // Set inside the admission transaction when the slot is marked begun (SlotEngine.begin).
     const begun: { end?: (how: BegunEnd) => void } = {};
-    let admission;
+    let admission: Admission & {
+      denied: boolean;
+      start?: () => Promise<Ran>;
+      recovered?: Slot;
+      refusal?: CmdResultMessage;
+    } | null;
     try {
-      admission = await this.scope.submit((tx) => {
-        const admitted = admit(tx, this.log, { slot: body.slot, floor: body.floor, inc: body.inc, cmd: body.cmd, scope, basis: body.basis, ...(body.via ? { via: body.via } : {}), hash });
-        // A command the owner refuses (a device without the scope, or no longer valid; a plugin's, N1) never runs its handler (M2).
-        // Nor does one for a target it does not belong to (U1): that check used to come after the handler. Same order as the
-        // slot engine's decision (scope first, then target); the engine then stores the refusal.
+      admission = await this.scope.submit((tx, context) => {
+        const targetRefusal = checkTarget(body.slot.target, body.cmd, serverStreamOf(tx));
+        if (targetRefusal?.foreignServer) return null;
+        const admitted = this.slots().admission(tx, input);
+        // The slot engine records a refusal for a scope, grant or remaining target mismatch. Skip the handler in those cases.
         const denied = admitted.kind === "ready" && !admitted.cancelled
-          && (this.slots().denies(tx, { slot: body.slot, cmd: body.cmd, scope, via: body.via }) !== null || !belongsToTarget(body));
+          && (this.slots().denies(tx, input) !== null || targetRefusal !== null);
+        if (admitted.kind !== "ready" || admitted.cancelled || denied) return { ...admitted, denied, start: undefined };
+        const start = protectedRoute && !admitted.reserved ? () => {
+          // The writer can group other commands with admission. Recheck on its connection after commit, immediately
+          // before dispatch, in case the batch advanced the queue or changed the grant.
+          if (legacyReservation(tx, body.slot) !== hash) return Promise.resolve<Ran>({ ok: false, detail: LEGACY_OUTCOME_UNKNOWN });
+          const refusal = this.slots().denies(tx, input);
+          if (refusal) return Promise.resolve<Ran>({ ok: false, detail: refusal.detail ?? refusal.reason });
+          return this.run(body.cmd);
+        } : undefined;
+        const reservation = start ? this.slots().reserveLegacy(tx, context, body.slot, hash, admitted.skip) : undefined;
+        if (reservation?.refusal) return { ...admitted, denied, start: undefined, refusal: reservation.refusal };
         // D59: marked begun in the transaction that found no cancel, so a cancel after this is too late, never noted.
-        if (admitted.kind === "ready" && !admitted.cancelled && !denied) begun.end = this.slots().begin(body.slot);
-        return { ...admitted, denied };
+        begun.end = this.slots().begin(body.slot, hash);
+        return { ...admitted, denied, start, recovered: reservation?.recovered };
       });
     } catch (error) {
       begun.end?.("not run");
       throw error;
+    }
+    if (!admission) return this.slots().receive(body, options);
+    if (admission.recovered) void this.slots().advanceAfterLegacyRefusal(admission.recovered);
+    if (admission.refusal) {
+      options.reply?.(admission.refusal);
+      await this.slots().advanceAfterLegacyRefusal(body.slot);
+      return { status: "result", message: admission.refusal, fresh: true };
     }
     if (admission.kind === "hold") return { status: "dropped" };
     if (admission.kind !== "ready" || admission.cancelled || admission.denied) return this.slots().receive(body, options);
@@ -85,12 +107,14 @@ export class LegacyApply {
     // What the handler emits waits for the command that stores the receipt (TxScope.onEnter writes it first).
     const release = this.holdEvents();
     const timer = setTimeout(release, this.holdMs);
-    if (!run) {
-      run = this.run(body.cmd);
-      this.running.set(key, run);
-    }
-    let how: BegunEnd = "ran";
+    let how: BegunEnd = protectedRoute ? "not run" : "ran";
     try {
+      if (!run) {
+        run = admission.start ? admission.start()
+          : admission.reserved ? Promise.resolve<Ran>({ ok: false, detail: LEGACY_OUTCOME_UNKNOWN })
+          : this.run(body.cmd);
+        this.running.set(key, run);
+      }
       this.ran.set(key, await run);
       const status = await this.slots().receive(body, options);
       // A result (fresh or the stored one again) means the slot's outcome is committed.

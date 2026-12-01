@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { messageElement } from "../../../Web/src/messages";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import type { MessageView } from "../../../Web/src/types";
-import { parseCss } from "../helpers/css-rules";
+import { parseCssRules } from "../helpers/css-rules";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
@@ -66,10 +66,10 @@ describe("several figures in one reply", () => {
   });
 });
 
-const sheetRules = parseCss(`${readChatCss()}\n${frameCss}`);
+const sheetRules = parseCssRules(`${readChatCss()}\n${frameCss}`);
 /** The declarations of the rule(s) whose selector list has exactly `selector` (outside `@media`), as one text. */
-const ruleOf = (selector: string): string => sheetRules.filter((rule) => rule.media === null && rule.selectors.includes(selector))
-  .map((rule) => Object.entries(rule.decl).map(([k, v]) => `${k}: ${v}`).join("; ")).join("; ");
+const ruleOf = (selector: string): string => sheetRules.filter((rule) => rule.media === "" && rule.selectors.includes(selector))
+  .map((rule) => [...rule.decls].map(([k, v]) => `${k}: ${v}`).join("; ")).join("; ");
 
 describe("the grid they share", () => {
   const show = (name: string, data = checklist("x", 1)) => ({ name, data, at: null });
@@ -85,9 +85,9 @@ describe("the grid they share", () => {
   });
 
   it("is one column below 480px (the phone rule, as the chat's other phone rules)", () => {
-    const phone = sheetRules.filter((rule) => rule.media !== null && /^\((?:width\s*<\s*480px|max-width:\s*480px)\)$/.test(rule.media) && rule.selectors.includes(".figure-grid"));
+    const phone = sheetRules.filter((rule) => rule.media !== "" && /^@media \((?:width\s*<\s*480px|max-width:\s*480px)\)$/.test(rule.media) && rule.selectors.includes(".figure-grid"));
     expect(phone.length).toBeGreaterThan(0);
-    expect(phone.at(-1)!.decl["grid-template-columns"]).toMatch(/^(?:minmax\(0,\s*1fr\)|1fr)$/);
+    expect(phone.at(-1)!.decls.get("grid-template-columns")).toMatch(/^(?:minmax\(0,\s*1fr\)|1fr)$/);
   });
 
   it("a figure of a wide kind (flowchart, gantt, table, roadmap) takes a whole row of the grid; a plain figure does not", () => {

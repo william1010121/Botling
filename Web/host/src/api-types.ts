@@ -2,8 +2,10 @@
 export type Dispose = () => void;
 export type JSONValue = unknown;
 
-/** "bot" is a bot of its own (made with `bots.create`), not a project's manager. */
-export interface BotInfo { id: string; name: string; role: "main" | "manager" | "bot"; awake: boolean; created?: boolean }
+// Shared with the core (desktop/src/contract/plugin-events.ts), one copy: re-exported so every other host file keeps importing them from here.
+import { PLUGIN_EVENTS, type BotInfo, type EngineCli, type NoteCardState, type NoteComponent, type PluginEvent, type SessionBot } from "./api-events";
+export type { BotInfo, EngineCli, NoteCardState, NoteComponent, SessionBot };
+
 /**
  * A new bot: its name in the left column, what it is for, and optionally its shape. `parent`: make it a sub bot under that project
  * bot (or bot of its own) instead, hidden from the left column and working in its folder. `instructions`: any length (up to 200,000
@@ -55,10 +57,14 @@ export interface PluginEvents {
   /** A worker this plugin started with `workers.start` finished a run (`run`); told to that plugin only, once per run. */
   workerReport: { botId: string; taskId: string; run: number; status: string; report: string; startedBy: string };
 }
-export type PluginEventName = keyof PluginEvents;
+export type PluginEventName = PluginEvent;
+// Compile-time: `PluginEvents` has a payload for exactly the names in PLUGIN_EVENTS (a name added to one and not the other fails to build).
+const _eventsAgree: [keyof PluginEvents] extends [PluginEvent] ? ([PluginEvent] extends [keyof PluginEvents] ? true : never) : never = true;
+void _eventsAgree;
+
 /** A tag this plugin declared (`contributes.replyTags`) in a bot's reply, as the bot wrote it; the chat never shows it. */
 export interface ReplyTag { bot: BotInfo; tag: string; attributes: Record<string, string>; body: string }
-export const EVENT_NAMES: readonly PluginEventName[] = ["messagePosted", "turnStarted", "turnFinished", "workerDone", "workerStarted", "workerNote", "chatRead", "developerChanged", "botRemoved", "cardChanged", "componentsChanged", "libraryChanged", "maintainerReplied", "noteChanged", "noteCardChanged", "noteConflict", "workerReport"];
+export const EVENT_NAMES: readonly PluginEventName[] = PLUGIN_EVENTS;
 
 /** A line of a chat as Botling keeps it (chat.json's record: its id, role, words, Swift date and the rest). */
 export interface ChatLine { id: string; role: string; text: string; date: number; [field: string]: unknown }
@@ -79,9 +85,6 @@ export interface ChatData { botId: string; name: string; unread: number; message
  * page hands them to the web part as live chips). `data`: the plugin's own, for its web part.
  */
 export interface MessageDecoration { key: string; fold?: string[]; after?: string; under?: string; tasks?: string[]; data?: JSONValue }
-
-/** How Botling starts an engine's CLI on this computer, for a one-shot model call: run `file` with `args` first, `env` added. */
-export interface EngineCli { file: string; args: string[]; env: Record<string, string> }
 
 // ── The workspace (plugin-extraction.md §4.3): what the whiteboard reads, for any plugin, read only ──
 export type WorkspaceKind = "bots" | "tasks" | "memory" | "waiting" | "results" | "current";
@@ -348,17 +351,6 @@ export interface PluginsApi {
 // ── Sessions (plugin-extraction.md §3.2 #2): which folder a bot's session starts in, for built-in plugins ──
 /** Where a bot's session starts (`cwd`, absolute), what else it may use there (`addDirs`) and the words it hears at each wake (`note`, appended after the app's briefing). */
 export interface SessionFolder { cwd: string; addDirs?: string[]; note?: string }
-export interface SessionBot {
-  id: string; name: string; role: "manager" | "bot"; parent: string | null;
-  /** Its working folder (absolute) and its memory.md, relative to it. */
-  folder: string; memoryPath: string;
-  /** Where its chat files are. */
-  storeDir: string;
-  /** Why it cannot run (its folder is gone), or null. */
-  problem: string | null;
-  /** Botling's own source's project: where development work goes (the work drive), else null. */
-  workRoot: string | null;
-}
 export interface SessionsApi {
   /**
    * Says where `botId`'s session starts (null: its own folder again). Botling keeps the answer and uses it at once whenever a
@@ -473,24 +465,4 @@ export interface NoteOutline {
   cells: Array<{ id: string | null; rev: number | null; kind: "text" | "card" | "image"; type: NoteCellRun["type"]; start: number; end: number; path: NotePathStep[]; label: string }>;
   /** `label`: "Note #<id> · Fork › Route › Name" (the routes above it, then its name), for a quote's first line. */
   forks: Array<{ id: string | null; name: string; start: number; end: number; path: NotePathStep[]; label: string; routes: Array<{ id: string | null; name: string; implicit: boolean; start: number; end: number }> }>;
-}
-/** A component for a note's insert menu. */
-export interface NoteComponent {
-  name: string; title: string | null; summary: string;
-  /** In the bot's own list (else elsewhere in the library). */
-  offered: boolean;
-  /** Its Command: an empty `<show name="…"></show>` runs it. */
-  command: string | null; every: number | null; sizes: string[]; icon: string | null;
-  /** The newest JSON the bot's chat drew it with (a preview); null: none. */
-  chatData: string | null;
-}
-/** A note card as it draws now. */
-export interface NoteCardState {
-  key: string; name: string; exists: boolean;
-  /** What it runs: its command="…", or its component's Command when it has no JSON; null: it shows its JSON. */
-  command: string | null; folder: string; every: number | null;
-  status: "static" | "approve" | "idle" | "running" | "done" | "failed";
-  /** JSON to draw: the last run's output, else its own JSON. */
-  data: string; error: string | null; ranAt: number | null;
-  images: Record<string, string>; chatData: string | null;
 }

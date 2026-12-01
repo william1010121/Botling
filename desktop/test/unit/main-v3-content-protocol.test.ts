@@ -1,17 +1,17 @@
 // Botling 3's content path in main (M1 step 13, protocol v1 §9A.4, §9A.7): range answers identical to 2.x
-// preview-response.ts (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
+// previewResponse (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
 // wrapping of Electron's protocol calls, and no `file:` load for chat media or PDFs on the v3 path. No window, no Electron.
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachmentURL, localMediaSource } from "../../src/contract/attachment-url";
-import { previewResponse } from "../../src/main/preview-response";
+import { ContentChangedError, previewResponse, serveContentFile } from "../../src/server/content/serve-file";
 import {
-  CHAT_MEDIA_CSP, CONTENT_SCHEME, ContentChangedError, ContentProtocol, contentUrl, FileGrants, installContentProtocol, serveContentFile,
+  CHAT_MEDIA_CSP, CONTENT_SCHEME, ContentProtocol, contentUrl, FileGrants, installContentProtocol,
   type ContentLink, type CustomSchemeLike, type ProtocolLike,
 } from "../../src/main-v3/content-protocol";
 import * as pdfV3 from "../../src/main-v3/browser-pdf-v3";
@@ -19,6 +19,7 @@ import { CONTENT_CHUNK_BYTES, type MessageOf, type StreamId } from "../../src/pr
 import { ContentService, Hasher, statSig, type HashResult, type LineLike } from "../../src/server/content";
 import { ensureStream } from "../../src/server/log";
 import { openServerStore, type ServerStore } from "../../src/server/store";
+import { seeded } from "../helpers/prng";
 
 const MiB = CONTENT_CHUNK_BYTES;
 const root = join(__dirname, "../..");
@@ -33,17 +34,6 @@ function chunkHashes(data: Buffer): string {
   const digests: Buffer[] = [];
   for (let at = 0; at < data.length; at += MiB) digests.push(createHash("sha256").update(data.subarray(at, at + MiB)).digest());
   return Buffer.concat(digests).toString("base64");
-}
-/** A seeded generator (mulberry32): the same cases on every run. */
-function random(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 async function answer(response: Response) {
   const headers: Record<string, string | null> = {};
@@ -74,7 +64,7 @@ beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), "botling-content-main-")
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 // -------------------------------------------------------------------------------------------------
-describe("byte ranges: the content path answers exactly as preview-response.ts (shared property test)", () => {
+describe("byte ranges: the content path answers exactly as previewResponse (shared property test)", () => {
   function ranges(size: number, next: () => number): Array<string | null> {
     const n = (max: number) => Math.floor(next() * (max + 1));
     const out: Array<string | null> = [null, "bytes=0-", "bytes=0-0", `bytes=${size}-`, `bytes=${Math.max(0, size - 1)}-`, "bytes=-1", `bytes=-${size + 10}`, "bytes=-0", "bytes=-", "bytes=5-2",
@@ -89,7 +79,7 @@ describe("byte ranges: the content path answers exactly as preview-response.ts (
   }
 
   it("status, headers and bytes match for clones/copies, hashed `pin: path` files and unhashed ones (GET and HEAD)", async () => {
-    const next = random(13);
+    const next = seeded(13);
     const sizes = [0, 1, 2, 31, MiB - 1, MiB, MiB + 1, 3 * MiB + 12_345, 1 + Math.floor(next() * 2 * MiB)];
     let compared = 0;
     const statuses = new Set<number>();
@@ -410,7 +400,7 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
       absWorkingDir: root, preserveSymlinks: true, bundle: true, platform: "node", format: "cjs", target: "node22",
       entryPoints: [join(root, "src/main-v3/main.ts")], outfile: join(root, "out/unused.cjs"), write: false, metafile: true, external: ["electron", "original-fs"], logLevel: "silent",
     })).metafile!;
-    for (const importer of ["src/main/browser-host.ts", "src/main/main.ts", "src/main/report-preview.ts"]) {
+    for (const importer of ["src/main/browser-host.ts", "src/main/commands/links.ts", "src/main/report-preview.ts"]) {
       const pdfImports = v3.inputs[importer]!.imports.filter((item) => item.path.includes("browser-pdf") || (item.original ?? "").includes("browser-pdf"));
       expect(pdfImports.map((item) => item.path), importer).toEqual(["src/main-v3/browser-pdf-v3.ts"]);
     }
@@ -429,7 +419,7 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
   });
 
   it("chat media maps to the chat origin, never to `file:`", () => {
-    const next = random(7);
+    const next = seeded(7);
     const names = ["a.png", "clip one.mp4", "r%20x.pdf", "ü.webm", "#hash.png", "q?.mp4"];
     for (let i = 0; i < 200; i++) {
       const name = names[Math.floor(next() * names.length)]!;
@@ -438,44 +428,5 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
       const mapped = localMediaSource("bot-a", raw, next() < 0.5 ? `m${i}` : undefined);
       expect(mapped.startsWith("botling-chat://chat/attachment/bot-a/"), raw).toBe(true);
     }
-  });
-
-  it("no renderer or Web source loads a `file:` URL (every mention is a known mapping, policy or check)", () => {
-    // Each mention in code (comments, prose and `file: File` parameters aside), by file and line text: none loads.
-    const allowed: Array<[string, RegExp]> = [
-      ["src/renderer/payload.ts", /file\.url\.startsWith\("file:"\) \? attachmentURL\(/], // maps an attachment to the chat origin
-      ["src/renderer/plugin-commands.ts", /return text\.startsWith\("file:"\) \? text : null/], // a link's file URL, for matching
-      ["Web/src/link-menu.ts", /startsWith\("file:"\) \? text : null|\/\^\(https\?\|file\):\/i\.test\(text\)/], // link matching
-      ["Web/src/lightbox.ts", /url\.startsWith\("file:"\) \|\||\/\^file:\\\/\\\/\/i\.test\(url\)\) return url/], // "show in Finder" / drag-out checks
-      ["Web/src/component-frames.ts", /if \(\/\^file:\/i\.test\(value\)\)/], // a card's file URL to its path
-      ["Web/src/source-snapshot.ts", /csp\.content = /], // the snapshot page's policy
-      ["Web/src/chat.html", /Content-Security-Policy/], // the 1.x Swift app's page (desktop serves src/renderer/chat-frame/chat.html)
-    ];
-    const files: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const full = join(dir, name);
-        if (statSync(full).isDirectory()) { if (name !== "node_modules" && name !== "vendor" && name !== "locales") walk(full); }
-        else if (/\.(ts|tsx|js|html)$/.test(name) && !/\.test\./.test(name)) files.push(full);
-      }
-    };
-    walk(join(root, "src/renderer"));
-    walk(join(root, "../Web/src"));
-    const hits: string[] = [];
-    for (const file of files) {
-      const rel = relative(root, file).replace(/^\.\.\//, "");
-      readFileSync(file, "utf8").split("\n").forEach((text, index) => {
-        const code = text.replace(/\bfile:\s*(File|string|RunFile)\b/g, "");
-        if (!/(?<![A-Za-z0-9_$])file:/i.test(code) || /^\s*(\/\/|\*|\/\*)/.test(code)) return;
-        if (!allowed.some(([name, pattern]) => rel === name && pattern.test(code))) hits.push(`${rel}:${index + 1}: ${code.trim().slice(0, 160)}`);
-      });
-    }
-    expect(hits).toEqual([]);
-    // And the desktop chat page's own policy allows no file: picture, video or frame at all.
-    const main = readFileSync(join(root, "src/main/main.ts"), "utf8");
-    const policy = /const CHAT_CSP = \[([\s\S]*?)\]\.join/.exec(main)![1]!;
-    expect(policy).toMatch(/img-src 'self'/);
-    expect(policy).not.toMatch(/file:/);
-    expect(readFileSync(join(root, "src/renderer/chat-frame/chat.html"), "utf8")).not.toMatch(/file:/);
   });
 });

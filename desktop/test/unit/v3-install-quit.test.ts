@@ -52,7 +52,7 @@ describe("the shell bridge in an install (server/shell-bridge.ts)", () => {
     bridge.attach(one.window);
     bridge.attach(two.window);
     const quitting = bridge.appBridge().quitForInstall!();
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await vi.waitFor(() => { expect(one.got.length + two.got.length).toBe(2); }); // both windows were asked
     expect(one.got.map((message) => message.t)).toEqual(["shell.quit"]);
     expect(two.got.map((message) => message.t)).toEqual(["shell.quit"]);
     expect(stopServer).not.toHaveBeenCalled();

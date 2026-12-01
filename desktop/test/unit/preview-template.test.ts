@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import { PREVIEW_TEMPLATE } from "../../src/core/components/builtins";
 import { desktop } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 // jsdom ships without declarations; use the standard DOM surface exercised by this harness.
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
@@ -27,7 +28,7 @@ function preview(data: Record<string, unknown>) {
   return { dom, w, open, disconnect, update: async (next: Record<string, unknown>) => {
     await vi.waitFor(() => expect(onData).toBeTypeOf("function"));
     onData!(next);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await drainMicrotasks(1); // the page renders in the callback; let what it queued finish
   } };
 }
 

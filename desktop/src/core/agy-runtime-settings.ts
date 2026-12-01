@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
-import { verifyAcpRuntime } from './agent/agy-acp';
+import { verifyAcpRuntime } from './agent/agy-acp-verify';
 import { verifyAgyFileHelper } from './agent/agy-mcp';
 import { isAgy15Command, resolveAgyFileHelper } from './agent/agy-worker-policy';
 import type { RawSettings } from './settings';

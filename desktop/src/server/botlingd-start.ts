@@ -1,17 +1,22 @@
-// The phases of `Botlingd.start` (single-machine): each takes the `StartContext` of what the earlier phases made and
-// returns what later phases read. `Botlingd.start` calls them in order; `assembleDaemon` and `listenAll` stay in
+// The phases of `Botlingd.start` (single-machine): each takes the stages the earlier phases made and returns its own
+// named stage (`IdentityStage`, `CoreStage`, `RuntimeStage`, `SessionStage`; see botlingd-start-context.ts). `Botlingd.start` calls them in order; `assembleDaemon` and `listenAll` stay in
 // botlingd.ts because they build and drive the `Botlingd` itself.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import { fromPromise } from "../core/effect/from-promise";
 import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
 import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import { approvedReportRevision } from "./report-approval";
 import { type StreamId } from "../protocol";
-import { BOTLINGD_VERSION, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
+import { mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
-import type { StartContext } from "./botlingd-start-context";
+import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
 import { lineContentRef } from "./content/line-content";
@@ -22,6 +27,7 @@ import { fixedIds } from "./fixed-ids";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LiveChannel } from "./live";
 import { LogHub } from "./log";
+import { PhaseClock, START_PHASE_LOG_MS, withinBudgetEffect } from "./phase-clock";
 import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
@@ -31,13 +37,57 @@ import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
 import { createUtilityHostLauncher } from "./utility-process";
 
-type Ctx = StartContext;
+// Stop producers and ingress before the core emits its final events. Keep the writer and lock until all drains finish.
+// Startup interleaves these resources, so a single LIFO finalizer stack would close them in the wrong order.
+const STOP_ORDER = [
+  "lockWatch", "sentinel", "prune", "pluginPoll", "networkBudget", "backups", "sessions", "feeds", "shell",
+  "core", "utilityHost", "events", "runtime", "content", "botDurability", "botStores", "exports", "readers",
+  "store", "lock",
+] as const;
+type StopStage = typeof STOP_ORDER[number];
+
+export const makeDaemonLifetime = Effect.fn("Botlingd.makeLifetime")(function* (log: StoreStage["log"], networkBudgetMs: () => number) {
+  const scope = yield* Scope.make();
+  const stages = new Map<StopStage, Scope.Scope>();
+  for (const stage of [...STOP_ORDER].reverse()) stages.set(stage, yield* Scope.fork(scope));
+
+  const clock = new PhaseClock(log);
+  const failures: unknown[] = [];
+  let until = 0;
+  // Preserve the shared budget: it starts after the background prune drains and includes waiting for backups.
+  yield* Scope.addFinalizer(stages.get("networkBudget")!, Effect.sync(() => {
+    until = Date.now() + networkBudgetMs();
+  }));
+  const release = <A, E>(label: string, effect: Effect.Effect<A, E>) =>
+    clock.measure("stop", label, effect).pipe(Effect.catchCause((cause) => Effect.sync(() => {
+      const error = Cause.squash(cause);
+      failures.push(error);
+      try { log(`stop: ${label}: ${String((error as Error)?.message ?? error)}`); } catch { /* logging must not interrupt cleanup */ }
+    })));
+  const acquire = <A, E, R>(stage: StopStage, make: Effect.Effect<A, E, R>, label: string, close: (resource: A) => unknown) =>
+    Effect.acquireRelease(make, (resource) => release(label, stage === "sessions"
+      ? withinBudgetEffect(until, label, () => close(resource), log, Date.now, (error) => { failures.push(error); })
+      : fromPromise(async () => close(resource)))).pipe(Scope.provide(stages.get(stage)!));
+  const finalize = (stage: StopStage, label: string, close: () => unknown) =>
+    Scope.addFinalizer(stages.get(stage)!, release(label, fromPromise(async () => close())));
+
+  const close = (exit: Exit.Exit<unknown, unknown>) => Scope.close(scope, exit);
+  const stop = Effect.gen(function* () {
+    yield* close(Exit.void);
+    // A detached session close can report later. Only failures observed so far can affect the settled stop result.
+    log(`stopped${failures.length ? ` with ${failures.length} failure(s)` : ""}`);
+    if (failures.length) return yield* Effect.fail(failures[0]);
+  });
+  return { acquire, finalize, close, stop };
+});
+
+export type DaemonLifetime = Effect.Success<ReturnType<typeof makeDaemonLifetime>>;
 
 /** The oldest Botling 3 window this server serves (fe-link compares it without the -suffix). */
 export const MIN_FE_VERSION = "3.0.0-m1";
 
 /** Single-machine server identity and fixed bot ids on the opened server.db. */
-export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
+export async function openIdentity(s: StoreStage): Promise<IdentityStage> {
   const { store, log } = s;
   const hadFixedIds = store.meta("ids.main") !== undefined;
   const { serverId, created } = await store.submit((tx) => {
@@ -65,22 +115,40 @@ export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
 }
 
 /** The log hub, live channel, bots' stores and exports, shell bridge, and Core on them (plugins through the Node plugin host). */
-export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
+export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput, lifetime: DaemonLifetime) {
   const { options, env, paths, log, later, store, serverId, ids } = s;
   const marks = new PhaseMarks(log, "startCore");
-  await seedCommonSkills(s);
-  const hub = new LogHub(store, { serverStreams: true, log });
-  const live = new LiveChannel({ sink: effectCheckpointSink(store), onError: (error) => log(`live: ${String((error as Error)?.message ?? error)}`) });
-  const exports = new BotExports({
+  if (env.BOTLING_CHAT_REBUILD_SHADOW === "1") {
+    const clock = new PhaseClock(log, START_PHASE_LOG_MS);
+    yield* clock.measure("start", "chat rebuild shadow", fromPromise(async () => {
+      try {
+        const { inspectChatRebuild } = await import("./botstore/chat-rebuild");
+        const counts = inspectChatRebuild(() => store.openReader());
+        log(`chat rebuild shadow: ${JSON.stringify(counts)}`);
+      } catch {
+        // Keep the compatibility startup path and suppress errors that may include stored values.
+        log('chat rebuild shadow: {"failed":1}');
+      }
+    }));
+  }
+  yield* fromPromise(() => seedCommonSkills(s));
+  const hub = yield* lifetime.acquire("readers", Effect.sync(() => new LogHub(store, { serverStreams: true, log })), "log hub", (hub) => hub.close());
+  const live = yield* lifetime.acquire("readers", Effect.sync(() => new LiveChannel({
+    sink: effectCheckpointSink(store), onError: (error) => log(`live: ${String((error as Error)?.message ?? error)}`),
+  })), "live channel", (live) => live.close());
+  const exports = yield* lifetime.acquire("exports", Effect.sync(() => new BotExports({
     openReader: () => store.openReader(),
     settled: (botId) => stores.settled(botId),
     onError: (botId, error) => log(`exports of ${botId}: ${String((error as Error)?.message ?? error)}`),
-  });
-  const stores: DbBotStores = new DbBotStores(store, { onCommitted: (botId, directory) => exports.committed(botId, directory) });
+  })), "exports", (exports) => exports.close());
+  const stores: DbBotStores = yield* lifetime.acquire("botStores", Effect.sync(() => new DbBotStores(store, {
+    onCommitted: (botId, directory) => exports.committed(botId, directory),
+  })), "bot stores", (stores) => stores.close());
+  yield* lifetime.finalize("botDurability", "bot stores", () => stores.durable());
   const opened = new Map<string, string>();
   const coreEngine = new CoreEngine();
   // Installing a developer build (botling.dev): the script waits for this process and reopens the app on these folders.
-  const shell = new ShellBridge({
+  const shell = yield* lifetime.acquire("shell", Effect.sync(() => new ShellBridge({
     appDataDir: env.BOTLING_APP_DATA_DIR || null,
     pid: process.pid,
     bundle: appBundleOf(process.execPath, !!options.packaged),
@@ -89,22 +157,23 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
       log("stopping for an install of a developer build (the windows have quit)");
       (options.stopSelf ?? (() => process.kill(process.pid, "SIGTERM")))();
     },
-  });
+  })), "shell", (shell) => shell.close());
   const { emit, deferTurn } = coreEngine.coreOptions();
-  const utilityHost = options.packaged && options.electronUtility
-    ? createUtilityHostLauncher({
-        ...options.electronUtility,
+  const electronUtility = options.electronUtility;
+  const utilityHost = options.packaged && electronUtility
+    ? yield* lifetime.acquire("utilityHost", Effect.sync(() => createUtilityHostLauncher({
+        ...electronUtility,
         utilityScript: join(options.outDir, "host", "host-utility.mjs"),
         ledgerFile: join(paths.dataDir, "core", "children.json"),
         log: (text) => log(`plugin host: ${text}`),
-      })
+      })), "plugin host utility", (host) => host.shutdown())
     : null;
   const pluginNode = options.packaged
     ? (utilityHost ? { command: "", launch: utilityHost.launch } : null)
     : plainHostNode(env as NodeJS.ProcessEnv);
   const pendingBotWrites = new Map<string, { botId: string; at: number }>();
   marks.lap("hub, live, exports, stores, shell, utility host");
-  const core = new Core({
+  const core = yield* lifetime.acquire("core", Effect.sync(() => new Core({
     phaseLog: log,
     ...coreProcessOptions({
       env: env as NodeJS.ProcessEnv, dataDir: paths.dataDir, outDir: options.outDir, emit, log: (line) => log(`core: ${line}`),
@@ -117,15 +186,15 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
     whiteboardApproval: () => whiteboardApproval(hub.reader(), `srv:${serverId}`),
     approvedReportRevision: () => approvedReportRevision(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
-    pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins(); },
+    pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins.get()(); },
     content: {
       read: async (ref, offset, length) => {
-        if (!later.pluginRead) throw new Error("The machine that has this file is not reachable.");
-        return later.pluginRead.read(ref, offset, length);
+        if (!later.pluginRead.isSet) throw new Error("The machine that has this file is not reachable.");
+        return later.pluginRead.get().read(ref, offset, length);
       },
       fetch: async (storageDir, ref) => {
-        if (!later.pluginRead) throw new Error("The machine that has this file is not reachable.");
-        return later.pluginRead.fetch(storageDir, ref);
+        if (!later.pluginRead.isSet) throw new Error("The machine that has this file is not reachable.");
+        return later.pluginRead.get().fetch(storageDir, ref);
       },
     },
     lineContent: (botId, messageId, link) => lineContentRef(hub.reader(), serverId, botId, messageId, link),
@@ -137,25 +206,28 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
       opened.set(key, directory);
       return stores.open(key, directory);
     },
-  });
+  })), "core", (core) => core.shutdown());
   marks.lap("new Core");
   coreEngine.bind(core);
   shell.onAttach(() => { void core.reloadPluginSecrets().catch((error) => log(`plugins: ${String((error as Error)?.message ?? error)}`)); });
   marks.lap("bind");
-  return { hub, live, exports, stores, opened, coreEngine, shell, utilityHost, core, pendingBotWrites };
-}
+  const stage: CoreStage = { hub, live, exports, stores, opened, coreEngine, shell, core, pendingBotWrites };
+  return stage;
+});
 
 /** The engine over the core, the content index, own-table feeds, and the intent runtime (recovery at start). */
-export async function startRuntime(s: Ctx): Promise<Partial<Ctx>> {
+export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: RuntimeInput, lifetime: DaemonLifetime) {
   const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); } });
-  const content = new ContentService({
+  const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
     store, dataDir: paths.dataDir, serverId, onCommitted: (streams: StreamId[]) => hub.committed(streams), audit: (text) => log(`content: ${text}`),
-  });
-  const feeds = new TableFeeds({ reader: () => hub.reader(), ownStream: `srv:${serverId}`, log });
+  })), "content", (content) => content.close());
+  const feeds = yield* lifetime.acquire("feeds", Effect.sync(() => new TableFeeds({
+    reader: () => hub.reader(), ownStream: `srv:${serverId}`, log,
+  })), "table feeds", (feeds) => feeds.close());
   marks.lap("engine, content, feeds");
-  const runtime = new IntentRuntime({
+  const runtime = yield* lifetime.acquire("runtime", Effect.sync(() => new IntentRuntime({
     store, engine, hub, live, log: (line) => log(line), serverEvents: "all", mirrorBotUpdates: true, coalesceMs: 200, content,
     pluginRowsChanged: () => {
       feeds.notify(feeds.ownStream);
@@ -164,27 +236,29 @@ export async function startRuntime(s: Ctx): Promise<Partial<Ctx>> {
     pluginGranted: (name) => core.pluginGranted(name),
     tapHooks: {
       eventSeen: (event) => {
-        if (event.type === "plugins.updated") void later.syncPlugins();
+        if (event.type === "plugins.updated") void later.syncPlugins.get()();
       },
     },
     audit: (_tx, event) => log(`audit: ${JSON.stringify(event)}`),
-  });
+  })), "runtime", (runtime) => runtime.close());
+  yield* lifetime.finalize("events", "events", () => runtime.scope.submit(() => undefined));
   const pluginHashCache = new PluginHashCache({ dataRoot: join(paths.dataDir, "plugin-data"), bundlesDir: join(paths.dataDir, "plugin-bundles") });
   const readInstalledPlugins = () => pluginHashCache.read(core.plugins.registry.plugins, log);
   marks.lap("intent runtime (built)");
-  const report = await runtime.start();
+  const report = yield* fromPromise(() => runtime.start());
   marks.lap("runtime.start (recovery, core activation)");
   log(`recovery: ${JSON.stringify(report)}`);
-  return { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins };
-}
+  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins };
+  return stage;
+});
 
 /** One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then content recovery and 2.x exports. */
-export async function startContent(s: Ctx): Promise<Partial<Ctx>> {
+export const startContent = Effect.fn("Botlingd.startContent")(function* (s: ContentInput, lifetime: DaemonLifetime) {
   const { log, later, core, runtime, feeds, pendingBotWrites, pluginHashCache, readInstalledPlugins, content, exports, opened } = s;
   let lastPluginsSignature = "";
   let lastPluginsStatSignature: string | null = null;
   let pluginSyncQueue: Promise<void> = Promise.resolve();
-  later.syncPlugins = (force = false) => {
+  later.syncPlugins.set((force = false) => {
     pluginSyncQueue = pluginSyncQueue.then(async () => {
       const botWrites = pendingBotWrites.size ? new Map(pendingBotWrites) : null;
       const statSig = pluginHashCache.statSignature(core.plugins.registry.plugins);
@@ -216,29 +290,29 @@ export async function startContent(s: Ctx): Promise<Partial<Ctx>> {
       lastPluginsStatSignature = statSig;
     }).catch((error) => { log(`plugin rows: ${String((error as Error)?.message ?? error)}`); });
     return pluginSyncQueue;
-  };
+  });
   const marks = new PhaseMarks(log, "startContent", undefined, 100);
-  await later.syncPlugins(true);
+  yield* fromPromise(() => later.syncPlugins.get()(true));
   marks.lap("plugin rows");
-  const pluginTimer = setInterval(() => { void later.syncPlugins(); }, PLUGIN_POLL_MS);
-  pluginTimer.unref?.();
-  const recovered = await content.recover();
+  yield* lifetime.acquire("pluginPoll", Effect.sync(() =>
+    setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
+  ), "plugin poll", (timer) => clearInterval(timer));
+  const recovered = yield* fromPromise(() => content.recover());
   marks.lap("content recover (hashes files still preparing)");
   log(`content recovery: ${JSON.stringify(recovered)}`);
   exports.start([...opened.entries()].map(([botId, directory]) => ({ botId, directory })));
   marks.lap("2.x exports compared and rewritten");
-  return { pluginTimer };
-}
+});
 
 /** Local Unix socket session host and plugin admin / local content reader. */
-export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
+export function startSessions(s: ContentInput): SessionStage {
   const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds } = s;
   const startedAt = Date.now();
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
-  later.pluginRead = new PluginContentRead({ serverId, service: content });
+  later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
   const sessionHost: SessionHost = {
     serverId, serverName: SERVER_NAME, startedAt, minFeVersion: MIN_FE_VERSION,
-    token: () => later.daemon?.token ?? "",
+    token: () => later.daemon.isSet ? later.daemon.get().token : "",
     hub, live, runtime, engine, content, shell,
     nextFor: (origin, originEpoch) => {
       const next: Record<string, number> = {};
@@ -263,5 +337,3 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
   feeds.start();
   return { startedAt, pluginAdmin, server };
 }
-
-void BOTLINGD_VERSION;

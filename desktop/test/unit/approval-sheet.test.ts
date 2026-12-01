@@ -119,8 +119,9 @@ describe("ApprovalSheet", () => {
     expect(allow.disabled).toBe(true);
     await act(async () => allow.click());
     expect(calls).toEqual([]);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
-    expect(allow.disabled).toBe(false);
+    // The sheet arms the button itself after armMs: wait for that state change.
+    // (a React update made inside an open act() is held until it closes, so each poll flushes with its own empty act)
+    await vi.waitFor(async () => { await act(async () => {}); expect(allow.disabled).toBe(false); });
     await act(async () => allow.click());
     await act(async () => sheet.querySelector<HTMLButtonElement>(".dialog-cancel")!.click());
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));

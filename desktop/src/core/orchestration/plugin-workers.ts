@@ -54,7 +54,7 @@ export interface WorkerPort {
   send(taskId: string, text: string, startedBy?: StartedBy): Promise<{ ok: true; how: string; run: number } | { ok: false; reason: string }>;
   stop(taskId: string): Promise<boolean>;
   /** Where a worker stands now, from the core's ledger (null: no such worker). Absent: nothing can be picked up. */
-  look?(taskId: string): { run: number; running: boolean; status: string; report: string; /** The bot has not been handed the last run's report yet (a next run would drop it). */ botOwed?: boolean } | null;
+  look?(taskId: string): { run: number; running: boolean; status: string; report: string; ownerId?: string | null; /** The bot has not been handed the last run's report yet (a next run would drop it). */ botOwed?: boolean } | null;
 }
 
 /** The plugin wire supports Claude workers, including the Claude adapter of another coordinator. */
@@ -66,6 +66,7 @@ export function pluginWorkerState(record: WorkerLedgerRecord | undefined) {
   if (!record) return null;
   return { run: record.run, running: record.status === "running" || record.status === "new",
     status: record.status === "done" ? "completed" : record.status, report: record.report.text ?? "",
+    ownerId: record.owner?.botId ?? null,
     botOwed: record.report.state === "pending" || record.report.state === "dispatching" };
 }
 
@@ -376,21 +377,30 @@ export class PluginWorkers {
   async send(plugin: string, taskId: string, message: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string }> {
     const entry = this.mine(plugin, taskId);
     const facts = this.allowed(plugin);
-    const port = this.deps.world.workers(entry.bot, entry.plugin);
+    let port = this.deps.world.workers(entry.bot, entry.plugin);
     if (typeof port === "string") throw new Error(port);
     this.refuseWhileStopping(entry);
-    this.refuseWhileBotOwed(port, taskId, receiving); // before a card is shown for it (and again after the answer, below)
+    const before = this.refuseWhileBotOwed(port, taskId, receiving);
     // G1: a new instruction is asked about again for a plugin a bot wrote (and only on a bot it made), as a new worker is.
     if (facts.botWritten) {
       this.mayWorkOn(facts, port.id);
-      if (!this.installed(facts.name) && !(await this.card(facts, port.id, { bot: port.id, instructions: message }, true))) throw new Error("You did not allow this message to the worker. Nothing was sent.");
-      this.allowed(plugin, facts.identity);
-      // A revoke followed by a regrant restores the grant but does not undo the hand-back of this task.
-      this.mine(plugin, taskId);
+      if (!this.installed(facts.name)) {
+        const approved = before && { run: before.run, ownerId: before.ownerId };
+        const botId = port.id;
+        if (!(await this.card(facts, botId, { bot: botId, instructions: message }, true))) throw new Error("You did not allow this message to the worker. Nothing was sent.");
+        this.allowed(plugin, facts.identity);
+        // A revoke followed by a regrant restores the grant but does not undo the hand-back of this task.
+        if (this.mine(plugin, taskId) !== entry) throw new Error("No such worker.");
+        port = this.deps.world.workers(entry.bot, entry.plugin);
+        if (typeof port === "string") throw new Error(port);
+        if (port.id !== botId) throw new Error("The worker's host changed during approval. Nothing was sent.");
+        this.mayWorkOn(facts, port.id);
+        this.refuseWhileStopping(entry);
+        const current = this.refuseWhileBotOwed(port, taskId, receiving);
+        if (approved && (!current || current.run !== approved.run || current.ownerId !== approved.ownerId))
+          throw new Error("The worker's owner or run changed during approval. Nothing was sent.");
+      }
     }
-    // O05: a next run drops the report the bot has not taken (`launch` resets it): not while the bot is still owed the last one.
-    this.refuseWhileStopping(entry); // a cancel may have started while the card waited
-    this.refuseWhileBotOwed(port, taskId, receiving);
     // A run into a worker that is idle takes a place again: counted for the at-once warning like a new one (not the daily count).
     const wasOpen = entry.open;
     if (!wasOpen) {
@@ -421,16 +431,15 @@ export class PluginWorkers {
     if (this.stopping.has(entry)) throw new Error("This worker is being cancelled. Try again in a moment. Nothing was sent.");
   }
 
-  /** O05 (BotNotSkipped): throws while the core says the bot has not taken the last report of this worker; a core that cannot say refuses too (a port without `look` is not asked). */
+  /** Checks report authority at use and returns the task identity for an approval that may wait. */
   private refuseWhileBotOwed(port: WorkerPort, taskId: string, receiving?: (run: number) => boolean) {
     if (!port.look && !receiving) return;
-    let owed: boolean;
     try {
       const state = port.look?.(taskId);
-      // Only the coordinator's current tool call can supply this proof, which expires with its report turn or run.
-      owed = receiving ? !state || !receiving(state.run) : state?.botOwed === true;
-    } catch { owed = true; }
-    if (owed) throw new Error("The bot has not taken this worker's last report yet, and a new run would drop it. Try again in a moment. Nothing was sent.");
+      // The coordinator's proof expires with its report turn or run. A port that can look must confirm the task.
+      if (state && (receiving ? receiving(state.run) : state.botOwed !== true)) return state;
+    } catch { /* an unreadable task also refuses */ }
+    throw new Error("The bot has not taken this worker's last report yet, and a new run would drop it. Try again in a moment. Nothing was sent.");
   }
 
   async cancel(plugin: string, taskId: string): Promise<{ stopped: boolean }> {

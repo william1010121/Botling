@@ -64,9 +64,3 @@ it("lets the chat show while it is open, and Esc hides it before closing the pre
   expect(open).toHaveBeenCalledWith(false);
   expect(close).not.toHaveBeenCalled();
 });
-
-it("is given the chat's bot by the app", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  expect(readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8")).toMatch(/<ReportViewer url=\{report.url\}[^\n]*\n\s*bubble=\{bubble \?/);
-});

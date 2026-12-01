@@ -9,12 +9,15 @@
 // delegate for every name moved here that something outside this class reaches, and an accessor for every field.
 // Not moved (still in `Bot`): `redrawQueued` (the decisions card). `begin` is `launch` here (M7-S60) and stays in `Bot` as its delegate,
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
-import { AgyAcpHead } from "../agent/agy-acp";
-import { CodexHead } from "../agent/codex";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { CommandState } from "../agent/stream";
 import type { Bot, Status } from "../bot";
 import { archiveLine, reportNote } from "../briefing";
+import { fromPromise } from "../effect/from-promise";
+import { runPromise } from "../effect/runtime";
 import { isActive, type Engine } from "../heads";
 import { PAUSE_NOTE, RESUME_NOTE } from "../prompts";
 import { parseReply } from "../reply";
@@ -22,7 +25,9 @@ import type { SubagentRecord } from "../subagents";
 import type { ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Origin, PresetTurnIds, Turn } from "./types";
-import { sleep, turnCommandId } from "./view-functions";
+import { turnCommandId } from "./view-functions";
+
+const stopped = (): ResultOf<"turn.stop"> => ({ stopped: true, killed: [], forced: false });
 
 export class TurnControl {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -164,6 +169,11 @@ export class TurnControl {
   midTurnEnded(head: AgentHead) { this.claudeMidTurn.delete(head); }
   /** How turn `id` ended. */
   recordFinished(id: string, status: Status) { this.finished.set(id, status); }
+  /** Publish the terminal status to future awaiters before resolving existing ones. */
+  settle(turn: Turn, status: Status) {
+    this.recordFinished(turn.id, status);
+    turn.resolve(status);
+  }
   /** A subagent ended between turns: the next turn claude starts itself reports it. */
   subagentEnded(id: string) { this.pendingEnded.push(id); }
   /** The subagents that ended between turns, handed to the turn that reports them. */
@@ -220,7 +230,10 @@ export class TurnControl {
       if (kept) return turn;
     }
     const routed = this.routeTurn(turn);
-    if (routed === turn && this.queue.includes(turn)) this.redrawQueued(turn);
+    if (routed === turn && this.queue.includes(turn)) {
+      this.redrawQueued(turn);
+      if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
+    }
     return routed;
   }
 
@@ -229,6 +242,8 @@ export class TurnControl {
     const current = this.turn;
     // The core is being swapped (hot-swap.ts): nothing new begins; it waits and is handed over.
     if (this.swapHold) { this.enqueue(turn); return turn; }
+    // Keep the message in line until stop releases the head, so next can apply any pending switch before sending.
+    if (this.draining) { this.enqueue(turn); return turn; }
     // A switch of engine waits for this message: the handoff first, then the message (`restartsBeforeMessage`).
     if (!current && this.switchReady) { this.enqueue(turn); void this.handOver(); return turn; }
     // A message already waits for this head's work before a model/effort restart: this one goes after it.
@@ -264,7 +279,8 @@ export class TurnControl {
     if (next.origin !== "user" || next.plugin || current.origin === "user" || current.origin === "tidy" || this.paused) return false;
     if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.queue.length || this.draining || this.ignoreResults) return false;
     if (this.approvals.size || this.subagents.running.some((subagent) => !subagent.background)) return false;
-    return this.engine === "claude" || (current.conducted && this.head instanceof CodexHead);
+    const pause = this.head?.capabilities.pause;
+    return pause === "any" || (pause === "conducted" && current.conducted);
   }
 
   /** Pauses `current` for your message `next` (1.x's `route` with `pausing`): see the header. */
@@ -311,8 +327,8 @@ export class TurnControl {
     // A plugin's message is never read into a turn under way (M7-O05): that turn is checked as whoever made it, and the plugin's words would ride in it.
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== this.head || !this.head?.running || this.draining || this.ignoreResults || this.ending.has(this.head)) return false;
-    if (this.head instanceof AgyAcpHead) return false;
-    if (this.head instanceof CodexHead) return true;
+    if (this.head.capabilities.steer === "none") return false;
+    if (this.head.capabilities.steer === "turn-steer") return true;
     // claude reads a line on its stdin at its next step, so an open approval (answered by its card, never by words) or a
     // foreground subagent does not stop the user's own turn from taking it. Work the user did not start keeps those
     // gates: there `canPause` refused for them, and joining it unpaused would turn it into the user's turn.
@@ -328,7 +344,7 @@ export class TurnControl {
    */
   private offerInsert(current: Turn, next: Turn): boolean {
     const head = this.head;
-    if (!(head instanceof AgyAcpHead) || typeof head.offerInsert !== "function") return false;
+    if (!head?.capabilities.insertAtToolResult || typeof head.offerInsert !== "function") return false;
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== head || !head.running || this.draining || this.ignoreResults || this.ending.has(head)) return false;
     // Behind a message that waits for the next turn it would jump the order.
@@ -365,15 +381,16 @@ export class TurnControl {
     if (this.inserting.get(id) !== turn) return;
     this.inserting.delete(id);
     const head = this.head;
-    if (head instanceof AgyAcpHead && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
+    if (head?.capabilities.insertAtToolResult && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
   }
 
   /** Steers `next` into `current`: the reply now answers your latest words, and shows after them. */
   private steerInto(current: Turn, next: Turn): boolean {
     const head = this.head;
     if (!head) return false;
-    if (head instanceof CodexHead) {
-      if (!head.steer(this.compose(next, false))) return false;
+    const turnSteer = head.capabilities.steer === "turn-steer";
+    if (turnSteer) {
+      if (!head.steer?.(this.compose(next, false))) return false;
     } else {
       // claude reads it into the turn under way at once (priority "now"; a foreground subagent at work goes to the
       // background first, so it is not stopped); if that turn ends first, it begins a turn of its own for it (`steeredStarted`).
@@ -386,7 +403,7 @@ export class TurnControl {
     }
     this.joinTurn(current, next);
     this.delivered(next);
-    this.log(head instanceof CodexHead ? "you wrote while Codex worked: your message joined its turn (turn/steer)" : "you wrote while claude worked: your message went into its turn");
+    this.log(turnSteer ? "you wrote while Codex worked: your message joined its turn (turn/steer)" : "you wrote while claude worked: your message went into its turn");
     return true;
   }
 
@@ -460,10 +477,7 @@ export class TurnControl {
     // Stopped by you meanwhile: closed already, and claude has nothing of it left to interrupt.
     if (!deferred.open) return;
     const status: Status = state === "completed" ? "done" : "stopped";
-    deferred.open = false;
-    this.emit({ type: "turn.finished", botId: this.id, turnId: deferred.id, messageId: deferred.messageId, status, text: "" });
-    this.recordFinished(deferred.id, status);
-    deferred.resolve(status);
+    this.finishUnshown(deferred, status);
     this.log(state === "completed" ? "claude took a message into the turn under way: it gets no turn of its own" : `claude dropped a message it had taken into a turn (${state})`);
     this.updated();
   }
@@ -497,39 +511,59 @@ export class TurnControl {
 
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
+    if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
+    this.advance();
+  }
+
+  private advance(): void {
     // While a stopped turn drains nothing begins (not even the turn set aside): stop() goes on here once it ended.
-    if (this.turn || this.tidying || this.switching || this.draining) return;
-    const deferred = this.deferred;
-    if (deferred) {
-      // It was sent already: claude begins it now.
-      this.takeBack();
-      if (deferred.open && deferred.head === this.head && this.head?.running) { this.start(deferred); this.awaitBegin(deferred, this.head); return; }
-      // Stopped meanwhile: what claude does with it belongs to nobody.
-      if (!deferred.open && deferred.head === this.head && this.head?.running) { this.ignoreNext(); this.head.interrupt(); }
-    }
-    if (this.swapHold) return;
-    if (this.resumePaused()) return;
-    // Your message waits for this head's own work before a model/effort restart.
-    if (this.settingsHold && !this.releaseSettingsHold()) return;
-    if (this.queue.some((turn) => turn.open) && this.switchReady) { void this.handOver(); return; }
-    const waiting = this.dequeue();
-    if (waiting) {
+    while (!this.turn && !this.tidying && !this.switching && !this.draining) {
+      const deferred = this.takeBack();
+      const head = this.head;
+      if (deferred && deferred.head === head && head?.running) {
+        if (deferred.open) {
+          // It was sent already: claude begins it now.
+          this.start(deferred);
+          this.awaitBegin(deferred, head);
+          return;
+        }
+        // Stopped meanwhile: what claude does with it belongs to nobody.
+        this.ignoreNext();
+        head.interrupt();
+      }
+      if (this.swapHold || this.resumePaused()) return;
+      // Your message waits for this head's own work before a model/effort restart.
+      if (this.settingsHold && !this.releaseSettingsHold()) return;
+      if (this.queue.some((turn) => turn.open) && this.switchReady) {
+        void this.handOver();
+        return;
+      }
+      const waiting = this.dequeue();
+      if (!waiting) {
+        this.scheduleIdle();
+        return;
+      }
       this.withdrawInsert(waiting);
-      if (!waiting.open) return this.next();
+      if (!waiting.open) continue;
       this.begin(waiting);
       return;
     }
-    this.scheduleIdle();
+  }
+
+  private finishUnshown(turn: Turn, status: Status) {
+    turn.open = false;
+    this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
+    this.settle(turn, status);
   }
 
   /** `Bot.reportFinishedSubagents`: the bot answered a finished subagent's news with nothing. */
   reportFinished(ids: string[]) {
     // Codex: a worker's report turn is on its way (or under way); it says what came of it.
-    if ((this.engine === "codex" || this.engine === "agy") && this.managedPending) return this.next();
+    if (capabilitiesOf(this.engine).workersRunIn === "head" && this.managedPending) return this.next();
     const moved = this.options.agents?.movedOut(this.engine);
     const finished = [...new Set(ids)].filter((id) => !moved?.has(id)).map((id) => this.subagents.get(id)).filter((subagent): subagent is SubagentRecord => !!subagent && subagent.status !== "running");
     const ask = finished.filter((subagent) => !this.reportAsked.has(subagent.id));
-    if (ask.length && this.engine === "claude" && this.head?.running && !this.queue.length) {
+    if (ask.length && capabilitiesOf(this.engine).nativeSubagents && this.head?.running && !this.queue.length) {
       for (const subagent of ask) this.reportAsked.add(subagent.id);
       const turn = this.newTurn("app", reportNote(ask), null);
       turn.ended = ask.map((subagent) => subagent.id);
@@ -557,22 +591,15 @@ export class TurnControl {
       if (waiting) {
         this.dequeueAt(this.queue.indexOf(waiting));
         this.withdrawInsert(waiting);
-        waiting.open = false;
-        this.emit({ type: "turn.finished", botId: this.id, turnId, messageId: waiting.messageId, status: "stopped", text: "" });
-        this.recordFinished(turnId, "stopped");
-        waiting.resolve("stopped");
+        this.finishUnshown(waiting, "stopped");
         // The message that waited for a model/effort restart was taken back: its card goes too.
         this.checkSettingsHold();
-        return { stopped: true, killed: [], forced: false };
+        return stopped();
       }
       // Sent, but set aside while claude answers the other head's words first.
-      if (this.deferred?.id === turnId) {
-        const deferred = this.deferred;
-        deferred.open = false;
-        this.emit({ type: "turn.finished", botId: this.id, turnId, messageId: deferred.messageId, status: "stopped", text: "" });
-        this.recordFinished(turnId, "stopped");
-        deferred.resolve("stopped");
-        return { stopped: true, killed: [], forced: false };
+      if (this.deferred?.id === turnId && this.deferred.open) {
+        this.finishUnshown(this.deferred, "stopped");
+        return stopped();
       }
       // The message held for the other head (a message to both): taken back too.
       const hold = this.claimHold;
@@ -589,6 +616,30 @@ export class TurnControl {
       if (peer) return peer.stop(turnId, { quitting });
       return { stopped: false, killed: [], forced: false };
     }
+    this.stopActive(turn);
+    const head = turn.head;
+    if (!head || !head.running || !turn.sent) { this.next(); return stopped(); }
+    if (quitting) {
+      this.headEnding(head);
+      const result = await head.terminate(1_000);
+      return { stopped: true, killed: result.killed, forced: result.forced };
+    }
+    // Install the drain before interrupting: the provider can synchronously report the result.
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    const draining = { head, resolve, promise };
+    this.startDrain(draining);
+    try {
+      head.interrupt();
+      return await runPromise(this.awaitDrain(turnId, draining));
+    } catch (error) {
+      this.endDrain(draining);
+      resolve();
+      throw error;
+    }
+  }
+
+  private stopActive(turn: Turn): void {
     // Stop stops the work paused for the user too.
     this.endPause();
     // Order matters: the turn is closed (and says so) before claude hears of it.
@@ -605,44 +656,37 @@ export class TurnControl {
       this.persist();
       archiveLine(this.paths.archive, record);
     }
-    this.emit({ type: "turn.finished", botId: this.id, turnId, messageId: turn.messageId, status: "stopped", text });
+    this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status: "stopped", text });
     if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-    this.recordFinished(turnId, "stopped");
-    turn.resolve("stopped");
+    this.settle(turn, "stopped");
     this.settleTurnApprovals();
     this.updated();
     // A message this head led for both: the other head gets it now.
     if (this.sharesChat) this.headStopped(this.engine);
-    const head = turn.head;
-    if (!head || !head.running || !turn.sent) { this.next(); return { stopped: true, killed: [], forced: false }; }
-    if (quitting) {
-      this.headEnding(head);
-      const result = await head.terminate(1_000);
-      return { stopped: true, killed: result.killed, forced: result.forced };
-    }
-    // Ask claude to end the turn (the session goes on); wait for its result line.
-    let resolve!: () => void;
-    const promise = new Promise<void>((r) => (resolve = r));
-    const draining = { head, resolve, promise };
-    this.startDrain(draining);
-    head.interrupt();
-    const ended = await Promise.race([promise.then(() => true), sleep(this.options.interruptGraceMs).then(() => false)]);
-    if (ended) {
+  }
+
+  private readonly awaitDrain = Effect.fn("TurnControl.awaitDrain")(function* (
+    this: TurnControl,
+    turnId: string,
+    draining: NonNullable<TurnControl["draining"]>,
+  ) {
+    const ended = yield* fromPromise(() => draining.promise).pipe(Effect.timeoutOption(this.options.interruptGraceMs));
+    if (Option.isSome(ended) || this.draining !== draining) {
       this.endDrain(draining);
       this.log(`turn ${turnId} stopped; claude ended it`);
       this.next();
-      return { stopped: true, killed: [], forced: false };
+      return stopped();
     }
     // It did not answer: end its whole tree. The next message starts the head again (--resume). What waits goes only
     // once the process is gone (onExit), never to the process being ended.
-    this.headEnding(head);
-    const result = await head.terminate(1_500);
+    this.headEnding(draining.head);
+    const result = yield* fromPromise(() => draining.head.terminate(1_500)).pipe(Effect.uninterruptible);
     this.endDrain(draining);
-    resolve();
+    draining.resolve();
     this.log(`turn ${turnId} stopped; claude did not end it in time, so its tree was ended: ${result.killed.join(",")} forced=${result.forced}`);
     this.next();
-    return { stopped: true, killed: result.killed, forced: result.forced };
-  }
+    return { stopped: true as const, killed: result.killed, forced: result.forced };
+  });
 
   /** A stopped turn has drained (claude ended it, or its process is gone): the turn that waited is sent now. */
   drained(head: AgentHead) {
@@ -662,10 +706,12 @@ export class TurnControl {
       if (peer) return peer.await(turnId, signal);
       throw new ContractError("not_found", "No such turn.");
     }
-    const status = await Promise.race([
-      turn.done,
-      new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new ContractError("cancelled", "Stopped waiting.")))),
-    ]);
-    return { status };
+    if (signal.aborted) throw new ContractError("cancelled", "Stopped waiting.");
+    try {
+      return { status: await runPromise(fromPromise(() => turn.done), { signal }) };
+    } catch (error) {
+      if (signal.aborted) throw new ContractError("cancelled", "Stopped waiting.");
+      throw error;
+    }
   }
 }

@@ -1,7 +1,6 @@
 // M7-S65: `CoreWaiting` cut out of `Core` (core/server.ts). What waits on you (`waiting`, `refreshWaiting`, `ignoreWaiting`) and the workspace
-// for plugins (`api.workspace`: `workspaceSource`, the digest and the watch that notices a change). Same bridge convention as `CoreWatch`
-// (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for
-// byte (a member that `Core` or another collaborator calls lost its `private`).
+// for plugins (`api.workspace`: `workspaceSource`, the digest and the watch that notices a change). What it borrows from `Core` is the narrow `WaitingHost`
+// below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import type { Core } from "../server";
 import { Bot } from "../bot";
 import { type BotProfile, Layout } from "../store/workspace";
@@ -16,29 +15,31 @@ import { readSettings, readSettingsList, settingsView, writeSettings } from "../
 import { savedQuestions } from "../questions";
 import { status, statusText } from "../../contract/bot-status";
 
-export class CoreWaiting {
-  constructor(private readonly host: Core) {}
+/** What `CoreWaiting` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type WaitingHost = Readonly<Pick<Core,
+  | "agents"
+  | "bots"
+  | "checkBot"
+  | "epoch"
+  | "event"
+  | "ignoreQuestion"
+  | "isMainBotId"
+  | "log"
+  | "mainBot"
+  | "mainBotId"
+  | "memoryFiles"
+  | "memoryTargets"
+  | "memoryWatch"
+  | "options"
+  | "pluginBot"
+  | "plugins"
+  | "profiles"
+  | "removed"
+  | "shownChat"
+>>;
 
-  // The bridge: everything this class borrows from `Core`.
-  private get agents() { return this.host.agents; }
-  private get bots() { return this.host.bots; }
-  private checkBot(...a: Parameters<Core["checkBot"]>) { return this.host.checkBot(...a); }
-  private get epoch() { return this.host.epoch; }
-  private event(...a: Parameters<Core["event"]>) { return this.host.event(...a); }
-  private ignoreQuestion(...a: Parameters<Core["ignoreQuestion"]>) { return this.host.ignoreQuestion(...a); }
-  private isMainBotId(...a: Parameters<Core["isMainBotId"]>) { return this.host.isMainBotId(...a); }
-  private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
-  private get mainBotId() { return this.host.mainBotId; }
-  private get memoryFiles() { return this.host.memoryFiles; }
-  private memoryTargets(...a: Parameters<Core["memoryTargets"]>) { return this.host.memoryTargets(...a); }
-  private get memoryWatch() { return this.host.memoryWatch; }
-  private get options() { return this.host.options; }
-  private pluginBot(...a: Parameters<Core["pluginBot"]>) { return this.host.pluginBot(...a); }
-  private get plugins() { return this.host.plugins; }
-  private get profiles() { return this.host.profiles; }
-  private get removed() { return this.host.removed; }
-  private get shownChat() { return this.host.shownChat; }
+export class CoreWaiting {
+  constructor(private readonly host: WaitingHost) {}
 
   /** Plugins' workspace changes (`workspace.onChange`): the watch while some plugin listens, its next check, and its clock. */
   private workspaceWatch: WorkspaceWatch | null = null;
@@ -54,7 +55,7 @@ export class CoreWaiting {
       const date = chat?.line(id)?.date;
       return typeof date === "number" && Number.isFinite(date) ? { at: new Date(fromSwiftDate(date)).toISOString() } : {};
     };
-    const ignored = new Set(readSettingsList(readSettings(Layout.settings(this.options.dataDir)).ignoredWaiting));
+    const ignored = new Set(readSettingsList(readSettings(Layout.settings(this.host.options.dataDir)).ignoredWaiting));
     const out: WaitingView["items"] = [];
     const doing: WaitingView["doing"] = {};
     // Use the recorded choices, not a possibly unrelated opening sentence. This is only a
@@ -76,18 +77,18 @@ export class CoreWaiting {
       const text = preview.length > 400 ? `${preview.slice(0, 399)}…` : preview;
       out.push({ botId, text, messageId: question.id, ...asked(chat, question.id) });
     };
-    for (const profile of this.profiles) {
+    for (const profile of this.host.profiles) {
       if (profile.role === "main" || profile.parent) continue;
       // A manager's Now card: the first thing under "In progress" in its memory.md.
       if (profile.role === "manager" && !profile.problem) {
-        const first = this.memoryFiles.items(join(profile.folder, profile.memoryPath), "inProgress")[0];
+        const first = this.host.memoryFiles.items(join(profile.folder, profile.memoryPath), "inProgress")[0];
         if (first) doing[profile.id] = first.slice(0, 400);
       }
-      const question = this.bots.get(profile.id)?.guests.openQuestion();
-      if (question) addQuestion(profile.id, this.bots.get(profile.id), question);
-      else for (const item of this.memoryFiles.items(join(profile.folder, profile.memoryPath), "waitingOnYou")) out.push({ botId: profile.id, text: item.slice(0, 400), messageId: null });
+      const question = this.host.bots.get(profile.id)?.guests.openQuestion();
+      if (question) addQuestion(profile.id, this.host.bots.get(profile.id), question);
+      else for (const item of this.host.memoryFiles.items(join(profile.folder, profile.memoryPath), "waitingOnYou")) out.push({ botId: profile.id, text: item.slice(0, 400), messageId: null });
     }
-    for (const question of this.mainBot()?.subagentRowBook.openQuestions() ?? []) addQuestion(this.mainBotId, this.mainBot(), question);
+    for (const question of this.host.mainBot()?.subagentRowBook.openQuestions() ?? []) addQuestion(this.host.mainBotId, this.host.mainBot(), question);
     const acked = [...ignored].filter((key) => key.includes("-task:")).slice(-200);
     // Text keys (`ignoredWaiting`, 1.x's `<botId>-<text>`) set aside plain items only (`messageId` null).
     return { items: out.filter((item) => item.messageId !== null || !ignored.has(`${item.botId}-${item.text}`)).slice(0, 200), doing, ...(acked.length ? { acked } : {}) };
@@ -96,7 +97,7 @@ export class CoreWaiting {
   /** A bot's memory.md sections (empty when its folder has a problem); read and parsed once per change of the file (MemoryFiles). */
   private memorySections(profile: BotProfile): MemorySections {
     const file = join(profile.folder, profile.memoryPath);
-    const items = (section: keyof MemorySections) => (profile.problem ? [] : this.memoryFiles.items(file, section).slice(0, 20).map((item) => item.slice(0, 400)));
+    const items = (section: keyof MemorySections) => (profile.problem ? [] : this.host.memoryFiles.items(file, section).slice(0, 20).map((item) => item.slice(0, 400)));
     return { currentStatus: items("currentStatus"), inProgress: items("inProgress"), decided: items("decided"), waitingOnYou: items("waitingOnYou") };
   }
 
@@ -110,21 +111,21 @@ export class CoreWaiting {
   // one method each, read only. The main bot is "main" to plugins, as in `bots.list`.
 
   outId(id: string) {
-    return this.isMainBotId(id) ? "main" : id;
+    return this.host.isMainBotId(id) ? "main" : id;
   }
 
   /** The bot a plugin names, with its profile; throws when there is none. */
   private workspaceBot(botId: string): { bot: Bot; profile: BotProfile } {
-    const bot = this.pluginBot(botId);
-    const profile = bot ? this.profiles.find((candidate) => candidate.id === bot.id) : undefined;
+    const bot = this.host.pluginBot(botId);
+    const profile = bot ? this.host.profiles.find((candidate) => candidate.id === bot.id) : undefined;
     if (!bot || !profile) throw new Error("No such bot.");
     return { bot, profile };
   }
 
   /** Every bot (sub bots too), in the left column's order. */
   private workspaceBots(): { bot: Bot; profile: BotProfile }[] {
-    return this.profiles.flatMap((profile) => {
-      const bot = this.removed.has(profile.id) ? undefined : this.bots.get(profile.id);
+    return this.host.profiles.flatMap((profile) => {
+      const bot = this.host.removed.has(profile.id) ? undefined : this.host.bots.get(profile.id);
       return bot ? [{ bot, profile }] : [];
     });
   }
@@ -144,7 +145,7 @@ export class CoreWaiting {
   /** What waits on you with plugins' bot ids. */
   private workspaceWaiting(): WaitingView {
     const view = this.waiting();
-    const main = `${this.mainBotId}-`;
+    const main = `${this.host.mainBotId}-`;
     return {
       items: view.items.map((item) => ({ ...item, botId: this.outId(item.botId) })),
       doing: Object.fromEntries(Object.entries(view.doing).map(([id, text]) => [this.outId(id), text])),
@@ -155,7 +156,7 @@ export class CoreWaiting {
   workspaceSource(): WorkspaceSource {
     return {
       bots: () => {
-        const pinned = new Set(settingsView(readSettings(Layout.settings(this.options.dataDir))).pinnedBots);
+        const pinned = new Set(settingsView(readSettings(Layout.settings(this.host.options.dataDir))).pinnedBots);
         return this.workspaceBots().map(({ bot, profile }) => this.botSummary(bot, profile, pinned));
       },
       memory: (botId) => this.memorySections(this.workspaceBot(botId).profile),
@@ -175,21 +176,21 @@ export class CoreWaiting {
         return botFace(view, look, { asleep: view.phase === "asleep", working: view.working, waiting });
       },
       current: () => this.currentChat(),
-      agyWorkers: (sessionId) => agyWorkerList(this.agents.all, sessionId, this.options.dataDir),
+      agyWorkers: (sessionId) => agyWorkerList(this.host.agents.all, sessionId, this.host.options.dataDir),
     };
   }
 
   /** The chat the user has open in the main window, for plugins (`workspace.current`); null: none, or gone. */
   private currentChat(): CurrentChat | null {
-    const shown = this.shownChat;
-    const bot = shown && !this.removed.has(shown.botId) ? this.bots.get(shown.botId) : undefined;
+    const shown = this.host.shownChat;
+    const bot = shown && !this.host.removed.has(shown.botId) ? this.host.bots.get(shown.botId) : undefined;
     if (!shown || !bot) return null;
     return currentChat(shown, this.outId(bot.id), bot.view().heads[0] ?? "claude", bot.workers.headSessions());
   }
 
   /** What each workspace method would answer, by bot and kind: what a change is noticed by. */
   private workspaceDigest(): WorkspaceDigest {
-    const pinned = new Set(settingsView(readSettings(Layout.settings(this.options.dataDir))).pinnedBots);
+    const pinned = new Set(settingsView(readSettings(Layout.settings(this.host.options.dataDir))).pinnedBots);
     const waiting = this.workspaceWaiting();
     const out: WorkspaceDigest = {};
     for (const { bot, profile } of this.workspaceBots()) {
@@ -218,8 +219,8 @@ export class CoreWaiting {
       if (this.workspaceClock) { clearInterval(this.workspaceClock); this.workspaceClock = null; }
       return;
     }
-    this.workspaceWatch ??= new WorkspaceWatch(this.epoch);
-    try { this.workspaceWatch.start(this.workspaceDigest()); } catch (error) { this.log(`workspace: ${(error as Error).message}`); return; }
+    this.workspaceWatch ??= new WorkspaceWatch(this.host.epoch);
+    try { this.workspaceWatch.start(this.workspaceDigest()); } catch (error) { this.host.log(`workspace: ${(error as Error).message}`); return; }
     if (!this.workspaceClock) {
       this.workspaceClock = setInterval(() => this.checkWorkspace(), 5_000);
       this.workspaceClock.unref?.();
@@ -236,8 +237,8 @@ export class CoreWaiting {
   private checkWorkspace() {
     if (!this.workspaceWatch?.watching) return;
     let change;
-    try { change = this.workspaceWatch.check(this.workspaceDigest()); } catch (error) { this.log(`workspace: ${(error as Error).message}`); return; }
-    if (change) this.plugins.workspaceChanged(change);
+    try { change = this.workspaceWatch.check(this.workspaceDigest()); } catch (error) { this.host.log(`workspace: ${(error as Error).message}`); return; }
+    if (change) this.host.plugins.workspaceChanged(change);
   }
 
   /** Tells the windows when what waits on you changed (1.x's `refreshWaiting`, after anything that may change it). */
@@ -245,13 +246,13 @@ export class CoreWaiting {
     // A memory file changed, maybe: plugins watching the workspace look again.
     this.checkWorkspaceSoon();
     // Bots added or removed since: their memory files watched (or no longer).
-    if (this.memoryWatch) { this.memoryWatch.sync(); this.memoryFiles.keepOnly(this.memoryTargets().map((target) => target.path)); }
+    if (this.host.memoryWatch) { this.host.memoryWatch.sync(); this.host.memoryFiles.keepOnly(this.host.memoryTargets().map((target) => target.path)); }
     let view: WaitingView;
-    try { view = this.waiting(); } catch (error) { this.log(`waiting: ${(error as Error).message}`); return; }
+    try { view = this.waiting(); } catch (error) { this.host.log(`waiting: ${(error as Error).message}`); return; }
     const text = JSON.stringify(view);
     if (text === this.lastWaiting) return;
     this.lastWaiting = text;
-    this.event({ type: "waiting.updated", waiting: view });
+    this.host.event({ type: "waiting.updated", waiting: view });
   }
 
   /** A refresh soon after a chat changed (several changes in a row make one). */
@@ -263,7 +264,7 @@ export class CoreWaiting {
 
   /** Takes one off the list without answering it (settings' `ignoredWaiting`, 1.x's ids). */
   ignoreWaiting(botId: string, text: string): WaitingView {
-    this.checkBot(botId);
+    this.host.checkBot(botId);
     // A command reached this server because it owns the target (the front end sends a peer bot's command to its owner,
     // and the slot engine refuses a target that is not `bot:<botId>`), so it is never sent on to another machine (§11.2
     // step 5: no second hop). The legacy handler runs before that target check, so forwarding here would let a peer send
@@ -272,11 +273,11 @@ export class CoreWaiting {
     // set aside by the question's id, as "Ignore" on the card does: a text key would hide a later question with that preview.
     const items = this.waiting().items.filter((item) => item.botId === botId && item.text === text);
     if (items.length && items.every((item) => item.messageId !== null)) {
-      for (const item of items) if (item.messageId) this.ignoreQuestion(botId, item.messageId);
+      for (const item of items) if (item.messageId) this.host.ignoreQuestion(botId, item.messageId);
       this.refreshWaiting();
       return this.waiting();
     }
-    const file = Layout.settings(this.options.dataDir);
+    const file = Layout.settings(this.host.options.dataDir);
     const raw = readSettings(file);
     const ignored = readSettingsList(raw.ignoredWaiting);
     const key = `${botId}-${text}`;

@@ -1,8 +1,8 @@
 // M7-S83: characterization of the run life-cycle half of WorkerCore (launch, begin, ended, the queued start, the
 // slot limit, the report port callbacks). Written on the base commit, before the half moved to worker-core/lives.ts;
 // it reads only the shared output (items, saved records, adapter and port calls), so it holds on both sides of the move.
-import { describe, expect, it } from "vitest";
-import type { CodexItem } from "../../src/core/agent/codex";
+import { describe, expect, it, vi } from "vitest";
+import type { HeadItem } from "../../src/core/agent/codex";
 import {
   WorkerCore, type CoordinatorPort, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerEvent,
   type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
@@ -50,7 +50,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   const adapter = over.adapter ?? new FakeAdapter();
   const port = over.port ?? new FakePort();
   const store = new MemoryStore();
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   const core = new WorkerCore({
     store, port, sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord-session", log: () => {},
     newId: () => `1000000${n % 10}-0000-4000-8000-${String(++n).padStart(12, "0")}`, now: () => 1000, processStartTime: () => "start-time",
@@ -58,7 +58,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   });
   return { core, adapter, port, store, items };
 }
-const texts = (items: CodexItem[], parent: string) => items.filter((i) => i.kind === "subagentText" && i.parent === parent).map((i: any) => i.text as string);
+const texts = (items: HeadItem[], parent: string) => items.filter((i) => i.kind === "subagentText" && i.parent === parent).map((i: any) => i.text as string);
 
 describe("launch and begin", () => {
   it("a handoff starts run 1 at once: the record is running, the adapter started, the opening items are out", async () => {
@@ -147,7 +147,7 @@ describe("ended", () => {
     expect(store.get(task_id)).toMatchObject({ status: "done", cleanup: "pending" });
     expect(port.delivered).toEqual([]);
     finish();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => { expect(store.get(task_id).cleanup).toBeUndefined(); expect(port.delivered).toHaveLength(1); }); // the cleanup ended and the report went out
     expect(store.get(task_id).cleanup).toBeUndefined();
     expect(port.delivered).toHaveLength(1);
   });
@@ -250,5 +250,85 @@ describe("report port callbacks", () => {
     core.beginReport(id, 1);
     core.checkpoint({ task_id: id, run: 1, outcome: "complete", evidence: "seen" });
     expect(core.completionDependencies).toEqual([]);
+  });
+});
+
+it("holds the report through a synchronous reentrant delivery and records it once", async () => {
+  const { core, adapter, port, store } = setup();
+  const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+  const take = port.deliver.bind(port);
+  port.deliver = (report, text) => {
+    const taken = take(report, text);
+    if (port.delivered.length === 1) {
+      core.redeliver();
+      expect(core.setWorkerOwner(task_id, { botId: "moved", name: "Moved", agentId: "moved-agent" })).toMatchObject({ ok: false });
+    }
+    return taken;
+  };
+  adapter.emit(task_id, normal("one report"), normal("duplicate end"));
+  core.redeliver();
+  expect(port.delivered.map(({ report }) => report)).toEqual([
+    { id: task_id, run, engine: "claude", status: "done", text: "one report" },
+  ]);
+  expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
+});
+
+describe("report disposition after a reentrant port call", () => {
+  it("counts a report attempt once when its turn also finishes inside deliver", async () => {
+    const port = new FakePort("checkpoint");
+    const { core, adapter, store } = setup({ port });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    const take = port.deliver.bind(port);
+    let began = false;
+    port.deliver = (report, text) => {
+      const disposition = take(report, text);
+      began = core.beginReport(task_id, run);
+      core.finishReport(task_id, run, true);
+      return disposition;
+    };
+
+    adapter.emit(task_id, normal("completed in the port"));
+    expect(began).toBe(true);
+    expect(port.delivered).toHaveLength(1);
+    expect(store.get(task_id).report).toMatchObject({ state: "pending", attempts: 1 });
+  });
+
+  it("does not write a late receipt after the port begins closing the core", async () => {
+    const { core, adapter, port, store } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Go" });
+    const take = port.deliver.bind(port);
+    let closing: Promise<void> | undefined;
+    port.deliver = (report, text) => {
+      const result = take(report, text);
+      closing = core.close();
+      return result;
+    };
+
+    adapter.emit(task_id, normal("awaiting receipt"));
+    expect(closing).toBeDefined();
+    await closing;
+    expect(port.delivered).toHaveLength(1);
+    expect(store.get(task_id).report).toMatchObject({ state: "pending", attempts: 0 });
+  });
+
+  it("does not mark a new run queued when an old delivery advances the task", async () => {
+    const { core, adapter, port, store } = setup();
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    port.answer = "busy";
+    adapter.emit(task_id, normal("old report"));
+    const take = port.deliver.bind(port);
+    let sent: ReturnType<WorkerCore["sendToWorker"]> | undefined;
+    port.deliver = (report, text) => {
+      if (report.run !== run) return take(report, text);
+      sent = core.sendToWorker(task_id, "new run");
+      return "queued";
+    };
+
+    core.redeliver();
+    expect(sent).toEqual({ ok: true, how: "newRun", run: run + 1 });
+    port.answer = "taken";
+    adapter.emit(task_id, normal("new report"));
+    expect(port.delivered.at(-1)?.report).toMatchObject({ id: task_id, run: run + 1, text: "new report" });
+    expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
   });
 });

@@ -431,8 +431,10 @@ describe("a plugin gives sentences, never a worker's model, effort or engine (F3
     const walk = (value: unknown): string[] => value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => [k, ...walk(v)]) : [];
     const shipped = [JSON.parse(readFileSync(RULES_FILE, "utf8")), JSON.parse(readFileSync(join(BUILT, "botling.orchestration", "package.json"), "utf8"))];
     for (const file of shipped) expect(walk(file).filter((k) => /^worker(Model|Effort|Engine)$/.test(k))).toEqual([]);
-    // Since every built-in declares a kernel block (32061a43), only that block: no `contributes`, no permissions, nothing for rules.
-    expect(Object.keys(shipped[1].ccb).filter((key) => !["kernel", "provides", "requires", "uses"].includes(key))).toEqual([]);
+    // Since every built-in declares a kernel block (32061a43), only that block plus `contributes.skills`
+    // (the pipeline-runner skill, d19204ed6; read by contributions.ts): no permissions, nothing for rules.
+    expect(Object.keys(shipped[1].ccb).filter((key) => !["kernel", "provides", "requires", "uses", "contributes"].includes(key))).toEqual([]);
+    expect(Object.keys(shipped[1].ccb.contributes)).toEqual(["skills"]);
   });
 
   it("a chosen plugin whose rules.json or manifest names a worker model or effort is refused whole; its manifest's own `contributes` is not read for rules", async () => {
@@ -495,6 +497,7 @@ describe("a stuck event loop is not the plugin's silence (switching a bot to Ant
       const book = new OrchestrationRulesBook(() => new Promise<Slots>(() => {}), 53);
       const said: string[] = [];
       const asked = book.refresh((text) => said.push(text));
+      // CS-08: fixed delay kept — a zero-time timer-phase yield after each synchronous stall, so the late timer fires on the real clock; no delay to replace.
       for (let at = 0; at < 4; at++) { stall(400); await new Promise((resolve) => setImmediate(resolve)); await new Promise((resolve) => setTimeout(resolve, 0)); } // stuck again and again
       await asked;
       expect(said).toEqual([RULES_NOTICE]);

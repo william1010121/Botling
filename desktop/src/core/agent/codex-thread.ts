@@ -7,7 +7,7 @@ import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { readCodexModels, resolveCodexModel, type CodexModelEntry } from "./codex-models";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
+import { codexWorkerTier, codexEffort, writableRootsConfig, type HeadItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
@@ -64,7 +64,7 @@ export interface CodexWire {
   /** An answer to one of the app-server's requests. */
   write(value: Record<string, unknown>): void;
   /** Items a run shows beside its events (its runtime, its execution). */
-  item(item: CodexItem): void;
+  item(item: HeadItem): void;
 }
 
 export interface CodexWorkerOptions {

@@ -32,7 +32,9 @@ describe("a Botling 3 release page (the tag ends in the update channel)", () => 
     expect(releaseUrl("3.2.2")).toBe(page("3.2.2"));
     expect(releaseUrl("3.2.2", "beta")).toBe(page("3.2.2"));
     expect(releaseUrl("3.2.2", "../x")).toBe(page("3.2.2"));
+    expect(releaseUrl("4.0.0", "v4")).toBe(`${page("4.0.0")}-v4`);
     expect(releaseView(info("3.2.2"), "v3").url).toBe(`${page("3.2.2")}-v3`);
+    expect(releaseView(info("4.0.0"), "v4").url).toBe(`${page("4.0.0")}-v4`);
     expect(releaseView(info("2.1.0")).url).toBe(page("2.1.0"));
   });
   it("a v3 check saves and opens the -v3 tag's page; a 2.x check keeps v<version>", async () => {
@@ -48,6 +50,7 @@ describe("a Botling 3 release page (the tag ends in the update channel)", () => 
       return updater.releasePage();
     };
     expect(await run("v3", "3.2.1", "3.2.2")).toBe(`${page("3.2.2")}-v3`);
+    expect(await run("v4", "4.0.0", "4.0.1")).toBe(`${page("4.0.1")}-v4`);
     expect(await run(undefined, "2.6.0", "2.6.1")).toBe(page("2.6.1"));
     expect(await run("beta", "2.6.0", "2.6.1")).toBe(page("2.6.1"));
   });
@@ -94,12 +97,20 @@ describe("Updater", () => {
     // Any other name (a path to another repository's channel file) is ignored: `latest`, as 2.x.
     expect(make(true, { channel: "../../../../other/repo/releases/download/v9/latest" }).fake).toMatchObject({ channel: null, allowDowngrade: false, allowPrerelease: false });
   });
-  it("updateChannel: Botling 3 always follows `v3`, ignoring unrecognized channel names", () => {
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "v3" })).toBe("v3");
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "beta" })).toBe("v3");
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "../other" })).toBe("v3");
-    expect(updateChannel({})).toBe("v3");
-    expect(updateChannel()).toBe("v3");
+  it("with channel 'v4': a 4.x app follows v4 the same way", () => {
+    const { fake } = make(true, { current: "4.0.0", channel: "v4" });
+    expect(fake).toMatchObject({ channel: "v4", allowDowngrade: false, allowPrerelease: true });
+  });
+  it("updateChannel: the channel is v<major> of the app's own version (3.x follows v3, 4.x follows v4), never the environment", () => {
+    expect(updateChannel("3.2.2")).toBe("v3");
+    expect(updateChannel("3.0.0-dev.1")).toBe("v3");
+    expect(updateChannel("4.0.0")).toBe("v4");
+    expect(updateChannel("4.12.3")).toBe("v4");
+    expect(updateChannel("")).toBeUndefined();
+    expect(updateChannel("garbage")).toBeUndefined();
+    const saved = process.env.BOTLING_UPDATE_CHANNEL;
+    process.env.BOTLING_UPDATE_CHANNEL = "v3";
+    try { expect(updateChannel("4.0.0")).toBe("v4"); } finally { if (saved === undefined) delete process.env.BOTLING_UPDATE_CHANNEL; else process.env.BOTLING_UPDATE_CHANNEL = saved; }
   });
   it("off: looks only when asked (Check now)", async () => {
     const { updater, calls } = make(false);

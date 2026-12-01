@@ -11,7 +11,8 @@ import { openServerStore, type ServerStore } from "../../src/server/store";
 import { putRow } from "../../src/server/replica/tables";
 import { pluginCapability } from "../../src/server/plugin-capability";
 import type { PluginRow } from "../../src/protocol/table-rows";
-import { tempDir } from "../helpers";
+import { tempDir, until } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 
 const ALL = ["orchestrate", "exec", "files", "bots"];
 
@@ -142,11 +143,11 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({}, card.ask);
     const first = t.workers.start("duel", go("A"));
     const second = t.workers.start("duel", go("B"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainMicrotasks(); // the second ask has had its turn and queued behind the open card
     expect(card.cards).toHaveLength(1);
     card.answers[0]!({ index: 0 });
     await first;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.cards.length >= 2 || null, { what: "the second card" });
     expect(card.cards).toHaveLength(2);
     expect(card.cards[1]).toContain('"B"');
     card.answers[1]!({ index: 0 });
@@ -159,10 +160,10 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({}, card.ask);
     const first = t.workers.start("duel", go("A"));
     const second = t.workers.start("duel", go("B"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 1 || null, { what: "the first card" });
     card.answers[0]!({ index: 1 });
     await expect(first).rejects.toThrow("did not allow");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 2 || null, { what: "the second card" });
     card.answers[1]!({ index: 0 });
     await expect(second).resolves.toBeTruthy();
     expect(t.log.started).toEqual([expect.objectContaining({ instructions: "B" })]);
@@ -174,10 +175,10 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({ granted: () => granted }, card.ask);
     const first = t.workers.start("duel", go("A"));
     const second = t.workers.start("duel", go("B"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 1 || null, { what: "the first card" });
     card.answers[0]!({ index: 0 });
     await first;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 2 || null, { what: "the second card" });
     granted = false;
     card.answers[1]!({ index: 0 });
     await expect(second).rejects.toThrow("has not been allowed to orchestrate");
@@ -190,7 +191,7 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({ granted: () => granted }, card.ask);
     const first = t.workers.start("duel", go("A"));
     const second = t.workers.start("duel", go("B"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 1 || null, { what: "the first card" });
     granted = false;
     card.answers[0]!({ index: 0 });
     await expect(first).rejects.toThrow("has not been allowed to orchestrate");
@@ -205,7 +206,7 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({ installed: () => installed }, card.ask);
     const first = t.workers.start("duel", go("A"));
     const second = t.workers.start("duel", go("B"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => card.answers.length >= 1 || null, { what: "the first card" });
     installed = true;
     card.answers[0]!({ index: 1 });
     await expect(first).rejects.toThrow("did not allow");
@@ -219,10 +220,9 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const t = book({}, card.ask);
     const wanted = Array.from({ length: 9 }, (_, n) => t.workers.start("duel", go(`w${n}`)));
     const settled = wanted.map((promise) => promise.then(() => "ok", (error: Error) => error.message));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(await Promise.race([settled[8], Promise.resolve("pending")])).toMatch(/workers waiting for your answer/);
+    expect(await settled[8]).toMatch(/workers waiting for your answer/); // the refusal is the event; the eight in line are still waiting
     for (let n = 0; n < 8; n++) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await until(() => card.answers.length > n || null, { what: `card ${n}` });
       card.answers[n]!({ index: 0 });
     }
     expect(await Promise.all(settled.slice(0, 8))).toEqual(Array(8).fill("ok"));
@@ -240,7 +240,7 @@ describe("cards of one plugin queue instead of the second failing", () => {
     const first = workers.start("duel", go("A"));
     const second = workers.start("duel", go("B"));
     await expect(first).rejects.toThrow("did not allow");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => asked.length >= 2 || null, { what: "the second card" });
     expect(asked).toHaveLength(2);
     answers[1]!({ index: 0 });
     await expect(second).resolves.toBeTruthy();

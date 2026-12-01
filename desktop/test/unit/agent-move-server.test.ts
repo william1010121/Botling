@@ -12,6 +12,7 @@ import { INDEX_FORMAT, subagentFileName } from "../../src/core/store/subagent-st
 import { newMoveId, type AgentRegistry, type MoveIntent } from "../../src/core/agent-registry";
 import { BotView } from "../../src/contract";
 import { tempDir } from "../helpers";
+import { coreAgentsInternals } from "../helpers/typed-fakes-a";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const OTHER = "C0FFEE00-0000-4000-8000-000000000009";
@@ -36,15 +37,15 @@ function fixture(settings: Record<string, unknown> = { agentMoves: true }) {
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   return { dir, folder, open };
 }
-const bots = (core: Core): Map<string, Bot> => (core as any).bots;
-const registry = (core: Core): AgentRegistry => (core as any).agents;
+const bots = (core: Core): Map<string, Bot> => core.bots;
+const registry = (core: Core): AgentRegistry => core.agents;
 const rows = (core: Core, id: string) => core.snapshot().bots.find((bot) => bot.id === id)!.subagentRows;
-const notices = (core: Core, id: string, pattern: RegExp) => ((bots(core).get(id) as any).records as { role: string; text: string }[]).filter((r) => r.role === "notice" && pattern.test(r.text));
+const notices = (core: Core, id: string, pattern: RegExp) => bots(core).get(id)!.records.filter((r) => r.role === "notice" && pattern.test(r.text));
 
 const relays: { id: string; text: string }[] = [];
 function stubRelay() {
   relays.length = 0;
-  vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ id: this.id, text }); return { messageId: "m", turnId: "t" } as any; });
+  vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ id: this.id, text }); return { messageId: "m", turnId: "t" }; });
 }
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -73,7 +74,7 @@ describe("moving a Codex worker to a new sub bot", () => {
       expect(BotView.safeParse(subView).success).toBe(true);
       expect(subView.subagentRows.find((row) => row.id === WORKER)).toMatchObject({ host: { botId: PROJECT, name: "botling" }, status: "completed", agentId: moved.agentId, title: "Research the API" });
 
-      const view = (core as any).agentView(sub.id, WORKER).subagent;
+      const view = core.agentView(sub.id, WORKER).subagent;
       expect(view).toMatchObject({ owner: "API owner", host: "botling", title: "Research the API" });
       expect(view.steps.map((step: { title: string }) => step.title)).toContain("curl /api");
 
@@ -85,7 +86,7 @@ describe("moving a Codex worker to a new sub bot", () => {
       expect(existsSync(status)).toBe(true);
       expect(readFileSync(status, "utf8")).toContain("curl /api");
       // The owner's wake note lists it.
-      expect((core as any).ownedAgentsNote(sub.profile)).toContain(`"Research the API" (${WORKER}, Codex, on botling, idle): status file ${status}`);
+      expect(core.ownedAgentsNote(sub.profile)).toContain(`"Research the API" (${WORKER}, Codex, on botling, idle): status file ${status}`);
 
       // Settled on the owner's side, then back to its host.
       expect(bots(core).get(sub.id)!.settleSubagent(WORKER, true)).toEqual({ changed: true });
@@ -120,7 +121,7 @@ describe("a move cut short", () => {
     await core.shutdown();
     core = h.open();
     try {
-      (core as any).reconcileAgents(true);
+      coreAgentsInternals(core).reconcileAgents(true);
       expect(registry(core).pendingMoves).toEqual([]);
       expect(registry(core).get(agent.id)!.owner.botId).toBe(PROJECT);
       expect(rows(core, PROJECT).map((row) => row.id)).toContain(WORKER);
@@ -156,7 +157,7 @@ describe("a move cut short", () => {
     stubRelay();
     core = h.open();
     try {
-      (core as any).reconcileAgents(true);
+      coreAgentsInternals(core).reconcileAgents(true);
       expect(registry(core).pendingMoves).toEqual([]);
       expect(notices(core, PROJECT, /^Moved "Research the API" to Helper/)).toHaveLength(1);
       expect(notices(core, OTHER, /^botling handed you/)).toHaveLength(1);

@@ -8,13 +8,18 @@
 // `host`. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { nativeRestartContext } from "../claude-restart";
 import { restartInterruptedWorkers } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
-import { CodexHead } from "../agent/codex";
-import { ClaudeHead } from "../agent/head";
+import { capabilitiesOf } from "../agent/capabilities";
+import { HEAD_CAPABILITIES } from "../agent/head-adapter";
 import { ownProcessWorker } from "../agent/workers";
 import type { Bot } from "../bot";
+import { fromPromise } from "../effect/from-promise";
+import { endTree, type TreeHandle } from "../process/tree";
 import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
 import { CONTINUE_NOTE, type SwapEntry, type SwapQueued } from "../hot-swap";
@@ -33,6 +38,35 @@ function queuedSnapshot(turn: Turn): SwapQueued {
 function restoredRoutine(saved: SwapQueued) {
   return saved.routineEngine ? { routineEngine: saved.routineEngine, routine: true, released: true } : {};
 }
+
+class HeadExitUnconfirmed extends Schema.TaggedError<HeadExitUnconfirmed>()("HeadExitUnconfirmed", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string { return "The previous head's process tree has not finished. Handoff is paused; waiting messages were not sent."; }
+}
+
+/** A direct-child exit is insufficient on its own when provider descendants can still be alive. */
+export const retireHead = Effect.fn("BotRestart.retireHead")(function* (head: AgentHead) {
+  const unconfirmed = (cause: unknown) => new HeadExitUnconfirmed({ cause });
+  if (head.running) yield* Effect.try({ try: () => head.finish(), catch: unconfirmed });
+  const exited = yield* fromPromise(() => head.exited, unconfirmed).pipe(Effect.timeoutOption(5_000));
+  const tree: TreeHandle = head;
+  const gone = Option.isSome(exited) && (yield* Effect.try({ try: () => tree.gone?.(), catch: unconfirmed }));
+  if (gone === true) return;
+  yield* confirmRetiredHead(head);
+});
+
+export const confirmRetiredHead = Effect.fn("BotRestart.confirmRetiredHead")(function* (tree: TreeHandle) {
+  const unconfirmed = (cause: unknown) => new HeadExitUnconfirmed({ cause });
+  // When the head has a group probe, an unknown result keeps the handoff paused.
+  const gone = tree.gone && (() => tree.gone?.() === true);
+  if (gone && (yield* Effect.try({ try: gone, catch: unconfirmed }))) return;
+  const confirmed = yield* fromPromise(() => endTree({
+    gone,
+    terminate: (graceMs) => tree.terminate(graceMs),
+  }, 1_000), unconfirmed).pipe(Effect.uninterruptible);
+  if (!confirmed) return yield* unconfirmed(undefined);
+});
 
 export class BotRestart {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -193,7 +227,7 @@ export class BotRestart {
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     let awake = false;
     for (const bot of owner.members) {
-      if (bot.engine === "claude") bot.headRun.freshSessionAsked();
+      if (capabilitiesOf(bot.engine).launchPromptFixed) bot.headRun.freshSessionAsked();
       bot.restartFor({ told: "restarted at your user's request", shown: "manual restart" });
       awake ||= bot.restartPending;
     }
@@ -342,21 +376,22 @@ export class BotRestart {
     const peers = (this.host as Bot & { readonly peers?: Bot[] }).peers;
     return [this.host, ...(peers ?? (this.partner ? [this.partner] : []))].flatMap(bot => {
       const turn = bot.turn;
-      const workers = bot.head instanceof CodexHead ? bot.head.restartWorkers : undefined;
-      const nativeChildren=bot.engine==="claude"?bot.subagents.running.filter(child=>!ownProcessWorker(child.type)).map(child=>({id:child.id,agentId:child.agentID,parentId:child.parentID?(bot.subagents.get(child.parentID)?.id??child.parentID):undefined,
+      const workers = bot.head?.restartWorkers;
+      const nativeChildren=capabilitiesOf(bot.engine).nativeSubagents?bot.subagents.running.filter(child=>!ownProcessWorker(child.type)).map(child=>({id:child.id,agentId:child.agentID,parentId:child.parentID?(bot.subagents.get(child.parentID)?.id??child.parentID):undefined,
         checkpoint:child.steps.findLast(step=>step.kind==="tool"&&step.done&&!step.failed)?.id,
         prompt:child.prompt,description:child.description,type:child.type})):undefined;
       // Own-process Claude workers end as interrupted by the restart (their ledger says so); the coordinator is told their ids then.
-      const claudeWorkers=bot.engine==="claude"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
-      const nativeConfig=bot.head instanceof ClaudeHead?bot.head.config:undefined;
+      const claudeWorkers=capabilitiesOf(bot.engine).workersRunIn==="own-process"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
+      const nativeConfig=bot.head?.nativeConfig;
       const active = !!turn?.open && turn.origin !== "tidy";
       const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
       const blocked = bot.readOnly ? "The conversation store is read-only."
+        : bot.settings?.retiringHead ? "The previous head's process tree had not finished. Reconcile the handoff before continuing."
         : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
-        : bot.engine === "agy" && bot.managedPending ? "Antigravity worker execution reconciliation is not supported; original worker identities are retained."
-        : bot.head instanceof CodexHead && bot.head.restartBlocker ? bot.head.restartBlocker
-        : active && bot.head instanceof CodexHead && !bot.head.restartTurn ? "Coordinator turn delivery is unconfirmed; reconcile the original thread."
+        : !capabilitiesOf(bot.engine).restartReconcilesWorkers && bot.managedPending ? "Antigravity worker execution reconciliation is not supported; original worker identities are retained."
+        : bot.head?.restartBlocker ? bot.head.restartBlocker
+        : active && bot.head?.capabilities.confirmsRestartTurn && !bot.head.restartTurn ? "Coordinator turn delivery is unconfirmed; reconcile the original thread."
         : workers?.some(w=>w.reportDispatching) ? "Worker report delivery is uncertain. Inspect the original coordinator conversation before any retry."
         : active && turn && !turn.reply.text && !turn.steps.length ? "Prompt delivery has no confirmed response yet; reconcile the original conversation before retrying."
         : bot.turn?.steps.some(step=>step.kind==="tool"&&!step.done) ? "A tool call had no confirmed result. Reconcile its outcome before continuing."
@@ -367,7 +402,7 @@ export class BotRestart {
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
         continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),
-        blocked,restartedAt:Date.now(),providerTurnId:bot.head instanceof CodexHead ? bot.head.restartTurn : undefined}];
+        blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
   }
 
@@ -412,17 +447,18 @@ export class BotRestart {
     });
   }
 
-  adoptRestart(entry: RestartEntry) {
-    const bot=this.host.retainRestartIdentity(entry);
-    const restarted=bot.restartedWorkers(entry);
-    // `?.`: native-child-restart.test.ts hands in a bare object as the bot (only `queue`), which has no collaborator.
-    bot.restarts?.restartAdopted(entry.workers,entry.restartedAt,entry.providerTurnId);
+  adoptRestart(entry: RestartEntry): void {
+    const bot = this.host.retainRestartIdentity(entry);
+    const restarted = bot.restartedWorkers(entry);
+    // Older Bot ports carry only the queue. Workers on the current port also receive their checkpoint.
+    bot.restarts?.restartAdopted(entry.workers, entry.restartedAt, entry.providerTurnId);
     // The coordinator's own app workers (own processes) are told; a Codex head's workers the app reconciles itself.
     const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process").map(r=>r.id)];
     const interrupted = restarted.filter(r => r.engineData.restartSafe === false).map(r => r.id);
     const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process" && r.engineData.restartSafe!==false).map(r=>r.id)];
     const nativeContext=entry.nativeChildren?.length?nativeRestartContext(entry.nativeChildren,{cwd:entry.nativeCwd??bot.commandFolder,configDir:entry.nativeConfigDir,sessionId:entry.sessionId!}):"";
-    if(entry.continue){
+    const pending: Turn[] = [];
+    if (entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || entry.providerTurnId?.trim())) {
       const turn=bot.newTurn(entry.userId ? "user" : "app",RESTART_NOTE+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
         +(ownWorkers.length ? "\nApp worker task IDs interrupted by the restart (nothing was replayed; continue any that are still needed with app_send_message to the same task_id, do not create replacements): "+ownWorkers.join(", ") : ""),entry.userId??null);
       turn.handoffId=entry.handoffId??null;
@@ -430,7 +466,7 @@ export class BotRestart {
       if(entry.plugin)turn.plugin=entry.plugin;
       // Keep task correlation, but use a new transport turn: the prior turn is visibly interrupted.
       turn.retried=true; // A failed resume must never fall back to a fresh session/replay.
-      bot.queue.push(turn);
+      pending.push(turn);
     }
     for(const saved of entry.queued){
       if(!["user","app","background"].includes(saved.origin))throw Error("Queued work origin requires reconciliation.");
@@ -438,17 +474,18 @@ export class BotRestart {
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
       Object.assign(turn, restoredRoutine(saved));
       if(saved.plugin)turn.plugin=saved.plugin;
-      bot.queue.push(turn);
+      pending.push(turn);
     }
     if (interrupted.length) {
       // Give the report its own app turn. Reconciliation can consume the continuation prompt when the old turn already ended.
       const report = bot.newTurn("app", restartInterruptedWorkers(interrupted), null);
       report.retried = true;
-      bot.queue.push(report);
+      pending.push(report);
     }
-    if(bot.queue.length)bot.next();
+    for (const turn of pending) bot.queue.push(turn);
+    if (bot.queue.length) bot.next();
     // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).
-    else if(entry.workers?.some(w=>w.wasActive||w.reportPending)||(bot.engine!=="claude"&&restarted.length))bot.ensureHead();
+    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (capabilitiesOf(bot.engine).workersRunIn === "head" && restarted.length)) bot.ensureHead();
   }
 
   /** At the new core's start: go on in the sessions the old core handed over (`--resume`), then what waited. */

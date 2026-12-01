@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContractError, SkillsView } from "../../src/contract";
 import { codexExtraRoots, discoverCodexSkills } from "../../src/core/agent/codex-skills";
-import { writeAgySkills } from "../../src/core/agent/agy-acp";
+import { writeAgySkills } from "../../src/core/agent/agy-acp-skills";
 import { commonSkillsStamp } from "../../src/core/plugins/engine-skills";
 import { specialSkillNames } from "../../src/core/special-skills";
 import {

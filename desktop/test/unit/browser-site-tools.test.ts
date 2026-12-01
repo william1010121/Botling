@@ -14,6 +14,7 @@ import { parseBrowserUp } from "../../src/browser-wire";
 import { SiteToolStore, loadSiteTools } from "../../src/main/site-tools";
 import { BUILT_IN_SITE_TOOLS } from "../../src/main/site-tools-builtin";
 import { runSiteTool } from "../../src/main/site-tool-runner";
+import { until } from "../helpers";
 
 const dirs: string[] = [];
 const tempDir = () => { const dir = mkdtempSync(join(tmpdir(), "site-tools-")); dirs.push(dir); return dir; };
@@ -266,7 +267,7 @@ describe("a run", () => {
       tool: tool(), options: {}, active: null, pollMs: 5, onProgress: (text) => lines.push(text),
       exec: (_world, code) => code.includes("?? null") ? Promise.resolve(progress[0]) : new Promise((resolve) => { release = resolve; }),
     });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await until(() => lines.length > 0 && release !== undefined, { what: "the first progress line" });
     release({ result: "done", files: [] });
     expect((await result).text).toBe("done");
     expect(lines).toEqual(["Reading 3 messages…"]);

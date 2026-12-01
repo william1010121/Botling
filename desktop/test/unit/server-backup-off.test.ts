@@ -20,11 +20,14 @@ afterAll(async () => {
 
 const dailyFiles = (dataDir: string) => (existsSync(join(dataDir, "backups")) ? readdirSync(join(dataDir, "backups")).filter((name) => name.startsWith("server-daily-")) : []);
 
-async function runOnce(dataDir: string, extra: Record<string, string> = {}, waitMs = 0): Promise<BotlingdProcess> {
+/** Starts the daemon, optionally keeps it up (a quiet window in ms, or a condition to wait for), then stops it. */
+async function runOnce(dataDir: string, extra: Record<string, string> = {}, keepUp: number | (() => unknown) = 0): Promise<BotlingdProcess> {
   const daemon = new BotlingdProcess(dataDir, { BOTLING_SERVER_PORT: "off", ...extra });
   running.push(daemon);
   await daemon.ready();
-  if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  if (typeof keepUp === "function") await until(() => keepUp() || null, { timeout: 10_000, what: "the daemon's work" });
+  // CS-08: fixed delay kept — "no daily backup is taken by default" can only be shown by a quiet window with the daemon up; the check interval is far shorter.
+  else if (keepUp) await new Promise((resolve) => setTimeout(resolve, keepUp));
   await daemon.stop();
   return daemon;
 }
@@ -60,7 +63,7 @@ describe("daily backups are off by default", () => {
 
   it("a positive BOTLING_SERVER_BACKUP_CHECK_MS takes one (the override for tests)", async () => {
     const dataDir = join(root, "on");
-    await runOnce(dataDir, { BOTLING_SERVER_BACKUP_CHECK_MS: "200" }, 1_000);
-    await until(() => dailyFiles(dataDir).length >= 1 || null, { timeout: 10_000, what: "a daily backup" });
+    await runOnce(dataDir, { BOTLING_SERVER_BACKUP_CHECK_MS: "200" }, () => dailyFiles(dataDir).length >= 1);
+    expect(dailyFiles(dataDir).length).toBeGreaterThanOrEqual(1);
   });
 });

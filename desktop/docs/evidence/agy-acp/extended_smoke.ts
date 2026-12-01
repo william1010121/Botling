@@ -1,4 +1,4 @@
-import {AgyAcpHead} from '../../../src/core/agent/agy-acp';
+import {AgyAcpHead} from '../../../src/core/agent/agy-acp-head';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';

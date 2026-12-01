@@ -1,8 +1,8 @@
 // M7-S64: `CoreAgents` cut out of `Core` (core/server.ts). The app-wide agent registry's side of the core: agent notices and status files, the rows
 // of agents a bot owns but another runs, "Move to…" (`moveAgent`, `groupAgents`, `moveOwners`, `finishMove`), an owner's reports, approvals, follow-ups
-// and stops, and the owner commands. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to
-// `host` first, then the fields this class owns, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator
-// calls lost its `private`).
+// and stops, and the owner commands. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core` is the
+// narrow `AgentsHost` below, used as `this.host.x`; the fields this class owns come first, then the members as they were in `Core`, byte for byte
+// (a member that `Core` or another collaborator calls lost its `private`).
 import { agentNothingReached } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { Layout, type BotProfile } from "../store/workspace";
@@ -18,21 +18,23 @@ import type { Bot } from "../bot";
 import type { BotRequest } from "../reply";
 import { PhaseMarks } from "../phase-marks";
 
-export class CoreAgents {
-  constructor(private readonly host: Core) {}
+/** What `CoreAgents` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type AgentsHost = Readonly<Pick<Core,
+  | "activated"
+  | "bot"
+  | "bots"
+  | "log"
+  | "maintainerId"
+  | "makeSubBot"
+  | "options"
+  | "profiles"
+  | "removeBot"
+  | "removed"
+  | "subBotRequested"
+>>;
 
-  // The bridge: everything this class borrows from `Core`.
-  private get activated() { return this.host.activated; }
-  private bot(...a: Parameters<Core["bot"]>) { return this.host.bot(...a); }
-  private get bots() { return this.host.bots; }
-  private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private get maintainerId() { return this.host.maintainerId; }
-  private makeSubBot(...a: Parameters<Core["makeSubBot"]>) { return this.host.makeSubBot(...a); }
-  private get options() { return this.host.options; }
-  private get profiles() { return this.host.profiles; }
-  private removeBot(...a: Parameters<Core["removeBot"]>) { return this.host.removeBot(...a); }
-  private get removed() { return this.host.removed; }
-  private subBotRequested(...a: Parameters<Core["subBotRequested"]>) { return this.host.subBotRequested(...a); }
+export class CoreAgents {
+  constructor(private readonly host: AgentsHost) {}
 
   /** The app-wide agent registry (agents.json, A1): who owns each agent apart from who runs it. */
   agents!: AgentRegistry;
@@ -47,7 +49,7 @@ export class CoreAgents {
   agentFlags(): { agentMoves: boolean; claudeOwnerMoves: boolean } {
     const now = Date.now();
     if (!this.flagCache || now - this.flagCache.at > 2_000) {
-      const raw = readSettings(Layout.settings(this.options.dataDir)) as Record<string, unknown>;
+      const raw = readSettings(Layout.settings(this.host.options.dataDir)) as Record<string, unknown>;
       // agentMoves is on unless settings.json turns it off (A2 shipped).
       this.flagCache = { at: now, agentMoves: raw.agentMoves !== false, claudeOwnerMoves: raw.claudeOwnerMoves === true };
     }
@@ -60,15 +62,15 @@ export class CoreAgents {
 
   /** A bot's name as agent notices say it. */
   agentBotName(id: string): string {
-    const profile = this.profiles.find((candidate) => candidate.id === id);
+    const profile = this.host.profiles.find((candidate) => candidate.id === id);
     return !profile ? "a removed bot" : profile.role === "main" ? "Main bot" : profile.name;
   }
 
   private botFacts(id: string): BotFacts | null {
-    const profile = this.profiles.find((candidate) => candidate.id === id);
-    const bot = this.bots.get(id);
-    if (!profile || !bot || this.removed.has(id)) return null;
-    return { id, name: this.agentBotName(id), role: profile.role, parent: profile.parent ?? null, maintainer: id === this.maintainerId, problem: profile.problem, folder: profile.folder, engine: bot.engine, heads: bot.headEngines };
+    const profile = this.host.profiles.find((candidate) => candidate.id === id);
+    const bot = this.host.bots.get(id);
+    if (!profile || !bot || this.host.removed.has(id)) return null;
+    return { id, name: this.agentBotName(id), role: profile.role, parent: profile.parent ?? null, maintainer: id === this.host.maintainerId, problem: profile.problem, folder: profile.folder, engine: bot.engine, heads: bot.headEngines };
   }
 
   /** The registry as one bot's heads see it (a partner head shares its primary's). */
@@ -81,7 +83,7 @@ export class CoreAgents {
       report: (host, r) => this.agentReported(host, r),
       note: (host, n) => this.agentNoted(host, n),
       approval: (host, nativeId, item, head) => this.agentApproval(host, nativeId, item, head),
-      approvalCancelled: (_host, requestId) => { for (const bot of this.bots.values()) bot.questions.settleWorkerApproval(requestId); },
+      approvalCancelled: (_host, requestId) => { for (const bot of this.host.bots.values()) bot.questions.settleWorkerApproval(requestId); },
       retained: (engine) => this.agents.retained(id, engine),
       movedOut: (engine) => new Map([...this.agents.movedOut(id, engine)].map(([nativeId, record]) => [nativeId, {
         agentId: record.id, owner: { botId: record.owner.botId, engine: record.owner.engine }, ownerName: this.agentBotName(record.owner.botId), muted: record.relay.muted,
@@ -107,7 +109,7 @@ export class CoreAgents {
   private movedInRows(ownerId: string): SubagentRowView[] {
     const moves = this.agentFlags().agentMoves;
     return this.agents.movedIn(ownerId).map((record): SubagentRowView => {
-      const row = this.bots.get(record.host.botId)?.workers.subagentRowFor(record.nativeId) ?? null;
+      const row = this.host.bots.get(record.host.botId)?.workers.subagentRowFor(record.nativeId) ?? null;
       return {
         outputTokens: row?.outputTokens ?? null,
         id: record.nativeId.slice(0, 200),
@@ -134,22 +136,22 @@ export class CoreAgents {
     const rowChanged = !previous || ownerChanged || previous.state !== record.state || previous.summary.description !== record.summary.description
       || previous.endedAt !== record.endedAt || previous.ownerView.settledAt !== record.ownerView.settledAt || previous.ownerView.unsettledAt !== record.ownerView.unsettledAt;
     if (rowChanged) {
-      this.bots.get(record.owner.botId)?.refresh();
-      if (ownerChanged) { this.bots.get(previous!.owner.botId)?.refresh(); this.bots.get(record.host.botId)?.refresh(); }
+      this.host.bots.get(record.owner.botId)?.refresh();
+      if (ownerChanged) { this.host.bots.get(previous!.owner.botId)?.refresh(); this.host.bots.get(record.host.botId)?.refresh(); }
     }
-    if (detached && this.activated) this.writeAgentStatus(record, !previous || previous.state !== record.state || ownerChanged);
+    if (detached && this.host.activated) this.writeAgentStatus(record, !previous || previous.state !== record.state || ownerChanged);
   }
 
   /** <owner folder>/.bot/agents/<id>/status.md (A1.4); its path, or null when it could not be written. */
   private writeAgentStatus(record: AgentRecord, force: boolean): string | null {
-    const owner = this.profiles.find((candidate) => candidate.id === record.owner.botId);
+    const owner = this.host.profiles.find((candidate) => candidate.id === record.owner.botId);
     if (!owner || owner.problem) return null;
     try {
-      const file = this.agentStatus.write(owner.folder, record, () => this.bots.get(record.host.botId)?.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
+      const file = this.agentStatus.write(owner.folder, record, () => this.host.bots.get(record.host.botId)?.agentFacts(record.nativeId)?.steps ?? [], this.agentBotName(record.host.botId), force);
       if (record.summary.statusFile !== file) this.agents.setFiles(record.id, { statusFile: file });
       return file;
     } catch (error) {
-      this.log(`agent status ${record.id}: ${(error as Error).message}`);
+      this.host.log(`agent status ${record.id}: ${(error as Error).message}`);
       return null;
     }
   }
@@ -157,28 +159,28 @@ export class CoreAgents {
   /** Reconcile (A1.3). `notify`: tell what it found (and what the constructor's found), and finish moves cut short. */
   reconcileAgents(notify: boolean) {
     // Startup timing: the steps of 100 ms or more (this runs in the constructor and again in `activate`).
-    const marks = new PhaseMarks(this.options.phaseLog, notify ? "agents reconcile (activate)" : "agents reconcile (construct)", undefined, 100);
-    const alive = [...this.bots.keys()].filter((id) => !this.removed.has(id));
-    const hosts = alive.flatMap((id) => this.bots.get(id)!.workers.hostBooks());
+    const marks = new PhaseMarks(this.host.options.phaseLog, notify ? "agents reconcile (activate)" : "agents reconcile (construct)", undefined, 100);
+    const alive = [...this.host.bots.keys()].filter((id) => !this.host.removed.has(id));
+    const hosts = alive.flatMap((id) => this.host.bots.get(id)!.workers.hostBooks());
     marks.lap(`host books of ${alive.length} bots`);
     const report = this.agents.reconcile({ hosts, bots: new Set(alive) });
     marks.lap("registry reconcile (its change callbacks included)");
     const held = this.agentReconcile;
     this.agentReconcile = null;
     const found: ReconcileReport = held ? { ...report, hostLost: [...held.hostLost, ...report.hostLost], ownerReverted: [...held.ownerReverted, ...report.ownerReverted] } : report;
-    if (report.added.length || report.dropped.length || report.interrupted.length) this.log(`agents: ${report.added.length} added, ${report.dropped.length} dropped, ${report.interrupted.length} interrupted`);
+    if (report.added.length || report.dropped.length || report.interrupted.length) this.host.log(`agents: ${report.added.length} added, ${report.dropped.length} dropped, ${report.interrupted.length} interrupted`);
     if (!notify) { this.agentReconcile = found; return; }
     for (const record of found.hostLost) {
-      this.bots.get(record.owner.botId)?.appNotice(hostLostNotice({ title: record.summary.description || "Subagent", host: this.agentBotName(record.host.botId), statusFile: record.summary.statusFile }), undefined, undefined, { moveNotice: `lost:${record.id}` });
+      this.host.bots.get(record.owner.botId)?.appNotice(hostLostNotice({ title: record.summary.description || "Subagent", host: this.agentBotName(record.host.botId), statusFile: record.summary.statusFile }), undefined, undefined, { moveNotice: `lost:${record.id}` });
     }
     for (const { record, from } of found.ownerReverted) {
-      const host = this.bots.get(record.host.botId);
+      const host = this.host.bots.get(record.host.botId);
       host?.workers.setWorkerOwner(record.nativeId, null);
       host?.appNotice(ownerGoneNotice({ title: record.summary.description || "Subagent", owner: this.agentBotName(from.botId) }));
     }
     marks.lap("lost and reverted notices");
     for (const move of found.resend) {
-      try { this.finishMove(move, {}); } catch (error) { this.log(`agent move ${move.id}: ${(error as Error).message}`); }
+      try { this.finishMove(move, {}); } catch (error) { this.host.log(`agent move ${move.id}: ${(error as Error).message}`); }
     }
     marks.lap("finish moves");
     this.redeliverAgentReports();
@@ -188,12 +190,12 @@ export class CoreAgents {
   /** `removeBot`'s part: reconcile rules 4 and 5 for that bot, before it leaves the profiles. */
   agentsOfRemovedBot(id: string) {
     const name = this.agentBotName(id);
-    const gone = this.agents.botRemoved(id, (other) => other !== id && this.bots.has(other) && !this.removed.has(other));
+    const gone = this.agents.botRemoved(id, (other) => other !== id && this.host.bots.has(other) && !this.host.removed.has(other));
     for (const record of gone.hostLost) {
-      this.bots.get(record.owner.botId)?.appNotice(hostLostNotice({ title: record.summary.description || "Subagent", host: name, statusFile: record.summary.statusFile }), undefined, undefined, { moveNotice: `lost:${record.id}` });
+      this.host.bots.get(record.owner.botId)?.appNotice(hostLostNotice({ title: record.summary.description || "Subagent", host: name, statusFile: record.summary.statusFile }), undefined, undefined, { moveNotice: `lost:${record.id}` });
     }
     for (const { record } of gone.ownerReverted) {
-      const host = this.bots.get(record.host.botId);
+      const host = this.host.bots.get(record.host.botId);
       // Its host hears its reports again (it never stopped running).
       host?.workers.setWorkerOwner(record.nativeId, null);
       host?.appNotice(ownerGoneNotice({ title: record.summary.description || "Subagent", owner: name }));
@@ -210,7 +212,7 @@ export class CoreAgents {
 
   /** An agent by the bot whose rows show it and its row id: that bot's own book first, then the agents it owns elsewhere. */
   private resolveAgent(botId: string, subagentId: string): AgentRecord {
-    this.bot(botId);
+    this.host.bot(botId);
     const record = this.agents.byHostBot(botId, subagentId) ?? this.agents.movedIn(botId).find((candidate) => candidate.nativeId === subagentId);
     if (!record) throw new ContractError("not_found", "No such agent.");
     return record;
@@ -230,14 +232,14 @@ export class CoreAgents {
   }
 
   private agentViewBase(botId: string, subagentId: string): ResultOf<"subagent.view"> {
-    const bot = this.bot(botId);
+    const bot = this.host.bot(botId);
     const own = this.agents.byHostBot(botId, subagentId);
     if (own || bot.agentFacts(subagentId)) {
       return bot.subagentView(subagentId, own && isDetached(own) ? { owner: this.agentBotName(own.owner.botId), host: this.agentBotName(botId) } : undefined);
     }
     const moved = this.agents.movedIn(botId).find((candidate) => candidate.nativeId === subagentId);
     if (!moved) return bot.subagentView(subagentId);
-    const host = this.removed.has(moved.host.botId) ? undefined : this.bots.get(moved.host.botId);
+    const host = this.host.removed.has(moved.host.botId) ? undefined : this.host.bots.get(moved.host.botId);
     if (!host) throw new ContractError("not_found", "The bot that ran it is gone.");
     return host.subagentView(subagentId, { owner: this.agentBotName(botId), host: this.agentBotName(moved.host.botId) });
   }
@@ -270,7 +272,7 @@ export class CoreAgents {
     targets.push(view("newSubBot", { kind: "newSubBot", name: "New sub bot" }, null, "New sub bot…", (handoff ? base.owner.folder : base.project?.folder) ?? base.owner.folder, base));
     // Its project's own family first (the project bot and its sub bots), then every other bot that can take one.
     const project = base.project?.id ?? null;
-    const candidates = this.profiles.filter((profile) => !this.removed.has(profile.id) && profile.role !== "main" && profile.id !== this.maintainerId && !profile.ephemeral && profile.id !== record.owner.botId && !(isDetached(record) && profile.id === record.host.botId));
+    const candidates = this.host.profiles.filter((profile) => !this.host.removed.has(profile.id) && profile.role !== "main" && profile.id !== this.host.maintainerId && !profile.ephemeral && profile.id !== record.owner.botId && !(isDetached(record) && profile.id === record.host.botId));
     const family = (profile: BotProfile) => profile.id === project || (project !== null && profile.parent === project) ? 0 : 1;
     for (const profile of [...candidates].sort((a, b) => family(a) - family(b))) {
       const facts = { ...base, target: this.botFacts(profile.id) };
@@ -291,9 +293,9 @@ export class CoreAgents {
     const plan = planMove(record, to, this.moveFacts(record, to));
     if ("refuse" in plan) throw new ContractError("conflict", plan.refuse);
     if (plan.mode === "handoff") {
-      const host = this.bots.get(record.host.botId);
+      const host = this.host.bots.get(record.host.botId);
       if (!host) throw new ContractError("not_found", "The bot that runs it is gone.");
-      void this.subBotRequested(host, { name: to.kind === "newSubBot" ? to.name : "", subagent: record.nativeId, note: to.kind === "newSubBot" ? to.note ?? "" : "" });
+      void this.host.subBotRequested(host, { name: to.kind === "newSubBot" ? to.name : "", subagent: record.nativeId, note: to.kind === "newSubBot" ? to.note ?? "" : "" });
       return { agentId: record.id, ownerBotId: record.owner.botId, mode: "handoff" };
     }
     const owner = await this.moveOwners([record], to, { notifyAgent: options.notifyAgent === true, note: to.kind === "newSubBot" ? to.note : undefined });
@@ -324,7 +326,7 @@ export class CoreAgents {
     if (!records.length) throw new ContractError("bad_request", "No agents to move.");
     // A /discuss room takes no workers: refused before anything is moved or told (its first message would be a hand-over).
     const targetBot = to.kind === "bot" ? to.botId : null;
-    if (targetBot !== null && this.profiles.some((profile) => profile.id === targetBot && profile.ephemeral)) throw new ContractError("conflict", "A discussion room takes no workers.");
+    if (targetBot !== null && this.host.profiles.some((profile) => profile.id === targetBot && profile.ephemeral)) throw new ContractError("conflict", "A discussion room takes no workers.");
     const plans = records.map((record) => {
       const plan = planMove(record, to, this.moveFacts(record, to));
       if ("refuse" in plan) throw new ContractError("conflict", records.length > 1 ? `"${record.summary.description || record.nativeId}" cannot move: ${plan.refuse}` : plan.refuse);
@@ -340,26 +342,26 @@ export class CoreAgents {
     try {
       for (const move of moves) { this.agents.beginMove(move); begun.push(move); }
       if (sub) {
-        const parent = this.profiles.find((candidate) => candidate.id === sub.parentId);
+        const parent = this.host.profiles.find((candidate) => candidate.id === sub.parentId);
         if (!parent) throw new Error("its project bot is gone");
         const from = this.agentBotName(records[0]!.owner.botId);
         const job = records.length === 1 ? `Own the agent "${records[0]!.summary.description || "an agent"}" handed over by ${from}.` : `Own ${records.length} agents handed over by ${from}.`;
-        subId = this.makeSubBot(parent, sub.name, `${job}${options.task?.trim() ? ` ${options.task.trim()}` : ""}`.slice(0, 1_000), undefined, sub.engine);
+        subId = this.host.makeSubBot(parent, sub.name, `${job}${options.task?.trim() ? ` ${options.task.trim()}` : ""}`.slice(0, 1_000), undefined, sub.engine);
         for (const move of moves) this.agents.retarget(move.id, { botId: subId, engine: sub.engine });
       }
       for (const [i, record] of records.entries()) {
         const target = this.agents.pendingMoves.find((candidate) => candidate.id === moves[i]!.id)!.to.owner.botId;
         if (record.host.kind === "claude-sidechain") continue;
-        const set = this.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, target)) ?? null;
+        const set = this.host.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, target)) ?? null;
         if (set && !set.ok) throw new Error(`"${record.summary.description || record.nativeId}": ${set.reason}`);
         told.push(record);
       }
       for (const move of moves) this.agents.commitMove(move.id);
     } catch (error) {
       // Undo: the hosts are told the owners they had, the intents are dropped, the sub bot made for them goes.
-      for (const record of told) this.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, record.owner.botId));
+      for (const record of told) this.host.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, record.owner.botId));
       for (const move of begun) this.agents.endMove(move.id);
-      if (subId) await this.removeBot(subId, { quiet: true }).catch(() => undefined);
+      if (subId) await this.host.removeBot(subId, { quiet: true }).catch(() => undefined);
       throw error instanceof ContractError ? error : new ContractError("conflict", `It was not moved: ${(error as Error).message}`);
     }
     const group = records.length > 1 || !!options.task;
@@ -367,20 +369,20 @@ export class CoreAgents {
       const committed = this.agents.pendingMoves.find((candidate) => candidate.id === move.id);
       if (!committed) continue;
       try { this.finishMove(committed, { note: options.note, notifyAgent: options.notifyAgent === true, madeSubBot: !!subId && !group, quietFresh: group }); }
-      catch (error) { this.log(`agent move ${move.id}: notices will be sent again at the next start (${(error as Error).message})`); }
+      catch (error) { this.host.log(`agent move ${move.id}: notices will be sent again at the next start (${(error as Error).message})`); }
     }
     const ownerId = this.agents.get(records[0]!.id)?.owner.botId ?? subId ?? "";
     // A sub bot made for several: one first message listing every one of them and its status file.
     if (subId && group) {
-      const next = this.bots.get(subId);
-      const parentId = this.profiles.find((candidate) => candidate.id === subId)?.parent ?? null;
+      const next = this.host.bots.get(subId);
+      const parentId = this.host.profiles.find((candidate) => candidate.id === subId)?.parent ?? null;
       const from = this.agentBotName(moves[0]!.from.owner.botId);
       next?.relay(subBotGroupFirstMessage({
         parentName: parentId ? this.agentBotName(parentId) : from, name: next.profile.name, from, task: options.task ?? options.note,
         agents: records.map((record) => { const now = this.agents.get(record.id) ?? record; return { title: now.summary.description || "Agent", agentId: now.id, nativeId: now.nativeId, engine: now.engine, state: now.state, host: this.agentBotName(now.host.botId), statusFile: now.summary.statusFile }; }),
       }));
     }
-    for (const record of records) this.log(`agent ${record.id} now belongs to ${this.agentBotName(this.agents.get(record.id)?.owner.botId ?? "")}`);
+    for (const record of records) this.host.log(`agent ${record.id} now belongs to ${this.agentBotName(this.agents.get(record.id)?.owner.botId ?? "")}`);
     return ownerId;
   }
 
@@ -393,12 +395,12 @@ export class CoreAgents {
       const fromName = this.agentBotName(fromId), toName = this.agentBotName(toId), hostName = this.agentBotName(hostId);
       const back = toId === hostId;
       const statusFile = back ? null : this.writeAgentStatus(record, true);
-      const old = this.removed.has(fromId) ? undefined : this.bots.get(fromId);
+      const old = this.host.removed.has(fromId) ? undefined : this.host.bots.get(fromId);
       if (old && !old.views.hasMoveNotice(`${move.id}:from`)) {
         old.appNotice(movedAwayNotice({ title, to: toName, host: hostName }), undefined, undefined, { sourceID: toId, moveNotice: `${move.id}:from` });
         old.queueNote(movedAwayNote({ title, nativeId: record.nativeId, to: toName }));
       }
-      const next = this.removed.has(toId) ? undefined : this.bots.get(toId);
+      const next = this.host.removed.has(toId) ? undefined : this.host.bots.get(toId);
       if (next && !next.views.hasMoveNotice(`${move.id}:to`)) {
         if (back) {
           next.appNotice(`${fromName} gave "${title}" back. Its reports come to you again.`, undefined, undefined, { sourceID: fromId, moveNotice: `${move.id}:to` });
@@ -414,9 +416,9 @@ export class CoreAgents {
         }
       }
       // The host, when it is neither: it must leave the agent alone too.
-      if (hostId !== fromId && hostId !== toId) this.bots.get(hostId)?.queueNote(movedAwayNote({ title, nativeId: record.nativeId, to: toName }));
+      if (hostId !== fromId && hostId !== toId) this.host.bots.get(hostId)?.queueNote(movedAwayNote({ title, nativeId: record.nativeId, to: toName }));
       // The agent itself: a running Codex worker, only when asked for. Never Claude, never Antigravity.
-      if (options.notifyAgent && record.engine === "codex" && record.host.kind === "codex-thread" && record.state === "running") this.bots.get(hostId)?.askForHandoff(record.nativeId, agentToldOfMove(toName));
+      if (options.notifyAgent && record.engine === "codex" && record.host.kind === "codex-thread" && record.state === "running") this.host.bots.get(hostId)?.askForHandoff(record.nativeId, agentToldOfMove(toName));
     }
     this.agents.setPhase(move.id, "notified");
     this.agents.endMove(move.id);
@@ -434,7 +436,7 @@ export class CoreAgents {
   /** A worker another bot owns ended a run (its host's `workerReport`): recorded, then handed to the owner as an app message. */
   private agentReported(host: HostFacts, r: { nativeId: string; run: number; status: string; text: string }) {
     const record = this.agents.byNative(host.botId, host.engine, r.nativeId);
-    if (!record) { this.log(`agent report from ${host.botId} for ${r.nativeId}: not in the registry`); return; }
+    if (!record) { this.host.log(`agent report from ${host.botId} for ${r.nativeId}: not in the registry`); return; }
     if (!this.agents.reported(record.id, r)) return;
     this.deliverAgentReport(record.id);
     void this.sendQueuedMessages(record.id);
@@ -443,11 +445,11 @@ export class CoreAgents {
   /** A worker another bot owns sent a note from its run under way (its host's `workerNote`): handed to the owner now, never kept. */
   private agentNoted(host: HostFacts, n: { nativeId: string; run: number; kind: "report" | "question"; name: string; message: string; files: string[] }) {
     const record = this.agents.byNative(host.botId, host.engine, n.nativeId);
-    const owner = record && !this.removed.has(record.owner.botId) ? this.bots.get(record.owner.botId) : undefined;
-    if (!record || !owner) { this.log(`agent note from ${host.botId} for ${n.nativeId}: no owner to take it`); return; }
+    const owner = record && !this.host.removed.has(record.owner.botId) ? this.host.bots.get(record.owner.botId) : undefined;
+    if (!record || !owner) { this.host.log(`agent note from ${host.botId} for ${n.nativeId}: no owner to take it`); return; }
     const name = record.summary.description || n.name;
     const text = workerNoteText({ id: record.id, run: n.run, kind: n.kind, name, message: n.message, files: n.files }, agentNoteTail({ kind: n.kind, host: this.agentBotName(record.host.botId), agentId: record.id }));
-    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files }, text)) this.log(`agent note for ${record.id}: its owner could not take it now`);
+    if (!owner.workerNote({ kind: n.kind, name, message: n.message, files: n.files }, text)) this.host.log(`agent note for ${record.id}: its owner could not take it now`);
   }
 
   /** The owner's app turn with the report (its status file brought up to date first). Stays undelivered when the owner cannot run. */
@@ -457,7 +459,7 @@ export class CoreAgents {
     if (!record || !report || report.delivered) return;
     const key = `${agentId}:${report.run}`;
     if (this.reportsHanded.has(key)) return;
-    const owner = this.removed.has(record.owner.botId) ? undefined : this.bots.get(record.owner.botId);
+    const owner = this.host.removed.has(record.owner.botId) ? undefined : this.host.bots.get(record.owner.botId);
     if (!owner) return;
     const statusFile = isDetached(record) ? this.writeAgentStatus(record, true) : record.summary.statusFile;
     const from = record.owner.history.at(-1)?.botId ?? record.host.botId;
@@ -481,8 +483,8 @@ export class CoreAgents {
   private async sendQueuedMessages(agentId: string) {
     const record = this.agents.get(agentId);
     if (!record?.relay.pendingMessages.length) return;
-    const host = this.removed.has(record.host.botId) ? undefined : this.bots.get(record.host.botId);
-    const owner = this.removed.has(record.owner.botId) ? undefined : this.bots.get(record.owner.botId);
+    const host = this.host.removed.has(record.host.botId) ? undefined : this.host.bots.get(record.host.botId);
+    const owner = this.host.removed.has(record.owner.botId) ? undefined : this.host.bots.get(record.owner.botId);
     if (!host) return;
     const words = this.agents.takeMessages(agentId);
     const sent = await host.workers.commandWorker(record.nativeId, { kind: "message", text: words.map((message) => message.text).join("\n\n") });
@@ -501,7 +503,7 @@ export class CoreAgents {
   private agentApproval(host: HostFacts, nativeId: string, item: WorkerApproval, head: ApprovalAnswerer): boolean {
     const record = this.agents.byNative(host.botId, host.engine, nativeId);
     if (!record || !isDetached(record)) return false;
-    const owner = this.removed.has(record.owner.botId) ? undefined : this.bots.get(record.owner.botId);
+    const owner = this.host.removed.has(record.owner.botId) ? undefined : this.host.bots.get(record.owner.botId);
     if (!owner) return false;
     owner.questions.askForWorker(head, { ...item, summary: `${item.summary} (worker "${record.summary.description || nativeId}" on ${this.agentBotName(record.host.botId)})` });
     return true;
@@ -522,7 +524,7 @@ export class CoreAgents {
     if (record.owner.botId !== ownerBotId) throw new ContractError("forbidden", `It belongs to ${this.agentBotName(record.owner.botId)}; only its owner may command it.`);
     if (record.host.kind === "claude-sidechain") throw new ContractError("conflict", "A Claude subagent inside its parent cannot be messaged or stopped on its own.");
     if (record.state === "lost") throw new ContractError("conflict", "Its host is gone.");
-    const host = this.removed.has(record.host.botId) ? undefined : this.bots.get(record.host.botId);
+    const host = this.host.removed.has(record.host.botId) ? undefined : this.host.bots.get(record.host.botId);
     if (!host) throw new ContractError("conflict", "Its host is gone.");
     const result = await host.workers.commandWorker(record.nativeId, action);
     if (!result.ok) {
@@ -539,20 +541,22 @@ export class CoreAgents {
   async agentMessageCommand(botId: string, subagentId: string, text: string): Promise<ResultOf<"agent.message">> {
     const done = await this.commandAgent(botId, subagentId, { kind: "message", text });
     const how = done.how === "stopped" ? "newRun" : done.how;
-    this.bots.get(botId)?.appNotice(agentMessageNotice({ title: done.record.summary.description || "Agent", how, run: done.run ?? 0 }), undefined, undefined, { sourceID: done.record.host.botId });
+    this.host.bots.get(botId)?.appNotice(
+      agentMessageNotice({ title: done.record.summary.description || "Agent", how, run: done.run ?? 0 }), undefined, undefined, { sourceID: done.record.host.botId },
+    );
     return { agentId: done.record.id, how, run: done.run };
   }
 
   /** `agent.stop` from a row's "Stop". */
   async agentStopCommand(botId: string, subagentId: string): Promise<ResultOf<"agent.stop">> {
     const done = await this.commandAgent(botId, subagentId, { kind: "stop" });
-    this.bots.get(botId)?.appNotice(`Stopped "${done.record.summary.description || "Agent"}".`, undefined, undefined, { sourceID: done.record.host.botId });
+    this.host.bots.get(botId)?.appNotice(`Stopped "${done.record.summary.description || "Agent"}".`, undefined, undefined, { sourceID: done.record.host.botId });
     return { agentId: done.record.id, stopped: true };
   }
 
   /** A bot's `<agent-message>` / `<agent-stop>`: as the commands, with what went wrong told to it and the chat, never silently. */
   async agentTag(bot: Bot, request: Extract<BotRequest, { kind: "agentMessage" | "agentStop" }>) {
-    const owner = this.bots.get(bot.id) ?? bot;
+    const owner = this.host.bots.get(bot.id) ?? bot;
     try {
       const done = await this.commandAgent(owner.id, request.to, request.kind === "agentMessage" ? { kind: "message", text: request.text } : { kind: "stop" });
       const title = done.record.summary.description || "Agent";

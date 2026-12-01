@@ -7,7 +7,7 @@
 //   (4) an agent move: `moveOwners` and `finishMove`;
 //   (5) a relayed copy of a question: show, pick, answer, close;
 //   (6) `drainForSwap` / `cancelSwap` and `prepareRestart` / `cancelRestart`.
-// The private names that tests and spec adapters reach are in `core-private-names.test.ts`.
+// The behavior of `Core` and `Bot` that other code relies on is in `core-bot-behavior.test.ts`.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";

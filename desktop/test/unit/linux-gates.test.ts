@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { agyRuntimeStatus } from "../../src/core/agy-runtime-settings";
-import { verifyAcpRuntime } from "../../src/core/agent/agy-acp";
+import { verifyAcpRuntime } from "../../src/core/agent/agy-acp-verify";
 import { shell } from "../../src/core/agent/codex-types";
 
 const real = Object.getOwnPropertyDescriptor(process, "platform")!;

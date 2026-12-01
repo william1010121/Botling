@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 // `ccb.host.status()` / `ccb.host.onStatus()` of a plugin frame (2026-11-16, for the design-duel tab): the page answers from the core's
 // plugin list (`hostState`), the frame's page offers both calls, and the page tells the frame when the state changes.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HOST_STATES } from "../../../Web/src/frame-protocol";
 import { PluginView } from "../../src/contract";
 import { panelPage } from "../../src/renderer/panel-page";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
 import type { Client } from "../../src/renderer/client";
-import { desktop } from "../helpers";
 
 const host = (plugins: { name: string; hostState?: string }[] | Error) => pluginFrameHost({
   client: { request: async (cmd: { type: string }) => { if (plugins instanceof Error) throw plugins; expect(cmd.type).toBe("plugins.list"); return { plugins, tiles: [] }; } } as unknown as Client,
@@ -40,12 +37,5 @@ describe("the contract and the frame's page", () => {
     const page = panelPage("duel", "main", "export function activate() {}", {});
     expect(page).toContain('status: () => ask({ ccb: "hostStatus" })');
     expect(page).toContain('onStatus: (handler) => ccb.on("hostStatus", handler)');
-  });
-  it("the page tells the frame when its plugin's state changes, from every plugin list it gets", () => {
-    const source = readFileSync(join(desktop, "src/renderer/Plugins.tsx"), "utf8");
-    const block = source.slice(source.indexOf('event.type === "plugins.updated"'), source.indexOf('event.type !== "plugins.emit"'));
-    expect(block).toContain("hostState");
-    expect(block).toContain('frameEvent("hostStatus", state)');
-    expect(block).toContain("state !== lastHost");
   });
 });

@@ -3,14 +3,13 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi, beforeEach, afterEach } from "vitest";
 import { SettingsSheet } from "../../src/renderer/Settings";
-import type { Client } from "../../src/renderer/client";
 
 it("offers Doctor in Settings (Engine setup) and checks CLI health when opened", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement("div");
   const root = createRoot(host);
   const request = vi.fn((cmd: { type: string }) => cmd.type === "settings.get" ? new Promise(() => {}) : Promise.resolve({ checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }));
-  const client = { request, onEvent: () => () => {} } as unknown as Client;
+  const client = fakeClient(request);
   try {
     await act(async () => root.render(createElement(SettingsSheet, { client, settings: null, bot: null, plugins: null, onClose() {} })));
     const tab = [...host.querySelectorAll("button")].find(button => button.textContent === "Engine setup");
@@ -20,7 +19,7 @@ it("offers Doctor in Settings (Engine setup) and checks CLI health when opened",
     expect(host.textContent).toContain("Command-line tools");
   } finally {
     await act(async () => root.unmount());
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   }
 });
 
@@ -28,6 +27,7 @@ import { DoctorSection } from "../../src/renderer/Doctor";
 import { SidebarSettings } from "../../src/renderer/SidebarSettings";
 import type { DoctorView, EventEnvelope } from "../../src/contract";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
+import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 // Settings draws only from the settings plugin's slots (M7-02d): a test that renders it loads the plugin as the shell does.
 let settingsShell: SettingsShell;
 beforeEach(async () => { settingsShell = await loadSettingsShell(); });
@@ -41,14 +41,14 @@ const checked = (attention = true): DoctorView => ({
 });
 
 it("shows CLI status/minimum/path and copies repair commands without executing them; reruns disable the action", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement("div"), root = createRoot(host);
   const value = checked();
   let finish!: (value: DoctorView) => void;
   let listener!: (event: EventEnvelope) => void;
   const off = vi.fn();
   const request = vi.fn((cmd: { type: string }) => cmd.type === "doctor.run" ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(cmd.type === "doctor.copy" ? { copied: true } : value));
-  const client = { request, onEvent: (fn: typeof listener) => { listener = fn; return off; } } as unknown as Client;
+  const client = fakeClient(request, { onEvent: (fn) => { listener = fn; return off; } });
   try {
     await act(async () => root.render(createElement(DoctorSection, { client })));
     expect(request.mock.calls.map(call => call[0])).toEqual([{ type: "doctor.view" }]);
@@ -72,15 +72,15 @@ it("shows CLI status/minimum/path and copies repair commands without executing t
     expect(request).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount()); expect(off).toHaveBeenCalledOnce();
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   }
 });
 
 it("recovers a failed page check with Run again", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement("div"), root = createRoot(host);
   const request = vi.fn().mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(checked(false));
-  const client = { request, onEvent: () => () => {} } as unknown as Client;
+  const client = fakeClient(request);
   try {
     await act(async () => root.render(createElement(DoctorSection, { client })));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not finish");
@@ -89,14 +89,14 @@ it("recovers a failed page check with Run again", async () => {
     expect(host.textContent).toContain("Signed in with Claude subscription (pro).");
   } finally {
     await act(async () => root.unmount());
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   }
 });
 
 it("shows the gear warning and Doctor shortcut only for required failure, in both rail sizes", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  const client = { request: vi.fn(async () => ({})), onEvent: () => () => {} } as unknown as Client;
+  const client = fakeClient(vi.fn(async () => ({})));
   const onOpen = vi.fn();
   try {
     for (const compact of [false, true]) {
@@ -112,16 +112,16 @@ it("shows the gear warning and Doctor shortcut only for required failure, in bot
     }
   } finally {
     await act(async () => root.unmount()); host.remove();
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   }
 });
 
 it("keeps the startup rows visible while checking npm and shares the running indicator", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement("div"), root = createRoot(host);
   let finish!: (value: DoctorView) => void;
   const request = vi.fn((cmd: { type: string }) => cmd.type === "doctor.run" ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ...checked(), includedLatest: false }));
-  const client = { request, onEvent: () => () => {} } as unknown as Client;
+  const client = fakeClient(request);
   try {
     await act(async () => root.render(createElement(DoctorSection, { client })));
     expect(request).toHaveBeenCalledWith({ type: "doctor.run", includeLatest: true });
@@ -132,17 +132,17 @@ it("keeps the startup rows visible while checking npm and shares the running ind
     expect(host.querySelector('[role="status"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+    setReactActEnvironment(false);
   }
 });
 it('installs Antigravity only on click, displays pending/failure, and permits retry', async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const host = document.createElement('div'), root = createRoot(host);
   const view = checked(false);
   view.checks.push({tool:'antigravity',name:'Antigravity',isRequired:false,minimum:'1.4.3',status:'warning',version:null,path:null,auth:null,latest:null,summary:'Not configured.',fix:null});
   let reject!: (error: Error) => void;
   const request = vi.fn((cmd: {type:string}) => cmd.type === 'agy.runtime.install' ? new Promise((_resolve, failure) => {reject=failure;}) : Promise.resolve(view));
-  const client = {request,onEvent:()=>()=>{}} as unknown as Client;
+  const client = fakeClient(request);
   try {
     await act(async () => root.render(createElement(DoctorSection,{client})));
     expect(request).not.toHaveBeenCalledWith({type:'agy.runtime.install'});
@@ -155,5 +155,5 @@ it('installs Antigravity only on click, displays pending/failure, and permits re
     expect(install.disabled).toBe(false);
     await act(async () => install.click());
     expect(request.mock.calls.filter(([cmd])=>cmd.type==='agy.runtime.install')).toHaveLength(2);
-  } finally { await act(async()=>root.unmount()); (globalThis as any).IS_REACT_ACT_ENVIRONMENT=false; }
+  } finally { await act(async()=>root.unmount()); setReactActEnvironment(false); }
 });

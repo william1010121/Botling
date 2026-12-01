@@ -1,0 +1,20 @@
+{
+  "tests": ["test/unit/safety-check.test.ts"],
+  "build": true,
+  "mutants": [
+    {
+      "id": "m1",
+      "file": "src/core/agent/stream.ts",
+      "find": "...(request.suppress_always_allow_rule === true ? { noAlways: true } : {})",
+      "replace": "",
+      "why": "an Always allow rule must stay unavailable when Claude Code's safety check asks (noAlways)"
+    },
+    {
+      "id": "m2",
+      "file": "src/core/agent/stream.ts",
+      "find": "request.decision_reason_type === \"safetyCheck\" ? String(request.decision_reason ?? \"\").slice(0, 1_000) : \"\"",
+      "replace": "\"\"",
+      "why": "the safety-check reason must reach the card"
+    }
+  ]
+}

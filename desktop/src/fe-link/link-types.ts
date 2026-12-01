@@ -1,4 +1,5 @@
 // The types of the front end's link (single-machine): the socket, clock and options, events, views, session and `LinkHost`.
+import type * as Scope from "effect/Scope";
 import type { Command } from "../contract";
 import type { Cursor, DeliveryState, Entry, Message, MessageOf, OriginEpoch, ResAssembler, Slot, StreamId, Target } from "../protocol";
 import type { LiveReceiver, LiveSegmentView } from "../server/live/receiver";
@@ -111,7 +112,10 @@ const UNSETTLED_STOP_AFTER = 5;
 const TURN_END = new Set(["turn.finished", "turn.interrupted", "turn.cancelled"]);
 
 interface Session {
+  scope: Scope.Closeable;
   socket: FeSocket | null;
+  requests: Map<string, PendingRequest>;
+  resParts: ResAssembler;
   openedEarly: boolean;
   helloSent: boolean;
   welcomed: boolean;
@@ -119,14 +123,14 @@ interface Session {
   sent: Set<string>;
 }
 
-interface PendingRequest { resolve(value: never): void; reject(error: Error): void; kind: "res" | "history.page" | "content"; stream?: string }
+interface PendingRequest { resolve(value: unknown): void; reject(error: Error): void; kind: "res" | "history.page" | "content"; stream?: string }
 /** What a content request is answered with (§9A.4, local part). */
 export type ContentAnswer = MessageOf<"content.found"> | MessageOf<"content.file"> | MessageOf<"content.gone">;
 
 export { SETTLED_KEPT, UNSETTLED_STOP_AFTER, TURN_END };
 export type { Session, PendingRequest };
 
-export interface LinkTimers { reconnect?: unknown; offline?: unknown; ping?: unknown; dead?: unknown }
+export type LinkTimers = Partial<Record<"reconnect" | "offline" | "ping" | "dead", Scope.Closeable>>;
 
 export interface LinkHost {
   readonly options: FeLinkOptions;
@@ -139,13 +143,11 @@ export interface LinkHost {
   readonly liveStale: Set<string>;
   readonly subs: Set<StreamId>;
   readonly listeners: Set<(event: FeLinkEvent) => void>;
-  readonly requests: Map<string, PendingRequest>;
-  readonly resParts: ResAssembler;
   readonly visibleAt: Map<string, number>;
   readonly cancelNoted: Set<string>;
   readonly unsettledCounts: Map<string, number>;
   readonly unsettledStopped: Set<string>;
-  readonly timers: LinkTimers;
+  readonly lifetime: Scope.Scope;
   session: Session | null;
   conn: ConnModel;
   settledRecent: OutboxItem[];

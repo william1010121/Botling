@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { AgyAcpProtocol } from '../../src/core/agent/agy-acp';
+import { AgyAcpProtocol } from '../../src/core/agent/agy-acp-protocol';
 import { registerAntigravityQuotaReader, refreshAntigravityQuota } from '../../src/core/antigravity-quota';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

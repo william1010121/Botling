@@ -21,9 +21,10 @@ const fixture = vi.hoisted(() => {
   }
   return { Head, sends: [] as { engine: string; words: string; messageId: string }[] };
 });
-vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class Claude extends fixture.Head {} }));
-vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class Codex extends fixture.Head {} }));
-vi.mock("../../src/core/agent/agy-acp", () => ({ verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head {} }));
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class Claude extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
+vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class Codex extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
 import { projectProfile, type BotProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
@@ -196,6 +197,8 @@ it.each([
 it("delivers a Codex routine once during a pending manual handover to Claude", async () => {
   const { root, profiles } = workspace();
   const bot = make(root, profiles.eeg, []);
+  // A switch only goes to an engine the bot's heads include (8591c5ddd); make() saves claude alone.
+  bot.headsSettings.engines = ["claude", "codex"];
   bot.settings.switchEngine("codex");
   bot.ensureHead();
   bot.settings.switchEngine("claude");
@@ -265,6 +268,8 @@ it("keeps the wake reservation when dispatch acceptance is uncertain", async () 
 it("sends the due routine to Codex after the old head exits before a pending switch", async () => {
   const { root, profiles } = workspace();
   const bot = make(root, profiles.eeg, []);
+  // A switch only goes to an engine the bot's heads include (8591c5ddd); make() saves claude alone.
+  bot.headsSettings.engines = ["claude", "codex"];
   bot.settings.switchEngine("codex");
   const old = bot.ensureHead();
   bot.settings.switchEngine("claude");

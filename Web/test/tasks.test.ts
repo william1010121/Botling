@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sent } from "../src/bridge";
 import { setLanguage } from "../src/i18n";
 import { messageElement } from "../src/messages";
-import { bucketOf, countTasks, describeCron, elapsed, nextCronFire, resetTaskChips, setTaskClock, taskOutput, tickTaskChips, until } from "../src/tasks";
+import { bucketOf, countTasks, describeCron, nextCronFire, resetTaskChips, setTaskClock, taskOutput, tickTaskChips, until } from "../src/tasks";
 import type { MessageView, TaskChipView } from "../src/types";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -43,12 +43,6 @@ describe("background task chips", () => {
     document.body.innerHTML = "";
     setTaskClock(() => now);
     resetTaskChips();
-  });
-
-  it("says how long, in words", () => {
-    expect(elapsed(45_000)).toBe("45 秒");
-    expect(elapsed(192_000)).toBe("3 分 12 秒");
-    expect(elapsed(3_900_000)).toBe("1 小時 5 分");
   });
 
   function group(element: HTMLElement, bucket: string): HTMLButtonElement | null {
@@ -235,6 +229,9 @@ describe("background task chips", () => {
     expect(describeCron("0 9 22 10 *")).toBe("10/22 09:00");
     expect(describeCron("7,37 * * * *")).toBe("7,37 * * * *");
     expect(describeCron("not cron")).toBe("not cron");
+    // A line with a field out of range is no schedule: kept as written, never "Every 0 min", and it never fires.
+    expect(describeCron("*/0 * * * *")).toBe("*/0 * * * *");
+    expect(describeCron("0 9 * * 7")).toBe("每週日 09:00");
     // Local time, as claude's scheduler runs it.
     const local = new Date(2026, 9, 21, 12, 10, 30).getTime();
     expect(nextCronFire("*/30 * * * *", local)).toBe(new Date(2026, 9, 21, 12, 30).getTime());
@@ -244,6 +241,7 @@ describe("background task chips", () => {
     expect(nextCronFire("0 0 1 1 *", local)).toBe(new Date(2027, 0, 1, 0, 0).getTime());
     expect(nextCronFire("0 0 31 2 *", local)).toBeNull();
     expect(nextCronFire("nope", local)).toBeNull();
+    expect(nextCronFire("*/0 * * * *", local)).toBeNull();
   });
 
   it("lists a Monitor and a scheduled wake-up with their own marks and when the wake-up fires", () => {
@@ -291,7 +289,6 @@ describe("background task chips in English and Traditional Chinese", () => {
 
   it("say times, schedules and counts in the page's language", () => {
     setLanguage("en");
-    expect(elapsed(192_000)).toBe("3 min 12 sec");
     expect(until(20 * 60_000)).toBe("in 20 min");
     expect(until(3 * 24 * 3600_000)).toBe("in 3 days");
     expect(describeCron("0 9 * * *")).toBe("Daily 09:00");

@@ -6,9 +6,13 @@ import { childEnvironment } from './runner';
 import { resolveExecutable } from '../process/executable';
 import { processTreeAdapter } from '../process/tree';
 import { agySpawnArgs, isAgy15Command, isSupportedAcpServer } from './agy-worker-policy';
+import { ndjsonLines } from './ndjson';
+import { JsonRpcError, JsonRpcPeer, stdioTransport } from './jsonrpc-peer';
 import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contract/model-discovery';
 
 type Obj = Record<string, any>;
+// Discovery replies are a model catalog; a line past 2 MB is not one.
+const MAX_LINE_BYTES = 2 * 1024 * 1024;
 export const MODEL_SOURCES = { claude: 'Claude Code initialization', codex: 'Codex app-server model/list', agy: 'Antigravity ACP session/new' };
 export const discoveryFailure = (engine: ModelEngine, status: ModelDiscovery['status'], message: string): ModelDiscovery => ({ status, models: [], source: MODEL_SOURCES[engine], message });
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 200 && /^(?!-)[A-Za-z0-9_.:/-]+$/.test(id);
@@ -61,64 +65,71 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
     const child = proc.child;
     try {
       return await new Promise<ModelDiscovery>((resolve) => {
-        let done = false, buffer = '', page = 0;
-        const models: DiscoveredModel[] = [];
-        const cursors = new Set<string>();
-        const finish = (result: ModelDiscovery) => { if (!done) { done = true; clearTimeout(timer); resolve(result); } };
+        let done = false;
+        const finish = (result: ModelDiscovery) => { if (!done) { done = true; clearTimeout(timer); peer?.close('finished'); resolve(result); } };
         const fail = (status: ModelDiscovery['status'], message: string) => finish(discoveryFailure(engine, status, message));
         const timer = setTimeout(() => fail('error', 'Model discovery timed out. Retry when the engine is available.'), timeoutMs);
-        const send = (value: Obj) => { if (!done && child.stdin.writable) child.stdin.write(JSON.stringify(value) + '\n'); };
-        const rpc = (id: number, method: string, params: Obj) => send({ jsonrpc: '2.0', id, method, params });
         const ready = (values: DiscoveredModel[]) => finish({ status: 'ready', models: values, source: MODEL_SOURCES[engine], message: engine === 'agy' ? 'Models advertised by ACP. Access is checked when a task runs.' : 'Runtime catalog; account access is not guaranteed. No generation was requested.' });
+        const oversize = () => fail('error', 'Model discovery response exceeded its limit.');
+        const rejected = (code: unknown) => fail(code === -32000 && engine === 'agy' ? 'signed-out' : code === -32601 ? 'unsupported' : 'error', code === -32000 && engine === 'agy' ? 'ACP requires sign-in. Sign in through the engine, then retry.' : 'The engine rejected model discovery. Check sign-in and runtime support, then retry.');
+        const transport = stdioTransport(child);
+        let peer: JsonRpcPeer | undefined;
         child.stdin.on('error', () => {});
         child.stderr.resume(); // Provider diagnostics may contain auth URLs or secrets.
         child.once('error', (error: NodeJS.ErrnoException) => fail(error.code === 'ENOENT' ? 'unavailable' : 'error', 'Cannot start the configured engine. Check its installation and retry.'));
         child.once('close', () => fail('error', 'The engine closed before returning models. Check sign-in and retry.'));
-        child.stdout.setEncoding('utf8');
-        child.stdout.on('data', (chunk: string) => {
-          if (done) return;
-          buffer += chunk;
-          if (buffer.length > 2 * 1024 * 1024) { fail('error', 'Model discovery response exceeded its limit.'); return; }
-          let at: number;
-          while (!done && (at = buffer.indexOf('\n')) >= 0) {
-            const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
-            let m: Obj; try { m = JSON.parse(line); } catch { continue; }
-            if (!m || typeof m !== 'object') continue;
-            if (engine === 'claude') {
-              if (m.type !== 'control_response' || m.response?.request_id !== 'models') continue;
-              const r = m.response;
-              if (r.subtype !== 'success') { fail('unsupported', 'This Claude runtime did not provide a model catalog. Keep the default or saved choice.'); continue; }
-              if (!Array.isArray(r.response?.models)) { fail('unsupported', 'This Claude runtime does not report supported models.'); continue; }
-              ready(normalizeModels(engine, r.response.models));
-              continue;
-            }
-            if (m.error) {
-              const code = m.error.code;
-              fail(code === -32000 && engine === 'agy' ? 'signed-out' : code === -32601 ? 'unsupported' : 'error', code === -32000 && engine === 'agy' ? 'ACP requires sign-in. Sign in through the engine, then retry.' : 'The engine rejected model discovery. Check sign-in and runtime support, then retry.');
-              continue;
-            }
-            if (m.method && m.id !== undefined) { send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Discovery client has no action capabilities.' } }); continue; }
-            if (m.id === 1) {
-              if (engine === 'codex') { send({ jsonrpc: '2.0', method: 'initialized' }); rpc(2, 'account/read', { refreshToken: false }); }
-              else if (m.result?.protocolVersion === 1 && isSupportedAcpServer(m.result?.agentInfo) !== null) rpc(3, 'session/new', { cwd: scratch, mcpServers: [], _meta: { disableBuiltInTools: true, antigravity: { enabledTools: [] } } });
-              else fail('unsupported', 'The ACP runtime did not confirm its supported version.');
-            } else if (engine === 'codex' && m.id === 2) {
-              if (!m.result?.account && m.result?.requiresOpenaiAuth === true) fail('signed-out', 'Codex requires sign-in. Sign in through Codex, then retry.');
-              else rpc(3, 'model/list', { limit: 100, includeHidden: false });
-            } else if (m.id === 3) {
-              const values = engine === 'codex' ? m.result?.data : m.result?.models?.availableModels;
-              if (!Array.isArray(values)) { fail('unsupported', 'This runtime does not expose a model list. Keep the default or saved choice.'); continue; }
-              models.push(...normalizeModels(engine, values, m.result?.models?.currentModelId));
-              const cursor = engine === 'codex' ? m.result?.nextCursor : null;
-              if (cursor) {
-                if (typeof cursor !== 'string' || cursors.has(cursor) || ++page > 10) { fail('error', 'The model catalog returned invalid pagination.'); continue; }
-                cursors.add(cursor); rpc(3, 'model/list', { limit: 100, includeHidden: false, cursor });
-              } else ready([...new Map(models.map(m => [m.id, m])).values()].slice(0, 200));
-            }
-          }
+        if (engine === 'claude') {
+          // Claude's stream-json control protocol is not JSON-RPC: only the line splitter is shared.
+          const lines = ndjsonLines({ maxLineBytes: MAX_LINE_BYTES, onOversize: oversize, onLine: line => {
+            let m: Obj; try { m = JSON.parse(line); } catch { return; }
+            if (!m || typeof m !== 'object' || m.type !== 'control_response' || m.response?.request_id !== 'models') return;
+            const r = m.response;
+            if (r.subtype !== 'success') fail('unsupported', 'This Claude runtime did not provide a model catalog. Keep the default or saved choice.');
+            else if (!Array.isArray(r.response?.models)) fail('unsupported', 'This Claude runtime does not report supported models.');
+            else ready(normalizeModels(engine, r.response.models));
+          } });
+          transport.onData(chunk => { if (!done) lines.push(chunk); });
+          transport.write(JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }));
+          return;
+        }
+        const rpc = peer = new JsonRpcPeer(transport, {
+          maxLineBytes: MAX_LINE_BYTES,
+          onOversize: oversize,
+          // An error line with no pending request still ends discovery, as before.
+          onUnmatched: m => { if (m.error) rejected((m.error as { code?: unknown }).code); },
+          onRequest: () => { throw new JsonRpcError(-32601, 'Discovery client has no action capabilities.'); },
         });
-        if (engine === 'claude') send({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } });
-        else rpc(1, 'initialize', engine === 'codex' ? { clientInfo: { name: 'botling_models', version: '2' } } : { protocolVersion: 1, clientInfo: { name: 'Botling', version: '2' }, clientCapabilities: {} });
+        const models: DiscoveredModel[] = [];
+        const cursors = new Set<string>();
+        const run = async () => {
+          const init = await rpc.request<Obj | undefined>('initialize', engine === 'codex' ? { clientInfo: { name: 'botling_models', version: '2' } } : { protocolVersion: 1, clientInfo: { name: 'Botling', version: '2' }, clientCapabilities: {} });
+          let page = 0;
+          let params: Obj;
+          let method: string;
+          if (engine === 'codex') {
+            rpc.notify('initialized');
+            const account = await rpc.request<Obj | undefined>('account/read', { refreshToken: false });
+            if (!account?.account && account?.requiresOpenaiAuth === true) return fail('signed-out', 'Codex requires sign-in. Sign in through Codex, then retry.');
+            method = 'model/list'; params = { limit: 100, includeHidden: false };
+          } else {
+            if (init?.protocolVersion !== 1 || isSupportedAcpServer(init?.agentInfo) === null) return fail('unsupported', 'The ACP runtime did not confirm its supported version.');
+            method = 'session/new'; params = { cwd: scratch, mcpServers: [], _meta: { disableBuiltInTools: true, antigravity: { enabledTools: [] } } };
+          }
+          for (;;) {
+            const result = await rpc.request<Obj | undefined>(method, params);
+            const values = engine === 'codex' ? result?.data : result?.models?.availableModels;
+            if (!Array.isArray(values)) return fail('unsupported', 'This runtime does not expose a model list. Keep the default or saved choice.');
+            models.push(...normalizeModels(engine, values, result?.models?.currentModelId));
+            const cursor = engine === 'codex' ? result?.nextCursor : null;
+            if (!cursor) return ready([...new Map(models.map(m => [m.id, m])).values()].slice(0, 200));
+            if (typeof cursor !== 'string' || cursors.has(cursor) || ++page > 10) return fail('error', 'The model catalog returned invalid pagination.');
+            cursors.add(cursor); params = { limit: 100, includeHidden: false, cursor };
+          }
+        };
+        run().catch(error => {
+          if (error instanceof JsonRpcError) rejected(error.code);
+          else fail('error', 'The engine closed before returning models. Check sign-in and retry.');
+        });
       });
     } finally { await proc.terminate({ graceMs: 200 }); }
   } catch { return discoveryFailure(engine, 'unavailable', 'The configured engine could not be queried. Check the runtime and retry.'); }

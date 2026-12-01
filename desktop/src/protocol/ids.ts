@@ -3,6 +3,7 @@
 // Pure schemas: no Electron, no core, no Node built-ins, so the phone page can use it too (M2).
 import { z } from "zod";
 import { ContractId } from "../contract/editor-card";
+import { STREAM_ID_MAX_LENGTH, STREAM_ID_PATTERN } from "./stream-id-constraints";
 
 /** The protocol name and version the handshake binds (`botling/3`, v1). */
 export const PROTOCOL_NAME = "botling/3" as const;
@@ -26,7 +27,7 @@ export type OriginEpoch = z.infer<typeof OriginEpoch>;
 export const Origin = Id;
 
 /** A stream: `bot:<botId>` (a log stream, §8.1) or `srv:<serverId>` (a table stream, §8.2). */
-export const StreamId = z.string().max(80).regex(/^(bot|srv):[A-Za-z0-9_.:-]{1,64}$/);
+export const StreamId = z.string().max(STREAM_ID_MAX_LENGTH).regex(STREAM_ID_PATTERN);
 export type StreamId = z.infer<typeof StreamId>;
 /** A command's target names the stream whose owner applies it (§11.1). */
 export const Target = StreamId;

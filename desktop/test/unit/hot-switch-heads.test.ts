@@ -11,7 +11,8 @@ vi.mock("../../src/core/agent/hot-settings", async (original) => ({
 }));
 import { ClaudeHead } from "../../src/core/agent/head";
 import { CodexSession, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
-import { AgyAcpHead, AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 
 afterEach(() => { flags.claudeEffort = false; flags.agy = false; });
 

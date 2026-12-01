@@ -113,6 +113,7 @@ describe("the plugin host", () => {
   it("a web part's call made before the host has loaded its program part waits for the load (the Phase 4a e2e flake)", async () => {
     const dir = tempDir("plugin-host");
     // A program part that takes 2.5 s to load, as on a busy computer; its web part calls at once.
+    // CS-08: fixed delay kept — inside the plugin's own source: the slow load is the condition under test, nothing waits on it in the test.
     hostPlugin(dir, "slow", `await new Promise((resolve) => setTimeout(resolve, 2500));
       export function activate(ccb) { ccb.web.handle("shout", (params) => String(params.text).toUpperCase()); }`, { web: "dist/web.js" });
     writeFileSync(join(dir, "plugins", "slow", "dist", "web.js"), "export function activate() {}");

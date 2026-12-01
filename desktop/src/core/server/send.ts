@@ -1,5 +1,6 @@
-// M7-S66: `CoreSend` cut out of `Core` (core/server.ts). `chat.send` through the plugins' beforeSend hooks, `applyNow`, and what the prompts, the settings file and the plugin wiring give a bot. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
-// forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
+// M7-S66: `CoreSend` cut out of `Core` (core/server.ts). `chat.send` through the plugins' beforeSend hooks, `applyNow`, and what the prompts, the
+// settings file and the plugin wiring give a bot. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core`
+// is the narrow `SendHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte.
 import type { Core, ApplyNowCommand } from "../server";
 import { dirname, join, relative } from "node:path";
 import { appCommandFolder, commandGuidePath } from "../plugins/app-command";
@@ -25,27 +26,30 @@ import { pluginMcpServers } from "../agent/engine-layer";
 import { resolveActiveExternalMcp } from "../agent/external-mcp";
 import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
-export class CoreSend {
-  constructor(private readonly host: Core) {}
-  private madeRules?: OrchestrationRulesBook;
+/** What `CoreSend` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type SendHost = Readonly<Pick<Core,
+  | "activated"
+  | "bot"
+  | "botInfo"
+  | "calledInAnswer"
+  | "calledInGroupAnswer"
+  | "calledInPick"
+  | "changeSetting"
+  | "conversations"
+  | "ignoreQuestion"
+  | "maintainerId"
+  | "makeBot"
+  | "options"
+  | "pending"
+  | "plugins"
+  | "profiles"
+  | "sendWith"
+  | "settingsNow"
+>>;
 
-  // The bridge: everything this class borrows from `Core`.
-  private get activated() { return this.host.activated; }
-  private bot(...a: Parameters<Core["bot"]>) { return this.host.bot(...a); }
-  private botInfo(...a: Parameters<Core["botInfo"]>) { return this.host.botInfo(...a); }
-  private calledInAnswer(...a: Parameters<Core["calledInAnswer"]>) { return this.host.calledInAnswer(...a); }
-  private calledInGroupAnswer(...a: Parameters<Core["calledInGroupAnswer"]>) { return this.host.calledInGroupAnswer(...a); }
-  private calledInPick(...a: Parameters<Core["calledInPick"]>) { return this.host.calledInPick(...a); }
-  private changeSetting(...a: Parameters<Core["changeSetting"]>) { return this.host.changeSetting(...a); }
-  private get conversations() { return this.host.conversations; }
-  private ignoreQuestion(...a: Parameters<Core["ignoreQuestion"]>) { return this.host.ignoreQuestion(...a); }
-  private get maintainerId() { return this.host.maintainerId; }
-  private makeBot(...a: Parameters<Core["makeBot"]>) { return this.host.makeBot(...a); }
-  private get options() { return this.host.options; }
-  private get pending() { return this.host.pending; }
-  private get plugins() { return this.host.plugins; }
-  private get profiles() { return this.host.profiles; }
-  private settingsNow(...a: Parameters<Core["settingsNow"]>) { return this.host.settingsNow(...a); }
+export class CoreSend {
+  constructor(private readonly host: SendHost) {}
+  private madeRules?: OrchestrationRulesBook;
 
   /**
    * Botling 3's server: the core-set commands it applies inside its own transaction. Synchronous, the same handlers
@@ -53,22 +57,22 @@ export class CoreSend {
    * `deferTurn` (the server routes it after the commit).
    */
   applyNow(cmd: ApplyNowCommand): unknown {
-    if (!this.activated) throw new ContractError("conflict", "Waiting for the update boot receipt to commit. Please try again shortly.");
+    if (!this.host.activated) throw new ContractError("conflict", "Waiting for the update boot receipt to commit. Please try again shortly.");
     switch (cmd.type) {
-      case "chat.react": return this.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
-      case "chat.ignoreQuestion": return this.ignoreQuestion(cmd.botId, cmd.messageId);
-      case "chat.choose": return this.calledInPick(cmd.botId, cmd.messageId, cmd.index) ?? this.bot(cmd.botId).choose(cmd.messageId, cmd.index, cmd.text);
+      case "chat.react": return this.host.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
+      case "chat.ignoreQuestion": return this.host.ignoreQuestion(cmd.botId, cmd.messageId);
+      case "chat.choose": return this.host.calledInPick(cmd.botId, cmd.messageId, cmd.index) ?? this.host.bot(cmd.botId).choose(cmd.messageId, cmd.index, cmd.text);
       case "chat.answer": {
-        const files = (cmd.images ?? []).flatMap((image) => writeIncoming(join(this.options.dataDir, "incoming"), image.name, image.base64) ?? []);
+        const files = (cmd.images ?? []).flatMap((image) => writeIncoming(join(this.host.options.dataDir, "incoming"), image.name, image.base64) ?? []);
         try {
-          if (cmd.picks) return this.calledInGroupAnswer(cmd.botId, cmd.messageId, cmd.picks, files.length) ?? this.bot(cmd.botId).answer(cmd.messageId, cmd.text, files, cmd.picks);
-          return this.calledInAnswer(cmd.botId, cmd.messageId, cmd.text, files.length) ?? this.bot(cmd.botId).answer(cmd.messageId, cmd.text, files);
+          if (cmd.picks) return this.host.calledInGroupAnswer(cmd.botId, cmd.messageId, cmd.picks, files.length) ?? this.host.bot(cmd.botId).answer(cmd.messageId, cmd.text, files, cmd.picks);
+          return this.host.calledInAnswer(cmd.botId, cmd.messageId, cmd.text, files.length) ?? this.host.bot(cmd.botId).answer(cmd.messageId, cmd.text, files);
         } finally { for (const file of files) rmSync(file, { force: true }); }
       }
-      case "component.approve": return this.bot(cmd.botId).cards.componentApprove(cmd.messageId, cmd.index, cmd);
-      case "settings.set": return this.changeSetting(cmd.change);
+      case "component.approve": return this.host.bot(cmd.botId).cards.componentApprove(cmd.messageId, cmd.index, cmd);
+      case "settings.set": return this.host.changeSetting(cmd.change);
       case "bots.create": {
-        const made = this.makeBot(cmd.name, cmd.job, { setUp: true });
+        const made = this.host.makeBot(cmd.name, cmd.job, { setUp: true });
         if (made.kind === "empty") throw new ContractError("bad_request", "A bot needs a name and a job.");
         if (made.kind === "taken" || made.kind === "removedByUser") throw new ContractError("conflict", `No bot was made: the name "${botName(cmd.name)}" is already used by a project or the app.`);
         return { botId: made.botId, created: made.kind === "made" };
@@ -78,23 +82,23 @@ export class CoreSend {
 
   /** Your message through the plugins' beforeSend hooks first; one can change it or stop it (`Workspace.send`). */
   async send(botId: string, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; ids?: PresetTurnIds }, uploads: Array<{ path: string; name: string }> = []): Promise<ResultOf<"chat.send">> {
-    const bot = this.bot(botId);
+    const bot = this.host.bot(botId);
     // A message to a bot in Idle brings it back to the list (the user is talking to it again).
-    const idle = this.settingsNow().idleBots ?? [];
-    if (idle.includes(botId.toUpperCase())) this.changeSetting({ key: "idleBots", value: idle.filter((id) => id !== botId.toUpperCase()) });
+    const idle = this.host.settingsNow().idleBots ?? [];
+    if (idle.includes(botId.toUpperCase())) this.host.changeSetting({ key: "idleBots", value: idle.filter((id) => id !== botId.toUpperCase()) });
     // The files waiting in its input box go with the message (1.x sends them all).
-    const files = this.pending.take(botId);
+    const files = this.host.pending.take(botId);
     // Botling 3 uploads (M2 step 12): the server's checked file under the name the page gave, as an incoming copy, so
     // it lands in the bot's attachments folder like a pasted file (`keep` copies it; the incoming name goes after).
-    const incoming = uploads.length ? linkIncoming(join(this.options.dataDir, "incoming"), uploads) : [];
+    const incoming = uploads.length ? linkIncoming(join(this.host.options.dataDir, "incoming"), uploads) : [];
     try {
       // Picked or dropped files on disk go by their own path; the incoming copies are copied (`keep`).
       const result = await this.host.sendWith(bot, text, { ...options, files: [...files.map((file) => file.path), ...incoming], originals: files.filter((file) => !file.incoming).map((file) => file.path) });
-      if (result.stoppedBy) this.pending.restore(botId, files);
-      else this.pending.done(files);
+      if (result.stoppedBy) this.host.pending.restore(botId, files);
+      else this.host.pending.done(files);
       return result;
     } catch (error) {
-      this.pending.restore(botId, files);
+      this.host.pending.restore(botId, files);
       throw error;
     } finally {
       for (const path of incoming) rmSync(dirname(path), { recursive: true, force: true });
@@ -103,17 +107,17 @@ export class CoreSend {
 
   async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; ids?: PresetTurnIds }): Promise<ResultOf<"chat.send">> {
     if (!text.trim() && !options.files.length) throw new ContractError("bad_request", "Nothing to send.");
-    const outcome = await this.plugins.beforeSend(this.botInfo(bot), text);
+    const outcome = await this.host.plugins.beforeSend(this.host.botInfo(bot), text);
     if ("stoppedBy" in outcome) {
-      const plugin = this.plugins.registry.plugin(outcome.stoppedBy);
+      const plugin = this.host.plugins.registry.plugin(outcome.stoppedBy);
       const name = plugin ? (plugin.manifest.displayName ?? plugin.manifest.name) : outcome.stoppedBy;
       const messageId = bot.appNotice(`Plugin "${name}" stopped this message: ${text}`);
       return { messageId, turnId: null, stoppedBy: outcome.stoppedBy };
     }
     const words = outcome.send.slice(0, 100_000) || text;
     // Bots you named with @ are called in: they answer here too, after reading the chat (`Workspace.send`).
-    const called = this.conversations.calledIn(words, bot.id);
-    const appNote = this.conversations.notes(bot, called, words);
+    const called = this.host.conversations.calledIn(words, bot.id);
+    const appNote = this.host.conversations.notes(bot, called, words);
     // The rules plugin is asked now, off the turn: the turn below reads the set that is there, whatever the plugin does (M7-O04).
     void this.rulesBook.refresh((notice) => bot.appNotice(notice));
     const sent = bot.send(words, { ...options, ...(appNote ? { appNote } : {}) });
@@ -121,7 +125,7 @@ export class CoreSend {
       // The line this message made (Botling 3's server: by its id, since lines sent after it may be in the chat already).
       const userId = options.ids?.userId;
       const newest = (userId ? bot.lines().find((line) => line.id === userId) : undefined) ?? bot.lines().findLast((line) => line.role === "user");
-      if (newest) this.conversations.startCallIn(bot, called, newest.id, null);
+      if (newest) this.host.conversations.startCallIn(bot, called, newest.id, null);
     }
     return sent;
   }
@@ -129,9 +133,9 @@ export class CoreSend {
   /** A file the chat origin may serve for this bot: one of its lines' attachments, or one waiting in its input box. */
   /** `line`: the line showing it, whose copy of the picture (as it was when the line was posted) is served when there is one. */
   attachmentFile(botId: string, ref: string, line?: string): ResultOf<"attachment.file"> {
-    const bot = this.bot(botId);
+    const bot = this.host.bot(botId);
     let path: string | null = null;
-    if (ref.startsWith("pending:")) path = this.pending.get(botId, ref.slice(8))?.path ?? null;
+    if (ref.startsWith("pending:")) path = this.host.pending.get(botId, ref.slice(8))?.path ?? null;
     else path = bot.attachmentPath(ref, line);
     if (!path) throw new ContractError("not_found", "No such attachment.");
     return { path, type: servedType(path) };
@@ -139,7 +143,7 @@ export class CoreSend {
 
   settingsFile(): Record<string, unknown> | undefined {
     try {
-      const value = readJSON(Layout.settings(this.options.dataDir));
+      const value = readJSON(Layout.settings(this.host.options.dataDir));
       return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
     } catch {
       return undefined;
@@ -155,7 +159,7 @@ export class CoreSend {
   /** The app's language: settings.json's, else the system's (`AppLanguage.preferred`). */
   language() {
     const settings = this.settings();
-    return savedLanguage(settings.language) ?? preferredLanguage(this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale]);
+    return savedLanguage(settings.language) ?? preferredLanguage(this.host.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale]);
   }
 
   /** The ask of the rules plugin the settings name (M7-O04): the shipped, pinned one unless the user chose another by name. First use starts the first ask. */
@@ -163,10 +167,10 @@ export class CoreSend {
     if (!this.madeRules) {
       this.madeRules = new OrchestrationRulesBook(() => {
         const raw = this.settingsFile() ?? {}, chosen = orchestrationPlugin(raw);
-        const builtIns = this.options.plugins?.builtIns ?? null;
+        const builtIns = this.host.options.plugins?.builtIns ?? null;
         // A core without a plugin system (`plugins: null`: tools, tests) has no built-in plugin to fail: its own rules are the rules, and no notice. The packaged app always has the folder.
         if (chosen === "builtin" && !builtIns) return Promise.resolve(null);
-        return (chosen === "builtin" ? builtinSource(builtIns) : chosenSource(this.plugins.registry.plugin(chosen), orchestrationPluginSha256(raw)))();
+        return (chosen === "builtin" ? builtinSource(builtIns) : chosenSource(this.host.plugins.registry.plugin(chosen), orchestrationPluginSha256(raw)))();
       });
       void this.madeRules.refresh();
     }
@@ -180,10 +184,14 @@ export class CoreSend {
   /** `workingFolder`: the app worktree the session starts in, when there is one. */
   prompts(profile: BotProfile, engine: Engine = "claude", heads: Heads | null = null, workingFolder: string | null = null): BotPrompts {
     const settings = this.settings();
-    const languages = this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
+    const languages = this.host.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
     const rules = this.orchestrationRules();
-    const maintainer = profile.id === (this.maintainerId ?? MAINTAINER_ID)
-      ? { checkCommand: this.options.checkCommand ?? null, shotCommand: this.options.shotCommand ?? null, siteToolsFolder: siteToolsFolder(this.options.dataDir, this.options.app?.dataDir) }
+    const maintainer = profile.id === (this.host.maintainerId ?? MAINTAINER_ID)
+      ? {
+        checkCommand: this.host.options.checkCommand ?? null,
+        shotCommand: this.host.options.shotCommand ?? null,
+        siteToolsFolder: siteToolsFolder(this.host.options.dataDir, this.host.options.app?.dataDir),
+      }
       : null;
     return desktopPrompts(botPrompts({
       rules,
@@ -193,28 +201,28 @@ export class CoreSend {
       engine,
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
-      parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
+      parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
     }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
   }
 
   /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
   specialSkills(bot: SpecialSkillsBot) {
-    return specialSkillsOf(this.settingsFile(), bot, this.options.dataDir);
+    return specialSkillsOf(this.settingsFile(), bot, this.host.options.dataDir);
   }
 
   /** The same, made ready for Claude (links and plugin folder kept, as the head's launch wants them): the `--plugin-dir` folders, and the names that linked, which the prompt tells. */
   specialSkillsReady(bot: SpecialSkillsBot) {
-    return specialSkillDirs(this.options.dataDir, bot.id, this.specialSkills(bot));
+    return specialSkillDirs(this.host.options.dataDir, bot.id, this.specialSkills(bot));
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
   promptSlots() {
-    const commands = this.plugins.agentCommands();
-    return this.plugins.promptSlots().flatMap((entry) => {
+    const commands = this.host.plugins.agentCommands();
+    return this.host.plugins.promptSlots().flatMap((entry) => {
       const slot = { id: entry.id, plugin: entry.plugin, slot: entry.slot, line: entry.line, roles: entry.roles, ...(entry.engines ? { engines: entry.engines } : {}), ...(entry.requires ? { requires: entry.requires } : {}) };
       if (entry.command === undefined) return [slot];
       const command = commands.find((candidate) => candidate.plugin === entry.plugin && candidate.id === entry.command);
-      const line = command ? this.options.runCommand?.(command) : null;
+      const line = command ? this.host.options.runCommand?.(command) : null;
       return command && line ? [{ ...slot, tool: { command: line, docs: command.docs ? this.commandGuide(command) : "" } }] : [];
     });
   }
@@ -222,7 +230,7 @@ export class CoreSend {
 
   private workerContext(profile: BotProfile, engine: Engine, workingFolder: string | null = null, rules?: OrchestrationRules) {
     const settings = this.settings();
-    const languages = this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
+    const languages = this.host.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
     const activeRules = rules ?? this.orchestrationRules();
     const input = normalize({
       rules: activeRules,
@@ -232,7 +240,7 @@ export class CoreSend {
       engine,
       heads: null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
-      parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
+      parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
     });
     return makeContext(input, {
       profile, engine,
@@ -264,19 +272,19 @@ export class CoreSend {
    * Maintainer's `botling-maintainer` skill is wired ONLY when `profile` is Maintainer, so regular bots never receive it (M5 / B14).
    */
   agentWiring(profile?: SpecialSkillsBot | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown>; externalMcp: Record<string, unknown> } {
-    const contributions = agentContributions(this.plugins.registry);
+    const contributions = agentContributions(this.host.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
-    const common = commonSkillsRoot(join(this.options.dataDir, "common-skills"));
+    const common = commonSkillsRoot(join(this.host.options.dataDir, "common-skills"));
     // Maintainer's on-demand procedure skill (`botling-maintainer`, M5 / B14) is scoped solely to Maintainer.
-    const maintainer = profile?.id !== undefined && profile.id === (this.maintainerId ?? MAINTAINER_ID) ? ensureMaintainerSkill(this.options.dataDir) : null;
+    const maintainer = profile?.id !== undefined && profile.id === (this.host.maintainerId ?? MAINTAINER_ID) ? ensureMaintainerSkill(this.host.options.dataDir) : null;
     const own = [
       ...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })),
       ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : []),
       ...(maintainer ? [{ plugin: MAINTAINER_SKILLS_PLUGIN, root: maintainer }] : []),
     ];
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
-    const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude")));
+    const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.host.options.dataDir, "plugin-skills", "claude")));
     // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
     const special = profile ? this.specialSkillsReady(profile).dirs : [];
     const mcpServers = pluginMcpServers(contributions.claude);
@@ -294,27 +302,27 @@ export class CoreSend {
 
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */
   skillPlace(plugin: string, root: string, materialize = true): string {
-    const command = this.plugins.agentCommands().find((candidate) => candidate.plugin === plugin && candidate.docs);
+    const command = this.host.plugins.agentCommands().find((candidate) => candidate.plugin === plugin && candidate.docs);
     if (!command) return root;
     const { folder, overrides } = this.commandSource(command);
     const target = appCommandFolder(folder, command.plugin, command.flag, overrides);
     return materialize
-      ? placedSkillRoot(root, command, join(this.options.dataDir, "plugin-guides"), target)
+      ? placedSkillRoot(root, command, join(this.host.options.dataDir, "plugin-guides"), target)
       : sourceSkillRoot(root, command, target);
   }
 
   commandGuide(command: { plugin: string; folder: string; flag: string; docs: string | null }): string {
     const { folder, overrides } = this.commandSource(command);
     const docs = join(folder, relative(command.folder, command.docs!));
-    return commandGuidePath({ ...command, folder, docs }, join(this.options.dataDir, "plugin-guides"), overrides);
+    return commandGuidePath({ ...command, folder, docs }, join(this.host.options.dataDir, "plugin-guides"), overrides);
   }
 
   private commandSource(command: { plugin: string; folder: string }) {
-    const { builtIns, pushedCopies } = this.plugins.registry;
+    const { builtIns, pushedCopies } = this.host.plugins.registry;
     const shipped = builtIns && join(builtIns, command.plugin);
     // The registry may still describe the previous push until it rescans. Always resolve its
     // command against the shipped declaration and the stamp on disk.
-    if (shipped && (command.folder === shipped || dirname(command.folder) === join(this.options.dataDir, "builtin-overrides"))) {
+    if (shipped && (command.folder === shipped || dirname(command.folder) === join(this.host.options.dataDir, "builtin-overrides"))) {
       return { folder: shipped, overrides: pushedCopies };
     }
     return { folder: command.folder, overrides: null };

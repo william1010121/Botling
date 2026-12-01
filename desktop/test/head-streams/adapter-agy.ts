@@ -1,5 +1,5 @@
 // Antigravity's registration for the head contract suite (replay.ts's header says how one is written): the real
-// AgyAcpHead (agent/agy-acp.ts) as the main chat head, with the real AgyAcpProtocol on the fixture's ACP process.
+// AgyAcpHead (agent/agy-acp-head.ts) as the main chat head, with the real AgyAcpProtocol on the fixture's ACP process.
 //
 // What stands in for the real runtime, and why (no production seam was added):
 // - Launch. AgyAcpHead.start() verifies the pinned ACP binary (sha256 + codesign, macOS arm64 only), writes its private
@@ -15,7 +15,8 @@
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { AgyAcpHead, AgyAcpProtocol, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp-head";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import type { ManagedProcess } from "../../src/core/process/tree";
 import { RpcAnswers, type HeadFixture, type HeadRegistration, type HeadSink, type HeadTransport } from "./replay";
 

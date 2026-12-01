@@ -520,7 +520,10 @@ export class Plugins {
 
   async shutdown() {
     this.notes.close();
-    await Promise.all([...this.orderedHosts().map((client) => client.shutdown()), ...this.retiring]);
+    // Clients log unconfirmed exit and keep their PID ledger entry for recovery. Core shutdown
+    // still finishes, just as when a host is retired while the app is running.
+    for (const client of this.orderedHosts()) this.retireHost(client);
+    await Promise.all(this.retiring);
   }
 
   // ------------------------------------------------------------------------------------------

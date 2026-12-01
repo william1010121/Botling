@@ -1,7 +1,7 @@
 // One run of one worker, digested once (shared-core spec 2.6): text blocks become steps, tool calls get the
 // worker-scoped ids, usage/speed go through RunAccounting, and the events the core keeps state for
 // (session, process, approvals, the end) are handed to it. The bot's items are the shared vocabulary of workers.ts.
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import type { Engine } from "../heads";
 import { RunAccounting } from "./accounting";
 import type { RunFacts } from "./classify";
@@ -33,7 +33,7 @@ export class RunPipeline {
   private ending: RunEnd | null = null;
   private failed = 0;
 
-  constructor(private ids: PipelineIds, private out: (item: CodexItem) => void, private hooks: PipelineHooks = { control: () => undefined, ended: () => undefined }) {
+  constructor(private ids: PipelineIds, private out: (item: HeadItem) => void, private hooks: PipelineHooks = { control: () => undefined, ended: () => undefined }) {
     this.accounting = new RunAccounting(ids);
   }
 

@@ -83,13 +83,13 @@ describe("ui.emit", () => {
     plugin(join(dir, "plugins"), "pushy", []);
     const { line, pushed } = await setup(dir);
     const emit = (params: Record<string, unknown>) => line({ method: "ui.emit", params });
-    emit({ plugin: "pushy", name: "terminal", botId: "B1", data: { type: "data", data: "ls" } });
-    emit({ plugin: "pushy", name: "all", data: [1, 2] });
+    // The refused ones go first and the two good ones last: a refused push that got through would be pushed before them.
     emit({ plugin: "pushy", name: "big", data: "x".repeat(1_000_001) });
     emit({ plugin: "ghost", name: "terminal", data: 1 });
     emit({ plugin: "pushy", name: "", data: 1 });
+    emit({ plugin: "pushy", name: "terminal", botId: "B1", data: { type: "data", data: "ls" } });
+    emit({ plugin: "pushy", name: "all", data: [1, 2] });
     await until(() => pushed.length >= 2);
-    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(pushed).toEqual([
       { plugin: "pushy", name: "terminal", botId: "B1", data: { type: "data", data: "ls" } },
       { plugin: "pushy", name: "all", botId: undefined, data: [1, 2] },

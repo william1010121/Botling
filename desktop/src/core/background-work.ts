@@ -34,11 +34,13 @@ export function backgroundTaskView(value: unknown): BackgroundTaskView | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** BackgroundTask.tail: read at most 16 KiB, discard a partial first line, keep eight nonblank lines. */
+/** BackgroundTask.tail: read at most 16 KiB, discard a partial first line, keep eight nonblank lines.
+ * A file that cannot be opened or read gives null (the caller falls back to the saved report); the
+ * handle is closed on every path and a close failure reaches the caller unchanged. */
 async function tail(path: string): Promise<string | null> {
-  let file;
+  let file: Awaited<ReturnType<typeof open>>;
+  try { file = await open(path, "r"); } catch { return null; }
   try {
-    file = await open(path, "r");
     const { size } = await file.stat();
     const from = Math.max(0, size - 16_384);
     const bytes = Buffer.alloc(Math.min(size, 16_384));
@@ -48,8 +50,11 @@ async function tail(path: string): Promise<string | null> {
     return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split("\n")
       .map((line) => line.split("\r").filter(Boolean).at(-1)?.trim() ?? "").filter(Boolean)
       .map((line) => [...line].length > 300 ? [...line].slice(0, 300).join("") + "…" : line).slice(-8).join("\n");
-  } catch { return null; }
-  finally { await file?.close(); }
+  } catch {
+    return null;
+  } finally {
+    await file.close();
+  }
 }
 
 /** Bot.backgroundTaskOutput: a command's tail, a report, recent subagent steps, or its state. */

@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { canonicalJson, Entry, GENESIS_HASH, type EntryContent, type Hlc, type Slot, type StreamId } from "../../protocol";
 import { FRAME_LIMIT } from "../../protocol/frame";
-import type { Db, SqlRow } from "../store";
+import type { Db, SqlRow, SqlValue } from "../store";
 import { hashEntry, verifyChain, type ChainCheck } from "./chain";
 import { applyPatch, diffJson, DiffError, type PatchOp } from "./diff";
 import { applyReadModel } from "./read-model";
@@ -357,6 +357,15 @@ export function appendEntries(db: Db, stream: StreamId, items: readonly AppendIt
 /** `bot:<botId>` → botId; null for any other stream. */
 export function botIdOf(stream: string): string | null {
   return stream.startsWith("bot:") ? stream.slice(4) : null;
+}
+
+/** Removal bodies are stored whole. Filter only after taking the newest entries from the caller's snapshot. */
+export function readRecentMessageRemovalBodies(db: Db, stream: string, limit: number): SqlValue[] {
+  return db.prepare(`
+    SELECT body FROM (
+      SELECT kind, body FROM entries WHERE stream = ? ORDER BY seq DESC LIMIT ?
+    ) WHERE kind = 'message.removed'
+  `).all(stream, limit).map(({ body }) => body);
 }
 
 export interface ReadOptions {

@@ -6,7 +6,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync
 import { join, sep } from "node:path";
 import { tempDir } from "../helpers";
 import { claudePluginName, claudeSkillFolders, placedSkillRoot } from "../../src/core/plugins/engine-skills";
-import { writeAgySkills } from "../../src/core/agent/agy-acp";
+import { writeAgySkills } from "../../src/core/agent/agy-acp-skills";
 
 const DOCS = "skills/report/guide.md";
 const report = (root: string, text: string) => {

@@ -9,6 +9,7 @@ import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { chatState } from "../../src/renderer/payload";
 import { tempDir } from "../helpers";
+import { conversationFollowUps } from "../helpers/typed-fakes-c";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -26,12 +27,11 @@ function fixture() {
   const events: any[] = [];
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit(event) { events.push(event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const { bots, conversations } = core;
   const caller = bots.get(BOTLING)!, flux = bots.get(FLUX)!;
   const notices: string[] = [];
-  vi.spyOn(caller, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(caller, "appMessage").mockImplementation((() => {}) as any);
+  vi.spyOn(caller, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+  vi.spyOn(caller, "appMessage").mockImplementation(() => null);
   return { dir, core, events, bots, conversations, caller, flux, notices };
 }
 
@@ -71,9 +71,9 @@ describe("an @ that fails is told to the caller bot", () => {
   it("a sub bot of the caller itself is called, so there is nothing to tell", async () => {
     const h = fixture();
     try {
-      saveProjectRow(h.dir, { id: BOTLING_SUB, name: "TLA", folder: (h.caller as any).profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1_700_000_000_000, handoff: "t1" });
+      saveProjectRow(h.dir, { id: BOTLING_SUB, name: "TLA", folder: h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1_700_000_000_000, handoff: "t1" });
       // Registered later than the Core: attach it as the app does.
-      (h.core as any).attach((await import("../../src/core/store/workspace")).projectProfile(h.dir, { id: BOTLING_SUB, name: "TLA", folder: "file://" + (h.caller as any).profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1, handoff: "t1" }));
+      h.core.attach((await import("../../src/core/store/workspace")).projectProfile(h.dir, { id: BOTLING_SUB, name: "TLA", folder: "file://" + h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1, handoff: "t1" }));
       const tla = held(h.bots.get(BOTLING_SUB)!);
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@TLA 請確認 spec", date: 0 }, h.caller);
       await vi.waitFor(() => expect(tla.asked).toHaveLength(1));
@@ -87,7 +87,7 @@ describe("an @ that fails is told to the caller bot", () => {
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@deployer 請部署", date: 0 }, h.caller);
       expect(told(h)).toMatch(/deployer/);
-      h.conversations.followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
+      conversationFollowUps(h.conversations).set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
       h.conversations.receiveBotMention(reply("R2", "請部署 2.3.3"), h.caller);
       expect(told(h)).toMatch(/flux-k8s/);
     } finally { vi.restoreAllMocks(); }

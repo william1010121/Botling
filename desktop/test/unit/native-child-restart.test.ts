@@ -7,6 +7,8 @@ import {parseLine} from '../../src/core/agent/stream';
 import {nativeRestartContext} from '../../src/core/claude-restart';
 import {projectFolderName} from '../../src/core/claude-files';
 import {tempDir} from '../helpers';
+import {foreign} from '../helpers/typed-fakes';
+import {onSubagentItem} from '../helpers/typed-fakes-d';
 it('provider restart events retain the original UI task and parent relationship',()=>{
  const book=new SubagentBook([{id:'original-call',agentID:'original-agent',parentID:'original-launcher',description:'Research',prompt:'Research only',status:'stopped',background:true,startedAt:0,steps:[]}]);
  const [event]=parseLine(JSON.stringify({type:'system',subtype:'task_started',task_type:'local_agent',task_id:'original-agent',tool_use_id:'resumed-call',is_backgrounded:true}));
@@ -32,13 +34,13 @@ it('native recovery instructs the original parent to resume exact IDs, never rep
 it('snapshot excludes stopped native children and preserves safe running identity/checkpoint',()=>{
  const children=[{id:'running-call',agentID:'agent',status:'running',prompt:'Research only',description:'Research',steps:[{id:'read-1',kind:'tool',done:true,failed:false}]},{id:'cancelled',status:'stopped',steps:[]}];
  const owner={owner:{id:'chat'},engine:'claude',partner:null,peers:[],readOnly:false,head:null,turn:null,queue:[],approvals:new Map(),subagents:{running:children.filter(c=>c.status==='running')},session:{sessionId:'parent',started:true}};
- const [entry]=Bot.prototype.restartEntries.call(owner as unknown as Bot);
+ const [entry]=Bot.prototype.restartEntries.call(foreign<Bot>(owner));
  expect(entry.blocked).toBeUndefined();expect(entry.continue).toBe(true);expect(entry.nativeChildren).toEqual([{id:'running-call',agentId:'agent',parentId:undefined,checkpoint:'read-1',prompt:'Research only',description:'Research',type:undefined}]);
 });
 it('a resumed native provider call updates the original background task through completion',()=>{
  const subagents=new SubagentBook([{id:'original-call',agentID:'agent-id',description:'Research',prompt:'Research',status:'stopped',background:true,startedAt:0,steps:[]}]);
  const bot={subagents,engine:'claude',turn:null,cutOffByNetwork:new Set(),subagentChanged:vi.fn(),subagentEnded:vi.fn(),addBackgroundTask:vi.fn(),endBackground:vi.fn()};
- const apply=(event:any)=>(Bot.prototype as any).onSubagentItem.call(bot,event);
+ const apply=(event:unknown)=>onSubagentItem(Bot.prototype,bot,event);
  apply({kind:'subagentStarted',id:'new-provider-call',agentID:'agent-id',type:'general-purpose',description:'Research',prompt:'',background:true});
  expect(bot.addBackgroundTask).toHaveBeenCalledWith('original-call','agent','Research');
  apply({kind:'subagentEnded',id:'agent-id',status:'completed',summary:'Existing evidence'});
@@ -64,19 +66,19 @@ it('a native child without a matching checkpoint is listed as unresumable instea
 it('a native child with no checkpoint does not block the main bot entry',()=>{
  const children=[{id:'running-call',agentID:'agent',status:'running',prompt:'Research only',description:'Research',steps:[]}];
  const owner={owner:{id:'chat'},engine:'claude',partner:null,peers:[],readOnly:false,head:null,turn:null,queue:[],approvals:new Map(),subagents:{running:children},session:{sessionId:'parent',started:true}};
- const [entry]=Bot.prototype.restartEntries.call(owner as unknown as Bot);
+ const [entry]=Bot.prototype.restartEntries.call(foreign<Bot>(owner));
  expect(entry.blocked).toBeUndefined();expect(entry.continue).toBe(true);
 });
 it('running Claude app workers (own processes) do not block the coordinator; their task ids go into its continuation note',()=>{
  const children=[{id:'worker-task',type:'claude-worker',status:'running',prompt:'Look up the API',description:'Research',steps:[]}];
  const turn={id:'turn',messageId:'message',userId:null,origin:'app',open:true,reply:{text:'Handed off.'},steps:[{id:'t1',kind:'tool',done:true,failed:false}]};
  const owner={owner:{id:'chat'},engine:'claude',partner:null,peers:[],readOnly:false,head:null,turn,queue:[],approvals:new Map(),subagents:{running:children},session:{sessionId:'parent',started:true}};
- const [entry]=Bot.prototype.restartEntries.call(owner as unknown as Bot);
+ const [entry]=Bot.prototype.restartEntries.call(foreign<Bot>(owner));
  // Its workers are not written into the entry: the member's ledger names those the restart interrupted (`restartedAt`).
  expect(entry.blocked).toBeUndefined();expect(entry.continue).toBe(true);expect(entry.nativeChildren).toEqual([]);expect(entry.claudeWorkers).toBeUndefined();expect(entry.workers).toBeUndefined();
  expect(typeof entry.restartedAt).toBe('number');
  // Idle coordinator, only an app worker at work: it is still told, so it can decide to continue the worker.
- const [idle]=Bot.prototype.restartEntries.call({...owner,turn:null} as unknown as Bot);
+ const [idle]=Bot.prototype.restartEntries.call(foreign<Bot>({...owner,turn:null}));
  expect(idle.blocked).toBeUndefined();expect(idle.continue).toBe(true);
  const words:string[]=[];
  const bot={queue:[] as unknown[],commandFolder:'/work',engine:'claude',newTurn:(_origin:string,text:string)=>{words.push(text);return {};},next:vi.fn(),
@@ -84,7 +86,7 @@ it('running Claude app workers (own processes) do not block the coordinator; the
      {id:'worker-task',adapter:'claude-process',status:'interrupted',interruptedBy:'restart',engineData:{}},
      {id:'unsafe-task',adapter:'codex-thread',status:'interrupted',interruptedBy:'restart',engineData:{restartSafe:false}},
    ]};
- Bot.prototype.adoptRestart.call({retainRestartIdentity:()=>bot} as unknown as Bot,{...entry,sessionId:'parent'});
+ Bot.prototype.adoptRestart.call(foreign<Bot>({retainRestartIdentity:()=>bot}),{...entry,sessionId:'parent'});
  expect(words).toHaveLength(2);
  expect(words[0]).toContain('worker-task');expect(words[0]).toContain('app_send_message');
  expect(words[0]).not.toContain('unsafe-task');

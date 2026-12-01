@@ -15,6 +15,7 @@ import { grantAllows, grantTierOf, pluginApproved } from "../../src/server/slots
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
+import { fakeCommand } from "../helpers/typed-fakes";
 
 const root = testRoot("grant-check");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -43,8 +44,8 @@ function row(over: { codeHash?: string; tier?: "read" | "request" | "write"; req
 const grant = (tier: "read" | "request" | "write", requests: string[] = []) => ({ tier, reads: [], requests, grantedBy: "user", at: 1 });
 const via = (plugin = "my.plugin", codeHash = H1): Via => ({ plugin, codeHash });
 
-const call = (name: string) => ({ type: "plugins.call", name, method: "m", params: {}, from: "web" }) as unknown as Command;
-const byId = (type: string, id: string) => ({ type, id, botId: BOT, messageId: "m", tabId: "t", url: "https://x.test/" }) as unknown as Command;
+const call = (name: string) => fakeCommand({ type: "plugins.call", name, method: "m", params: {}, from: "web" });
+const byId = (type: string, id: string) => fakeCommand({ type, id, botId: BOT, messageId: "m", tabId: "t", url: "https://x.test/" });
 const PLUGIN_GRANT = { type: "plugin.grant", plugin: "my.plugin", codeHash: H1, tier: "write", reads: [], requests: [] } as Command;
 
 it("refuses attempts by an installed plugin to approve a workflow", () => {
@@ -117,7 +118,7 @@ describe("2026-11-16 trust model: grantAllows (pure)", () => {
 
   it("the nested-name guard: plugin 'my' never runs a command of installed plugin 'my.plugin'", () => {
     const my = row({ grants: { [H1]: grant("write") } });
-    const command = (id: string) => ({ type: "plugins.command", id }) as unknown as Command;
+    const command = (id: string) => fakeCommand({ type: "plugins.command", id });
     expect(grantAllows(my, via("my", H1), command("my.plugin.go"), NAME, ["my", "my.plugin"]).ok).toBe(false);
     expect(grantAllows(my, via("my", H1), command("my.go"), NAME, ["my", "my.plugin"])).toEqual({ ok: true });
     expect(grantAllows(my, via("my", H1), command("my.plugin.go"), NAME, ["my"])).toEqual({ ok: true });
@@ -126,30 +127,30 @@ describe("2026-11-16 trust model: grantAllows (pure)", () => {
   it("what installs, removes or approves for the user passes only when the manifest declares it (no silent install of another plugin)", () => {
     const r = row({ grants: { [H1]: grant("write") } });
     for (const type of ["plugins.storeInstall", "plugins.remove", "plugins.enable", "plugins.secret"]) {
-      expect(grantAllows(r, via(), { type, name: "other" } as unknown as Command, NAME).ok, type).toBe(false);
+      expect(grantAllows(r, via(), fakeCommand({ type, name: "other" }), NAME).ok, type).toBe(false);
     }
     expect(grantAllows(r, via(), approve(), NAME).ok).toBe(false);
-    expect(grantAllows(r, via(), { type: "plugins.approve", name: "my.plugin", botId: BOT, command: "ls", folder: "/tmp" } as unknown as Command, NAME).ok).toBe(false);
+    expect(grantAllows(r, via(), fakeCommand({ type: "plugins.approve", name: "my.plugin", botId: BOT, command: "ls", folder: "/tmp" }), NAME).ok).toBe(false);
     const declared = row({ requests: ["plugins.storeInstall", "link.authorize"], grants: { [H1]: grant("write") } });
-    expect(grantAllows(declared, via(), { type: "plugins.storeInstall", name: "other" } as unknown as Command, NAME)).toEqual({ ok: true });
+    expect(grantAllows(declared, via(), fakeCommand({ type: "plugins.storeInstall", name: "other" }), NAME)).toEqual({ ok: true });
     expect(grantAllows(declared, via(), approve(), NAME)).toEqual({ ok: true });
   });
 
   it("revert of review F3 (user: 全部放行): an installed plugin sends admin acts undeclared; only plugins.* and the three user approvals need the manifest", () => {
     const r = row({ grants: { [H1]: grant("write") } });
     for (const type of ["skills.view", "skills.apply", "externalMcp.setBot", "bot.restart"]) {
-      expect(grantAllows(r, via(), { type, botId: BOT } as unknown as Command, NAME), type).toEqual({ ok: true });
+      expect(grantAllows(r, via(), fakeCommand({ type, botId: BOT }), NAME), type).toEqual({ ok: true });
     }
     for (const type of ["component.approve", "plugins.approve", "link.authorize", "plugins.storeInstall"]) {
-      expect(grantAllows(r, via(), { type } as unknown as Command, NAME).ok, type).toBe(false);
-      expect(grantAllows(row({ requests: [type], grants: { [H1]: grant("write") } }), via(), { type } as unknown as Command, NAME), type).toEqual({ ok: true });
+      expect(grantAllows(r, via(), fakeCommand({ type }), NAME).ok, type).toBe(false);
+      expect(grantAllows(row({ requests: [type], grants: { [H1]: grant("write") } }), via(), fakeCommand({ type }), NAME), type).toEqual({ ok: true });
     }
   });
 
   it("M5-12b F2: helper commands are allowed only when cmd.name === via.plugin", () => {
-    const tile = (name = "my.plugin") => ({ type: "plugins.tileImages", name, botId: BOT, data: "{}" }) as unknown as Command;
-    const snap = (name = "my.plugin") => ({ type: "plugins.noteSnapshot", name, botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } }) as unknown as Command;
-    const ask = (name = "my.plugin") => ({ type: "plugins.approvalAsk", name, botId: BOT, command: "ls", folder: "/tmp" }) as unknown as Command;
+    const tile = (name = "my.plugin") => fakeCommand({ type: "plugins.tileImages", name, botId: BOT, data: "{}" });
+    const snap = (name = "my.plugin") => fakeCommand({ type: "plugins.noteSnapshot", name, botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } });
+    const ask = (name = "my.plugin") => fakeCommand({ type: "plugins.approvalAsk", name, botId: BOT, command: "ls", folder: "/tmp" });
     for (const cmd of [tile(), snap(), ask()]) {
       expect(grantAllows(null, via(), cmd, NAME).ok, cmd.type).toBe(false);
       expect(grantAllows(row(), via(), cmd, NAME).ok, cmd.type).toBe(false);
@@ -246,7 +247,7 @@ describe("M5-15: the owner's grant check in the slot engine", () => {
     const s = await startServer();
     // The refusal the user saw in Settings › Context 開銷: a row at hash H2 whose only approval record is at H1.
     await seed(s, "context-budget", row({ codeHash: H2, tier: "write", requests: [], grants: { [H1]: grant("write") } }));
-    const call = { type: "plugins.call", name: "context-budget", method: "read", params: {}, from: "web" } as unknown as Command;
+    const call = fakeCommand({ type: "plugins.call", name: "context-budget", method: "read", params: {}, from: "web" });
     expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "local", via: via("context-budget", H2) }))).toBeNull();
     expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "local", via: via("context-budget", H1) }))).toBeNull();
   });
@@ -329,10 +330,10 @@ describe("M5-15: the owner's grant check in the slot engine", () => {
     await seed(s, "builtin-note", row({ tier: "write", grants: { [H1]: grant("write") } }));
     await seed(s, "reader", row({ tier: "read", grants: { [H1]: grant("read") } }));
 
-    const tile = (name: string) => ({ type: "plugins.tileImages", name, botId: BOT, data: "{}" }) as unknown as Command;
-    const snap = (name: string) => ({ type: "plugins.noteSnapshot", name, botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } }) as unknown as Command;
-    const ask = (name: string) => ({ type: "plugins.approvalAsk", name, botId: BOT, command: "ls", folder: "/tmp" }) as unknown as Command;
-    const approvePlugin = (name: string) => ({ type: "plugins.approve", name, botId: BOT, command: "ls", folder: "/tmp" }) as unknown as Command;
+    const tile = (name: string) => fakeCommand({ type: "plugins.tileImages", name, botId: BOT, data: "{}" });
+    const snap = (name: string) => fakeCommand({ type: "plugins.noteSnapshot", name, botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } });
+    const ask = (name: string) => fakeCommand({ type: "plugins.approvalAsk", name, botId: BOT, command: "ls", folder: "/tmp" });
+    const approvePlugin = (name: string) => fakeCommand({ type: "plugins.approve", name, botId: BOT, command: "ls", folder: "/tmp" });
     const deniedByEngine = (cmd: Command, plugin: string) =>
       s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd, scope: "local", via: via(plugin, H1) }));
 
@@ -350,7 +351,7 @@ describe("M5-15: the owner's grant check in the slot engine", () => {
     expect(await deniedByEngine(tile("reader"), "reader")).toBeNull();
     expect(await deniedByEngine(snap("reader"), "reader")).toBeNull();
     expect(await deniedByEngine(ask("reader"), "reader")).toBeNull();
-    expect(await deniedByEngine({ type: "plugins.call", name: "reader", method: "m", params: {}, from: "frame" } as unknown as Command, "reader")).toBeNull();
+    expect(await deniedByEngine(fakeCommand({ type: "plugins.call", name: "reader", method: "m", params: {}, from: "frame" }), "reader")).toBeNull();
     expect(await deniedByEngine(send(), "reader")).toBeNull();
   });
 });

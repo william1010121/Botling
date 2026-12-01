@@ -10,11 +10,12 @@
 // Caches stay beside the checkout unless set: electron-builder's (ELECTRON_BUILDER_CACHE) and
 // Electron's downloads (electron_config_cache) default to desktop/.cache/, never ~/Library/Caches.
 // When the development work drive is mounted (BOTLING_DEV_WORK_DIR, else /Volumes/My-SSD/botling-work;
-// core/app-swap.ts's devWorkRoot) they go to its cache/ instead; unmounted, beside the checkout as before.
+// the development work root) they go to its cache/ instead; unmounted, beside the checkout as before.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { RELEASE_MAJORS, isReleaseVersion } from "./release-check.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -109,11 +110,11 @@ export function resolveMacSigningEnv(env = process.env, options = {}) {
   return { mode: "adhoc", detectedIdentity: null, envPatch: { CSC_IDENTITY_AUTO_DISCOVERY: "false" } };
 }
 
-/** A Botling 3 release build (BOTLING_RELEASE_BUILD=1, which the release workflow sets) must carry a stable
- * 3.x.y version in package.json. Throws; does nothing for a developer's local build. */
+/** A release build (BOTLING_RELEASE_BUILD=1, which the release workflow sets) must carry a stable
+ * x.y.z version of a major in RELEASE_MAJORS (release-check.mjs) in package.json. Throws; does nothing for a developer's local build. */
 export function assertV3ReleaseVersion(_args, env, packageVersion) {
   if (env.BOTLING_RELEASE_BUILD !== "1") return;
-  if (!/^3\.\d+\.\d+$/.test(packageVersion)) throw new Error(`A Botling 3 release needs a stable 3.x.y package version, got ${packageVersion}`);
+  if (!isReleaseVersion(packageVersion)) throw new Error(`A release needs a stable ${RELEASE_MAJORS.map((m) => `${m}.x.y`).join(" or ")} package version, got ${packageVersion}`);
 }
 
 export async function runPackage(args = process.argv.slice(2)) {

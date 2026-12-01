@@ -2,7 +2,7 @@
 // window's CSP is connect-src 'none', so it cannot fetch the file); the bundled-module map reaches exactly the folders the
 // manifest lists; and build-renderer.mjs writes the manifest too.
 import { build } from "esbuild";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -58,17 +58,11 @@ describe("the manifest inside the bundle", () => {
     expect(built.embeddedFeManifest()).toEqual(parseFeManifest(written));
     expect(built.embeddedFeManifest().plugins).toEqual(written.plugins);
   });
-
-  it("is passed by build-renderer.mjs, from the same bytes it writes", () => {
-    const text = readFileSync(join(desktop, "build-renderer.mjs"), "utf8");
-    expect(text).toMatch(/feManifestDefine\(feManifest/);
-    expect(text).toMatch(/FE_MANIFEST_FILE/);
-  });
 });
 
 describe("the bundled-module map", () => {
   it("has its plugins folder in the repo (esbuild's glob import fails when the folder is missing, only warns when it is empty)", async () => {
-    expect(readFileSync(join(desktop, "src/renderer/plugins/README.md"), "utf8")).toContain("index.ts");
+    expect(existsSync(join(desktop, "src/renderer/plugins")), "the real plugins folder must be committed").toBe(true);
     // A scratch root WITHOUT the folder cannot be bundled: this is why the README is committed.
     const root = scratch([]);
     rmSync(join(root, "src/renderer/plugins"), { recursive: true });

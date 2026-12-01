@@ -7,26 +7,31 @@ import { join } from "node:path";
 import { childEnvironment } from "./runner";
 import { resolveExecutable } from "../process/executable";
 import { killTree } from "../process/kill-tree";
+import { JsonRpcPeer, stdioTransport } from "./jsonrpc-peer";
 
 export interface CodexModel { id: string; name: string; isDefault: boolean; efforts: string[] | null }
 
-/** The models in a `model/list` response line (`CodexModels.parse`); null for any other line. */
-export function parseModelList(line: string): CodexModel[] | null {
-  let object: any;
-  try { object = JSON.parse(line); } catch { return null; }
-  if (!object || object.id !== 2 || !Array.isArray(object.result?.data)) return null;
-  return (object.result.data as any[]).flatMap((model): CodexModel[] => {
+/** The models in a `model/list` result (`CodexModels.parse`); null when the result has no model array. */
+export function parseModelListResult(result: unknown): CodexModel[] | null {
+  const data = (result as { data?: unknown } | null | undefined)?.data;
+  if (!Array.isArray(data)) return null;
+  return data.flatMap((model): CodexModel[] => {
     if (!model || model.hidden === true || typeof model.id !== "string") return [];
     const efforts = Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts.flatMap((entry: any) => (typeof entry?.reasoningEffort === "string" ? [entry.reasoningEffort] : [])) : null;
     return [{ id: model.id, name: typeof model.displayName === "string" ? model.displayName : model.id, isDefault: model.isDefault === true, efforts }];
   });
 }
 
-const LINES = [
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"claudecodebot","version":"1"}}}',
-  '{"jsonrpc":"2.0","method":"initialized"}',
-  '{"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}',
-];
+/** The models in a `model/list` response line; null for any other line. */
+export function parseModelList(line: string): CodexModel[] | null {
+  let object: any;
+  try { object = JSON.parse(line); } catch { return null; }
+  if (!object || object.id !== 2) return null;
+  return parseModelListResult(object.result);
+}
+
+// Codex's reply to the whole catalog is small; a line past this is garbage, not a model list.
+const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 /** Asks once (20 s at most); an empty list when Codex is not there or says nothing. */
 export function askModels(command: { file: string; prefixArgs?: string[]; env?: Record<string, string | undefined> }, timeoutMs = 20_000): Promise<CodexModel[]> {
@@ -36,32 +41,25 @@ export function askModels(command: { file: string; prefixArgs?: string[]; env?: 
       const env = childEnvironment(command.env);
       child = spawn(resolveExecutable(command.file, env), [...(command.prefixArgs ?? []), "app-server"], { env, stdio: ["pipe", "pipe", "ignore"], detached: process.platform !== "win32" });
     } catch { resolve([]); return; }
-    let buffer = "";
     let done = false;
     const finish = (models: CodexModel[]) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      peer.close("finished");
       try { child.stdin.end(); } catch { /* gone */ }
       if (!(child.pid && killTree(child.pid))) { try { child.kill(); } catch { /* gone */ } }
       resolve(models);
     };
     const timer = setTimeout(() => finish([]), timeoutMs);
+    const peer = new JsonRpcPeer(stdioTransport(child), { maxLineBytes: MAX_LINE_BYTES, onOversize: () => finish([]) });
     child.on("error", () => finish([]));
     child.on("close", () => finish([]));
     child.stdin.on("error", () => {});
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffer += chunk;
-      let at: number;
-      while ((at = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, at);
-        buffer = buffer.slice(at + 1);
-        const models = parseModelList(line);
-        if (models) { finish(models); return; }
-      }
-    });
-    child.stdin.write(LINES.join("\n") + "\n");
+    // The answer to `initialize` is not needed; the list is asked right behind it, as before.
+    peer.requestWith("initialize", { clientInfo: { name: "claudecodebot", version: "1" } }, {}, () => {});
+    peer.notify("initialized");
+    peer.requestWith("model/list", {}, {}, (error, result) => finish(error ? [] : parseModelListResult(result) ?? []));
   });
 }
 

@@ -8,6 +8,7 @@
 //
 //   on cmd with slot n, floor f, inc i, hash h:
 //     i ≠ my srv: logId                 → cmd.retry{slot, inc}; no receipt, no outcome (D49)
+//     command on foreign srv:          → refused{invalid}, seq null, queue unchanged
 //     f > next                          → cmd.skipped{from: next, to: f-1}; next = f; audit
 //     n < next, receipt(n).hash = h     → the stored outcome again (a skipped slot matches any hash)
 //     n < next, otherwise               → refused{slot conflict}, seq null, nothing stored; audit
@@ -15,7 +16,7 @@
 //     n ∈ cancels                       → cmd.cancelled
 //     carries `via` (a plugin's)        → cmd.refused{grant} unless device scope ∩ the grant at via.codeHash allows (M5-15)
 //     origin invalid / scope forbids    → cmd.refused{scope | origin}
-//     target or basis check fails       → cmd.refused{invalid | changed} (§11.5)
+//     remaining target or basis fails  → cmd.refused{invalid | changed} (§11.5)
 //     apply throws SlotRefusal          → cmd.refused{reason} (the apply's writes rolled back)
 //     else                              → the apply's intent entries + cmd.applied{slot, result}
 //   then receipt(n, h, outcome), next = n + 1, commit, cmd.result{slot, outcome, logId, seq}, held slots in turn.
@@ -26,9 +27,8 @@
 // Begun (legacy apply): a legacy command's handler runs before the transaction that stores its outcome, so the slot is
 // marked begun (in memory) in the same transaction that admits it. While it is marked, a cancel never joins `cancels`:
 // the handler's effect may already have happened, so the cancel is too late and waits for the real outcome. The mark
-// stays until the slot's outcome is committed, also when the handler ran and the store then failed (the session ends,
-// the front end re-sends, the re-send decides it). A restart forgets marks: that is the crash case legacy.ts states (the
-// re-send runs the handler again).
+// stays until the slot's outcome is committed. Replay-protected handlers also keep a durable reservation when the
+// in-memory mark is gone (a failed receipt or a restart). A cancel then settles the slot as outcome unknown.
 //
 // Order (D58): a slot is decided only when it is exactly `next`, so within a queue outcomes commit in slot order; a
 // held copy is re-run only by `pump`, in slot order, after its predecessor moved `next`. The only way past a slot that
@@ -40,12 +40,14 @@ import type { Command } from "../../contract";
 import { queueKey, Scope, type CmdBody, type Cursor, type LogId, type MessageOf, type Outcome, type Slot, type Via } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
 import { SERVER_NAME } from "../botlingd-config";
+import { serverStreamOf } from "../effects/log-ops";
 import { ownTableStream, readRowBody } from "../replica/tables";
-import type { Command as StoreCommand, Db } from "../store";
-import { checkBasis, checkTarget, dbBasisReader, localOnly } from "./basis";
+import type { Command as StoreCommand, CommandContext, Db } from "../store";
+import { checkBasis, checkTarget, dbBasisReader, localOnly, type TargetRefusal } from "./basis";
 import { grantAllows, pluginCommandNeedsGrant } from "./grant-check";
 import { cmdHash } from "./hash";
 import { keepResult } from "./kept-results";
+import { evictLegacyReservations, insertLegacyReservation, legacyReservation, legacyReservationsFull, oldestLegacyReservations, LEGACY_OUTCOME_UNKNOWN } from "./legacy-reservations";
 import { addCancel, findReceipt, isCancelled, readNext, removeCancel, writeNext, writeReceipt, writeSkip, type QueueRef } from "./tables";
 import { SlotRefusal, type ApplyFn, type Audit, type Authorize, type BasisReader, type SlotLog } from "./types";
 
@@ -92,11 +94,11 @@ export type Admission =
   | { kind: "duplicate"; outcome: Outcome; seq: number | null; skip: Skip | null }
   | { kind: "conflict"; skip: Skip | null }
   | { kind: "hold"; skip: Skip | null }
-  | { kind: "ready"; cancelled: boolean; skip: Skip | null };
+  | { kind: "ready"; cancelled: boolean; reserved: boolean; skip: Skip | null };
 export interface Skip { from: number; to: number }
 
 export type ReceiveStatus =
-  /** `fresh`: this copy decided the slot now; otherwise the stored outcome (or a conflict) was sent again. */
+  /** `fresh`: this copy committed the outcome now. Replayed and unrecorded results have `fresh: false`. */
   | { status: "result"; message: CmdResultMessage; fresh: boolean }
   | { status: "retry"; message: CmdRetryMessage }
   | { status: "held" }
@@ -107,7 +109,7 @@ export type CancelStatus = { status: "too late"; message: CmdResultMessage } | {
 /** How a begun slot's handler run ended (`SlotEngine.begin`). */
 export type BegunEnd = "stored" | "ran" | "not run";
 
-interface Begun { copies: number; ran: boolean; settled: Promise<void>; settle: () => void }
+interface Begun { hash: string; copies: number; ran: boolean; settled: Promise<void>; settle: () => void }
 export type CancelNotedMessage = MessageOf<"cancel.noted">;
 /** What a `cancel` is answered with (D59): exactly one per cancel the owner committed or found too late. */
 export type CancelAnswer = CmdResultMessage | CancelNotedMessage;
@@ -168,7 +170,7 @@ const truncate = (text: string) => (text.length > DETAIL_LIMIT ? `${text.slice(0
 
 
 /** The checks of §11.3 in order, read-only. `next` is read in `tx`, so the answer holds for that transaction. */
-export function admit(tx: Db, log: SlotLog, input: SlotInput): Admission {
+export function admit(tx: Db, log: SlotLog, input: SlotInput, begunHash?: string): Admission {
   const inc = log.serverInc(tx);
   if (input.inc !== inc) return { kind: "retry", inc };
   const next = readNext(tx, queueOf(input.slot));
@@ -181,11 +183,15 @@ export function admit(tx: Db, log: SlotLog, input: SlotInput): Admission {
     return { kind: "conflict", skip };
   }
   if (n > effective) return { kind: "hold", skip };
-  return { kind: "ready", cancelled: isCancelled(tx, input.slot), skip };
+  const reservedHash = legacyReservation(tx, input.slot);
+  const pendingHash = reservedHash ?? begunHash;
+  if (pendingHash !== undefined && pendingHash !== input.hash) return { kind: "conflict", skip: null };
+  return { kind: "ready", cancelled: isCancelled(tx, input.slot), reserved: reservedHash !== undefined, skip };
 }
 
 type Step =
   | { kind: "result"; message: CmdResultMessage; fresh: boolean; next: number }
+  | { kind: "unrecorded"; message: CmdResultMessage }
   | { kind: "retry"; message: CmdRetryMessage }
   | { kind: "hold"; next: number };
 
@@ -262,10 +268,66 @@ export class SlotEngine {
       options.reply?.(step.message);
       return { status: "retry", message: step.message };
     }
+    if (step.kind === "unrecorded") {
+      options.reply?.(step.message);
+      return { status: "result", message: step.message, fresh: false };
+    }
     if (step.kind === "result") options.reply?.(step.message);
     this.settleBelow(queueOf(input.slot), step.next);
     await this.pump(queueOf(input.slot), step.next);
     return step.kind === "result" ? { status: "result", message: step.message, fresh: step.fresh } : holdResult;
+  }
+
+  /** Inspect the owner queue, including an in-flight legacy slot whose receipt is still pending. */
+  admission(tx: Db, input: SlotInput): Admission {
+    const { slot } = input;
+    return admit(tx, this.options.log, input, this.begun.get(queueKey(slot))?.get(slot.n)?.hash);
+  }
+
+  /** Persist the fence before dispatch, or record a refusal if no reservation can be reclaimed. */
+  reserveLegacy(tx: Db, context: CommandContext, slot: Slot, hash: string, skip: Skip | null): {
+    recovered?: Slot;
+    refusal?: CmdResultMessage;
+  } {
+    if (skip) this.skipSlots(tx, queueOf(slot), skip);
+    let recovered: Slot | undefined;
+    if (legacyReservationsFull(tx)) {
+      [recovered] = this.recoverLegacyReservations(tx, "reclaim");
+      if (!recovered) {
+        return { refusal: this.refuseLegacy(tx, slot, hash, "The server has too many unfinished legacy commands.") };
+      }
+    }
+    insertLegacyReservation(tx, slot, hash);
+    context.durable?.();
+    return { recovered };
+  }
+
+  /** At startup recover orphaned reservations and delete malformed rows. At capacity reclaim one valid orphan. */
+  recoverLegacyReservations(tx: Db, phase: "startup" | "reclaim"): Slot[] {
+    const recovered: Slot[] = [];
+    for (const { slot, hash } of oldestLegacyReservations(tx, phase)) {
+      if (this.begun.get(queueKey(slot))?.has(slot.n)) continue;
+      if (slot.n !== readNext(tx, slot)) continue;
+      this.refuseLegacy(tx, slot, hash, LEGACY_OUTCOME_UNKNOWN);
+      recovered.push(slot);
+      if (phase === "reclaim") break;
+    }
+    return recovered;
+  }
+
+  /** Releases the in-memory queue after a committed recovery or capacity refusal moves its FIFO cursor. */
+  async advanceAfterLegacyRefusal(slot: Slot): Promise<void> {
+    const queue = queueOf(slot);
+    const next = slot.n + 1;
+    this.settleBelow(queue, next);
+    await this.pump(queue, next);
+  }
+
+  private refuseLegacy(tx: Db, slot: Slot, hash: string, detail: string): CmdResultMessage {
+    const outcome = { kind: "refused", reason: "invalid", detail } as const;
+    const { seq } = this.options.log.appendEntry(tx, slot.target, "cmd.refused", { slot, reason: outcome.reason, detail }, slot);
+    this.recordOutcome(tx, slot, hash, outcome, seq);
+    return this.result(tx, slot, outcome, seq);
   }
 
   /**
@@ -274,7 +336,7 @@ export class SlotEngine {
    * this copy's part: `stored` once the slot's outcome is committed, `ran` when the handler ran but nothing was stored,
    * `not run` when the admission did not commit (the handler never ran).
    */
-  begin(slot: Slot): (end: BegunEnd) => void {
+  begin(slot: Slot, hash: string): (end: BegunEnd) => void {
     const key = queueKey(slot);
     let queue = this.begun.get(key);
     if (!queue) this.begun.set(key, (queue = new Map()));
@@ -282,7 +344,7 @@ export class SlotEngine {
     if (!entry) {
       let settle!: () => void;
       const settled = new Promise<void>((resolve) => { settle = resolve; });
-      entry = { copies: 0, ran: false, settled, settle };
+      entry = { hash, copies: 0, ran: false, settled, settle };
       queue.set(slot.n, entry);
     }
     entry.copies += 1;
@@ -328,7 +390,7 @@ export class SlotEngine {
    */
   async cancel(slot: Slot): Promise<CancelStatus> {
     for (;;) {
-      const decided = await this.options.submit((tx): CancelStatus | { status: "begun"; settled: Promise<void> } => {
+      const decided = await this.options.submit((tx): CancelStatus | { status: "begun"; settled: Promise<void> } | { status: "recovered"; message: CmdResultMessage } => {
         if (slot.n < readNext(tx, queueOf(slot))) {
           const receipt = findReceipt(tx, slot);
           if (receipt) return { status: "too late", message: this.result(tx, slot, receipt.outcome, receipt.seq) };
@@ -337,9 +399,17 @@ export class SlotEngine {
         }
         const begun = this.begun.get(queueKey(slot))?.get(slot.n);
         if (begun) return { status: "begun", settled: begun.settled };
+        const hash = legacyReservation(tx, slot);
+        if (hash !== undefined) {
+          return { status: "recovered", message: this.refuseLegacy(tx, slot, hash, LEGACY_OUTCOME_UNKNOWN) };
+        }
         addCancel(tx, slot);
         return { status: "cancelled ahead" };
       });
+      if (decided.status === "recovered") {
+        await this.advanceAfterLegacyRefusal(slot);
+        return { status: "too late", message: decided.message };
+      }
       if (decided.status !== "begun") return decided;
       await decided.settled;
     }
@@ -347,19 +417,16 @@ export class SlotEngine {
 
   /** The §11.3 checks and writes for one copy, inside the writer transaction. */
   private step(tx: Db, input: SlotInput): Step {
-    const { log } = this.options;
-    const admission = admit(tx, log, input);
+    const admission = this.admission(tx, input);
     if (admission.kind === "retry") return { kind: "retry", message: { t: "cmd.retry", slot: input.slot, inc: admission.inc } };
-    const queue = queueOf(input.slot);
-    let next = readNext(tx, queue);
-    if (admission.skip) {
-      const { from, to } = admission.skip;
-      const at = log.appendEntry(tx, input.slot.target, "cmd.skipped", { origin: queue.origin, originEpoch: queue.originEpoch, target: queue.target, from, to });
-      writeSkip(tx, queue, from, to, at.seq);
-      next = to + 1;
-      writeNext(tx, queue, next);
-      this.options.audit?.(tx, { kind: "skipped", slot: queue, from, to });
+    const targetRefusal = checkTarget(input.slot.target, input.cmd, serverStreamOf(tx));
+    if (targetRefusal?.foreignServer) {
+      const outcome = { kind: "refused", reason: "invalid", detail: truncate(targetRefusal.detail) } as const;
+      // Admission checked this inc against the owner's log. Looking up the foreign stream could create it.
+      return { kind: "unrecorded", message: { t: "cmd.result", slot: input.slot, outcome, logId: input.inc, seq: null } };
     }
+    const queue = queueOf(input.slot);
+    const next = admission.skip ? this.skipSlots(tx, queue, admission.skip) : readNext(tx, queue);
     switch (admission.kind) {
       case "duplicate":
         return { kind: "result", message: this.result(tx, input.slot, admission.outcome, admission.seq), fresh: false, next };
@@ -369,13 +436,29 @@ export class SlotEngine {
       case "hold":
         return { kind: "hold", next };
       case "ready": {
-        const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input);
-        writeReceipt(tx, input.slot, input.hash, outcome, seq);
-        next = input.slot.n + 1;
-        writeNext(tx, queue, next);
+        const { outcome, seq } = admission.cancelled ? this.appendCancelled(tx, input) : this.decide(tx, input, targetRefusal);
+        const next = this.recordOutcome(tx, input.slot, input.hash, outcome, seq);
         return { kind: "result", message: this.result(tx, input.slot, outcome, seq), fresh: true, next };
       }
     }
+  }
+
+  private skipSlots(tx: Db, queue: QueueRef, { from, to }: Skip): number {
+    const at = this.options.log.appendEntry(tx, queue.target, "cmd.skipped", { ...queue, from, to });
+    writeSkip(tx, queue, from, to, at.seq);
+    const next = to + 1;
+    writeNext(tx, queue, next);
+    evictLegacyReservations(tx, queue, next);
+    this.options.audit?.(tx, { kind: "skipped", slot: queue, from, to });
+    return next;
+  }
+
+  private recordOutcome(tx: Db, slot: Slot, hash: string, outcome: Outcome, seq: number): number {
+    writeReceipt(tx, slot, hash, outcome, seq);
+    const next = slot.n + 1;
+    writeNext(tx, slot, next);
+    evictLegacyReservations(tx, slot, next);
+    return next;
   }
 
   private appendCancelled(tx: Db, input: SlotInput): { outcome: Outcome; seq: number } {
@@ -384,17 +467,18 @@ export class SlotEngine {
     return { outcome: { kind: "cancelled" }, seq: at.seq };
   }
 
-  /** Scope, target, basis, then the apply step in its own savepoint; a refusal rolls the apply's writes back. */
-  private decide(tx: Db, input: SlotInput): { outcome: Outcome; seq: number } {
+  /** Scope, remaining target checks, basis, then the apply step in its own savepoint. */
+  private decide(tx: Db, input: SlotInput, targetRefusal: TargetRefusal | null): { outcome: Outcome; seq: number } {
     const { log } = this.options;
     let outcome: Outcome;
     const denied = this.denies(tx, { slot: input.slot, cmd: input.cmd, scope: input.scope, via: input.via });
     if (denied) {
       outcome = { kind: "refused", reason: denied.reason, ...(denied.detail ? { detail: truncate(denied.detail) } : {}) };
+    } else if (targetRefusal) {
+      outcome = { kind: "refused", reason: "invalid", detail: truncate(targetRefusal.detail) };
     } else {
       tx.exec("SAVEPOINT slot_apply");
       try {
-        checkTarget(input.slot.target, input.cmd);
         checkBasis(tx, this.basis, log, input.slot.target, input.cmd, input.basis);
         const applied = this.options.apply({ tx, slot: input.slot, cmd: input.cmd, scope: input.scope, basis: input.basis, ...(input.via ? { via: input.via } : {}), log });
         if (applied && typeof (applied as unknown as PromiseLike<unknown>).then === "function") {

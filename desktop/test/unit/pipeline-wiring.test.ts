@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { AgyAcpHead } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import { CodexHead } from "../../src/core/agent/codex";
 import { ClaudeHead, headArguments } from "../../src/core/agent/head";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";

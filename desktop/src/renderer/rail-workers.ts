@@ -9,6 +9,7 @@
 // moves a finished worker to the right column's Settled at once. The bot's count folds the whole list. What is seen,
 // the first start (older workers count as seen), the fold and the opened jobs are kept in this window's storage.
 import { LISTED_AFTER_ENDING_MS, type BotView, type SubagentRowView } from "../contract";
+import { formatDuration } from "../contract/duration";
 import { workerRowsOf } from "./worker-panel";
 
 export const RAIL_WORKERS_AT_MOST = 3;
@@ -177,7 +178,7 @@ const WORDS = {
     running: "Running", done: "Done", failed: "Failed", stopped: "Stopped", viewed: "Viewed",
     waiting: { command: "Waiting for background command: ", monitor: "Waiting for Monitor: ", monitorRunning: "Monitor running: ", agent: "Waiting for background agent: ", process: "Waiting for its earlier process to end", apiRetry: "" },
     more: (n: number) => `${n} more`, fewer: "Show fewer", settle: "Settle down", settleHint: "Settle down: move to Settled in the right column",
-    ran: (t: string) => `ran ${t}`, minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => `${h}h ${m}m`,
+    ran: (t: string) => `ran ${t}`,
     fold: (name: string) => `Fold ${name}’s workers`, unfold: (name: string, n: number) => `Show ${name}’s ${n} worker${n === 1 ? "" : "s"}`,
     unread: (n: number) => `${n} finished, not viewed yet`, failedCount: (n: number) => `${n} failed`, workers: (n: number) => `${n} worker${n === 1 ? "" : "s"}`, sep: " · ",
     openJob: (title: string, n: number) => `Show the ${n} workers of ${title}`, closeJob: (title: string) => `Fold ${title}`, ofSubBot: (name: string) => `of the sub bot ${name}`, moreLabel: (name: string, n: number) => `Show ${n} more of ${name}’s workers`,
@@ -186,7 +187,7 @@ const WORDS = {
     running: "進行中", done: "做完", failed: "失敗", stopped: "已停止", viewed: "已看過",
     waiting: { command: "等背景指令：", monitor: "等 Monitor：", monitorRunning: "Monitor 執行中：", agent: "等背景 agent：", process: "等它先前的行程結束", apiRetry: "" },
     more: (n: number) => `還有 ${n} 個`, fewer: "收合", settle: "收起", settleHint: "收起：移到右側欄的「已收起」",
-    ran: (t: string) => `跑了 ${t}`, minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => `${h} 小時 ${m} 分`,
+    ran: (t: string) => `跑了 ${t}`,
     fold: (name: string) => `折起 ${name} 的 worker`, unfold: (name: string, n: number) => `展開 ${name} 的 ${n} 個 worker`,
     unread: (n: number) => `${n} 個做完還沒看`, failedCount: (n: number) => `${n} 失敗`, workers: (n: number) => `${n} 個`, sep: "・",
     openJob: (title: string, n: number) => `展開 ${title} 的 ${n} 個 worker`, closeJob: (title: string) => `收合 ${title}`, ofSubBot: (name: string) => `sub bot ${name} 的`, moreLabel: (name: string, n: number) => `顯示 ${name} 其餘 ${n} 個 worker`,
@@ -196,19 +197,13 @@ const WORDS = {
 export type RailWords = (typeof WORDS)["en"];
 export const railWords = (lang: string | null | undefined): RailWords => (lang === "zh-Hant" ? WORDS["zh-Hant"] : WORDS.en) as RailWords;
 
-export function duration(ms: number, lang: string | null | undefined): string {
-  const w = railWords(lang);
-  const minutes = Math.max(0, Math.round(ms / 60_000));
-  return minutes < 60 ? w.minutes(minutes) : w.hours(Math.floor(minutes / 60), minutes % 60);
-}
-
 /** An item's second line after its state: how long so far (running), how long it ran (unread), nothing once viewed. */
 export function railWorkerTime(item: RailWorkerItem, now: number, lang: string | null | undefined): string {
   // Its words waiting (its process finishing background work): how long they have waited.
-  if (item.state === "running" && item.row.waitingOn) return duration(now - item.row.waitingOn.since, lang);
-  if (item.state === "running") return duration(now - item.row.startedAt, lang);
+  if (item.state === "running" && item.row.waitingOn) return formatDuration(now - item.row.waitingOn.since, { style: "rounded", lang });
+  if (item.state === "running") return formatDuration(now - item.row.startedAt, { style: "rounded", lang });
   if (item.viewed) return "";
-  return railWords(lang).ran(duration(ended(item.row) - item.row.startedAt, lang));
+  return railWords(lang).ran(formatDuration(ended(item.row) - item.row.startedAt, { style: "rounded", lang }));
 }
 
 /** A job's second line: how many failed (if any), how many workers, how long since the first started (to its last end). */
@@ -229,7 +224,7 @@ export function railJobParts(job: RailJob, now: number, lang: string | null | un
   const failed = job.members.filter((item) => item.state === "failed").length;
   const start = Math.min(...job.members.map((item) => item.row.startedAt));
   const end = job.members.some((item) => item.state === "running") ? now : Math.max(...job.members.map((item) => ended(item.row)));
-  return { failed: failed ? w.failedCount(failed) : null, rest: [w.workers(job.members.length), duration(end - start, lang)].join(w.sep) };
+  return { failed: failed ? w.failedCount(failed) : null, rest: [w.workers(job.members.length), formatDuration(end - start, { style: "rounded", lang })].join(w.sep) };
 }
 
 /** An item's state word ("Done", or "Viewed" once opened). */

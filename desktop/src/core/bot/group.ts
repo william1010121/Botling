@@ -3,8 +3,6 @@
 // Follows the M7-S41 bridge convention.
 import { randomUUID } from "node:crypto";
 import { ContractError, type ResultOf } from "../../contract";
-import { AgyAcpHead } from "../agent/agy-acp";
-import { CodexHead } from "../agent/codex";
 import { ReplyText } from "../agent/stream";
 import { attachmentList, attachmentsFolder, keep } from "../attachments";
 import { archiveLine } from "../briefing";
@@ -334,9 +332,9 @@ export class BotGroup {
     const turn = this.turn;
     const head = this.head;
     if (!turn?.open || !turn.sent || turn.origin === "tidy" || !head?.running || turn.head !== head || this.draining || this.ignoreResults > 0 || this.ending.has(head)) return false;
-    if (head instanceof AgyAcpHead) return false;
-    if (head instanceof CodexHead) {
-      if (!head.steer(note)) return false;
+    if (head.capabilities.steer === "none") return false;
+    if (head.capabilities.steer === "turn-steer") {
+      if (!head.steer?.(note)) return false;
     } else {
       const id = randomUUID();
       this.turns.contextWritten(id);

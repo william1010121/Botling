@@ -21,6 +21,7 @@ import { settingsView } from "../../src/core/settings";
 import { BotMenu } from "../../src/renderer/Rail";
 import { ChatHeaderViews } from "../../src/renderer/ChatHeaderViews";
 import type { Client } from "../../src/renderer/client";
+import { fake, fakeClient, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { RightPanel, type RightPanelProps } from "../../src/renderer/RightPanel";
 import { SettingsSheet, type SettingsSection } from "../../src/renderer/Settings";
 import { SidebarSettings } from "../../src/renderer/SidebarSettings";
@@ -55,7 +56,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
   localStorage.clear();
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  setReactActEnvironment(false);
 });
 
 /** Starts a host for the plugins of `entries` (default: every plugin the FE build ships) and lets the page see it (the page reads the renderer's own host). */
@@ -139,26 +140,23 @@ async function appDomMarkup(bots: BotView[], plugins: PluginsView | null): Promi
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
-  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
-  const client = {
-    request: vi.fn(async (command: { type: string; name?: string }) => {
-      if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
-      if (command.type === "card.page") return { url: "botling-card://page/1" };
-      if (command.type === "plugins.web") return { specs: [] };
-      if (command.type === "plugins.list") return { plugins: [] };
-      return { result: null };
-    }),
-    onEvent: () => () => {},
-  } as unknown as Client;
+  const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+  const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
+    if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
+    if (command.type === "card.page") return { url: "botling-card://page/1" };
+    if (command.type === "plugins.web") return { specs: [] };
+    if (command.type === "plugins.list") return { plugins: [] };
+    return { result: null };
+  }));
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   await act(async () => root.render(createElement(App, { client, store })));
   cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
   return ids(host.innerHTML);
 }
-const surfaces = () => ({ plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null, keybindings: [], ...(JSON.parse(read("kernel-goldens", "view-surfaces.json")) as Record<string, unknown>) }) as unknown as PluginsView;
+const surfaces = () => foreign<PluginsView>({ plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null, keybindings: [], ...(JSON.parse(read("kernel-goldens", "view-surfaces.json")) as Record<string, unknown>) });
 
 describe("the whole app page, drawn with every built-in plugin loaded, is the page the 2.x code drew", () => {
   it("app-dom: a manager bot with a chat, and no bot with no plugin list (test/fixtures/app-dom)", async () => {
@@ -197,21 +195,21 @@ describe("the whole app page, drawn with every built-in plugin loaded, is the pa
 // ---------------------------------------------------------------- the right panel and its takeover (bot-panel)
 
 const settledRow = (n: number): SubagentRowView => ({ id: `w${n}`, title: `Worker ${n}`, status: n === 2 ? "running" : "completed", head: "claude", startedAt: 1_000 + n, endedAt: n === 2 ? null : 2_000 + n, unsettledAt: null, settled: true, prompt: `Do job ${n}` });
-const panelMain = { id: "main", name: "Main bot", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "robot", subagentRows: [1, 2, 3, 4, 5, 6, 7].map(settledRow) } as unknown as BotView;
-const panelProject = { id: "site", name: "Site", role: "manager", heads: ["claude"], phase: "awake", working: true, approvals: 0, unread: 0, avatar: "square", subagentRows: [settledRow(1)] } as unknown as BotView;
+const panelMain = fake<BotView>({ id: "main", name: "Main bot", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "robot", subagentRows: [1, 2, 3, 4, 5, 6, 7].map(settledRow) });
+const panelProject = fake<BotView>({ id: "site", name: "Site", role: "manager", heads: ["claude"], phase: "awake", working: true, approvals: 0, unread: 0, avatar: "square", subagentRows: [settledRow(1)] });
 const waiting = [{ botId: "site", text: "Pick a color", messageId: "m1" }, { botId: "ghost", text: "Memory: ship it?", messageId: null }];
 const results = [{ label: "Report", url: "https://example.com/r" }, { label: "Artifact", url: "https://claude.ai/artifact/abc" }, { label: "Notes", url: "https://example.com/n" }, { label: "Fourth", url: "https://example.com/4" }];
 function panelProps(bot: BotView, over: Partial<RightPanelProps> = {}): RightPanelProps {
-  return {
+  return fake<RightPanelProps>({
     bot, bots: [panelMain, panelProject], waiting: { items: waiting, doing: { site: "Building the pages" } }, look: "original", status: { key: "working", text: "Working" },
     results, watching: null, collapsed: false, onSelect() {}, onIgnore() {}, onOpenResult() {}, onOpenSubagent() {}, onUnsettle() {}, onSettings() {}, onExpand() {},
     pluginSections: createElement("section", { className: "detail-section plugin-block" }, "Worktrees"),
     ...over,
-  } as unknown as RightPanelProps;
+  });
 }
 /** Mounts `node`, gives its markup and unmounts. */
 async function markupOf(node: ReturnType<typeof createElement>): Promise<string> {
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -221,11 +219,11 @@ async function markupOf(node: ReturnType<typeof createElement>): Promise<string>
   element.remove();
   return html;
 }
-const stubClient = (): Client => ({ request: vi.fn(async (command: { type: string; name?: string }) => (command.type === "plugins.list" ? { plugins: [] } : command.type === "plugins.web" ? { specs: [] } : command.type === "plugins.panel" ? { title: command.name, source: "", settings: {} } : command.type === "card.page" ? { url: "botling-card://page/1" } : { result: null })), onEvent: () => () => {} }) as unknown as Client;
+const stubClient = (): Client => fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => (command.type === "plugins.list" ? { plugins: [] } : command.type === "plugins.web" ? { specs: [] } : command.type === "plugins.panel" ? { title: command.name, source: "", settings: {} } : command.type === "card.page" ? { url: "botling-card://page/1" } : { result: null })));
 /** A client whose `card.page` answers one new page address per call, as the chat-header goldens were recorded. */
 function countingClient(): Client {
   let pages = 0;
-  return { request: vi.fn(async (command: { type: string; name?: string }) => (command.type === "plugins.list" ? { plugins: [] } : command.type === "plugins.panel" ? { title: command.name, source: "", settings: {} } : command.type === "card.page" ? { url: `botling-card://page/${++pages}` } : { result: null })), onEvent: () => () => {} } as unknown as Client;
+  return fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => (command.type === "plugins.list" ? { plugins: [] } : command.type === "plugins.panel" ? { title: command.name, source: "", settings: {} } : command.type === "card.page" ? { url: `botling-card://page/${++pages}` } : { result: null })));
 }
 const golden = (dir: string, file: string, markup: string) => expect(`<!-- ${file.replace(/\.html$/, "")} -->\n${ids(markup)}\n`).toBe(read(dir, file));
 
@@ -247,7 +245,7 @@ describe("the right panel, its takeover and the chat header, drawn with every bu
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     await act(async () => root.render(createElement(ChatHeaderViews, { client: countingClient(), views, botId: "B1" })));
     cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
     const same = (file: string) => expect(ids(host.innerHTML) + "\n").toBe(read("chat-header", file));
@@ -282,7 +280,7 @@ describe("the menus, drawn with every built-in plugin loaded", () => {
     const ACME = { plugin: "acme", menu: "bot/context" as const, command: "acme.sync", title: "Sync <acme> & co" };
     reconcileView(pluginsWithMenus([ZED, ACME]));
     await vi.waitFor(() => { expect(feedIds("menu/bot/context")).toEqual([ZED.command, ACME.command]); });
-    const bot = { id: "p1", name: "botling", role: "bot", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] } as unknown as BotView;
+    const bot = fake<BotView>({ id: "p1", name: "botling", role: "bot", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] });
     const props = { at: { x: 12, y: 34 }, onRemove() {}, onClose() {}, onTogglePin() {}, onRestart() {}, bot, pinned: false, commands: [{ command: ZED.command, title: ZED.title }, { command: ACME.command, title: ACME.title }], onCommand() {} };
     const html = renderToStaticMarkup(createElement(BotMenu, props as never));
     expect(html).toBe(read("sidebar", "menu.plugins.html").replace(/^<!-- [^\n]* -->\n/, "").replace(/\n$/, ""));
@@ -295,23 +293,20 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
   let element: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     element = document.createElement("div");
     document.body.append(element);
     root = createRoot(element);
     cleanups.push(async () => { await act(async () => root.unmount()); element.remove(); });
   });
-  const client = () => ({
-    request: vi.fn(async (command: { type: string }) => {
-      if (command.type === "plugins.panel") return { title: "t", source: "export const activate = () => {};", settings: {} };
-      if (command.type === "card.page") return { url: "botling-card://page/1" };
-      if (command.type === "plugins.web") return { specs: [] };
-      if (command.type === "settings.get" || command.type === "settings.set") return settingsView({});
-      throw new Error(`no stub for ${command.type}`);
-    }),
-    onEvent: () => () => {},
-  }) as unknown as Client;
+  const client = () => fakeClient(vi.fn(async (command: { type: string }) => {
+    if (command.type === "plugins.panel") return { title: "t", source: "export const activate = () => {};", settings: {} };
+    if (command.type === "card.page") return { url: "botling-card://page/1" };
+    if (command.type === "plugins.web") return { specs: [] };
+    if (command.type === "settings.get" || command.type === "settings.set") return settingsView({});
+    throw new Error(`no stub for ${command.type}`);
+  }));
   const q = (selector: string) => element.querySelector(selector);
   async function mountSheet(plugins: PluginsView | null, initialSection: SettingsSection = "general") {
     await act(async () => root.unmount());

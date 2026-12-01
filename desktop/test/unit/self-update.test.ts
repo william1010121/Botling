@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir } from "../helpers";
+import { tempDir, until } from "../helpers";
 import { ReleaseNotices, confirmHealthy, confirmHealthyWhen, installAndQuit, updateFolder, type NoticeBot } from "../../src/core/self-update";
 
 class FakeBot implements NoticeBot {
@@ -234,13 +234,14 @@ describe("the install script outlives the process that started it (spawnInstalle
       child.unref();
       setTimeout(() => {}, 60000);
     `], { stdio: ["ignore", out, out] });
-    for (let i = 0; i < 100 && !existsSync(join(dir, "pid")); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => existsSync(join(dir, "pid")) || null, { timeout: 5_000, every: 50, what: "the script's pid file" });
     const pid = Number(readFileSync(join(dir, "pid"), "utf8").trim());
     expect(pid).toBeGreaterThan(1);
+    const parentGone = new Promise<void>((resolve) => { parent.once("exit", () => resolve()); });
     parent.kill("SIGKILL");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await parentGone;
     expect(() => process.kill(pid, 0)).not.toThrow();
-    for (let i = 0; i < 100 && !readFileSync(logPath, "utf8").includes("survived"); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await until(() => readFileSync(logPath, "utf8").includes("survived") || null, { timeout: 10_000, every: 100, what: "the script to finish" });
     const log = readFileSync(logPath, "utf8");
     expect(log).toContain("survived");
     expect(log).toContain(`pgid ${pid}`);

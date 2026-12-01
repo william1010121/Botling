@@ -23,6 +23,7 @@ function send(from: HTMLIFrameElement | null, data: unknown, origin = "null") {
   window.dispatchEvent(new MessageEvent("message", { data, origin, source: (from?.contentWindow ?? null) as MessageEventSource | null }));
 }
 
+// CS-08: fixed delay kept — a zero-time macrotask yield (not a delay) that lets the broker's and chat plugin's promise chains answer before the next scripted message; the golden record pins the order.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const brokers: FrameBroker[] = [];
 afterEach(() => {

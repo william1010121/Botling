@@ -4,7 +4,6 @@ import { defineConfig } from "vitest/config";
 // Tests that exercise macOS-only machinery. They are not run elsewhere because the code under test
 // cannot run there (ditto, codesign, the Antigravity helper, a .app bundle's install script), not because they fail.
 const macOnly = [
-  "app-swap",
   "agy-mcp", "agy-acp", "agy-full-permission", "agy-runtime-settings", "agy-runtime-settings-core", "agy-workers",
 ].map((name) => `test/unit/${name}.test.ts`);
 

@@ -13,12 +13,13 @@ import { ProcessLedger } from "../../src/core/process/ledger";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex";
 import type { ProcessTreeAdapter, TerminateResult } from "../../src/core/process/tree";
 import { tempDir } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 function transport() {
   let rpc = 100;
   const processes: { child: ChildProcessWithoutNullStreams; writes: any[]; args: string[]; release(): void; survive(): void; terminateCalls: number }[] = [];
   const adapter: ProcessTreeAdapter = { platform: "test", verified: true, spawn(_command, args) {
-    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() }) as unknown as ChildProcessWithoutNullStreams;
+    const child = foreign<ChildProcessWithoutNullStreams>(Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() }));
     const pid = 10_000 + processes.length;
     const writes: any[] = [];
     child.stdin.on("data", chunk => { for (const line of String(chunk).trim().split("\n")) {
@@ -118,17 +119,17 @@ describe("Claude editor transport ownership", () => {
       approvalTimeoutMs: 60_000, idleMs: 60_000, interruptGraceMs: 10,
       headConfig() { throw new Error("No other CLI may launch"); }, prompts: () => botPrompts({ profile, engine: "codex" }),
       ledger: new ProcessLedger(join(root, "ledger.json")), emit() {}, log() {} });
-    (bot as any).head = head;
-    vi.spyOn(bot as any, "tellHead").mockImplementation(() => {});
-    for (const item of items.filter(item => item.kind.startsWith("subagent"))) (bot as any).onItem(head, item);
+    bot.head = head;
+    vi.spyOn(bot, "tellHead").mockImplementation(() => {});
+    for (const item of items.filter(item => item.kind.startsWith("subagent"))) bot.onItem(head, item);
     const feed = (item: Parameters<typeof head.session.componentEditorItem>[2]) => {
-      for (const output of head.session.componentEditorItem(task, 1, item)) if (output.kind === "item") (bot as any).onItem(head, output.item);
+      for (const output of head.session.componentEditorItem(task, 1, item)) if (output.kind === "item") bot.onItem(head, output.item);
     };
     try {
       feed({ kind: "toolUse", id: "call", tool: "Bash", title: "Run echo checked", detail: "echo checked", input: { command: "echo checked" }, parent: null });
       feed({ kind: "permissionDenied", toolUseId: "call", tool: "Bash", reason: "classifier blocked", confirmed: true });
-      const card = (bot as any).records.findLast((record: any) => record.permissionTool);
-      expect(card.choices.map((option: any) => option.action)).toEqual(["allowOnce", "alwaysAllow", "deny"]);
+      const card = bot.records.findLast(record => record.permissionTool)!;
+      expect(card.choices!.map(option => option.action)).toEqual(["allowOnce", "alwaysAllow", "deny"]);
       expect(bot.choose(card.id, choice)).toEqual({ accepted: true });
       const applied = processes[1].writes.filter(w => w.request?.subtype === "apply_flag_settings");
       if (choice === 0) {
@@ -138,11 +139,11 @@ describe("Claude editor transport ownership", () => {
         expect(applied).toEqual([]);
         expect(head.config.componentEditor?.launch?.allowRules).toBeUndefined();
       }
-      expect((bot as any).alwaysAllowed).toEqual([]); // Allow once never persists an always rule.
+      expect(bot.questions.alwaysAllowed).toEqual([]); // Allow once never persists an always rule.
     } finally {
       const ending = head.terminate();
       for (const process of processes) process.release();
-      (bot as any).head = null;
+      bot.head = null;
       await bot.shutdown({ tidy: false });
       await ending;
     }

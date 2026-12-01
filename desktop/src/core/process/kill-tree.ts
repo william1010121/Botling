@@ -34,19 +34,19 @@ export const systemDeps: ProcessDeps = {
 
 const withPlatform = (deps: ProcessDeps | undefined) => deps ?? systemDeps;
 
-const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+const code = (error: unknown) => (error as NodeJS.ErrnoException | null | undefined)?.code;
 
-/** Whether `pid` is a running process (one we may not signal still counts). */
+/** Whether `pid` may still be running. Only ESRCH confirms absence. */
 export function processAlive(pid: number, deps?: ProcessDeps): boolean {
   const { kill } = withPlatform(deps);
-  try { kill(pid, 0); return true; } catch (error) { return code(error) === "EPERM"; }
+  try { kill(pid, 0); return true; } catch (error) { return code(error) !== "ESRCH"; }
 }
 
 /** Whether the process group led by `pid` still has a member. Windows has no groups: the process itself. */
 export function groupAlive(pid: number, deps?: ProcessDeps): boolean {
   const d = withPlatform(deps);
   if (d.platform === "win32") return processAlive(pid, d);
-  try { d.kill(-pid, 0); return true; } catch (error) { return code(error) === "EPERM"; }
+  try { d.kill(-pid, 0); return true; } catch (error) { return code(error) !== "ESRCH"; }
 }
 
 /** Signal only an existing POSIX group; never fall back to a potentially reused PID. */

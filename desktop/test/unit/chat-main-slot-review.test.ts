@@ -46,8 +46,9 @@ describe("M7-07a review: the remembered tab", () => {
     watch.observe(page.host, { childList: true, subtree: true });
     const one = host();
     await act(async () => { await one.start(); });
-    await settle(() => { expect(rendererKernel.entries("app/main")).toHaveLength(1); expect(rendererKernel.entries("main/tab").length).toBeGreaterThan(0); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    // The plugin finished loading (active, its slots filled); the empty act then lets React commit what that load scheduled.
+    await settle(() => { expect(rendererKernel.state(CHAT_PLUGIN)).toBe("active"); expect(rendererKernel.entries("app/main")).toHaveLength(1); expect(rendererKernel.entries("main/tab").length).toBeGreaterThan(0); });
+    await act(async () => {});
     watch.disconnect();
     expect(pressed(page)).toBe(NOTE_TAB);
     expect(page.host.querySelector("iframe.main-tab-frame")).toBe(frame);

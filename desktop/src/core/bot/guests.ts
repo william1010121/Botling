@@ -4,13 +4,45 @@ import { attachmentsFolder, keep } from "../attachments";
 import type { Bot } from "../bot";
 import type { CardPick, Engine } from "../heads";
 import { savedQuestions } from "../questions";
+import type { HeadState } from "../store/bot-store";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type GuestAnswer, type Origin, type PresetTurnIds, type Turn } from "./types";
 import { sleep } from "./view-functions";
 
+/** What BotGuests needs from the `Bot` it belongs to (CB2): 23 members. `Bot` satisfies it by passing `this`. */
+export interface GuestsHost {
+  // the chat and its state
+  readonly records: ChatRecord[];
+  readonly problem: string | null;
+  readonly shuttingDown: boolean;
+  readonly tidying: boolean;
+  readonly session: Pick<HeadState, "sessionId">;
+  // turns: is it free, who is under way, and how a guest turn ends
+  readonly turn: Turn | null;
+  readonly deferred: Turn | null;
+  readonly queue: readonly Turn[];
+  readonly claimHold: object | null;
+  readonly turns: { close(): void; ignoreNext(): void };
+  newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn;
+  begin(turn: Turn, head?: AgentHead): void;
+  next(): void;
+  // questions: which are pending an answer elsewhere
+  readonly denialAsks: ReadonlyMap<string, unknown>;
+  readonly approvals: ReadonlyMap<string, unknown>;
+  readonly questions: { refuseIfClosed(): void };
+  // writing the chat
+  add(record: ChatRecord, options?: { archive?: boolean }): void;
+  changed(record: ChatRecord): void;
+  persist(soon?: boolean): void;
+  messageView(record: ChatRecord): MessageView;
+  bumpUnread(): void;
+  updated(): void;
+  readonly subagentRowBook: { rowsChanged(force?: boolean): void };
+}
+
 export class BotGuests {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
+  constructor(private readonly host: GuestsHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared names via `ctx`, Bot's own via `host` ----
   private get options(): BotOptions { return this.ctx.options; }
@@ -35,7 +67,6 @@ export class BotGuests {
   private get approvals() { return this.host.approvals; }
   private get turn() { return this.host.turn; }
   private get turns() { return this.host.turns; }
-  private get ignoreResults() { return this.host.ignoreResults; }
 
   private add(record: ChatRecord, options?: { archive?: boolean }) { return this.host.add(record, options); }
   private bumpUnread() { return this.host.bumpUnread(); }

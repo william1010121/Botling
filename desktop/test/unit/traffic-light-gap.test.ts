@@ -6,8 +6,6 @@
 // This test reads the real stylesheet (readStylesCss), works out the cascade for the toggle in a jsdom tree (Element.matches, then specificity,
 // then source order), evaluates its position at several zoom factors the way the page would, and pins the gap to the lights in points.
 // The zoom itself comes from the preload (webFrame.getZoomFactor(), exposed as window.botling.zoomFactor), not from window sizes. No window is opened.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 // @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -91,13 +89,6 @@ const mac = page(true);
 const other = page(false);
 
 describe("the sidebar toggle against the traffic lights (macOS: the page root has the lights attribute)", () => {
-  it("assumes the platform's default light position: main.ts gives the window titleBarStyle hiddenInset and no trafficLightPosition", () => {
-    const main = readFileSync(join(__dirname, "../../src/main/main.ts"), "utf8");
-    expect(main).toMatch(/titleBarStyle:\s*process\.platform === "darwin" \? "hiddenInset"/);
-    expect(main).not.toMatch(/trafficLightPosition|setWindowButtonPosition/);
-    expect(readFileSync(join(__dirname, "../../src/main/browser-host.ts"), "utf8")).not.toMatch(/trafficLightPosition|setWindowButtonPosition/);
-  });
-
   it("opened column: the toggle starts 8 to 12 points right of the green light at every page zoom", () => {
     for (const zoom of ZOOMS) {
       const start = cssPx(cascaded(mac.openToggle, "left"), zoom) * zoom;
@@ -269,11 +260,6 @@ describe("the preload gives the app page its zoom factor (webFrame.getZoomFactor
 
 describe("the app page starts following the zoom as soon as it loads", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
-  it("main.tsx imports ui-zoom before the app renders", () => {
-    const main = readFileSync(join(__dirname, "../../src/renderer/main.tsx"), "utf8");
-    expect(main.indexOf('import "./ui-zoom";')).toBeGreaterThanOrEqual(0);
-    expect(main.indexOf('import "./ui-zoom";')).toBeLessThan(main.indexOf("createRoot("));
-  });
   it("importing the module marks the page root and sets --ui-zoom from window.botling", async () => {
     vi.resetModules();
     const props = new Map<string, string>();

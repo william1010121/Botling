@@ -693,6 +693,7 @@ describe("a bot's note for plugins (the Note tab)", () => {
     await until(() => plugins.host.events.has("noteChanged"));
     const { mtime } = await ask("notes.read", { plugin: "note", bot: "main" });
     await ask("notes.write", { plugin: "note", bot: "main", text: "editor", base: mtime });
+    // CS-08: fixed delay kept — "the plugin's own write sends no noteChanged" is a quiet window; the real external write below is the marker that comes after it.
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(sent.filter((m) => m.method === "event")).toEqual([]);
     writeFileSync(file, "bot");

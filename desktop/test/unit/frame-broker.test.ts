@@ -31,6 +31,7 @@ function host(): PluginFrameHost & { calls: unknown[][]; commands: unknown[][]; 
   };
 }
 
+// CS-08: fixed delay kept — a zero-delay macrotask turn that drains pending microtasks/promise chains, not a time wait; callers assert the resulting state right after.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const brokers: FrameBroker[] = [];
 function broker(options?: ConstructorParameters<typeof FrameBroker>[1]) {

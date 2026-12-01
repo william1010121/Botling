@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { closeStore, openStore, type StoreDb } from "./store-open";
 import type { AgentRecord } from "./agent-registry";
 import { agyWindowOf } from "./agy-window";
 
@@ -167,11 +167,10 @@ interface Rows { generations: { idx: number; entry: Metadata }[]; steps: { idx: 
 /** The rows after the given rowids (-1: all), in one read transaction; null: no such file, or one this reader cannot read. */
 function readRows(file: string, after: { gen: number; step: number }): Rows | null {
   if (!existsSync(file)) return null;
-  let db: DatabaseSync | undefined;
+  let db: StoreDb | undefined;
   try {
     // Read only, with a short busy wait: a reader in WAL mode never blocks agy's writes.
-    db = new DatabaseSync(file, { readOnly: true });
-    db.exec("PRAGMA busy_timeout = 100");
+    db = openStore(file, { readOnly: true, pragmas: ["busy_timeout = 100"] });
     db.exec("BEGIN");
     const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(row => row.name));
     if (!tables.has("gen_metadata") && !tables.has("steps")) return null;
@@ -201,7 +200,7 @@ function readRows(file: string, after: { gen: number; step: number }): Rows | nu
     return null;
   } finally {
     try { db?.exec("COMMIT"); } catch { /* no transaction open */ }
-    try { db?.close(); } catch { /* closed */ }
+    closeStore(db);
   }
 }
 
@@ -224,14 +223,13 @@ export class AgyTurnUsage {
     const file = this.file();
     this.marked = false;
     if (!file || !existsSync(file)) { this.last = { gen: -1, step: -1 }; this.marked = true; return; }
-    let db: DatabaseSync | undefined;
+    let db: StoreDb | undefined;
     try {
-      db = new DatabaseSync(file, { readOnly: true });
-      db.exec("PRAGMA busy_timeout = 100");
+      db = openStore(file, { readOnly: true, pragmas: ["busy_timeout = 100"] });
       const max = (table: string) => { try { return Number((db!.prepare(`SELECT max(rowid) AS n FROM ${table}`).get() as { n: unknown }).n ?? -1); } catch { return -1; } };
       this.last = { gen: max("gen_metadata"), step: max("steps") };
       this.marked = true;
-    } catch { /* unread: take() gives nothing */ } finally { try { db?.close(); } catch { /* closed */ } }
+    } catch { /* unread: take() gives nothing */ } finally { closeStore(db); }
   }
   take(): AgyCall[] {
     const file = this.file();

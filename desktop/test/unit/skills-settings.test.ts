@@ -18,8 +18,8 @@ import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { SkillsSettings } from "../../src/renderer/SkillsSettings";
 import { botChoices, canShare, groupSkills, pendingCounts, runningNames, sharedOn } from "../../src/renderer/skills-model";
 import { skillsWords } from "../../src/renderer/skills-text";
-import type { Client } from "../../src/renderer/client";
 import { tempDir } from "../helpers";
+import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 
 const TYPES = ["skills.view", "skills.setBot", "skills.common", "skills.apply"] as const;
 const parse = (cmd: unknown) => parseInbound({ v: 10, id: "a", cmd }).ok;
@@ -137,10 +137,10 @@ const baseView = (over: Record<string, unknown> = {}) => ({
 
 async function mount(component: any, props: Record<string, unknown>) {
   const el = document.createElement("div");
-  const root = createRoot(el); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(el); setReactActEnvironment(true);
   await act(async () => root.render(createElement(component, props)));
   await act(async () => {});
-  return { el, done: async () => { await act(async () => root.unmount()); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; } };
+  return { el, done: async () => { await act(async () => root.unmount()); setReactActEnvironment(false); } };
 }
 const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => (el as HTMLElement).click()); };
 const button = (el: HTMLElement, text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === text);
@@ -156,7 +156,7 @@ describe("Settings → Skills page", () => {
     }, {
       ...view.skills[2], availableFrom: { claude: ["botling.report"] },
     }];
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ ...view, skills, codexChecked: true }) } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => ({ ...view, skills, codexChecked: true })) });
     try {
       const rows = [...m.el.querySelectorAll("tbody tr")];
       expect(rows).toHaveLength(2);
@@ -172,7 +172,7 @@ describe("Settings → Skills page", () => {
   });
 
   it.each([undefined, false])("labels unconfirmed Codex availability unknown (%s) and exposes the description on hover", async codexChecked => {
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView({ codexChecked }) } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => baseView({ codexChecked })) });
     try {
       const row = m.el.querySelector("tbody tr")!;
       const codex = row.querySelectorAll(".skill-cell-engine")[1]!.firstElementChild!;
@@ -185,7 +185,7 @@ describe("Settings → Skills page", () => {
   });
 
   it("lists the skills by category, with the shared switch on only for shared ones, and none for a plugin's", async () => {
-    const m = await mount(SkillsSettings, { client: { request: async () => baseView() } as unknown as Client, lang: "en" });
+    const m = await mount(SkillsSettings, { client: fakeClient(async () => baseView()), lang: "en" });
     try {
       await click(button(m.el, words.lib.sharedList));
       const headings = [...m.el.querySelectorAll("h3")].map((h) => h.textContent);
@@ -199,11 +199,11 @@ describe("Settings → Skills page", () => {
 
   it("a switch sends one common command with the new value and shows the pending mark the core answers with", async () => {
     const calls: Req[] = [];
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => {
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => {
       calls.push(cmd);
       if (cmd.type === "skills.common") return baseView({ skills: baseView().skills.map((s) => (s.name === cmd.skill ? { ...s, pending: "add" } : s)), pending: { add: [cmd.skill], remove: [], whenIdle: false }, running: [{ id: "A", name: "Alpha" }] });
       return baseView();
-    } } as unknown as Client });
+    }) });
     try {
       await click(button(m.el, words.lib.sharedList));
       await click(toggle(m.el, words.sharedToggle("colab-ops")));
@@ -219,7 +219,7 @@ describe("Settings → Skills page", () => {
   it("with bots running, asks before applying: names them, and sends `now` with exactly the ones it showed", async () => {
     const calls: Req[] = [];
     const pending = baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false }, running: [{ id: "A", name: "Alpha" }, { id: "B", name: "Beta" }] });
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => { calls.push(cmd); return cmd.type === "skills.apply" && cmd.mode === "now" ? baseView() : pending; } } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => { calls.push(cmd); return cmd.type === "skills.apply" && cmd.mode === "now" ? baseView() : pending; }) });
     try {
       expect(m.el.textContent).toContain(words.runningNow("Alpha, Beta"));
       await click(button(m.el, words.applyNow));
@@ -234,7 +234,7 @@ describe("Settings → Skills page", () => {
   it("apply when idle and cancel are their own commands", async () => {
     const calls: Req[] = [];
     const pending = baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false }, running: [{ id: "A", name: "Alpha" }] });
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => { calls.push(cmd); return cmd.type === "skills.apply" && cmd.mode === "whenIdle" ? { ...pending, pending: { ...pending.pending, whenIdle: true } } : pending; } } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => { calls.push(cmd); return cmd.type === "skills.apply" && cmd.mode === "whenIdle" ? { ...pending, pending: { ...pending.pending, whenIdle: true } } : pending; }) });
     try {
       await click(button(m.el, words.applyWhenIdle));
       expect(calls.at(-1)).toEqual({ type: "skills.apply", mode: "whenIdle" });
@@ -248,11 +248,11 @@ describe("Settings → Skills page", () => {
   it("a double tap sends one command; a refused apply is shown and the page looks again", async () => {
     let release: (value: unknown) => void = () => {};
     const calls: Req[] = [];
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => {
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => {
       calls.push(cmd);
       if (cmd.type === "skills.common") return new Promise((resolve) => { release = resolve; });
       return baseView();
-    } } as unknown as Client });
+    }) });
     try {
       await click(button(m.el, words.lib.sharedList));
       const box = toggle(m.el, words.sharedToggle("colab-ops"))!;
@@ -261,10 +261,10 @@ describe("Settings → Skills page", () => {
       await act(async () => release(baseView()));
     } finally { await m.done(); }
 
-    const m2 = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => {
+    const m2 = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => {
       if (cmd.type === "skills.apply") throw Object.assign(new Error("A bot has started working since you looked: Gamma. Look again."), { error: { message: "A bot has started working since you looked: Gamma. Look again." } });
       return baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false }, running: [{ id: "A", name: "Alpha" }] });
-    } } as unknown as Client });
+    }) });
     try {
       await click(button(m2.el, words.applyNow)); await click(button(m2.el, words.applyConfirm));
       expect(m2.el.querySelector('[role="alert"]')?.textContent).toContain("Look again");
@@ -275,14 +275,14 @@ describe("Settings → Skills page", () => {
   it("a green toast tells what applied by itself while the page was open, and Dismiss hides it", async () => {
     const at = Date.now() + 10;
     const applied = baseView({ lastApplied: { at, add: ["colab-ops"], remove: [], failed: [], bots: 2, auto: true } });
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => applied } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => applied) });
     try {
       expect(m.el.querySelector(".plugins-toast")?.textContent).toContain(words.toast(1, 0, 2));
       await click(button(m.el, words.dismiss));
       expect(m.el.querySelector(".plugins-toast")).toBeNull();
     } finally { await m.done(); }
     // What was applied before the page opened is not announced.
-    const old = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView({ lastApplied: { at: 5, add: ["x"], remove: [], failed: [], bots: 1, auto: true } }) } as unknown as Client });
+    const old = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => baseView({ lastApplied: { at: 5, add: ["x"], remove: [], failed: [], bots: 1, auto: true } })) });
     try { expect(old.el.querySelector(".plugins-toast")).toBeNull(); } finally { await old.done(); }
   });
 
@@ -291,7 +291,7 @@ describe("Settings → Skills page", () => {
     try {
       let answer = baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: true }, running: [{ id: "A", name: "Alpha" }] });
       const views: number[] = [];
-      const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => { if (cmd.type === "skills.view") views.push(Date.now()); return answer; } } as unknown as Client });
+      const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => { if (cmd.type === "skills.view") views.push(Date.now()); return answer; }) });
       try {
         await click(button(m.el, words.lib.sharedList));
         expect(views).toHaveLength(1);
@@ -313,16 +313,16 @@ describe("Settings → Skills page", () => {
       await act(async () => { vi.advanceTimersByTime(9_000); });
       expect(views).toHaveLength(before);
       // Nothing pending from the start: it never looks again by itself.
-      const quiet = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView() } as unknown as Client });
+      const quiet = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => baseView()) });
       try { expect(vi.getTimerCount()).toBe(0); } finally { await quiet.done(); }
     } finally { vi.useRealTimers(); }
   });
 
   it("an answer that is not a skills view is not drawn: the page says skills are unavailable", async () => {
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => ({ engineDefaults: {} })) });
     try { expect(m.el.textContent).toContain(words.unavailable); expect(m.el.querySelector("input")).toBeNull(); } finally { await m.done(); }
     // A command whose answer is not a view keeps the view there is and says so.
-    const m2 = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => (cmd.type === "skills.common" ? { nope: true } : baseView()) } as unknown as Client });
+    const m2 = await mount(SkillsSettings, { lang: "en", client: fakeClient(async (cmd: Req) => (cmd.type === "skills.common" ? { nope: true } : baseView())) });
     try {
       await click(button(m2.el, words.lib.sharedList));
       await click(toggle(m2.el, words.sharedToggle("colab-ops")));
@@ -332,7 +332,7 @@ describe("Settings → Skills page", () => {
   });
 
   it("speaks Traditional Chinese", async () => {
-    const m = await mount(SkillsSettings, { client: { request: async () => baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false } }) } as unknown as Client, lang: "zh-Hant" });
+    const m = await mount(SkillsSettings, { client: fakeClient(async () => baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false } })), lang: "zh-Hant" });
     try { await click(button(m.el, "共用設定")); expect(m.el.textContent).toContain("待套用"); expect(m.el.textContent).toContain("瀏覽器"); } finally { await m.done(); }
   });
 });
@@ -342,12 +342,12 @@ describe("a bot's Skills block", () => {
   it("lists what only this bot could have, says the shared ones once, and gives or takes one with a single command", async () => {
     const calls: Req[] = [];
     let special: string[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, onOpenSkills: () => calls.push({ type: "open" }), client: { request: async (cmd: Req) => {
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, onOpenSkills: () => calls.push({ type: "open" }), client: fakeClient(async (cmd: Req) => {
       calls.push(cmd);
       if (cmd.type === "skills.setBot") special = cmd.on ? [...special, cmd.skill] : special.filter((n) => n !== cmd.skill);
       const view = baseView();
       return { ...view, bots: view.bots.map((b) => (b.id === "A" ? { ...b, special } : b)) };
-    } } as unknown as Client });
+    }) });
     try {
       expect(m.el.textContent).toContain("ego-browser"); // the shared one, said once
       expect(toggle(m.el, words.botToggle("ego-browser"))).toBeNull();
@@ -369,7 +369,7 @@ describe("a bot's Skills block", () => {
   it("at the most, the switches that are off cannot be turned on; a name no source has can still be taken away", async () => {
     const twelve = Array.from({ length: 12 }, (_, i) => `s${i}`);
     const view = baseView();
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async () => ({ ...view, bots: [{ ...view.bots[0]!, special: [...twelve.slice(0, 11), "lost-one"] }] }) } as unknown as Client });
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async () => ({ ...view, bots: [{ ...view.bots[0]!, special: [...twelve.slice(0, 11), "lost-one"] }] })) });
     try {
       expect(toggle(m.el, words.botToggle("colab-ops"))!.disabled).toBe(true);
       expect(toggle(m.el, words.botToggle("lost-one"))!.disabled).toBe(false);
@@ -381,11 +381,11 @@ describe("a bot's Skills block", () => {
   it("a double tap gives once: one command while the first is under way", async () => {
     let release: (value: unknown) => void = () => {};
     const calls: Req[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async (cmd: Req) => {
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async (cmd: Req) => {
       calls.push(cmd);
       if (cmd.type === "skills.setBot") return new Promise((resolve) => { release = resolve; });
       return baseView();
-    } } as unknown as Client });
+    }) });
     try {
       const box = toggle(m.el, words.botToggle("colab-ops"))!;
       await act(async () => { box.click(); box.click(); });
@@ -396,10 +396,10 @@ describe("a bot's Skills block", () => {
 
   it("a refused give is reported through onProblem", async () => {
     const problems: (string | null)[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: (p: string | null) => problems.push(p), client: { request: async (cmd: Req) => {
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: (p: string | null) => problems.push(p), client: fakeClient(async (cmd: Req) => {
       if (cmd.type === "skills.setBot") throw new Error("A bot has at most 12 special skills.");
       return baseView();
-    } } as unknown as Client });
+    }) });
     try {
       await click(toggle(m.el, words.botToggle("colab-ops")));
       expect(problems.at(-1)).toContain("at most 12");
@@ -407,24 +407,24 @@ describe("a bot's Skills block", () => {
   });
 
   it("shows nothing for an answer that is not a skills view (a client that answers every command alike)", async () => {
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client });
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async () => ({ engineDefaults: {} })) });
     try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
   });
 
   it("a bot's settings show the block only when the bot has a Claude head", async () => {
     const botView = (engines: string[]) => ({ botId: "A", engines, primary: null, primaryEffective: engines[0], model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, codexModel: null });
     for (const [engines, shown] of [[["claude"], true], [["codex", "claude"], true], [["codex"], false], [["agy"], false]] as const) {
-      const m = await mount(BotSettings, { bot: { id: "A", heads: engines } as any, settings: settingsView({}), client: { request: async (cmd: Req) => {
+      const m = await mount(BotSettings, { bot: { id: "A", heads: engines }, settings: settingsView({}), client: fakeClient(async (cmd: Req) => {
         if (cmd.type === "bot.settings") return botView([...engines]);
         if (cmd.type === "skills.view") return baseView();
         return { models: [], status: "error", source: "", message: "x" };
-      } } as unknown as Client });
+      }) });
       try { expect(!!toggle(m.el, words.botToggle("colab-ops")), engines.join("+")).toBe(shown); } finally { await m.done(); }
     }
   });
 
   it("shows nothing for a bot the view does not know", async () => {
-    const m = await mount(BotSkills, { botId: "ZZZ", lang: "en", onProblem: () => {}, client: { request: async () => baseView() } as unknown as Client });
+    const m = await mount(BotSkills, { botId: "ZZZ", lang: "en", onProblem: () => {}, client: fakeClient(async () => baseView()) });
     try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
   });
 });

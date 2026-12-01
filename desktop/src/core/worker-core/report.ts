@@ -2,7 +2,7 @@
 // Antigravity coordinators get the <app_task_result> message, Codex coordinators the JSON tool output, both from one
 // `WorkerReport`. Escaping and the length limit live only here. Status words stay the ones coordinators already know
 // (`wireStatus`: done → "completed").
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import type { Engine } from "../heads";
 import type { RunStatus } from "./classify";
 
@@ -33,7 +33,7 @@ export function workerReportText(w: { id: string; run: number; engine: Engine; s
 }
 
 /** A run report of a worker another bot owns: the host's `workerReport` item, for the app to route. */
-export function ownedWorkerReport(w: { id: string; run: number; engine: Engine; status: string; report: string }): Extract<CodexItem, { kind: "workerReport" }> {
+export function ownedWorkerReport(w: { id: string; run: number; engine: Engine; status: string; report: string }): Extract<HeadItem, { kind: "workerReport" }> {
   return { kind: "workerReport", id: w.id, run: w.run, engine: w.engine, status: w.status, report: cut(w.report) };
 }
 

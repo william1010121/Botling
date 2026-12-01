@@ -110,7 +110,7 @@ describe("botling.openFile wiring (plugins.openLink with preview)", () => {
     expect(block).toMatch(/openReport\(/);
   });
   it("main opens the report view only for the page the core named, and falls back to the file's app", () => {
-    const main = read("src/main/main.ts");
+    const main = read("src/main/commands/links.ts");
     const open = main.slice(main.indexOf("async function openPluginLink"), main.indexOf("async function openLink("));
     expect(open).toContain('pluginLinkRoute(target, cmd.preview === true) === "preview"');
     expect(open).toContain("reportPreviewURL(target.path)");

@@ -10,10 +10,11 @@
 import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
-import { AgyAcpHead } from "../agent/agy-acp";
+import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
-import { CodexHead, type CodexItem } from "../agent/codex";
+import { CodexHead, type HeadItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
 import { isBotTool, type BotToolName, type ToolCaller } from "../bot-tools";
@@ -65,9 +66,12 @@ export class BotHead {
   private ensureClaudeWorkers(): ClaudeWorkers { return this.host.ensureClaudeWorkers(); }
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private next() { this.host.next(); }
-  private onExit(head: AgentHead, exit: HeadExit) { this.host.onExit(head, exit); }
-  private onItem(head: AgentHead, item: CodexItem) { this.host.onItem(head, item); }
-  private onWorkerOutput(item: CodexItem) { this.host.onWorkerOutput(item); }
+  private onExit(head: AgentHead, exit: HeadExit) {
+    if (exit.groupUnconfirmed && head.groupConfirmedGone) this.retiringAcp = head;
+    this.host.onExit(head, exit);
+  }
+  private onItem(head: AgentHead, item: HeadItem) { this.host.onItem(head, item); }
+  private onWorkerOutput(item: HeadItem) { this.host.onWorkerOutput(item); }
   private prompts(): BotPrompts { return this.host.prompts(); }
   private promptHash(): string { return this.host.promptHash(); }
   private routinesTool(args: Record<string, unknown>) { return this.host.routines.routinesTool(args); }
@@ -84,6 +88,7 @@ export class BotHead {
 
   // ---- Fields owned here (`Bot` reads and writes them through accessors) ----
   head: AgentHead | null = null;
+  private retiringAcp?: AgentHead;
   startupActive = false;
   /** Tidying memory.md before it sleeps. */
   tidying = false;
@@ -127,7 +132,7 @@ export class BotHead {
    * of it is warm, so even that starts afresh. Unknown age (null) forces nothing.
    */
   cacheCold(adopted = this.adoptedSession): boolean {
-    if (this.engine !== "claude" || !this.session.started || this.briefing || this.lastModelAt === null) return false;
+    if (!capabilitiesOf(this.engine).promptCacheWindow || !this.session.started || this.briefing || this.lastModelAt === null) return false;
     return Date.now() - this.lastModelAt > (adopted ? CACHE_TTL_MS : WARM_WINDOW_MS);
   }
 
@@ -162,7 +167,15 @@ export class BotHead {
 
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
+    if (this.retiringAcp) {
+      if (!this.retiringAcp.groupConfirmedGone?.()) throw new Error(AGY_GROUP_UNCONFIRMED);
+      this.options.ledger.forget(this.retiringAcp.pid);
+      this.retiringAcp = undefined;
+    }
+    if (this.head?.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
+    if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
+    if (this.host.settings.retiringHead) throw new ContractError("conflict", "The previous head's process tree has not finished.");
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();
     this.requireEngineRoute(this.engine, this.owner.engine);
@@ -175,7 +188,7 @@ export class BotHead {
     // them again on session/load, so only claude is told apart.
     const adopted = this.adoptedSession;
     this.adoptedSession = false;
-    if (this.engine === "claude" && this.session.started && !this.briefing && (this.freshSessionPending || (!adopted && this.session.promptHash !== this.promptHash()))) {
+    if (capabilitiesOf(this.engine).launchPromptFixed && this.session.started && !this.briefing && (this.freshSessionPending || (!adopted && this.session.promptHash !== this.promptHash()))) {
       this.newSession();
       this.startedFresh = true;
       this.owner.add({ id: newId(), role: "divider", text: PROMPT_SESSION_DIVIDER, date: toSwiftDate() });
@@ -237,9 +250,13 @@ export class BotHead {
     head.start();
     this.attach(head);
     // Workers it hosts for another bot: their host learns who owns them before any report goes out (a move made while it slept).
-    if (this.engine !== "claude") this.syncWorkerOwners();
+    if (capabilitiesOf(this.engine).workersRunIn === "head") this.syncWorkerOwners();
     this.sessionCost = { last: 0 };
-    if (head.pid > 0) this.options.ledger.record(head.pid);
+    // ACP registers before its first RPC and takes ownership of registration failure itself.
+    if (head.pid > 0 && !head.capabilities.registersOwnPid) {
+      try { this.options.ledger.record(head.pid); }
+      catch { this.log(`could not record head pid ${head.pid} for crash cleanup`); }
+    }
     this.log(`head started pid ${head.pid} session ${this.session.sessionId}${resume ? " (resumed)" : " (new)"}`);
     this.store.saveHead(this.session);
     this.updated();
@@ -310,7 +327,7 @@ export class BotHead {
 
   /** A new session for the next wake (after a sleep, or a resume claude no longer had). */
   newSession() {
-    if (this.engine === "agy" && !this.readOnly) {
+    if (capabilitiesOf(this.engine).keepsConversationRecord && !this.readOnly) {
       this.store.saveSetting("agyConversation", undefined);
       this.store.saveSetting("agyRecovery", undefined);
     }
@@ -385,7 +402,7 @@ export class BotHead {
     this.tidyStart();
     try {
       let reply = await this.internal(text, timeoutMs, briefed);
-      while (this.engine === "codex" && reply !== null && this.head === head && head.running && (this.managedPending || this.turn) && Date.now() < deadline) {
+      while (capabilitiesOf(this.engine).reportTurnFollowsTidy && reply !== null && this.head === head && head.running && (this.managedPending || this.turn) && Date.now() < deadline) {
         reply = await new Promise<string | null>((resolve) => {
           const timer = Number.isFinite(deadline) ? setTimeout(() => { this.tidyFollowUp = null; resolve(null); }, Math.max(0, deadline - Date.now())) : undefined;
           this.tidyFollowUp = (text) => { clearTimeout(timer); this.tidyFollowUp = null; resolve(text); };

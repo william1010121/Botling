@@ -12,6 +12,10 @@ import type { HostCommand } from "./plugins/host-client";
 import { UtilityHostLauncher, type PortLike } from "./plugins/utility-host";
 import { StartupMarks } from "../startup-marks";
 import { coreProcessOptions, envNumber as number, plainHostNode } from "./core-process";
+import { logCore as log } from "./core-log";
+import { disposeAppRuntime } from "./effect/runtime";
+import { setTimeout as wait } from "node:timers/promises";
+import { installSignalHandlers } from "./main-signals";
 
 const dataDir = resolve(process.env.BOTLING_DATA_DIR ?? join(process.cwd(), ".data"));
 type ParentPort = { postMessage(message: unknown): void; on(event: "message", fn: (event: { data: unknown; ports?: PortLike[] }) => void): void };
@@ -20,7 +24,6 @@ const parentPort = (process as unknown as { parentPort?: ParentPort }).parentPor
 const emit: (message: Outbound) => void = parentPort
   ? (message) => parentPort.postMessage(message)
   : (message) => process.stdout.write(JSON.stringify(message) + "\n");
-const log = (line: string) => process.stderr.write(`[core] ${line}\n`);
 
 // One core per data folder (store/data-dir-lock.ts), taken before any store is read. Another core
 // that owns it: this one exits untouched, and main does not restart it. A core that finds its folder
@@ -125,6 +128,7 @@ function swapControl(data: { botling?: unknown; id?: unknown; timeoutMs?: unknow
   return true;
 }
 
+let stdinLines: ReturnType<typeof createInterface> | undefined;
 if (parentPort) {
   parentPort.on("message", (event) => {
     // Main's answer to a seal/open request (safeStorage), never a contract message.
@@ -153,6 +157,7 @@ if (parentPort) {
   });
 } else {
   const lines = createInterface({ input: process.stdin });
+  stdinLines = lines;
   lines.on("line", (line) => {
     if (!line.trim()) return;
     let value: unknown;
@@ -165,20 +170,6 @@ if (parentPort) {
     if (value && typeof value === "object" && swapControl(value as { botling?: unknown }, (message) => process.stdout.write(JSON.stringify(message) + "\n"))) return;
     core.receive(value);
   });
-  lines.on("close", () => quit());
 }
 
-let quitting = false;
-const quit = () => {
-  if (quitting) return;
-  quitting = true;
-  void core.shutdown().then(
-    () => process.exit(0),
-    error => {
-      try { process.stderr.write(`core shutdown failed: ${String(error)}${error?.cause ? `; cause: ${String(error.cause)}` : ""}\n`); }
-      finally { process.exit(1); }
-    },
-  );
-};
-process.on("SIGTERM", quit);
-process.on("SIGINT", quit);
+const quit = installSignalHandlers({ core, disposeAppRuntime, log, wait, process, input: stdinLines });

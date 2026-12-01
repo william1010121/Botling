@@ -4,7 +4,7 @@
 // `pre-migration` and manual backups are not affected. The copy is SQLite's online backup from its own read connection, so the writer keeps committing meanwhile.
 // One backup at a time; `stop` waits for one under way, so the store is never closed under it.
 import { rmSync } from "node:fs";
-import { listBackups, newestBackup, stampTime } from "./store";
+import { listBackups, newestBackup, stampTime } from "./store/backup";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** The first check after start: late enough not to slow a start, early enough for a server started each morning. */

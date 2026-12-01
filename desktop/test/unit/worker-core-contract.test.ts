@@ -8,7 +8,7 @@
 // (replay.ts `referenceRegistration`, claude stream-json) also runs on the claude and editor recordings, so the
 // harness and the contract are exercised on their own; replay.ts's header shows how to write a registration.
 // test:changed runs this suite when replay.ts, an adapter-*.ts or an engine's worker code changes (claude-workers.ts,
-// agy-workers.ts, agy-acp.ts, codex.ts, component-editor.ts, stream.ts) or anything under src/core/worker-core.
+// agy-workers.ts, agy-acp-head.ts, agy-acp-protocol.ts, codex.ts, component-editor.ts, stream.ts) or anything under src/core/worker-core.
 //
 // The three historical bugs must turn it red for EVERY engine (spec §5.3 acceptance). WORKER_CONTRACT_BUG puts them
 // back at the shared seams, without editing code:
@@ -21,7 +21,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import {
   agentState, chipStatus, deniedNote, NO_REPORT, STOPPED_REPORT, stepFailed, subagentStatus, UNRESOLVED_REPORT, workerRequestId,
   type WorkerEvent, type WorkerLedgerRecord,
@@ -73,8 +73,8 @@ const fixturesOf = (engine: string, scenario: string): Fixture[] | null => {
   try { return loadFixtures(engine, scenario); } catch { return null; }
 };
 /** The worker's own items (its steps, ids and counters). */
-const own = (items: CodexItem[], id: string) => items.filter((item: any) => item.parent === id || item.id === id || item.request?.scope === id || item.workerId === id);
-const kinds = (items: CodexItem[], kind: string) => items.filter((item) => item.kind === kind) as any[];
+const own = (items: HeadItem[], id: string) => items.filter((item: any) => item.parent === id || item.id === id || item.request?.scope === id || item.workerId === id);
+const kinds = (items: HeadItem[], kind: string) => items.filter((item) => item.kind === kind) as any[];
 const per = <T>(value: T | T[] | undefined, i: number): T | undefined => (Array.isArray(value) ? value[i] : value);
 const record = (r: ReplayResult, id: string) => r.ledger.find((x) => x.id === id)!;
 const re = (pattern: string) => new RegExp(pattern, "s");

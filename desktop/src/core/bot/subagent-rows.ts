@@ -8,8 +8,16 @@ import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { BotContext } from "./context";
 import type { BotOptions } from "./types";
 
+/** What `BotSubagentRows` borrows from the `Bot` it belongs to (and, as the primary, from the bot it serves): exactly these members. */
+export type SubagentRowsHost = Readonly<Pick<Bot, "records" | "readOnly" | "shuttingDown" | "updated">> & {
+  readonly head: Pick<NonNullable<Bot["head"]>, "running"> | null;
+  readonly delivery: Pick<Bot["delivery"], "queueNote">;
+  readonly recordsBook: Pick<Bot["recordsBook"], "lastRows">;
+  readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
+};
+
 export class BotSubagentRows {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
+  constructor(private readonly host: SubagentRowsHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared context (`ctx`) ----
   private get options(): BotOptions { return this.ctx.options; }
@@ -19,7 +27,7 @@ export class BotSubagentRows {
   private get members(): Bot[] { return this.ctx.members; }
   private log(line: string) { this.ctx.log(line); }
 
-  // ---- Bridge: names on `Bot` (`host`) ----
+  // ---- Bridge: names on the host (`SubagentRowsHost`) ----
   private get records(): ChatRecord[] { return this.host.records; }
   private get readOnly(): boolean { return this.host.readOnly; }
   private get shuttingDown(): boolean { return this.host.shuttingDown; }

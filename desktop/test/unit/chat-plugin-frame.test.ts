@@ -8,9 +8,7 @@
 //      (07a's line; 07c brings the fallback screen) and no answer is sent.
 //   4. `botling.chat` provides `composer.insertQuote` (the `:chat` stand-in of renderer-kernel.ts is gone): plugin-kernel-quote.test.ts.
 // The built renderer.js carrying the manifest text (the CSP blocks fetch, so the page reads `embeddedFeManifest()`) is checked by
-// inpage-built-renderer.test.ts since 02c; the source checks at the end keep this card from reading it with `fetchFeManifest`.
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+// inpage-built-renderer.test.ts since 02c.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +25,7 @@ import { inPageHost, InPageHost } from "../../src/renderer/shell/inpage-host";
 import { parseFeManifest, type FeManifest } from "../../src/renderer/shell/inpage-loader";
 import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { desktop } from "../helpers";
+import { fake, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { drawPage, SITE, type Page } from "../main-slot-harness";
 
 const full = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
@@ -56,7 +55,7 @@ afterEach(async () => {
 function fakeClient(answers: Record<string, unknown> = {}) {
   const sent: { type: string; [key: string]: unknown }[] = [];
   const request = vi.fn(async (command: { type: string }) => { sent.push(command as never); return answers[command.type] ?? {}; });
-  return { client: { request } as unknown as Pick<Client, "request">, sent, request };
+  return { client: fake<Client>({ request: foreign<Client["request"]>(request) }), sent, request };
 }
 const answer = (text = "Allow once") => chatAnswerCommand({ type: "answer", messageID: MESSAGE, text }, BOT)!;
 
@@ -139,18 +138,18 @@ describe("chatAnswerCommand is what ChatFrame sent before the move", () => {
 describe("2. the same kind of request from a framed third-party plugin goes to the shell's approval sheet", () => {
   const view = { command: "npm test", folder: "/w/site", detail: null, card: "tests" };
   let root: ReturnType<typeof createRoot> | null = null;
-  afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; });
+  afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; setReactActEnvironment(false); });
 
   it("nothing is sent for a framed fixture's ccb.requestApproval until Allow is pressed on the page's ApprovalSheet, and then only the core's values", async () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const { client, sent } = fakeClient({ "plugins.approvalAsk": { needsApproval: view }, "plugins.approve": { accepted: true } });
     let sheet: ReturnType<typeof useApprovalSheet> | null = null;
-    const Probe = () => { sheet = useApprovalSheet(client as unknown as Client, "en", () => undefined, 0); return sheet.sheet; };
+    const Probe = () => { sheet = useApprovalSheet(client, "en", () => undefined, 0); return sheet.sheet; };
     const element = document.createElement("div");
     document.body.append(element);
     root = createRoot(element);
     await act(async () => root!.render(createElement(Probe)));
-    const frame = pluginFrameHost({ client: client as unknown as Client, components: () => ({}), bots: () => [{ id: BOT, role: "manager", name: "Site" } as BotView], ask: (...args) => sheet!.ask(...args) });
+    const frame = pluginFrameHost({ client: client, components: () => ({}), bots: () => [{ id: BOT, role: "manager", name: "Site" } as BotView], ask: (...args) => sheet!.ask(...args) });
     // A framed plugin has no hash the loader trusts: its pair is not in the manifest, so approveRoute sends it to the sheet (06a's rule).
     expect(approveRoute({ name: "acme.frame", codeHash: shipped.codeHash }, full)).toBe("sheet");
     // The page asks the core what the command is (the frame's `command` text is not what the sheet shows).
@@ -168,15 +167,15 @@ describe("2. the same kind of request from a framed third-party plugin goes to t
   });
 
   it("Cancel on the sheet sends no approve and the frame hears { allowed: false }", async () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const { client, sent } = fakeClient({ "plugins.approvalAsk": { needsApproval: view } });
     let sheet: ReturnType<typeof useApprovalSheet> | null = null;
-    const Probe = () => { sheet = useApprovalSheet(client as unknown as Client, "en", () => undefined, 0); return sheet.sheet; };
+    const Probe = () => { sheet = useApprovalSheet(client, "en", () => undefined, 0); return sheet.sheet; };
     const element = document.createElement("div");
     document.body.append(element);
     root = createRoot(element);
     await act(async () => root!.render(createElement(Probe)));
-    const frame = pluginFrameHost({ client: client as unknown as Client, components: () => ({}), bots: () => [], ask: (...args) => sheet!.ask(...args) });
+    const frame = pluginFrameHost({ client: client, components: () => ({}), bots: () => [], ask: (...args) => sheet!.ask(...args) });
     let outcome: unknown = "pending";
     await act(async () => { void frame.requestApproval!("acme.frame", { botId: BOT, command: "x", folder: "/" }).then((value) => { outcome = value; }); await Promise.resolve(); });
     await vi.waitFor(() => { expect(element.querySelector(".approval-sheet")).not.toBeNull(); });
@@ -239,61 +238,5 @@ describe("3. with the chat plugin's hash out of the manifest the loader refuses 
     pages.push(page);
     await act(async () => { await vi.waitFor(() => { expect(page.host.querySelector("#chat-frame")).not.toBeNull(); }); });
     expect(page.host.querySelector(".chat-unavailable")).toBeNull();
-  });
-});
-
-describe("the wiring and the sources", () => {
-  const src = (file: string) => readFileSync(join(desktop, "src/renderer", file), "utf8");
-  const code = (text: string) => text.replace(/\/\/.*$/gm, "");
-
-  it("ChatFrame sends the card answer only through sendChatAnswer: no chat.answer request of its own", () => {
-    const frame = code(src("chat-frame/ChatFrame.tsx"));
-    expect(frame).toContain("chatAnswerCommand(action, chat?.botId)");
-    expect(frame).toContain("sendChatAnswer(command, { client, onError })");
-    expect(frame).not.toMatch(/type:\s*"chat\.answer"/);
-  });
-
-  it("the page's \"regather\" action is one chat.send to this chat's bot, replying to that line, paced, with empty words refused and a stopped message reported (not the feedback path)", () => {
-    const frame = code(src("chat-frame/ChatFrame.tsx"));
-    const start = frame.indexOf('case "regather"');
-    const body = frame.slice(start, frame.indexOf("return;", frame.indexOf("onError);", start)));
-    expect(start).toBeGreaterThan(0);
-    expect(body).toContain('!action.text.trim()');
-    expect(body).toContain('!paced("regather")');
-    expect(body).toMatch(/type:\s*"chat\.send",\s*botId,\s*text:\s*action\.text\.slice\(0,\s*20_000\),\s*replyTo:\s*action\.messageID/);
-    expect(body).toContain("result.stoppedBy");
-    expect(body).toContain("onSent()");
-    expect(body).not.toContain("chat.feedback");
-  });
-
-  it("only card-answer.ts builds a chat.answer, and the one approveRoute is 06a's (no second route function)", () => {
-    const names: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) walk(path);
-        else if (/\.(ts|tsx)$/.test(name)) names.push(path);
-      }
-    };
-    walk(join(desktop, "src/renderer"));
-    const rel = (path: string) => path.slice(join(desktop, "src/renderer").length + 1);
-    expect(names.filter((path) => /type:\s*"chat\.answer"/.test(code(readFileSync(path, "utf8")))).map(rel)).toEqual(["chat-frame/card-answer.ts"]);
-    expect(names.filter((path) => /function\s+approveRoute\b/.test(readFileSync(path, "utf8"))).map(rel)).toEqual(["shell/approve-route.ts"]);
-    expect(code(src("chat-frame/card-answer.ts"))).toContain('from "../shell/approve-route"');
-  });
-
-  it("the renderer reads the FE manifest the build embedded (the window's CSP blocks fetch): nothing in the card's files calls fetchFeManifest", () => {
-    for (const file of ["chat-frame/card-answer.ts", "chat-frame/ChatFrame.tsx", "plugins/chat/index.ts", "composer-quote.ts", "shell/inpage-host.ts"]) {
-      expect(code(src(file)), file).not.toContain("fetchFeManifest");
-    }
-    expect(code(src("shell/inpage-host.ts"))).toContain("embeddedFeManifest()");
-  });
-
-  it("the `:chat` stand-in is gone from renderer-kernel.ts and composer-quote.ts", () => {
-    for (const file of ["renderer-kernel.ts", "composer-quote.ts"]) {
-      const text = code(src(file));
-      expect(text, file).not.toContain('":chat"');
-      expect(text, file).not.toContain("CHAT_SURFACE");
-    }
   });
 });

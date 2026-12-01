@@ -13,7 +13,7 @@ vi.mock('../../src/core/process/tree',async original=>({...await original<any>()
 vi.mock('../../src/core/agent/agy-worker-router',()=>({createAgyWorkerHead:(config:any,handlers:any)=>{
  const worker={config,handlers,start(){handlers.onItem({kind:'init',sessionId:config.sessionId});},send(){},answer(){},async terminate(){return {killed:[],forced:false};}};fixture.workers.push(worker);return worker;
 }}));
-import {AgyAcpHead} from '../../src/core/agent/agy-acp';
+import {AgyAcpHead} from '../../src/core/agent/agy-acp-head';
 const heads:AgyAcpHead[]=[];
 afterEach(async()=>{await Promise.all(heads.splice(0).map(h=>h.terminate()));fixture.workers.length=0;});
 const settle=()=>new Promise<void>(r=>setImmediate(r));

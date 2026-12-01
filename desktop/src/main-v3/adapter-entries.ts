@@ -11,7 +11,7 @@ import {
   type Entry, type MessageOf, type Slot, type StreamId,
 } from "../protocol";
 import type { OutboxItem } from "../fe-link";
-import { apply, type WorkspaceView } from "../renderer/store";
+import { apply, type WorkspaceView } from "../contract/workspace-view";
 import {
   botOfStream, emptyChat, IMMEDIATE_NOTICE, NOTICE_ID, noticeText, pendingLine, PROTOCOL_KINDS, randomEpoch, sizeText, wireError,
   type AdapterAnswer, type BotModel, type ChatSnapshot, type PendingLine, type RendererAdapterOptions, type Snapshot,

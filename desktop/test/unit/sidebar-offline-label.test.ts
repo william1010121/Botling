@@ -14,9 +14,9 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { settingsView } from "../../src/core/settings";
 import { App, BotRow } from "../../src/renderer/App";
 import { SubagentRows } from "../../src/renderer/Rail";
-import type { Client } from "../../src/renderer/client";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { tempDir } from "../helpers";
+import { botInternals, fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const done of cleanup.splice(0).reverse()) await done(); vi.restoreAllMocks(); });
@@ -32,10 +32,10 @@ function harness() {
     approvalTimeoutMs: 60_000, idleMs: 60_000, interruptGraceMs: 10,
   });
   const head = new ClaudeHead({ command: process.execPath, cwd: dir, sessionId: "test", resume: false, allowedTools: [] }, { onItem() {}, onExit() {} });
-  (bot as any).head = head; head.running = true;
+  bot.head = head; head.running = true;
   vi.spyOn(head, "send").mockImplementation(() => {});
-  cleanup.push(async () => { head.running = false; (bot as any).head = null; await bot.shutdown({ tidy: false }); });
-  const feed = (...items: StreamItem[]) => { for (const item of items) (bot as any).onItem(head, item); };
+  cleanup.push(async () => { head.running = false; bot.head = null; await bot.shutdown({ tidy: false }); });
+  const feed = (...items: StreamItem[]) => { for (const item of items) bot.onItem(head, item); };
   const retry = () => feed(...parseLine(JSON.stringify({ type: "system", subtype: "api_retry", error_status: null, error: "connection_error" })));
   const row = () => renderToStaticMarkup(createElement(BotRow, { bot: BotView.parse(bot.view()), selected: false, onSelect() {}, look: "original", waiting: false }));
   return { bot, head, events, feed, retry, row, forward(fn: (event: Event) => void) { forward = fn; } };
@@ -56,7 +56,7 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
   });
 
   it("keeps a failed turn disconnected until network restoration, then clears the label", () => {
-    const h = harness(); (h.bot as any).backgroundTurn(h.head); h.retry();
+    const h = harness(); botInternals(h.bot).backgroundTurn(h.head); h.retry();
     h.feed({ kind: "connectionLost", parent: null }, { kind: "result", ok: false, text: "API Error: Connection error.", error: "API Error: Connection error.", subtype: "error_during_execution" });
     expect(connection(h.bot)).toBe("disconnected");
     expect(h.row()).toContain("網路中斷"); expect(h.row()).not.toContain("重試中");
@@ -69,11 +69,11 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
 
   it("labels a network-exited sleeping bot and clears a retry after a normal exit", () => {
     const h = harness(); h.retry(); h.head.running = false;
-    (h.bot as any).onExit(h.head, { code: 1, signal: null, stderr: "API Error: Connection refused (ECONNREFUSED)", expected: false });
+    h.bot.onExit(h.head, { code: 1, signal: null, stderr: "API Error: Connection refused (ECONNREFUSED)", expected: false, silent: false });
     expect(h.bot.view().phase).toBe("asleep"); expect(connection(h.bot)).toBe("disconnected");
     expect(h.row()).toContain("網路中斷");
     const normal = harness(); normal.retry(); normal.head.running = false;
-    (normal.bot as any).onExit(normal.head, { code: 0, signal: null, stderr: "", expected: true });
+    normal.bot.onExit(normal.head, { code: 0, signal: null, stderr: "", expected: true, silent: false });
     expect(connection(normal.bot)).toBeNull(); expect(normal.row()).not.toContain("網路中斷");
   });
 
@@ -81,7 +81,7 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
     const h = harness();
     h.feed(...parseLine(JSON.stringify({ type: "system", subtype: "api_retry", error_status: 529, error: "overloaded" })));
     expect(connection(h.bot)).toBeNull(); h.head.running = false;
-    (h.bot as any).onExit(h.head, { code: 1, signal: null, stderr: "API Error: SSL certificate problem: network", expected: false });
+    h.bot.onExit(h.head, { code: 1, signal: null, stderr: "API Error: SSL certificate problem: network", expected: false, silent: false });
     expect(connection(h.bot)).toBeNull(); expect(h.row()).not.toContain("網路中斷");
   });
 
@@ -90,7 +90,7 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
     for (const id of ["cut-off", "other"]) h.bot.subagents.list.push({ id, description: id, prompt: "Research", status: "running", background: true, startedAt: Date.now(), steps: [] });
     const rows = () => renderToStaticMarkup(createElement(SubagentRows, { bot: BotView.parse(h.bot.view()), now: Date.now(), watching: null, onOpen() {}, onSettle() {} }));
     h.feed({ kind: "connectionLost", parent: "cut-off" }, { kind: "subagentEnded", id: "cut-off", status: "failed", summary: "API Error: Connection error." });
-    expect((h.bot.view().subagentRows.find(row => row.id === "cut-off") as any).waitingForNetwork).toBe(true);
+    expect(h.bot.view().subagentRows.find(row => row.id === "cut-off")?.waitingForNetwork).toBe(true);
     const container = document.createElement("div"); container.innerHTML = rows();
     expect(container.querySelector('[data-subagent="cut-off"]')?.textContent).toContain("網路中斷");
     expect(container.querySelector('[data-subagent="other"]')?.textContent).not.toContain("網路中斷");
@@ -100,13 +100,13 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
 
   it("mirrors a partner head's retry and recovery into the shared sidebar row", () => {
     const h = harness();
-    const partner = (h.bot as any).makePartner("codex") as Bot;
+    const partner = h.bot.makePartner("codex")!;
     // Only callbacks are replayed; neither head starts an external process.
-    (partner as any).head = h.head;
-    (partner as any).onItem(h.head, { kind: "connectionTrouble" });
+    partner.head = h.head;
+    partner.onItem(h.head, { kind: "connectionTrouble" });
     expect(connection(h.bot)).toBe("retrying");
     expect(h.events.at(-1)).toMatchObject({ type: "bot.updated", bot: { id: h.bot.id, connection: "retrying" } });
-    (partner as any).onItem(h.head, { kind: "init", sessionId: "test" });
+    partner.onItem(h.head, { kind: "init", sessionId: "test" });
     expect(connection(h.bot)).toBeNull();
     expect(h.events.filter(e => e.type === "bot.updated").at(-1)).toMatchObject({ bot: { connection: null } });
   });
@@ -120,10 +120,10 @@ describe("sidebar network status (1.x Workspace+Components / RailStrip)", () => 
     const store = new WorkspaceStore(async () => snapshot()); await store.resync();
     let seq = 0;
     h.forward(event => store.receive(EventEnvelope.parse({ v: PROTOCOL_VERSION, epoch: "test", seq: ++seq, event })));
-    const client = { request: vi.fn(async () => ({})) } as unknown as Client;
+    const client = fakeClient(vi.fn(async () => ({})));
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    cleanup.push(async () => { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; });
+    setReactActEnvironment(true);
+    cleanup.push(async () => { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); });
     await act(async () => root.render(createElement(App, { client, store })));
     await act(async () => h.retry());
     const button = () => host.querySelector<HTMLButtonElement>(`.strip-bot[data-bot="${h.bot.id}"]`)!;

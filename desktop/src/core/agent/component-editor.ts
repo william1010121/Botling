@@ -11,7 +11,7 @@ import { MAINTAINER_ID } from "../store/records";
 import { Layout, type BotProfile } from "../store/workspace";
 import type { RecoverResult, RunHandle, WorkerAdapter, WorkerLedgerRecord } from "../worker-core";
 import { ClaudeStreamEvents } from "./claude-worker-events";
-import type { CodexItem } from "./codex";
+import type { HeadItem } from "./codex";
 import { ClaudeHead, type HeadConfig } from "./head";
 import { isClaudeModel } from "../../contract/claude-model";
 import type { StreamItem } from "./stream";
@@ -183,7 +183,7 @@ export interface ComponentEditorHost {
   /** Carries out an action on the task's Claude process (an EditorTransport). */
   act(action: ComponentEditorAction): void;
   /** Items a run shows beside its events (its execution). */
-  item(item: CodexItem): void;
+  item(item: HeadItem): void;
   /** The coordinator's session (a run's execution record). */
   ownerSessionId(): string | null;
   /** Why a follow-up must wait (restart recovery still checks the task), else null. */

@@ -94,6 +94,11 @@ describe("killTree platform branches", () => {
     expect(killTree(77, "SIGKILL", fake("win32", { taskkill: () => null }).deps)).toBe(false);
   });
 
+  it.each(["EIO", "EINVAL", "EPERM", "ESRCH"])("process existence treats probe %s conservatively", (code) => {
+    const { deps } = fake("linux", { kill() { throw errno(code); } });
+    expect(processAlive(5, deps)).toBe(code !== "ESRCH");
+  });
+
   it("group existence: EPERM counts as alive, ESRCH as gone; Windows asks about the process", () => {
     expect(groupAlive(5, fake("linux", { kill: () => { throw errno("EPERM"); } }).deps)).toBe(true);
     expect(groupAlive(5, fake("linux", { kill: () => { throw errno("ESRCH"); } }).deps)).toBe(false);

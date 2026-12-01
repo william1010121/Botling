@@ -12,10 +12,11 @@ describe("ServerClient redials a botlingd that is not there", () => {
   it("at most 500 ms apart in the first minute of an outage, then backs off toward 5 s", async () => {
     const clock = new FakeClock();
     const dials: number[] = [];
+    let closed = 0;
     const dial: Dial = (handlers) => {
       dials.push(clock.now());
       handlers.close("refused"); // nothing listens on the socket: refused at once, so the next timer starts at this dial's time
-      return { send() {}, close() {} };
+      return { send() {}, close() { closed += 1; } };
     };
     const client = new ServerClient(
       { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: "/app-data" }, onEvent: () => {}, audit: () => {}, milestone: () => {} },
@@ -32,5 +33,6 @@ describe("ServerClient redials a botlingd that is not there", () => {
     expect(at(0, 10_000)).toBeGreaterThanOrEqual(15);
     // After the window the gaps double again (500, 1000, 2000, 4000, 5000 ...): a handful of dials in 20 s, not 40.
     expect(at(60_000, 80_000)).toBeLessThanOrEqual(8);
+    expect(closed).toBe(dials.length); // even sockets that refused before the dial returned were released
   }, 60_000);
 });

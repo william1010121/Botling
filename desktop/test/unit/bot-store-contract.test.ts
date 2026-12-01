@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BOT_STORES, useBotStores } from "../bot-store-impls";
-import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
+import { dbBotStoreInternals } from "../helpers/typed-fakes-a";
+import { HISTORY_LIMIT, type ChatRecord, type StepRecord } from "../../src/core/store/records";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { SubagentStore } from "../../src/core/store/subagent-store";
 import { DbBotStores, type BotStoreBackend } from "../../src/server/botstore";
@@ -16,7 +17,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const folder = () => { const root = mkdtempSync(join(tmpdir(), "botling-botstore-folder-")); roots.push(root); return root; };
 const uuid = (n: number) => `A0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const line = (n: number, extra: object = {}): ChatRecord => ({ id: uuid(n), role: n % 2 ? "user" : "bot", text: `line ${n}`, date: 800_000_000 + n, ...extra } as ChatRecord);
-const step = (id: string, extra: object = {}) => ({ id, kind: "tool" as const, tool: "Read", title: id, failed: false, done: true, ...extra });
+const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "tool", tool: "Read", title: id, failed: false, done: true, ...extra });
 const base = { description: "", prompt: "", status: "completed", background: false, startedAt: 1 };
 
 describe("bot.json settings writes", () => {
@@ -119,15 +120,15 @@ describe.each(BOT_STORES)("$name store", (impl) => {
 
   it("subagents: the index without steps, steps appended per subagent, unchanged ids keep their entry, removed ones lose their steps", async () => {
     const dir = folder(), store = impl.open(dir);
-    store.stageSubagentLine("a", { k: "step", step: step("a1") as any });
-    store.stageSubagentLine("a", { k: "patch", id: "a1", set: { output: "out" } as any });
-    store.stageSubagentLine("b", { k: "step", step: step("b1") as any });
+    store.stageSubagentLine("a", { k: "step", step: step("a1") });
+    store.stageSubagentLine("a", { k: "patch", id: "a1", set: { output: "out" } });
+    store.stageSubagentLine("b", { k: "step", step: step("b1") });
     store.saveList("subagents.json", [{ id: "a", ...base, steps: [step("a1")], previousRuns: [] }, { id: "b", ...base }]);
     expect(store.loadList("subagents.json")).toEqual([{ id: "a", ...base }, { id: "b", ...base }]);
     expect(store.readSubagentSteps("a").steps).toEqual([{ ...step("a1"), output: "out" }]);
     // Only "b" is marked changed: "a" keeps the entry it had.
     store.stageSubagentLine("a", { k: "run", run: { prompt: "first", status: "completed" } });
-    store.stageSubagentLine("a", { k: "step", step: step("a2") as any });
+    store.stageSubagentLine("a", { k: "step", step: step("a2") });
     store.commitSubagents([{ id: "b", ...base, status: "failed" }, { id: "a", ...base, status: "running" }], new Set(["b"]));
     expect(store.loadList("subagents.json")).toEqual([{ id: "b", ...base, status: "failed" }, { id: "a", ...base }]);
     const history = store.readSubagentSteps("a");
@@ -140,7 +141,7 @@ describe.each(BOT_STORES)("$name store", (impl) => {
     // "b" leaves the list: its steps go with it; a later subagent of the same id starts empty.
     again.commitSubagents([{ id: "a", ...base }]);
     expect(again.readSubagentSteps("b")).toEqual({ runs: [], steps: [] });
-    again.stageSubagentLine("b", { k: "step", step: step("b9") as any });
+    again.stageSubagentLine("b", { k: "step", step: step("b9") });
     again.commitSubagents([{ id: "a", ...base }, { id: "b", ...base }]);
     expect(again.readSubagentSteps("b").steps).toEqual([step("b9")]);
     await impl.reopen();
@@ -151,7 +152,7 @@ describe.each(BOT_STORES)("$name store", (impl) => {
   it("flushSubagents appends the staged steps without touching the index", async () => {
     const dir = folder(), store = impl.open(dir);
     store.commitSubagents([{ id: "w", ...base }]);
-    store.stageSubagentLine("w", { k: "step", step: step("s1") as any });
+    store.stageSubagentLine("w", { k: "step", step: step("s1") });
     store.flushSubagents();
     await impl.reopen();
     const again = impl.open(dir);
@@ -249,7 +250,7 @@ describe("DbBotStore", () => {
     const store = hosts.open("bot", folder());
     store.saveMessages([line(1)]);
     store.saveSetting("unread", 2);
-    store.stageSubagentLine("w", { k: "step", step: step("s") as any });
+    store.stageSubagentLine("w", { k: "step", step: step("s") });
     store.commitSubagents([{ id: "w", ...base }]);
     expect(db.writer.queued).toBeGreaterThan(0);
     const other = hosts.open("bot", folder());
@@ -294,7 +295,7 @@ describe("DbBotStore", () => {
     const dir = folder();
     const files = new SubagentStore(dir), store = hosts.open("bot", dir);
     for (let i = 0; i < 60; i++) {
-      const text = { k: "step" as const, step: step(`s${i}`, { output: "x".repeat((i * 37) % 300) }) as any };
+      const text = { k: "step" as const, step: step(`s${i}`, { output: "x".repeat((i * 37) % 300) }) };
       files.stage("w", text);
       store.stageSubagentLine("w", text);
       if (i % 7 === 0) { files.flush(); store.flushSubagents(); }
@@ -380,7 +381,7 @@ describe("DbBotStore", () => {
       store.saveMessages(lines);
       await store.durable();
       expect(runs).toEqual([]);
-      const held = [...(store as unknown as { state: { messages: Map<string, { parsed?: unknown }> } }).state.messages.values()];
+      const held = [...dbBotStoreInternals(store).state.messages.values()];
       expect(held).toHaveLength(6);
       expect(held.every((row) => row.parsed === undefined)).toBe(true);
       expect(store.loadMessages().records).toEqual(lines);

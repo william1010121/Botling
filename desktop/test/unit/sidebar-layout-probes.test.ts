@@ -1,13 +1,16 @@
 // Reviewer probes (M7-05a review): while the mirror lives, the old settings keys are what the core reads and writes. The column's
 // layout must not drift away from them.
 import { describe, expect, it, vi } from "vitest";
+import { pendingPromises } from "../helpers/wait-d";
 import { RailLayoutStore, type RailLayout } from "../../src/renderer/sidebar-layout";
 
 const layout = (over: Partial<RailLayout> = {}): RailLayout => ({ railCollapsed: false, pinnedBots: [], idleBots: [], ...over });
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** What the fake storages have answered or not yet: `tick()` returns when the store has been handed every answer. */
+const answers = pendingPromises();
+const tick = () => answers.drained();
 const memory = () => {
   let held: unknown;
-  return { get: vi.fn(async () => held), set: vi.fn(async (_key: string, value: unknown) => { held = value; }) };
+  return { get: vi.fn(() => answers.track(Promise.resolve(held))), set: vi.fn((_key: string, value: unknown) => { held = value; return answers.track(Promise.resolve()); }) };
 };
 
 describe("the rail layout and the old keys (reviewer probes)", () => {

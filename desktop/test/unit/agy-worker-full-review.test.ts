@@ -4,7 +4,8 @@
 // - A worker in Full permission gets the full native tool set (including create_file/edit_file) on any model; in approval
 //   mode it gets finish only.
 import {afterEach,expect,it} from 'vitest';
-import {AgyAcpProtocol,ACP_TOOLS} from '../../src/core/agent/agy-acp';
+import {AgyAcpProtocol} from '../../src/core/agent/agy-acp-protocol';
+import {ACP_TOOLS} from '../../src/core/agent/agy-acp-wire';
 import {agyWorkerEnabledTools} from '../../src/core/agent/agy-worker-policy';
 import type {AgyConfig} from '../../src/core/agent/agy';
 

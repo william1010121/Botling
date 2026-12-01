@@ -20,7 +20,7 @@ import { AgyAcpAdapter } from "../../src/core/agent/agy-workers";
 import { claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex-head";
 import { CodexThreadAdapter } from "../../src/core/agent/codex-thread";
-import type { CodexConfig, CodexSession } from "../../src/core/agent/codex";
+import type { CodexConfig } from "../../src/core/agent/codex";
 import { claudeHarness } from "../claude-workers-fake";
 import { maintainerEditorBinding } from "../../src/core/agent/component-editor";
 import { Bot } from "../../src/core/bot";
@@ -39,6 +39,8 @@ import { MONITOR_HANDBACK as MONITOR_POLICY_HANDBACK } from "../../src/core/agen
 import type { WorkerLedgerRecord } from "../../src/core/worker-core";
 import { claudeSummaryArguments, instructions as catchUpInstructions, summaryArguments } from "../../builtin-plugins/botling.catchup/src/catchup";
 import { fakeCodex } from "../helpers";
+import { fake, forceEngine } from "../helpers/typed-fakes";
+import { claudeWorkersInternals, codexHeadSession } from "../helpers/typed-fakes-d";
 
 const SECTION_ORDER: readonly SectionId[] = ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"];
 const dirs: string[] = [];
@@ -322,8 +324,8 @@ describe("M6 Codex execution worker", () => {
     });
 
     // Fresh thread/start.
-    const freshRecord = { id: "w-1", name: "Task1", engine: "codex", conversationId: null, engineData: {} } as unknown as WorkerLedgerRecord;
-    adapter.start(freshRecord, "Inspect code.", { run: 1, emit() {}, setEngineData() {} } as any);
+    const freshRecord = fake<WorkerLedgerRecord>({ id: "w-1", name: "Task1", engine: "codex", conversationId: null, engineData: {} });
+    adapter.start(freshRecord, "Inspect code.", { workerId: "w-1", run: 1, emit() {}, setEngineData() {} });
     expect(calls[0]!.method).toBe("thread/start");
     expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_WORKER\n</role>");
     expect(callsCount).toBe(1);
@@ -331,8 +333,8 @@ describe("M6 Codex execution worker", () => {
     // Resumed thread/resume + thread/inject_items.
     calls.length = 0;
     callsCount = 0;
-    const resumedRecord = { id: "w-2", name: "Task2", engine: "codex", conversationId: "thr-existing", engineData: { model: "opus" } } as unknown as WorkerLedgerRecord;
-    adapter.start(resumedRecord, "Follow up.", { run: 2, emit() {}, setEngineData() {} } as any);
+    const resumedRecord = fake<WorkerLedgerRecord>({ id: "w-2", name: "Task2", engine: "codex", conversationId: "thr-existing", engineData: { model: "opus" } });
+    adapter.start(resumedRecord, "Follow up.", { workerId: "w-2", run: 2, emit() {}, setEngineData() {} });
     expect(calls[0]!.method).toBe("thread/resume");
     expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_WORKER\n</role>");
     // Completing thread/resume triggers thread/inject_items with refreshed workerInstructionsFor.
@@ -427,7 +429,7 @@ describe("M6 Antigravity execution worker", () => {
         };
       },
     );
-    const record = { id: "w-1", engine: "agy", conversationId: null } as unknown as WorkerLedgerRecord;
+    const record = fake<WorkerLedgerRecord>({ id: "w-1", engine: "agy", conversationId: null });
     adapter.start(record, "Check files.", { workerId: "w-1", run: 1, emit() {}, setEngineData() {} });
     expect(receivedRules).toBe(customRules);
     expect(received[0]).toBe("<role>\nM14_LOOKUP\n</role>");
@@ -624,12 +626,12 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       idleMs: 0,
       interruptGraceMs: 0,
     });
-    const workers = bot.workers.ensureClaudeWorkers() as unknown as { adapter: { options: { layout?: () => string; coordinatorName?: () => string } } };
+    const workers = claudeWorkersInternals(bot.workers.ensureClaudeWorkers());
     expect(workers.adapter.options.coordinatorName?.()).toBe("CoordM8");
     await bot.shutdown({ tidy: false });
   });
 
-  it("M10/M11/M12: coreProcessOptions.codexConfig, CodexHead, BotHead, and CoreBots.build forward workerInstructionsFor", async () => {
+  it("M10/M11/M12: coreProcessOptions.codexConfig, CodexHead, BotHead, and CoreBotOptions.build forward workerInstructionsFor", async () => {
     const dir = tempDir("wiring-m10-");
     const folder = join(dir, "proj");
     const profile: BotProfile = {
@@ -672,7 +674,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
 
     // M12: CodexHead forwards config.workerInstructionsFor to its CodexSession's thread adapter.
     const head = new CodexHead(codexCfg, { onItem() {}, onExit() {} });
-    const session = (head as unknown as { session: CodexSession }).session;
+    const session = codexHeadSession(head);
     session.start();
     session.receive(JSON.stringify({ id: 1, result: {} }));
     session.receive(JSON.stringify({ id: 2, result: { thread: { id: "coord-thr" } } }));
@@ -684,7 +686,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     const startWrite = handed.filter((o) => o.kind === "write").map((o) => (o as { value: any }).value).find((w) => w.method === "thread/start");
     expect(startWrite?.params?.developerInstructions).toBe("CODEX_W");
 
-    // M10/M11: CoreBots.build wires promptLayout, codexWorkerInstructions, and agyWorkerInstructions onto built Bots,
+    // M10/M11: CoreBotOptions.build wires promptLayout, codexWorkerInstructions, and agyWorkerInstructions onto built Bots,
     // and BotHead forwards codexWorkerInstructions / agyWorkerInstructions to codexConfig / agyConfig.
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ promptLayout: { v2: "all" } }));
     let seenCodexCb: (() => string) | undefined;
@@ -710,7 +712,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       plugins: null,
     });
     openCores.push(core);
-    const mainBot = [...((core as unknown as { bots: Map<string, Bot> }).bots.values())][0]!;
+    const mainBot = [...core.bots.values()][0]!;
     expect(mainBot.options.codexWorkerInstructions?.().startsWith("<role>\n")).toBe(true);
     expect(mainBot.options.agyWorkerInstructions?.().startsWith("<role>\n")).toBe(true);
     // Verify BotHead forwards both callbacks when building engine configs (stop right after capture so no child CLI spawns).
@@ -736,11 +738,11 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       idleMs: 0,
       interruptGraceMs: 0,
     });
-    (codexBot as unknown as { engine: "codex" | "agy" }).engine = "codex";
-    expect(() => (codexBot.headRun as unknown as { ensureHead: () => unknown }).ensureHead()).toThrow(CAPTURED);
+    forceEngine(codexBot, "codex");
+    expect(() => codexBot.headRun.ensureHead()).toThrow(CAPTURED);
     expect(seenCodexCb?.()).toBe("BOT_CODEX_V2");
-    (codexBot as unknown as { engine: "codex" | "agy" }).engine = "agy";
-    expect(() => (codexBot.headRun as unknown as { ensureHead: () => unknown }).ensureHead()).toThrow(CAPTURED);
+    forceEngine(codexBot, "agy");
+    expect(() => codexBot.headRun.ensureHead()).toThrow(CAPTURED);
     expect(seenAgyCb?.({})).toBe("BOT_AGY_V2");
     await codexBot.shutdown({ tidy: false });
   });

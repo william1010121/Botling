@@ -1,0 +1,68 @@
+import type { ComponentProps, ReactNode } from "react";
+import type { BotView } from "../../contract";
+import { ChatFrame } from "../chat-frame/ChatFrame";
+import type { Client } from "../client";
+import type { useApprovalSheet } from "../ApprovalSheet";
+import { FloatingChat, type useFloatMemory } from "../FloatingChat";
+import { tabKey, type MainTab } from "../main-tabs";
+import { ChatBody } from "../NoteDock";
+import { MainTabFrame, type BuiltinRunner } from "../Plugins";
+import { RegionSlot } from "../shell/regions";
+import type { WorkspaceStore, WorkspaceView } from "../store";
+
+export interface MainRegionProps {
+  client: Client;
+  store: WorkspaceStore;
+  view: WorkspaceView;
+  bot: BotView | null;
+  tab: MainTab | null;
+  storageOn: boolean;
+  /** The title bar (header, switch bar), the alert lines, the Storage page, the worker bar and the error bar: each drawn by the page, as the fallback screen draws them too. */
+  topBar: ReactNode;
+  alerts: ReactNode;
+  storagePage: ReactNode;
+  workerBar: ReactNode;
+  errorBar: ReactNode;
+  paneOpen: boolean;
+  noteKey: string | null;
+  noteOpen: boolean;
+  noteDocked: boolean;
+  openNoteChat: (open: boolean) => void;
+  noteArea: ComponentProps<typeof FloatingChat>["area"];
+  stripLine: ComponentProps<typeof FloatingChat>["line"];
+  floatMemory: ReturnType<typeof useFloatMemory>;
+  runBuiltin: BuiltinRunner;
+  ask: ReturnType<typeof useApprovalSheet>["ask"];
+  fail: (failure: unknown) => void;
+  setError: (message: string | null) => void;
+  askAbout: ComponentProps<typeof ChatFrame>["askAbout"];
+  setAskAbout: (about: null) => void;
+}
+
+/** The chat column (header, Chat / tab / Storage switch, the tab or Storage page, the chat frame): `botling.chat`'s contribution to `app/main`. */
+export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, alerts, storagePage, workerBar, errorBar, paneOpen, noteKey, noteOpen, noteDocked, openNoteChat, noteArea, stripLine,
+  floatMemory, runBuiltin, ask, fail, setError, askAbout, setAskAbout }: MainRegionProps) {
+  return (
+    <section className="chat-pane">
+      <div className={`chat-column${tab || storageOn ? " main-tab-on" : ""}`}>
+      {topBar}
+      {alerts}
+      <ChatBody docked={noteDocked}>
+      {tab && bot ? <MainTabFrame key={`${bot.id}/${tabKey(tab)}`} client={client} plugin={tab.plugin} view={tab.id} title={tab.title} botId={bot.id} onBuiltin={runBuiltin}
+        components={view.components} bots={view.bots} ask={ask}
+        overlay={noteKey ? <FloatingChat place="note" bot={bot} look={view.settings?.botLook ?? "original"} open={noteOpen} onOpen={openNoteChat} line={stripLine} area={noteArea} /> : null} />
+        : storagePage}
+      {/* Under a plugin's tab the chat page stays loaded (hidden), so going back to Chat is instant. */}
+      <ChatFrame client={client} store={store} onError={fail} onSent={() => setError(null)} onAsk={ask}
+        onOpenChat={(botId, messageId) => runBuiltin("page", { id: "botling.openChat", botId, ...(messageId ? { messageId } : {}) })}
+        bubbleBot={bot && !paneOpen && (!(tab || storageOn) || noteDocked || !floatMemory.preview.docked) ? bot : null} look={view.settings?.botLook ?? "original"} stripLine={stripLine}
+        askAbout={askAbout} onAskDone={() => setAskAbout(null)} />
+      </ChatBody>
+      {workerBar}
+      {/* The bottom panels: drawn from `app/bottom` (shell/regions.tsx), where the page hands them in (`regions.bottom`). */}
+      <RegionSlot region="bottom" />
+      </div>
+      {errorBar}
+    </section>
+  );
+}

@@ -7,11 +7,11 @@
 // The default core data folder is Botling 3's (`~/Library/Application Support/Botling 3/server`); another one (a dev trial, a test) goes
 // with `--data-dir`. A folder with no plugin library in it is refused, so a wrong path does not leave a stray folder behind.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { folderHash } from "./lib/folder-hash.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -20,17 +20,8 @@ export const CORE_FIXED_PLUGINS = ["botling.orchestration"];
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-const sha = (data) => createHash("sha256").update(data).digest("hex");
-
-function listFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? listFiles(join(dir, entry.name)) : [join(dir, entry.name)]));
-}
-
-/** The hash of a plugin folder as the catalog and the core take it (src/core/plugins/catalog.ts `folderHash`). */
-export function contentHash(dir) {
-  const files = listFiles(dir).map((file) => relative(dir, file).split(sep).join("/")).sort();
-  return sha(files.map((file) => `${file}\0${sha(readFileSync(join(dir, file)))}\n`).join(""));
-}
+/** The hash of a plugin folder as the catalog and the core take it (scripts/lib/folder-hash.mjs, the copy of src/core/plugins/catalog.ts `folderHash`). */
+export const contentHash = folderHash;
 
 /** Throws when anything under `dir` is a link or a special file. */
 function assertPlain(dir) {

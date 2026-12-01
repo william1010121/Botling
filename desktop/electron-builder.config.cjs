@@ -1,7 +1,8 @@
 // electron-builder's configuration for Botling 3. `npm run dist:mac` (scripts/package.mjs)
 // builds out/ first, then this. The package script always passes `publish: "never"`: nothing is uploaded from
-// here (the release workflow does that). The `publish` provider below (channel: "v3") makes electron-builder write
-// v3-mac.yml next to the installers and app-update.yml into the app, which is what electron-updater
+// here (the release workflow does that). The `publish` provider below (channel: v<major of package.json>, from
+// release-channel.cjs: "v3" for 3.x, "v4" for 4.x) makes electron-builder write v<major>-mac.yml next to the
+// installers and app-update.yml into the app, which is what electron-updater
 // (src/main/updates.ts) reads from GitHub Releases.
 //
 // Signing is decided by the environment, so a machine without certificates still builds:
@@ -11,9 +12,13 @@
 //     APPLE_TEAM_ID, or APPLE_KEYCHAIN + APPLE_KEYCHAIN_PROFILE are set. Without a certificate: ad-hoc
 //     ("-"), no hardened runtime (ad-hoc + hardened runtime fails library validation), no notarization.
 const { join } = require("node:path");
+const { releaseChannel } = require("./release-channel.cjs");
 
 const env = process.env;
 const appId = "io.github.william1010121.Botling3";
+// The update channel of this build, from the package major (one rule, shared with release-check.mjs and src/main/updates.ts).
+const channel = releaseChannel(require("./package.json").version);
+if (!channel) throw new Error("package.json has no version to take the update channel from");
 const macCertificate = Boolean(env.CSC_LINK || env.CSC_NAME);
 const notarize = macCertificate && Boolean(
   (env.APPLE_API_KEY && env.APPLE_API_KEY_ID && env.APPLE_API_ISSUER)
@@ -54,7 +59,7 @@ module.exports = {
   nodeGypRebuild: false,
   buildDependenciesFromSource: false,
   extraMetadata: { main: "out/main-v3/main.cjs", appId },
-  publish: [{ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel: "v3" }],
+  publish: [{ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel }],
   // Electron's fuses, flipped in the binary before it is signed (https://www.electronjs.org/docs/latest/tutorial/fuses).
   electronFuses: {
     runAsNode: false, // the plugin host is a utility process; botlingd is `--botlingd`; Maintainer's check is `--check-plugin`
@@ -87,7 +92,7 @@ module.exports = {
   dmg: {
     // package.mjs ad-hoc signs the container when there is no certificate.
     sign: macCertificate,
-    // Updates come from the ZIP (v3-mac.yml); the DMG is only for the first install.
+    // Updates come from the ZIP (v<major>-mac.yml); the DMG is only for the first install.
     writeUpdateInfo: false,
     contents: [{ x: 150, y: 180, type: "file" }, { x: 450, y: 180, type: "link", path: "/Applications" }],
   },

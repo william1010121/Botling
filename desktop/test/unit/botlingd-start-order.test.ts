@@ -6,6 +6,7 @@ import net from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Botlingd } from "../../src/server/botlingd";
+import { LateSlot, LateSlotUnsetError, makeLater } from "../../src/server/botlingd-start-context";
 import { seedCommonSkills } from "../../src/server/seed-common-skills";
 import { botlingdPaths } from "../../src/server/session";
 import { openServerStore } from "../../src/server/store";
@@ -55,7 +56,10 @@ const EXPECTED_STOP: string[] = [
   "clear interval 20000",
   "clear interval 60000",
   "clear interval 60000",
-  "log core",
+  // No `log core` here any more: the test stops right after start, while the plugin host is still loading, and the
+  // "core: plugin host: loaded in N ms" line used to arrive in this window. A load result from a connection that is
+  // closed is dropped now (`if (!connection.connected) return` in host-client.ts load(), f8a8d3113, with its test
+  // "drops stale registration, ready, exit and failed loads across replacement").
   "files -core.lock",
   "log stopped",
 ];
@@ -232,5 +236,38 @@ describe("bundled common skills on an existing packaged install", () => {
     } finally {
       await store.close();
     }
+  });
+});
+
+describe("start-up slots filled by a later phase (Later)", () => {
+  it("a slot read before it is set throws a named error that says which slot", () => {
+    const slot = new LateSlot<number>("answer");
+    expect(slot.isSet).toBe(false);
+    expect(() => slot.get()).toThrow(LateSlotUnsetError);
+    expect(() => slot.get()).toThrow(/"answer"/);
+    try { slot.get(); } catch (error) { expect((error as LateSlotUnsetError).slot).toBe("answer"); expect((error as Error).name).toBe("LateSlotUnsetError"); }
+    slot.set(0);
+    expect(slot.isSet).toBe(true);
+    expect(slot.get()).toBe(0);
+  });
+
+  it("makeLater: the plugin read and the daemon throw until set; the plugin sync does nothing until set", async () => {
+    const later = makeLater<{ token: string }>();
+    expect(() => later.pluginRead.get()).toThrow(/"pluginRead"/);
+    expect(() => later.daemon.get()).toThrow(/"daemon"/);
+    expect(later.pluginRead.isSet).toBe(false);
+    expect(later.daemon.isSet).toBe(false);
+    // A plugin change seen before `startContent` is covered by that phase's forced full sync, so the early call is a no-op.
+    expect(later.syncPlugins.isSet).toBe(true);
+    await expect(later.syncPlugins.get()(true)).resolves.toBeUndefined();
+    const sync = vi.fn(async () => undefined);
+    later.syncPlugins.set(sync);
+    await later.syncPlugins.get()(true);
+    expect(sync).toHaveBeenCalledWith(true);
+    later.daemon.set({ token: "t" });
+    expect(later.daemon.get().token).toBe("t");
+    // Slots are independent and each `makeLater` has its own.
+    expect(makeLater().daemon.isSet).toBe(false);
+    expect(later.pluginRead.isSet).toBe(false);
   });
 });

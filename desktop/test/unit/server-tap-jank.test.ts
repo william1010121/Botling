@@ -2,7 +2,7 @@
 // dropped (the rail row froze until a resync), and a burst of `bot.updated` / `subagent.updated` of one object waiting in the
 // event tap is written once, the latest. Over the real in-memory server.db, the real log and the real tap.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Event as ContractEvent } from "../../src/contract";
+import { fakeEvent } from "../helpers/typed-fakes-c";
 import { canonicalJson, type StreamId } from "../../src/protocol";
 import { BODY_BYTES_LIMIT, fitBody } from "../../src/server/effects/fit";
 import { TxScope } from "../../src/server/effects/scope";
@@ -167,9 +167,9 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
     id, name: `Bot ${id}`, role: "manager", avatar: "circle", folder: `/work/${id}`, phase: "awake", working: false,
     approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [], ...overrides,
   });
-  const botUpdated = (id: string, overrides?: Record<string, unknown>) => ({ type: "bot.updated", bot: botView(id, overrides) }) as unknown as ContractEvent;
+  const botUpdated = (id: string, overrides?: Record<string, unknown>) => fakeEvent({ type: "bot.updated", bot: botView(id, overrides) });
   const subagentUpdated = (botId: string, id: string, overrides: Record<string, unknown> = {}) =>
-    ({ type: "subagent.updated", botId, subagent: subagent([], { id, ...overrides }) }) as unknown as ContractEvent;
+    fakeEvent({ type: "subagent.updated", botId, subagent: subagent([], { id, ...overrides }) });
   const stored = (store: QuickStore, stream: string, kind: string) =>
     readEntries(store.db, stream, 1, { maxEntries: 100_000, maxBytes: 1e12 }).entries.filter((entry) => entry.kind === kind);
   const srvStream = (store: QuickStore) => `srv:${String(store.db.prepare("SELECT value FROM meta WHERE key = 'serverId'").get()!.value)}`;
@@ -213,7 +213,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
 
   it("events that are not snapshots are never replaced, and a snapshot is never written before an event that came earlier", async () => {
     const { store, scope, tap } = setup();
-    const added = (id: string) => ({ type: "message.added", botId: "alpha", message: { id, role: "user", text: id, time: TIME } }) as unknown as ContractEvent;
+    const added = (id: string) => fakeEvent({ type: "message.added", botId: "alpha", message: { id, role: "user", text: id, time: TIME } });
     tap.event(added("m1"));
     tap.event(botUpdated("alpha", { unread: 1 }));
     tap.event(added("m2"));
@@ -228,7 +228,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
   it("a snapshot that follows an event of another kind queues behind it, not into the older snapshot's place", async () => {
     const { store, scope, tap } = setup();
     tap.event(botUpdated("alpha", { unread: 1 }));
-    tap.event({ type: "turn.started", botId: "alpha", turnId: "t1", messageId: "r1" } as unknown as ContractEvent);
+    tap.event(fakeEvent({ type: "turn.started", botId: "alpha", turnId: "t1", messageId: "r1" }));
     tap.event(botUpdated("alpha", { unread: 2, working: true }));
     expect(tap.waiting).toBe(3);
     await scope.submit(() => undefined);
@@ -239,7 +239,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
   it("an oversized sub-agent update is stored cut instead of lost", async () => {
     const { store, scope, tap } = setup();
     const steps = Array.from({ length: 100 }, (_, i) => step(i));
-    tap.event({ type: "subagent.updated", botId: "alpha", subagent: subagent(steps) } as unknown as ContractEvent);
+    tap.event(fakeEvent({ type: "subagent.updated", botId: "alpha", subagent: subagent(steps) }));
     await scope.submit(() => undefined);
     const rows = stored(store, "bot:alpha", "subagent.updated");
     expect(rows).toHaveLength(1);
@@ -272,7 +272,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
       const { store, tap } = setup({ coalesceMs: 60_000 });
       tap.event(botUpdated("alpha", { unread: 4 }));
       expect(vi.getTimerCount()).toBe(1);
-      tap.event({ type: "message.added", botId: "alpha", message: { id: "m1", role: "user", text: "hi", time: TIME } } as unknown as ContractEvent);
+      tap.event(fakeEvent({ type: "message.added", botId: "alpha", message: { id: "m1", role: "user", text: "hi", time: TIME } }));
       expect(vi.getTimerCount()).toBe(0);
       await until(() => tap.waiting === 0 && stored(store, "bot:alpha", "message.added").length > 0);
       expect(stored(store, "bot:alpha", "message.added")).toHaveLength(1);
@@ -298,7 +298,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
     it("after an urgent write a later snapshot waits for its own window again", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const { store, tap } = setup({ coalesceMs: 60_000 });
-      tap.event({ type: "message.added", botId: "alpha", message: { id: "m1", role: "user", text: "hi", time: TIME } } as unknown as ContractEvent);
+      tap.event(fakeEvent({ type: "message.added", botId: "alpha", message: { id: "m1", role: "user", text: "hi", time: TIME } }));
       await until(() => tap.waiting === 0 && stored(store, "bot:alpha", "message.added").length > 0);
       tap.event(botUpdated("alpha", { unread: 9 }));
       expect(vi.getTimerCount()).toBe(1);
@@ -311,7 +311,7 @@ describe("the event tap writes a burst of snapshots of one object once", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const { store, tap } = setup({ coalesceMs: 60_000 });
       tap.event(botUpdated("alpha", { unread: 1 }));
-      tap.event({ type: "turn.started", botId: "alpha", turnId: "t1", messageId: "r1" } as unknown as ContractEvent);
+      tap.event(fakeEvent({ type: "turn.started", botId: "alpha", turnId: "t1", messageId: "r1" }));
       await until(() => tap.waiting === 0);
       const kinds = readEntries(store.db, "bot:alpha", 1, { maxEntries: 100, maxBytes: 1e12 }).entries.map((entry) => entry.kind);
       expect(kinds).toEqual(["bot.updated", "turn.started"]);

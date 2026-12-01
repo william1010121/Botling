@@ -418,7 +418,7 @@ describe("what the app hands the heads (survivors of the first review: send.ts, 
     writeFileSync(join(part, ".mcp.json"), JSON.stringify({ mcpServers: { files: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/s.js"] } } }));
     writeFileSync(join(part, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "demo" }));
     const registry = { claudeParts: () => [{ plugin: "botling.demo", dir: part, hash: "h", mcpTools: ["mcp__plugin_demo_files"] }], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] };
-    const fake = { plugins: { registry, agentCommands: () => [] }, options: { dataDir }, skillPlace: CoreSend.prototype.skillPlace };
+    const fake = { host: { plugins: { registry, agentCommands: () => [] }, options: { dataDir } }, skillPlace: CoreSend.prototype.skillPlace };
     // No common skill yet: only the plugin's own part.
     const before = CoreSend.prototype.agentWiring.call(fake as never);
     expect(before).toMatchObject({ dirs: [part], skillRoots: [], mcpServers: { plugin_demo_files: { command: "node", args: [`${part}/s.js`] } }, tools: ["mcp__plugin_demo_files"] });

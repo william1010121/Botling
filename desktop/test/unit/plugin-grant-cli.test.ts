@@ -16,7 +16,7 @@ import type { CmdBody } from "../../src/protocol";
 import type { Db } from "../../src/server/store";
 import { pluginsCommand } from "../../src/server/plugin-cli";
 import { botlingdEnv, botlingdScript, testRoot } from "../botlingd-harness";
-import { desktop } from "../helpers";
+import { desktop, until } from "../helpers";
 
 const root = testRoot("plugin-grant-cli");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -68,10 +68,7 @@ async function start(plugins: Record<string, string[]>): Promise<Setup> {
   const stream = `srv:${daemon.serverId}`;
   const plugin = (name: string) => PluginRow.parse(readRows(dataDir, stream).find((row) => row.key === `plugin:${name}`)?.body);
   // The plugin rows are written after start (syncPlugins); wait for the ones this test installed.
-  for (let waited = 0; Object.keys(plugins).some((name) => !readRows(dataDir, stream).some((row) => row.key === `plugin:${name}`)); waited += 25) {
-    if (waited > 20_000) throw new Error("plugin rows were not written");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+  await until(() => Object.keys(plugins).every((name) => readRows(dataDir, stream).some((row) => row.key === `plugin:${name}`)) || null, { timeout: 20_000, what: "plugin rows to be written" });
   return {
     dataDir,
     stream,

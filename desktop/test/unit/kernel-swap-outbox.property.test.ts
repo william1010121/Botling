@@ -29,8 +29,9 @@ import { deleteRow, ownTableStream, putRow } from "../../src/server/replica/tabl
 import { SlotRefusal } from "../../src/server/slots";
 import {
   RowLoader, followOutcomes, followRows, webInstance,
-  type BundleFetcher, type OutcomeItem, type OutcomePlace, type RowsLink,
+  type OutcomeItem, type OutcomePlace, type RowsLink,
 } from "../../src/renderer/shell/row-loader";
+import type { BundleFetcher } from "../../src/contract/bundle-ref";
 import { deferred, seeded } from "../kernel-driver";
 import { envCount } from "../helpers";
 import { BOT, FakeClock, FakeServer, SRV_STREAM, flush, react } from "./fe-link-harness";

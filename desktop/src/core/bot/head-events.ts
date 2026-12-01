@@ -8,8 +8,8 @@
 // bot shares go to `ctx`; the fields and methods of `Bot` itself go to `host`. `Bot` keeps a one-line delegate for every
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
-import { isAgyConversationGone } from "../agent/agy-acp";
-import type { CodexItem } from "../agent/codex";
+import { isAgyConversationGone } from "../agent/agy-acp-wire";
+import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
 import { commandEnded, ReplyText, type CommandState, type StreamItem } from "../agent/stream";
@@ -115,13 +115,13 @@ export class HeadEvents {
   private newSession() { return this.host.newSession(); }
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private next(): void { return this.host.next(); }
-  private noteCodexRetry(item: Extract<CodexItem, { kind: "apiRetry" }>) { return this.host.progress.noteCodexRetry(item); }
-  private noteProgressOf(item: CodexItem) { return this.host.progress.noteProgressOf(item); }
+  private noteCodexRetry(item: Extract<HeadItem, { kind: "apiRetry" }>) { return this.host.progress.noteCodexRetry(item); }
+  private noteProgressOf(item: HeadItem) { return this.host.progress.noteProgressOf(item); }
   private noteRequest(event: RequestEvent) { return this.host.views.noteRequest(event); }
   private noteToolCall(item: Extract<StreamItem, { kind: "toolUse" }>) { return this.host.questions.noteToolCall(item); }
   private notice(text: string) { return this.host.notice(text); }
   private onItemPending(pending: boolean) { return this.host.workers.onItemPending(pending); }
-  private onSubagentItem(item: CodexItem): boolean { return this.host.onSubagentItem(item); }
+  private onSubagentItem(item: HeadItem): boolean { return this.host.onSubagentItem(item); }
   private persist(soon?: boolean) { return this.host.persist(soon); }
   private place(turn: Turn): ChatRecord { return this.host.headRun.place(turn); }
   private placeSubagentTask(ownerId: string, task: BackgroundTask) { return this.host.tasks.placeSubagentTask(ownerId, task); }
@@ -163,7 +163,7 @@ export class HeadEvents {
     return turn;
   }
 
-  onItem(head: AgentHead, item: CodexItem) {
+  onItem(head: AgentHead, item: HeadItem) {
     if (head !== this.head || this.ending.has(head)) return;
     // Workers' own items come through `onWorkerOutput` only.
     if (item.kind === "workerReport" || item.kind === "workerNote") return;
@@ -439,8 +439,7 @@ export class HeadEvents {
     if (turn.origin === "tidy") {
       if (turn.callIn) this.updated();
       turn.onReply?.(status === "done" ? turn.reply.text : "");
-      this.turns.recordFinished(turn.id, status);
-      turn.resolve(status);
+      this.turns.settle(turn, status);
       this.settleTurnApprovals();
       return; // sleep() goes on from here.
     }
@@ -459,8 +458,7 @@ export class HeadEvents {
       if (turn.record) this.remove(turn.record);
       this.keepTasks(turn, null);
       this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
-      this.turns.recordFinished(turn.id, status);
-      turn.resolve(status);
+      this.turns.settle(turn, status);
       this.relayFollowUp(turn, status, null, error);
       this.afterTurn();
       // Handed work done with nothing to say still goes back to the head that handed it.
@@ -495,8 +493,7 @@ export class HeadEvents {
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
-          this.turns.recordFinished(turn.id, status);
-          turn.resolve(status);
+          this.turns.settle(turn, status);
           this.afterTurn();
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
@@ -523,8 +520,7 @@ export class HeadEvents {
       ...(error ? { error: error.slice(0, 2_000) } : {}),
     });
     this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-    this.turns.recordFinished(turn.id, status);
-    turn.resolve(status);
+    this.turns.settle(turn, status);
     if (status === "done") {
       this.bumpUnread();
       const left = this.handleRequests(parsed.requests);
@@ -553,7 +549,9 @@ export class HeadEvents {
   }
 
   onExit(head: AgentHead, exit: HeadExit) {
-    if (head.pid > 0) this.options.ledger.forget(head.pid);
+    if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead) {
+      this.options.ledger.forget(head.pid);
+    }
     this.drained(head);
     if (head !== this.head) return;
     // Gone because of the network (or gone while waiting for it): its session and the subagents still
@@ -637,7 +635,7 @@ export class HeadEvents {
 
 /**
  * The monitor chip of a monitored command that changed (`Bot.monitorState`, moved here in M7-S60). A function of the host, not a
- * method of HeadEvents: monitor-policy.test.ts and bot-private-names.test.ts call `Bot.prototype.monitorState` on a bare object as
+ * method of HeadEvents: monitor-policy.test.ts and bot-thin.test.ts call `Bot.prototype.monitorState` on a bare object as
  * `this`, and a class instance cannot be made from one. Only app-owned coordinator records can update a coordinator's chip.
  */
 export function monitorStateOf(host: Bot, monitor: CommandMonitor) {

@@ -2,6 +2,9 @@
 // durable outbox with origin epoch and counters, stream cursors with reset/snap and retired logIds (D50),
 // own `plugin:` rows (`OwnRows`), cmd.retry (D49), live buffer, and connection states.
 // Pure TypeScript: no Electron, no core, no Node built-ins; time comes from an injected clock.
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import type { Command } from "../contract";
 import {
   decodeWireFrame, encodeFrame, PROTOCOL_VERSION, REFUSE_REASON_TEXT, ResAssembler, slotKey,
@@ -12,7 +15,7 @@ import { LiveReceiver, type LiveSegmentView } from "../server/live/receiver";
 import { initialConn, versionBelow, type ConnEvent, type ConnModel } from "./connection-state";
 import { StreamCursors } from "./cursors";
 import { LinkStreams } from "./link-streams";
-import { systemClock, type Clock, type ContentAnswer, type Dial, type FeLinkEvent, type FeLinkOptions, type PendingRequest, type PendingView, type Session, type SocketHandlers } from "./link-types";
+import { systemClock, type Clock, type ContentAnswer, type Dial, type FeLinkEvent, type FeLinkOptions, type LinkTimers, type PendingRequest, type PendingView, type Session, type SocketHandlers } from "./link-types";
 import { Outbox } from "./outbox";
 import { OwnRows, type OwnRowsView } from "./own-rows";
 import { SerialWriter, type OutboxItem, type RetiredLog, type StoredCursor } from "./storage";
@@ -29,8 +32,6 @@ export class FeLink {
   private readonly subs = new Set<StreamId>();
   private readonly receiver = new LiveReceiver();
   private readonly liveStale = new Set<string>();
-  private readonly requests = new Map<string, PendingRequest>();
-  private readonly resParts = new ResAssembler();
   private readonly visibleAt = new Map<string, number>();
   private readonly cancelNoted = new Set<string>();
   /** The local server's own `plugin:` rows, sent as `rows` frames after subscribing to `srv:<self>`. */
@@ -45,7 +46,8 @@ export class FeLink {
   private readonly unsettledStopped = new Set<string>();
   private backoff: number;
   private dialFn: Dial;
-  private timers: { reconnect?: unknown; offline?: unknown; ping?: unknown; dead?: unknown } = {};
+  private readonly lifetime = Scope.makeUnsafe();
+  private closing: Promise<void> | undefined;
   private readonly half: LinkStreams;
 
   private constructor(private readonly options: FeLinkOptions, private readonly writer: SerialWriter, private readonly outbox: Outbox, private readonly cursors: StreamCursors) {
@@ -56,8 +58,8 @@ export class FeLink {
     const link = this;
     this.half = new LinkStreams({
       options, clock: this.clock, writer, outbox, cursors, ownRows: this.ownRows, receiver: this.receiver, liveStale: this.liveStale, subs: this.subs, listeners: this.listeners,
-      requests: this.requests, resParts: this.resParts, visibleAt: this.visibleAt, cancelNoted: this.cancelNoted, unsettledCounts: this.unsettledCounts,
-      unsettledStopped: this.unsettledStopped, timers: this.timers,
+      visibleAt: this.visibleAt, cancelNoted: this.cancelNoted, unsettledCounts: this.unsettledCounts,
+      unsettledStopped: this.unsettledStopped, lifetime: this.lifetime,
       get session() { return link.session; }, set session(value) { link.session = value; },
       get conn() { return link.conn; }, set conn(value) { link.conn = value; },
       get settledRecent() { return link.settledRecent; }, set settledRecent(value) { link.settledRecent = value; },
@@ -113,18 +115,17 @@ export class FeLink {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    for (const key of Object.keys(this.timers) as Array<keyof typeof this.timers>) this.clearTimer(key);
     const session = this.session;
     if (session) {
       this.send(session, { t: "bye", reason: "closing" });
       this.endSession(session, "closing");
     }
-    await this.writer.idle();
+    Effect.runSync(Scope.close(this.lifetime, Exit.void));
+    await this.writer.drain();
   }
 
   async close(): Promise<void> {
-    await this.stop();
-    await this.options.storage.close();
+    await (this.closing ??= this.stop().then(() => this.options.storage.close()));
   }
 
   idle(): Promise<void> { return this.writer.idle(); }
@@ -133,7 +134,10 @@ export class FeLink {
     const item = await this.outbox.submit(target, cmd, basis, via);
     const key = slotKey(item.slot);
     this.visibleAt.set(key, this.clock.now());
-    this.clock.setTimeout(() => { if (this.outbox.get(key)?.state === "waiting" && !this.unsettledStopped.has(key)) this.emit({ type: "pending" }); }, this.markerMs);
+    if (this.stopped) return item;
+    this.half.schedule(this.lifetime, () => {
+      if (this.outbox.get(key)?.state === "waiting" && !this.unsettledStopped.has(key)) this.emit({ type: "pending" });
+    }, this.markerMs);
     this.emit({ type: "pending" });
     if (this.session && this.canSend()) this.trySend(this.session, item);
     return item;
@@ -250,9 +254,11 @@ export class FeLink {
   }
 
   private dial(): void {
-    if (this.stopped || this.final) return;
-    const session: Session = { socket: null, openedEarly: false, helloSent: false, welcomed: false, closed: false, sent: new Set() };
+    if (this.stopped || this.final || this.session) return;
+    const scope = Scope.forkUnsafe(this.lifetime);
+    const session: Session = { scope, socket: null, requests: new Map(), resParts: new ResAssembler(), openedEarly: false, helloSent: false, welcomed: false, closed: false, sent: new Set() };
     this.session = session;
+    Effect.runSync(Scope.addFinalizer(scope, Effect.sync(() => this.half.finishRequests(session))));
     const handlers: SocketHandlers = {
       open: () => {
         if (this.session !== session || session.closed) return;
@@ -262,12 +268,17 @@ export class FeLink {
       frame: (frame) => { if (this.session === session && !session.closed) this.onFrame(session, frame); },
       close: (detail) => { if (this.session === session) this.onClosed(session, detail ?? "closed"); },
     };
-    try {
-      session.socket = this.dialFn(handlers);
-    } catch (error) {
-      this.onClosed(session, String(error));
+    // Dial may synchronously report a refusal. Acquiring into a closed scope releases the returned handle immediately.
+    const socket = Effect.acquireRelease(
+      Effect.try({ try: () => this.dialFn(handlers), catch: (error) => error }),
+      (connection) => Effect.ignore(Effect.try(() => connection.close())),
+    );
+    const result = Effect.runSyncExit(Scope.provide(socket, scope));
+    if (Exit.isFailure(result)) {
+      this.onClosed(session, "dial failed");
       return;
     }
+    session.socket = result.value;
     if (session.openedEarly && !session.closed) this.sendHello(session);
   }
 
@@ -296,7 +307,7 @@ export class FeLink {
     const encoded = encodeFrame(message, "fe", { local: this.local });
     if (!encoded.ok) { this.emit({ type: "error", error: new Error(`fe-link: cannot send ${message.t}: ${encoded.detail}`) }); return false; }
     try { session.socket.send(encoded.text); } catch (error) { this.onClosed(session, String(error)); return false; }
-    this.armPing(session);
+    if (!session.closed) this.armPing(session);
     return true;
   }
 
@@ -329,9 +340,9 @@ export class FeLink {
       case "cmd.result": this.onResult(message); return;
       case "cmd.retry": this.onRetry(session, message); return;
       case "cancel.noted": this.onCancelNoted(message); return;
-      case "res": case "history.page": this.onAnswer(message); return;
-      case "res.part": this.onResPart(message); return;
-      case "content.found": case "content.file": case "content.gone": this.onContentAnswer(message); return;
+      case "res": case "history.page": this.half.onAnswer(session, message); return;
+      case "res.part": this.half.onResPart(session, message); return;
+      case "content.found": case "content.file": case "content.gone": this.half.onContentAnswer(session, message); return;
       case "bye":
         if (message.reason === "version") this.updateRequired(session, "a newer version");
         else {
@@ -378,7 +389,7 @@ export class FeLink {
 
   private canSend(): boolean { return this.half.canSend(); }
   private sendOutbox(session: Session): void { this.half.sendOutbox(session); }
-  private trySend(session: Session, item: OutboxItem): void { this.half.trySend(session, item); }
+  private trySend(session: Session, item: OutboxItem): void { this.half.trySend(session, item.slot); }
   private onBatch(session: Session, batch: MessageOf<"batch">): void { this.half.onBatch(session, batch); }
   private onSnap(session: Session, snap: MessageOf<"snap">): void { this.half.onSnap(session, snap); }
   private onReset(session: Session, reset: MessageOf<"reset">): void { this.half.onReset(session, reset); }
@@ -387,9 +398,6 @@ export class FeLink {
   private onResult(result: MessageOf<"cmd.result">): void { this.half.onResult(result); }
   private onCancelNoted(noted: MessageOf<"cancel.noted">): void { this.half.onCancelNoted(noted); }
   private onRetry(session: Session, retry: MessageOf<"cmd.retry">): void { this.half.onRetry(session, retry); }
-  private onAnswer(message: MessageOf<"res"> | MessageOf<"history.page">): void { this.half.onAnswer(message); }
-  private onResPart(part: MessageOf<"res.part">): void { this.half.onResPart(part); }
-  private onContentAnswer(message: ContentAnswer): void { this.half.onContentAnswer(message); }
   private onByeUnsettled(slot?: Slot): void { this.half.onByeUnsettled(slot); }
   private ask(message: Message & { req: string }, kind: PendingRequest["kind"], stream?: string): Promise<unknown> { return this.half.ask(message, kind, stream); }
   private nextReq(): string { return this.half.nextReq(); }
@@ -398,7 +406,7 @@ export class FeLink {
   private armOffline(): void { this.half.armOffline(); }
   private armPing(session: Session): void { this.half.armPing(session); }
   private armDead(session: Session): void { this.half.armDead(session); }
-  private clearTimer(name: keyof FeLink["timers"]): void { this.half.clearTimer(name); }
+  private clearTimer(name: keyof LinkTimers): void { this.half.clearTimer(name); }
   private updateCatching(): void { this.half.updateCatching(); }
   private catchingNow(): boolean { return this.half.catchingNow(); }
   private reduce(event: ConnEvent): void { this.half.reduce(event); }
