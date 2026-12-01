@@ -31,11 +31,13 @@ class FakeAdapter implements WorkerAdapter {
   stopped: string[] = [];
   answers: { nativeId: string; allow: boolean; input: Record<string, unknown> }[] = [];
   closed = false;
+  closeCalls = 0;
   failStart: string | null = null;
   steers = true;
   recovery: RecoverResult = { state: "clean" };
   onStart?: (handle: RunHandle, record: Readonly<WorkerLedgerRecord>) => void | Promise<void>;
   cleanup?: (record: Readonly<WorkerLedgerRecord>) => Promise<{ cleaned: boolean }>;
+  stopImpl?: WorkerAdapter["stop"];
   prepare?: WorkerAdapter["prepare"];
   constructor(readonly kind: WorkerAdapterKind = "claude-process", readonly engine: "claude" | "codex" | "agy" = "claude", readonly steersRunning = true) {}
   start(record: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle) {
@@ -45,10 +47,10 @@ class FakeAdapter implements WorkerAdapter {
     return this.onStart?.(run, record);
   }
   steer(_record: Readonly<WorkerLedgerRecord>, words: string) { this.steered.push(words); return this.steers; }
-  async stop(record: Readonly<WorkerLedgerRecord>) { this.stopped.push(record.id); return { cleaned: true }; }
+  async stop(record: Readonly<WorkerLedgerRecord>) { this.stopped.push(record.id); return this.stopImpl?.(record) ?? { cleaned: true }; }
   answer(_record: Readonly<WorkerLedgerRecord>, nativeId: string, allow: boolean, input: Record<string, unknown>) { this.answers.push({ nativeId, allow, input }); }
   recover() { return this.recovery; }
-  async close() { this.closed = true; }
+  async close() { this.closed = true; this.closeCalls += 1; }
   emit(id: string, ...events: WorkerEvent[]) { for (const event of events) this.handles.get(id)!.emit(event); }
 }
 
@@ -644,6 +646,178 @@ describe("cleanup after a run (Antigravity's process groups)", () => {
     expect(await core.sendToWorker(id, "more")).toEqual({ ok: false, reason: "Worker process group still exists." });
     adapter.recovery = { state: "clean" };
     expect(await core.sendToWorker(id, "more")).toEqual({ ok: true, how: "newRun", run: 2 });
+  });
+});
+
+describe("shutdown while worker cleanup is pending", () => {
+  it("quit saves successful cleanup before closing the adapter and replays the report once on reopen", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    let finish!: (cleaned: boolean) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = (cleaned) => resolve({ cleaned }); });
+    let closing: Promise<void> | undefined;
+    const { core, port, store, kinds } = setup({
+      adapter,
+      projected: (record) => {
+        // Shutdown can start while the terminal event is saving its record, before it registers the cleanup gate.
+        if (record.cleanup === "pending") closing ??= core.close();
+      },
+    });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    expect(store.get(id)).toMatchObject({ status: "done", cleanup: "pending" });
+    expect(closing).toBeDefined();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(adapter.closed).toBe(false); // ordering: adapters close only after the cleanup settled
+    finish(true);
+    await closing;
+    expect(adapter.closed).toBe(true);
+    expect(store.get(id).cleanup).toBeUndefined();
+    expect(store.get(id)).toMatchObject({ status: "done", report: { state: "pending", status: "done", text: "DONE" } });
+    expect(store.get(id).recovery).toBeUndefined();
+    expect(port.delivered).toEqual([]);
+    expect(kinds("subagentEnded")).toEqual([]);
+    const next = setup({ store, adapter: new FakeAdapter("agy-acp", "agy", false) });
+    next.core.redeliver();
+    expect(next.port.delivered).toHaveLength(1);
+    expect(next.port.delivered[0]!.report).toMatchObject({ id, status: "done", text: "DONE" });
+    next.core.redeliver();
+    expect(next.port.delivered).toHaveLength(1);
+  });
+
+  it("quit saves failed cleanup and blocks follow-up until recovery is confirmed", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    let finish!: (cleaned: boolean) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = (cleaned) => resolve({ cleaned }); });
+    const { core, port, store } = setup({ adapter });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    const closing = core.close();
+    finish(false);
+    await closing;
+    expect(store.get(id)).toMatchObject({ cleanup: "failed", recovery: "required", report: { status: "failed", state: "pending" } });
+    expect(store.get(id).report.text).toContain(CLEANUP_FAILED_NOTE);
+    expect(port.delivered).toEqual([]);
+    const next = setup({ store, adapter: new FakeAdapter("agy-acp", "agy", false) });
+    next.adapter.recovery = { state: "blocked", reason: "still alive" };
+    expect(await next.core.sendToWorker(id, "more")).toEqual({ ok: false, reason: "still alive" });
+  });
+
+  it("restart closes while cleanup is pending and ignores its late result", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    let finish!: (cleaned: boolean) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = (cleaned) => resolve({ cleaned }); });
+    const { core, port, store, kinds } = setup({ adapter, closeReason: () => "restart" });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    await core.close();
+    expect(adapter.closed).toBe(true);
+    expect(store.get(id).cleanup).toBe("pending");
+    finish(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(store.get(id).cleanup).toBe("pending");
+    expect(port.delivered).toEqual([]);
+    expect(kinds("subagentEnded")).toEqual([]);
+  });
+
+  it("a second close joins the first and uses its shutdown reason", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    let finish!: (cleaned: boolean) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = (cleaned) => resolve({ cleaned }); });
+    let reason: "quit" | "restart" = "quit";
+    const { core, store } = setup({ adapter, closeReason: () => reason });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    const a = core.close();
+    reason = "restart";
+    let joined = false;
+    const b = core.close().then(() => { joined = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(adapter.closeCalls).toBe(0);
+    expect(joined).toBe(false);
+    finish(true);
+    await Promise.all([a, b]);
+    expect(adapter.closeCalls).toBe(1);
+    expect(store.get(id).cleanup).toBeUndefined();
+  });
+
+  it("quit waits for a stop to finish cleanup without starting another run", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    let finish!: (cleaned: boolean) => void;
+    adapter.stopImpl = () => new Promise((resolve) => { finish = (cleaned) => resolve({ cleaned }); });
+    const { core, store } = setup({ adapter });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    const stopping = core.stopWorker(id);
+    expect(store.get(id)).toMatchObject({ status: "stopped", cleanup: "pending" });
+    const closing = core.close();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(adapter.closed).toBe(false);
+    finish(true);
+    await Promise.all([stopping, closing]);
+    expect(adapter.closed).toBe(true);
+    expect(store.get(id)).toMatchObject({ status: "stopped" });
+    expect(adapter.started).toHaveLength(1);
+    expect(store.get(id).cleanup).toBeUndefined();
+  });
+
+  it("quits after the cleanup deadline and leaves the journal pending for recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finish!: () => void;
+    try {
+      const adapter = new FakeAdapter("agy-acp", "agy", false);
+      adapter.cleanup = () => new Promise((resolve) => { finish = () => resolve({ cleaned: true }); });
+      const { core, port, store, kinds } = setup({ adapter });
+      const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+      adapter.emit(id, normal("DONE"));
+      let closed = false;
+      const closing = core.close().then(() => { closed = true; });
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(adapter.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closed).toBe(true);
+      await closing;
+      expect(adapter.closed).toBe(true);
+      expect(store.get(id)).toMatchObject({ cleanup: "pending", report: { state: "pending" } });
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.get(id).cleanup).toBe("pending");
+      expect(port.delivered).toEqual([]);
+      expect(kinds("subagentEnded")).toEqual([]);
+
+      const next = setup({ store, adapter: new FakeAdapter("agy-acp", "agy", false) });
+      expect(next.store.get(id).recovery).toBe("required");
+    } finally {
+      finish?.();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("worker operations after restart shutdown", () => {
+  it("restart refuses worker commands and closes the adapter once", async () => {
+    const adapter = new FakeAdapter("agy-acp", "agy", false);
+    adapter.cleanup = async () => ({ cleaned: true });
+    const { core } = setup({ adapter, closeReason: () => "restart" });
+    const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    await core.close();
+    expect(adapter.closeCalls).toBe(1);
+    await core.close();
+    expect(adapter.closeCalls).toBe(1);
+    expect(await core.stopWorker(id)).toBe(false);
+    expect(await core.sendToWorker(id, "more")).toEqual({ ok: false, reason: "No such worker." });
+    await expect(core.cancel(id)).rejects.toThrow(/closed/);
+  });
+
+  it.each([false, true])("starts a pending report turn only before restart shutdown (closed=%s)", async (closed) => {
+    const port = new FakePort("checkpoint");
+    port.answer = "busy";
+    const { core, adapter, store } = setup({ port, closeReason: () => "restart" });
+    const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    adapter.emit(id, normal("DONE"));
+    expect(store.get(id).report.state).toBe("pending");
+    if (closed) await core.close();
+    expect(core.beginReport(id, run)).toBe(!closed);
   });
 });
 

@@ -56,6 +56,7 @@ export interface LivesHost {
   readonly options: WorkerCoreOptions;
   readonly records: Map<string, WorkerLedgerRecord>;
   closingBy(): "quit" | "restart" | undefined;
+  cleanupWaitExpired(): boolean;
   limit(): number;
   busy(): number;
   save(): void;
@@ -444,7 +445,8 @@ export class WorkerLives {
   }
 
   private settleCleanup(r: WorkerLedgerRecord, run: number, cleaned: boolean): boolean {
-    if (this.host.closingBy() === "restart" || this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return false;
+    if (this.host.closingBy() === "restart" || this.host.cleanupWaitExpired()
+      || this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return false;
     if (cleaned) { delete r.cleanup; this.save(); }
     else this.cleanupFailed(r);
     return true;

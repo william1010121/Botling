@@ -33,6 +33,9 @@ import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type Worke
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 
+// Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
+const QUIT_CLEANUP_WAIT_MS = 6_000;
+
 /** The coordinator end of report delivery (Claude: an app message; Antigravity: a queued report prompt; Codex: a turn with the tool output). */
 export interface CoordinatorPort {
   /** Claude: "none"; Codex, Antigravity: "checkpoint". */
@@ -159,6 +162,7 @@ export class WorkerCore implements WorkerHost {
   private get queued() { return this.runs.queued; }
   private get activeReports() { return this.runs.activeReports; }
   private closingBy?: "quit" | "restart";
+  private cleanupWaitExpired = false;
   private get closed() { return this.closingBy !== undefined; }
   private closing?: Promise<void>;
   private lastPending: boolean | null = null;
@@ -173,6 +177,7 @@ export class WorkerCore implements WorkerHost {
     this.steersRunning = first.steersRunning;
     this.runs = new WorkerLives({
       options, records: this.records, closingBy: () => this.closingBy, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
+      cleanupWaitExpired: () => this.cleanupWaitExpired,
       emit: (item) => this.emit(item), adapterOf: (r) => this.adapterOf(r), visible: (r) => this.visible(r),
       operations: this.ops,
     });
@@ -413,7 +418,7 @@ export class WorkerCore implements WorkerHost {
   /**
    * The app is quitting (or the bot is removed): every run under way is interrupted (not replayed; a later follow-up
    * resumes its conversation once its processes are confirmed gone). On quit, settle cleanup already in progress
-   * before closing the adapters so the ledger retains the outcome of each completed run.
+   * before closing the adapters. Cleanup that exceeds the wait stays pending in the ledger for recovery.
    */
   async close(): Promise<void> {
     if (this.closed) return this.closing;
@@ -439,9 +444,8 @@ export class WorkerCore implements WorkerHost {
     if (by === "quit") {
       // Let a terminal event already on the stack register its cleanup before joining its gate.
       await Promise.resolve();
-      await Promise.all([...this.records.values()]
-        .filter((r) => r.cleanup === "pending")
-        .map((r) => this.ops.exclusive(r.id, () => undefined, "wait")));
+      const pending = [...this.records.values()].filter((r) => r.cleanup === "pending");
+      if (pending.length > 0) await this.waitForQuitCleanup(pending);
     }
     await Effect.runPromise(Effect.forEach(
       this.options.adapters,
@@ -452,6 +456,23 @@ export class WorkerCore implements WorkerHost {
         ? Effect.fail(new Error("Worker shutdown could not be confirmed."))
         : Effect.void),
     ));
+  }
+
+  private async waitForQuitCleanup(pending: readonly WorkerLedgerRecord[]): Promise<void> {
+    const cleanup = Promise.all(pending.map((r) => this.ops.exclusive(r.id, () => undefined, "wait")));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        // A late reply must not overwrite the journal after shutdown has handed recovery to the next start.
+        this.cleanupWaitExpired = true;
+        resolve();
+      }, QUIT_CLEANUP_WAIT_MS);
+    });
+    try {
+      await Promise.race([cleanup, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ------------------------------------------------------------------------------------------
