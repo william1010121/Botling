@@ -5,6 +5,7 @@
 // than `holdMs` (50 ms) releases the hold: its later events, and every running turn's, are stored on their own.
 //
 //   copy → admit (read-only):  retry / duplicate / conflict → the slot engine answers as for any command
+//                              command on a foreign srv: stream → refused before advancing the queue
 //                              hold → dropped (a legacy copy is never kept ahead: the handler must not run before its
 //                                     predecessors; the sender's re-send brings it again)
 //                              ready, cancelled → the slot engine stores `cmd.cancelled`
@@ -24,21 +25,11 @@ import type { Command } from "../../contract";
 import { ContractError } from "../../contract";
 import { queueKey, type CmdBody, type Slot } from "../../protocol";
 import { checkTarget, cmdHash, SlotRefusal, requiredSlotScope, type Admission, type ApplyContext, type BegunEnd, type CmdResultMessage, type ReceiveOptions, type ReceiveStatus, type SlotEngine } from "../slots";
-import type { TxScope, TurnEngine } from "../effects";
+import { serverStreamOf, type TxScope, type TurnEngine } from "../effects";
 import { legacyReservation, LEGACY_OUTCOME_UNKNOWN } from "../slots/legacy-reservations";
 import { routeOf } from "./commands";
 
 type Ran = { ok: true; result: unknown } | { ok: false; detail: string };
-
-/** `checkTarget` as a yes / no: false when the command is not for the stream its slot names (a throw also counts as no, L-009). */
-function belongsToTarget(body: CmdBody): boolean {
-  try {
-    checkTarget(body.slot.target, body.cmd);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const keyOf = (slot: { origin: string; originEpoch: string; target: string; n: number }, hash: string) => `${queueKey(slot)}#${slot.n}#${hash}`;
 
@@ -70,15 +61,15 @@ export class LegacyApply {
       start?: () => Promise<Ran>;
       recovered?: Slot;
       refusal?: CmdResultMessage;
-    };
+    } | null;
     try {
       admission = await this.scope.submit((tx, context) => {
+        const targetRefusal = checkTarget(body.slot.target, body.cmd, serverStreamOf(tx));
+        if (targetRefusal?.foreignServer) return null;
         const admitted = this.slots().admission(tx, input);
-        // A command the owner refuses (a device without the scope, or no longer valid; a plugin's, N1) never runs its handler (M2).
-        // Nor does one for a target it does not belong to (U1): that check used to come after the handler. Same order as the
-        // slot engine's decision (scope first, then target); the engine then stores the refusal.
+        // The slot engine records a refusal for a scope, grant or remaining target mismatch. Skip the handler in those cases.
         const denied = admitted.kind === "ready" && !admitted.cancelled
-          && (this.slots().denies(tx, input) !== null || !belongsToTarget(body));
+          && (this.slots().denies(tx, input) !== null || targetRefusal !== null);
         if (admitted.kind !== "ready" || admitted.cancelled || denied) return { ...admitted, denied, start: undefined };
         const start = protectedRoute && !admitted.reserved ? () => {
           // The writer can group other commands with admission. Recheck on its connection after commit, immediately
@@ -98,6 +89,7 @@ export class LegacyApply {
       begun.end?.("not run");
       throw error;
     }
+    if (!admission) return this.slots().receive(body, options);
     if (admission.recovered) void this.slots().advanceAfterLegacyRefusal(admission.recovered);
     if (admission.refusal) {
       options.reply?.(admission.refusal);

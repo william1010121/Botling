@@ -1,5 +1,5 @@
 // The checks of protocol v1 §11.5: a command names what the user saw, and is refused with `changed` when that moved on.
-// Also the target check (a bot command must target that bot's stream) and the default scope rule for M1.
+// Also the target check for bot and server commands, and the default scope rule for M1.
 import type { Command } from "../../contract";
 import type { Cursor, StreamId } from "../../protocol";
 import type { Db } from "../store";
@@ -38,11 +38,21 @@ function botIdOf(cmd: Command): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** Throws `SlotRefusal("invalid")` when the command does not belong to its target stream. */
-export function checkTarget(target: StreamId, cmd: Command): void {
+export interface TargetRefusal {
+  /** Record owned-queue refusals so the sender can continue in order. Only a foreign server can advance its own queue. */
+  foreignServer: boolean;
+  detail: string;
+}
+
+/** A server command belongs only to this owner's server stream. */
+export function checkTarget(target: StreamId, cmd: Command, ownStream: StreamId): TargetRefusal | null {
   const botId = botIdOf(cmd);
-  if (botId !== null && target !== `bot:${botId}`) throw new SlotRefusal("invalid", `${cmd.type} for bot ${botId} sent to ${target}`);
-  if (botId === null && !target.startsWith("srv:")) throw new SlotRefusal("invalid", `${cmd.type} is a server command, sent to ${target}`);
+  const foreignServer = target.startsWith("srv:") && target !== ownStream;
+  if (botId !== null && target !== `bot:${botId}`) return { foreignServer, detail: `${cmd.type} for bot ${botId} sent to ${target}` };
+  if (botId === null && target !== ownStream) {
+    return { foreignServer, detail: `${cmd.type} is a server command, sent to ${target}` };
+  }
+  return null;
 }
 
 /**
