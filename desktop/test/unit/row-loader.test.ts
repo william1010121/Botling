@@ -501,15 +501,25 @@ describe("following the link's rows", () => {
   it("loads at once, follows a change of the attached server's own table, and ignores another server's", async () => {
     const r = rig(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
     const { loader, f } = setup();
+    const reconcile = vi.spyOn(loader, "reconcile");
+    const whenActive = (source: string) => new Promise<void>((resolve) => {
+      const unsubscribe = loader.subscribe(() => {
+        if (loader.webSource("a")?.source !== source) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+    const initial = whenActive(A1);
     const off = followRows(loader, r.link);
-    await settle();
+    await initial;
     expect(loader.webSource("a")?.source).toBe(A1);
     r.set(rowsOf({ a: row(h("a2"), { web: refOf(A2) }) }));
     r.emit({ type: "servers", table: { stream: "srv:peer" } });
-    await settle();
+    expect(reconcile).toHaveBeenCalledTimes(1);
     expect(loader.webSource("a")?.source).toBe(A1);
+    const updated = whenActive(A2);
     r.emit({ type: "servers", table: { stream: "srv:s1" } });
-    await settle();
+    await updated;
     expect(loader.webSource("a")?.source).toBe(A2);
     expect(f.calls.map((call) => call.ref)).toEqual([refOf(A1), refOf(A2)]);
     off();

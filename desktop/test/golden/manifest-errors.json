@@ -11024,9 +11024,7 @@
           "engines": {
             "ccb": "^2.0.0"
           },
-          "ccb": {
-            "contributes": {}
-          }
+          "ccb": {}
         }
       },
       "manifest": {
@@ -11036,21 +11034,7 @@
         "styles": [],
         "activation": "startup",
         "capabilities": [],
-        "contributions": [
-          {
-            "kind": "agent",
-            "plugin": "botling.orchestration",
-            "claude": null,
-            "mcp": null,
-            "skills": [
-              {
-                "name": "pipeline-runner",
-                "dir": "skills/pipeline-runner"
-              }
-            ],
-            "agents": []
-          }
-        ],
+        "contributions": [],
         "problems": [],
         "warnings": [],
         "displayName": "Orchestration rules",
@@ -11080,7 +11064,7 @@
       [],
       []
     ],
-    "cases": 57,
+    "cases": 51,
     "errors": [
       {
         "path": [
@@ -11498,39 +11482,6 @@
           [
             "ccb.uses.services has the wrong type."
           ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: ccb.contributes has the wrong type"
-          ],
-          [
-            "contributes has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "skills"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.skills has the wrong type."
-          ],
-          [],
-          []
         ]
       }
     ]
