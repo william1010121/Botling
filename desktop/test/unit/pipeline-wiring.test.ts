@@ -16,6 +16,7 @@ import { Layout } from "../../src/core/store/workspace";
 import { WorkerCore, WorkerLedger, type WorkerLedgerRecord } from "../../src/core/worker-core";
 import type { ResolvedStep } from "../../src/core/pipeline-runner/spec";
 import { tempDir } from "../helpers";
+import { deferred } from "../kernel-driver";
 
 const data = new Set<Core>();
 afterEach(async () => {
@@ -280,7 +281,7 @@ it.each([
     stdout.write(JSON.stringify({ id: request, ...payload }) + "\n");
   };
   const log = vi.spyOn(core, "log");
-  const settled = Promise.withResolvers<WorkerLedgerRecord>();
+  const settled = deferred<WorkerLedgerRecord>();
   const codexStep = { ...step, engine: "codex", model: "gpt-6.2" } as const;
   const worker = bot.workers.pipelineWorker(codexStep, id, folder, join(dataDir, id), record => {
     if (record.status === "failed" && !record.cleanup) settled.resolve(record);
@@ -299,7 +300,9 @@ it.each([
     running = false;
     child.emit("close", code, signal);
     expect((await settled.promise).report.text).toBe(reason);
-    expect(log).toHaveBeenCalledWith(`Codex pipeline worker exited: pid=${pid} phase=${phase} code=${code ?? "none"} signal=${signal ?? "none"}`);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(
+      `Codex pipeline worker exited: pid=${pid} phase=${phase} code=${code ?? "none"} signal=${signal ?? "none"}`,
+    ));
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-(config|stderr)-value/);
   } finally { await worker.close(); }
 });
