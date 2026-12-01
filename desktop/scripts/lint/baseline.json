@@ -381,6 +381,31 @@
     },
     "file-url": {},
     "hasown-hint": {},
+    "hex-colors": {
+      "colors": 175
+    },
+    "hub-members": {
+      "Bot|forwarders": 277,
+      "Bot|members": 331,
+      "CoreOptions|members": 52,
+      "Core|forwarders": 165,
+      "Core|members": 221,
+      "whole-host|desktop/src/core/bot/context.ts": 1,
+      "whole-host|desktop/src/core/bot/decisions.ts": 1,
+      "whole-host|desktop/src/core/bot/delivery.ts": 1,
+      "whole-host|desktop/src/core/bot/group.ts": 1,
+      "whole-host|desktop/src/core/bot/head-events.ts": 1,
+      "whole-host|desktop/src/core/bot/head.ts": 1,
+      "whole-host|desktop/src/core/bot/restart.ts": 1,
+      "whole-host|desktop/src/core/bot/settings.ts": 1,
+      "whole-host|desktop/src/core/bot/turn-control.ts": 1,
+      "whole-host|desktop/src/core/bot/workers.ts": 1,
+      "whole-host|desktop/src/server/botlingd.ts": 1
+    },
+    "inner-html": {
+      "Web/src": 103,
+      "desktop/src/renderer": 3
+    },
     "layer-imports": {
       "agent-up|desktop/src/core/agent/agy-acp-head.ts|desktop/src/core/prompt-arch/notes": 1,
       "agent-up|desktop/src/core/agent/agy-workers.ts|desktop/src/core/prompt-arch/compose": 1,
@@ -523,7 +548,13 @@
     "main-wiring": {},
     "migrations": {},
     "page-no-node": {},
+    "plugin-name-literals": {
+      "literals": 78
+    },
     "pure-files": {},
+    "raw-rename": {
+      "calls": 38
+    },
     "renderer-wiring": {},
     "risky-apis": {
       "Web|inner-html": 108,
@@ -611,9 +642,55 @@
       "desktop/src/server/botlingd.ts|effect/Effect": 1,
       "desktop/src/server/botlingd.ts|effect/Exit": 1
     },
+    "state-file-reads": {
+      "direct-reads": 55
+    },
+    "swallowed-catch": {
+      "empty-blocks": 285
+    },
     "test-hygiene": {
       "fixed-wait": 30,
       "read-src-text": 17
+    },
+    "wire-message-count": {
+      "message-types": 37,
+      "tag|ack": 1,
+      "tag|admin": 1,
+      "tag|batch": 1,
+      "tag|bye": 1,
+      "tag|cancel": 1,
+      "tag|cancel.noted": 1,
+      "tag|cmd": 1,
+      "tag|cmd.result": 1,
+      "tag|cmd.retry": 1,
+      "tag|content.file": 1,
+      "tag|content.find": 1,
+      "tag|content.found": 1,
+      "tag|content.gone": 1,
+      "tag|content.open": 1,
+      "tag|hello": 1,
+      "tag|history": 1,
+      "tag|history.page": 1,
+      "tag|live": 1,
+      "tag|live.resync": 1,
+      "tag|ping": 1,
+      "tag|req": 1,
+      "tag|res": 1,
+      "tag|res.part": 1,
+      "tag|reset": 1,
+      "tag|rows": 1,
+      "tag|shell.browser": 1,
+      "tag|shell.done": 1,
+      "tag|shell.install": 1,
+      "tag|shell.open": 1,
+      "tag|shell.quit": 1,
+      "tag|shell.screenshot": 1,
+      "tag|shell.seal": 1,
+      "tag|snap": 1,
+      "tag|sub": 1,
+      "tag|sub.error": 1,
+      "tag|unsub": 1,
+      "tag|welcome": 1
     }
   }
 }
