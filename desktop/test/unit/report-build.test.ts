@@ -176,6 +176,100 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(result.html).not.toContain('<section class="verdict');
   });
 
+  it("warns about long visible prose and missing visuals without blocking a normal build", async () => {
+    const dir = tempDir("report-figure-first");
+    const bodyPath = join(dir, "body.html");
+    const prose = "腦".repeat(120);
+    const offscreen = "𠀀".repeat(500);
+    writeFileSync(bodyPath, `<main class="rp"><h1>EEG</h1>
+      <section class="sec" id="at-limit"><p>${prose}</p><table><tr><td>${offscreen}</td></tr></table></section>
+      <section class="sec" id="over-limit"><p>${prose}<strong>&#x20000;</strong></p>
+        <figure><table><tr><td>${offscreen}</td></tr></table><figcaption>圖說</figcaption></figure></section>
+      <section class="sec" id="empty"><p>結果</p>
+        <!-- <figure>placeholder</figure> -->
+        <details class="more"><summary>細節</summary><figure>${offscreen}</figure>
+          <section class="sec" id="hidden-section"><p>${offscreen}</p></section>
+        </details>
+        <div hidden><figure>${offscreen}</figure></div>
+      </section>
+      <section class="sec" id="nested"><section class="sec" id="child"><figure><table><tr><td>證據</td></tr></table></figure></section></section>
+      <p>${"字 ".repeat(400)}</p>
+    </main>`);
+    const outPath = join(dir, "page.html");
+    const report = await captureCli([bodyPath, outPath, "--shell", SHELL]);
+    expect(report.code).toBe(0);
+    expect(existsSync(outPath)).toBe(true);
+    const warnings = report.stdout.split("\n").filter(line => line.includes("warn:"));
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toMatch(/over-limit.*121.*120.*figure labels.*details\.more/);
+    expect(warnings[1]).toMatch(/empty.*no visible figure/);
+    expect(warnings[2]).toMatch(/report.*643.*600.*figure labels.*details\.more/);
+  });
+
+  it("caps visible captions and counts open details, while empty figures do not qualify", async () => {
+    const dir = tempDir("report-caption-prose");
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(bodyPath, `<main class="rp"><h1>EEG</h1>
+      <section class="sec" id="captions">
+        <figure><table><tr><td>證據</td></tr></table><figcaption>${"𠀀 ".repeat(90)}<span hidden>長標籤</span></figcaption></figure>
+        <figure><table><tr><td>證據</td></tr></table><figcaption>${"字".repeat(90)}<strong>&#x20000;</strong></figcaption></figure>
+        <figure><table><tr><td>證據</td></tr></table><figcaption>第一句。第二句！第三句？</figcaption></figure>
+      </section>
+      <section class="sec" id="open"><figure><table><tr><td>證據</td></tr></table></figure>
+        <details open><summary>細節</summary><p>${"腦".repeat(119)}</p></details>
+        <details><summary>細節</summary><figcaption>${"字".repeat(900)}</figcaption></details>
+      </section>
+      <section class="sec" id="empty-figure"><figure></figure></section>
+      <section class="sec" id="hidden-figure"><figure><div hidden><table><tr><td>證據</td></tr></table></div></figure></section>
+      <p>${"字".repeat(480)}</p>
+    </main>`);
+    const report = await captureCli(["--check", bodyPath, "--shell", SHELL]);
+    expect(report.code).toBe(0);
+    const warnings = report.stdout.split("\n").filter(line => line.startsWith("warn:"));
+    expect(warnings).toHaveLength(6);
+    expect(warnings[0]).toMatch(/caption.*91.*90.*details\.more/);
+    expect(warnings[1]).toMatch(/caption.*3 sentences.*2.*details\.more/);
+    expect(warnings[2]).toMatch(/"open".*121 visible prose/);
+    expect(warnings[3]).toMatch(/"empty-figure".*no visible figure/);
+    expect(warnings[4]).toMatch(/"hidden-figure".*no visible figure/);
+    expect(warnings[5]).toMatch(/report.*601.*600/);
+  });
+
+  it("keeps control characters from section ids out of CLI warning lines", async () => {
+    const dir = tempDir("report-section-id");
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(bodyPath, '<main><h1>EEG</h1><section class="sec" id="bad&#10;&#27;&#x202E;name"></section></main>');
+    const report = await captureCli(["--check", bodyPath, "--shell", SHELL]);
+    const warnings = report.stdout.split("\n").filter(line => line.startsWith("warn:"));
+    expect(warnings).toEqual([expect.stringContaining('section 1 "bad   name" has no visible figure')]);
+    expect(report.stdout).not.toMatch(/[\x1b\u202e]/u);
+  });
+
+  it("counts a key-number row as a visual and caps its labels separately from prose", async () => {
+    const dir = tempDir("report-key-numbers");
+    const bodyPath = join(dir, "body.html");
+    const label = "腦 ".repeat(40);
+    writeFileSync(bodyPath, `<main class="rp"><h1>EEG</h1>
+      <section class="sec" id="key-numbers"><div class="blk blk-kpi"><dl class="kpis">
+        <div class="kpi t-info"><dt>${label}<span hidden>淡</span></dt><dd class="kv"><b>86%</b><small>／83%</small></dd></div>
+        <div class="kpi"><dt>${label}<strong>&#x20000;</strong></dt><dd class="kv"><b>6.1×</b><small>／1.8×</small></dd></div>
+        <div class="kpi"><dt>${label}</dt><dd class="kv"><b>+6.5</b><small>pp</small></dd></div>
+      </dl></div></section>
+      <section class="sec" id="grid"><div class="kpi-grid">
+        <dl class="kpi"><dt>${label}</dt><dd class="kv"><b>+11.3</b><small>pp</small></dd></dl>
+      </div></section>
+      <section class="sec" id="fake-row"><div class="blk-kpi"><p>${"字".repeat(121)}</p></div></section>
+      <p>${"字".repeat(479)}</p>
+    </main>`);
+    const report = await captureCli(["--check", bodyPath, "--shell", SHELL]);
+    expect(report.code).toBe(0);
+    const warnings = report.stdout.split("\n").filter(line => line.startsWith("warn:"));
+    expect(warnings).toHaveLength(3);
+    expect(warnings[0]).toMatch(/key-number card 2 "腦 腦.*" label.*41.*40.*details\.more/);
+    expect(warnings[1]).toMatch(/fake-row.*121 visible prose/);
+    expect(warnings[2]).toMatch(/fake-row.*no visible figure/);
+  });
+
   it("warns about unreadable assets and unrendered math", async () => {
     const dir = tempDir("report-checks");
     writeFileSync(join(dir, "wide.png"), fakePng(2016, 400, 144));

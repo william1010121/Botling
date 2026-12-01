@@ -5,6 +5,7 @@
 // URLs / scripts / path escapes, and reports editorial warnings.
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
+import { defaultTreeAdapter, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
 import { sanitizeChartSvg } from "./lib/chart-svg";
@@ -118,6 +119,162 @@ function escHtml(val: string): string {
 
 function stripTags(markup: string): string {
   return unescHtml(markup.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+}
+
+const SECTION_PROSE_LIMIT = 120;
+const REPORT_PROSE_LIMIT = 600;
+const KPI_FIELD_LIMIT = 40;
+const CAPTION_LIMIT = 90;
+const CAPTION_SENTENCE_LIMIT = 2;
+const CAPTION_SENTENCES = new Intl.Segmenter("zh-Hant", { granularity: "sentence" });
+const NON_PROSE_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+const NON_VISIBLE_TAGS = new Set(["script", "style", "template"]);
+
+interface EditorialSection {
+  label: string;
+  parent: EditorialSection | undefined;
+  prose: number;
+  hasVisual: boolean;
+}
+
+function textLength(text: string): number {
+  return Array.from(text.replace(/\s/gu, "")).length;
+}
+
+function classNames(node: DefaultTreeAdapterTypes.Element): string[] {
+  return node.attrs.find(attr => attr.name === "class")?.value.split(/\s+/) ?? [];
+}
+
+function isHidden(node: DefaultTreeAdapterTypes.Element): boolean {
+  return NON_VISIBLE_TAGS.has(node.tagName) || node.attrs.some(attr => attr.name === "hidden") ||
+    (node.tagName === "details" && !node.attrs.some(attr => attr.name === "open"));
+}
+
+function visibleText(element: DefaultTreeAdapterTypes.Element): string {
+  const pending = [...element.childNodes].reverse();
+  const parts: string[] = [];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (defaultTreeAdapter.isTextNode(node)) parts.push(node.value);
+    if (defaultTreeAdapter.isElementNode(node) && !isHidden(node)) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push(node.childNodes[i]!);
+    }
+  }
+  return parts.join("");
+}
+
+function warningLabel(text: string, limit: number): string {
+  const clean = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
+  return clean ? " " + JSON.stringify(Array.from(clean).slice(0, limit).join("")) : "";
+}
+
+function checkCaption(node: DefaultTreeAdapterTypes.Element, section: EditorialSection | undefined, warn: (message: string) => void): void {
+  const text = visibleText(node);
+  const length = textLength(text);
+  const sentences = [...CAPTION_SENTENCES.segment(text)].filter(part => part.segment.trim()).length;
+  if (length <= CAPTION_LIMIT && sentences <= CAPTION_SENTENCE_LIMIT) return;
+  const where = section ? ` in ${section.label}` : "";
+  warn(`figure caption${where} has ${length} visible characters (limit ${CAPTION_LIMIT}) and ${sentences} sentences (limit ${CAPTION_SENTENCE_LIMIT}). ` +
+    "Keep how to read the figure and its takeaway. Move extra numbers to figure labels and explanations to a closed details.more.");
+}
+
+function isKeyNumberCard(node: DefaultTreeAdapterTypes.Element): boolean {
+  if (!classNames(node).includes("kpi")) return false;
+  const list = node.parentNode;
+  if (!list || !defaultTreeAdapter.isElementNode(list)) return false;
+  if (classNames(list).includes("kpi-grid")) return true;
+  if (node.tagName !== "div" || list.tagName !== "dl" || !classNames(list).includes("kpis")) return false;
+  const row = list.parentNode;
+  return !!row && defaultTreeAdapter.isElementNode(row) && classNames(row).includes("blk-kpi");
+}
+
+/** Only label and value fields in valid cards are treated as visual text. */
+function keyNumberFields(node: DefaultTreeAdapterTypes.Element, index: number, warn: (message: string) => void): DefaultTreeAdapterTypes.Element[] {
+  if (!isKeyNumberCard(node)) return [];
+
+  const fields = node.childNodes.filter(defaultTreeAdapter.isElementNode).filter(field => !isHidden(field));
+  const label = fields.find(field => field.tagName === "dt");
+  const value = fields.find(field => field.tagName === "dd" && classNames(field).includes("kv"));
+  if (!label || !value) return [];
+  const labelText = visibleText(label);
+  const labelLength = textLength(labelText);
+  const valueLength = textLength(visibleText(value));
+  if (!labelLength || !valueLength) return [];
+
+  for (const [field, length] of [["label", labelLength], ["value", valueLength]] as const) {
+    if (length > KPI_FIELD_LIMIT) {
+      const card = `${index}${warningLabel(labelText.replace(/\s+/gu, " "), 24)}`;
+      warn(`key-number card ${card} ${field} has ${length} visible characters (limit ${KPI_FIELD_LIMIT}). ` +
+        "Keep only the metric, number, unit or comparison. Move explanations to a closed details.more.");
+    }
+  }
+  return [label, value];
+}
+
+/** Count the author text once, before diagram expansion and KaTeX duplicate it. */
+function checkFigureFirst(body: string, warn: (message: string) => void): void {
+  const sections: EditorialSection[] = [];
+  const root = parseFragment(body);
+  const pending: Array<{ node: DefaultTreeAdapterTypes.ChildNode; section?: EditorialSection; inVisual: boolean }> =
+    root.childNodes.map(node => ({ node, inVisual: false })).reverse();
+  let reportProse = 0;
+  let cardCount = 0;
+
+  while (pending.length) {
+    let { node, section, inVisual } = pending.pop()!;
+    if (defaultTreeAdapter.isTextNode(node) && !inVisual) {
+      const length = textLength(node.value);
+      reportProse += length;
+      if (section) section.prose += length;
+      continue;
+    }
+    if (!defaultTreeAdapter.isElementNode(node)) continue;
+
+    const { tagName, attrs, childNodes } = node;
+    if (isHidden(node)) continue;
+    if (!inVisual && tagName === "section" && classNames(node).includes("sec")) {
+      const id = attrs.find(attr => attr.name === "id")?.value ?? "";
+      const label = `section ${sections.length + 1}${warningLabel(id, 80)}`;
+      section = { label, parent: section, prose: 0, hasVisual: false };
+      sections.push(section);
+    }
+
+    if (tagName === "figcaption") {
+      checkCaption(node, section, warn);
+      continue;
+    }
+    const visual = tagName === "table" || tagName === "svg" ||
+      (tagName === "img" && attrs.some(attr => attr.name === "src" && attr.value.trim())) ||
+      ((tagName === "div" || tagName === "figure") &&
+        attrs.some(attr => /^(data-diagram|data-chart|data-plotly)$/.test(attr.name) && attr.value.trim()));
+    if (visual && section) section.hasVisual = true;
+    inVisual ||= visual;
+    if (NON_PROSE_TAGS.has(tagName)) continue;
+    const fields = keyNumberFields(node, cardCount + 1, warn);
+    if (fields.length) {
+      cardCount++;
+      if (section) section.hasVisual = true;
+    }
+    for (let i = childNodes.length - 1; i >= 0; i--) {
+      const child = childNodes[i]!;
+      if (!defaultTreeAdapter.isElementNode(child) || !fields.includes(child)) pending.push({ node: child, section, inVisual });
+    }
+  }
+
+  // Outer sections include their visible subsections. The report total counts each character only once.
+  for (let i = sections.length - 1; i >= 0; i--) {
+    const { parent, prose, hasVisual } = sections[i]!;
+    if (!parent) continue;
+    parent.prose += prose;
+    parent.hasVisual ||= hasVisual;
+  }
+  const shorten = "Keep one or two takeaway sentences. Move dimensions, values and model names to figure labels, " +
+    "and move methods, exact tables and reproduction steps to a closed <details class=\"more\"> (details.more).";
+  for (const { label, prose, hasVisual } of sections) {
+    if (prose > SECTION_PROSE_LIMIT) warn(`${label} has ${prose} visible prose characters (limit ${SECTION_PROSE_LIMIT}). ${shorten}`);
+    if (!hasVisual) warn(`${label} has no visible figure, diagram, chart or table. Add one that carries the section's evidence, or move the section to a closed details.more.`);
+  }
+  if (reportProse > REPORT_PROSE_LIMIT) warn(`report has ${reportProse} visible prose characters (limit ${REPORT_PROSE_LIMIT}). ${shorten}`);
 }
 
 /** Resolve a local asset path strictly inside `rootReal` (L-001: realpathSync.native containment). */
@@ -240,6 +397,8 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
       addErr(`external or unsafe CSS url("${val}") is not allowed`);
     }
   }
+
+  if (!errors.length) checkFigureFirst(body, addWarn);
 
   // Hand-written <svg> check on what the author wrote: kit charts arrive through data-chart below, native
   // diagrams through data-diagram (a pasted --diagram SVG keeps its mark), KaTeX later.
