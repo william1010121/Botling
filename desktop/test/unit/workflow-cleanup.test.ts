@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Command } from "../../src/contract";
 import type { WorkflowRun } from "../../src/contract/workflow";
+import { registerWorkflowWorkers } from "../../src/core/bot/workflow";
 import { saveProjectRow } from "../../src/core/projects";
 import { Core } from "../../src/core/server";
 import { toSwiftDate } from "../../src/core/store/records";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
+import type { WorkerCore } from "../../src/core/worker-core";
 
 const NOW = Date.UTC(2026, 11, 2);
 const SCAN = 6 * 60 * 60 * 1000;
@@ -47,7 +49,8 @@ function fixture() {
       parent.add({ id: randomUUID(), role: "notice", text: "Goal", date: toSwiftDate(), workflow: { subBotId: id, name: "Workflow" } });
     }
     return {
-      core, card,
+      core, card, parent,
+      close: (botId: string) => send({ type: "subbot.close", botId }),
       boot: () => send({ type: "boot.commit" }),
       remove: (subBotId: string) => send({ type: "workflow.control", botId: parentId, subBotId, action: "remove" }),
     };
@@ -338,5 +341,84 @@ it.each(["..", "__proto__", "constructor"])("rejects invalid id %s even for an i
     bot.profile.id = original;
     core.bots.delete(id);
     await core.shutdown();
+  }
+});
+
+it.each([["relay", true], ["bot", true], ["notice", false]] as const)(
+  "a recent %s line keeps the expired Workflow: %s",
+  async (role, kept) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const h = fixture();
+    const id = h.add(ended());
+    const { core, boot } = h.open();
+    try {
+      core.bot(id).add({ id: randomUUID(), role, text: "Recent activity", date: toSwiftDate(NOW - 1_000) });
+      await boot();
+    } finally { await core.shutdown(); }
+    expect(h.paths(id).map(existsSync)).toEqual([kept, kept, kept]);
+  },
+);
+
+it("refuses an unsafe store before stopping its workers", async () => {
+  const h = fixture();
+  const id = h.add(ended(Date.now()));
+  const { core, card, boot, remove } = h.open();
+  const cancelManaged = vi.fn(async () => true);
+  const outside = join(h.root, "outside");
+  write(outside);
+  try {
+    card(id);
+    await boot();
+    const bot = core.bot(id);
+    registerWorkflowWorkers(bot.profile, bot.engine, { runningIds: () => ["worker"], cancelManaged } as WorkerCore);
+    const restore = redirect(h.paths(id)[0]!, outside);
+    try {
+      await expect(remove(id)).rejects.toMatchObject({ code: "conflict" });
+      expect(cancelManaged).not.toHaveBeenCalled();
+    } finally { restore(); }
+    await expect(remove(id)).resolves.toEqual({ ok: true });
+    expect(cancelManaged).toHaveBeenCalledOnce();
+  } finally { await core.shutdown(); }
+});
+
+it.skipIf(!process.getuid || process.getuid() === 0)("refuses cleanup when stat is denied by a chmod-000 parent", async () => {
+  const h = fixture();
+  const id = h.add(ended(Date.now()));
+  const { core, card, boot, remove } = h.open();
+  const blocked = dirname(h.paths(id)[1]!);
+  try {
+    card(id);
+    await boot();
+    chmodSync(blocked, 0o000);
+    try {
+      expect(() => lstatSync(h.paths(id)[1]!)).toThrow(expect.objectContaining({ code: "EACCES" }));
+      await expect(remove(id)).rejects.toMatchObject({ code: "conflict", message: "A workflow directory is unsafe to delete." });
+      expect(core.bots.has(id)).toBe(true);
+    } finally { chmodSync(blocked, 0o700); }
+    expect(h.paths(id).map(existsSync)).toEqual([true, true, true]);
+  } finally { await core.shutdown(); }
+});
+
+it.each(["automatic", "card", "ordinary"] as const)("handles parent notices and wake notes for %s closure", async mode => {
+  const h = fixture();
+  const ordinary = mode === "ordinary";
+  const id = h.add(ordinary ? undefined : ended(Date.now() - (mode === "automatic" ? RETENTION + 1 : 0)));
+  const { core, parent, card, boot, close, remove } = h.open();
+  const wake = vi.spyOn(parent, "queueNote");
+  try {
+    if (!ordinary) card(id);
+    await boot();
+    if (ordinary) await close(id);
+    if (mode === "card") await remove(id);
+  } finally { await core.shutdown(); }
+  expect(core.bots.has(id)).toBe(false);
+  if (ordinary) {
+    expect(parent.lines().find(line => line.sourceID === id)?.text).toMatch(/closed/i);
+    expect(wake).toHaveBeenCalledOnce();
+  } else {
+    expect(parent.lines().some(line => line.sourceID === id)).toBe(false);
+    expect(wake).not.toHaveBeenCalled();
+    expect(parent.lines().find(line => line.workflow?.subBotId === id)?.workflow?.snapshot?.outcome).toBe("completed");
   }
 });

@@ -21,7 +21,7 @@
 // subagents/<id>.jsonl (each subagent's steps) is not exported: the bot guides do not point at it, and rewriting a
 // growing step log from rows on every debounce costs far more than the index.
 import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
 import { FileBotStore, readJSON, type ChatFile } from "../../core/store/bot-store";
 import type { ChatRecord } from "../../core/store/records";
@@ -168,6 +168,21 @@ export class BotExports {
     this.reader?.close();
     this.reader = undefined;
   }
+}
+
+/** Connects database store events to the exports for currently opened stores. */
+export function botExportCallbacks(opened: Map<string, string>, exports: BotExports) {
+  return {
+    onCommitted: (botId: string, directory: string) => exports.committed(botId, directory),
+    onRetireExports: (directory: string) => {
+      for (const [key, path] of opened) {
+        // A second head exports to its own partner-<engine> directory inside the primary store.
+        if (path !== directory && dirname(path) !== directory) continue;
+        exports.retire(key);
+        opened.delete(key);
+      }
+    },
+  };
 }
 
 /** What `file` should hold for `committed`, as JSON of its payload; null: leave the file as it is. */
