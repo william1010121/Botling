@@ -48,7 +48,9 @@ import { INHERITED_IMPORT_VARS } from "../server/inherited-env";
 import { isPackagedElectron } from "../server/packaged-electron";
 
 /** The frontend's version told in `hello` (an update is asked for when the server needs a newer one). */
-export const FE_VERSION = "3.0.0-m1";
+export const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string"
+  ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as typeof import("../../package.json")).version;
+declare const __BOTLING_BUILD_VERSION__: string;
 
 export interface ServerPaths {
   /** botlingd's data folder (server.db, the socket, the token). */
