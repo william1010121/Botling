@@ -14,7 +14,8 @@ import { type AgentRecord } from "../agent-registry";
 import { subBotClosedNotice } from "../agent-relay";
 import { Bot } from "../bot";
 import { type Engine } from "../heads";
-import { projectProfile, type BotProfile } from "../store/workspace";
+import { Layout, projectProfile, type BotProfile } from "../store/workspace";
+import { type WorkflowCoordinator } from "../../contract/workflow";
 import { DISCUSSION_NAME, DISCUSSION_TEXT, deleteDiscussionFiles } from "../discussion";
 import { handoffFile, progressFile, progressStatus, runHandoff, fallbackHandoff, subBotFirstMessage, subBotDirectFirstMessage, directSubBotEngine, SUB_BOT_WAIT_MS, safeToken, subBotEngine, wrapUpMessage } from "../sub-bots";
 
@@ -268,7 +269,7 @@ export class CoreSubBots {
 
   /** Makes the hidden sub bot: a Bot of its own (head, chat.json, subagents.json) under `parent`, in the same folder, no worktree. */
   makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine,
-    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"]; id?: string } = {}): string {
+    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"]; coordinator?: WorkflowCoordinator; id?: string } = {}): string {
     const taken = new Set(this.host.profiles.filter((profile) => profile.parent === parent.id).map((profile) => profile.name.toLowerCase()));
     let name = botName(rawName) || "Sub bot";
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${botName(rawName) || "Sub bot"} ${n}`;
@@ -276,7 +277,7 @@ export class CoreSubBots {
     if (!extras.workflow) mkdirSync(join(parent.folder, ".bot", "sub-bots", id), { recursive: true });
     this.host.seedEngineDefaults(id);
     // It runs on the engine of the worker it took over (`subBotEngine`), as a single head: the app's defaults would otherwise decide.
-    if (engine) this.host.singleEngine(id, engine);
+    if (engine) this.host.singleEngine(id, engine, extras.coordinator);
     const instructionsFile = extras.workflow ? undefined : this.host.writeInstructions(parent.folder, id, true, extras.instructions);
     const row = { id, name, folder: parent.folder, avatar: parent.avatar, job, parent: parent.id, createdAt: Date.now(), ...(handoff ? { handoff } : {}),
       ...(extras.plugin ? { plugin: extras.plugin } : {}), ...(extras.delegation ? { delegation: extras.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}), ...(extras.ephemeral ? { ephemeral: true } : {}),

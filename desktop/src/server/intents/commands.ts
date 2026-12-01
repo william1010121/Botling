@@ -99,7 +99,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "updates.stage": app,
 
   // Legacy apply.
-  "workflow.panel": legacy(OUTSIDE, "none", SAME),
+  "workflow.control": reserveSlot(ASYNC, "medium", "a control acts once on the same coordinator"),
   "workflow.start": legacy(OUTSIDE, "medium", "同一個 requestId 會得到同一組 sub bot 和卡片 ID,重跑不會多開"),
   "workflow.plan": legacy(OUTSIDE, "low", "each live planning request ID is accepted once"),
   "workflow.action": legacy(OUTSIDE, "low", "a workflow can start, stop, or request a separately approved retry"),

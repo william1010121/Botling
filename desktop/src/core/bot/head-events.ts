@@ -548,6 +548,10 @@ export class HeadEvents {
     this.updated();
   }
 
+  private workflowCrashed(): void {
+    void this.options.workflowCrash?.(this.owner).catch(() => this.log("Workflow coordinator failure could not be saved."));
+  }
+
   onExit(head: AgentHead, exit: HeadExit) {
     if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead) {
       this.options.ledger.forget(head.pid);
@@ -587,9 +591,11 @@ export class HeadEvents {
         void this.deliver(turn);
         return;
       }
+      if (!exit.expected && !this.shuttingDown) this.workflowCrashed();
       this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }
+    if (!failedTurn && !exit.expected && !this.shuttingDown) this.workflowCrashed();
     const deferred = this.turns.takeBack();
     if (deferred?.open) this.finishTurn(deferred, "failed", `The agent exited (${why}) before it began this message.`);
     // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).

@@ -2,7 +2,6 @@
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import { appNote } from "../prompt-arch/notes";
-import { workflowPanel } from "../pipeline-runner/panel";
 import type { Core } from "../server";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -20,7 +19,7 @@ import { botName } from "../projects";
 import { ContractError, type Command, type ResultOf, type SettingsChange, type SettingsView } from "../../contract";
 import { filePath, pageInCard } from "../page-preview";
 import { PAGE_COMPONENT } from "../preview-url";
-import { startWorkflow } from "./workflow";
+import { controlWorkflow, startWorkflow } from "./workflow";
 import { profilePaths } from "../prompts";
 import { storageItems } from "../storage";
 import { usageView } from "../usage";
@@ -137,7 +136,7 @@ export class CoreCommands {
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
       case "workflow.start": return startWorkflow(this.host, cmd);
-      case "workflow.panel": return workflowPanel(this.host.bot(cmd.botId).store, cmd.panel);
+      case "workflow.control": return controlWorkflow(this.host, cmd);
       case "workflow.plan": {
         const bot = this.host.bot(cmd.botId);
         this.host.pipelines.startWorkflow(bot.id, cmd.request, cmd.goal, cmd.revision, (turnId, goal, previous, instruction) => {

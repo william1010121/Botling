@@ -1,3 +1,4 @@
+import { WorkflowCoordinator, workflowGoal } from "../../contract/workflow";
 import { setComposerHost, DeliveryUncertain } from '../../../../Web/src/composer-host';
 import { fromShell, toShell, onTransportDisconnect, nativeChat } from './transport';
 import { UploadQueue } from './upload-queue';
@@ -117,7 +118,24 @@ fromShell(message => {
     selected = message.state.botID; queueMicrotask(render);
   }
 });
+const workflowPreferences = new Map<string, WorkflowCoordinator>();
+const workflowKey = (botId: string) => `botling.workflow.coordinator.${botId}`;
+function workflowCoordinator(botId: string): WorkflowCoordinator | undefined {
+  const selected = workflowPreferences.get(botId);
+  if (selected) return selected;
+  try { return WorkflowCoordinator.safeParse(JSON.parse(localStorage.getItem(workflowKey(botId)) ?? "null")).data; }
+  catch { return undefined; }
+}
+
 setComposerHost({
+  workflowCoordinator,
+  saveWorkflowCoordinator(botID, choice) {
+    const value = WorkflowCoordinator.safeParse(choice).data;
+    if (!value) return undefined;
+    workflowPreferences.set(botID, value);
+    try { localStorage.setItem(workflowKey(botID), JSON.stringify(value)); } catch { /* Retain the current session's choice. */ }
+    return value;
+  },
   modelSettings: botID => modelRequest(botID, 'settings'),
   modelCatalog: (botID, engine) => modelRequest(botID, 'catalog', engine),
   configureModels: (botID, change) => modelRequest(botID, 'save', change),
@@ -133,7 +151,8 @@ setComposerHost({
     if (uploads.blocked(action.botID) || attaching.has(action.botID) || picker) throw new Error('Finish or remove the pending attachments before sending.');
     if (sending.has(action.botID)) throw new Error('Still waiting for acceptance.');
     sending.add(action.botID);
-    try { await requests.request(action, lateResult); } finally { sending.delete(action.botID); }
+    const coordinator = workflowGoal(action.text) !== undefined ? workflowCoordinator(action.botID) : undefined;
+    try { await requests.request(coordinator ? { ...action, coordinator } : action, lateResult); } finally { sending.delete(action.botID); }
   },
   upload(file) {
     const botID = document.documentElement.dataset.chat;

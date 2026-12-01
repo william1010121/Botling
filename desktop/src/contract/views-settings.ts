@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { WorkflowRun } from "./workflow";
+import { Effort, ModelId } from "./model-discovery";
+export { Effort, ModelId } from "./model-discovery";
+export type { WorkflowCoordinator } from "./workflow";
 import { isClaudeModel } from "./claude-model";
 import { ContractId } from "./editor-card";
 import { AnswerTarget, BotId, DelegationRowView, Engine, StepView, SubagentRowView } from "./views";
@@ -51,6 +54,7 @@ export const BotView = z.strictObject({
   /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
   workflow: WorkflowRun.optional(),
+  workflowProgress: z.strictObject({ waiting: z.boolean(), latest: z.string().max(200).optional() }).optional(),
   /** Its subagents sent off by the bot itself (not ones a subagent sent), newest kept. */
   subagentRows: z.array(SubagentRowView).max(100),
   /** Another bot answering in its chat right now (called in with @), for the typing bubble. */
@@ -163,8 +167,6 @@ export type ChatDecoration = z.infer<typeof ChatDecoration>;
 
 /** A Claude model: an alias (haiku, sonnet, opus) or any full `claude-*` id (src/contract/claude-model.ts). */
 const BotModel = z.string().refine(isClaudeModel, { message: "not a Claude model (haiku, sonnet, opus or claude-…)" });
-export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
-export const ModelId = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:\/\[\]-]+$/);
 /** A bot's settled face colour: #RRGGBB and the avatar shape it was settled on. */
 export const HeldBotColor = z.strictObject({ avatar: z.string().max(40), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
 export const WorkerRoute = z.strictObject({ engine: Engine, model: ModelId.nullable(), effort: Effort.nullable().optional() })

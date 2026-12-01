@@ -87,82 +87,48 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
   }
 });
 
-it.each(["forward", "ready", "unbound", "bound", "unsupported snapshot"] as const)("scopes the outgoing workflow flush grant (%s)", async scenario => {
+
+it("dispatches /workflow once with the selected coordinator and rejects a send scoped to another chat", async () => {
   const bot: BotView = { id: "B", name: "Bot", role: "manager", avatar: "square", folder: "/w", phase: "awake",
     working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
-  const store = new WorkspaceStore(async (botId = "B") => ({ epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }],
-    imported: null, components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-    chat: { botId, messages: [], running: null, live: [], runs: [], heads: null } }));
+  const store = new WorkspaceStore(async (botId = "B") => ({
+    epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }], imported: null, components: {},
+    plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+    chat: { botId, messages: [], running: null, live: [], runs: [], heads: null },
+  }));
   await store.select("B");
-  const panel = { kind: "goal", goal: "Latest draft" } as const;
-  const request = vi.fn(async (command: Command) => command.type === "workflow.panel" ? command.panel ?? panel : { specs: [] });
+  const request = vi.fn(async (_command: Command) => ({ specs: [] }));
   const down: unknown[] = [];
   const ipc = new Map<string, (event: unknown, data: unknown) => void>();
   const stamp = { surfaceId: "workflow-surface", documentGeneration: "workflow-editor" };
   const bridge = editorBridge({ on: (ch, fn) => ipc.set(ch, fn), send(ch, packet) {
     if (ch === EDITOR_CHANNEL.down) down.push((packet as EditorPacket).message);
   } }, "shell");
-  let receiveShell!: Parameters<typeof bridge.subscribe>[0];
-  vi.stubGlobal("botling", { editorHost: { ...bridge, subscribe(listener: typeof receiveShell) {
-    receiveShell = listener;
-    return bridge.subscribe(listener);
-  } } });
+  vi.stubGlobal("botling", { editorHost: bridge });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
-  const command = { type: "workflow.panel", botId: "B" } as const;
-  const id = "00000000-0000-4000-8000-000000000001";
-  const send = async (body: Command, allowed: boolean, flush?: true) => {
-    const message = { botling: "workflow", id, command: body, ...(flush && { flush }) };
+  const requestID = "00000000-0000-4000-8000-000000000001";
+  const coordinator = { engine: "codex", model: "sol", effort: "high" };
+  const send = async (botID: string, text: string) => {
+    const message = { botling: "action", action: { type: "send", botID, text, requestID, coordinator } };
     expect(editorMessageAllowed("up", message)).toBe(true);
-    request.mockClear();
-    down.length = 0;
     await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message }));
-    expect(request.mock.calls).toEqual(allowed ? [[body]] : []);
-    expect(down).toContainEqual(allowed
-      ? { botling: "workflowReply", id, panel }
-      : { botling: "workflowReply", id, status: undefined, error: "chatChanged" });
   };
   try {
     await act(async () => root.render(createElement(ChatFrame, { client: { request } as unknown as Client,
       store, onAsk: vi.fn(), onSent: vi.fn(), onError: vi.fn() })));
     await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, stamp));
-    await send(command, true);
-    await act(async () => store.select("C"));
-    if (scenario === "forward") {
-      await send(command, false);
-      await send({ ...command, panel }, false);
-      await send({ ...command, panel }, true, true);
-      await send({ ...command, panel }, false, true);
-      await send({ ...command, botId: "C" }, true);
-      await send({ ...command, panel }, false, true);
-    } else if (scenario === "ready") {
-      await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message: { botling: "action", action: { type: "ready" } } }));
-      await send({ ...command, panel }, false, true);
-    } else if (scenario === "bound") {
-      const rebound = { ...stamp, documentGeneration: "new-editor" };
-      await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, rebound));
-      request.mockClear();
-      down.length = 0;
-      await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, {
-        stamp: rebound, message: { botling: "workflow", id, flush: true, command: { ...command, panel } },
-      }));
-      expect(request).not.toHaveBeenCalled();
-      expect(down).toContainEqual({ botling: "workflowReply", id, status: undefined, error: "chatChanged" });
-    } else {
-      if (scenario === "unbound") await act(async () => ipc.get(EDITOR_CHANNEL.unbound)!({}, stamp));
-      // Exercise the shell's own guard independently of the preload's validation and stamp checks.
-      const snapshots = scenario === "unbound" ? [panel] : [null, { kind: "planning", goal: "Review", request: id }];
-      for (const snapshot of snapshots) {
-        request.mockClear();
-        await act(async () => receiveShell({ stamp, message: {
-          botling: "workflow", id, flush: true, command: { ...command, panel: snapshot },
-        } }));
-        expect(request).not.toHaveBeenCalled();
-      }
-    }
+    request.mockClear();
+    await send("B", "/workflow");
+    expect(request).not.toHaveBeenCalled();
+    await send("C", "/workflow Check results");
+    expect(request).not.toHaveBeenCalled();
+    await send("B", "/workflow Check results");
+    expect(request.mock.calls).toEqual([[{ type: "workflow.start", botId: "B", goal: "Check results", requestId: requestID, coordinator }]]);
+    expect(down).toContainEqual({ botling: "composerResult", requestID, ok: true });
   } finally {
     await act(async () => root.unmount());
     element.remove();

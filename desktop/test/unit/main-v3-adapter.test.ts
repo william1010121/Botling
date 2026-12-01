@@ -957,7 +957,6 @@ it("sends workflow drafts, planning and approval through live requests without a
   expect(r.link.table(SERVER_ID)?.rows.get("plugin:example")).toEqual(plugin);
   const request = "00000000-0000-4000-8000-000000000001";
   const commands = [
-    { type: "workflow.panel", botId: "b1", panel: { kind: "goal", goal: "Review" } },
     { type: "workflow.plan", botId: "b1", request, goal: "Review" },
     { type: "workflow.action", botId: "b1", request, action: "approve" },
   ] satisfies Command[];

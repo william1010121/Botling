@@ -76,6 +76,7 @@ export class ComposerSubmit {
     this.view.dispatch({ effects: this.placeholder.reconfigure(placeholderExtension(state.placeholder)) });
     this.setAnswer(state.answerWith ?? null, state.botID);
     this.session.sync(state.botID, state.botName, !state.subagent);
+    this.host.workflow.sync(state.workflowEnabled ? state.botID : null, state.workflowDefaultEngine, state.workflowEfforts);
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;

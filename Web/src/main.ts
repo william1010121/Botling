@@ -1,4 +1,3 @@
-import type { WorkflowController, WorkflowRun } from "./workflow";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
@@ -44,9 +43,6 @@ class Chat {
   private readonly scroller: HTMLElement;
   private readonly list: HTMLElement;
   private readonly composer: Composer;
-  setWorkflow(controller: WorkflowController | null): void { this.composer.workflow.setController(controller); }
-  flushWorkflowDraft(switching?: true): boolean { return this.composer.workflow.flushDraft(switching); }
-  setWorkflowRun(run: WorkflowRun | null): void { this.composer.workflow.setRun(run); }
   /**
    * Each message drawn: its element, and the key it was drawn from. `message` and `mark` are what
    * the key was made of, so an update that hands back the same message object (`patchState`)
@@ -718,9 +714,6 @@ declare global {
   interface Window {
     ccb: {
       setState(state: ChatState): void;
-      setWorkflow(controller: WorkflowController | null): void;
-      flushWorkflowDraft(switching?: true): boolean;
-      setWorkflowRun(run: WorkflowRun | null): void;
       /** The drafts the app kept, by chat: sent once when the page loads. */
       setDrafts(drafts: Record<string, Draft>): void;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
@@ -786,9 +779,6 @@ window.ccb = {
   setState: (state) => {
     chat.setState(state);
   },
-  setWorkflow: controller => chat.setWorkflow(controller),
-  flushWorkflowDraft: switching => chat.flushWorkflowDraft(switching),
-  setWorkflowRun: run => chat.setWorkflowRun(run),
   setDrafts: (drafts) => chat.setDrafts(drafts),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),

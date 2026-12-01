@@ -8,6 +8,7 @@ import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
 import { characterURL, faceURL, type Look } from "./avatars";
 import { chatLinkMenu, menuItems, slashMenu } from "./plugin-commands";
+import { workflowCardView } from "./workflow-view";
 import { appSlashCommands } from "./discuss";
 
 /** What the chat frame needs besides the page's own state: turn states. */
@@ -252,6 +253,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     return {
       id: message.id,
       role: message.role,
+      ...(message.workflow ? { workflow: workflowCardView(message.workflow, message.text, Date.parse(message.time), bot.id, bots) } : {}),
       text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
       stamp: stamp(shown, index, now),
       avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,

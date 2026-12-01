@@ -431,10 +431,16 @@ describe("workflow coordinator controls", () => {
       await send(request());
       await send({ ...control, action: "remove" });
       expect(core.bots.has(bot.id)).toBe(false);
+      const snapshot = { outcome: "stopped", workers: [expect.objectContaining({ title: "Compare", status: "stopped" })] };
       const line = parent.lines().find(row => row.workflow?.subBotId === bot.id)!;
-      expect(MessageView.parse(parent.messageView(line)).workflow?.snapshot).toMatchObject({
-        outcome: "stopped", workers: [expect.objectContaining({ title: "Compare", status: "stopped" })],
-      });
+      expect(MessageView.parse(parent.messageView(line)).workflow?.snapshot).toMatchObject(snapshot);
+      await core.shutdown();
+      const reopened = new Core(core.options);
+      try {
+        expect(reopened.bots.has(bot.id)).toBe(false);
+        const saved = reopened.bot(id).lines().find(row => row.id === line.id);
+        expect(saved?.workflow?.snapshot).toMatchObject(snapshot);
+      } finally { await reopened.shutdown(); }
     } finally { await core.shutdown(); }
   });
 

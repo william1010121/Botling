@@ -1,7 +1,7 @@
 import type { WorkflowStatus } from "../../desktop/src/contract/workflow";
 import { el, inlineCard } from "./inline-card";
 import { t } from "./i18n";
-import { workflowCard } from "./workflow-card";
+import { pipelineCard } from "./workflow-card";
 
 type PipelineAction = "request" | "cancel-inline" | "retry";
 export interface InlineWorkflowController {
@@ -69,7 +69,7 @@ function renderPipeline(host: HTMLElement, fence: HTMLElement, id: string, contr
       };
 
       if (pipeline.state === "ready") {
-        host.replaceChildren(workflowCard({
+        host.replaceChildren(pipelineCard({
           kind: "proposed", plan, retrySteps: pipeline.retrySteps,
           approvalRequested: pipeline.approvalRequested,
         }, pipeline.approvalRequested ? {} : { approve: action("request") }));
@@ -77,7 +77,7 @@ function renderPipeline(host: HTMLElement, fence: HTMLElement, id: string, contr
         const run = { ...pipeline.run, plan };
         const report = el("pre", "wfc-report", run.report ?? "");
         report.hidden = true;
-        host.replaceChildren(workflowCard({ kind: "run", run, result: run.report ? report : undefined }, {
+        host.replaceChildren(pipelineCard({ kind: "run", run, result: run.report ? report : undefined }, {
           stop: action("cancel-inline"), retry: pipeline.canRetry ? action("retry") : undefined,
           openReport: run.report ? () => { report.hidden = !report.hidden; } : undefined,
         }));

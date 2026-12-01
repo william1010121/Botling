@@ -29,14 +29,20 @@ export function workflowWorkerPolicy(profile: BotProfile): WorkerCoreOptions["wo
   };
 }
 
+export function workflowEnding(workflow: WorkflowRun): boolean {
+  return finishing.has(workflow);
+}
+
 /** Serialize completion against other finish calls and against fresh or resumed worker runs. */
-export async function drainWorkflow(workflow: WorkflowRun, finish: () => Promise<void>): Promise<void> {
+export async function drainWorkflow(workflow: WorkflowRun, finish: () => Promise<void>, coordinatorExited = false): Promise<void> {
   if (finishing.has(workflow)) throw new Error("This workflow is already ending.");
   finishing.add(workflow);
   try {
     const cores = workers.get(workflow);
-    const stopped = await Promise.all([...cores?.values() ?? []].flatMap(core => core.runningIds().map(id => core.cancelManaged(id))));
-    if (stopped.some(ok => !ok)) throw new Error("Workflow worker cleanup could not be confirmed.");
+    const stopped = await Promise.allSettled([...cores?.values() ?? []].flatMap(core => core.runningIds().map(id => core.cancelManaged(id))));
+    if (!coordinatorExited && stopped.some(result => result.status === "rejected" || !result.value)) {
+      throw new Error("Workflow worker cleanup could not be confirmed.");
+    }
     await finish();
   } finally {
     finishing.delete(workflow);
