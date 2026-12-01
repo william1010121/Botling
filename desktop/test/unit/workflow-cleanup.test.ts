@@ -5,12 +5,10 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Command } from "../../src/contract";
 import type { WorkflowRun } from "../../src/contract/workflow";
-import { registerWorkflowWorkers } from "../../src/core/bot/workflow";
 import { saveProjectRow } from "../../src/core/projects";
 import { Core } from "../../src/core/server";
 import { toSwiftDate } from "../../src/core/store/records";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
-import type { WorkerCore } from "../../src/core/worker-core";
 
 const NOW = Date.UTC(2026, 11, 2);
 const SCAN = 6 * 60 * 60 * 1000;
@@ -364,14 +362,14 @@ it("refuses an unsafe store before stopping its workers", async () => {
   const h = fixture();
   const id = h.add(ended(Date.now()));
   const { core, card, boot, remove } = h.open();
-  const cancelManaged = vi.fn(async () => true);
   const outside = join(h.root, "outside");
   write(outside);
   try {
     card(id);
     await boot();
-    const bot = core.bot(id);
-    registerWorkflowWorkers(bot.profile, bot.engine, { runningIds: () => ["worker"], cancelManaged } as WorkerCore);
+    const workers = core.bot(id).ensureClaudeWorkers().core;
+    vi.spyOn(workers, "runningIds").mockReturnValue(["worker"]);
+    const cancelManaged = vi.spyOn(workers, "cancelManaged").mockResolvedValue(true);
     const restore = redirect(h.paths(id)[0]!, outside);
     try {
       await expect(remove(id)).rejects.toMatchObject({ code: "conflict" });
