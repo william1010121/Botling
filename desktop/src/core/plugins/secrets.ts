@@ -7,6 +7,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "../durable/atomic";
+import { PendingRequests } from "../pending-requests";
 
 /** Seals and opens text; a rejected promise when the OS offers no safe storage. */
 export interface Sealer {
@@ -153,16 +154,18 @@ export function testSealer(secret: string): Sealer {
 /** The sealer main offers over the core's port: `{botling: "seal"}` out, `{botling: "sealed"}` back. */
 export class PortSealer implements Sealer {
   private next = 0;
-  private waiting = new Map<number, { resolve: (text: string) => void; reject: (error: Error) => void }>();
+  private readonly waiting = new PendingRequests<number, string>();
   constructor(private readonly post: (message: { botling: "seal"; id: number; op: "seal" | "open"; text: string }) => void) {}
 
   private ask(op: "seal" | "open", text: string): Promise<string> {
     const id = ++this.next;
-    return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+    const answer = this.waiting.ask(id, { timeoutMs: 10_000, timeoutError: new Error("Safe storage did not answer.") });
+    try {
       this.post({ botling: "seal", id, op, text });
-      setTimeout(() => { if (this.waiting.delete(id)) reject(new Error("Safe storage did not answer.")); }, 10_000).unref?.();
-    });
+    } catch (error) {
+      this.waiting.reject(id, error);
+    }
+    return answer;
   }
   seal(text: string) { return this.ask("seal", text); }
   open(sealed: string) { return this.ask("open", sealed); }
@@ -170,10 +173,7 @@ export class PortSealer implements Sealer {
   /** Main's answer. */
   answer(message: { id?: unknown; ok?: unknown; text?: unknown; error?: unknown }) {
     if (typeof message.id !== "number") return;
-    const waiter = this.waiting.get(message.id);
-    if (!waiter) return;
-    this.waiting.delete(message.id);
-    if (message.ok === true && typeof message.text === "string") waiter.resolve(message.text);
-    else waiter.reject(new Error(typeof message.error === "string" ? message.error : "Safe storage refused."));
+    if (message.ok === true && typeof message.text === "string") this.waiting.resolve(message.id, message.text);
+    else this.waiting.reject(message.id, new Error(typeof message.error === "string" ? message.error : "Safe storage refused."));
   }
 }
