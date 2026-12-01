@@ -327,6 +327,12 @@ describe("cursors, reset/snap and retired logIds (§8.3, D50)", () => {
 });
 
 describe("connection states (§13.3)", () => {
+  it("declares exactly the six reachable states", () => {
+    expect([...ConnectionState.options].sort()).toEqual([
+      "catching up", "connecting", "history restored", "live", "offline", "update required",
+    ]);
+  });
+
   it.each(["machine stale", "gone", "needs pairing"])("rejects %s as a front-end connection state", (state) => {
     expect(ConnectionState.safeParse(state).success).toBe(false);
   });
@@ -357,6 +363,42 @@ describe("connection states (§13.3)", () => {
     expect(model.asOf).toBe(8); // the last attached moment, for "offline · as of <time>"
     expect(writesSent("live") && writesSent("catching up") && writesSent("history restored")).toBe(true);
     expect(writesSent("connecting") || writesSent("offline") || writesSent("update required")).toBe(false);
+  });
+
+  it.each(["machine stale", "gone", "needs pairing", "", "unknown", "__proto__"])(
+    "keeps writes queued for the unrecognized connection state %j",
+    (state) => expect(writesSent(state as ConnectionState)).toBe(false),
+  );
+
+  it("ignores events that do not apply to the current attachment", () => {
+    const connecting = initialConn(1);
+    expect(connReduce(connecting, { type: "catching", catching: true }, 2).catching).toBe(false);
+    expect(connReduce(connecting, { type: "reset" }, 2).restoredAt).toBeNull();
+
+    const offline = connReduce(connecting, { type: "offline" }, 3);
+    expect(offline).toMatchObject({ state: "offline", since: 3 });
+    const catching = connReduce(offline, { type: "welcome", catching: true }, 4);
+    expect(catching).toMatchObject({ state: "catching up", offline: false, since: 4 });
+    expect(connReduce(catching, { type: "offline" }, 5)).toMatchObject({ state: "catching up", offline: false, since: 4 });
+  });
+
+  it("retains the backup time across resets until the notice is dismissed", () => {
+    const catching = connReduce(initialConn(0), { type: "welcome", catching: true }, 1);
+    const restored = connReduce(catching, { type: "reset", restoredTo: 99 }, 2);
+    expect(restored).toMatchObject({ state: "history restored", restoredAt: 2, restoredTo: 99 });
+    const resetAgain = connReduce(restored, { type: "reset" }, 3);
+    expect(resetAgain).toMatchObject({ state: "history restored", restoredAt: 3, restoredTo: 99 });
+    expect(connReduce(resetAgain, { type: "restore seen" }, 4))
+      .toMatchObject({ state: "catching up", restoredAt: null, restoredTo: null });
+  });
+
+  it("clears attachment and catch-up when the link is lost or needs an update", () => {
+    const catching = connReduce(initialConn(0), { type: "welcome", catching: true }, 1);
+    const lost = connReduce(catching, { type: "lost" }, 2);
+    expect(lost).toMatchObject({ state: "connecting", attached: false, catching: false, asOf: 2 });
+    expect(connReduce(lost, { type: "lost" }, 3).asOf).toBe(2);
+    expect(connReduce(catching, { type: "update required", minFeVersion: "9.0.0" }, 4))
+      .toMatchObject({ state: "update required", attached: false, catching: false, minFeVersion: "9.0.0" });
   });
 
   it("the link goes connecting → catching up → live → history restored → live → connecting → offline → live", async () => {
