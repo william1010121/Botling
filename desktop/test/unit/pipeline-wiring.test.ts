@@ -1,5 +1,4 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -271,7 +270,8 @@ it.each([
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr }) as unknown as ChildProcessWithoutNullStreams;
+  const stdio: ChildProcessWithoutNullStreams["stdio"] = [stdin, stdout, stderr, null, null];
+  const child: ChildProcessWithoutNullStreams = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
   vi.spyOn(PosixGroupAdapter.prototype, "spawn").mockReturnValue({
     pid, child, terminate: async () => ({ killed: [], forced: false }),
   });
