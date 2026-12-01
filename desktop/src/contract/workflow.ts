@@ -6,7 +6,7 @@ import { EFFORTS_BY_ENGINE } from "./efforts";
 const coordinatorEngine = z.enum(["claude", "codex", "agy"]);
 const workflowOutcome = z.enum(["completed", "failed", "stopped"]);
 export const WorkflowCoordinator = z.strictObject({
-  engine: coordinatorEngine, model: ModelId.nullable(), effort: Effort.nullable(),
+  engine: coordinatorEngine, model: ModelId.nullable(), effort: Effort.nullable(), forkContext: z.boolean().optional(),
 }).refine(choice => choice.effort === null || EFFORTS_BY_ENGINE[choice.engine].includes(choice.effort));
 export type WorkflowCoordinator = z.infer<typeof WorkflowCoordinator>;
 

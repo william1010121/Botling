@@ -1,6 +1,6 @@
 // Keep packaged builds on their bundled assets. An external renderer or preload directory is an
 // explicit developer launch option for source runs only.
-import { INLINE_VISUAL_URLS } from "../editor-host-wire";
+import { INLINE_VISUAL_URLS, WORKFLOW_PARENT_CHAT_QUERY } from "../editor-host-wire";
 import { isAbsolute, join, resolve } from "node:path";
 import { statSync } from "node:fs";
 import { validateRendererDirectory } from "../../renderer-config.mjs";
@@ -14,6 +14,12 @@ export const CHAT_CSP = [
 /** A visual asset may only be put in a child frame by that child's trusted chat parent. */
 export function allowInlineVisualNavigation(parentIsChat: boolean, parent: object | null, initiator: unknown): boolean {
   return parentIsChat && initiator === parent;
+}
+
+/** The native shell can embed the parent chat while the native editor displays its Workflow. */
+export function allowShellChatNavigation(url: string, chatUrl: string, native: boolean, shell: object, parent: object | null, initiator: unknown): boolean {
+  return parent === shell && (!initiator || initiator === shell) &&
+    (!native || url.startsWith(`${chatUrl}?panel=`) || url === `${chatUrl}?${WORKFLOW_PARENT_CHAT_QUERY}`);
 }
 
 export interface RendererFiles { directory: string; development: boolean }

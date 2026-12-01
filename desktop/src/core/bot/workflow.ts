@@ -1,10 +1,38 @@
 import { WORKFLOW_WORKER_LIMIT, type WorkflowRun } from "../../contract/workflow";
+import { capabilitiesOf } from "../agent/capabilities";
+import type { AgentHead } from "./types";
 import type { Engine } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import type { WorkerCore, WorkerCoreOptions } from "../worker-core";
 
 const workers = new WeakMap<WorkflowRun, Map<Engine, WorkerCore>>();
 const finishing = new WeakSet<WorkflowRun>();
+
+type ForkIntent = { source(engine: Engine): string | undefined; userId: string; goal: string };
+const forks = new WeakMap<WorkflowRun, ForkIntent>();
+const forkedHeads = new WeakMap<AgentHead, Pick<ForkIntent, "userId" | "goal">>();
+
+export function prepareWorkflowFork(workflow: WorkflowRun, intent: ForkIntent): void {
+  forks.set(workflow, intent);
+}
+
+export function takeWorkflowFork(workflow: WorkflowRun | undefined, engine: Engine, resume: boolean, userId: string | null | undefined) {
+  if (!workflow || resume || !capabilitiesOf(engine).forkContext) return;
+  const intent = forks.get(workflow);
+  if (!intent || intent.userId !== userId) return;
+  forks.delete(workflow);
+  const source = intent.source(engine);
+  if (source) return { source, goal: intent.goal, userId: intent.userId };
+}
+
+export function recordWorkflowFork(head: AgentHead, intent: Pick<ForkIntent, "goal" | "userId">): void {
+  forkedHeads.set(head, intent);
+}
+
+export function workflowForkGoal(head: AgentHead, userId: string | null): string | undefined {
+  const fork = forkedHeads.get(head);
+  if (fork && fork.userId === userId) return fork.goal;
+}
 
 export function registerWorkflowWorkers(profile: BotProfile, engine: Engine, core: WorkerCore): void {
   if (!profile.workflow) return;

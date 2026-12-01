@@ -26,6 +26,7 @@ describe("ENGINE_CAPABILITIES", () => {
   });
 
   it("matches the contract's table of flags (docs/engine-contract.md §2)", () => {
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].forkContext)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].inTurnSteer)).toEqual([true, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].externalMcpOptIn)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
@@ -116,7 +117,7 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
 
   it("has a row in this file for every boolean member added by E6 and E10-0 plus the earlier contract flags", () => {
     const known = new Set([
-      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "drawsComponents",
+      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "forkContext", "quotaProbe", "isolatedGit", "drawsComponents",
       "toolTransport", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
       "promptCacheWindow", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),

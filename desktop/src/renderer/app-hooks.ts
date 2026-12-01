@@ -165,7 +165,7 @@ export interface BuiltinRunnerInput {
   setError: (message: string | null) => void;
   chooseTab: (botId: string, next: MainTab | typeof STORAGE_TAB | null) => void;
   setWhiteboardOn: (on: boolean) => void;
-  selectBot: (botId: string) => void;
+  selectBot: (botId: string, fullChat?: boolean) => void;
   /** Read when a chat is opened at a line: App's `quoteNow.current`, which is declared further down than the runner. */
   dockNow: () => NoteDockNow;
 }
@@ -214,7 +214,7 @@ export function useBuiltinRunner({ client, store, fail, setError, chooseTab, set
       if (shown) chooseTab(shown, null);
       chooseTab(botId, null);
       setWhiteboardOn(false);
-      selectBot(botId);
+      selectBot(botId, true);
     }
     if (command.messageId) postToChat({ botling: "jumpTo", botID: botId, messageID: command.messageId });
   }, [client, store, fail, chooseTab, setWhiteboardOn, selectBot]);

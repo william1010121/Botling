@@ -47,7 +47,14 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `effortLevels` | Per-session / per-worker reasoning-effort levels the engine's own control takes (the table field re-uses `EFFORTS_BY_ENGINE` in `contract/efforts.ts`; an empty list means no picker). | Claude: low–max · Codex: low–xhigh · Antigravity: low–xhigh (ACP `thinking_level`) | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts (no engine is empty today). |
 | `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
+| `forkContext` | Start a Workflow from the parent’s native session with the coordinator’s own tools and instructions. | Claude: yes · Codex: no · Antigravity: no | Use the parent chat tail. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
+
+The Workflow coordinator picker stores its context preference per project on this device. Recent chat is the default.
+The full session choice appears for engines with `forkContext` and uses the same engine as the parent. [check: workflow-start.test.ts]
+
+Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss
+`app_workflow_finish` and expose parent-only tools. Revisit when Codex supports per-fork tool inventories. [check: engine-capabilities.test.ts]
 
 A Codex Workflow runs in a regular coordinator sub bot. It and its app workers use the same sandbox
 and approval settings as other Codex coordinators and workers. A step described as read-only is a task

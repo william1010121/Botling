@@ -12,7 +12,9 @@ import { workflowWorkerPolicy } from "../../src/core/bot/workflow";
 import type { Bot } from "../../src/core/bot";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { HeadConfig, HeadHandlers } from "../../src/core/agent/head";
+import { headArguments, type HeadConfig, type HeadHandlers } from "../../src/core/agent/head";
+import { headsJSON, singleHead } from "../../src/core/heads";
+import { BotStore } from "../../src/core/store/bot-store";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
 import { Command, MessageView } from "../../src/contract";
@@ -33,7 +35,7 @@ vi.mock("../../src/core/agent/head", async (original) => {
       running = false;
       constructor(readonly config: HeadConfig, readonly handlers: HeadHandlers) {}
       start() { this.running = true; }
-      send() {}
+      readonly send = vi.fn();
       interrupt() {}
       gone() { return !this.running; }
       finish(expected = true, stderr = "", silent = false) {
@@ -46,7 +48,27 @@ vi.mock("../../src/core/agent/head", async (original) => {
   };
 });
 
-async function setup(appDataScope = false, alias = false) {
+vi.mock("../../src/core/agent/codex", async (original) => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  return {
+    ...await original<typeof import("../../src/core/agent/codex")>(),
+    CodexHead: class {
+      readonly capabilities = HEAD_CAPABILITIES.codex;
+      readonly engine = "codex";
+      readonly pid = 0;
+      readonly exited = Promise.resolve();
+      readonly send = vi.fn();
+      running = false;
+      start() { this.running = true; }
+      interrupt() {}
+      gone() { return !this.running; }
+      finish() { this.running = false; }
+      async terminate() { this.finish(); return { killed: [], forced: false }; }
+    },
+  };
+});
+
+async function setup(appDataScope = false, alias = false, engine: "claude" | "codex" = "claude") {
   const id = randomUUID().toUpperCase();
   const dataDir = tempDir("workflow-data");
   const folder = appDataScope ? dataDir : tempDir("workflow-project");
@@ -56,7 +78,14 @@ async function setup(appDataScope = false, alias = false) {
   mkdirSync(join(folder, ".bot"), { recursive: true });
   saveProjectRow(dataDir, { id, name: "Project", folder: parentFolder, avatar: "circle" });
   saveProjectRow(dataDir, { id: siblingId, name: "Other", folder: tempDir("other-project"), avatar: "circle" });
-  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [] }; }, emit() {}, deferStartup: true,
+  if (engine === "codex") {
+    const settings = new BotStore(Layout.bot(dataDir, id));
+    settings.saveSetting("engine", engine);
+    settings.saveSetting("heads", headsJSON(singleHead(engine)));
+  }
+  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [] }; },
+    codexConfig(profile, c, threads) { return { ...c, command: "/never-spawn", cwd: profile.folder, threads, instructions: c.systemPrompt }; },
+    emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   const send = (input: object) => core.handle(Command.parse(input), new AbortController().signal);
   await send({ type: "boot.commit" });
@@ -86,6 +115,56 @@ describe("workflow.start", () => {
       await vi.waitFor(() => expect(finished.turn?.sent).toBe(true));
       await callTool(finished)("app_workflow_finish", { summary: "Compared both runs." });
       await expect(send(request())).resolves.toMatchObject({ subBotId: expect.any(String) });
+    } finally { await core.shutdown(); }
+  });
+
+  it.each([
+    { engine: "claude", optIn: undefined, started: true, forks: false },
+    { engine: "claude", optIn: false, started: true, forks: false },
+    { engine: "claude", optIn: true, started: false, forks: false },
+    { engine: "claude", optIn: true, started: true, forks: true },
+    { engine: "codex", optIn: true, started: true, forks: false },
+  ] as const)("uses the requested context when available ($engine, opt-in $optIn, source $started)", async ({ engine, optIn, started, forks }) => {
+    const { core, id, send, request } = await setup(false, false, engine);
+    try {
+      const parent = core.bot(id);
+      expect(parent.engine).toBe(engine);
+      if (started) parent.headRun.sessionStarted();
+      const source = parent.session.sessionId;
+      const tail = "Compare the two runs.";
+      parent.appNotice(tail);
+      await send({ ...request(), coordinator: { engine, model: null, effort: null, ...(optIn === undefined ? {} : { forkContext: optIn }) } });
+      const child = [...core.bots.values()].find(bot => bot.profile.parent === id)!;
+      await vi.waitFor(() => expect(child.head?.send).toHaveBeenCalledTimes(1));
+      const words = vi.mocked(child.head!.send).mock.calls[0]?.[0];
+      expect(words).toContain("Compare results");
+      if (forks) {
+        expect(words).not.toContain(tail);
+        const config = Reflect.get(child.head!, "config") as HeadConfig;
+        const args = headArguments(config);
+        expect(args[args.indexOf("--resume") + 1]).toBe(source);
+        expect(args[args.indexOf("--session-id") + 1]).toBe(child.session.sessionId);
+        expect(child.session.sessionId).not.toBe(source);
+        expect(args).toEqual(expect.arrayContaining(["--fork-session", "--strict-mcp-config", "--system-prompt-snapshot", "off"]));
+        expect(toolNames(child)).toContain("app_workflow_finish");
+        expect(toolNames(child)).not.toContain("app_routines");
+        expect(toolNames(child)).not.toContain("app_note_insert");
+        expect(parent.session.sessionId).toBe(source);
+
+        const saved = { ...child.session, started: true };
+        await callTool(child)("app_workflow_finish", { summary: "Compared both runs." });
+        child.headRun.sessionResumed(saved);
+        const resumed = child.ensureHead();
+        const resumedArgs = headArguments(Reflect.get(resumed, "config") as HeadConfig);
+        expect(resumedArgs[resumedArgs.indexOf("--resume") + 1]).toBe(saved.sessionId);
+        expect(resumedArgs[resumedArgs.indexOf("--system-prompt-snapshot") + 1]).toBe("off");
+        expect(resumedArgs).not.toContain("--fork-session");
+        expect(toolNames(child)).toContain("app_workflow_finish");
+        expect(toolNames(child)).not.toContain("app_routines");
+      } else {
+        expect(words).toContain(JSON.stringify(tail));
+        if (engine === "claude") expect(headArguments(Reflect.get(child.head!, "config") as HeadConfig)).not.toContain("--fork-session");
+      }
     } finally { await core.shutdown(); }
   });
 

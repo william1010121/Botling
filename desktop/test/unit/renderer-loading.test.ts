@@ -2,7 +2,17 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { preloadFiles, rendererFiles, rendererResponse } from "../../src/main/renderer-loading";
+import { allowShellChatNavigation, preloadFiles, rendererFiles, rendererResponse } from "../../src/main/renderer-loading";
+it("only the native shell can load the Workflow parent chat in its own immediate child frame", () => {
+  const shell = {}, child = {}, chat = "botling-chat://chat/chat.html", parentChat = `${chat}?passiveChat=1`;
+  expect(allowShellChatNavigation(parentChat, chat, true, shell, shell, shell)).toBe(true);
+  expect(allowShellChatNavigation(parentChat, chat, true, shell, shell, null)).toBe(true);
+  expect(allowShellChatNavigation(parentChat, chat, true, shell, child, shell)).toBe(false);
+  expect(allowShellChatNavigation(parentChat, chat, true, shell, shell, child)).toBe(false);
+  expect(allowShellChatNavigation(chat, chat, true, shell, shell, shell)).toBe(false);
+  expect(allowShellChatNavigation(`${parentChat}&nativeHost=1`, chat, true, shell, shell, shell)).toBe(false);
+  expect(allowShellChatNavigation(`${chat}?panel=plugin/view`, chat, true, shell, shell, shell)).toBe(true);
+});
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {

@@ -13,7 +13,7 @@ import { Layout } from "../store/workspace";
 import { guardedDirectory, PLAIN_ID } from "../sub-bot-files";
 import { handoffFolder } from "../sub-bots";
 import type { Bot } from "../bot";
-import { drainWorkflow, workflowEnding } from "../bot/workflow";
+import { drainWorkflow, prepareWorkflowFork, workflowEnding } from "../bot/workflow";
 import type { Core } from "../server";
 
 type StartHost = Readonly<Pick<Core, "bot" | "bots" | "makeSubBot" | "options" | "profiles">>;
@@ -69,6 +69,14 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
     parent.add({ id: messageId, role: "notice", text: authorizedGoal, date: toSwiftDate(), workflow: { subBotId, name: coordinator.profile.name } });
   }
   if (!coordinator.lines().some(line => line.id === firstMessageId)) {
+    if (cmd.coordinator?.forkContext === true && capabilitiesOf(engine).forkContext && parent.engine === engine && parent.session.started) {
+      const sourceId = parent.session.sessionId;
+      prepareWorkflowFork(coordinator.profile.workflow, {
+        userId: firstMessageId, goal: authorizedGoal,
+        source: target => target === parent.engine && host.bots.get(parent.id) === parent && !parent.shuttingDown &&
+          parent.session.started && parent.session.sessionId === sourceId ? sourceId : undefined,
+      });
+    }
     const context = historicalChatNote(JSON.stringify(tail));
     coordinator.send(`${authorizedGoal}\n\n${context}`, {
       ids: { userId: firstMessageId, turnId: `t-${subBotId}`, messageId: requestKey(profile.id, cmd.requestId, "reply") },

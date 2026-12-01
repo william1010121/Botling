@@ -45,6 +45,9 @@ export class WorkspaceStore {
 
   constructor(private fetchSnapshot: (botId?: string, haveComponents?: string) => Promise<Snapshot>, private fetchHistory?: (botId: string, before: string, until?: string) => Promise<ResultOf<"chat.history">>) {}
 
+  /** A second chat can follow the same event feed with its own selection and history. */
+  chatPane(): WorkspaceStore { return new WorkspaceStore(this.fetchSnapshot, this.fetchHistory); }
+
   private loadingOlder = false;
 
   /**

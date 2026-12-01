@@ -117,6 +117,7 @@
 .workflow-model > svg:last-child { width: 10px; transform: rotate(180deg); }
 .workflow-model-picker { display: grid; gap: 7px; }
 .workflow-model-field { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 8px; }
+.workflow-model-field[hidden] { display: none; }
 .workflow-model-field select {
   min-width: 0; font: inherit; color: var(--text); background: var(--chip);
   border: 1px solid var(--border); border-radius: var(--control-radius); padding: 3px 5px;

@@ -137,7 +137,7 @@ it.each([
 it("fits the largest escaped workflow start on the core wire and rejects the removed panel packets", () => {
   const goal = "\u0000".repeat(4_000);
   const command = { type: "workflow.start", botId, goal, requestId: request,
-    coordinator: { engine: "codex", model: "sol", effort: "xhigh" } } as const;
+    coordinator: { engine: "codex", model: "sol", effort: "xhigh", forkContext: true } } as const;
   expect(encodeFrame({ t: "req", req: id, cmd: command }, "fe", { local: true }).ok).toBe(true);
   fixture("up").check({ botling: "workflow", id, command: { type: "workflow.panel", botId } }, false);
   fixture("down").check({ botling: "workflowReply", id, panel: null }, false);
@@ -148,6 +148,14 @@ it("validates coordinator effort against its engine", () => {
   const coordinator = { model: null, effort: "max" };
   expect(Command.safeParse({ ...command, coordinator: { ...coordinator, engine: "claude" } }).success).toBe(true);
   expect(Command.safeParse({ ...command, coordinator: { ...coordinator, engine: "codex" } }).success).toBe(false);
+});
+
+it("validates the optional native context preference", () => {
+  const input = { type: "workflow.start", botId, goal: "Review", requestId: request };
+  const coordinator = { engine: "claude", model: null, effort: null };
+  expect(Command.safeParse({ ...input, coordinator }).success).toBe(true);
+  expect(Command.safeParse({ ...input, coordinator: { ...coordinator, forkContext: true } }).success).toBe(true);
+  expect(Command.safeParse({ ...input, coordinator: { ...coordinator, forkContext: "true" } }).success).toBe(false);
 });
 
 it("rejects core workflow commands on the legacy editor workflow channel", () => {

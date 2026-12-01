@@ -22,6 +22,7 @@ import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
 import type { FrameExtras } from "../payload";
 import { WEB } from "./protocol";
+import { WORKFLOW_PARENT_CHAT_QUERY } from "../../editor-host-wire";
 import { toShell, fromShell, onTransportDisconnect, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
 import { setMediaSource } from "../../../../Web/src/markdown";
 import { localMediaSource } from "../../contract/attachment-url";
@@ -199,7 +200,8 @@ function keepTyped(early: { text: string; cursor: number }) {
   inputTrace()?.mark("frame.keepTyped.after", () => inputTrace()!.snapshot());
 }
 
-const takeFocusBack = nativeChat ? () => false : installInputRecovery(composerView, toShell);
+const passiveChat = location.search === `?${WORKFLOW_PARENT_CHAT_QUERY}`;
+const takeFocusBack = nativeChat || passiveChat ? () => false : installInputRecovery(composerView, toShell);
 
 nativeChat?.subscribe(packet => {
   if ("bound" in packet) {
