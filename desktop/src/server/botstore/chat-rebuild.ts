@@ -1,9 +1,11 @@
 // DEC-1: compare one committed snapshot before Core's startup repairs. Nothing from this
 // probe is installed in Core, published, written back, or used as card authority.
+import { z } from "zod";
 import type { MessageView } from "../../contract/views";
 import { HISTORY_LIMIT, fromSwiftDate, isChatRecord, type ChatRecord } from "../../core/store/records";
 import { canonicalJson } from "../../protocol/entries";
 import { cutNote } from "../effects/fit";
+import { readRecentMessageRemovalBodies } from "../log/log-store";
 import type { Db } from "../store/sqlite";
 import { decodeStoredMessage, type MessageParent } from "./message-codec";
 
@@ -50,19 +52,16 @@ function legacyRow(body: unknown, key: string): LegacyRow | undefined {
   return { seq, record };
 }
 
+// Keep the stored evidence compatible with older rows that may not satisfy today's wire ID constraints.
+const removalBody = z.object({ botId: z.string(), messageId: z.string() });
+
 function removedInRecentLog(db: Db, botId: string): Set<string> {
   // message.removed has no object-key index. Only inspect a bounded recent log slice,
   // and keep a row without retained removal evidence in the unresolved row-only count.
   const removed = new Set<string>();
-  const entries = db.prepare(`
-    SELECT body FROM (
-      SELECT kind, body FROM entries WHERE stream = ? ORDER BY seq DESC LIMIT ?
-    ) WHERE kind = 'message.removed'
-  `).all(`bot:${botId}`, HISTORY_LIMIT);
-  for (const entry of entries) {
-    const body = parseJson(entry.body);
-    if (body && typeof body === "object" && "botId" in body && body.botId === botId
-        && "messageId" in body && typeof body.messageId === "string") removed.add(body.messageId);
+  for (const body of readRecentMessageRemovalBodies(db, `bot:${botId}`, HISTORY_LIMIT)) {
+    const parsed = removalBody.safeParse(parseJson(body));
+    if (parsed.success && parsed.data.botId === botId) removed.add(parsed.data.messageId);
   }
   return removed;
 }
