@@ -1,12 +1,111 @@
-// The workflow as an inline chat card: the bot proposes a plan, the card is drawn in place, the user approves with one press, the
-// same card becomes the live progress, then the result (all done, failed at a step, cancelled) and, after the app restarts, the
-// old card read back. It is drawn from the app's own views (`WorkflowPlanView` the PipelineRunner preflight returned, and
-// `WorkflowRunView` its status): what the card lists is what will run, and nothing here starts a run except the approve button.
-import type { WorkflowPlanView, WorkflowReviewStep, WorkflowRunView } from "../../desktop/src/contract/workflow";
+import type { WorkflowPlanView, WorkflowReviewStep, WorkflowRunView, WorkflowWorker } from "../../desktop/src/contract/workflow";
+import { formatDuration } from "../../desktop/src/contract/duration";
 import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";
-import { t, type Key } from "./i18n";
-import { cardButton, el, icon, inlineCard, stateIcons, type CardState } from "./inline-card";
-import { waves } from "./workflow";
+import { language, t, type Key } from "./i18n";
+import { cardButton, el, icon, iconButton, inlineCard, stateIcons, type CardState } from "./inline-card";
+
+export type { WorkflowWorker };
+
+export interface WorkflowCardView {
+  subBotId: string;
+  name: string;
+  goal: string;
+  state: "idle" | "running" | "waiting" | "done" | "failed" | "stopped" | "unavailable";
+  available: boolean;
+  startedAt: number;
+  endedAt?: number;
+  latest?: string;
+  summary?: string;
+  workers: readonly WorkflowWorker[];
+}
+
+export interface WorkflowCardHandlers {
+  open?(): void;
+  stop?(): void;
+  resume?(): void;
+  remove?(): void;
+}
+
+const cardStates: Record<WorkflowCardView["state"], CardState> = {
+  idle: "pending", running: "running", waiting: "pending", done: "done", failed: "failed", stopped: "cancelled", unavailable: "failed",
+};
+const workerStates = { running: "running", completed: "done", failed: "failed", stopped: "cancelled" } as const;
+
+function elapsed(start: number, end?: number): HTMLElement {
+  const time = el("span", "wfc-time", formatDuration((end ?? Date.now()) - start, { style: "exact", lang: language() }));
+  if (end === undefined) time.dataset.workflowSince = String(start);
+  return time;
+}
+
+export function refreshWorkflowTimes(root: ParentNode, now: number): void {
+  for (const time of root.querySelectorAll<HTMLElement>("[data-workflow-since]")) {
+    time.textContent = formatDuration(now - Number(time.dataset.workflowSince), { style: "exact", lang: language() });
+  }
+}
+
+function workerRow(worker: WorkflowWorker, workflowEnd?: number): HTMLElement {
+  const row = el("div", "wfc-step wfc-worker");
+  const engine = el("span", "wfc-engine bare");
+  if (worker.head) {
+    engine.title = ENGINE_NAMES[worker.head];
+    engine.setAttribute("aria-label", engine.title);
+    engine.innerHTML = ENGINE_ICONS[worker.head];
+  }
+  const state = el("span", "wfc-step-state");
+  state.title = t(`workflow.card.${worker.status === "completed" ? "done" : worker.status}`);
+  state.dataset.state = workerStates[worker.status];
+  state.setAttribute("aria-label", state.title);
+  state.innerHTML = stateIcons[workerStates[worker.status]];
+  const title = el("span", "wfc-step-title", worker.title);
+  title.title = worker.title;
+  row.append(engine, title, state, elapsed(worker.startedAt, worker.endedAt ?? workflowEnd));
+  return row;
+}
+
+export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandlers = {}): HTMLElement {
+  const actions: HTMLElement[] = [];
+  const ended = view.endedAt !== undefined;
+  if (view.available) {
+    if (handlers.open) actions.push(iconButton("message", t("workflow.card.open"), handlers.open));
+    if (view.state === "failed" && handlers.resume) actions.push(iconButton("play", t("workflow.card.resume"), handlers.resume));
+    if (ended && handlers.remove) actions.push(iconButton("close", t("workflow.card.remove"), handlers.remove));
+    if (!ended && handlers.stop) actions.push(iconButton("stop", t("workflow.card.stop"), handlers.stop));
+  }
+  const body = view.workers.map(worker => workerRow(worker, view.endedAt));
+  if (view.latest) {
+    const latest = el("div", "wfc-latest", view.latest);
+    latest.title = view.latest;
+    body.push(latest);
+  }
+  if (view.summary) body.push(el("div", "wfc-summary", view.summary));
+  const card = inlineCard({
+    kind: "workflow", icon: "workflow", title: view.name, actions, body,
+    state: cardStates[view.state], statusText: t(`workflow.card.${view.state}`),
+    statusIcon: view.state === "waiting" ? "choices" : undefined,
+    sub: elapsed(view.startedAt, view.endedAt ?? (view.state === "unavailable" ? view.startedAt : undefined)),
+  });
+  card.dataset.workflowState = view.state;
+  card.querySelector<HTMLElement>(".ic-title")!.title = view.goal;
+  return card;
+}
+
+// W6 removes the PipelineRunner cards.
+/** Steps by the wave they start in: a step waits for every step it needs, so a wave is what can run together. */
+function waves(steps: WorkflowReviewStep[]): WorkflowReviewStep[][] {
+  const depth = new Map<string, number>();
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const of = (step: WorkflowReviewStep): number => {
+    const known = depth.get(step.id);
+    if (known !== undefined) return known;
+    depth.set(step.id, 0);
+    const value = step.needs.reduce((max, id) => { const need = byId.get(id); return need ? Math.max(max, of(need) + 1) : max; }, 0);
+    depth.set(step.id, value);
+    return value;
+  };
+  const out: WorkflowReviewStep[][] = [];
+  for (const step of steps) (out[of(step)] ??= []).push(step);
+  return out.filter(Boolean);
+}
 
 export type StepRunState = WorkflowRunView["steps"][number]["state"];
 
@@ -24,12 +123,12 @@ export interface WorkflowRunExtras {
   result?: HTMLElement;
 }
 
-export type WorkflowCardView =
+export type PipelineCardView =
   | { kind: "proposed"; plan: WorkflowPlanView; starting?: boolean; approvalRequested?: boolean; retrySteps?: string[] }
   | ({ kind: "run"; run: WorkflowRunView } & WorkflowRunExtras);
 
 /** What the buttons do; each is the user's own press. Missing: the button is not drawn. */
-export interface WorkflowCardHandlers {
+export interface PipelineCardHandlers {
   approve?(plan: WorkflowPlanView): void;
   decline?(plan: WorkflowPlanView): void;
   revise?(plan: WorkflowPlanView): void;
@@ -160,12 +259,12 @@ const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms /
 export { mmss as workflowElapsed };
 
 /** The card for one moment of a workflow. Redraw it with `replaceWith` when the app's view changes: the frame stays put. */
-export function workflowCard(view: WorkflowCardView, on: WorkflowCardHandlers = {}): HTMLElement {
+export function pipelineCard(view: PipelineCardView, on: PipelineCardHandlers = {}): HTMLElement {
   if (view.kind === "proposed") return proposedCard(view, on);
   return runCard(view, on);
 }
 
-function proposedCard(view: Extract<WorkflowCardView, { kind: "proposed" }>, on: WorkflowCardHandlers): HTMLElement {
+function proposedCard(view: Extract<PipelineCardView, { kind: "proposed" }>, on: PipelineCardHandlers): HTMLElement {
   const { plan } = view;
   const shown = view.retrySteps ? plan.steps.filter(step => view.retrySteps?.includes(step.id)) : plan.steps;
   const widest = Math.max(...waves(shown).map((group) => group.length));
@@ -196,7 +295,7 @@ function proposedCard(view: Extract<WorkflowCardView, { kind: "proposed" }>, on:
   });
 }
 
-function runCard(view: Extract<WorkflowCardView, { kind: "run" }>, on: WorkflowCardHandlers): HTMLElement {
+function runCard(view: Extract<PipelineCardView, { kind: "run" }>, on: PipelineCardHandlers): HTMLElement {
   const { run } = view;
   const steps = run.plan.steps;
   const states = new Map(run.steps.map((step) => [step.id, step]));

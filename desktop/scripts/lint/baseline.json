@@ -75,7 +75,6 @@
       "long|Web/src/subagent.ts": 1,
       "long|Web/src/tasks.ts": 7,
       "long|Web/src/types.ts": 1,
-      "long|Web/src/workflow.ts": 2,
       "long|desktop/builtin-plugins/botling.board/src/float.ts": 3,
       "long|desktop/builtin-plugins/botling.board/src/host.ts": 3,
       "long|desktop/builtin-plugins/botling.board/src/kit.ts": 1,
@@ -513,8 +512,7 @@
       "web-desktop|Web/src/report-block.ts|desktop/builtin-plugins/botling.report/src/lib/plotly-figure": 1,
       "web-desktop|Web/src/report-block.ts|desktop/src/contract/chat-diagram": 1,
       "web-desktop|Web/src/session-settings.ts|desktop/src/contract/worker-default-model": 1,
-      "web-desktop|Web/src/workflow-card.ts|desktop/src/contract/workflow": 1,
-      "web-desktop|Web/src/workflow.ts|desktop/src/contract/workflow": 1
+      "web-desktop|Web/src/workflow-card.ts|desktop/src/contract/workflow": 1
     },
     "main-wiring": {},
     "migrations": {},

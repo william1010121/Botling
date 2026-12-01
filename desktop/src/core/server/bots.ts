@@ -1,7 +1,7 @@
+import type { WorkflowCoordinator } from "../../contract/workflow";
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
-import { workflowPanel } from "../pipeline-runner/panel";
 import type { PipelineOwner } from "../pipeline-runner/service";
 import { appNote, botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
@@ -247,10 +247,16 @@ export class CoreBots {
   }
 
   /** A new bot runs on one engine, as a single head (saved before it is made). */
-  singleEngine(id: string, engine: Engine) {
+  singleEngine(id: string, engine: Engine, coordinator?: WorkflowCoordinator) {
     const store = this.storeOf(Layout.bot(this.host.options.dataDir, id));
     store.saveSetting("heads", headsJSON(singleHead(engine)));
     store.saveSetting("engine", engine);
+    if (coordinator) {
+      const fields = { claude: "model", codex: "codexModel", agy: "agyModel" } as const;
+      store.saveSetting(fields[engine], coordinator.model ?? undefined);
+      store.saveSetting("efforts", coordinator.effort ? { [engine]: coordinator.effort } : undefined);
+      store.saveSetting("effort", undefined);
+    }
   }
 
   /** The app's engine defaults saved into a new bot's bot.json before it is made (`seedEngineDefaults`). */
@@ -295,10 +301,6 @@ export class CoreBots {
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
-    if (bot) {
-      try { workflowPanel(bot.store, null); }
-      catch { this.host.log("Could not clear the removed bot's workflow draft."); }
-    }
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
     this.host.agentsOfRemovedBot(id);
     this.removed.add(id);

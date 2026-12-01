@@ -10,7 +10,7 @@ import type { BotContext } from "./context";
 import { displayName, hasTwo, resolvePrimary, roundsText, type Engine } from "../heads";
 import { MAX_PAGE_BYTES, PAGE_BYTES, pageBack, sliceViews } from "../history-page";
 import type { BotStore } from "../store/bot-store";
-import type { ChatRecord } from "../store/records";
+import { isOpenQuestion, type ChatRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
 import type { SubagentBook, SubagentRecord } from "../subagents";
 import { addSample, speedView, type RequestEvent, type SpeedTotals } from "../token-speed";
@@ -133,7 +133,13 @@ export class BotViews {
       job: this.profile.job?.slice(0, 4_000) ?? null,
       ...(this.profile.parent ? { parent: this.profile.parent } : {}),
       ...(this.profile.ephemeral ? { ephemeral: true as const } : {}),
-      ...(this.profile.workflow ? { workflow: this.profile.workflow } : {}),
+      ...(this.profile.workflow ? {
+        workflow: { ...this.profile.workflow },
+        workflowProgress: {
+          waiting: this.records.some(record => record.role === "bot" && isOpenQuestion(record) && !record.sourceID),
+          latest: firstLine(this.records.findLast(record => record.role === "bot" && record.text.trim())?.text ?? "").slice(0, 200) || undefined,
+        },
+      } : {}),
       subagentRows: this.subagentRows(),
       guest: this.options.guest?.() ?? null,
       callIns: this.options.callIns?.() ?? [],

@@ -1,3 +1,4 @@
+import type { WorkflowCardView } from "./workflow-card";
 // What the Swift side sends to draw the chat, and what the page sends back.
 
 export type Role = "user" | "bot" | "divider" | "error" | "relay" | "notice";
@@ -55,6 +56,7 @@ export interface QuestionPickView {
 }
 
 export interface MessageView {
+  workflow?: WorkflowCardView;
   sourceAuthor?: string | null;
   sourceEngine?: string | null;
   sourceTime?: string | null;
@@ -338,8 +340,10 @@ export interface SubagentHeaderView {
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
 export interface ChatState {
-  /** Desktop chat supports the app-owned PipelineRunner. */
+  /** This chat offers the Workflow coordinator model picker and the /workflow command. */
   workflowEnabled?: boolean;
+  workflowDefaultEngine?: "claude" | "codex" | "agy";
+  workflowEfforts?: Record<"claude" | "codex" | "agy", readonly string[]>;
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */
@@ -470,6 +474,7 @@ export type Action =
   /** A local file's link, chip or picture dragged out of the chat: the app starts an OS file drag of it. */
   | { type: "dragFile"; url: string }
   | { type: "openSource"; messageID: string }
+  | { type: "workflowCard"; botID: string; messageID: string; action: "open" | "stop" | "continue" | "remove" }
   | { type: "openSubagent"; id: string }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }

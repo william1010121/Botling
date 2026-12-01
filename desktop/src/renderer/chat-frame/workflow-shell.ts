@@ -10,14 +10,7 @@ export function workflowChatDecision(
 ): "chatChanged" | "unavailable" | "allow" {
   if (!command) return "unavailable";
   if (!chat || inSubagent) return "chatChanged";
-  switch (command.type) {
-    case "workflow.panel":
-    case "workflow.plan":
-    case "workflow.status":
-    case "workflow.action":
-      if (command.botId !== chat.botId) return "chatChanged";
-  }
-  return "allow";
+  return "botId" in command && command.botId === chat.botId ? "allow" : "chatChanged";
 }
 
 export function workflowErrorReason(type: WorkflowCommand["type"], code?: WireError["code"]): WorkflowReplyError {

@@ -1,3 +1,4 @@
+import { workflowCard } from "./workflow-card";
 import { mountInlineWorkflows } from "./inline-workflow";
 import { inlineCard } from "./inline-card";
 import { findMessageRow } from "./message-navigation";
@@ -30,6 +31,18 @@ function confirmationKind(message: MessageView): "approval" | "install" | undefi
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
+  if (message.workflow && botId) {
+    const view = message.workflow;
+    bubble.classList.add("workflow-bubble");
+    const act = (action: "open" | "stop" | "continue" | "remove") => post({ type: "workflowCard", botID: botId, messageID: message.id, action });
+    bubble.append(workflowCard(view, {
+      open: () => act("open"),
+      stop: () => act("stop"),
+      resume: () => act("continue"),
+      remove: () => act("remove"),
+    }));
+    return bubble;
+  }
   const confirmation = confirmationKind(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));
   if (message.steps?.length) bubble.append(stepsElement(message.id, message.steps, message.earlier === true));

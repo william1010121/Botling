@@ -13,6 +13,7 @@ import { inputTrace } from "../input-trace";
 import "./shim";
 import "./component-frames";
 import "./composer-bar";
+import { syncWorkflowDefault } from "./composer-transport";
 import { installInputRecovery } from "./input-focus";
 import "../../../../Web/src/main";
 import { installEscapeStop } from "./escape-stop";
@@ -124,7 +125,8 @@ fromShell(message => {
     inputTrace()?.mark("frame.early.snapshot", () => ({ early, ...inputTrace()!.snapshot() }));
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
-    setWorkflowChat(state.workflowEnabled ? state.botID : null);
+    setWorkflowChat(!WEB && !state.subagent ? state.botID : null);
+    syncWorkflowDefault(state.botID, state.workflowEnabled ? state.workflowDefaultEngine : undefined);
     window.ccb.setState(state);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);

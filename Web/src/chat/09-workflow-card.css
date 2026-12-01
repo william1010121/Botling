@@ -1,6 +1,4 @@
-/* The workflow card (workflow-card.ts): the inline-card frame (08-inline-cards.css) with the plan or the run inside it.
-   One card from proposal to result: the rows stay, only their state changes. Steps that start together sit in one framed wave
-   (the 2A parallel grouping of the input box's workflow dock). */
+/* Workflow and PipelineRunner use the inline-card frame. */
 .bot-bubble:has(.inline-workflow) { width: min(calc(640px + 2 * var(--chat-inset)), 100%); }
 .row > :is(.bot-column, .speaker-column, .reaction-message-column):has(.inline-workflow) { flex: 1 1 640px; }
 .long-reply-box:has(.inline-workflow) > .long-reply-toggle { display: none; }
@@ -57,3 +55,17 @@
   .wfc-time { margin-left: auto; }
   .wfc-engine { max-width: 100%; }
 }
+
+.workflow-bubble { width: min(540px, 100%); }
+.bot-column:has(> .workflow-bubble) { flex: 1 1 540px; min-width: 0; }
+.ic-card[data-workflow-state] .ic-body { display: grid; gap: 4px; }
+.ic-card[data-workflow-state] .ic-status-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ic-card[data-workflow-state] .ic-status { padding-inline: 4px; }
+.wfc-step.wfc-worker { grid-template-columns: 16px minmax(0, 1fr) 16px auto; gap: 7px; align-items: center; padding: 3px 0; }
+.wfc-step-title, .wfc-latest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wfc-step-state { display: inline-flex; color: var(--faint); }
+.wfc-step-state[data-state="running"] { color: var(--blue); }
+.wfc-step-state[data-state="done"] { color: var(--green); }
+.wfc-step-state[data-state="failed"] { color: var(--error); }
+.wfc-latest, .wfc-summary { color: var(--muted); font-size: 12px; }
+.wfc-summary { white-space: pre-wrap; overflow-wrap: anywhere; }

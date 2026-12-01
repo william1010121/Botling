@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { PluginHost } from "../../../Web/src/plugins";
-import { APP_ORIGIN, type FrameMessage, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import { APP_ORIGIN, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { ChatStateChannel, type ChatPacket } from "../../src/renderer/chat-state-channel";
 import { chatState } from "../../src/renderer/payload";
 import type { BotView } from "../../src/contract";
@@ -143,55 +143,27 @@ it("cancels queued history loading on a same-bot subagent delta and resets the w
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("restores a planning panel after workflow availability changes in chat state deltas", async () => {
+
+it("updates a workflow card from live state deltas without replacing the composer or its draft", () => {
   const receive = (message: ShellMessage) => window.dispatchEvent(new MessageEvent("message", { source: window.parent, origin: APP_ORIGIN, data: message }));
-  const workflowBot = { ...bot, id: "workflow-lifecycle" };
-  const initial = chatState(workflowBot, { botId: workflowBot.id, messages: [], running: null, live: [] });
-  let enabled = true;
+  const parent = { ...bot, id: "workflow-parent" };
+  const coordinator = { ...bot, id: "workflow-child", parent: parent.id, workflow: { startedAt: 1 } };
+  const record = { id: "workflow-card", role: "notice" as const, time: "2026-12-01T00:00:00Z", text: "Compare",
+    workflow: { subBotId: coordinator.id, name: "Compare" } };
+  let approvals = 0;
   const channel = new ChatStateChannel(() => ({
-    ...initial, state: { ...initial.state, workflowEnabled: enabled }, libraryVersion: 1, resyncs: 1,
+    ...chatState(parent, { botId: parent.id, running: null, live: [], messages: [record] },
+      new Date(), null, { bots: [{ ...coordinator, approvals }] }),
+    libraryVersion: 1, resyncs: 1,
   }), receive);
-  type WorkflowCall = Extract<FrameMessage, { botling: "workflow" }>;
-  const plans: { id: string; request: string }[] = [];
-  let pollSent!: (call: WorkflowCall) => void;
-  const poll = new Promise<WorkflowCall>(resolve => { pollSent = resolve; });
-  const send = vi.spyOn(window.parent, "postMessage").mockImplementation((message: FrameMessage) => {
-    if (message.botling !== "workflow") return;
-    if (message.command.type === "workflow.plan") plans.push({ id: message.id, request: message.command.request });
-    if (message.command.type === "workflow.panel") receive({ botling: "workflowReply", id: message.id, panel: message.command.panel ?? null });
-    if (message.command.type === "workflow.status") {
-      if (message.command.request) pollSent(message);
-      else receive({ botling: "workflowReply", id: message.id, status: { kind: "idle", version: "" } });
-    }
-  });
-  try {
-    channel.flush();
-    const button = document.querySelector<HTMLButtonElement>(".workflow-open")!;
-    button.click();
-    const draft = document.querySelector<HTMLTextAreaElement>(".wf-goal")!;
-    draft.value = "Check the state deltas";
-    draft.dispatchEvent(new Event("input"));
-    document.querySelector<HTMLButtonElement>(".wf-primary")!.click();
-    expect(plans).toHaveLength(1);
-
-    enabled = false;
-    channel.flush();
-    expect(button.hidden).toBe(true);
-    expect(document.querySelector(".workflow-popover")).toBeNull();
-    enabled = true;
-    channel.flush();
-    expect(document.querySelector(".wf-status[role=status]")).not.toBeNull();
-    expect(document.querySelector(".wf-goal-line")?.textContent).toBe(draft.value);
-
-    receive({ botling: "workflowReply", id: plans[0].id });
-    const call = await poll;
-    expect(call.command).toMatchObject({ type: "workflow.status", botId: workflowBot.id, request: plans[0].request });
-    expect(plans).toHaveLength(1);
-    document.querySelector<HTMLButtonElement>(".wf-ghost")!.click();
-    expect(document.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft.value);
-  } finally {
-    enabled = false;
-    channel.flush();
-    send.mockRestore();
-  }
+  channel.flush();
+  const editor = document.querySelector<HTMLElement>(".composer .cm-editor")!;
+  const view = EditorView.findFromDOM(editor)!;
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Draft survives" } });
+  expect(document.querySelector("[data-workflow-state=running]")).not.toBeNull();
+  approvals = 1;
+  channel.flush();
+  expect(document.querySelector("[data-workflow-state=waiting]")).not.toBeNull();
+  expect(document.querySelector(".composer .cm-editor")).toBe(editor);
+  expect(view.state.doc.toString()).toBe("Draft survives");
 });
