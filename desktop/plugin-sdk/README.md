@@ -11,6 +11,8 @@ Built-in plugins can import from `@botling/plugin-sdk`. The entry point re-expor
 
 P14d–i migrate the callers. P14k enforces the import boundary and records any dated exceptions with their owning card. The module is internal to this repository. The host, frame, and kernel groups are type-only.
 
+P14d must add a `@botling/plugin-sdk` alias to `desktop/vitest.config.mts` when the first plugin imports it.
+
 ## To replace
 
 The inventory covers all 18 built-in folders, including tests. Fifteen folders import app internals. This list contains 94 distinct source/name pairs and 173 file/name uses. File paths are relative to `desktop/builtin-plugins/`.
