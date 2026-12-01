@@ -246,6 +246,7 @@ set -uo pipefail
 export LC_ALL=C
 dir=$HOME/$1 run=$2 sha=$3 mode=$4 base=$5 slots=$6 timeout=$7 keep=$8 workers=$9 tc=${10} envs=${11} fresh=${12} locallog=${13} qopts=${14}
 shift 14
+# Keep the runner's Node first for npm, Vitest and child processes that inherit PATH.
 export PATH="$dir/tools/node/bin:$PATH"
 repo=$dir/repo.git wt=$dir/runs/$run out=$dir/logs/$run
 tmp=/tmp/botling-rt-$run
@@ -274,7 +275,10 @@ if [ "$mode" = setup ]; then # Node 24 from nodejs.org (checksum checked) into <
   kill "$hbpid" 2>/dev/null; rm -f "$hb"
   exit 0
 fi
-command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ] || { say "Node 24 missing in $dir/tools/node"; exit 2; }
+if node_path=$(command -v node); then
+  say "node $(node --version) ($node_path)"
+fi
+[ -n "$node_path" ] && [ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ] || { say "Node 24 missing in $dir/tools/node"; exit 2; }
 mkdir -p "$dir/runs" "$dir/logs" "$dir/locks" "$dir/slots" "$dir/queue" "$dir/memo" "$out" "$tmp"
 
 small=0 repeat=1 reserve= loadmax=
