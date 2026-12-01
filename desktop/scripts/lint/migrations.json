@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entries": [
-    { "id": "validation-typeof", "count": 676, "status": "open",
+    { "id": "validation-typeof", "count": 674, "status": "open",
       "concept": "validation",
       "old": { "pattern": "\\btypeof\\s+[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\s*(?:===|!==)\\s*[\"'](?:string|number|boolean)[\"']", "globs": ["desktop/src/**"] },
       "new": "Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines)",
@@ -29,7 +29,7 @@
       "ownerCards": ["F14a", "F14b", "F14c", "F14d"],
       "started": "2026-12-01",
       "trigger": "Counts imports of renderer/payload and uses of the webkit.messageHandlers shim; F14c removes main/shot.ts's import." },
-    { "id": "legacy-command-path", "count": 60, "status": "open",
+    { "id": "legacy-command-path", "count": 45, "status": "open",
       "concept": "command-route",
       "old": { "pattern": "^\\s*\"[\\w.]+\":\\s*legacy\\(", "flags": "m", "globs": ["desktop/src/server/intents/commands.ts"] },
       "new": "intent handlers (run inside the command's transaction)",

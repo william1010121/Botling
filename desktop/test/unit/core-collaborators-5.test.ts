@@ -34,7 +34,7 @@ function botsHost() {
   const main = { appNotice: vi.fn(), settleAppQuestion: vi.fn(), openCopies: vi.fn(() => []) };
   const calls = {
     checkBot: vi.fn(), agentsOfRemovedBot: vi.fn(), refreshWaiting: vi.fn(), briefAwakeMainBot: vi.fn(), log: vi.fn(),
-    pluginEvent: vi.fn(), cancelOwner: vi.fn(async () => {}), pluginBot: vi.fn(() => undefined),
+    pluginEvent: vi.fn(), pluginBot: vi.fn(() => undefined),
   };
   let seq = 0;
   const unused = (name: string) => () => { throw new Error(`${name}: not used by this test`); };
@@ -54,7 +54,6 @@ function botsHost() {
     makeSubBot: unused("makeSubBot"),
     nextSeq: () => ++seq,
     options: { dataDir, emit: (message: unknown) => { emitted.push(message); } },
-    pipelines: { cancelOwner: calls.cancelOwner },
     pluginBot: calls.pluginBot,
     plugins: { event: calls.pluginEvent },
     refreshWaiting: calls.refreshWaiting,
@@ -116,7 +115,6 @@ describe("CoreBots on BotsHost", () => {
     expect(calls.checkBot).toHaveBeenCalledWith("MAIN");
     await expect(bots.removeBot("B1")).resolves.toEqual({ removed: true });
     expect(calls.agentsOfRemovedBot).toHaveBeenCalledWith("B1");
-    expect(calls.cancelOwner).toHaveBeenCalledWith("B1");
     expect(bots.removed.has("B1")).toBe(true);
     expect(bots.bots.has("B1")).toBe(false);
     expect(bots.profiles.map((entry) => entry.id)).toEqual(["MAIN", "MAINT"]);

@@ -1,4 +1,3 @@
-import { PipelineService } from "./pipeline-runner/service";
 import { setBrowserBridge } from "./browser-tools";
 import { configureNotes, noteService, setNoteBots } from "./note-tools";
 import { ROUTINE_TICK_MS } from "./routines";
@@ -62,6 +61,7 @@ import { CorePluginSide } from "./server/plugin-side";
 import { CoreSend } from "./server/send";
 import { CoreEvents } from "./server/events";
 import { safeWorkflowStore, startWorkflowCleanup, stopWorkflowCleanup } from "./server/workflow";
+import { retirePipelines } from "./server/retired-pipelines";
 
 // AppOp, AppAnswer, CoreOptions, ApplyNowCommand and BotMaking live in ./server/options (M7-S70b) and are re-exported here.
 import type { CoreOptions } from "./server/options";
@@ -89,11 +89,6 @@ export class Core {
   private get coreWatch(): CoreWatch { return (this.madeWatch ??= new CoreWatch(this)); }
   private madeProjects?: CoreProjects;
   private get coreProjects(): CoreProjects { return (this.madeProjects ??= new CoreProjects(this)); }
-  private madePipelines?: PipelineService;
-  get pipelines(): PipelineService {
-    return this.madePipelines ??= new PipelineService(this.options.dataDir, id => this.coreBots.pipelineOwner(id), line => this.log(line));
-  }
-
   private madeBots?: CoreBots;
   private get coreBots(): CoreBots { return (this.madeBots ??= new CoreBots(this)); }
   private madeBotOptions?: CoreBotOptions;
@@ -407,7 +402,7 @@ export class Core {
       this.mainBot()?.appNotice("Restart continuation could not be read. The checkpoint is preserved; no recovery prompt was sent. Reconcile it before retrying.");
     }
     marks.lap("restart recovery");
-    try { this.pipelines.activate(); } catch { this.log("Pipeline recovery failed. Stored plans were preserved."); }
+    try { retirePipelines(this.options.dataDir, this.bots); } catch { this.log("Could not retire the pipeline ledger. It will be retried on next startup."); }
     // After restart recovery: the registry again, and what it found told (moves cut short finish their notices).
     try { this.reconcileAgents(true); } catch (error) { this.log(`agents reconcile: ${(error as Error).message}`); }
     marks.lap("agents reconcile");
@@ -716,7 +711,7 @@ export class Core {
     // rejection reach the process exit boundary while another durable flush is pending.
     const bots = [...this.bots.entries()];
     const participants = bots.map(([, bot]) => () => bot.shutdown({ tidy }));
-    participants.push(() => this.plugins.shutdown(), () => this.madePipelines?.close() ?? Promise.resolve());
+    participants.push(() => this.plugins.shutdown());
     const results = await Promise.allSettled(participants.map(stop => Promise.resolve().then(stop)));
     try { noteService().close(); } catch (error) { this.log(`notes: ${(error as Error).message}`); }
     const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);

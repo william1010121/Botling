@@ -50,7 +50,6 @@ function setup(optionsExtra: object = {}) {
     options: { dataDir: "/data", ...optionsExtra },
     orchestrationRules: () => "rules",
     ownedAgentsNote: calls.ownedAgentsNote,
-    pipelines: { tool: vi.fn() },
     plugins: { sessionFolder: calls.sessionFolder, admitWorker: vi.fn(), gateWorkerMessage: vi.fn() },
     profiles,
     projectBriefing: calls.projectBriefing,

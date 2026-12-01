@@ -103,7 +103,6 @@ export interface BotOptions {
   workflowResume?: (bot: Bot) => void;
   workflowCrash?: (bot: Bot) => Promise<void>;
   workflowFinish?: (caller: Bot, args: Record<string, unknown>) => Promise<{ finished: true }>;
-  pipelineTool?: (name: import("../pipeline-runner/tools").PipelineTool, args: Record<string, unknown>, current: () => boolean, turnId: string) => Promise<unknown>;
   /** No answer in this time counts as "Don't allow" (1.x: 10 minutes). */
   approvalTimeoutMs: number;
   /** An idle head tidies and goes to sleep after this long. */

@@ -46,7 +46,6 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "plugin.grant": intent,
 
   // Reads.
-  "workflow.status": read,
   "project.files": read,
   "project.preview": read,
   "chat.snapshot": read,
@@ -101,8 +100,6 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   // Legacy apply.
   "workflow.control": reserveSlot(ASYNC, "medium", "a control acts once on the same coordinator"),
   "workflow.start": legacy(OUTSIDE, "medium", "同一個 requestId 會得到同一組 sub bot 和卡片 ID,重跑不會多開"),
-  "workflow.plan": legacy(OUTSIDE, "low", "each live planning request ID is accepted once"),
-  "workflow.action": legacy(OUTSIDE, "low", "a workflow can start, stop, or request a separately approved retry"),
   "boot.commit": legacy("the 2.x update handshake (the boot receipt), part of the core's start", "none", "activating again does nothing"),
   "plugins.enable": legacy(OUTSIDE, "none", SAME),
   "plugins.storeInstall": legacy(ASYNC, "low", "installs the same plugin version again"),

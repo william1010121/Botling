@@ -121,7 +121,7 @@ describe("workflow coordinator tools", () => {
       const tool = callTool(bot);
       const names = toolNames(bot);
       expect(names).toEqual(expect.arrayContaining(["app_workflow_finish", "app_note_outline", "app_note_read", "app_note_search"]));
-      expect(names.filter(name => name.startsWith("app_pipeline_") || name.startsWith("app_note_"))).toEqual(["app_note_outline", "app_note_read", "app_note_search"]);
+      expect(names.filter(name => name.startsWith("app_note_"))).toEqual(["app_note_outline", "app_note_read", "app_note_search"]);
       expect(names).not.toContain("app_routines");
       parent.ensureHead();
       expect(parent.options.workflowFinish).toBeUndefined();
@@ -412,13 +412,6 @@ describe("workflow boundaries", () => {
       const views = core.snapshot().bots;
       expect(mentionNames(parent.view(), views).allMentions).not.toContain(bot.profile.name);
       expect(mentionNames(parent.view(), views).allMentions).toContain("Other");
-    } finally { await core.shutdown(); }
-  });
-
-  it("keeps Workflow bots out of the old pipeline owner route", async () => {
-    const { bot, core, send } = await activeWorkflow();
-    try {
-      await expect(send({ type: "workflow.plan", botId: bot.id, request: randomUUID(), goal: "Old plan" })).rejects.toThrow(/unavailable/i);
     } finally { await core.shutdown(); }
   });
 

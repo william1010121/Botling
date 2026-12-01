@@ -2,7 +2,6 @@ import type { WorkflowCoordinator } from "../../contract/workflow";
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
-import type { PipelineOwner } from "../pipeline-runner/service";
 import { appNote, botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -31,7 +30,6 @@ export type BotsHost = Readonly<Pick<Core,
   | "maintainerId"
   | "mainBotId"
   | "options"
-  | "pipelines"
   | "plugins"
   // Core's own functions
   | "checkBot"
@@ -63,28 +61,6 @@ export class CoreBots {
   profiles: BotProfile[] = [];
 
   newBot!: (profile: BotProfile) => Bot;
-
-  pipelineOwner(id: string): PipelineOwner | undefined {
-    const bot = this.bots.get(id);
-    const query = this.host.options.engineModels;
-    if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral || bot.profile.workflow) return;
-    return {
-      folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
-      models: engine => query(engine, bot.profile),
-      worker: (step, workerId, cwd, projected, observed) => bot.workers.pipelineWorker(step, workerId, cwd,
-        join(this.host.options.dataDir, "pipeline-workers", workerId), projected, observed),
-      report: (pipelineId, text) => {
-        const key = `pipeline:${pipelineId}`;
-        if (!bot.lines().some(line => line.moveNotice === key)) bot.appNotice(text, undefined, undefined, { moveNotice: key });
-      },
-      canResume: record => bot.workers.pipelineCanResume(record),
-      approve: (text, choose) => {
-        const message = bot.appNotice(text, [{ label: "Run pipeline", recommended: true }, { label: "Decline" }],
-          index => choose(index === 0));
-        return { close: outcome => bot.settleAppQuestion(message, { answer: outcome }) };
-      },
-    };
-  }
 
   /** Bots taken out of the left column: what they still say goes nowhere. */
   removed = new Set<string>();
@@ -306,10 +282,6 @@ export class CoreBots {
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
-    // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
-    const pipelineCancellation = this.host.pipelines.cancelOwner(id).catch(() => {
-      this.host.log("Could not clear the removed bot's workflow ledger.");
-    });
     this.bots.delete(id);
     removeProjectRow(this.host.options.dataDir, id);
     if (profile.plugin) {
@@ -343,7 +315,6 @@ export class CoreBots {
     this.host.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);
     // It stops at once (no tidy); its chat files stay where they are.
     await bot?.shutdown({ tidy: false }).catch((error) => this.host.log(`stopping ${profile.name}: ${(error as Error).message}`));
-    await pipelineCancellation;
     return { removed: true };
   }
 }

@@ -25,7 +25,7 @@ function commandsHost(overrides: Partial<Record<keyof CommandsHost, unknown>> = 
     componentInfos: vi.fn(), components: {}, componentsTick: vi.fn(), developerProject: vi.fn(), pinOwner: vi.fn(), reportComponent: vi.fn(), reportFeedback: vi.fn(), scanComponents: vi.fn(),
     calledInAnswer: vi.fn(), calledInGroupAnswer: vi.fn(), calledInPick: vi.fn(),
     addProject: vi.fn(), imported: [], projectFiles: {},
-    agyInstaller: {}, doctor: {}, pipelines: {}, skills: {}, storage: {}, usage: {},
+    agyInstaller: {}, doctor: {}, skills: {}, storage: {}, usage: {},
     ...overrides,
   };
   // `members` keeps its getter (`activated`), so it is passed on as it is, not spread.

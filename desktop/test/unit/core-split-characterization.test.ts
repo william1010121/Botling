@@ -9,7 +9,7 @@
 //   (6) `drainForSwap` / `cancelSwap` and `prepareRestart` / `cancelRestart`.
 // The behavior of `Core` and `Bot` that other code relies on is in `core-bot-behavior.test.ts`.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ContractError, PROTOCOL_VERSION, parseInbound, type Outbound } from "../../src/contract";
 import { Core, type CoreOptions } from "../../src/core/server";
@@ -131,9 +131,6 @@ const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
   { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
   { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
-  { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
-  { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },
-  { type: "workflow.action", cmd: () => ({ type: "workflow.action", botId: MISSING_BOT, request: PROJECT, action: "cancel" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
     pick: (r) => ({ keys: keys(r), bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
     ok: { keys: ["bots", "chat", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
@@ -631,19 +628,67 @@ describe("drainForSwap / cancelSwap and prepareRestart / cancelRestart", () => {
   });
 });
 
+describe("retiring the PipelineRunner ledger at boot", () => {
+  const runningId = "1b7e283e-45ec-472e-ad57-ed926c957ece";
+  const cancellingId = "09c0349d-6169-428f-8265-2fc2badd5ec0";
+  const retired = (id: string) => `retired-pipeline:${id}`;
 
-it("forwards includeExpired from the workflow status command", async () => {
-  const { core } = openCore({}, false);
-  const status = vi.spyOn(core.pipelines, "workflowStatus").mockResolvedValue({ kind: "idle", version: "" });
-  await handle(core, { type: "workflow.status", botId: PROJECT, request: PROJECT, includeExpired: true });
-  expect(status).toHaveBeenCalledWith(PROJECT, PROJECT, undefined, undefined, true);
-});
+  it("keeps one stopped notice per active run and removes the ledger and worker profiles", async () => {
+    const prior = { id: "3c870a3e-65c7-4c52-a383-05a858fefb88", role: "notice", date: 0, moveNotice: retired(runningId), text: "Pipeline already migrated." };
+    const { core, dir, out } = openCore({}, true, [prior]);
+    const file = join(dir, "pipelines.json");
+    const workers = join(dir, "pipeline-workers");
+    const outside = tempDir("retired-pipeline-outside");
+    writeFileSync(join(outside, "keep.txt"), "outside the retired profiles");
+    mkdirSync(join(workers, "old-worker"), { recursive: true });
+    writeFileSync(join(workers, "old-worker", "worker-ledger.json"), "old ledger");
+    symlinkSync(outside, join(workers, "linked-worker"), "dir");
+    const entry = (id: string, state: string, owner = PROJECT) => ({ owner, run: { id, state, plan: { goal: "private goal" } } });
+    writeFileSync(file, JSON.stringify({ version: 1, entries: [
+      entry(runningId, "running"), entry(cancellingId, "cancelling"),
+      entry("7765df44-1788-40e8-a7b4-e5e135adeed9", "running"),
+      entry("28166704-d291-4c58-a062-fd524dd1ebb8", "ready"),
+      entry("0b383bdf-a12e-4704-a372-cc0a1634bf66", "done"),
+      entry("a139983e-d2df-4264-9d2f-1788b18e099b", "running", MISSING_BOT),
+    ] }));
 
-it("removes a bot even when clearing its workflow ledger rejects", async () => {
-  const { core, logs } = openCore({}, false);
-  const clear = vi.spyOn(core.pipelines, "cancelOwner").mockRejectedValueOnce(new Error("Ledger write failed"));
-  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
-  expect(clear).toHaveBeenCalledWith(PROJECT);
-  expect(core.hasBot(PROJECT)).toBe(false);
-  expect(logs).toContain("Could not clear the removed bot's workflow ledger.");
+    await handle(core, { type: "boot.commit" });
+    await handle(core, { type: "boot.commit" });
+    const lines = core.bot(PROJECT).lines();
+    expect(lines.filter(line => line.moveNotice?.startsWith("retired-pipeline:"))).toHaveLength(3);
+    expect(lines.filter(line => line.moveNotice === retired(runningId))).toEqual([expect.objectContaining(prior)]);
+    expect(lines.find(line => line.moveNotice === retired(cancellingId))?.text).toMatch(/stopped.*\/workflow/);
+    const chat = readFileSync(join(dir, "projects", PROJECT, "chat.json"), "utf8");
+    expect(chat).toContain(retired(cancellingId));
+    expect(chat).not.toContain("private goal");
+    expect(eventsOf(out).some(event => event.type === "turn.started")).toBe(false);
+    expect(existsSync(workers)).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("outside the retired profiles");
+  });
+
+  it.each(["malformed", "future version", "symlink", "read-only chat", "chat write"] as const)("keeps the old ledger and profiles after a %s failure", async failure => {
+    const { core, dir, logs } = openCore();
+    const file = join(dir, "pipelines.json");
+    const workers = join(dir, "pipeline-workers");
+    const valid = JSON.stringify({ version: 1, entries: [{ owner: PROJECT, run: { id: runningId, state: "running" } }] });
+    mkdirSync(workers);
+    if (failure === "symlink") {
+      const outside = join(tempDir("retired-pipeline-file"), "outside.json");
+      writeFileSync(outside, valid);
+      symlinkSync(outside, file);
+    } else {
+      const ledger = failure === "malformed" ? '{"version":1,"entries":[{}]}' :
+        failure === "future version" ? valid.replace('"version":1', '"version":2') : valid;
+      writeFileSync(file, ledger);
+      if (failure === "read-only chat") vi.spyOn(core.bot(PROJECT), "readOnly", "get").mockReturnValue(true);
+      if (failure === "chat write") vi.spyOn(core.bot(PROJECT), "appNotice").mockImplementationOnce(() => { throw new Error("Save failed"); });
+    }
+
+    await handle(core, { type: "boot.commit" });
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(workers)).toBe(true);
+    expect(core.bot(PROJECT).lines().some(line => line.moveNotice === retired(runningId))).toBe(false);
+    expect(logs).toContain("Could not retire the pipeline ledger. It will be retried on next startup.");
+  });
 });
