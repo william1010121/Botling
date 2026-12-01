@@ -206,14 +206,15 @@ export class HeadEvents {
     }
     if (item.kind === "init") {
       if (this.engine === "agy") this.store.saveSetting("agyRecovery", undefined);
-      let save = false;
-      if (!this.session.started) { this.sessionStarted(); save = true; }
-      if (item.sessionId && item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId)) { this.sessionRenamed(item.sessionId); save = true; }
-      if (save) {
-        this.store.saveHead(this.session);
-        if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId);
-        if (capabilitiesOf(this.engine).forkContext) this.updated();
-      }
+      const renamed = item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId) ? item.sessionId : undefined;
+      if (this.session.started && !renamed) return;
+      const canFork = capabilitiesOf(this.engine).forkContext;
+      const previousForkEngine = canFork ? this.host.view().workflowForkEngine : undefined;
+      if (!this.session.started) this.sessionStarted();
+      if (renamed) this.sessionRenamed(renamed);
+      this.store.saveHead(this.session);
+      if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId);
+      if (canFork && previousForkEngine !== this.host.view().workflowForkEngine) this.updated();
       return;
     }
     if (item.kind === "controlResponse") return;
