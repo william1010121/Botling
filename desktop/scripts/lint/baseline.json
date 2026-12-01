@@ -30,8 +30,8 @@
     },
     "doc-claims": {},
     "effect-boundary": {
-      "effect-sync": 45,
-      "run-outside-runtime": 25
+      "effect-sync": 42,
+      "run-outside-runtime": 22
     },
     "engine-name-ratchet": {
       "core/bot|compare": 51,
