@@ -20,6 +20,7 @@
 //   never an AppleEvent), waits until they have gone (at most `quitWaitMs`), then stops botlingd (`stopServer`, the same
 //   SIGTERM as `botlingd stop`). `windowHeld(ms)` resolves once a window stayed attached for `ms` without a break: a new
 //   build counts as up only then (a window that attaches and crashes at once does not).
+import { PendingRequests } from "../core/pending-requests";
 import type { Sealer } from "../core/plugins/secrets";
 import type { AppAnswer, AppOp } from "../core/server";
 import type { Message, MessageOf } from "../protocol";
@@ -66,15 +67,12 @@ export function appBundleOf(execPath: string, packaged: boolean, platform: NodeJ
   return bundle;
 }
 
-interface Waiting {
-  window: ShellWindow;
-  resolve(answer: AppAnswer): void;
-  timer: NodeJS.Timeout;
-}
+/** Expected transport failures are returned as AppAnswer; exceptions from the transport still reject. */
+class ShellRequestFailure extends Error {}
 
 export class ShellBridge {
   private readonly windows: ShellWindow[] = [];
-  private readonly waiting = new Map<string, Waiting>();
+  private readonly waiting = new WeakMap<ShellWindow, PendingRequests<string, AppAnswer>>();
   private readonly attachListeners = new Set<() => void>();
   private readonly detachListeners = new Set<() => void>();
   private counter = 0;
@@ -85,6 +83,7 @@ export class ShellBridge {
   attach(window: ShellWindow): void {
     this.detachOnly(window);
     this.windows.push(window);
+    if (!this.waiting.has(window)) this.waiting.set(window, new PendingRequests());
     for (const listener of [...this.attachListeners]) {
       try { listener(); } catch { /* listener failure must not break window attach */ }
     }
@@ -99,7 +98,8 @@ export class ShellBridge {
   /** The window's session ended: its unanswered requests fail. */
   detach(window: ShellWindow): void {
     this.detachOnly(window);
-    for (const [req, waiting] of [...this.waiting]) if (waiting.window === window) this.settle(req, { ok: false, error: DETACHED_ERROR });
+    this.waiting.get(window)?.closeAll(new ShellRequestFailure(DETACHED_ERROR));
+    this.waiting.delete(window);
     for (const listener of [...this.detachListeners]) {
       try { listener(); } catch { /* a listener never breaks a detach */ }
     }
@@ -109,9 +109,7 @@ export class ShellBridge {
 
   /** The window's `shell.done`; an answer to nothing (late, or another window's) is ignored. */
   answer(from: ShellWindow, done: MessageOf<"shell.done">): void {
-    const waiting = this.waiting.get(done.req);
-    if (!waiting || waiting.window !== from) return;
-    this.settle(done.req, {
+    this.waiting.get(from)?.resolve(done.req, {
       ok: done.ok,
       ...(done.file !== undefined ? { file: done.file } : {}),
       ...(done.error !== undefined ? { error: done.error } : {}),
@@ -213,32 +211,37 @@ export class ShellBridge {
 
   /** Shutdown: every request fails. */
   close(): void {
-    for (const req of [...this.waiting.keys()]) this.settle(req, { ok: false, error: DETACHED_ERROR });
+    const error = new ShellRequestFailure(DETACHED_ERROR);
+    for (const window of this.windows) {
+      this.waiting.get(window)?.closeAll(error);
+      this.waiting.delete(window);
+    }
     this.windows.length = 0;
   }
 
-  private sendRequest(window: ShellWindow, build: (req: string) => Message, wait: number): Promise<AppAnswer> {
+  private async sendRequest(window: ShellWindow, build: (req: string) => Message, wait: number): Promise<AppAnswer> {
+    const waiting = this.waiting.get(window);
+    if (!waiting) return { ok: false, error: DETACHED_ERROR };
+
     const req = `shell-${++this.counter}`;
-    return new Promise<AppAnswer>((resolve) => {
-      const timer = setTimeout(() => this.settle(req, { ok: false, error: NO_ANSWER_ERROR }), wait);
-      timer.unref?.();
-      this.waiting.set(req, { window, resolve, timer });
-      const sent = window.send(build(req));
-      if (!sent) this.settle(req, { ok: false, error: DETACHED_ERROR });
-    });
+    const answer = waiting.ask(req, { timeoutMs: wait, timeoutError: new ShellRequestFailure(NO_ANSWER_ERROR) });
+    try {
+      if (!window.send(build(req))) waiting.reject(req, new ShellRequestFailure(DETACHED_ERROR));
+    } catch (error) {
+      waiting.reject(req, error);
+    }
+
+    try {
+      return await answer;
+    } catch (error) {
+      if (error instanceof ShellRequestFailure) return { ok: false, error: error.message };
+      throw error;
+    }
   }
 
   private detachOnly(window: ShellWindow): void {
     const at = this.windows.indexOf(window);
     if (at >= 0) this.windows.splice(at, 1);
-  }
-
-  private settle(req: string, answer: AppAnswer): void {
-    const waiting = this.waiting.get(req);
-    if (!waiting) return;
-    this.waiting.delete(req);
-    clearTimeout(waiting.timer);
-    waiting.resolve(answer);
   }
 }
 

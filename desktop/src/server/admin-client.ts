@@ -2,6 +2,7 @@
 // botlingd's Unix socket (hello with the local token), which sends `admin` and receives `res`. It dials with the
 // desktop window's own local-socket dial (server/unix-dial.ts), so botlingd's only socket writer stays session.ts.
 import { randomBytes } from "node:crypto";
+import { PendingRequests } from "../core/pending-requests";
 import type { FeSocket } from "../fe-link";
 import { unixDial } from "./unix-dial";
 import { decodeFrame, encodeFrame, type AdminOp, type Message } from "../protocol";
@@ -35,7 +36,7 @@ export class AdminRefused extends Error {
 }
 
 export class AdminClient {
-  private readonly waiting = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private readonly waiting = new PendingRequests<string, unknown>();
   private welcomed: (() => void) | null = null;
   private failed: ((error: Error) => void) | null = null;
   private closedFlag = false;
@@ -72,18 +73,13 @@ export class AdminClient {
   /** One admin request; resolves with the `res` result, rejects with AdminRefused for an error `res`. */
   request(op: AdminOp, timeoutMs = 60_000): Promise<unknown> {
     const req = `a${++this.n}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.waiting.delete(req); reject(new Error(`no answer to ${op.op}`)); }, timeoutMs);
-      timer.unref?.();
-      this.waiting.set(req, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
-      try {
-        this.send({ t: "admin", req, op } as Message);
-      } catch (error) {
-        this.waiting.delete(req);
-        clearTimeout(timer);
-        reject(error);
-      }
-    });
+    const answer = this.waiting.ask(req, { timeoutMs, timeoutError: new Error(`no answer to ${op.op}`) });
+    try {
+      this.send({ t: "admin", req, op } as Message);
+    } catch (error) {
+      this.waiting.reject(req, error);
+    }
+    return answer;
   }
 
   close(): void {
@@ -106,11 +102,8 @@ export class AdminClient {
     switch (message.t) {
       case "welcome": this.welcomed?.(); this.welcomed = null; this.failed = null; return;
       case "res": {
-        const waiter = this.waiting.get(message.req);
-        if (!waiter) return;
-        this.waiting.delete(message.req);
-        if (message.ok) waiter.resolve(message.result);
-        else waiter.reject(new AdminRefused(message.error.message));
+        if (message.ok) this.waiting.resolve(message.req, message.result);
+        else this.waiting.reject(message.req, new AdminRefused(message.error.message));
         return;
       }
       case "bye": this.fail(new Error(`botlingd ended the session (${message.reason}${message.detail ? `: ${message.detail}` : ""})`)); return;
@@ -120,8 +113,7 @@ export class AdminClient {
 
   private fail(error: Error): void {
     if (this.failed) { this.failed(error); this.failed = null; this.welcomed = null; }
-    for (const waiter of this.waiting.values()) waiter.reject(error);
-    this.waiting.clear();
+    this.waiting.closeAll(error);
     if (!this.closedFlag) { this.closedFlag = true; this.socket?.close(); }
   }
 }
