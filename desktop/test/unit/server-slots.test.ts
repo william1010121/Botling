@@ -411,9 +411,9 @@ describe("§11.3 apply at the owner, branch by branch", () => {
     const ask = (i: ReturnType<typeof input>) => h.writer.submit((tx) => admit(tx, h.log, i));
     expect(await ask(input(1, { floor: 1 }))).toMatchObject({ kind: "duplicate", outcome: { kind: "applied" } });
     expect(await ask(input(1, { hash: "0".repeat(64) }))).toMatchObject({ kind: "conflict" });
-    expect(await ask(input(2))).toEqual({ kind: "ready", cancelled: false, skip: null });
+    expect(await ask(input(2))).toEqual({ kind: "ready", cancelled: false, reserved: false, skip: null });
     expect(await ask(input(3))).toEqual({ kind: "hold", skip: null });
-    expect(await ask(input(4, { floor: 4 }))).toEqual({ kind: "ready", cancelled: false, skip: { from: 2, to: 3 } });
+    expect(await ask(input(4, { floor: 4 }))).toEqual({ kind: "ready", cancelled: false, reserved: false, skip: { from: 2, to: 3 } });
     expect(await ask(input(2, { inc: "inc-other0000" }))).toEqual({ kind: "retry", inc: "inc-00000001" });
     expect(receiptCount(h.db)).toBe(1);
     expect(nextOf(h.db)).toBe(2);

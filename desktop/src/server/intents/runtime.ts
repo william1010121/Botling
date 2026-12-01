@@ -98,7 +98,7 @@ export class IntentRuntime {
       ...(options.authorize ? { authorize: options.authorize } : {}),
       ...(options.audit ? { audit: options.audit } : {}),
     });
-    this.legacy = new LegacyApply(this.scope, slotLog, options.engine, () => this.slots, () => this.tap.hold());
+    this.legacy = new LegacyApply(this.scope, options.engine, () => this.slots, () => this.tap.hold());
     options.engine.attach({ event: (event) => this.tap.event(event), deferTurn: (turn) => this.deferTurn(turn) });
   }
 
@@ -113,6 +113,7 @@ export class IntentRuntime {
       const bots = this.options.engine.bots();
       for (const botId of bots) ensureBot(tx, botId);
       marks.lap(`ensure streams and rows of ${bots.length} bots`);
+      this.slots.recoverLegacyReservations(tx);
       const recovered = recoverEffects(this.scope, tx, this.now(), this.options.log, this.options.engine);
       marks.lap("recover effects");
       return recovered;

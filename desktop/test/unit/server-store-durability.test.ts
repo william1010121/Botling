@@ -45,6 +45,7 @@ describe("durability gate (D75)", () => {
       const notDurable = [
         "streams", "entries", "rows", "messages", "cards", "bots", "lists", "content", "content_refs",
         "fulltext", "content_names", "content_aliases",
+        "legacy_reservations", // Explicitly flushed by reserveLegacy; eviction rides in the slot outcome transaction.
       ];
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").all().map((r) => String(r.name)).sort();
       expect(tables).toEqual([...DURABLE_TABLES, ...notDurable].sort());
