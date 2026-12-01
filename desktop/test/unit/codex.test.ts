@@ -893,7 +893,7 @@ it.each([
 });
 
 describe("pipeline worker sandbox", () => {
-  function start(access: "read" | "write", configResult: unknown) {
+  function start(access: "read" | "write", configReply: object) {
     const session = new CodexSession(config({
       pipelineAccess: access, workerInstructions: null, workerNotify: () => {},
       bypassPermissions: true, writableRoots: ["/outside"],
@@ -902,20 +902,27 @@ describe("pipeline worker sandbox", () => {
     session.send("Run the approved task");
     const configRead = new Out(session.receive(recordings.helloAndApproval![0]!)).writes.find(w => w.method === "config/read");
     expect(configRead.params).toEqual({ cwd: "/tmp/bot" });
-    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, result: configResult })));
+    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, ...configReply })));
     return { session, response };
   }
 
-  it("refuses missing or active external MCP configuration before starting a native thread", () => {
-    for (const configResult of [{}, { config: { mcp_servers: { custom: { enabled: true } } } }]) {
-      const { response } = start("write", configResult);
-      expect(response.writes).toEqual([]);
-      expect(response.all[0]).toMatchObject({ kind: "failed" });
-    }
+  it.each([
+    { result: {} },
+    { result: { config: [] } },
+    { result: { config: { mcp_servers: [] } } },
+    { error: { code: -32603, message: "private-config-value" } },
+  ])("refuses a failed or malformed config/read reply with a safe reason (%j)", configReply => {
+    const { response } = start("write", configReply);
+    expect(response.all).toEqual([{ kind: "failed", message: "Codex could not read its configuration (config/read)." }]);
   });
 
-  it.each(["read", "write"] as const)("opens a %s thread with an explicit sandbox and no inherited writable roots or escalation", access => {
-    const { response, session } = start(access, { config: { mcp_servers: { disabled: { enabled: false } } } });
+  it.each(["read", "write"] as const)("opens a %s thread with enabled MCPs and the step's explicit sandbox and approvals", access => {
+    const { response, session } = start(access, {
+      result: { config: { mcp_servers: {
+        disabled: { enabled: false }, explicit: { enabled: true }, implicit: { command: "test-mcp" },
+      } } },
+    });
+    expect(response.methods).toEqual(["thread/start"]);
     const launch = response.writes.find(write => write.method === "thread/start");
     expect(launch.params).toMatchObject({
       approvalPolicy: "never", approvalsReviewer: "user",

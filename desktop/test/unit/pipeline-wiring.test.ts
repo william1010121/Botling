@@ -1,9 +1,14 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgyAcpHead } from "../../src/core/agent/agy-acp";
 import { ClaudeHead, headArguments } from "../../src/core/agent/head";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
+import * as killTree from "../../src/core/process/kill-tree";
+import { PosixGroupAdapter } from "../../src/core/process/tree";
 import { saveProjectRow } from "../../src/core/projects";
 import { Core } from "../../src/core/server";
 import { writeSettings } from "../../src/core/settings";
@@ -44,7 +49,10 @@ function fixture(bypassPermissions = true) {
     engineModels: async () => ({
       status: "ready", models: [{ id: model, name: "Sonnet", isDefault: true, efforts: null }], source: "test", message: "",
     }),
-    agyConfig, emit() {},
+    agyConfig, codexConfig: (profile, session, threads) => ({
+      command: "test-only", cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
+      instructions: "", workerInstructions: null, threads,
+    }), emit() {},
   });
   data.add(core);
   core.pipelines.activate();
@@ -240,6 +248,59 @@ it.each([
   try {
     await worker.handoff("agy-acp", { model: agyStep.model, task: agyStep.task });
     expect(start).toHaveBeenCalledTimes(1);
+  } finally { await worker.close(); }
+});
+
+it.each([
+  { configFails: false, code: 17, signal: null, phase: "turn", reason: "Codex exited (code 17, signal none) before a result." },
+  { configFails: false, code: null, signal: "SIGTERM", phase: "turn", reason: "Codex exited (code none, signal SIGTERM) before a result." },
+  { configFails: true, code: null, signal: "SIGTERM", phase: "startup", reason: "Codex could not read its configuration (config/read)." },
+] as const)("reports a Codex pipeline failure safely ($reason)", async ({ configFails, code, signal, phase, reason }) => {
+  const { bot, core, dataDir, folder } = fixture();
+  const id = randomUUID();
+  const pid = 2 ** 22 + 12345;
+  let running = true;
+  vi.spyOn(killTree, "processStartTime").mockImplementation(requested => requested === pid && running ? "fixture-start" : null);
+  vi.spyOn(killTree, "groupAlive").mockReturnValue(false);
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr }) as unknown as ChildProcessWithoutNullStreams;
+  vi.spyOn(PosixGroupAdapter.prototype, "spawn").mockReturnValue({
+    pid, child, terminate: async () => ({ killed: [], forced: false }),
+  });
+  const requests = new Map<string, number>();
+  stdin.on("data", chunk => {
+    const { method, id } = JSON.parse(String(chunk));
+    requests.set(method, id);
+  });
+  const reply = (method: string, payload: object) => {
+    const request = requests.get(method);
+    expect(request).toBeTypeOf("number");
+    stdout.write(JSON.stringify({ id: request, ...payload }) + "\n");
+  };
+  const log = vi.spyOn(core, "log");
+  const settled = Promise.withResolvers<WorkerLedgerRecord>();
+  const codexStep = { ...step, engine: "codex", model: "gpt-6.2" } as const;
+  const worker = bot.workers.pipelineWorker(codexStep, id, folder, join(dataDir, id), record => {
+    if (record.status === "failed" && !record.cleanup) settled.resolve(record);
+  }, () => {});
+  try {
+    await worker.handoff("codex-thread", { model: codexStep.model, task: codexStep.task });
+    reply("initialize", { result: {} });
+    if (configFails) {
+      reply("config/read", { error: { code: -32603, message: "private-config-value" } });
+    } else {
+      reply("config/read", { result: { config: {} } });
+      reply("thread/start", { result: { thread: { id: "pipeline-thread" } } });
+      expect(requests.has("turn/start")).toBe(true);
+    }
+    stderr.write("private-stderr-value");
+    running = false;
+    child.emit("close", code, signal);
+    expect((await settled.promise).report.text).toBe(reason);
+    expect(log).toHaveBeenCalledWith(`Codex pipeline worker exited: pid=${pid} phase=${phase} code=${code ?? "none"} signal=${signal ?? "none"}`);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-(config|stderr)-value/);
   } finally { await worker.close(); }
 });
 
