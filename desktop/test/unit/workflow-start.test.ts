@@ -19,7 +19,7 @@ import { headsJSON, singleHead } from "../../src/core/heads";
 import { BotStore } from "../../src/core/store/bot-store";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
-import { Command, MessageView } from "../../src/contract";
+import { Command, MessageView, type Event } from "../../src/contract";
 import { Core } from "../../src/core/server";
 import { saveProjectRow } from "../../src/core/projects";
 import { tempDir } from "../helpers";
@@ -87,9 +87,10 @@ async function setup(appDataScope = false, alias = false, engine: "claude" | "co
     settings.saveSetting("engine", engine);
     settings.saveSetting("heads", headsJSON(singleHead(engine)));
   }
+  const events: Event[] = [];
   const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [], env: { CLAUDE_CONFIG_DIR: claudeConfig } }; },
     codexConfig(profile, c, threads) { return { ...c, command: "/never-spawn", cwd: profile.folder, threads, instructions: c.systemPrompt }; },
-    emit() {}, deferStartup: true,
+    emit(message) { if ("event" in message) events.push(message.event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   const send = (input: object) => core.handle(Command.parse(input), new AbortController().signal);
   await send({ type: "boot.commit" });
@@ -99,7 +100,7 @@ async function setup(appDataScope = false, alias = false, engine: "claude" | "co
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, sessionId.toLowerCase() + ".jsonl"), "{}\n");
   };
-  return { id, siblingId, core, dataDir, send, request, folder: parentFolder, writeTranscript };
+  return { id, siblingId, core, dataDir, send, request, folder: parentFolder, writeTranscript, events };
 }
 
 describe("workflow.start", () => {
@@ -113,6 +114,31 @@ describe("workflow.start", () => {
       expect(parent.views.view().workflowForkEngine).toBeUndefined();
       writeTranscript(folder, parent.session.sessionId);
       expect(parent.views.view().workflowForkEngine).toBe(engine === "claude" ? engine : undefined);
+    } finally { await core.shutdown(); }
+  });
+
+  it.each(["manager", "main"] as const)("publishes a session init only when the fork engine changes (%s)", async role => {
+    const { core, id, writeTranscript, events } = await setup();
+    try {
+      const bot = role === "manager" ? core.bot(id) : core.mainBot()!;
+      expect(bot.profile.role).toBe(role);
+      expect(bot.engine).toBe("claude");
+      const head = bot.ensureHead();
+      const sessionId = bot.session.sessionId;
+      writeTranscript(bot.profile.folder, sessionId);
+      const updates = () => events.filter(event => event.type === "bot.updated" && event.bot.id === bot.id);
+      events.length = 0;
+      bot.headEvents.onItem(head, { kind: "init", sessionId });
+      expect(bot.store.loadHead()).toMatchObject({ started: true, sessionId });
+      expect(updates()).toHaveLength(role === "manager" ? 1 : 0);
+      if (role === "manager") expect(updates()[0]).toMatchObject({ bot: { workflowForkEngine: "claude" } });
+
+      const renamed = randomUUID();
+      writeTranscript(bot.profile.folder, renamed);
+      events.length = 0;
+      bot.headEvents.onItem(head, { kind: "init", sessionId: renamed });
+      expect(bot.store.loadHead()).toMatchObject({ started: true, sessionId: renamed });
+      expect(updates()).toHaveLength(0);
     } finally { await core.shutdown(); }
   });
 
