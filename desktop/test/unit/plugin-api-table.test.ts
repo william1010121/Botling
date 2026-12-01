@@ -77,7 +77,7 @@ function setup(options: { cards?: boolean } = {}) {
     needs(this: RequestHost, p: InstalledPlugin, capability: string, what: string) { return needs.call(this as never, p, capability, what); },
     asked(this: RequestHost, schema: never, params: unknown, owner?: string) { return asked.call(this as never, schema, params, owner); },
   };
-  const ask = (method: string, params: unknown) => requested.call(host as unknown as RequestHost, method, params);
+  const ask = (method: string, params: unknown, owner?: string) => requested.call(host as unknown as RequestHost, method, params, owner);
   return { calls, ask };
 }
 
@@ -170,6 +170,14 @@ describe("a good call", () => {
     expect(result.safeParse({ nothing: "like it" }).success).toBe(false);
   });
 
+  it("strips extra card fields before passing states to the world", async () => {
+    const env = setup();
+    const { bot, cards } = SAMPLE["cards.states"];
+    const request = { plugin: SHIPPED, bot, cards: cards.map((card) => ({ ...card, extra: "discard" })) };
+    await expect(env.ask("cards.states", request)).resolves.toEqual([CARD_STATE]);
+    expect(env.calls).toEqual([["states", bot, cards]]);
+  });
+
   it("answers as it always did when the world has no cards, or has none for that bot", async () => {
     const none = setup({ cards: false });
     await expect(none.ask("cards.library", { plugin: SHIPPED, bot: "main" })).rejects.toThrow("Cards are not available here.");
@@ -179,6 +187,35 @@ describe("a good call", () => {
     expect(await none.ask("cards.ask", { plugin: SHIPPED, ...SAMPLE["cards.ask"] })).toBeNull();
     await expect(none.ask("cards.setNotes", { plugin: SHIPPED, ...SAMPLE["cards.setNotes"] })).rejects.toThrow("No such bot.");
     expect(await none.ask("cards.legacyPins", { plugin: SHIPPED, bot: "main" })).toBeNull();
+  });
+});
+
+describe("cards result schemas", () => {
+  it.each(["cards.library", "cards.shown", "cards.states", "cards.ask", "cards.legacyPins"] as const)(
+    "%s accepts a null result",
+    (method) => expect(TABLE_HANDLERS[method].result.safeParse(null)).toEqual({ success: true, data: null }),
+  );
+
+  it.each(["approve", "idle", "running", "done", "failed"])("accepts state %s in both the card and its run", (status) => {
+    const run = { status, data: null, error: null, ranAt: null };
+    const card = { ...CARD_STATE, ...run, detail: null, every: null, lastRan: null };
+    const { result } = TABLE_HANDLERS["cards.states"];
+    expect(result.safeParse([{ ...card, run }]).success).toBe(true);
+    expect(result.safeParse([{ ...card, run: null }]).success).toBe(true);
+  });
+
+  it("rejects unknown statuses on the card and its nested run", () => {
+    const { result } = TABLE_HANDLERS["cards.states"];
+    expect(result.safeParse([{ ...CARD_STATE, status: "paused" }]).success).toBe(false);
+    expect(result.safeParse([{ ...CARD_STATE, run: { ...RUN_STATE, status: "paused" } }]).success).toBe(false);
+  });
+
+  it("accepts nulls in library entries, shown cards and ask details", () => {
+    const library = { ...CARD_LIBRARY, entries: { a: { command: null, detail: null, every: null, sizes: ["1x1"] } } };
+    expect(TABLE_HANDLERS["cards.library"].result.safeParse(library).success).toBe(true);
+    const shown = { ...SHOWN, command: null, shownCommand: null, author: null };
+    expect(TABLE_HANDLERS["cards.shown"].result.safeParse([shown]).success).toBe(true);
+    expect(TABLE_HANDLERS["cards.ask"].result.safeParse({ ...ASK, detail: null }).success).toBe(true);
   });
 });
 
@@ -249,6 +286,35 @@ describe("table access for methods with fewer gates or an ownership gate", () =>
     expect(env.calls).toEqual([["library", "main"]]);
   });
 
+  it("checks permission, shipped status and ownership in order and uses the row's refusal text", async () => {
+    useAccess({ permission: "files", shipped: "Only shipped plugins may change notes.", owns: "note", what });
+    const env = setup();
+    await expect(env.ask(name, { plugin: BARE, bot: "main" })).rejects.toThrow(
+      /^Changing a bot's note needs the "files" permission/,
+    );
+    await expect(env.ask(name, { plugin: NOTE_CLAIMANT, bot: "main" })).rejects.toThrow(
+      /^Only shipped plugins may change notes\.$/,
+    );
+    await expect(env.ask(name, { plugin: NO_PERMISSION, bot: "main" })).rejects.toThrow(
+      /^Changing a bot's note is only for the plugin that owns the notes/,
+    );
+    expect(env.calls).toEqual([]);
+    await expect(env.ask(name, { plugin: NOTE_OWNER, bot: "main" })).resolves.toEqual(CARD_LIBRARY);
+    expect(env.calls).toEqual([["library", "main"]]);
+  });
+
+  it("checks the host owner against the identity returned by the schema", async () => {
+    vi.spyOn(TABLE_HANDLERS[name].params, "safeParse").mockReturnValue({
+      success: true,
+      data: { plugin: SHIPPED, bot: "main" },
+    });
+    const env = setup();
+    await expect(env.ask(name, { bot: "main" }, NOTE_OWNER)).rejects.toThrow(`This host may only act for "${NOTE_OWNER}".`);
+    expect(env.calls).toEqual([]);
+    await expect(env.ask(name, { bot: "main" }, SHIPPED)).resolves.toEqual(CARD_LIBRARY);
+    expect(env.calls).toEqual([["library", "main"]]);
+  });
+
   it("still enforces ownership when the row has no permission", async () => {
     useAccess({ owns: "note", what });
     const env = setup();
@@ -282,7 +348,13 @@ describe("params that are not the row's: refused before the permission check and
     expect(env.calls).toEqual([]);
   });
 
-  const SPECIFIC: [CardMethod, string, Record<string, unknown>][] = [
+  const states = SAMPLE["cards.states"];
+  const stateCard = states.cards[0]!;
+  const maxCommand = "c".repeat(20_000);
+  const maxPinKey = `pin/${"p".repeat(100)}`;
+  const maxStateKey = "s".repeat(110);
+  const maxStateName = "n".repeat(200);
+  const SPECIFIC: [CardMethod, string, Record<string, unknown>, maxLegal?: Record<string, unknown>][] = [
     ["cards.run", "a card key that is not a pin's", { ...SAMPLE["cards.run"], card: "nope" }],
     ["cards.run", "a card key with a path in it", { ...SAMPLE["cards.run"], card: "pin/../x" }],
     ["cards.run", "no force", { bot: "main", card: "pin/x", command: "ls" }],
@@ -293,14 +365,32 @@ describe("params that are not the row's: refused before the permission check and
     ["cards.states", "more than 200 cards", { bot: "main", cards: Array.from({ length: 201 }, () => ({ card: "pin/x", command: null, name: "x" })) }],
     ["cards.states", "a card with no name", { bot: "main", cards: [{ card: "pin/x", command: "ls" }] }],
     ["cards.states", "data past 1,000,000 characters", { bot: "main", cards: [{ card: "pin/x", command: null, name: "x", data: "d".repeat(1_000_001) }] }],
+    ["cards.run", "a pin key with 101 characters after the prefix",
+      { ...SAMPLE["cards.run"], card: maxPinKey + "p" }, { ...SAMPLE["cards.run"], card: maxPinKey }],
+    ["cards.ask", "a command past 20,000 characters",
+      { ...SAMPLE["cards.ask"], command: maxCommand + "c" }, { ...SAMPLE["cards.ask"], command: maxCommand }],
+    ["cards.ask", "an empty command",
+      { ...SAMPLE["cards.ask"], command: "" }, { ...SAMPLE["cards.ask"], command: maxCommand }],
+    ["cards.states", "a card key past 110 characters",
+      { ...states, cards: [{ ...stateCard, card: maxStateKey + "s" }] }, { ...states, cards: [{ ...stateCard, card: maxStateKey }] }],
+    ["cards.states", "a name past 200 characters",
+      { ...states, cards: [{ ...stateCard, name: maxStateName + "n" }] }, { ...states, cards: [{ ...stateCard, name: maxStateName }] }],
+    ["cards.states", "a command past 20,000 characters",
+      { ...states, cards: [{ ...stateCard, command: maxCommand + "c" }] }, { ...states, cards: [{ ...stateCard, command: maxCommand }] }],
+    ["cards.states", "an empty card key",
+      { ...states, cards: [{ ...stateCard, card: "" }] }, { ...states, cards: [{ ...stateCard, card: maxStateKey }] }],
     ["cards.setNotes", "more than 50 notes", { bot: "main", notes: Array.from({ length: 51 }, () => ({ date: 1, line: "l" })) }],
     ["cards.setNotes", "a note line past 4,000 characters", { bot: "main", notes: [{ date: 1, line: "l".repeat(4_001) }] }],
     ["cards.setNotes", "a note with no date", { bot: "main", notes: [{ line: "l" }] }],
   ];
-  it.each(SPECIFIC)("%s refuses %s", async (method, _name, args) => {
+  it.each(SPECIFIC)("%s refuses %s", async (method, _name, args, maxLegal) => {
     const env = setup();
     await expect(env.ask(method, { plugin: SHIPPED, ...args })).rejects.toThrow(NOT_A_REQUEST);
     expect(env.calls).toEqual([]);
+    if (maxLegal) {
+      await expect(env.ask(method, { plugin: SHIPPED, ...maxLegal })).resolves.toEqual(GOOD[method].reply);
+      expect(env.calls).toHaveLength(1);
+    }
   });
 
   it("accepts the largest legal payloads (the refusals above are the limits, not an off-by-one)", async () => {
@@ -359,28 +449,53 @@ describe("the host client's cards.* wire", () => {
 
   it("sends each call under its method name with the params it always sent, then plugin and code", async () => {
     const { api, requests } = client();
-    await api.cards.library("main");
-    await api.cards.shown("main");
-    await api.cards.states("main", [{ card: "pin/x", command: "ls", name: "x", data: "d" }]);
-    await api.cards.run("main", "pin/x", "ls", false);
-    await api.cards.ask("main", "pin/x", "ls", "comp");
-    await api.cards.setNotes("main", [{ date: 1, line: "l" }]);
-    await api.cards.legacyPins("main");
+    await api.cards.library("B1");
+    await api.cards.shown("B2");
+    await api.cards.states("B3", [{ card: "pin/x", command: "ls", name: "x", data: "d" }]);
+    await api.cards.run("B4", "pin/x", "ls", false);
+    await api.cards.ask("B5", "pin/x", "ls", "comp");
+    await api.cards.setNotes("B6", [{ date: 1, line: "l" }]);
+    await api.cards.legacyPins("B7");
     expect(requests.map(([method, params]) => `${method} ${JSON.stringify(params)}`)).toEqual([
-      'cards.library {"bot":"main","plugin":"botling.pins","code":"fp1"}',
-      'cards.shown {"bot":"main","plugin":"botling.pins","code":"fp1"}',
-      'cards.states {"bot":"main","cards":[{"card":"pin/x","command":"ls","name":"x","data":"d"}],"plugin":"botling.pins","code":"fp1"}',
-      'cards.run {"bot":"main","card":"pin/x","command":"ls","force":false,"plugin":"botling.pins","code":"fp1"}',
-      'cards.ask {"bot":"main","card":"pin/x","command":"ls","name":"comp","plugin":"botling.pins","code":"fp1"}',
-      'cards.setNotes {"bot":"main","notes":[{"date":1,"line":"l"}],"plugin":"botling.pins","code":"fp1"}',
-      'cards.legacyPins {"bot":"main","plugin":"botling.pins","code":"fp1"}',
+      'cards.library {"bot":"B1","plugin":"botling.pins","code":"fp1"}',
+      'cards.shown {"bot":"B2","plugin":"botling.pins","code":"fp1"}',
+      'cards.states {"bot":"B3","cards":[{"card":"pin/x","command":"ls","name":"x","data":"d"}],"plugin":"botling.pins","code":"fp1"}',
+      'cards.run {"bot":"B4","card":"pin/x","command":"ls","force":false,"plugin":"botling.pins","code":"fp1"}',
+      'cards.ask {"bot":"B5","card":"pin/x","command":"ls","name":"comp","plugin":"botling.pins","code":"fp1"}',
+      'cards.setNotes {"bot":"B6","notes":[{"date":1,"line":"l"}],"plugin":"botling.pins","code":"fp1"}',
+      'cards.legacyPins {"bot":"B7","plugin":"botling.pins","code":"fp1"}',
     ]);
     // Every method the client sent is a row of the table (a typo here would test nothing).
     for (const [method] of requests) expect(apiMethod(method), method).toBeDefined();
   });
 
+  it("adds generated members including inherited names and preserves hand-written adapters", async () => {
+    const preview = "cards.previewFixture";
+    const inherited = "cards.toString";
+    Object.assign(PLUGIN_API_TABLE, { [preview]: {}, [inherited]: {} });
+    try {
+      const { api, requests } = client({ [preview]: "preview", [inherited]: "generated", "cards.library": CARD_LIBRARY });
+      expect(Object.hasOwn(api.cards, "previewFixture")).toBe(true);
+      expect(Object.hasOwn(api.cards, "toString")).toBe(true);
+      await expect(Reflect.apply(Reflect.get(api.cards, "previewFixture"), api.cards, [{ bot: "B1" }])).resolves.toBe("preview");
+      await expect(Reflect.apply(Reflect.get(api.cards, "toString"), api.cards, [])).resolves.toBe("generated");
+      await expect(api.cards.library("B2")).resolves.toEqual(CARD_LIBRARY);
+      expect(requests).toEqual([
+        [preview, { bot: "B1", plugin: "botling.pins", code: "fp1" }],
+        [inherited, { plugin: "botling.pins", code: "fp1" }],
+        ["cards.library", { bot: "B2", plugin: "botling.pins", code: "fp1" }],
+      ]);
+    } finally {
+      Reflect.deleteProperty(PLUGIN_API_TABLE, preview);
+      Reflect.deleteProperty(PLUGIN_API_TABLE, inherited);
+    }
+  });
+
   it("hands back what the core answered, and the same stand-ins for no answer as before", async () => {
-    const full = client({ "cards.library": CARD_LIBRARY, "cards.shown": [SHOWN], "cards.states": [CARD_STATE], "cards.run": true, "cards.ask": ASK, "cards.legacyPins": [{ pin: 1 }] });
+    const full = client({
+      "cards.library": CARD_LIBRARY, "cards.shown": [SHOWN], "cards.states": [CARD_STATE], "cards.run": true,
+      "cards.ask": ASK, "cards.setNotes": null, "cards.legacyPins": [{ pin: 1 }],
+    });
     expect(await full.api.cards.library("main")).toEqual(CARD_LIBRARY);
     expect(await full.api.cards.shown("main")).toEqual([SHOWN]);
     expect(await full.api.cards.states("main", [])).toEqual([CARD_STATE]);

@@ -604,6 +604,8 @@ const EXTRA_REFUSALS: [string, string, Record<string, unknown>, string | RegExp]
   ["chat.decorate", "two decorations with one key", { plugin: A, bot: "main", decorations: [{ key: "a" }, { key: "a" }] }, "Each decoration needs a key of its own."],
   ["chat.decorate", "more than a chat may hold", { plugin: A, bot: "main", decorations: [{ key: "a", data: BIG }] }, "Too much to draw in one chat (1 MB at most)."],
   ["chat.setData", "an unknown bot", { plugin: A, bot: "B9", data: {} }, NO_BOT],
+  ["chat.setData", "a library plugin with the cards permission",
+    { plugin: F, bot: "main", data: { pins: [1] } }, "Only a plugin shipped with Botling may use a chat's cards."],
   ["chat.setData", "more than a chat's page may hold", { plugin: A, bot: "main", data: BIG }, "Too much for one chat's page (1 MB at most)."],
   ["ui.showTab", "a view the plugin does not have", { plugin: A, bot: "main", view: "nope", on: true }, `Plugin "${A}" has no mainTab view "nope".`],
   ["ui.showTab", "an unknown bot", { plugin: A, bot: "B9", view: "botling.all.tab", on: true }, NO_BOT],
