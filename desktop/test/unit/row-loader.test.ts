@@ -245,13 +245,27 @@ describe("a web part that cannot be had, and a row that moves on", () => {
   it("starts nothing for a first load whose bytes do not match, and does not try it again until the row changes", async () => {
     let calls = 0;
     const wrong: BundleFetcher = async () => { calls++; return "evil();"; };
-    const { kernel, loader } = setup({ fetch: wrong });
+    const { kernel, loader, lines } = setup({ fetch: wrong });
     await loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
     expect(loader.webSource("a")).toBeNull();
     expect(kernel.declaration(webInstance("a"))?.name ?? null).toBeNull();
     expect(loader.loaded()).toEqual([]);
+    expect(lines).toContainEqual(expect.stringContaining('the web part of "a" was refused'));
     await loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
     expect(calls).toBe(1);
+  });
+
+  it("records a refusal and starts no frame when bundle verification fails", async () => {
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest").mockRejectedValueOnce(new Error("digest unavailable"));
+    try {
+      const { kernel, loader, lines } = setup();
+      await loader.reconcile(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
+      expect(loader.webSource("a")).toBeNull();
+      expect(kernel.declaration(webInstance("a"))).toBeUndefined();
+      expect(lines).toContainEqual(expect.stringContaining('the web part of "a" was refused'));
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it("a fetcher that refuses (BundleRefusedError) leaves the old code running and says it was refused", async () => {
@@ -515,14 +529,19 @@ describe("following the link's rows", () => {
     const missing = new Set<string>([refOf(A1)]);
     const f = fetcher({ missing });
     const r = rig(rowsOf({ a: row(h("a1"), { web: refOf(A1) }) }));
-    const { loader } = setup({ fetch: f.fetch });
-    followRows(loader, r.link);
-    await settle();
+    let reportFailure!: () => void;
+    const failed = new Promise<void>((resolve) => { reportFailure = resolve; });
+    const { loader } = setup({ fetch: f.fetch, log: reportFailure });
+    const off = followRows(loader, r.link);
+    await failed;
     expect(loader.webSource("a")).toBeNull();
+
     missing.clear();
+    const loaded = new Promise<void>((resolve) => { loader.subscribe(resolve); });
     r.emit({ type: "attached", attached: true });
-    await settle();
+    await loaded;
     expect(loader.webSource("a")?.source).toBe(A1);
+    off();
   });
 });
 

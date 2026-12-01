@@ -15,3 +15,8 @@ it.each(vectors)("matches the incremental digest for $name", async ({ chunks }) 
   const ref = `sha256:${digest.digest("hex")}`;
   expect(await bundleMatches(chunks.join(""), ref)).toBe(true);
 });
+
+it("rejects missing bundle text when the reference names the empty bundle", async () => {
+  const ref = `sha256:${createHash("sha256").digest("hex")}`;
+  expect(await Reflect.apply(bundleMatches, undefined, [undefined, ref])).toBe(false);
+});
