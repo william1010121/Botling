@@ -101,6 +101,37 @@ describe("pre-migration backup", () => {
     expect(count(copy)).toBe(2_501);
   });
 
+  it("copies every message payload across page boundaries in a conversations backup", async () => {
+    const store = await storeWithConversation();
+    const payloadCount = 2_105;
+    await store.submit((db) => {
+      const insert = db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES (?, ?, ?, ?, ?)");
+      for (let i = 0; i < payloadCount; i++) {
+        const id = `A0000000-0000-4000-8000-${String(i + 10).padStart(12, "0")}`;
+        const record = chatLine({ id, session: `session-${i}` });
+        const parent = messageParent(messageView(record));
+        insert.run(parent.botId, parent.msgId, parent.rev, parent.rev, JSON.stringify(parent.body));
+        writeMessagePayload(db, parent, encodeMessagePayload(parent, record));
+      }
+    });
+    const copy = await takePreMigrationBackup(store.file, store.backupsDir, { maxFullBytes: 0 });
+    const counts = (file: string) => {
+      const db = openReaderDb(file);
+      try {
+        expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        return db.prepare(`
+          SELECT (SELECT count(*) FROM messages) AS messages,
+                 (SELECT count(*) FROM message_payloads) AS payloads
+        `).get();
+      } finally {
+        db.close();
+      }
+    };
+    const live = counts(store.file);
+    expect(live).toEqual({ messages: payloadCount + 1, payloads: payloadCount });
+    expect(counts(copy)).toEqual(live);
+  });
+
   it("keeps 1: a newer copy of either shape replaces the older one", async () => {
     const store = await storeWithConversation();
     const at = (n: number) => new Date(Date.UTC(2026, 10, n));

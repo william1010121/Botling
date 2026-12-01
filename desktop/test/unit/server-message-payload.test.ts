@@ -109,6 +109,39 @@ describe("private message payload storage", () => {
     expect(batches.at(-1)).toMatchObject({ committed: true, durable: true });
   });
 
+  it("isolates payloads for two bots with the same message ID", async () => {
+    store = await openServerStore(dir, { compaction: false });
+    const other = chatLine({ text: "Other bot's message", session: "session-b" });
+    const otherParent = { ...messageParent(messageView(other)), botId: "B0000000-0000-4000-8000-000000000001" };
+    await store.submit((db) => {
+      save(db);
+      db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES (?, ?, ?, ?, ?)")
+        .run(otherParent.botId, otherParent.msgId, otherParent.rev, otherParent.rev, JSON.stringify(otherParent.body));
+    });
+    const reader = store.openReader();
+    try {
+      expect(readMessagePayload(reader, otherParent)).toBeUndefined();
+      await store.submit((db) => writeMessagePayload(db, otherParent, encodeMessagePayload(otherParent, other)));
+      expect(decodeStoredMessage(parent, readMessagePayload(reader, parent))).toEqual({ fidelity: "exact", record: original });
+      expect(decodeStoredMessage(otherParent, readMessagePayload(reader, otherParent))).toEqual({ fidelity: "exact", record: other });
+    } finally {
+      reader.close();
+    }
+  });
+
+  it("rejects NULL version and parent hash even when the message exists", async () => {
+    store = await openServerStore(dir, { compaction: false });
+    await store.submit(insertParent);
+    const { version, parent: parentHash, ...residual } = JSON.parse(bits);
+    const sql = "INSERT INTO message_payloads (botId, msgId, version, parentHash, residual) VALUES (?, ?, ?, ?, ?)";
+    await expect(store.submit((db) => {
+      db.prepare(sql).run(parent.botId, parent.msgId, null, parentHash, JSON.stringify(residual));
+    })).rejects.toThrow(/NOT NULL constraint failed: message_payloads\.version/);
+    await expect(store.submit((db) => {
+      db.prepare(sql).run(parent.botId, parent.msgId, version, null, JSON.stringify(residual));
+    })).rejects.toThrow(/NOT NULL constraint failed: message_payloads\.parentHash/);
+  });
+
   it("rolls back a rejected command after both inserts and a failed commit after both deletions", async () => {
     let failCommit = false;
     store = await openServerStore(dir, {
