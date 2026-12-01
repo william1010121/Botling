@@ -1,7 +1,7 @@
 // A built-in plugin updated in the running app (src/core/plugins/overrides.ts, registry.ts `rescan`, scripts/push-builtin-plugin.mjs):
 // a newer built copy pushed into <core data>/builtin-overrides runs in place of the shipped one, with the shipped one's rights, and is
 // dropped when it is not what the app was told to trust (no stamp, changed files, a link, an old build, a broken manifest).
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../helpers";
@@ -267,10 +267,47 @@ describe("the registry with a pushed copy of a built-in plugin", () => {
     expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
   });
 
-  it("a pushed copy older than the shipped one (a semver) is ignored", () => {
-    const { registry, push, shipped } = setup("1.3.0");
-    push("1.2.0");
-    expect(registry().plugin("botling.catchup")!.folder).toBe(join(shipped, "botling.catchup"));
+  it("a pushed copy with different content runs even when its semver is lower", () => {
+    const { registry, push } = setup("1.3.0");
+    const made = push("1.2.0");
+    expect(registry().plugin("botling.catchup")!.folder).toBe(made.folder);
+  });
+
+  it("a valid push stops replacing the shipped plugin once both folders contain the same bytes", () => {
+    const { registry, push, shipped } = setup();
+    const made = push("1.2.0", "pushed", Date.now() + 60_000);
+    const plugins = registry();
+    expect(plugins.plugin("botling.catchup")!.folder).toBe(made.folder);
+
+    const shippedFolder = join(shipped, "botling.catchup");
+    cpSync(made.folder, shippedFolder, { recursive: true });
+    expect(folderHash(shippedFolder)).toBe(made.hash);
+    plugins.rescan();
+    const running = plugins.plugin("botling.catchup")!;
+    expect(running.folder).toBe(shippedFolder);
+    expect(running.pushed).toBeUndefined();
+  });
+
+  it("refuses a symlinked push folder or an escaping stamp even when the target bytes match the stamp", () => {
+    const { dir, registry, push, shipped, stamp } = setup();
+    const made = push();
+    const outside = join(dir, made.dir);
+    renameSync(made.folder, outside);
+    symlinkSync(outside, made.folder, "dir");
+    const shippedFolder = join(shipped, "botling.catchup");
+    expect(registry().plugin("botling.catchup")!.folder).toBe(shippedFolder);
+
+    rmSync(made.folder);
+    const body = JSON.parse(readFileSync(stamp(), "utf8")) as Record<string, unknown>;
+    writeFileSync(stamp(), JSON.stringify({ ...body, dir: `../${made.dir}` }));
+    expect(registry().plugin("botling.catchup")!.folder).toBe(shippedFolder);
+  });
+
+  it("refuses a push when the shipped folder cannot be hashed", () => {
+    const { dir, overrides, push } = setup();
+    push();
+    const copies = new PushedCopies(overrides, () => {}, () => true);
+    expect(copies.find("botling.catchup", join(dir, "missing"), () => "1.2.0")).toBeNull();
   });
 
   it("only a shipped plugin can be replaced: a pushed folder for a name Botling does not ship, or a library plugin, is never used", () => {
