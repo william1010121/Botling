@@ -26,6 +26,10 @@
 3. 綁定:安裝時 registry 在 `plugins.json` 記下 `revisions[name] = sha256`。**內建 plugin 的 library 更新版**只有在「資料夾目前的 `folderHash` 仍 == 該 sha256」時才算 `builtIn: true`(保有 `owns: ["note"]`、`app`/`studio`/`sessions` seam、內建 grant);任何人改了資料夾裡一個 byte,下一次 rescan 它就變回普通 library 副本(失去內建權限,走一般 grant)。stat 簽名(size / mtime / ctime)沒變就沿用上次結果,不重算。
    - 不放寬 `versions.ts`:同名 library 副本本來就能取代內建版;「保有內建權限」是**額外**的、只給 catalog 驗過的那一份。
 
+### 安裝 manifest 的特殊鍵
+
+`ccb.contributes.settings` 和 `ccb.contributes.componentTokens.sets` 中名為 `__proto__` 的項目，仍會先驗證它的值，解析結果會略過該鍵。舊版透過一般屬性賦值寫入，會替換結果物件的 prototype；現在解析結果保留 `Object.prototype`。測試 `desktop/test/unit/plugin-manifest-golden.test.ts` 同時檢查這兩份字典。
+
 ## 3. 活換:host 與開著的 frame
 
 按下 Update(`plugins.storeInstall` 加 `direct: true`):下載 → 驗證 → 直接 `MaintainerDesk.installNow` → `registry.noteInstalled(name, source, sha256)` → rescan:

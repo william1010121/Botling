@@ -1,75 +1,20 @@
-// A plugin's package.json (npm's format with a `ccb` field, like a VS Code extension) and the check
-// 1.x runs on it (`PluginRegistry.check`, `ccb plugin check` without the browser parts), ported from
-// Plugins.swift: the same problems, worded the same, and the same npm semver ranges for `engines.ccb`.
-// `readManifest` is the 3.x reading (plugin-platform.md §3.1): the `botling` field or the older `ccb`
-// one, as one shape with its contributions (contributions.ts). Loading still goes by `ccb` alone.
+// Installation decodes `ccb` and keeps Plugins.swift's diagnostics and npm engine ranges.
+// readManifest projects either `botling` or `ccb` into one shape (plugin-platform.md §3.1).
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
+import { z } from "zod";
 import { legacyKey } from "../../contract/shortcuts";
-import { contributionApi, insidePlugin, readContributions, type Contribution, type FolderView } from "./contributions";
+import { contributionApi, insidePlugin, isManifestObject, manifestFields, readContributions, type Contribution, type FolderView } from "./contributions";
 
 export type { FolderView } from "./contributions";
 
 export type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };
 
-export interface PluginSetting {
-  /** boolean, enum, string or number. */
-  type: string;
-  default?: JSONValue;
-  title: string;
-  options?: string[];
-  /** Kept sealed (Electron safeStorage), never shown or sent to a page. */
-  secret?: boolean;
-  /** For a secret: the environment variable bots get it in (MCP servers read it). */
-  env?: string;
-  /** Set somewhere else in Botling (a built-in plugin's settings on the Settings page), not in the Plugins page. */
-  hidden?: boolean;
-}
-
-/**
- * `contributes.componentTokens`: CSS variables this plugin sets in every component frame (Web/src/component-tokens.ts), chosen by one of
- * its own settings: `sets[<the setting's value>]` is the token set in effect (names `--ccb-…`, values short CSS values); a value with
- * no set adds nothing. The core ships none of its own.
- */
-export interface PluginComponentTokens { setting: string; sets: Record<string, Record<string, string>> }
-
-export interface PluginCommand { id: string; title: string; key?: string }
-export interface PluginPanel { id: string; title: string; icon?: string }
-
-export interface PluginManifest {
-  name: string;
-  displayName?: string;
-  version: string;
-  description?: string;
-  license?: string;
-  engines?: Record<string, string>;
-  scripts?: Record<string, string>;
-  ccb?: {
-    permissions?: string[];
-    /** The web part's bundled ES module. */
-    web?: string;
-    /** The program part, run in the plugin host. */
-    host?: string;
-    styles?: string[];
-    /**
-     * The server data this plugin writes (M7-04a, v1 §23 step 4), e.g. `["note"]`: read from every package.json (a wrong entry is
-     * dropped), honoured only for a plugin shipped with Botling (`plugin-owns.ts`): a library plugin that names it owns nothing.
-     */
-    owns?: string[];
-    /** A Claude Code plugin folder handed to bots with --plugin-dir. */
-    claude?: string;
-    contributes?: {
-      commands?: PluginCommand[];
-      settings?: Record<string, PluginSetting>;
-      /** A folder of components (`<name>/template.html` and `about.md`). */
-      components?: string;
-      /** CSS variables pushed into every component frame, by one of this plugin's settings (`PluginComponentTokens`). */
-      componentTokens?: PluginComponentTokens;
-      /** Pages drawn by the web part (`ccb.panels.register`). */
-      panels?: PluginPanel[];
-    };
-  };
-}
+export type PluginSetting = z.output<typeof setting>;
+export type PluginComponentTokens = z.output<typeof componentTokens>;
+export type PluginCommand = z.output<typeof pluginCommand>;
+export type PluginPanel = z.output<typeof pluginPanel>;
+export type PluginManifest = z.output<typeof installManifest>;
 
 export const title = (manifest: PluginManifest) => manifest.displayName ?? manifest.name;
 
@@ -106,97 +51,103 @@ export const API_VERSION = { major: 2, minor: 9 } as const;
 /** The range a plugin that needs nothing newer declares (what Maintainer's new plugins and the library's own manifests say). */
 export const ENGINE_RANGE = `^${API_VERSION.major}.0.0`;
 
-// ---------------------------------------------------------------------------------------------
-// Decoding as Swift's JSONDecoder would: wrong types fail with where.
-
+// The install gate reports the first structural error, in field declaration order.
 class DecodeError extends Error {}
-const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const textValue = z.string();
+const textList = z.array(textValue);
+const booleanValue = z.boolean();
+const numberValue = z.custom<number>((value) => typeof value === "number");
+const requiredText = z.string({ error: (issue) => issue.input == null ? "missing" : undefined });
+const kernelName = textValue.regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/);
+
+/** JSON dictionaries validate in input order, including own keys Zod records skip. */
+function dictionary<T>(item: z.ZodType<T>, { required = false, omitProto = false } = {}) {
+  return z.unknown().transform((raw, ctx): Record<string, T> => {
+    if (!isManifestObject(raw)) {
+      ctx.issues.push({ code: "custom", input: raw, message: required && raw == null ? "missing" : "wrong type" });
+      return z.NEVER;
+    }
+    const entries: [string, T][] = [];
+    for (const [key, value] of Object.entries(raw)) {
+      const result = item.safeParse(value);
+      if (!result.success) {
+        const issue = result.error.issues[0]!;
+        ctx.issues.push({ code: "custom", input: value, path: [key, ...issue.path], message: issue.message });
+        return z.NEVER;
+      }
+      if (!omitProto || key !== "__proto__") entries.push([key, result.data]);
+    }
+    return Object.fromEntries(entries);
+  });
+}
+
+const optionalText = textValue.optional();
+const optionalTexts = textList.optional();
+const optionalFlag = booleanValue.optional();
+const setting = manifestFields({
+  type: requiredText,
+  title: requiredText,
+  default: z.custom<JSONValue>().optional(), // Already decoded by JSON.parse. Preserve the value verbatim.
+  options: optionalTexts,
+  /** Kept sealed, never shown or sent to a page. */
+  secret: optionalFlag,
+  /** Environment variable made available to the bot. */
+  env: optionalText,
+  /** Set elsewhere in Botling and omitted from the Plugins page. */
+  hidden: optionalFlag,
+});
+const token = z.union([textValue, z.number().transform(String)]);
+/** CSS variables pushed into component frames, keyed by a value of this plugin’s setting. */
+const componentTokens = manifestFields({
+  sets: dictionary(dictionary(token), { required: true, omitProto: true }),
+  setting: requiredText,
+}).transform(({ setting, sets }) => ({ setting, sets }));
+const command = { id: requiredText, title: requiredText };
+const pluginCommand = manifestFields({ ...command, key: optionalText });
+const pluginPanel = manifestFields({ ...command, icon: optionalText });
+const ccbManifest = manifestFields({
+  permissions: optionalTexts,
+  /** The page's bundled ES module. */
+  web: optionalText,
+  /** The program the plugin host runs. */
+  host: optionalText,
+  /** Claude Code plugin folder passed to bots. */
+  claude: optionalText,
+  styles: optionalTexts,
+  /** Read from all manifests; honored by plugin-owns.ts only for shipped plugins. */
+  owns: z.unknown().transform((input) => {
+    if (!Array.isArray(input)) return undefined;
+    return [...new Set(input.filter((name): name is string => kernelName.safeParse(name).success))];
+  }).optional(),
+  contributes: manifestFields({
+    commands: z.array(pluginCommand).optional(),
+    settings: dictionary(setting, { omitProto: true }).optional(),
+    componentTokens: componentTokens.optional(),
+    components: optionalText,
+    panels: z.array(pluginPanel).optional(),
+  }).optional(),
+}).transform((parsed) => {
+  if (parsed.owns === undefined) delete parsed.owns;
+  return parsed;
+});
+const installManifest = manifestFields({
+  name: requiredText,
+  version: requiredText,
+  displayName: optionalText,
+  description: optionalText,
+  license: optionalText,
+  engines: dictionary(textValue).optional(),
+  scripts: dictionary(textValue).optional(),
+  ccb: ccbManifest.optional(),
+});
 
 function decodeManifest(value: unknown): PluginManifest {
-  const at = (path: string[]) => path.join(".");
-  const need = (object: Record<string, unknown>, key: string, path: string[]): unknown => {
-    if (!(key in object) || object[key] === null) throw new DecodeError(`missing ${at([...path, key])}`);
-    return object[key];
-  };
-  const string = (value: unknown, path: string[]) => { if (typeof value !== "string") throw new DecodeError(`${at(path)} has the wrong type`); return value; };
-  const optString = (object: Record<string, unknown>, key: string, path: string[]) => (object[key] === undefined || object[key] === null ? undefined : string(object[key], [...path, key]));
-  const strings = (value: unknown, path: string[]) => { if (!Array.isArray(value)) throw new DecodeError(`${at(path)} has the wrong type`); return value.map((item, index) => string(item, [...path, String(index)])); };
-  const dict = (value: unknown, path: string[]) => { if (!isObject(value)) throw new DecodeError(`${at(path)} has the wrong type`); return value; };
-  if (!isObject(value)) throw new DecodeError("The given data was not a JSON object.");
-  const manifest: PluginManifest = { name: string(need(value, "name", []), ["name"]), version: string(need(value, "version", []), ["version"]) };
-  for (const key of ["displayName", "description", "license"] as const) { const v = optString(value, key, []); if (v !== undefined) manifest[key] = v; }
-  for (const key of ["engines", "scripts"] as const) {
-    if (value[key] === undefined || value[key] === null) continue;
-    const object = dict(value[key], [key]);
-    manifest[key] = Object.fromEntries(Object.entries(object).map(([k, v]) => [k, string(v, [key, k])]));
-  }
-  if (value.ccb !== undefined && value.ccb !== null) {
-    const ccb = dict(value.ccb, ["ccb"]);
-    const out: NonNullable<PluginManifest["ccb"]> = {};
-    if (ccb.permissions != null) out.permissions = strings(ccb.permissions, ["ccb", "permissions"]);
-    for (const key of ["web", "host", "claude"] as const) { const v = optString(ccb, key, ["ccb"]); if (v !== undefined) out[key] = v; }
-    if (ccb.styles != null) out.styles = strings(ccb.styles, ["ccb", "styles"]);
-    if (Array.isArray(ccb.owns)) out.owns = [...new Set(ccb.owns.filter((name): name is string => typeof name === "string" && KERNEL_NAME.test(name)))];
-    if (ccb.contributes != null) {
-      const c = dict(ccb.contributes, ["ccb", "contributes"]);
-      const contributes: NonNullable<NonNullable<PluginManifest["ccb"]>["contributes"]> = {};
-      const path = ["ccb", "contributes"];
-      if (c.commands != null) {
-        if (!Array.isArray(c.commands)) throw new DecodeError(`${at([...path, "commands"])} has the wrong type`);
-        contributes.commands = c.commands.map((item, index) => {
-          const p = [...path, "commands", String(index)];
-          const command = dict(item, p);
-          const out: PluginCommand = { id: string(need(command, "id", p), [...p, "id"]), title: string(need(command, "title", p), [...p, "title"]) };
-          const key = optString(command, "key", p);
-          if (key !== undefined) out.key = key;
-          return out;
-        });
-      }
-      if (c.settings != null) {
-        const settings = dict(c.settings, [...path, "settings"]);
-        contributes.settings = {};
-        for (const [name, raw] of Object.entries(settings)) {
-          const p = [...path, "settings", name];
-          const setting = dict(raw, p);
-          const out: PluginSetting = { type: string(need(setting, "type", p), [...p, "type"]), title: string(need(setting, "title", p), [...p, "title"]) };
-          if (setting.default !== undefined && setting.default !== null) out.default = setting.default as JSONValue;
-          if (setting.options != null) out.options = strings(setting.options, [...p, "options"]);
-          if (setting.secret != null) { if (typeof setting.secret !== "boolean") throw new DecodeError(`${at([...p, "secret"])} has the wrong type`); out.secret = setting.secret; }
-          const env = optString(setting, "env", p);
-          if (env !== undefined) out.env = env;
-          if (setting.hidden != null) { if (typeof setting.hidden !== "boolean") throw new DecodeError(`${at([...p, "hidden"])} has the wrong type`); out.hidden = setting.hidden; }
-          contributes.settings[name] = out;
-        }
-      }
-      if (c.componentTokens != null) {
-        const p = [...path, "componentTokens"];
-        const given = dict(c.componentTokens, p);
-        const sets: Record<string, Record<string, string>> = {};
-        for (const [value, raw] of Object.entries(dict(need(given, "sets", p), [...p, "sets"]))) {
-          const set = dict(raw, [...p, "sets", value]);
-          // A number is spelled as written (1.4); the names and values are checked where they are used (`cleanTokens`).
-          sets[value] = Object.fromEntries(Object.entries(set).map(([name, token]) => [name, typeof token === "number" && Number.isFinite(token) ? String(token) : string(token, [...p, "sets", value, name])]));
-        }
-        contributes.componentTokens = { setting: string(need(given, "setting", p), [...p, "setting"]), sets };
-      }
-      const components = optString(c, "components", path);
-      if (components !== undefined) contributes.components = components;
-      if (c.panels != null) {
-        if (!Array.isArray(c.panels)) throw new DecodeError(`${at([...path, "panels"])} has the wrong type`);
-        contributes.panels = c.panels.map((item, index) => {
-          const p = [...path, "panels", String(index)];
-          const panel = dict(item, p);
-          const out: PluginPanel = { id: string(need(panel, "id", p), [...p, "id"]), title: string(need(panel, "title", p), [...p, "title"]) };
-          const icon = optString(panel, "icon", p);
-          if (icon !== undefined) out.icon = icon;
-          return out;
-        });
-      }
-      out.contributes = contributes;
-    }
-    manifest.ccb = out;
-  }
-  return manifest;
+  const result = installManifest.safeParse(value);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0]!;
+  const path = issue.path.join(".");
+  if (!path) throw new DecodeError("The given data was not a JSON object.");
+  throw new DecodeError(issue.message === "missing" ? `missing ${path}` : `${path} has the wrong type`);
 }
 
 /** Reads and checks a plugin folder: its manifest, or the problems (`PluginRegistry.load`). */
@@ -209,8 +160,6 @@ export function loadPlugin(folder: string, origin: PluginOrigin = "incoming"): {
     return { ok: false, problems: ["package.json could not be read."] };
   }
 }
-
-const inside = (path: string) => !path.startsWith("/") && !path.split("/").includes("..");
 
 /** Pre-install static gate (ADR-006 M6): the largest an image file in a plugin folder may be. */
 export const MAX_IMAGE_BYTES = 512 * 1024;
@@ -365,13 +314,13 @@ export function checkPluginIssues(folder: string, origin: PluginOrigin = "incomi
   }
   for (const [label, path] of [["web", ccb.web], ["host", ccb.host], ["claude", ccb.claude], ["contributes.components", ccb.contributes?.components]] as const) {
     if (path === undefined) continue;
-    if (!inside(path)) add("PATH_OUTSIDE_FOLDER", `${label} "${path}" must be a relative path inside the plugin folder.`);
+    if (!insidePlugin(path)) add("PATH_OUTSIDE_FOLDER", `${label} "${path}" must be a relative path inside the plugin folder.`);
     else if (!existsSync(join(folder, path))) add("PATH_MISSING", `${label} points to "${path}", which does not exist.`);
   }
   if (ccb.claude !== undefined && !existsSync(join(folder, ccb.claude, ".claude-plugin", "plugin.json"))) {
     add("CLAUDE_PLUGIN_JSON_MISSING", `The Claude part "${ccb.claude}" must contain .claude-plugin/plugin.json.`);
   }
-  for (const style of ccb.styles ?? []) if (!inside(style) || !existsSync(join(folder, style))) add("STYLE_MISSING", `"${style}" in styles does not exist.`);
+  for (const style of ccb.styles ?? []) if (!insidePlugin(style) || !existsSync(join(folder, style))) add("STYLE_MISSING", `"${style}" in styles does not exist.`);
   for (const permission of ccb.permissions ?? []) {
     if (!PERMISSION_NAMES.includes(permission)) add("PERMISSION_UNKNOWN", `Unknown permission "${permission}" (allowed: ${PERMISSION_NAMES.join(", ")}).`);
   }
@@ -389,19 +338,19 @@ export function checkPluginIssues(folder: string, origin: PluginOrigin = "incomi
     const value = setting.default;
     switch (setting.type) {
       case "boolean":
-        if (value !== undefined && typeof value !== "boolean") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be true or false.`);
+        if (value !== undefined && !booleanValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be true or false.`);
         break;
       case "enum": {
         const options = setting.options ?? [];
         if (!options.length) add("SETTING_ENUM_NO_OPTIONS", `Setting "${key}" is an enum and needs options.`);
-        if (value !== undefined && !(typeof value === "string" && options.includes(value))) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default is not one of the options.`);
+        if (value !== undefined && !(options.some((option) => option === value))) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default is not one of the options.`);
         break;
       }
       case "string":
-        if (value !== undefined && typeof value !== "string") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be text.`);
+        if (value !== undefined && !textValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be text.`);
         break;
       case "number":
-        if (value !== undefined && typeof value !== "number") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be a number.`);
+        if (value !== undefined && !numberValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be a number.`);
         break;
       default:
         add("SETTING_TYPE_INVALID", `Setting "${key}": type "${setting.type}" must be boolean, enum, string or number.`);
@@ -445,8 +394,9 @@ export function checkPlugin(folder: string, origin: PluginOrigin = "incoming"): 
   return checkPluginIssues(folder, origin).map((issue) => issue.message);
 }
 
-// ---------------------------------------------------------------------------------------------
 // Manifest v3: `botling` (or `ccb`, read as it works today) into one shape. Nothing loads by it yet.
+
+const activation = z.enum(["startup", "lazy"]);
 
 export interface ManifestRead {
   /** The field it was read from; null when it has neither. */
@@ -477,56 +427,56 @@ export interface ManifestRead {
 /** Reads a package.json (`botling` wins over `ccb` when it has both); never throws, says what is wrong instead. */
 export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   const read: ManifestRead = { format: null, name: "", version: "", styles: [], activation: "lazy", capabilities: [], contributions: [], problems: [], warnings: [] };
-  if (!isObject(value)) return { ...read, problems: ["package.json is not a JSON object."] };
+  if (!isManifestObject(value)) return { ...read, problems: ["package.json is not a JSON object."] };
   const problems = read.problems;
-  const text = (object: Record<string, unknown>, key: string, label = key) => {
-    const v = object[key];
-    if (v == null) return undefined;
-    if (typeof v === "string") return v;
+  const fieldValue = <T>(object: Record<string, unknown>, key: string, schema: z.ZodType<T>, label = key): T | undefined => {
+    const value = Object.hasOwn(object, key) ? object[key] : undefined;
+    if (value == null) return undefined;
+    const result = schema.safeParse(value);
+    if (result.success) return result.data;
     problems.push(`${label} has the wrong type.`);
     return undefined;
   };
-  const texts = (object: Record<string, unknown>, key: string, label: string) => {
-    const v = object[key];
-    if (v == null) return [];
-    if (Array.isArray(v) && v.every((item) => typeof item === "string")) return v as string[];
-    problems.push(`${label} has the wrong type.`);
-    return [];
-  };
+  const text = (object: Record<string, unknown>, key: string, label = key) => fieldValue(object, key, textValue, label);
   read.name = text(value, "name") ?? "";
   read.version = text(value, "version") ?? "";
   if (!read.name) problems.push("name is missing.");
   if (!read.version) problems.push("version is missing.");
   for (const key of ["displayName", "publisher"] as const) { const v = text(value, key); if (v !== undefined) read[key] = v; }
-  const engines = isObject(value.engines) ? value.engines : {};
+  const engines = isManifestObject(value.engines) ? value.engines : {};
   const engine = text(engines, "botling", "engines.botling") ?? text(engines, "ccb", "engines.ccb");
   if (engine !== undefined) read.engine = engine;
-  const format = value.botling != null ? "botling" : value.ccb != null ? "ccb" : null;
+  const botling = Object.hasOwn(value, "botling") ? value.botling : undefined;
+  const ccb = Object.hasOwn(value, "ccb") ? value.ccb : undefined;
+  const format = botling != null ? "botling" : ccb != null ? "ccb" : null;
   if (!format) { problems.push("The botling field is missing."); return read; }
   read.format = format;
-  const field = value[format];
-  if (!isObject(field)) { problems.push(`${format} has the wrong type.`); return read; }
+  const field = format === "botling" ? botling : ccb;
+  if (!isManifestObject(field)) { problems.push(`${format} has the wrong type.`); return read; }
   const old = format === "ccb";
   const main = text(field, old ? "host" : "main", `${format}.${old ? "host" : "main"}`);
   const web = old ? text(field, "web", "ccb.web") : undefined;
   const chat = old ? web : text(field, "chat", "botling.chat");
   const ui = old ? web : text(field, "ui", "botling.ui");
   Object.assign(read, main !== undefined ? { main } : {}, chat !== undefined ? { chat } : {}, ui !== undefined ? { ui } : {});
-  read.styles = texts(field, "styles", `${format}.styles`);
-  read.capabilities = texts(field, old ? "permissions" : "capabilities", old ? "ccb.permissions" : "botling.capabilities");
+  read.styles = fieldValue(field, "styles", textList, `${format}.styles`) ?? [];
+  read.capabilities = fieldValue(field, old ? "permissions" : "capabilities", textList, old ? "ccb.permissions" : "botling.capabilities") ?? [];
   if (old) read.activation = "startup";
-  else if (field.activation === "startup" || field.activation === "lazy") read.activation = field.activation;
-  else if (field.activation != null) problems.push(`botling.activation must be "lazy" or "startup".`);
+  else if (Object.hasOwn(field, "activation") && field.activation != null) {
+    const parsed = activation.safeParse(field.activation);
+    if (parsed.success) read.activation = parsed.data;
+    else problems.push(`botling.activation must be "lazy" or "startup".`);
+  }
   let claude = text(field, "claude", `${format}.claude`);
   if (claude !== undefined && !insidePlugin(claude)) { problems.push(`claude "${claude}" must be a relative path inside the plugin folder.`); claude = undefined; }
-  const contributes = readContributions(read.name, field.contributes, claude, !old, folder);
+  const declaration = Object.hasOwn(field, "contributes") ? field.contributes : undefined;
+  const contributes = readContributions(read.name, declaration, claude, !old, folder);
   read.contributions = contributes.contributions;
   problems.push(...contributes.problems);
   read.warnings.push(...contributes.warnings);
   return read;
 }
 
-// ---------------------------------------------------------------------------------------------
 // The plugin kernel's fields (kernel step 1; Web/src/plugin-kernel): `kernel`, `provides`, `requires`, `uses` in the
 // `botling` field (or the older `ccb` one, as readManifest picks it). Read for built-in plugins only: a third-party
 // manifest may carry them and loads as before with them ignored (the public Plugin API stays 2.7). Nothing here adds to
@@ -542,8 +492,7 @@ export interface KernelFields {
 
 /** The highest kernel field version this Botling reads. */
 export const KERNEL_FIELDS_VERSION = 1;
-
-const KERNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const kernelVersion = z.literal(KERNEL_FIELDS_VERSION);
 
 /**
  * The kernel fields of a package.json: null for a third-party plugin (ignored), for a built-in without `kernel`, or for
@@ -552,25 +501,26 @@ const KERNEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
  */
 export function readKernelFields(value: unknown, builtIn: boolean): { fields: KernelFields | null; problems: string[] } {
   const problems: string[] = [];
-  if (!builtIn || !isObject(value)) return { fields: null, problems };
+  if (!builtIn || !isManifestObject(value)) return { fields: null, problems };
   const format = value.botling != null ? "botling" : value.ccb != null ? "ccb" : null;
-  const field = format ? value[format] : null;
-  if (!format || !isObject(field) || field.kernel == null) return { fields: null, problems };
-  if (field.kernel !== KERNEL_FIELDS_VERSION) {
+  const field = format === "botling" ? value.botling : value.ccb;
+  if (!format || !isManifestObject(field) || field.kernel == null) return { fields: null, problems };
+  if (!kernelVersion.safeParse(field.kernel).success) {
     problems.push(`${format}.kernel must be ${KERNEL_FIELDS_VERSION}.`);
     return { fields: null, problems };
   }
   const names = (group: string, key: string): string[] => {
-    const object = field[group];
+    const object = Object.hasOwn(field, group) ? field[group] : undefined;
     if (object == null) return [];
-    if (!isObject(object)) { problems.push(`${format}.${group} has the wrong type.`); return []; }
-    const list = object[key];
+    if (!isManifestObject(object)) { problems.push(`${format}.${group} has the wrong type.`); return []; }
+    const list = Object.hasOwn(object, key) ? object[key] : undefined;
     if (list == null) return [];
     if (!Array.isArray(list)) { problems.push(`${format}.${group}.${key} has the wrong type.`); return []; }
     const out: string[] = [];
     for (const name of list) {
-      if (typeof name !== "string" || !KERNEL_NAME.test(name)) problems.push(`${format}.${group}.${key} has a name that is not one: ${JSON.stringify(name)}.`);
-      else if (!out.includes(name)) out.push(name);
+      const parsed = kernelName.safeParse(name);
+      if (!parsed.success) problems.push(`${format}.${group}.${key} has a name that is not one: ${JSON.stringify(name)}.`);
+      else if (!out.includes(parsed.data)) out.push(parsed.data);
     }
     return out;
   };
@@ -594,7 +544,6 @@ export function diskFolder(root: string): FolderView {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
 // npm semver ranges, enough for `engines.ccb` (`SemverRange`): `||` alternatives of comparators that
 // must all hold; `^`, `~`, x-ranges, hyphen ranges. Pre-release tags are not supported.
 
