@@ -158,7 +158,8 @@ export class WorkerCore implements WorkerHost {
   private get lives() { return this.runs.lives; }
   private get queued() { return this.runs.queued; }
   private get activeReports() { return this.runs.activeReports; }
-  private closed = false;
+  private closingBy?: "quit" | "restart";
+  private get closed() { return this.closingBy !== undefined; }
   private closing?: Promise<void>;
   private lastPending: boolean | null = null;
   /** What each record last showed its projections (`projected`). */
@@ -171,7 +172,7 @@ export class WorkerCore implements WorkerHost {
     this.workerHostKind = first.kind;
     this.steersRunning = first.steersRunning;
     this.runs = new WorkerLives({
-      options, records: this.records, closed: () => this.closed, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
+      options, records: this.records, closingBy: () => this.closingBy, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
       emit: (item) => this.emit(item), adapterOf: (r) => this.adapterOf(r), visible: (r) => this.visible(r),
       operations: this.ops,
     });
@@ -411,12 +412,13 @@ export class WorkerCore implements WorkerHost {
 
   /**
    * The app is quitting (or the bot is removed): every run under way is interrupted (not replayed; a later follow-up
-   * resumes its conversation once its processes are confirmed gone), then every adapter closes.
+   * resumes its conversation once its processes are confirmed gone). On quit, settle cleanup already in progress
+   * before closing the adapters so the ledger retains the outcome of each completed run.
    */
   async close(): Promise<void> {
     if (this.closed) return this.closing;
     const by = this.options.closeReason?.() ?? "quit";
-    this.closed = true;
+    this.closingBy = by;
     for (const r of this.records.values()) {
       if (r.status !== "running") continue;
       if (by === "restart") {
@@ -429,7 +431,19 @@ export class WorkerCore implements WorkerHost {
       this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
     }
     this.save();
-    this.closing = Effect.runPromise(Effect.forEach(
+    this.closing = this.closeAdapters(by);
+    await this.closing;
+  }
+
+  private async closeAdapters(by: "quit" | "restart"): Promise<void> {
+    if (by === "quit") {
+      // Let a terminal event already on the stack register its cleanup before joining its gate.
+      await Promise.resolve();
+      await Promise.all([...this.records.values()]
+        .filter((r) => r.cleanup === "pending")
+        .map((r) => this.ops.exclusive(r.id, () => undefined, "wait")));
+    }
+    await Effect.runPromise(Effect.forEach(
       this.options.adapters,
       (adapter) => Effect.exit(fromPromise(() => adapter.close())),
       { concurrency: "unbounded" },
@@ -438,7 +452,6 @@ export class WorkerCore implements WorkerHost {
         ? Effect.fail(new Error("Worker shutdown could not be confirmed."))
         : Effect.void),
     ));
-    await this.closing;
   }
 
   // ------------------------------------------------------------------------------------------

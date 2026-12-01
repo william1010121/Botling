@@ -55,7 +55,7 @@ export const noReport = (): WorkerLedgerRecord["report"] => ({ state: "none", te
 export interface LivesHost {
   readonly options: WorkerCoreOptions;
   readonly records: Map<string, WorkerLedgerRecord>;
-  closed(): boolean;
+  closingBy(): "quit" | "restart" | undefined;
   limit(): number;
   busy(): number;
   save(): void;
@@ -82,7 +82,7 @@ export class WorkerLives {
   // The bridge: the names the moved bodies borrow from the core, one line each.
   private get options() { return this.host.options; }
   private get records() { return this.host.records; }
-  private get closed() { return this.host.closed(); }
+  private get closed() { return this.host.closingBy() !== undefined; }
   private get limit() { return this.host.limit(); }
   private get busy() { return this.host.busy(); }
   private save() { this.host.save(); }
@@ -350,7 +350,7 @@ export class WorkerLives {
     r.cleanup = "pending";
     this.save();
     const work = this.cleanupResult(() => cleanup.call(adapter, r), (cleaned) => {
-      if (this.lives.get(r.id) === live && this.settleCleanup(r, live.run, cleaned)) this.reported(r);
+      if (this.lives.get(r.id) === live && this.settleCleanup(r, live.run, cleaned) && !this.closed) this.reported(r);
     });
     void this.host.operations.track(r.id, work).catch(() => {
       this.options.log(`worker ${r.id}: terminal cleanup could not be recorded`);
@@ -444,7 +444,7 @@ export class WorkerLives {
   }
 
   private settleCleanup(r: WorkerLedgerRecord, run: number, cleaned: boolean): boolean {
-    if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return false;
+    if (this.host.closingBy() === "restart" || this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return false;
     if (cleaned) { delete r.cleanup; this.save(); }
     else this.cleanupFailed(r);
     return true;

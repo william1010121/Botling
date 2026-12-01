@@ -364,7 +364,9 @@ export class AgyWorkers {
     const unverified=new Set(this.core.all().filter(r=>r.recovery==='required'||r.cleanup==='failed').map(r=>r.id));
     await this.core.close();
     // Runs it ended just now are checked at the next start; here, whatever was unverified already or could not be ended.
-    const checks=await Promise.all(this.core.all().filter(r=>unverified.has(r.id)||this.adapter.holds(r.id)).map(r=>this.adapter.recover(r)));
+    const checks=await Promise.all(this.core.all()
+      .filter(r=>unverified.has(r.id)||(r.adapter===this.adapter.kind&&r.cleanup==='failed')||this.adapter.holds(r.id))
+      .map(r=>this.adapter.recover(r)));
     if(checks.some(c=>c.state==='blocked'))throw new Error('Worker cleanup incomplete; live or recovery dependencies retained.');
   }
 }

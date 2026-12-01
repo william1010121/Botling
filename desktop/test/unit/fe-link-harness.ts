@@ -136,6 +136,8 @@ export class FakeServer {
 
   constructor() {
     const { db, writer } = memoryStore();
+    // The slot engine checks the same server identity that the fake advertises in welcome.
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'serverId'").run(SERVER_ID);
     this.db = db;
     this.engine = new SlotEngine({
       submit: (command) => writer.submit(command),
