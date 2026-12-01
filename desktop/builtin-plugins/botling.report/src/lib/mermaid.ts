@@ -30,7 +30,6 @@ function parseFlowchart(source: string) {
   const groups = new Map<string, Group>();
   const nodes = new Map<string, Node>();
   const links: Link[] = [];
-  const stages = new Set<string>();
   let groupId: string | undefined;
   for (const raw of lines) {
     let line = raw.trim();
@@ -40,7 +39,6 @@ function parseFlowchart(source: string) {
       if (groupId || groups.has(group[1]) || nodes.has(group[1]) || groups.size >= 8 || group[2].length > 120) return;
       groupId = group[1];
       groups.set(groupId, { label: group[2] });
-      stages.add(groupId);
       continue;
     }
     if (line === "end") {
@@ -62,7 +60,6 @@ function parseFlowchart(source: string) {
       const id = token?.[1], label = token?.[2];
       if (!token || !id) return;
       const rest = line.slice(token[0].length).trimStart();
-      if (!groupId) stages.add(id);
       if (label || (!from && !rest && !nodes.has(id))) {
         if (groups.has(id) || (label?.length ?? 0) > 320) return;
         const rows = (label ?? id).split(/<br\s*\/?>/i);
@@ -85,7 +82,7 @@ function parseFlowchart(source: string) {
     }
   }
   if (!nodes.size || nodes.size > 64) return;
-  return { direction, groups, nodes, links, stages };
+  return { direction, groups, nodes, links };
 }
 
 function stageLabel(number: string | undefined, x: number, y: number, title: string) {
@@ -111,17 +108,27 @@ function regionLabel(title: string, lines: string[]): string {
   return `<text class="sk-region-label" data-sk-label="${escXml(title)}">${spans.join("")}</text>`;
 }
 
+function numberStages(boxes: ElkNode[]): Map<string, string> {
+  const top = (box: ElkNode) => box.y ?? 0;
+  const left = (box: ElkNode) => box.x ?? 0;
+  const rows: ElkNode[][] = [];
+  for (const box of [...boxes].sort((a, b) => top(a) - top(b))) {
+    const row = rows.at(-1);
+    // Titles within one line of each other belong to the same visual row.
+    if (row && top(box) - top(row[0]!) < lineHeight) row.push(box);
+    else rows.push([box]);
+  }
+  const readingOrder = rows.flatMap(row => row.sort((a, b) => left(a) - left(b)));
+  return new Map(readingOrder.map((box, index) => [box.id, circledNumbers[index] ?? `${index + 1}.`]));
+}
+
 let layoutEngine: Promise<ELK> | undefined;
 
 /** Preserve saved Mermaid compounds and orthogonal routes using the report sketch strokes and lettering. */
 export async function renderMermaidDiagram(source: string, markerId = "md-flow-arrow") {
   const parsed = parseFlowchart(source);
   if (!parsed) return;
-  const { direction, nodes, groups, links, stages } = parsed;
-  const stageNumbers = new Map(
-    [...stages].filter(id => groups.has(id) || (nodes.has(id) && !nodes.get(id)?.group))
-      .map((id, index) => [id, circledNumbers[index] ?? `${index + 1}.`]),
-  );
+  const { direction, nodes, groups, links } = parsed;
   const layoutId = (id: string) => `item:${id}`;
   const children: ElkNode[] = [];
   const groupBoxes = new Map<string, ElkNode>();
@@ -170,16 +177,19 @@ export async function renderMermaidDiagram(source: string, markerId = "md-flow-a
     `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">${SKETCH_ARROW}</marker></defs>`,
   ];
 
+  const stageNumbers = numberStages(layout.children ?? []);
+  const laneBackdrops: string[] = [];
+  const layerStart = parts.length;
   const origins = new Map([["root", { x: 0, y: 0 }]]);
   function drawBox(box: ElkNode, originX = 0, originY = 0) {
     const { x = 0, y = 0, width = 0, height = 0 } = box;
     const id = box.id.slice("item:".length);
     const group = groups.get(id), node = nodes.get(id);
-    const stage = stageNumbers.get(id);
+    const stage = stageNumbers.get(box.id);
     const transform = `transform="translate(${x} ${y})"`;
     if (group) {
-      parts.push(`<g class="sk-region sk-region-lane sk-tinted sk-${tones.get(id)}" data-mermaid-group="${id}" ${transform}>`);
-      parts.push(`<path d="${sketchBox(width, height, id)}"/>`);
+      laneBackdrops.push(`<path class="sk-lane-fill sk-${tones.get(id)}" ${transform} d="${sketchBox(width, height, id)}"/>`);
+      parts.push(`<g class="sk-region sk-region-lane" data-mermaid-group="${id}" ${transform}>`);
       parts.push(stageLabel(stage, 14, regionLabelY, group.label));
       parts.push(regionLabel(group.label, groupLabels.get(id)!));
     } else if (node) {
@@ -194,20 +204,23 @@ export async function renderMermaidDiagram(source: string, markerId = "md-flow-a
     parts.push("</g>");
   }
   for (const box of layout.children ?? []) drawBox(box);
+  const edgeLayer = ["<g>"];
   for (const edge of layout.edges ?? []) {
     const origin = origins.get(edge.container ?? "root");
     const sections = edge.sections;
     if (!origin || !sections?.length) return;
     const from = edge.sources[0]?.slice("item:".length), to = edge.targets[0]?.slice("item:".length);
-    parts.push(`<g data-mermaid-edge="${from} ${to}" transform="translate(${origin.x} ${origin.y})">`);
+    edgeLayer.push(`<g data-mermaid-edge="${from} ${to}" transform="translate(${origin.x} ${origin.y})">`);
     for (const section of sections) {
       const points = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint];
       const path = sketchPath(points.map(({ x, y }) => [r1(x), r1(y)]), edge.id);
       const marker = section.outgoingSections?.length ? "" : ` marker-end="url(#${markerId})"`;
-      parts.push(`<path class="edge" d="${path}"${marker}/>`);
+      edgeLayer.push(`<path class="edge" d="${path}"${marker}/>`);
     }
-    parts.push("</g>");
+    edgeLayer.push("</g>");
   }
+  // Keep arrows above lane fills and below titles and nodes.
+  parts.splice(layerStart, 0, ...laneBackdrops, ...edgeLayer, "</g>");
   parts.push("</svg>");
   return { svg: parts.join(""), ariaLabel };
 }
