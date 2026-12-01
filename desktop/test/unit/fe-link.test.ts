@@ -3,7 +3,7 @@
 // duplicate re-send gets the stored outcome; wiping the storage makes a new epoch; state transitions match §13.3;
 // reset/snap and retired-logId drops work; cmd.retry leads to exactly one apply.
 import { afterEach, describe, expect, it } from "vitest";
-import { encodeResFrames, slotKey, type ConnectionState, type Message, type MessageOf } from "../../src/protocol";
+import { ConnectionState, encodeResFrames, slotKey, type Message, type MessageOf } from "../../src/protocol";
 import { connReduce, FeLink, initialConn, MemoryFeStorage, writesSent, type ConnEvent, type FeLinkEvent, type FeLinkOptions, type FeStorage } from "../../src/fe-link";
 import { BOT, FakeClock, FakeServer, flush, react, SRV_STREAM } from "./fe-link-harness";
 
@@ -327,6 +327,10 @@ describe("cursors, reset/snap and retired logIds (§8.3, D50)", () => {
 });
 
 describe("connection states (§13.3)", () => {
+  it.each(["machine stale", "gone", "needs pairing"])("rejects %s as a front-end connection state", (state) => {
+    expect(ConnectionState.safeParse(state).success).toBe(false);
+  });
+
   it("the reducer follows the table", () => {
     const steps: Array<[ConnEvent, ConnectionState]> = [
       [{ type: "offline" }, "offline"],

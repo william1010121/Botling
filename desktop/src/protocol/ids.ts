@@ -133,7 +133,7 @@ export type DeliveryState = z.infer<typeof DeliveryState>;
 
 /** Connection states, the only ones the UI may show (§13.3). */
 export const ConnectionState = z.enum([
-  "connecting", "live", "offline", "machine stale", "catching up", "history restored", "gone", "needs pairing", "update required",
+  "connecting", "live", "offline", "catching up", "history restored", "update required",
 ]);
 export type ConnectionState = z.infer<typeof ConnectionState>;
 
