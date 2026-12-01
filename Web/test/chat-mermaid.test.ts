@@ -2,17 +2,26 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as mermaid from "../../desktop/src/renderer/chat-frame/mermaid-flowchart";
 import { messageElement } from "../src/messages";
 import type { MessageView } from "../src/types";
 
-it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
-  const fence = readFileSync(join(__dirname, "fixtures", "eeg-flowchart.md"), "utf8").trimEnd();
+function mermaidReply(fence: string) {
   const reply: MessageView = {
     id: "stored-eeg-reply", role: "bot", text: fence, streaming: false, stamp: null, avatar: null,
     choices: null, chosen: null, answer: null, open: false, attachments: null, replyTo: null,
     replyPreview: null, openable: false,
   };
-  const row = messageElement(reply, {});
+  return messageElement(reply, {});
+}
+
+function mermaidFence(source: string) {
+  return "```mermaid\n" + source + "\n```";
+}
+
+it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
+  const fence = readFileSync(join(__dirname, "fixtures", "eeg-flowchart.md"), "utf8").trimEnd();
+  const row = mermaidReply(fence);
   document.body.append(row);
   try {
     const card = row.querySelector<HTMLElement>(".md-mermaid-card");
@@ -21,9 +30,18 @@ it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
     expect(card?.querySelector("pre[hidden]")?.textContent).toBe(fence.split("\n").slice(1, -1).join("\n"));
     const svg = card?.querySelector(".md-mermaid-preview:not([hidden]) svg");
     expect(svg).not.toBeNull();
+    expect(svg?.matches(".sketch")).toBe(true);
+    expect(svg?.querySelectorAll(".sk-region-lane")).toHaveLength(4);
+    expect(svg?.querySelectorAll(".sk-second")).toHaveLength(16);
+    expect(svg?.textContent).toContain("①");
+    expect(svg?.textContent).toContain("⑥");
+    expect(svg?.querySelector('[data-mermaid-node="G1"] .ns')?.textContent).toContain("36 SPD blocks");
     const groups = [...svg!.querySelectorAll("[data-mermaid-group]")];
     expect(groups.map(group => group.getAttribute("data-mermaid-group"))).toEqual(["NN", "GEOM", "KNOWN", "ANON"]);
     expect(groups.map(group => group.querySelectorAll("[data-mermaid-node]").length)).toEqual([4, 2, 5, 3]);
+    expect(svg?.querySelector('[data-mermaid-group="ANON"] .sk-stage')?.textContent).toBe("④");
+    expect(svg?.querySelector('[data-mermaid-group="KNOWN"] .sk-stage')?.textContent).toBe("⑤");
+    expect(svg?.querySelectorAll('[data-mermaid-group="NN"] .sk-region-label tspan').length).toBeGreaterThan(1);
     const labels = [...svg!.querySelectorAll("text")].map(label => label.textContent);
     expect(labels).toEqual(expect.arrayContaining([
       "神經支線: 15 -> 5 -> 1 階層蒸餾 (窗 0:562, ra_s01 白化)",
@@ -38,5 +56,38 @@ it("draws the stored EEG Mermaid fence in a normal bot reply", async () => {
     ].sort());
   } finally {
     row.remove();
+  }
+});
+
+it("preserves a Mermaid lane heading as literal text and a literal font-subsetting attribute", async () => {
+  const title = "<img src=x onerror=alert(1)>&amp;]]>";
+  const row = mermaidReply(mermaidFence(`flowchart TD\nsubgraph G["${title}"]\nA\nend`));
+  await vi.waitFor(() => expect(row.querySelector('[data-mermaid-state="rendered"]')).not.toBeNull());
+  const svg = row.querySelector(".md-mermaid-preview svg");
+  const heading = svg?.querySelector(".sk-region-label");
+  expect(svg?.querySelector("img,script")).toBeNull();
+  expect(heading?.textContent).toBe(title);
+  expect(heading?.getAttribute("data-sk-label")).toBe(title);
+});
+
+it.each([
+  ["unclosed subgraph", 'subgraph G["Open"]\nA'],
+  ["group reused as a node", 'subgraph G["Group"]\nA\nend\nG["Also a node"]'],
+  ["nested subgraph", 'subgraph G["Outer"]\nA\nsubgraph H["Inner"]\nB\nend'],
+])("leaves %s as raw Mermaid source", async (_case, statements) => {
+  const source = "flowchart TD\n" + statements;
+  const { default: Elk } = await import("elkjs/lib/elk.bundled.js");
+  const layout = vi.spyOn(Elk.prototype, "layout");
+  const draw = vi.spyOn(mermaid, "renderMermaidFlowchart");
+  try {
+    const row = mermaidReply(mermaidFence(source));
+    expect(draw).toHaveBeenCalledOnce();
+    await draw.mock.results[0]!.value;
+    expect(layout).not.toHaveBeenCalled();
+    expect(row.querySelector(".md-mermaid-source:not([hidden])")?.textContent).toBe(source);
+    expect(row.querySelector(".md-mermaid-preview svg")).toBeNull();
+  } finally {
+    draw.mockRestore();
+    layout.mockRestore();
   }
 });

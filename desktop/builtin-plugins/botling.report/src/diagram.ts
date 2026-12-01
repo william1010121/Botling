@@ -8,24 +8,15 @@ import { z } from "zod";
 import { layoutGraph, layoutGrid, LINE, SUB_LINE, LABEL_LINE, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
 import { handwritingCss } from "./lib/handwriting";
 import { mathCss, splitMath, typesetHtml } from "./lib/math";
-import { sketchBox, sketchPath, DIAGRAM_CSS } from "./lib/sketch";
+import { sketchBorder, sketchBox, sketchPath, DIAGRAM_CSS, SKETCH_ARROW } from "./lib/sketch";
 import { labels, statusEnum, statusTone, type Lang, type Status } from "./lib/i18n";
-import { r1, textWidth, wrapText } from "./lib/text";
+import { escXml, r1, textWidth, wrapText } from "./lib/text";
 
 const CJK_RE = /[\u2e80-\u9fff\uf900-\ufaff]/;
 
 function detectLang(sample: string, explicit?: Lang): Lang {
   if (explicit) return explicit;
   return CJK_RE.test(sample) ? "zh-Hant" : "en";
-}
-
-function escXml(val: string): string {
-  return val
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 function shortId(seed: string): string {
@@ -44,10 +35,6 @@ function flowLabel(value: string, x: number, y: number, width: number, size: num
   const literal = segments.filter(segment => segment.kind !== "math").map(segment => segment.kind === "dollar" ? "$" : segment.raw).join("");
   const math = typesetHtml(escXml(value)).replace(/<svg\b/g, '<svg data-botling-math=""');
   return `<foreignObject x="${x - width / 2}" y="${y - size + 1}" width="${width}" height="${size + 5}"><div xmlns="http://www.w3.org/1999/xhtml" class="sk-label ${cssClass}" style="font-size:${size}px" data-sk-label="${escXml(literal)}">${math}</div></foreignObject>`;
-}
-
-function sketchBorder(w: number, h: number, seed: string): string {
-  return `<path class="sk-box" d="${sketchBox(w, h, seed)}"/><path class="sk-second" transform="translate(.6 -.5)" d="${sketchBox(w, h, seed + ":2")}"/>`;
 }
 
 const FlowNodeSchema = z.object({
@@ -222,7 +209,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     `<svg xmlns="http://www.w3.org/2000/svg" class="fl wide sketch" data-botling-diagram="flowchart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:${width}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
   );
   parts.push(
-    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1Q4 2.7 9 5Q4.8 7 1 9.1" class="ah"/></marker></defs>`,
+    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">${SKETCH_ARROW}</marker></defs>`,
   );
 
   const regions = (graph.regions ?? []).sort((a, b) => Number(b.kind === "lane") - Number(a.kind === "lane"));

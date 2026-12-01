@@ -7,7 +7,7 @@
 //   <report command> --check body.html [--shell shell.html] [--strict] [--json]
 //   <report command> --diagram diagram.json [out.svg] [--json]
 import { parentPort, workerData } from "node:worker_threads";
-import { renderChatDiagram } from "./chat-diagram";
+import { renderChatDiagramRequest } from "./chat-diagram";
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -250,8 +250,11 @@ declare const module: unknown;
 if (typeof require !== "undefined" && require.main === module) {
   if (parentPort) {
     // The app launches this same bundle as a short-lived worker for a single chat diagram.
-    try { parentPort.postMessage(renderChatDiagram(workerData)); }
-    catch { parentPort.postMessage(null); }
+    const port = parentPort;
+    void renderChatDiagramRequest(workerData).then(
+      result => port.postMessage(result),
+      () => port.postMessage(null),
+    );
   } else {
     void runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
   }

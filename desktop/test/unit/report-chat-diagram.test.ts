@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { renderChatDiagram } from "../../builtin-plugins/botling.report/src/chat-diagram";
+import { renderChatDiagram, renderChatDiagramRequest } from "../../builtin-plugins/botling.report/src/chat-diagram";
 import { renderDiagram } from "../../builtin-plugins/botling.report/src/diagram";
 import { MAX_DIAGRAM_BYTES, MAX_DIAGRAM_SVG_BYTES } from "../../src/contract/chat-diagram";
 
-const { handwriting } = vi.hoisted(() => ({ handwriting: vi.fn(() => "") }));
+const { handwriting } = vi.hoisted(() => ({ handwriting: vi.fn<(svg: string) => string>(() => "") }));
 vi.mock("../../builtin-plugins/botling.report/src/lib/handwriting", () => ({ handwritingCss: handwriting }));
 afterEach(() => { handwriting.mockReset().mockReturnValue(""); });
 
@@ -37,4 +39,35 @@ it("preserves generated CSS containing a CDATA terminator as valid SVG", () => {
 it("refuses an oversized SVG after attaching generated styles", () => {
   handwriting.mockReturnValue("/*" + "界".repeat(Math.ceil(MAX_DIAGRAM_SVG_BYTES / 3)) + "*/");
   expect(() => renderChatDiagram(source)).toThrow("output exceeds");
+});
+
+it("renders the stored Mermaid fence through the report worker with embedded offline lettering", async () => {
+  const fixture = readFileSync(join(__dirname, "../../../Web/test/fixtures/eeg-flowchart.md"), "utf8");
+  const source = fixture.trimEnd().split("\n").slice(1, -1).join("\n");
+  const { handwritingCss } = await vi.importActual<typeof import("../../builtin-plugins/botling.report/src/lib/handwriting")>(
+    "../../builtin-plugins/botling.report/src/lib/handwriting",
+  );
+  handwriting.mockImplementationOnce(handwritingCss);
+  const { svg } = await renderChatDiagramRequest(source);
+  const image = new DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(image.querySelector("parsererror")).toBeNull();
+  expect(image.querySelectorAll(".sk-region-lane")).toHaveLength(4);
+  expect(image.querySelectorAll(".sk-second")).toHaveLength(16);
+  expect(Array.from(image.querySelectorAll(".sk-stage"), label => label.textContent).sort()).toEqual([..."①②③④⑤⑥"]);
+  expect(image.documentElement.textContent).toContain("submission_r7_retrain_t4.csv");
+  const css = image.querySelector("style")?.textContent ?? "";
+  expect(css).toContain('font-family:"Report Kalam"');
+  expect(css).toContain('font-family:"Report WenKai"');
+  expect(css.match(/data:font\/ttf;base64,/g)).toHaveLength(2);
+  await expect(renderChatDiagramRequest(source + '\nclick A "https://example.invalid"')).rejects.toThrow("Unsupported Mermaid");
+});
+
+it("keeps a hostile Mermaid lane heading literal in the worker's SVG", async () => {
+  const title = "<img src=x onerror=alert(1)>&amp;]]>";
+  const { svg } = await renderChatDiagramRequest(`flowchart TD\nsubgraph G["${title}"]\nA\nend`);
+  const image = new DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(image.querySelector("parsererror, img, script")).toBeNull();
+  const heading = image.querySelector(".sk-region-label");
+  expect(heading?.textContent).toBe(title);
+  expect(heading?.getAttribute("data-sk-label")).toBe(title);
 });

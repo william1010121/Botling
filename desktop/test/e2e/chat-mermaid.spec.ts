@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { messageView } from "../../src/core/bot/view-functions";
 import { CHAT_CSP } from "../../src/main/renderer-loading";
-import type { ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { chatState } from "../../src/renderer/payload";
 import { desktop } from "../helpers";
 
@@ -49,7 +49,13 @@ async function openChat(page: Page): Promise<void> {
     const listeners = new Set<(packet: { message: unknown }) => void>();
     Object.assign(window, {
       botlingEditor: {
-        post: () => true,
+        post: (message: FrameMessage) => {
+          if (message.botling === "action" && message.action.type === "renderChatDiagram") {
+            const reply = { botling: "chatDiagram", id: message.action.id, value: null };
+            queueMicrotask(() => { for (const listener of listeners) listener({ message: reply }); });
+          }
+          return true;
+        },
         current: () => null,
         subscribe: (listener: (packet: { message: unknown }) => void) => {
           listeners.add(listener);
