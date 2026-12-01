@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import {
   checkPlugin, contributionIssues, diskFolder, loadPlugin, MAX_IMAGE_BYTES, readKernelFields, readManifest,
-  type PluginManifest,
 } from "../../src/core/plugins/manifest";
 import { SLOT_CAPS } from "../../src/core/prompt-arch/schema";
 import { desktop } from "../helpers";
@@ -35,16 +34,26 @@ function mutate(raw: Record<string, unknown>, path: Field[], change: { value: un
   return copy;
 }
 
-function stage(root: string, field: PluginManifest["ccb"]) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function stage(root: string, field: unknown) {
+  if (!isRecord(field)) return;
   // Source package.json names built entry points. Materialize just the files the
   // install gate needs. Contribution discovery still reads the source folder.
-  for (const file of [field?.web, field?.host, ...field?.styles ?? [], field?.claude && join(field.claude, ".claude-plugin/plugin.json")]) {
-    if (!file) continue;
+  const { web, host, styles, claude, contributes } = field;
+  const claudeManifest = typeof claude === "string" && claude && join(claude, ".claude-plugin/plugin.json");
+  const styleFiles: unknown[] = Array.isArray(styles) ? styles : [];
+  for (const file of [web, host, ...styleFiles, claudeManifest]) {
+    if (typeof file !== "string" || !file) continue;
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "");
   }
-  if (field?.contributes?.components) mkdirSync(join(root, field.contributes.components), { recursive: true });
+  if (isRecord(contributes) && typeof contributes.components === "string" && contributes.components) {
+    mkdirSync(join(root, contributes.components), { recursive: true });
+  }
 }
 
 export function manifestGolden(desktopFolder: string) {
@@ -58,7 +67,7 @@ export function manifestGolden(desktopFolder: string) {
       const raw = JSON.parse(readFileSync(join(source, "package.json"), "utf8")) as Record<string, unknown>;
       const staged = join(root, name);
       mkdirSync(staged);
-      stage(staged, raw.ccb as PluginManifest["ccb"]);
+      stage(staged, raw.ccb);
       const write = (value: unknown) => writeFileSync(join(staged, "package.json"), JSON.stringify(value));
       const problems = (value: unknown) => {
         write(value);
