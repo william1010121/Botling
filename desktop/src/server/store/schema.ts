@@ -370,6 +370,19 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec(V15);
     },
   },
+  {
+    version: 16,
+    description: "in-progress replay-protected legacy slots",
+    up(db) {
+      db.exec(`
+        CREATE TABLE legacy_reservations (
+          origin TEXT NOT NULL, originEpoch TEXT NOT NULL, target TEXT NOT NULL,
+          n INTEGER NOT NULL, cmdHash TEXT NOT NULL,
+          PRIMARY KEY (origin, originEpoch, target, n)
+        ) WITHOUT ROWID;
+      `);
+    },
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

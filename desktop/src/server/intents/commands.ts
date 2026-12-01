@@ -3,7 +3,7 @@
 //   effect rows, `cmd.applied` and the receipt commit together; the engine is asked only after the commit (effects).
 // - legacy: "legacy apply" (legacy.ts). The core's own handler runs first; then one transaction stores the events it
 //   emitted and the receipt. A crash between the two loses the receipt, so the sender's re-send runs the handler
-//   again: `risk` says what a second run does.
+//   again unless opted into `replay: "reserveSlot"`. `risk` describes the unprotected handler.
 // - read: changes nothing the server keeps; answered by the engine directly, never through a slot.
 // - app: handled by the desktop app's main process (windows, dialogs, Finder, updates); never reaches the server.
 // `Record<CommandType, …>` makes a new contract command a type error here until it is classified.
@@ -13,7 +13,7 @@ export type RerunRisk = "none" | "low" | "medium" | "high";
 
 export type CommandRoute =
   | { kind: "intent" }
-  | { kind: "legacy"; why: string; risk: RerunRisk; rerun: string }
+  | { kind: "legacy"; why: string; risk: RerunRisk; rerun: string; replay?: "reserveSlot" }
   | { kind: "read" }
   | { kind: "app" };
 
@@ -21,6 +21,11 @@ const intent: CommandRoute = { kind: "intent" };
 const read: CommandRoute = { kind: "read" };
 const app: CommandRoute = { kind: "app" };
 const legacy = (why: string, risk: RerunRisk, rerun: string): CommandRoute => ({ kind: "legacy", why, risk, rerun });
+
+/** Opt a legacy handler into durable admission before running its external effects. */
+const reserveSlot = (why: string, risk: RerunRisk, rerun: string): CommandRoute => ({
+  kind: "legacy", why, risk, rerun, replay: "reserveSlot",
+});
 
 const ASYNC = "its handler is asynchronous (it waits on a process, the network or plugin code), so it cannot run inside the writer's synchronous transaction";
 const OUTSIDE = "its state lives outside the chat log (settings files, plugin folders, machines and pairing files), which the core keeps; nothing reads it from server.db in M1";
@@ -104,10 +109,10 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "plugins.remove": legacy(OUTSIDE, "low", "refused: the plugin is already gone"),
   "plugins.setting": legacy(OUTSIDE, "none", SAME),
   "plugins.secret": legacy(OUTSIDE, "none", SAME),
-  "plugins.command": legacy(ASYNC, "high", "the plugin's command runs twice"),
-  "plugins.linkCommand": legacy(ASYNC, "high", "the plugin's link command runs twice"),
-  "plugins.tabCommand": legacy(ASYNC, "high", "the plugin's tab command runs twice"),
-  "plugins.call": legacy(ASYNC, "high", "the plugin's method runs twice"),
+  "plugins.command": reserveSlot(ASYNC, "high", "the plugin's command runs twice"),
+  "plugins.linkCommand": reserveSlot(ASYNC, "high", "the plugin's link command runs twice"),
+  "plugins.tabCommand": reserveSlot(ASYNC, "high", "the plugin's tab command runs twice"),
+  "plugins.call": reserveSlot(ASYNC, "high", "the plugin's method runs twice"),
   "plugins.approvalAsk": legacy("asks the plugin host, which posts the card itself", "medium", "a second approval card may be posted"),
   "plugins.approve": legacy(OUTSIDE, "none", SAME),
   "plugins.tileImages": legacy(OUTSIDE, "none", "writes the same images again"),
