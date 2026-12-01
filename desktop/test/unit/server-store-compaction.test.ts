@@ -591,6 +591,9 @@ describe("when it runs at all", () => {
         expect(Number(reader.pragma("auto_vacuum"))).toBe(2);
         expect(Number(reader.pragma("freelist_count"))).toBe(0);
       } finally { reader.close(); }
+      // The live file keeps incremental auto_vacuum, so the pages freed by the table cleanup can be given back later.
+      const live = store.openReader();
+      try { expect(Number(live.pragma("auto_vacuum"))).toBe(2); } finally { live.close(); }
     } finally {
       await store.close();
     }

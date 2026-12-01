@@ -113,6 +113,7 @@ it("archives every row of all 16 retired tables and drops only those tables", as
   const [file] = archiveFiles(dir);
   expect(archiveFiles(dir)).toEqual([expect.stringMatching(/^server\.db\.unreferenced-tables-\d{4}-\d\d-\d\dT.*\.db$/)]);
   const archivePath = join(dir, file);
+  expect(fs.statSync(archivePath).mode & 0o777).toBe(0o600);
   expect(info).toHaveBeenCalledWith(expect.stringContaining(`${fs.statSync(archivePath).size} bytes, rows`));
   expect(info).toHaveBeenCalledWith(expect.stringContaining("prefs=2"));
   const archive = sqlite.openDb(archivePath, { readOnly: true });
@@ -258,6 +259,95 @@ it("refuses to publish or drop tables when the staged archive fails quick_check"
   vi.restoreAllMocks();
   await expectRecovered(await open(dir));
   expect(archiveFiles(dir)).toHaveLength(1);
+});
+
+it("refuses to publish an archive whose staging file was swapped, and drops nothing", async () => {
+  const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const openFile = fs.openSync;
+  const sync = fs.fsyncSync;
+  let staged: string | undefined;
+  let swapped = false;
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    if (String(path).endsWith(".partial")) staged = String(path);
+    return openFile(path, flags, mode);
+  });
+  vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+    sync(fd);
+    if (staged && !swapped && !fs.fstatSync(fd).isDirectory()) {
+      // The staged file is replaced by another file under the same name, after its content was synced.
+      swapped = true;
+      fs.unlinkSync(staged);
+      fs.writeFileSync(staged, "another file");
+    }
+  });
+  const store = await open(dir);
+  expect(swapped).toBe(true);
+  expect(store.migrated).toEqual([16]);
+  await expectPending(store);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("ARCHIVE_STAGING_CHANGED"));
+  expect(archiveFiles(dir)).toEqual([]);
+  await store.close();
+  vi.restoreAllMocks();
+  await expectRecovered(await open(dir));
+  expect(archiveFiles(dir)).toHaveLength(1);
+});
+
+it("creates the staging file exclusively and never writes through a pre-placed link", async () => {
+  const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const victim = join(dir, "victim.txt");
+  fs.writeFileSync(victim, "keep me");
+  const openFile = fs.openSync;
+  let planted: string | undefined;
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    if (!planted && String(path).endsWith(".partial")) {
+      planted = String(path);
+      fs.symlinkSync(victim, planted);
+    }
+    return openFile(path, flags, mode);
+  });
+  const store = await open(dir);
+  expect(planted).toBeDefined();
+  expect(store.migrated).toEqual([16]);
+  await expectPending(store);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("EEXIST"));
+  expect(fs.readFileSync(victim, "utf8")).toBe("keep me");
+  expect(archiveFiles(dir).filter((name) => name.endsWith(".db"))).toEqual([]);
+  await store.close();
+  vi.restoreAllMocks();
+  await expectRecovered(await open(dir));
+  expect(fs.readFileSync(victim, "utf8")).toBe("keep me");
+  expect(archiveFiles(dir).filter((name) => name.endsWith(".db"))).toHaveLength(1);
+});
+
+it("keeps an earlier published archive when a retry archives at the same instant", async () => {
+  const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const openFile = fs.openSync;
+  const sync = fs.fsyncSync;
+  let archiving = false;
+  vi.spyOn(Date.prototype, "toISOString").mockReturnValue("2026-12-01T00:00:00.000Z");
+  vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    if (String(path).includes(prefix)) archiving = true;
+    return openFile(path, flags, mode);
+  });
+  vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+    // The archive is published, then the directory sync fails: the cleanup is retried later.
+    if (archiving && fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error("sync"), { code: "EIO" });
+    sync(fd);
+  });
+  const store = await open(dir);
+  await expectPending(store);
+  const first = archiveFiles(dir);
+  expect(first).toHaveLength(1);
+  await store.close();
+  vi.restoreAllMocks();
+  vi.spyOn(Date.prototype, "toISOString").mockReturnValue("2026-12-01T00:00:00.000Z");
+  await expectRecovered(await open(dir));
+  const both = archiveFiles(dir);
+  expect(both).toHaveLength(2);
+  expect(both).toEqual(expect.arrayContaining(first));
 });
 
 it("keeps the ordinary pre-migration backup requirement before v16", async () => {
