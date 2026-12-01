@@ -15,7 +15,7 @@
       "ownerCards": ["C4", "C5"],
       "started": "2026-12-01",
       "trigger": "When DEC-4 fixes the boundary, set status bounded with that boundary text." },
-    { "id": "engine-name-compare", "count": 128, "status": "open",
+    { "id": "engine-name-compare", "count": 110, "status": "open",
       "concept": "engine-differences",
       "old": { "ratchet": "engine-name-ratchet" },
       "new": "capability table (core/agent/capabilities.ts), docs/engine-contract.md",

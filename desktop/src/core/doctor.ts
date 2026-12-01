@@ -13,8 +13,14 @@ export interface CommandResult { output: string; exitCode: number; timedOut: boo
 export type Run = (path: string, args: string[], timeout: number) => Promise<CommandResult | null>;
 type Auth = { state: "signedIn"; how: string } | { state: "signedOut" | "unknown" };
 const tools = {
-  claude: { name: "Claude Code", package: "@anthropic-ai/claude-code", minimum: "2.1.111", reason: "the oldest that takes --effort xhigh", auth: ["auth", "status"] },
-  codex: { name: "Codex", package: "@openai/codex", minimum: "0.99.0", reason: "the oldest whose codex exec takes --ephemeral", auth: ["login", "status"] },
+  claude: {
+    name: "Claude Code", package: "@anthropic-ai/claude-code", minimum: "2.1.111", reason: "the oldest that takes --effort xhigh",
+    auth: ["auth", "status"], required: true, login: "auth login", update: "update", pathEnv: "BOTLING_CLAUDE_PATH", parseAuth: parseClaudeAuth,
+  },
+  codex: {
+    name: "Codex", package: "@openai/codex", minimum: "0.99.0", reason: "the oldest whose codex exec takes --ephemeral",
+    auth: ["login", "status"], required: false, login: "login", update: null, pathEnv: "BOTLING_CODEX_PATH", parseAuth: parseCodexAuth,
+  },
 };
 export const cliVersion = (text: string | null): string | null => text?.match(/\d+(\.\d+)+/)?.[0] ?? null;
 export function compareVersions(a: string, b: string): number {
@@ -26,34 +32,37 @@ export function parseLatest(output: string): string | null {
   const last = output.trim().split(/\r?\n/).at(-1)?.trim() ?? "";
   return /^\d+(\.\d+)+$/.test(last) ? last : null;
 }
-export function parseAuth(tool: Tool, output: string, exitCode: number): Auth {
-  if (tool === "claude") {
-    try {
-      const value = JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
-      if (typeof value.loggedIn !== "boolean") return { state: "unknown" };
-      if (!value.loggedIn) return { state: "signedOut" };
-      const method = typeof value.authMethod === "string" ? value.authMethod : "";
-      const plan = typeof value.subscriptionType === "string" ? ` (${value.subscriptionType})` : "";
-      return { state: "signedIn", how: method === "claude.ai" ? `Claude subscription${plan}` : /api/i.test(method) ? "API key" : method || "signed in" };
-    } catch { return { state: "unknown" }; }
-  }
+function parseClaudeAuth(output: string): Auth {
+  try {
+    const value = JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
+    if (typeof value.loggedIn !== "boolean") return { state: "unknown" };
+    if (!value.loggedIn) return { state: "signedOut" };
+    const method = typeof value.authMethod === "string" ? value.authMethod : "";
+    const plan = typeof value.subscriptionType === "string" ? ` (${value.subscriptionType})` : "";
+    return { state: "signedIn", how: method === "claude.ai" ? `Claude subscription${plan}` : /api/i.test(method) ? "API key" : method || "signed in" };
+  } catch { return { state: "unknown" }; }
+}
+function parseCodexAuth(output: string, exitCode: number): Auth {
   if (exitCode !== 0) return { state: /not logged in/i.test(output) ? "signedOut" : "unknown" };
   const how = output.split(/\r?\n/).find(line => line.includes("Logged in using "))?.split("Logged in using ")[1] ?? "";
   return { state: "signedIn", how: /API key/i.test(how) ? "API key" : /ChatGPT/i.test(how) ? "ChatGPT" : how.trim().split(/\s+/)[0] || "signed in" };
 }
+export function parseAuth(tool: Tool, output: string, exitCode: number): Auth {
+  return tools[tool].parseAuth(output, exitCode);
+}
 const quoted = (path: string) => process.platform === "win32" ? `"${path.replaceAll('"', '""')}"` : `'${path.replaceAll("'", "'\\''")}'`;
 export function evaluate(tool: Tool, path: string | null, versionResult: CommandResult | null, auth: Auth, latest: string | null): DoctorCheck {
   const spec = tools[tool];
-  const check: DoctorCheck = { tool, name: spec.name, isRequired: tool === "claude", minimum: spec.minimum, status: "ok", version: null, path, auth: null, latest, summary: "", fix: null };
+  const check: DoctorCheck = { tool, name: spec.name, isRequired: spec.required, minimum: spec.minimum, status: "ok", version: null, path, auth: null, latest, summary: "", fix: null };
   const install = `npm i -g ${spec.package}@latest`;
-  const update = tool === "claude" && path ? `${quoted(path)} update` : install;
+  const update = spec.update && path ? `${quoted(path)} ${spec.update}` : install;
   if (!path) return { ...check, status: check.isRequired ? "failing" : "warning", summary: check.isRequired ? "Not found. Bots can't start without it." : "Not found. It is optional.", fix: install };
   if (auth.state === "signedIn") check.auth = auth.how;
   const version = versionResult && !versionResult.timedOut ? cliVersion(versionResult.output) : null;
   if (!version) return { ...check, status: "warning", summary: versionResult?.timedOut ? `Found, but \`${tool} --version\` did not answer in 10 s.` : "Found, but its version could not be read." };
   check.version = version;
   if (compareVersions(version, spec.minimum) < 0) return { ...check, status: "failing", summary: `Version ${version} is older than ${spec.minimum}, ${spec.reason}.`, fix: update };
-  const login = `${quoted(path)} ${tool === "claude" ? "auth login" : "login"}`;
+  const login = `${quoted(path)} ${spec.login}`;
   if (auth.state !== "signedIn") return { ...check, status: auth.state === "signedOut" ? "failing" : "warning", summary: auth.state === "signedOut" ? "Not signed in." : "Couldn't tell whether it is signed in.", fix: login };
   check.summary = `Signed in with ${auth.how}.`;
   if (latest && compareVersions(version, latest) < 0) { check.summary += ` ${latest} is available.`; check.fix = update; }
@@ -91,7 +100,7 @@ export class Doctor {
         const result = npm ? await run(npm, ["view", name, "version"], DOCTOR_TIMEOUT_MS) : null;
         return result && !result.timedOut && result.exitCode === 0 ? parseLatest(result.output) : null;
       }))(spec.package).catch(() => null) : Promise.resolve(null);
-      const path = this.options.locate ? this.options.locate(tool) : locateExecutable(process.env[tool === "claude" ? "BOTLING_CLAUDE_PATH" : "BOTLING_CODEX_PATH"] ?? tool);
+      const path = this.options.locate ? this.options.locate(tool) : locateExecutable(process.env[spec.pathEnv] ?? tool);
       const [version, auth] = path ? await Promise.all([run(path, ["--version"], DOCTOR_TIMEOUT_MS), run(path, spec.auth, DOCTOR_TIMEOUT_MS)]) : [null, null];
       return evaluate(tool, path, version, auth && !auth.timedOut ? parseAuth(tool, auth.output, auth.exitCode) : { state: "unknown" }, cliVersion(await latest));
     }));
