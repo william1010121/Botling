@@ -75,6 +75,17 @@ describe("the menu", () => {
     expect(markup).toContain('data-kind="asks">asks<');
     expect(markup).not.toContain("sbn-search");
   });
+  it("shows workflow icons and groups ended runs in both Sub bots menus", () => {
+    const running = sub("w", "Compare results", { working: true, workflow: { startedAt: 1 } });
+    const ended = sub("e", "Review output", { unread: 1, workflow: { startedAt: 1, endedAt: 2, outcome: "completed" } });
+    const bots = [base, running, ended];
+    for (const current of [base, running]) {
+      const markup = draw(current, bots, { open: true, lang: "zh-Hant", pinned: [ended.id] });
+      expect(markup.match(/title="Workflow"/g)).toHaveLength(2);
+      expect(markup).toMatch(/aria-label="已結束"[^]*data-sub-bot="e"/);
+      expect(markup.indexOf('data-sub-bot="w"')).toBeLessThan(markup.indexOf('aria-label="已結束"'));
+    }
+  });
   it("the breadcrumb's menu puts the project bot first and ticks the one shown", () => {
     const rows = [subBotRow(sub("r", "Release"), none, 0), subBotRow(sub("d", "Docs"), none, 0)];
     const markup = renderToStaticMarkup(createElement(SubBotPicker, { rows, currentId: "r", parent: base, backKey: "⌘[", onOpen() {}, onClose() {} }));
