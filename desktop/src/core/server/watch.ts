@@ -1,6 +1,5 @@
-// M7-S62: the first three collaborators cut out of `Core` (core/server.ts): `CoreWatch` here, `CorePeerInbox` (peer-inbox.ts) and
-// `CoreProjects` (projects.ts). The convention for every class under core/server/ (the equivalent of M7-S41's `BotContext` for
-// core/bot/), written down once, here:
+// `CoreWatch` is a collaborator of `Core` (core/server.ts), alongside `CoreProjects` (projects.ts).
+// The convention for collaborator classes under core/server/ (like `BotContext` under core/bot/):
 //
 //   * A collaborator class holds `host` and takes a narrow type declared in its own file (`WatchHost`, `WaitingHost`, `CommandsHost`, …):
 //     a `Readonly<Pick<Core, …>>` of exactly the members it uses. It calls `this.host.x` directly; there is no block of forwarders and no

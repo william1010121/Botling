@@ -1,5 +1,6 @@
 // One front end's session on botlingd's local socket (M1 step 9, protocol v1 §5, §6.1, §8.3, §9, §11, §13.1): the
 // local shell around the session core (session-core.ts, which says what each frame does).
+// The SSH-managed remote botlingd design forwards this same Unix socket (docs/remote-server-ssh.md).
 //
 //   hello (first frame; local token, constant-time compare)  → the core's welcome; the desktop window ("desktop")
 //                                                              answers the core's app ops (shell bridge)
@@ -98,9 +99,8 @@ export class Session extends SessionCore implements ShellWindow {
   protected opened(hello: MessageOf<"hello">): void { if (hello.deviceId === "desktop") this.host.shell.attach(this); }
 
   /**
-   * M7-12c: a local command names the session's own `hello.deviceId` as its origin, as a device's does (`remote-session.ts`
-   * `cmdScope`). Otherwise any holder of the local token could write origin `desktop` (A stamps it `manage` for a peer) or
-   * a phone's or server's id. Only the real window says `desktop`; the CLI says `botlingd-cli`.
+   * Binds `cmd.slot.origin` to the session's `hello.deviceId` before assigning scope `local`.
+   * The desktop window identifies itself as `desktop` and the admin CLI as `botlingd-cli`.
    */
   protected cmdScope(body: CmdBody): { scope: Scope } | ShellRefusal {
     if (this.deviceId === null || body.slot.origin !== this.deviceId) return { reason: "role", detail: "a local client's commands name its own hello deviceId as their origin" };
