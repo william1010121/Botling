@@ -236,3 +236,53 @@ it("keeps the draft and shows the connection error when planning is interrupted"
     root.remove();
   }
 });
+
+it("restores a typed goal in a fresh editor document for the same bot only", async () => {
+  const bot = "reload-draft-bot";
+  const goal = "  檢查會議紀錄\n確認日期  ";
+  const saved = new Map<string, unknown>();
+  const bind = async () => {
+    vi.resetModules();
+    wire.listeners.clear();
+    wire.disconnected.clear();
+    const root = document.createElement("div");
+    const launcher = new WorkflowLauncher(root);
+    vi.stubGlobal("ccb", { setWorkflow: (controller: Parameters<WorkflowLauncher["setController"]>[0]) =>
+      launcher.setController(controller), setWorkflowRun: vi.fn() });
+    return { root, launcher, select: (await import("../../src/renderer/chat-frame/workflow")).setWorkflowChat };
+  };
+  wire.send.mockImplementation(call => {
+    // Model the core's per-bot settings, which outlive either editor document.
+    const command = call.command as { type: string; botId: string; panel?: unknown };
+    if (command.type === "workflow.panel") {
+      if (Object.hasOwn(command, "panel")) saved.set(command.botId, command.panel);
+      for (const listen of wire.listeners) listen({
+        botling: "workflowReply", id: call.id, panel: saved.get(command.botId) ?? null,
+      } as ShellMessage);
+    } else if (command.type === "workflow.status") reply(call, { kind: "idle", version: "" });
+    return true;
+  });
+  try {
+    const first = await bind();
+    first.select(bot);
+    first.launcher.openGoal();
+    const input = first.root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    input.value = goal;
+    input.dispatchEvent(new Event("input"));
+    first.select(null);
+
+    const fresh = await bind();
+    fresh.select("reload-other-bot");
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(fresh.root.querySelector(".wf-goal")).toBeNull();
+
+    fresh.select(bot);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(fresh.root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(goal);
+    expect(wire.send.mock.calls.some(([call]) => call.command.type === "workflow.plan")).toBe(false);
+    fresh.select(null);
+  } finally {
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});
