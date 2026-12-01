@@ -1,3 +1,4 @@
+import { renderMermaidFlowchart } from "../../desktop/src/renderer/chat-frame/mermaid-flowchart";
 import { inlineCard } from "./inline-card";
 import { whenNear } from "./component-frames";
 import { inlineVisualKeys } from "./inline-visual-frame";
@@ -24,7 +25,7 @@ export type MermaidRenderer = (source: string, container: HTMLElement) => void |
 
 let mermaidRenderer: MermaidRenderer | null = null;
 
-/** Register (or clear) an optional external Mermaid renderer; without one, source fallback is shown safely. */
+/** Override the built-in Mermaid flowchart renderer. Pass null to restore it. */
 export function setMermaidRenderer(renderer: MermaidRenderer | null): void {
   mermaidRenderer = renderer;
 }
@@ -405,8 +406,8 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
   card.append(head, preview, sourcePre);
   pre.replaceWith(card);
 
-  const renderer = mermaidRenderer;
-  if (!renderer) return;
+  if (pre.getAttribute("data-closed") === "0") return;
+  const renderer = mermaidRenderer ?? renderMermaidFlowchart;
   const applyRendered = () => {
     // Re-check target state after async render (CS-02) and fail closed on empty output (L-009).
     if (preview.parentElement !== card || preview.childNodes.length === 0) return;

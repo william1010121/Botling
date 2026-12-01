@@ -111,6 +111,9 @@
 .md-mermaid-preview { padding: 12px; overflow-x: auto; text-align: center; }
 .md-mermaid-preview[hidden] { display: none; }
 .md-mermaid-preview svg { max-width: 100%; height: auto; }
+.md-mermaid-preview svg[data-mermaid-flowchart] {
+  display: block; margin-inline: auto; max-width: none;
+}
 .md-mermaid-card pre.md-mermaid-source {
   margin: 0; padding: 10px 12px; border-radius: 0; background: var(--code);
   overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5;
