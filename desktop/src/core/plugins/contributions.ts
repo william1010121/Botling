@@ -299,12 +299,12 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
       ...(pixels.success ? { width: pixels.data } : {}),
     });
   }
-  for (const { data: f, entry } of entries("tiles", commandFields)) {
+  tiles: for (const { data: f, entry } of entries("tiles", commandFields)) {
     const sizes: string[] = [];
     for (const size of Array.isArray(entry.sizes) ? entry.sizes : ["2x2"]) {
       const parsed = text.safeParse(size);
       const spelled = parsed.success ? spelledSize(parsed.data) : null;
-      if (!spelled) { problems.push(`Tile "${f.id}": size "${String(size)}" is not a Board size (for example 2x1).`); continue; }
+      if (!spelled) { problems.push(`Tile "${f.id}": size "${String(size)}" is not a Board size (for example 2x1).`); continue tiles; }
       if (!sizes.includes(spelled)) sizes.push(spelled);
     }
     const surfaces = Array.isArray(entry.surfaces) ? entry.surfaces : [...TILE_SURFACES];
