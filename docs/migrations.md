@@ -116,3 +116,15 @@ DETACH DATABASE retired;
 Recreate any saved indexes for the restored tables in the same transaction. The archive is for row recovery.
 A downgrade to 3.x requires a separate, full pre-migration backup of a schema that build supports. Paths in
 the archived rows may refer to files outside SQLite, such as media variants or peer chunks.
+
+## `server.db` v18 - private message payloads (C24d, DEC-1)
+
+Migration 18 adds `message_payloads` with a composite foreign key to `messages(botId, msgId)`.
+Deleting a parent cascades to its payload. Each verified message can store the codec version,
+the parent hash and the sparse JSON residual. Existing messages have no payload after migration.
+C24h owns backfill, and C24e owns the combined production write.
+
+The writer validates each payload against its fitted parent in the same transaction and flushes
+payload writes before acknowledgement. Full backups include the table. A conversations-only backup
+copies payload rows after their parent rows from the same read transaction when the source has
+the table. Pre-v18 sources remain readable, and whole-server restore still refuses conversations-only backups.
