@@ -13,8 +13,7 @@
 //
 // esbuild is NOT imported here, and not loaded in this process either: its module checks `new TextEncoder().encode("") instanceof Uint8Array`
 // while loading and throws under jsdom (a vitest `@vitest-environment jsdom` file that imports fe-build-manifest.mjs, then calls
-// feBuildManifestFile). `shellInputs` runs the build in a child node process (`ESBUILD_INPUTS_SCRIPT`); this file only resolves the
-// path of the package (no load), so importing it has no esbuild side effect and `shellInputs` works in any test environment.
+// feBuildManifestFile). Standalone calls to `shellInputs` build in a child node process; renderer builds pass in their metafile paths.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -104,17 +103,18 @@ export function shellAssetPaths(repoRoot) {
 }
 
 /**
- * The files the shell is made of: what the desktop renderer build reads (esbuild's metafile inputs for SHELL_ENTRIES)
- * plus its non-code files (`shellAssetPaths`), as sorted repo-relative paths, without plugin sources, node_modules and
- * anything outside the repository. Read from the working tree under `repoRoot`; an entry that is not there is skipped (a scratch root
- * has none), a build error throws.
+ * The shell files, sorted and repo-relative, without plugin sources, node_modules or paths outside the repo.
+ * Renderer builds pass esbuild's metafile input paths relative to the real repo root. Standalone callers discover
+ * the inputs from SHELL_ENTRIES. A scratch root with neither entry still returns an empty list.
  */
-export function shellInputs(repoRoot) {
-  const cwd = realpathSync.native(repoRoot); // esbuild names files by real path: relative to a typed /var/... they would be "../../private/var/..."
-  const entryPoints = SHELL_ENTRIES.map((entry) => join(cwd, entry)).filter((entry) => existsSync(entry));
-  if (entryPoints.length === 0) return [];
-  const inputs = buildInputs({ entryPoints, absWorkingDir: cwd, outdir: join(cwd, "unused-output"), write: false, metafile: true, bundle: true, format: "iife",
-    jsx: "automatic", target: ["chrome130"], nodePaths: [join(cwd, "desktop/node_modules")], logLevel: "silent", logOverride: { "empty-glob": "silent" } });
+export function shellInputs(repoRoot, inputs) {
+  const cwd = realpathSync.native(repoRoot); // esbuild names files relative to the real path (e.g. /private/var instead of /var).
+  if (inputs === undefined) {
+    const entryPoints = SHELL_ENTRIES.map((entry) => join(cwd, entry)).filter((entry) => existsSync(entry));
+    if (entryPoints.length === 0) return [];
+    inputs = buildInputs({ entryPoints, absWorkingDir: cwd, outdir: join(cwd, "unused-output"), write: false, metafile: true, bundle: true, format: "iife",
+      jsx: "automatic", target: ["chrome130"], nodePaths: [join(cwd, "desktop/node_modules")], logLevel: "silent", logOverride: { "empty-glob": "silent" } });
+  }
   const paths = inputs.filter((path) => !path.startsWith("<")).map((path) => path.replaceAll("\\", "/"))
     .filter((path) => !path.startsWith("../") && !path.includes("node_modules/") && !isPluginSourcePath(path));
   return [...new Set([...paths, ...shellAssetPaths(cwd)])].sort();
