@@ -19,6 +19,17 @@ interface InProcessOptions {
   env?: Readonly<Record<string, string>>;
 }
 
+// These settings bypass coreProcessOptions and read the worker's process.env.
+const processEnvOnly = [
+  "BOTLING_MONITOR_GRACE_MS",
+  "BOTLING_GIT_PATH",
+  "BOTLING_PLAIN_SHELL",
+  "BOTLING_AGY_ACP_PATH",
+  "BOTLING_CLAUDE_PATH",
+  "BOTLING_CODEX_PATH",
+  "BOTLING_APP_VERSION",
+];
+
 // Core configures Note, browser and reply-tag hooks for one core per process.
 // Vitest isolates files. Within a file a core must stop before another starts.
 let running = false;
@@ -32,7 +43,12 @@ function resetHooks() {
 
 export function startCoreInProcess({ dataDir, engine, plugins, env }: InProcessOptions) {
   if (running) throw new Error("Stop the previous in-process core before starting another.");
+  const unsupported = env && processEnvOnly.filter((key) => Object.hasOwn(env, key));
+  if (unsupported?.length) {
+    throw new Error(`In-process core cannot override process.env keys: ${unsupported.join(", ")}.`);
+  }
   let receive: ((message: unknown) => void) | undefined;
+  const deliver = (message: unknown) => receive?.(structuredClone(message));
   const pending = new Set<string>();
   let closed = false;
   const client = new Client({
@@ -43,9 +59,9 @@ export function startCoreInProcess({ dataDir, engine, plugins, env }: InProcessO
     },
     post(message) {
       // Client is the only caller of this bridge. Core.receive still validates every envelope.
-      const envelope = message as Inbound;
+      const envelope = structuredClone(message) as Inbound;
       if (closed) {
-        if ("id" in envelope) receive?.(errorResponse(envelope.id, { code: "cancelled", message: "The core has stopped." }));
+        if ("id" in envelope) deliver(errorResponse(envelope.id, { code: "cancelled", message: "The core has stopped." }));
         return;
       }
       if ("id" in envelope) pending.add(envelope.id);
@@ -71,7 +87,7 @@ export function startCoreInProcess({ dataDir, engine, plugins, env }: InProcessO
     app: null,
     emit(message) {
       if ("id" in message) pending.delete(message.id);
-      receive?.(message);
+      deliver(message);
     },
   });
 
