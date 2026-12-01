@@ -90,6 +90,41 @@ it("continues startup when the synthetic trace cannot open", async () => {
   expect(events).toEqual([...APP_SETUP, "recovery.done", "open trace", "trace failed: Error: cannot open", ...SHELL_SETUP]);
 });
 
+it("ignores values returned by ordinary startup steps", async () => {
+  const events: string[] = [];
+  const done = runStartup([
+    { kind: "run", run: () => events.push("number") },
+    { kind: "run", run: () => {
+      events.push("timer");
+      const handle = setTimeout(() => {}, 0);
+      clearTimeout(handle);
+      return handle;
+    } },
+    { kind: "run", run: () => events.push("continue") },
+  ])();
+
+  expect(events).toEqual(["number", "timer", "continue"]);
+  await done;
+});
+
+it("rejects a failing ordinary step and leaves later steps untouched", async () => {
+  const next = vi.fn();
+  const ready = runStartup([
+    { kind: "run", run: () => { throw new Error("startup failed"); } },
+    { kind: "run", run: next },
+  ]);
+  await expect(ready()).rejects.toThrow("startup failed");
+  expect(next).not.toHaveBeenCalled();
+});
+
+it("forces a hidden window even if a caller includes a visible option", () => {
+  class Window {
+    constructor(readonly options: BrowserWindowConstructorOptions) {}
+  }
+  const requested = { show: true, width: 800 };
+  expect(createHiddenWindow(Window, requested).options).toEqual({ show: false, width: 800 });
+});
+
 function fakeSession() {
   return {
     setPermissionRequestHandler: vi.fn<Session["setPermissionRequestHandler"]>(),
@@ -104,7 +139,8 @@ it("installs request, check and download guards once per hardened session", () =
   const origin = "app://botling/index.html";
   const owner = { getURL: () => origin } as WebContents;
   const foreign = { getURL: () => origin } as WebContents;
-  const harden = createSessionHardener((contents) => contents === owner, permissionAllowed, vi.fn());
+  const note = vi.fn();
+  const harden = createSessionHardener((contents) => contents === owner, permissionAllowed, note);
 
   const firstSession = first as unknown as Session;
   harden(firstSession);
@@ -129,4 +165,6 @@ it("installs request, check and download guards once per hardened session", () =
     download({ preventDefault });
     expect(preventDefault).toHaveBeenCalledOnce();
   }
+  const logged = [["denied permission fullscreen for " + origin], ["blocked a download"]];
+  expect(note.mock.calls).toEqual([...logged, ...logged]);
 });

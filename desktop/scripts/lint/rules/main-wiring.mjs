@@ -1,6 +1,7 @@
 // Main-process wiring that tests used to assert by reading main.ts as text (T2a/T2b "Move to lint"). Precise text matches on
-// comment-stripped source, keyed `<check>`; a missing anchor counts as a violation. Not an AST: see renderer-wiring.mjs.
+// comment-stripped source, keyed by check name. Startup registration checks use top-level AST statements.
 import { fileAt, lineOf, makeResult, matching, stripComments } from "../lib.mjs";
+import { syntaxOf } from "./hub-members.mjs";
 
 const M = "desktop/src/main/main.ts";
 const STARTUP = "desktop/src/main/startup.ts";
@@ -10,6 +11,43 @@ const BROWSER_HOST = "desktop/src/main/browser-host.ts";
 // Checks reported but not failing while another card moves the code they read: { key: "<card>" }. Empty: card F3 (commands out of
 // main.ts) is merged and every check here holds on the merged tree, so they fail like the rest.
 const PENDING = {};
+
+function checkStartupWiring(main, fail) {
+  const { source } = syntaxOf(main);
+  const statements = source.statements.map((statement) => stripComments(statement.getText(source)));
+  const ready = statements.findIndex((statement) => /^app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(statement));
+  if (ready === -1) return; // settings-after-core-start already reports the missing ready handler.
+
+  const beforeReady = statements.slice(0, ready);
+  const registrations = [
+    [/^if\s*\(!shotMode\s*&&\s*!app\.requestSingleInstanceLock\(\{\s*dataDir\s*\}\)\)/, "the single-instance lock"],
+    [/^registerChatDiagramIpc\(/, "chat diagram IPC"],
+    [/^installShellStorageIpc\(/, "shell storage IPC"],
+    [/^app\.on\("web-contents-created",/, "the web contents guard"],
+  ];
+  for (const [pattern, name] of registrations) {
+    if (!beforeReady.some((statement) => pattern.test(statement))) fail("startup-before-ready", M, 1, name + " must register before app.whenReady()");
+  }
+  const schemes = beforeReady.find((statement) => /^protocol\.registerSchemesAsPrivileged\(/.test(statement));
+  if (!schemes) fail("startup-before-ready", M, 1, "protocol schemes must register before app.whenReady()");
+  else if (!/\{\s*scheme:\s*"app",\s*privileges:\s*\{[^{}]*\bsecure:\s*true\b/.test(schemes)) {
+    fail("startup-secure-scheme", M, 1, "the app protocol scheme must be secure");
+  }
+
+  const handler = statements[ready];
+  const inputs = [
+    [/\bsession(?:\s*:\s*session)?\s*,/, "Electron's session"],
+    [/\bhardenSession(?:\s*:\s*(?:hardenSession|createSessionHardener\(ownedContents,\s*permissionAllowed,\s*note\)))?\s*,/, "the session hardener"],
+    [/\bserveApp(?:\s*:\s*serveApp)?\s*,/, "the app protocol handler"],
+    [/\bstartShot:\s*shotMode\s*\?\s*startShot\s*:\s*undefined\s*,/, "the shot-mode callback"],
+    [/\bcore(?:\s*:\s*core)?\s*,/, "the core client"],
+    [/\bregisterActivate:\s*\(\)\s*=>\s*\{\s*app\.on\("activate",\s*\(\)\s*=>\s*\{\s*if\s*\(!mainWindow\)\s*createWindow\(\);\s*\}\);?\s*\}/, "the activate callback guarded by mainWindow"],
+    [/\bassign:\s*\((\w+)\)\s*=>\s*\{\s*traceWriter\s*=\s*\1\s*;\s*\}/, "the trace writer assignment"],
+  ];
+  for (const [pattern, name] of inputs) {
+    if (!pattern.test(handler)) fail("startup-plan-input", M, 1, "the startup plan must receive " + name);
+  }
+}
 
 export default {
   id: "main-wiring",
@@ -45,6 +83,8 @@ export default {
       const saved = text.indexOf("function applySavedSettings");
       const savedBody = saved === -1 ? "" : text.slice(saved, matching(text, text.indexOf("{", saved)) + 1);
       if (!savedBody.includes('type: "settings.get"') || !savedBody.includes("applyAppTheme(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'applySavedSettings must send { type: "settings.get" } and call applyAppTheme(');
+
+      checkStartupWiring(main, fail);
 
       // The native chat view paints with the window: on creation and on every change of the look.
       const paint = text.indexOf("function paintBackgrounds");

@@ -58,9 +58,11 @@ interface TraceSetup<T> {
   failed: (error: unknown) => void;
 }
 
-type StartupStep<T> = () => void | false | TraceSetup<T>;
+type StartupStep<T> =
+  | { kind: "run" | "stop"; run: () => void }
+  | { kind: "trace"; trace: TraceSetup<T> };
 
-export function prepareApp({ markReady, applyMenu, nativeTheme, paintBackgrounds, session, hardenSession, serveApp }: AppSetup) {
+function prepareApp({ markReady, applyMenu, nativeTheme, paintBackgrounds, session, hardenSession, serveApp }: AppSetup) {
   markReady();
   applyMenu();
   // The saved appearance arrives after the core starts. Until then pages and frames follow the dark default.
@@ -71,19 +73,7 @@ export function prepareApp({ markReady, applyMenu, nativeTheme, paintBackgrounds
   serveApp();
 }
 
-export function startComponentShot(startShot: AppSetup["startShot"]): false | void {
-  if (startShot) {
-    startShot();
-    return false;
-  }
-}
-
-export function recoverShell<T>(markRecovered: () => void, trace: TraceSetup<T> | undefined): TraceSetup<T> | undefined {
-  markRecovered();
-  return trace;
-}
-
-export function openShell({ registerActivate, markCoreStart, core, applySavedSettings, createWindow }: ShellSetup) {
+function openShell({ registerActivate, markCoreStart, core, applySavedSettings, createWindow }: ShellSetup) {
   registerActivate();
   markCoreStart();
   core.start();
@@ -93,27 +83,31 @@ export function openShell({ registerActivate, markCoreStart, core, applySavedSet
 }
 
 export function startupPlan<T>(appSetup: AppSetup, shellSetup: ShellSetup, trace: TraceSetup<T> | undefined): StartupStep<T>[] {
+  const { startShot } = appSetup;
   return [
-    () => prepareApp(appSetup),
-    () => startComponentShot(appSetup.startShot),
-    () => recoverShell(shellSetup.markRecovered, trace),
-    () => openShell(shellSetup),
-    shellSetup.scheduleReleaseChecks,
+    { kind: "run", run: () => prepareApp(appSetup) },
+    ...(startShot ? [{ kind: "stop", run: startShot } as const] : []),
+    { kind: "run", run: shellSetup.markRecovered },
+    ...(trace ? [{ kind: "trace", trace } as const] : []),
+    { kind: "run", run: () => openShell(shellSetup) },
+    { kind: "run", run: shellSetup.scheduleReleaseChecks },
   ];
 }
 
 export function runStartup<T>(plan: readonly StartupStep<T>[]): () => Promise<void> {
   return async () => {
     for (const step of plan) {
-      const result = step();
-      if (result === false) return;
-      // Preserve the only suspension in the ready handler, and only in synthetic trace mode.
-      if (result) {
+      if (step.kind === "trace") {
+        // Preserve the only suspension in the ready handler, and only in synthetic trace mode.
+        const { trace } = step;
         try {
-          result.assign(await result.open());
+          trace.assign(await trace.open());
         } catch (error) {
-          result.failed(error);
+          trace.failed(error);
         }
+      } else {
+        step.run();
+        if (step.kind === "stop") return;
       }
     }
   };
