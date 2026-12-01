@@ -2,6 +2,7 @@
 // runs in its own BEGIN IMMEDIATE … COMMIT, so a crash during a migration leaves the previous version intact.
 // A migration is never edited once released: add the next one.
 import { randomUUID } from "node:crypto";
+import { legacyReservationsMigration } from "./migrations/v17-legacy-reservations";
 import type { Db } from "./sqlite";
 
 export interface Migration {
@@ -370,19 +371,7 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec(V15);
     },
   },
-  {
-    version: 16,
-    description: "in-progress replay-protected legacy slots",
-    up(db) {
-      db.exec(`
-        CREATE TABLE legacy_reservations (
-          origin TEXT NOT NULL, originEpoch TEXT NOT NULL, target TEXT NOT NULL,
-          n INTEGER NOT NULL, cmdHash TEXT NOT NULL,
-          PRIMARY KEY (origin, originEpoch, target, n)
-        ) WITHOUT ROWID;
-      `);
-    },
-  },
+  legacyReservationsMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
