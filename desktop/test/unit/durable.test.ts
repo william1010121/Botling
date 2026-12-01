@@ -1,9 +1,13 @@
 // Atomic-file locks: a lock left by a dead process is broken; a live holder's is respected.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withFileLock, writeFileAtomic } from "../../src/core/durable/atomic";
 import { tempDir } from "../helpers";
+
+vi.mock("node:fs", async (original) => ({ ...await original<typeof fs>() }));
+afterEach(() => vi.restoreAllMocks());
 
 describe("durable file locks", () => {
   it("a lock left by a dead process is broken; a live holder's is respected", () => {
@@ -17,6 +21,50 @@ describe("durable file locks", () => {
 });
 
 describe("durable file writes", () => {
+  it.each([
+    { boundary: "writeSync", cleanupFailure: "none" },
+    { boundary: "fsyncSync", cleanupFailure: "none" },
+    { boundary: "closeSync", cleanupFailure: "none" },
+    { boundary: "writeSync", cleanupFailure: "closeSync" },
+    { boundary: "writeSync", cleanupFailure: "rmSync" },
+  ] as const)("preserves the original $boundary error (cleanup failure: $cleanupFailure)", (scenario) => {
+    const dir = tempDir("durable-write-failure");
+    const target = join(dir, "settings.json");
+    const committed = Buffer.from([0, 0xff, 0x41]);
+    writeFileSync(target, committed);
+    const failure = Object.assign(new Error("disk full"), { code: "ENOSPC" });
+    const open = vi.spyOn(fs, "openSync");
+    const realClose = fs.closeSync;
+    const close = vi.spyOn(fs, "closeSync");
+    if (scenario.boundary !== "closeSync") {
+      vi.spyOn(fs, scenario.boundary).mockImplementationOnce(() => { throw failure; });
+    }
+
+    if (scenario.boundary === "closeSync" || scenario.cleanupFailure === "closeSync") {
+      const closeFailure = scenario.boundary === "closeSync" ? failure : new Error("close failed");
+      close.mockImplementationOnce((fd) => {
+        realClose(fd);
+        throw closeFailure;
+      });
+    }
+    if (scenario.cleanupFailure === "rmSync") {
+      vi.spyOn(fs, "rmSync").mockImplementationOnce(() => { throw new Error("removal failed"); });
+    }
+
+    let thrown: unknown;
+    try { writeFileAtomic(target, "replacement"); } catch (error) { thrown = error; }
+
+    expect(thrown).toBe(failure);
+    expect(open.mock.results).toEqual([{ type: "return", value: expect.any(Number) }]);
+    expect(close).toHaveBeenCalledExactlyOnceWith(open.mock.results[0]?.value);
+    expect(readFileSync(target)).toEqual(committed);
+    const staged = readdirSync(dir).filter((name) => name.endsWith(".tmp"));
+    expect(staged).toHaveLength(scenario.cleanupFailure === "rmSync" ? 1 : 0);
+    if (scenario.cleanupFailure === "rmSync") {
+      expect(fs.rmSync).toHaveBeenCalledOnce();
+    }
+  });
+
   it("replaces a target symlink without modifying its referent", () => {
     const dir = tempDir("durable-symlink");
     const target = join(dir, "settings.json");
@@ -35,9 +83,13 @@ describe("durable file writes", () => {
     const dir = tempDir("durable-rename");
     const target = join(dir, "settings.json");
     mkdirSync(target);
+    const open = vi.spyOn(fs, "openSync");
+    const close = vi.spyOn(fs, "closeSync");
 
     expect(() => writeFileAtomic(target, "replacement")).toThrow();
 
+    expect(open.mock.results).toEqual([{ type: "return", value: expect.any(Number) }]);
+    expect(close).toHaveBeenCalledExactlyOnceWith(open.mock.results[0]?.value);
     expect(readdirSync(dir)).toEqual(["settings.json"]);
     expect(lstatSync(target).isDirectory()).toBe(true);
   });
