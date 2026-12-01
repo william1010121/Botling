@@ -2,17 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { errorText, ignore, ignoredCounts } from "../../src/core/error-text";
 
 describe("errorText", () => {
-  it.each([
-    { label: "Error", value: new Error("錯誤\r\n🙂\0"), expected: "錯誤\r\n🙂\0" },
-    { label: "empty Error message", value: new Error(""), expected: "" },
-    { label: "string", value: " raw\ntext ", expected: " raw\ntext " },
-    { label: "null", value: null, expected: "null" },
-    { label: "undefined", value: undefined, expected: "undefined" },
-    { label: "object without a message", value: {}, expected: "[object Object]" },
-    { label: "numeric message", value: { message: 0 }, expected: "0" },
-    { label: "null message", value: { message: null, toString: () => "object text" }, expected: "object text" },
-    { label: "symbol", value: Symbol("error"), expected: "Symbol(error)" },
-  ])("preserves the string for $label", ({ value, expected }) => {
+  it.each<[label: string, value: unknown, expected: string]>([
+    ["Error", new Error("錯誤\r\n🙂\0"), "錯誤\r\n🙂\0"],
+    ["empty Error message", new Error(""), ""],
+    ["string", " raw\ntext ", " raw\ntext "],
+    ["null", null, "null"],
+    ["undefined", undefined, "undefined"],
+    ["object without a message", {}, "[object Object]"],
+    ["numeric message", { message: 0 }, "0"],
+    ["null message", { message: null, toString: () => "object text" }, "object text"],
+    ["symbol", Symbol("error"), "Symbol(error)"],
+  ])("preserves the string for %s", (_label, value, expected) => {
     expect(errorText(value)).toBe(expected);
   });
 
