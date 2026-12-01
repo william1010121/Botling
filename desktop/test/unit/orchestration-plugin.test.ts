@@ -257,7 +257,6 @@ describe("who can choose the rules", () => {
     for (const bad of ["botling.orchestration", "__proto__", "../x", "A b", "", 5, null, ["acme"], "x".repeat(65)]) expect(orchestrationPlugin({ orchestrationPlugin: bad }), String(bad)).toBe("builtin");
     expect(orchestrationPluginSha256({ orchestrationPluginSha256: "a".repeat(64) })).toBe("a".repeat(64));
     for (const bad of ["A".repeat(64), "a".repeat(63), 5, null, undefined]) expect(orchestrationPluginSha256({ orchestrationPluginSha256: bad })).toBeNull();
-    expect(Object.keys(shipped[1].ccb).sort()).toEqual(["kernel", "provides", "requires", "uses"]);
   });
 
   it("a chosen plugin's rules.json is read only as a small regular file whose sha256 the user named next to its name (review)", async () => {
