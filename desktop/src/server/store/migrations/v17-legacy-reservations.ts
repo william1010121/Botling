@@ -6,10 +6,11 @@ export const legacyReservationsMigration: Migration = {
   up(db) {
     db.exec(`
       CREATE TABLE legacy_reservations (
+        id INTEGER PRIMARY KEY,
         origin TEXT NOT NULL, originEpoch TEXT NOT NULL, target TEXT NOT NULL,
         n INTEGER NOT NULL, cmdHash TEXT NOT NULL,
-        PRIMARY KEY (origin, originEpoch, target, n)
-      ) WITHOUT ROWID;
+        UNIQUE (origin, originEpoch, target, n)
+      );
     `);
   },
 };

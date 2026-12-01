@@ -411,5 +411,9 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
     }
     applied.push(migration.version);
   }
+  if (migrations.includes(legacyReservationsMigration)
+    && !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_reservations'").get()) {
+    throw new Error("Could not open server.db: required migration v17 did not create legacy_reservations.");
+  }
   return applied;
 }

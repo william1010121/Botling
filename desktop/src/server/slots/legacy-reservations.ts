@@ -1,6 +1,6 @@
 // A compact, durable fence for a legacy handler's external effects. The slot's regular receipt takes over once
 // the queue advances. All operations run on the server writer's transaction; nothing here stores plugin inputs or outputs.
-import type { Slot } from "../../protocol";
+import { Slot } from "../../protocol";
 import type { Db } from "../store";
 import type { QueueRef } from "./tables";
 
@@ -13,10 +13,17 @@ export function legacyReservation(tx: Db, slot: Slot): string | undefined {
   return row && String(row.cmdHash);
 }
 
-/** Unresolved fences are never evicted to make room: forgetting one could run the effect again. */
+export function legacyReservationsFull(tx: Db): boolean {
+  const row = tx.prepare("SELECT COUNT(*) AS count FROM legacy_reservations").get()!;
+  return Number(row.count) >= LEGACY_RESERVATION_LIMIT;
+}
+
+export function oldestLegacyReservations(tx: Db): { slot: Slot; hash: string }[] {
+  return tx.prepare("SELECT origin, originEpoch, target, n, cmdHash FROM legacy_reservations ORDER BY id").all()
+    .map(({ cmdHash, ...slot }) => ({ slot: Slot.parse(slot), hash: String(cmdHash) }));
+}
+
 export function insertLegacyReservation(tx: Db, slot: Slot, hash: string): void {
-  const count = tx.prepare("SELECT COUNT(*) AS count FROM legacy_reservations").get()!;
-  if (Number(count.count) >= LEGACY_RESERVATION_LIMIT) throw new Error("The server has too many unfinished legacy commands.");
   tx.prepare("INSERT INTO legacy_reservations (origin, originEpoch, target, n, cmdHash) VALUES (?, ?, ?, ?, ?)")
     .run(slot.origin, slot.originEpoch, slot.target, slot.n, hash);
 }

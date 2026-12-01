@@ -9,7 +9,7 @@ import {
   LEGACY_OUTCOME_UNKNOWN, LEGACY_RESERVATION_LIMIT, legacyReservation,
 } from "../../src/server/slots/legacy-reservations";
 import { cmdHash } from "../../src/server/slots";
-import { durabilityGate, migrate, openWriterDb, Writer, type BatchInfo, type Db } from "../../src/server/store";
+import { durabilityGate, migrate, openServerStore, openWriterDb, Writer, type BatchInfo, type Db } from "../../src/server/store";
 import { entriesOf, harness, outcomeOf, type Harness } from "./server-intents-harness";
 import { EPOCH_A, memoryStore } from "./server-slots-harness";
 
@@ -79,18 +79,33 @@ it.each(cases)("%s survives a restart after the handler ran but its receipt fail
   const db = openWriterDb(file);
   migrate(db);
   const batches: BatchInfo[] = [];
-  const writer = new Writer(db, { durability: durabilityGate(db), onBatch: (batch) => batches.push(batch) });
+  const gate = durabilityGate(db);
+  const admissionMarks: boolean[] = [];
+  const writer = new Writer(db, {
+    durability: gate,
+    beforeCommit: () => {
+      if (reservationCount(db) > 0) admissionMarks.push(gate.marked());
+    },
+    onBatch: (batch) => batches.push(batch),
+  });
   const h = await start({ db, writer, slots: new Map() });
   const body = bodyOf(h, cmd);
+  let atDispatch: { batch?: BatchInfo; hash?: string; marked?: boolean } | undefined;
   const run = vi.spyOn(h.engine, "run").mockImplementation(async () => {
-    // This is the point at which the external handler begins. Its fence is already flushed.
-    expect(batches.at(-1)).toMatchObject({ committed: true, durable: true });
-    expect(legacyReservation(db, body.slot)).toBe(cmdHash({ cmd, ...options }));
+    atDispatch = {
+      batch: batches.at(-1), hash: legacyReservation(db, body.slot), marked: admissionMarks.at(-1),
+    };
     return { result: "external effect happened" };
   });
   failReceipt(db);
 
   await expect(h.runtime.receive(body, options)).rejects.toThrow("injected receipt failure");
+  // Assert outside the handler: LegacyApply catches exceptions thrown by the handler itself.
+  expect(atDispatch).toMatchObject({
+    batch: { committed: true, durable: true, size: 1 },
+    hash: cmdHash({ cmd, ...options }),
+    marked: true,
+  });
   expect(run).toHaveBeenCalledTimes(1);
   expect(reservationCount(db)).toBe(1);
   h.close();
@@ -100,6 +115,8 @@ it.each(cases)("%s survives a restart after the handler ran but its receipt fail
   const reopened = openWriterDb(file); // The TEMP failure trigger is gone. Only the durable fence survives.
   const h2 = await start({ db: reopened, writer: new Writer(reopened), slots: new Map() });
   const rerun = vi.spyOn(h2.engine, "run");
+  expect(reservationCount(reopened)).toBe(0);
+  expect(await h2.runtime.scope.submit((tx) => h2.runtime.slots.next(tx, body.slot))).toBe(2);
   const conflict = await h2.runtime.receive(body, { scope: "admin" }); // Caller scope is part of the hash.
   expect(outcomeOf(conflict)).toEqual({ kind: "refused", reason: "slot conflict" });
   expect(outcomeOf(await h2.runtime.receive(body, options))).toEqual(unknownOutcome);
@@ -169,25 +186,101 @@ it("evicts a reservation when a later floor skips it, with no second effect on r
   expect(run).toHaveBeenCalledTimes(2);
 });
 
-it("caps reservations, evicts a settled fence and admits a fresh command after space is freed", async () => {
-  const h = await start();
-  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
+async function seedReservations(h: Harness): Promise<CmdBody[]> {
+  // The insertion order intentionally differs from the lexical origin order.
+  const bodies = Array.from({ length: LEGACY_RESERVATION_LIMIT }, (_, index) =>
+    bodyOf(h, call, 1, 1, `old-${LEGACY_RESERVATION_LIMIT - index}`));
   const hash = cmdHash({ cmd: call, ...options });
   await h.writer.submit((tx) => {
-    const seed = tx.prepare("INSERT INTO legacy_reservations VALUES (?, ?, ?, 1, ?)");
-    for (let i = 0; i < LEGACY_RESERVATION_LIMIT; i += 1) seed.run(`old-${i}`, EPOCH_A, h.serverStream, hash);
+    const seed = tx.prepare("INSERT INTO legacy_reservations (origin, originEpoch, target, n, cmdHash) VALUES (?, ?, ?, 1, ?)");
+    for (const { slot } of bodies) seed.run(slot.origin, slot.originEpoch, slot.target, hash);
   });
-  const fresh = bodyOf(h, call);
-  await expect(h.runtime.receive(fresh, options)).rejects.toThrow("too many unfinished legacy commands");
-  expect(run).not.toHaveBeenCalled();
+  return bodies;
+}
+
+it.each([false, true])("reclaims the oldest idle reservation at capacity (oldest is active: %s)", async (oldestIsActive) => {
+  const h = await start();
+  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
+  const [oldest, second, younger] = await seedReservations(h);
   expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT);
-  const oldest = bodyOf(h, call, 1, 1, "old-0");
-  expect(outcomeOf(await h.runtime.receive(oldest, options))).toEqual(unknownOutcome);
-  expect(legacyReservation(h.db, oldest.slot)).toBeUndefined();
-  expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT - 1);
-  expect(outcomeOf(await h.runtime.receive(fresh, options))).toMatchObject({ kind: "applied" });
-  expect(outcomeOf(await h.runtime.receive(oldest, options))).toEqual(unknownOutcome);
+  const finish = oldestIsActive ? h.runtime.slots.begin(oldest.slot, cmdHash({ cmd: call, ...options })) : undefined;
+  try {
+    const reclaimed = oldestIsActive ? second : oldest;
+    const untouched = oldestIsActive ? oldest : second;
+    const fresh = bodyOf(h, call, 1, 1, "new-origin");
+    expect(outcomeOf(await h.runtime.receive(fresh, options))).toMatchObject({ kind: "applied" });
+    expect(await h.runtime.scope.submit((tx) => h.runtime.slots.next(tx, fresh.slot))).toBe(2);
+    expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT - 1);
+    expect(legacyReservation(h.db, untouched.slot)).toBeDefined();
+    expect(legacyReservation(h.db, younger.slot)).toBeDefined();
+    expect(legacyReservation(h.db, reclaimed.slot)).toBeUndefined();
+    expect(outcomeOf(await h.runtime.receive(reclaimed, options))).toEqual(unknownOutcome);
+    expect(run).toHaveBeenCalledTimes(1);
+  } finally {
+    finish?.("not run");
+  }
+});
+
+it("stores a refusal when all reservations are active and continues the new origin's FIFO queue", async () => {
+  const h = await start();
+  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
+  const bodies = await seedReservations(h);
+  const hash = cmdHash({ cmd: call, ...options });
+  const finishes = bodies.map(({ slot }) => h.runtime.slots.begin(slot, hash));
+  try {
+    const body = bodyOf(h, call);
+    const refused = { kind: "refused", reason: "invalid", detail: "The server has too many unfinished legacy commands." };
+    const reply = vi.fn();
+    expect(outcomeOf(await h.runtime.receive(body, { ...options, reply }))).toEqual(refused);
+    expect(reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: refused, seq: expect.any(Number) }));
+    expect(reservationCount(h.db)).toBe(LEGACY_RESERVATION_LIMIT);
+    expect(outcomeOf(await h.runtime.receive(body, options))).toEqual(refused);
+    expect(run).not.toHaveBeenCalled();
+    const next = bodyOf(h, { type: "plugins.enable", name: "note", enabled: true }, 2);
+    expect(outcomeOf(await h.runtime.receive(next, options))).toMatchObject({ kind: "applied" });
+    expect(run).toHaveBeenCalledExactlyOnceWith(next.cmd);
+  } finally {
+    for (const finish of finishes) finish("not run");
+  }
+});
+
+it.each(cases)("%s does not reserve or run on the wrong target", async (_type, cmd) => {
+  const h = await start();
+  const run = vi.spyOn(h.engine, "run");
+  const body = bodyOf(h, cmd);
+  const wrongTarget = { ...body, slot: { ...body.slot, target: "bot:B2" } };
+  expect(outcomeOf(await h.runtime.receive(wrongTarget, options))).toMatchObject({ kind: "refused", reason: "invalid" });
+  const weakScope = { ...wrongTarget, slot: { ...wrongTarget.slot, n: 2 } };
+  expect(outcomeOf(await h.runtime.receive(weakScope, { scope: "reply" }))).toMatchObject({ kind: "refused", reason: "scope" });
+  expect(reservationCount(h.db)).toBe(0);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("settles D59 cancel in the same runtime after the handler receipt fails", async () => {
+  const h = await start();
+  const run = vi.spyOn(h.engine, "run").mockResolvedValue({ result: true });
+  const body = bodyOf(h, call);
+  failReceipt(h.db);
+  await expect(h.runtime.receive(body, options)).rejects.toThrow("injected receipt failure");
+  h.db.exec("DROP TRIGGER fail_legacy_receipt");
+  expect(h.runtime.slots.begunCount(body.slot)).toBe(0);
+  expect(await h.runtime.slots.cancel(body.slot)).toMatchObject({ status: "too late", message: { outcome: unknownOutcome } });
+  expect(outcomeOf(await h.runtime.receive(body, options))).toEqual(unknownOutcome);
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("opens only when the required reservation table is present", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "botling-legacy-replay-open-"));
+  dirs.push(dir);
+  const store = await openServerStore(dir, { compaction: false });
+  try {
+    expect(await store.submit((tx) => reservationCount(tx))).toBe(0);
+    await store.submit((tx) => tx.exec("DROP TABLE legacy_reservations"));
+  } finally {
+    await store.close();
+  }
+  // The file still reports the latest schema version, so migration cannot silently recreate the table.
+  await expect(openServerStore(dir, { compaction: false })).rejects.toThrow("required migration v17 did not create legacy_reservations");
 });
 
 it("refuses without an accepted scope or a committed reservation; a cancelled slot never runs", async () => {

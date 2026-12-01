@@ -45,7 +45,7 @@ import { checkBasis, checkTarget, dbBasisReader, localOnly } from "./basis";
 import { grantAllows, pluginCommandNeedsGrant } from "./grant-check";
 import { cmdHash } from "./hash";
 import { keepResult } from "./kept-results";
-import { evictLegacyReservations, insertLegacyReservation, legacyReservation, LEGACY_OUTCOME_UNKNOWN } from "./legacy-reservations";
+import { evictLegacyReservations, insertLegacyReservation, legacyReservation, legacyReservationsFull, oldestLegacyReservations, LEGACY_OUTCOME_UNKNOWN } from "./legacy-reservations";
 import { addCancel, findReceipt, isCancelled, readNext, removeCancel, writeNext, writeReceipt, writeSkip, type QueueRef } from "./tables";
 import { SlotRefusal, type ApplyFn, type Audit, type Authorize, type BasisReader, type SlotLog } from "./types";
 
@@ -277,11 +277,50 @@ export class SlotEngine {
     return admit(tx, this.options.log, input, this.begun.get(queueKey(slot))?.get(slot.n)?.hash);
   }
 
-  /** Persist the fence before invoking a replay-protected handler. Any floor advance commits with the fence. */
-  reserveLegacy(tx: Db, context: CommandContext, slot: Slot, hash: string, skip: Skip | null): void {
+  /** Persist the fence before dispatch, or record a refusal when every reservation still has a live handler. */
+  reserveLegacy(tx: Db, context: CommandContext, slot: Slot, hash: string, skip: Skip | null): {
+    recovered?: Slot;
+    refusal?: CmdResultMessage;
+  } {
     if (skip) this.skipSlots(tx, queueOf(slot), skip);
+    let recovered: Slot | undefined;
+    if (legacyReservationsFull(tx)) {
+      [recovered] = this.recoverLegacyReservations(tx, 1);
+      if (!recovered) {
+        return { refusal: this.refuseLegacy(tx, slot, hash, "The server has too many unfinished legacy commands.") };
+      }
+    }
     insertLegacyReservation(tx, slot, hash);
     context.durable?.();
+    return { recovered };
+  }
+
+  /** At startup all reservations are orphaned. At capacity reclaim only as many as needed. */
+  recoverLegacyReservations(tx: Db, limit = Infinity): Slot[] {
+    const recovered: Slot[] = [];
+    for (const { slot, hash } of oldestLegacyReservations(tx)) {
+      if (this.begun.get(queueKey(slot))?.has(slot.n)) continue;
+      if (slot.n !== readNext(tx, slot)) continue;
+      this.refuseLegacy(tx, slot, hash, LEGACY_OUTCOME_UNKNOWN);
+      recovered.push(slot);
+      if (recovered.length >= limit) break;
+    }
+    return recovered;
+  }
+
+  /** Releases the in-memory queue after a committed recovery or capacity refusal moves its FIFO cursor. */
+  async advanceAfterLegacyRefusal(slot: Slot): Promise<void> {
+    const queue = queueOf(slot);
+    const next = slot.n + 1;
+    this.settleBelow(queue, next);
+    await this.pump(queue, next);
+  }
+
+  private refuseLegacy(tx: Db, slot: Slot, hash: string, detail: string): CmdResultMessage {
+    const outcome = { kind: "refused", reason: "invalid", detail } as const;
+    const { seq } = this.options.log.appendEntry(tx, slot.target, "cmd.refused", { slot, reason: outcome.reason, detail }, slot);
+    this.recordOutcome(tx, slot, hash, outcome, seq);
+    return this.result(tx, slot, outcome, seq);
   }
 
   /**
@@ -355,18 +394,13 @@ export class SlotEngine {
         if (begun) return { status: "begun", settled: begun.settled };
         const hash = legacyReservation(tx, slot);
         if (hash !== undefined) {
-          const outcome = { kind: "refused", reason: "invalid", detail: LEGACY_OUTCOME_UNKNOWN } as const;
-          const { seq } = this.options.log.appendEntry(tx, slot.target, "cmd.refused", { slot, reason: outcome.reason, detail: outcome.detail }, slot);
-          this.recordOutcome(tx, slot, hash, outcome, seq);
-          return { status: "recovered", message: this.result(tx, slot, outcome, seq) };
+          return { status: "recovered", message: this.refuseLegacy(tx, slot, hash, LEGACY_OUTCOME_UNKNOWN) };
         }
         addCancel(tx, slot);
         return { status: "cancelled ahead" };
       });
       if (decided.status === "recovered") {
-        const next = slot.n + 1;
-        this.settleBelow(queueOf(slot), next);
-        await this.pump(queueOf(slot), next);
+        await this.advanceAfterLegacyRefusal(slot);
         return { status: "too late", message: decided.message };
       }
       if (decided.status !== "begun") return decided;

@@ -113,6 +113,7 @@ export class IntentRuntime {
       const bots = this.options.engine.bots();
       for (const botId of bots) ensureBot(tx, botId);
       marks.lap(`ensure streams and rows of ${bots.length} bots`);
+      this.slots.recoverLegacyReservations(tx);
       const recovered = recoverEffects(this.scope, tx, this.now(), this.options.log, this.options.engine);
       marks.lap("recover effects");
       return recovered;

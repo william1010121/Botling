@@ -83,14 +83,21 @@ export class LegacyApply {
           if (refusal) return Promise.resolve<Ran>({ ok: false, detail: refusal.detail ?? refusal.reason });
           return this.run(body.cmd);
         } : undefined;
-        if (start) this.slots().reserveLegacy(tx, context, body.slot, hash, admitted.skip);
+        const reservation = start ? this.slots().reserveLegacy(tx, context, body.slot, hash, admitted.skip) : undefined;
+        if (reservation?.refusal) return { ...admitted, denied, start: undefined, refusal: reservation.refusal };
         // D59: marked begun in the transaction that found no cancel, so a cancel after this is too late, never noted.
         begun.end = this.slots().begin(body.slot, hash);
-        return { ...admitted, denied, start };
+        return { ...admitted, denied, start, recovered: reservation?.recovered };
       });
     } catch (error) {
       begun.end?.("not run");
       throw error;
+    }
+    if (admission.recovered) void this.slots().advanceAfterLegacyRefusal(admission.recovered);
+    if (admission.refusal) {
+      options.reply?.(admission.refusal);
+      await this.slots().advanceAfterLegacyRefusal(body.slot);
+      return { status: "result", message: admission.refusal, fresh: true };
     }
     if (admission.kind === "hold") return { status: "dropped" };
     if (admission.kind !== "ready" || admission.cancelled || admission.denied) return this.slots().receive(body, options);
