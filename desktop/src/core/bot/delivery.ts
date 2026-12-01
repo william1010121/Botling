@@ -1,6 +1,7 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
+import { capabilitiesOf } from "../agent/capabilities";
 import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -317,7 +318,9 @@ export class BotDelivery {
     const parts: string[] = [];
     if (brief && turn.origin === "app") {
       // Woken by the app (work the other head handed over): its wake briefing, then the note.
-      parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), words);
+      parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote());
+      if (this.owner.profile.workflow && capabilitiesOf(this.engine).launchPromptFixed) parts.push(recent(turn.userId));
+      parts.push(words);
     } else if (turn.origin === "app") {
       // B3: a routine's note no longer carries the project list. A warm main bot is told it here, once, unless a queued note already did.
       const list = turn.routine && !listTold && this.owner.profile.role === "main" ? this.wakeNote() : "";
@@ -339,9 +342,11 @@ export class BotDelivery {
     const wake = this.prompts().wake;
     if (this.engine === "claude") return wake;
     const parts = [wake];
-    let memory = "";
-    try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
-    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
+    if (!this.owner.profile.workflow) {
+      let memory = "";
+      try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
+      parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
+    }
     const history = recent(turn.userId);
     if (history) parts.push(historicalChatNote([...history].slice(-6_000).join("")));
     return parts.join("\n\n");

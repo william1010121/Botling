@@ -3,6 +3,13 @@ import { ContractId } from "./editor-card";
 import type { ModelEngine } from "./model-discovery";
 
 // Store only the goal and pointers into the core's validated pipeline ledger.
+export const WorkflowRun = z.strictObject({
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  outcome: z.enum(["completed", "failed", "stopped"]).optional(),
+});
+export type WorkflowRun = z.infer<typeof WorkflowRun>;
+
 const goalDraft = z.string().max(4_000);
 const revisionDraft = z.string().max(2_000).optional();
 const requestId = z.string().uuid();

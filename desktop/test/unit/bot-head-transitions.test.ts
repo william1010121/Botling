@@ -727,6 +727,15 @@ describe("tidying: set while it tidies, put back after", () => {
     expect(r.peek.head).toBeNull();
   });
 
+  it("puts an idle workflow head to sleep without sending a tidy turn", async () => {
+    const r = rig();
+    Object.assign(r.b.profile, { workflow: { startedAt: 1 } });
+    const head = r.peek.ensureHead();
+    await r.b.sleep({ tidyMs: 20 });
+    expect(head.sent).toEqual([]);
+    expect(head.running).toBe(false);
+  });
+
   it("sleep with no time to tidy still ends the head and leaves tidying off", async () => {
     const r = rig();
     const head = r.peek.ensureHead();

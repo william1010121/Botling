@@ -194,7 +194,7 @@ const isOffered = (other: BotView) => other.role === "main" || isMaintainer(othe
 
 /** The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot. A /discuss room (`ephemeral`) is never one. */
 export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: string[]; allMentions: string[] } {
-  const bots = allBots.filter((other) => !other.ephemeral);
+  const bots = allBots.filter((other) => !other.ephemeral && !other.workflow);
   const callable = bots.filter((other) => other.id !== bot.id);
   const first = callable.filter(isOffered);
   const rest = callable.filter((other) => !isOffered(other));

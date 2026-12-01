@@ -3,7 +3,7 @@
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import { workflowPanel } from "../pipeline-runner/panel";
 import type { PipelineOwner } from "../pipeline-runner/service";
-import { botCreated } from "../prompt-arch/notes";
+import { appNote, botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -208,20 +208,37 @@ export class CoreBots {
 
   /** The rows a project bot's subagent list shows for its sub bots: each opens as a chat with an input box. */
   subBotRows(parentId: string): SubagentRowView[] {
-    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => ({
-      id: profile.id, title: profile.name.slice(0, 400), status: "running" as const, head: "claude" as const, outputTokens: null,
-      startedAt: profile.createdAt ?? 0, endedAt: null, unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
-    }));
+    return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => {
+      const workflow = profile.workflow;
+      return {
+        id: profile.id, title: profile.name.slice(0, 400), status: workflow?.outcome ?? "running",
+        head: workflow ? this.bots.get(profile.id)?.engine ?? null : "claude", outputTokens: null,
+        startedAt: workflow?.startedAt ?? profile.createdAt ?? 0, endedAt: workflow?.endedAt ?? null,
+        unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
+      };
+    });
   }
 
-  /** The note a project bot wakes with when it has sub bots: who, and the progress file to read instead of waking them. */
+  /** A project bot wakes with progress-file references for sub bots and live status for active workflows. */
   subBotNote(profile: BotProfile): string {
-    return subBotBriefing(this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id)).map((sub) => {
+    const subs = this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id));
+    const progress = subBotBriefing(subs.filter((sub) => !sub.workflow).map((sub) => {
       const file = progressFile(profile.folder, sub.handoff ?? sub.id);
       let status: string | null = null;
       try { status = progressStatus(readFileSync(file, "utf8")); } catch { /* not written yet */ }
       return { name: sub.name, progress: file, working: Boolean(this.bots.get(sub.id)?.view().working), status };
     }), profile.role === "main" ? "Main bot" : profile.name);
+    const workflows = subs.filter((sub) => sub.workflow && sub.workflow.endedAt === undefined).map((sub) => {
+      const bot = this.bots.get(sub.id);
+      const view = bot?.view();
+      const rows = view?.subagentRows ?? [];
+      const count = (status: SubagentRowView["status"]) => rows.filter((row) => row.status === status).length;
+      const last = bot?.lines().findLast((row) => row.role === "bot" && row.text.trim());
+      const status = view?.problem || !view ? "unavailable" : view.working ? "working" : view.approvals ? "needs approval" : "idle";
+      const workers = `${count("running")} running, ${count("completed")} completed, ${count("failed")} failed`;
+      return `- ${JSON.stringify(botName(sub.name))} (${status}): ${workers}${last ? `; ${JSON.stringify(firstLine(last.text).slice(0, 200))}` : ""}`;
+    });
+    return [progress, workflows.length ? `${appNote("Active workflows")}\n${workflows.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
   /** The store of the bot kept in `directory`: 2.x's files, or Botling 3's server store (`CoreOptions.botStore`). */

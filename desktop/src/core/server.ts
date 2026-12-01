@@ -306,7 +306,7 @@ export class Core {
         return profile && !profile.parent && !this.removed.has(id) ? [{ id, name: profile.role === "main" ? "Main bot" : profile.name }] : [];
       }),
       // A project bot's own sub bots answer @ in its chat (its reply's or yours), nowhere else; a /discuss room never does.
-      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
+      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !profile.workflow && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
       bot: (id) => (this.removed.has(id) ? null : this.bots.get(id) ?? null),
       mainBotId: this.mainBotId,
       mentionNote: (text) => this.components.library.mentionNote(text),

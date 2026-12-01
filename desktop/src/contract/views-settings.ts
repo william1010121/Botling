@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WorkflowRun } from "./workflow";
 import { isClaudeModel } from "./claude-model";
 import { ContractId } from "./editor-card";
 import { AnswerTarget, BotId, DelegationRowView, Engine, StepView, SubagentRowView } from "./views";
@@ -49,6 +50,7 @@ export const BotView = z.strictObject({
   parent: BotId.nullable().optional(),
   /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
+  workflow: WorkflowRun.optional(),
   /** Its subagents sent off by the bot itself (not ones a subagent sent), newest kept. */
   subagentRows: z.array(SubagentRowView).max(100),
   /** Another bot answering in its chat right now (called in with @), for the typing bubble. */

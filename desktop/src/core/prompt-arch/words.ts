@@ -120,17 +120,17 @@ export const ARTIFACT_TOOL = "Artifact";
 /** `DesignFlow.steps`. */
 export const DESIGN_STEPS = `with the ${ARTIFACT_TOOL} tool, run quickstart with intent "design" and publish from the Design type it names`;
 /** Where a bot's files are, as the Swift `BotProfile` names them. */
-export function profilePaths(profile: Pick<BotProfile, "role" | "folder" | "memoryPath"> & { id?: string; parent?: string | null }) {
+export function profilePaths(profile: Pick<BotProfile, "role" | "folder" | "memoryPath"> & Partial<Pick<BotProfile, "id" | "parent" | "workflow">>) {
   const main = profile.role === "main";
   // A sub bot shares its project bot's folder, so its own files (routines, archive, artifacts, attachments) sit under .bot/sub-bots/<id>/.
-  const notes = profile.parent && profile.id ? `.bot/sub-bots/${profile.id}` : ".bot";
+  const notes = !profile.workflow && profile.parent && profile.id ? `.bot/sub-bots/${profile.id}` : ".bot";
   return {
     /** memory.md, relative to the folder (the prompt names it so). */
     memory: profile.memoryPath,
     memoryFile: join(profile.folder, profile.memoryPath),
     routines: main ? "routines.cron" : `${notes}/routines.cron`,
-    archive: join(profile.folder, main ? "archive" : `${notes}/archive`),
-    artifacts: join(profile.folder, main ? "artifacts" : `${notes}/artifacts`),
+    archive: profile.workflow ? null : join(profile.folder, main ? "archive" : `${notes}/archive`),
+    artifacts: join(profile.folder, main ? "artifacts" : profile.workflow ? `.bot/artifacts/workflow-${profile.id}` : `${notes}/artifacts`),
     attachments: join(profile.folder, main ? "attachments" : `${notes}/attachments`),
     /** The user's note for this bot (the Note tab's Markdown file), relative to the folder. */
     note: main ? "note.md" : `${notes}/note.md`,

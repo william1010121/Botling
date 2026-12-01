@@ -133,6 +133,7 @@ export class BotViews {
       job: this.profile.job?.slice(0, 4_000) ?? null,
       ...(this.profile.parent ? { parent: this.profile.parent } : {}),
       ...(this.profile.ephemeral ? { ephemeral: true as const } : {}),
+      ...(this.profile.workflow ? { workflow: this.profile.workflow } : {}),
       subagentRows: this.subagentRows(),
       guest: this.options.guest?.() ?? null,
       callIns: this.options.callIns?.() ?? [],
