@@ -170,26 +170,6 @@ describe("schema and migrations (v1 §7.3)", () => {
     }
   });
 
-  it("rolls back a deferred step, starts at the previous version and leaves later steps pending", async () => {
-    const dir = tempDir();
-    const base = MIGRATIONS.slice(0, 1);
-    await (await openServerStore(dir, { migrations: base })).close();
-    const deferred: Migration = {
-      version: 2, description: "defers after beginning work", deferOnBackupFailure: true,
-      up(db) { db.exec("CREATE TABLE half (a)"); return false; },
-    };
-    const later: Migration = {
-      version: 3, description: "must wait for v2", up: (db) => db.exec("CREATE TABLE later (a)"),
-    };
-    const store = await open(dir, { migrations: [...base, deferred, later] });
-    expect(store.migrated).toEqual([]);
-    expect(store.meta("schemaVersion")).toBe("1");
-    const db = store.openReader();
-    try {
-      expect(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('half', 'later')").all()).toEqual([]);
-    } finally { db.close(); }
-  });
-
   it("refuses a file from a newer schema", async () => {
     const dir = tempDir();
     const future: Migration = { version: LATEST_SCHEMA_VERSION + 1, description: "future", up: () => {} };

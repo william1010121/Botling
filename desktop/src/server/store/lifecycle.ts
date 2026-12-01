@@ -10,6 +10,7 @@ import { takeBackup, takePreMigrationBackup } from "./backup";
 import { runStartupVacuum } from "./compaction";
 import { BOOT_KEY, commitFlushed, durabilityGate, externalDiskNote, lostTail, machineBootId, OPEN_KEY, openReaderDb, openWriterDb } from "./connection";
 import type { OpenStoreOptions, ServerStore } from "./index";
+import { archiveRetiredTables } from "./migrations/v16-unreferenced-tables";
 import { migrate, MIGRATIONS, schemaVersion, SchemaTooNewError, type Migration } from "./schema";
 import type { Db } from "./sqlite";
 import { Writer } from "./writer";
@@ -41,27 +42,18 @@ const backupBeforeMigration = Effect.fn("ServerStore.backupBeforeMigration")(fun
   }, catch: openError });
   if (existed && from > 0 && from < known) {
     // Finish the online backup before migration or releasing the writer connection.
-    const backup = Effect.uninterruptible(fromPromise(() => takePreMigrationBackup(db.path, backupsDir, {
+    yield* Effect.uninterruptible(fromPromise(() => takePreMigrationBackup(db.path, backupsDir, {
       maxFullBytes: options.preMigrationFullCopyMaxBytes,
     }), openError));
-    if (migrations.some((migration) => migration.version > from && !migration.deferOnBackupFailure)) {
-      yield* backup;
-    } else {
-      const ready = yield* backup.pipe(
-        Effect.as(true),
-        Effect.catch(() => Effect.as(Effect.logWarning("Could not back up server.db. Optional migrations were deferred."), false)),
-      );
-      if (!ready) return false;
-    }
   }
-  return true;
 });
 
-function initialize(db: Db, dataDir: string, migrations: readonly Migration[] | null, options: OpenStoreOptions) {
-  const migrated = migrations === null ? [] : migrate(db, migrations);
+function initialize(db: Db, dataDir: string, migrations: readonly Migration[], options: OpenStoreOptions) {
+  const migrated = migrate(db, migrations);
+  const hasMeta = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get());
+  if (hasMeta) archiveRetiredTables(db);
   const durability = durabilityGate(db);
   const current = options.bootId === undefined ? machineBootId() : options.bootId;
-  const hasMeta = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get());
   const diskNote = externalDiskNote(dataDir);
   // An external disk can lose power while this machine stays up. Treat its boot as unknown.
   const external = options.externalDisk ?? diskNote !== null;
@@ -90,9 +82,9 @@ const acquireStore = Effect.fn("ServerStore.open")(function* (dataDir: string, o
     (db) => Effect.sync(() => db.close()),
   );
   const migrations = options.migrations ?? MIGRATIONS;
-  const ready = yield* backupBeforeMigration(db, backupsDir, existed, migrations, options);
+  yield* backupBeforeMigration(db, backupsDir, existed, migrations, options);
   const { migrated, diskNote, lost, writer } = yield* Effect.acquireRelease(
-    Effect.try({ try: () => initialize(db, dataDir, ready ? migrations : null, options), catch: openError }),
+    Effect.try({ try: () => initialize(db, dataDir, migrations, options), catch: openError }),
     ({ writer }) => Effect.gen(function* () {
       yield* Effect.promise(() => writer.close());
       // D75: this FULL commit covers all the drained writes. On failure keep the conservative boot check.

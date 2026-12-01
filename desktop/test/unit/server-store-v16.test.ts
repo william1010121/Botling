@@ -2,15 +2,25 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { migrate, MIGRATIONS, openServerStore, openWriterDb, type Db, type ServerStore } from "../../src/server/store";
-import { openDb } from "../../src/server/store/sqlite";
+import { migrate, MIGRATIONS, openServerStore, openWriterDb, type Db, type Migration, type ServerStore } from "../../src/server/store";
+import * as sqlite from "../../src/server/store/sqlite";
 
 vi.mock("node:fs", async (original) => ({ ...await original<typeof fs>() }));
+vi.mock("../../src/server/store/sqlite", async (original) => ({ ...await original<typeof sqlite>() }));
 
 const prefix = "server.db.unreferenced-tables-";
+const pending = "retiredTablesArchivePending";
 const dirs: string[] = [];
 const stores: ServerStore[] = [];
 const v15 = MIGRATIONS.filter((migration) => migration.version <= 15);
+const v16 = MIGRATIONS.filter((migration) => migration.version <= 16);
+const v17: Migration = {
+  version: 17,
+  description: "test required slot schema",
+  up(db) {
+    db.exec("CREATE TABLE legacy_reservations (id TEXT PRIMARY KEY); INSERT INTO legacy_reservations VALUES ('existing')");
+  },
+};
 const fixtures = new Map([
   ["peerlogs", "('bot:p', 'peer', 'log', 1, 3, 'hash', NULL, '[]', 500, 29, 30)"],
   ["peerlog_entries", "('bot:p', 3, '{\"hello\":\"世界\"}')"],
@@ -31,12 +41,12 @@ const fixtures = new Map([
 ]);
 const keptRow = { stream: "srv:local", key: "plugin:keep", rev: 2, body: '{"keep":true}', deleted: 0 };
 
-function legacyDb(seed: (db: Db) => void, version = 15): string {
+function seedV15(seed: (db: Db) => void): string {
   const dir = fs.mkdtempSync(join(tmpdir(), "botling-store-v16-"));
   dirs.push(dir);
   const db = openWriterDb(join(dir, "server.db"));
   try {
-    migrate(db, v15.filter((migration) => migration.version <= version));
+    migrate(db, v15);
     db.exec("INSERT INTO rows VALUES ('srv:local', 'plugin:keep', 2, '{\"keep\":true}', 0)");
     seed(db);
   } finally {
@@ -45,8 +55,8 @@ function legacyDb(seed: (db: Db) => void, version = 15): string {
   return dir;
 }
 
-async function open(dir: string): Promise<ServerStore> {
-  const store = await openServerStore(dir, { compaction: false, preMigrationFullCopyMaxBytes: 0 });
+async function open(dir: string, migrations: readonly Migration[] = v16): Promise<ServerStore> {
+  const store = await openServerStore(dir, { migrations, compaction: false, preMigrationFullCopyMaxBytes: 0 });
   stores.push(store);
   return store;
 }
@@ -57,6 +67,20 @@ function archiveFiles(dir: string): string[] {
 
 function tables(db: Db): string[] {
   return db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map((row) => String(row.name));
+}
+
+async function expectPending(store: ServerStore): Promise<void> {
+  expect(store.meta(pending)).toBe("1");
+  await store.submit((db) => {
+    expect(tables(db).filter((table) => fixtures.has(table))).toEqual([...fixtures.keys()].sort());
+    expect(db.prepare("SELECT value FROM prefs").get()).toEqual({ value: "saved" });
+  });
+}
+
+async function expectRecovered(store: ServerStore): Promise<void> {
+  expect(store.migrated).toEqual([]);
+  expect(store.meta(pending)).toBeUndefined();
+  await store.submit((db) => expect(tables(db).filter((table) => fixtures.has(table))).toEqual([]));
 }
 
 function snapshot(db: Db) {
@@ -75,18 +99,23 @@ afterEach(async () => {
 });
 
 it("archives every row of all 16 retired tables and drops only those tables", async () => {
-  const dir = legacyDb((db) => {
+  const dir = seedV15((db) => {
     for (const [table, values] of fixtures) db.exec(`INSERT INTO "${table}" VALUES ${values}`);
   });
-  const beforeDb = openDb(join(dir, "server.db"), { readOnly: true });
+  const beforeDb = sqlite.openDb(join(dir, "server.db"), { readOnly: true });
   const before = snapshot(beforeDb);
   const keptTables = tables(beforeDb).filter((table) => !fixtures.has(table));
   beforeDb.close();
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const store = await open(dir);
   expect(store.migrated).toEqual([16]);
+  expect(store.meta(pending)).toBeUndefined();
   const [file] = archiveFiles(dir);
   expect(archiveFiles(dir)).toEqual([expect.stringMatching(/^server\.db\.unreferenced-tables-\d{4}-\d\d-\d\dT.*\.db$/)]);
-  const archive = openDb(join(dir, file), { readOnly: true });
+  const archivePath = join(dir, file);
+  expect(info).toHaveBeenCalledWith(expect.stringContaining(`${fs.statSync(archivePath).size} bytes, rows`));
+  expect(info).toHaveBeenCalledWith(expect.stringContaining("prefs=2"));
+  const archive = sqlite.openDb(archivePath, { readOnly: true });
   try {
     expect(tables(archive)).toEqual([...fixtures.keys()].sort());
     expect(snapshot(archive)).toEqual(before);
@@ -98,17 +127,18 @@ it("archives every row of all 16 retired tables and drops only those tables", as
     expect(live.prepare("SELECT * FROM rows").all()).toEqual([keptRow]);
   } finally { live.close(); }
   await store.close();
-  expect((await open(dir)).migrated).toEqual([]);
+  await expectRecovered(await open(dir));
   expect(archiveFiles(dir)).toEqual([file]);
 });
 
 it("skips missing tables and archives only the populated ones", async () => {
-  const dir = legacyDb((db) => db.exec("DROP TABLE peerlogs; INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const dir = seedV15((db) => db.exec("DROP TABLE peerlogs; INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
   const store = await open(dir);
   expect(store.migrated).toEqual([16]);
   const reader = store.openReader();
   try { expect(tables(reader).filter((table) => fixtures.has(table))).toEqual([]); } finally { reader.close(); }
-  const archive = openDb(join(dir, archiveFiles(dir)[0]), { readOnly: true });
+  expect(store.meta(pending)).toBeUndefined();
+  const archive = sqlite.openDb(join(dir, archiveFiles(dir)[0]), { readOnly: true });
   try {
     expect(tables(archive)).toEqual(["prefs"]);
     expect(archive.prepare("SELECT value FROM prefs").get()).toEqual({ value: "saved" });
@@ -118,13 +148,13 @@ it("skips missing tables and archives only the populated ones", async () => {
 it.each(["create", "file sync", "rename", "directory sync"] as const)(
   "keeps all tables and retries after an archive %s failure",
   async (failure) => {
-    const dir = legacyDb((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+    const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
     const openFile = fs.openSync;
     const sync = fs.fsyncSync;
     const rename = fs.renameSync;
-    const writeError = new Error("simulated archive write failure");
+    const writeError = Object.assign(new Error("sensitive test detail"), { code: "ENOSPC" });
     let archiving = false;
-    vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
       if (String(path).includes(prefix)) {
         archiving = true;
@@ -140,45 +170,102 @@ it.each(["create", "file sync", "rename", "directory sync"] as const)(
       if (String(to).includes(prefix) && failure === "rename") throw writeError;
       rename(from, to);
     });
-    const store = await open(dir);
-    expect(store.migrated).toEqual([]);
-    expect(store.meta("schemaVersion")).toBe("15");
-    await store.submit((db) => {
-      expect(tables(db).filter((table) => fixtures.has(table))).toEqual([...fixtures.keys()].sort());
-      expect(db.prepare("SELECT value FROM prefs").get()).toEqual({ value: "saved" });
-    });
+    const migrations = [...v16, v17];
+    const store = await open(dir, migrations);
+    expect(store.migrated).toEqual([16, 17]);
+    expect(store.meta("schemaVersion")).toBe("17");
+    await expectPending(store);
+    await store.submit((db) => expect(db.prepare("SELECT id FROM legacy_reservations").all()).toEqual([{ id: "existing" }]));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ENOSPC"));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("sensitive test detail"));
     const previousArchives = archiveFiles(dir);
     expect(previousArchives).toHaveLength(failure === "directory sync" ? 1 : 0);
     expect(previousArchives.every((file) => file.endsWith(".db"))).toBe(true);
     await store.close();
     vi.restoreAllMocks();
-    expect((await open(dir)).migrated).toEqual([16]);
+    const reopened = await open(dir, migrations);
+    await expectRecovered(reopened);
+    expect(reopened.meta("schemaVersion")).toBe("17");
+    await reopened.submit((db) => expect(db.prepare("SELECT id FROM legacy_reservations").all()).toEqual([{ id: "existing" }]));
     expect(archiveFiles(dir)).toHaveLength(previousArchives.length + 1);
     expect(archiveFiles(dir)).toEqual(expect.arrayContaining(previousArchives));
+    const file = archiveFiles(dir).find((name) => !previousArchives.includes(name))!;
+    const archive = sqlite.openDb(join(dir, file), { readOnly: true });
+    try {
+      expect(tables(archive)).toEqual(["prefs"]);
+      expect(archive.prepare("SELECT value FROM prefs").get()).toEqual({ value: "saved" });
+    } finally { archive.close(); }
   },
 );
 
-it("starts at v15 when the general pre-migration backup cannot be written, then retries", async () => {
-  const dir = legacyDb((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
-  const blocker = join(dir, "backups");
-  fs.writeFileSync(blocker, "a file where the backup directory would go");
+it("rolls back prior drops and keeps cleanup pending if a later drop throws", async () => {
+  const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const openDb = sqlite.openDb;
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  vi.spyOn(sqlite, "openDb").mockImplementation((file, options) => {
+    const db = openDb(file, options);
+    if (file === join(dir, "server.db") && !options?.readOnly) {
+      const exec = db.exec.bind(db);
+      vi.spyOn(db, "exec").mockImplementation((sql) => {
+        if (/^DROP TABLE .*"prefs"$/.test(sql)) {
+          // A prior drop already ran in the same transaction.
+          expect(tables(db)).not.toContain("peerlogs");
+          throw Object.assign(new Error(), { code: "SQLITE_IOERR" });
+        }
+        exec(sql);
+      });
+    }
+    return db;
+  });
   const store = await open(dir);
-  expect(store.migrated).toEqual([]);
-  expect(store.meta("schemaVersion")).toBe("15");
-  await store.submit((db) => expect(db.prepare("SELECT value FROM prefs").get()).toEqual({ value: "saved" }));
+  expect(store.migrated).toEqual([16]);
+  expect(store.meta("schemaVersion")).toBe("16");
+  await expectPending(store);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("SQLITE_IOERR"));
+  const published = archiveFiles(dir);
+  expect(published).toHaveLength(1);
+  await store.close();
+  vi.restoreAllMocks();
+  await expectRecovered(await open(dir));
+  expect(archiveFiles(dir)).toHaveLength(2);
+  expect(archiveFiles(dir)).toEqual(expect.arrayContaining(published));
+});
+
+it("refuses to publish or drop tables when the staged archive fails quick_check", async () => {
+  const dir = seedV15((db) => db.exec("INSERT INTO prefs (key, value) VALUES ('one', 'saved')"));
+  const openDb = sqlite.openDb;
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  let fullfsync: number | undefined;
+  vi.spyOn(sqlite, "openDb").mockImplementation((file, options) => {
+    const db = openDb(file, options);
+    if (file.includes(prefix) && file.endsWith(".partial")) {
+      const pragma = db.pragma.bind(db);
+      vi.spyOn(db, "pragma").mockImplementation((body) => {
+        if (body !== "main.quick_check") return pragma(body);
+        fullfsync = Number(pragma("fullfsync"));
+        return "simulated corruption";
+      });
+    }
+    return db;
+  });
+  const store = await open(dir);
+  expect(store.migrated).toEqual([16]);
+  await expectPending(store);
+  expect(fullfsync).toBe(1);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("ARCHIVE_QUICK_CHECK"));
   expect(archiveFiles(dir)).toEqual([]);
   await store.close();
-  fs.unlinkSync(blocker);
-  expect((await open(dir)).migrated).toEqual([16]);
+  vi.restoreAllMocks();
+  await expectRecovered(await open(dir));
   expect(archiveFiles(dir)).toHaveLength(1);
 });
 
-it("still requires the general pre-migration backup before a required migration", async () => {
-  const dir = legacyDb(() => {}, 14);
+it("keeps the ordinary pre-migration backup requirement before v16", async () => {
+  const dir = seedV15(() => {});
   fs.writeFileSync(join(dir, "backups"), "a file where the backup directory would go");
   await expect(open(dir)).rejects.toMatchObject({ code: "EEXIST" });
-  const db = openDb(join(dir, "server.db"), { readOnly: true });
+  const db = sqlite.openDb(join(dir, "server.db"), { readOnly: true });
   try {
-    expect(db.prepare("SELECT value FROM meta WHERE key = 'schemaVersion'").get()).toEqual({ value: "14" });
+    expect(db.prepare("SELECT value FROM meta WHERE key = 'schemaVersion'").get()).toEqual({ value: "15" });
   } finally { db.close(); }
 });

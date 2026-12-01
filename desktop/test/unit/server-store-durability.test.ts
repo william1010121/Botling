@@ -39,10 +39,9 @@ const metaOf = (dir: string, key: string) => {
 };
 
 describe("durability gate (D75)", () => {
-  it("every table of the schema is classified: durable (flushed) or not (a new table needs a decision)", () => {
-    const db = openWriterDb(join(tempDir(), "server.db"));
+  it("every table of the schema is classified: durable (flushed) or not (a new table needs a decision)", async () => {
+    const db = (await open(tempDir())).openReader();
     try {
-      migrate(db);
       const notDurable = [
         "streams", "entries", "rows", "messages", "cards", "bots", "lists", "content", "content_refs",
         "fulltext", "content_names", "content_aliases",

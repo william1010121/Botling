@@ -68,12 +68,17 @@ The plan counted 15 because it omitted the v10 `chunk_cache`. The migration cove
 | Media processing | `variants`, `media_jobs`, `content_meta` |
 | 2.x import ID mapping | `import_ids` |
 
-Before the drop, v16 saves every populated target table, its rows, and its indexes to one
+v16 records a pending cleanup in `meta`. Botling applies all schema migrations, then handles the pending cleanup
+at startup. It saves every populated target table, its rows, and its indexes to one
 `server.db.unreferenced-tables-<UTC timestamp>-<UUID>.db` beside `server.db`. Empty or absent tables add no
-archive data. A fresh database creates no archive. The migration syncs the staged SQLite file, renames it,
-and syncs the containing directory before dropping the tables in its SQLite transaction. If archiving fails,
-Botling starts at the previous schema version and retries on the next open. The same deferral applies if the
-ordinary pre-migration backup fails and v16 is the only pending step.
+archive data. A fresh database creates no archive.
+
+The cleanup holds the SQLite write lock while copying synchronously, which can delay startup for large tables.
+The log records row counts per archived table and the archive size in bytes. Botling checks the staged SQLite file,
+syncs it, renames it and syncs the containing directory. It then drops the target tables and clears the pending
+marker in one transaction. If cleanup fails, the applied schema version stays current and the tables and marker
+stay available for a retry on the next open. A retry copies the current rows again, so a failure after publishing
+the archive can leave an additional complete archive file.
 
 ### Recovering archived rows
 

@@ -8,10 +8,7 @@ import type { Db } from "./sqlite";
 export interface Migration {
   version: number;
   description: string;
-  /** Allows startup at the existing version if only deferrable migrations need a pre-migration backup. */
-  deferOnBackupFailure?: true;
-  /** Return false to roll back this step and retry it on the next open. */
-  up(db: Db): void | false;
+  up(db: Db): void;
 }
 
 const V1 = `
@@ -404,10 +401,7 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
     if (migration.version <= from) continue;
     db.exec("BEGIN IMMEDIATE");
     try {
-      if (migration.up(db) === false) {
-        db.exec("ROLLBACK");
-        break;
-      }
+      migration.up(db);
       db.prepare("INSERT INTO meta (key, value) VALUES ('schemaVersion', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         .run(String(migration.version));
       db.exec("COMMIT");
