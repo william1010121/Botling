@@ -179,6 +179,25 @@ it('filePath aliases share exact one-action grants with canonical paths and reta
   await expect(b.invoke('write_file',args)).rejects.toThrow('No matching');
  }
 });
+
+it('lets ordinary chart-prefixed paths use their normal exact grant', async () => {
+ const { b, cwd } = setup();
+ const path = 'chart:notes.txt';
+ writeFileSync(join(cwd, path), 'workspace notes');
+ expect(b.chartPermission('read_file', { filePath: path })).toBeUndefined();
+ await expect(b.invoke('read_file', { filePath: path })).rejects.toThrow('No matching');
+ b.grant('botling_read_file', { path });
+ await expect(b.invoke('read_file', { filePath: path })).resolves.toBe('workspace notes');
+});
+
+it('rejects an expired chart selector even with a matching workspace file and grant', async () => {
+ const { b, cwd } = setup();
+ const path = 'chart:11111111-2222-4333-8444-555555555555:recipe:a102';
+ writeFileSync(join(cwd, path), 'workspace decoy');
+ b.grant('botling_read_file', { path });
+ expect(b.chartPermission('read_file', { filePath: path })).toBe(false);
+ await expect(b.invoke('read_file', { filePath: path })).rejects.toThrow('Chart recipe or fixture unavailable');
+});
 it('reaches the project .bot only when it is passed as an extra folder, and nothing else outside the workspace',async()=>{
  const {cwd}=setup();const project=mkdtempSync(join(tmpdir(),'botling-agy-project-'));mkdirSync(join(project,'.bot'));writeFileSync(join(project,'.bot','memory.md'),'remembered');writeFileSync(join(project,'secret.txt'),'no');
  const without=new AgyMcpBridge(cwd,join(cwd,'private-profile'),undefined,undefined,helperPath);bridges.push(without);

@@ -11,6 +11,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
 import { isEngine, type Engine } from "./heads";
+import { isChartKind, type ChartKind } from "./chart-skill";
 
 export const SWAP_FILE = "swap-handover.json";
 /** A handover older than this is stale (the swap went wrong long ago): not applied. */
@@ -20,7 +21,7 @@ export const SWAP_MAX_AGE_MS = 15 * 60_000;
 export const CONTINUE_NOTE = NOTE_CONTINUE;
 
 /** `plugin`: the plugin (not shipped) the turn stems from (M7-O05, `Turn.plugin`): it goes with the turn, so a swap does not make it the user's. */
-export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine; automaticRecovery?: true }
+export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind }
 
 export interface SwapEntry {
   /** The bot whose chat it is (the primary's id for a partner head). */
@@ -34,6 +35,8 @@ export interface SwapEntry {
   queued: SwapQueued[];
   /** The plugin (not shipped) the turn that was cut off stems from (M7-O05): the turn that carries on is checked as that plugin's too. */
   plugin?: string;
+  /** Chart request kind of the cut-off turn. The resource reader is rebuilt after adoption. */
+  chart?: ChartKind;
 }
 
 export interface SwapHandover { v: 1; at: number; entries: SwapEntry[] }
@@ -123,8 +126,10 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
       turn && typeof turn.words === "string" && typeof turn.origin === "string" && (turn.routineEngine === undefined || isEngine(turn.routineEngine))
         ? [{ words: turn.words.slice(0, 200_000), userId: typeof turn.userId === "string" ? turn.userId : null, origin: turn.origin,
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
-          ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}), ...pluginOf(turn.plugin) }] : []) : [];
-    entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued, ...pluginOf(item.plugin) });
+          ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
+          ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin) }] : []) : [];
+    entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued,
+      ...(isChartKind(item.chart) ? { chart: item.chart } : {}), ...pluginOf(item.plugin) });
   }
   return { v: 1, at: value.at, entries };
 }

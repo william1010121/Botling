@@ -74,6 +74,7 @@ export class CoreBotOptions {
       deferStartup: options.deferStartup && !this.host.activated,
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
+      bundledSkillsRoot: options.skills?.bundledRoot,
       engineModels: options.engineModels,
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,

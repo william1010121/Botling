@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { nativeRestartContext } from "../claude-restart";
+import { chartForKind, type ChartKind } from "../chart-skill";
 import { restartInterruptedWorkers } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { capabilitiesOf } from "../agent/capabilities";
@@ -30,10 +31,15 @@ import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
 
+function chartSnapshot(turn: Turn | null): { chart?: ChartKind } {
+  return turn?.chart ? { chart: turn.chart === "index" ? "index" : "recipe" } : {};
+}
+
 function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
     ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
-    ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}) };
+    ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
+    ...chartSnapshot(turn) };
 }
 
 /** Older queued entries follow their owning session. A saved target identifies an already-routed routine. */
@@ -131,6 +137,8 @@ export class BotRestart {
   restarting: AgentHead | null = null;
   /** The core is being swapped: no turn begins (hot-swap.ts). */
   swapHold = false;
+  /** Captured before the swap interrupts a turn and clears it from the head. */
+  private interruptedChart?: ChartKind;
   restartRecovery = false;
   restartProviderTurn?: string;
   restartWorkerRecords?: import('../agent/codex').WorkerRecord[];
@@ -320,6 +328,7 @@ export class BotRestart {
 
   holdForSwap(hold: boolean) {
     this.swapHold = hold;
+    if (!hold) this.interruptedChart = undefined;
     for (const peer of this.peers) peer.holdForSwap(hold);
     // Let go again (the swap was called off): what waited begins now.
     if (!hold) { this.next(); for (const peer of this.peers) peer.next(); }
@@ -341,7 +350,10 @@ export class BotRestart {
     this.host.turns.endPause();
     const stops: Promise<unknown>[] = [];
     for (const bot of this.members) {
-      if (bot.turn && bot.turn.origin !== "tidy") stops.push(bot.stop(bot.turn.id));
+      if (bot.turn && bot.turn.origin !== "tidy") {
+        bot.restarts.interruptedChart = chartSnapshot(bot.turn).chart;
+        stops.push(bot.stop(bot.turn.id));
+      }
       if (bot.deferred) stops.push(bot.stop(bot.deferred.id));
     }
     await Promise.all(stops);
@@ -359,7 +371,9 @@ export class BotRestart {
       // Only a head that was at work is told to carry on.
       const carryOn = cutOff && launch !== "ready" && !workflowRecoveryPaused(workflow) && !!sessionId &&
         (bot.engine === this.engine || !!bot.head?.running);
-      entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued, ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
+      entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued,
+        ...(carryOn && bot.restarts.interruptedChart ? { chart: bot.restarts.interruptedChart } : {}),
+        ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
     }
     return entries;
   }
@@ -413,6 +427,7 @@ export class BotRestart {
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
         continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),
+        ...(active ? chartSnapshot(turn) : {}),
         blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
   }
@@ -425,6 +440,10 @@ export class BotRestart {
     bot.store.saveHead(bot.session);
     bot.restarts.recoveryStarted();
     return bot;
+  }
+
+  private restoreChart(kind: ChartKind | undefined) {
+    return kind === undefined ? undefined : chartForKind(this.options.bundledSkillsRoot, kind);
   }
 
   /**
@@ -452,6 +471,7 @@ export class BotRestart {
         Object.assign(turn, restoredRoutine(saved));
         if (saved.automaticRecovery === true) turn.automaticRecovery = true;
         if (saved.plugin) turn.plugin = saved.plugin;
+        turn.chart = this.restoreChart(saved.chart)?.chart;
         bot.turns.enqueue(turn);
       }
       if (!bot.turn) bot.next();
@@ -473,11 +493,14 @@ export class BotRestart {
     const unresolved = workflowRecoveryPaused(bot.profile.workflow) ||
       workflowStartState(bot.profile.workflow, entry.userId) === "attempted";
     if (!unresolved && entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || entry.providerTurnId?.trim())) {
-      const turn=bot.newTurn(entry.userId ? "user" : "app",RESTART_NOTE+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
+      const chart = this.restoreChart(entry.chart);
+      const continuation = chart ? `${chart.note}\n\n${RESTART_NOTE}` : RESTART_NOTE;
+      const turn=bot.newTurn(entry.userId ? "user" : "app",continuation+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
         +(ownWorkers.length ? "\nApp worker task IDs interrupted by the restart (nothing was replayed; continue any that are still needed with app_send_message to the same task_id, do not create replacements): "+ownWorkers.join(", ") : ""),entry.userId??null);
       turn.handoffId=entry.handoffId??null;
       // The turn that was cut off stems from the same plugin, if one (M7-O05).
       if(entry.plugin)turn.plugin=entry.plugin;
+      turn.chart = chart?.chart;
       // Keep task correlation, but use a new transport turn: the prior turn is visibly interrupted.
       turn.retried=true; // A failed resume must never fall back to a fresh session/replay.
       pending.push(turn);
@@ -489,6 +512,7 @@ export class BotRestart {
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
       if(saved.plugin)turn.plugin=saved.plugin;
+      turn.chart = this.restoreChart(saved.chart)?.chart;
       pending.push(turn);
     }
     if (interrupted.length) {
@@ -518,7 +542,9 @@ export class BotRestart {
         this.log(`core swap: ${entry.engine} resumes session ${entry.sessionId}${entry.continue ? " and carries on" : ""}`);
       }
       if (bot && entry.continue && entry.sessionId && !workflowRecoveryPaused(bot.profile.workflow)) {
-        this.deliverTo(entry.engine, CONTINUE_NOTE, null, { origin: "app", ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+        const chart = this.restoreChart(entry.chart);
+        this.deliverTo(entry.engine, chart ? `${chart.note}\n\n${CONTINUE_NOTE}` : CONTINUE_NOTE, null,
+          { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}) });
       }
       for (const turn of entry.queued) {
         // A queued routine names its own recipient even when its former queue owner is gone.
@@ -528,6 +554,7 @@ export class BotRestart {
         try {
           this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, {
             ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin,
+            chart: this.restoreChart(turn.chart)?.chart,
             ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
           });
         } catch (error) {

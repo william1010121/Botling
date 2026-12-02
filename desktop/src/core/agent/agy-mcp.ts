@@ -76,7 +76,9 @@ function normalizeFileArgs(name: string, args: Args): Args {
 /** Recognize reserved requests before the generic file and component routes. */
 export function agyChartSelector(tool: string, args: Args): string | undefined {
   const values = tool === "read_file" ? [args.path, args.filePath] : tool === "app_component_usage" ? [args.name] : [];
-  return values.find((value): value is string => typeof value === "string" && value.startsWith("chart:"));
+  return values.find((value): value is string => typeof value === "string" &&
+    (/^chart:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:/i.test(value) ||
+      /^chart:(?:recipe|fixture):a\d{3}(?::[a-z0-9-]+)?$/.test(value)));
 }
 
 export class AgyMcpBridge {
@@ -175,8 +177,10 @@ export class AgyMcpBridge {
 
   /** undefined leaves ordinary tool handling alone; null is a refused chart request. */
   private chartSelection(tool: string, args: Args): string | null | undefined {
+    // Check both spellings before normalization so a conflicting selector stays on the chart route.
     const value = agyChartSelector(tool, args);
     if (value === undefined) return undefined;
+    try { args = normalizeFileArgs(tool, args); } catch { return null; }
     const active = this.chart;
     const key = tool === "read_file" ? "path" : "name";
     if (!active || active.tool !== tool || !value.startsWith(active.prefix) || Object.keys(args).length !== 1 || args[key] !== value) return null;

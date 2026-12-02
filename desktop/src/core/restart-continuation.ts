@@ -9,6 +9,7 @@ import type { SwapEntry, SwapQueued } from "./hot-swap";
 import { HEAD_CAPABILITIES } from "./agent/head-adapter";
 import { isEngine } from "./heads";
 import type { WorkerRecord } from "./agent/codex";
+import { isChartKind } from "./chart-skill";
 
 export const RESTART_FILE = "restart-continuation.json";
 /** A ready journal older than this is stale (an old quit the user may have meant to be final): not resumed. */
@@ -107,10 +108,12 @@ function validEntry(e: RestartEntry): boolean {
     && ["pending", "claimed", "dispatched", "blocked"].includes(e.state ?? "")
     && (e.blocked === undefined || typeof e.blocked === "string")
     && (e.plugin === undefined || typeof e.plugin === "string")
+    && (e.chart === undefined || isChartKind(e.chart))
     && (e.sessionStarted === undefined || typeof e.sessionStarted === "boolean")
     && (e.providerTurnId === undefined || typeof e.providerTurnId === "string")
     && Array.isArray(e.queued) && e.queued.every(q => q && typeof q.words === "string"
       && (q.routineEngine === undefined || isEngine(q.routineEngine))
+      && (q.chart === undefined || isChartKind(q.chart))
       && ["user", "app", "background"].includes(q.origin) && typeof q.turnId === "string"
       && typeof q.messageId === "string" && (q.userId === null || typeof q.userId === "string") && (q.plugin === undefined || typeof q.plugin === "string"))
     && (e.claudeWorkers === undefined || Array.isArray(e.claudeWorkers) && e.claudeWorkers.every(id => typeof id === "string"))

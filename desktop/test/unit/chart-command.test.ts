@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import type { Command, Event, ResultOf } from "../../src/contract";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { Core } from "../../src/core/server";
+import { RESTART_FILE } from "../../src/core/restart-continuation";
+import { SWAP_FILE } from "../../src/core/hot-swap";
 import { MAIN } from "../core-harness";
 import { desktop, fakeCli, fakeCodex, tempDir, until } from "../helpers";
 
@@ -86,12 +88,23 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
     emit(message) { if ("event" in message) events.push(message.event); },
     log() {},
   });
-  const core = new Core({
+  const makeCore = () => new Core({
     ...options, plugins: null,
     ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome,
       workflow: agyMode === "planner", workflowPlanning: agyMode === "planner" }) } : {}),
   });
+  let core = makeCore();
   cores.push(core);
+  const reopen = async (handover: string, edit?: (snapshot: string) => string) => {
+    await core.shutdown();
+    cores.splice(cores.indexOf(core), 1);
+    const path = join(dataDir, handover);
+    const snapshot = readFileSync(path, "utf8");
+    if (edit) writeFileSync(path, edit(snapshot));
+    core = makeCore();
+    cores.push(core);
+    return snapshot;
+  };
   const call = async <C extends Command>(cmd: C) => await core.handle(cmd, new AbortController().signal) as ResultOf<C["type"]>;
   const send = (text: string, extra: Partial<Pick<Extract<Command, { type: "chat.send" }>, "replyTo" | "to">> = {}) =>
     call({ type: "chat.send", botId: MAIN, text, ...extra });
@@ -106,7 +119,7 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
     expect(await done(result.turnId)).toMatchObject({ status: "done" });
     return result;
   };
-  return { dataDir, core, dir, call, send, say, done, readings, acpHome, events, resourcesDir };
+  return { dataDir, get core() { return core; }, reopen, dir, call, send, say, done, readings, acpHome, events, resourcesDir };
 }
 
 function exactIndex(text: string | undefined, request: string) {
@@ -170,6 +183,11 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
     recipe: { isError: false, content: [{ text: recipe }] },
     figure: { isError: false, content: [{ text: figure }] },
     variant: { isError: false, content: [{ text: atlas }] },
+  });
+  if (mode === "direct") expect(firstCalls).toMatchObject({
+    aliasPermission: "allow", wrappedAliasPermission: "allow", aliasConflictPermission: "deny",
+    aliasResult: { isError: false, content: [{ text: recipe }] },
+    aliasConflictResult: { isError: true },
   });
   expect(firstCalls.invalid).toHaveLength(7);
   expect(firstCalls.invalid?.every(result => result.isError)).toBe(true);
@@ -238,4 +256,68 @@ it("supplies the chart index on durable chat replay and refuses symlinked second
     figure: { isError: false, content: [{ text: figure }] },
   });
   expect((await h.call({ type: "chat.snapshot", botId: MAIN })).chat?.messages.filter(row => row.text === request)).toHaveLength(1);
+});
+
+it.each(["restart", "swap"] as const)("recreates chart access for active and queued turns after a Core %s", async kind => {
+  const h = harness("workers");
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  const first = await h.send("/chart a102 active CHART-HOLD");
+  await until(() => h.core.bots.get(MAIN)?.turn?.reply.text.includes("Offline chart fixture."),
+    { what: "provider reply before the checkpoint" });
+  const queued = await h.send("/chart a102 queued during handover");
+  await h.send("ordinary queued during handover");
+  expect(first.turnId).not.toBe(queued.turnId);
+  const before = h.readings().find(row => row.type === "prompt")?.text;
+  const oldPrefix = /chart:[a-f0-9-]+:/.exec(before ?? "")?.[0];
+  expect(oldPrefix).toBeTruthy();
+  if (kind === "restart") h.core.prepareRestart();
+  else expect(await h.core.drainForSwap(0, 0)).toMatchObject({ interrupted: [MAIN] });
+  const snapshot = await h.reopen(kind === "restart" ? RESTART_FILE : SWAP_FILE);
+  expect(snapshot).not.toContain(oldPrefix);
+  expect(JSON.parse(snapshot).entries).toContainEqual(expect.objectContaining({
+    botId: MAIN, engine: "agy", continue: true, chart: "recipe",
+    queued: [expect.objectContaining({ chart: "recipe" }), expect.not.objectContaining({ chart: expect.anything() })],
+  }));
+  const prompts = await until(() => {
+    const log = h.readings();
+    const ordinary = log.findIndex(row => row.type === "stale");
+    return ordinary < 0 ? undefined : log.slice(0, ordinary).filter(row => row.type === "prompt");
+  }, { what: "the queued ordinary prompt's stale selector probe" });
+  expect(prompts).toHaveLength(4);
+  expect(prompts[1]?.text).toContain(index);
+  exactIndex(prompts[2]?.text, "/chart a102 queued during handover");
+  expect(prompts[3]?.text).toContain("ordinary queued during handover");
+  expect(prompts[3]?.text).not.toContain(index);
+  for (const prompt of prompts.slice(1, 3)) {
+    expect(prompt.text).toMatch(/chart:[a-f0-9-]+:recipe:<ID>/);
+    expect(prompt.text).not.toContain(oldPrefix);
+  }
+  expect(h.readings().filter(row => row.type === "calls").slice(1)).toEqual([
+    expect.objectContaining({ recipe: { isError: false, content: [{ type: "text", text: recipe }] }, stale: { isError: true, content: expect.any(Array) } }),
+    expect.objectContaining({ recipe: { isError: false, content: [{ type: "text", text: recipe }] }, stale: { isError: true, content: expect.any(Array) } }),
+  ]);
+});
+
+it.each(["legacy", "invalid restart", "invalid swap"] as const)("validates %s snapshot metadata without interpreting prompt text", async kind => {
+  const h = harness("workers");
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  await h.say("establish the head");
+  h.core.bots.get(MAIN)!.holdForSwap(true);
+  await h.send("(App: Bundled chart skill.)\n\n/chart a102 legacy");
+  if (kind === "invalid swap") await h.core.drainForSwap(0, 0);
+  else h.core.prepareRestart();
+  await h.reopen(kind === "invalid swap" ? SWAP_FILE : RESTART_FILE, kind === "legacy" ? undefined : snapshot => {
+    const saved = JSON.parse(snapshot);
+    saved.entries.find((entry: { engine: string }) => entry.engine === "agy").queued[0].chart = { kind: "recipe" };
+    return JSON.stringify(saved);
+  });
+  if (kind === "invalid restart") {
+    const chat = await h.call({ type: "chat.snapshot", botId: MAIN });
+    expect(chat.chat?.messages.some(row => row.text.includes("The checkpoint is preserved"))).toBe(true);
+    expect(h.readings().filter(row => row.type === "prompt")).toHaveLength(1);
+    return;
+  }
+  const replay = await until(() => h.readings().find(row => row.type === "prompt" && row.text?.includes("a102 legacy")),
+    { what: "the old checkpoint's queued message" });
+  expect(replay.text).not.toContain("use the Botling MCP tool");
 });

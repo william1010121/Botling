@@ -32,8 +32,16 @@ export interface ChartResources {
 }
 
 export type ChartTurn = ChartResources | "index";
+export type ChartKind = "index" | "recipe";
+export const isChartKind = (value: unknown): value is ChartKind => value === "index" || value === "recipe";
 
 export function chartRequest(root: string | undefined, original: string, words: string): { note: string; chart: ChartTurn } {
+  const request = command.test(words) ? words : original;
+  return chartForKind(root, request.replace(command, "").trim() ? "recipe" : "index");
+}
+
+/** Rebuilds the index and local reader from application resources, including for a restored turn. */
+export function chartForKind(root: string | undefined, kind: ChartKind): { note: string; chart: ChartTurn } {
   const available = "The bundled chart skill is missing or unreadable.";
   if (!root) throw new ContractError("not_found", available);
   let folder: string, index: string;
@@ -46,8 +54,7 @@ export function chartRequest(root: string | undefined, original: string, words: 
   } catch {
     throw new ContractError("not_found", available);
   }
-  const request = command.test(words) ? words : original;
-  const bare = !request.replace(command, "").trim();
+  const bare = kind === "index";
   const instruction = bare
     ? "List the chart types from this index in chat. Keep the groups and IDs."
     : [
