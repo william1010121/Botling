@@ -88,12 +88,12 @@ export class AgyMcpBridge {
   private extra: { raw: string; real: string }[];
   private rootIdentity: string[];
   private protectedIdentity: string[];
-  constructor(private cwd: string, private protectedPath: string, private delegate?: (name: string, args: Args) => Promise<unknown>, private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false, private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown, private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown, workflow = false) {
+  constructor(private cwd: string, private protectedPath: string, private delegate?: (name: string, args: Args) => Promise<unknown>, private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false, private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown, private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown, workflow = false, workflowPlanning = false) {
     // The project's .bot when the session starts in an app worktree (the same extra folder Claude and Codex get).
     this.extra = extraRoots.flatMap(dir => { try { return [{ raw: resolve(dir), real: realpathSync(dir) }]; } catch { return []; } });
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     this.tools = delegate && agyWorkerRuntimeEnabled()
-      ? appTools('agy', { workflow })
+      ? appTools('agy', { workflow, workflowPlanning })
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : [...AGY_LOCAL_TOOLS];
     this.base = realpathSync(cwd);
     const root = statSync(this.base, {bigint:true}), profile = statSync(protectedPath, {bigint:true});

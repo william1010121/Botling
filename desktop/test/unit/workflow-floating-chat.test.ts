@@ -6,6 +6,7 @@ import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type ResultOf } from "
 import { EDITOR_CHANNEL, type EditorPacket } from "../../src/editor-host-wire";
 import { editorBridge } from "../../src/preload/editor-bridge";
 import { MainRegion } from "../../src/renderer/app/MainRegion";
+import { CHAT_ORIGIN } from "../../src/renderer/chat-frame/protocol";
 import { Client } from "../../src/renderer/client";
 import { defaultMemory } from "../../src/renderer/floating-chat";
 import { WorkspaceStore } from "../../src/renderer/store";
@@ -29,11 +30,21 @@ it("opens the workflow card over its parent without requesting focus, then resto
   await store.select(parent.id);
   let respond: (message: unknown) => void = () => {};
   const controls = vi.fn();
+  let releaseBegin: (() => void) | undefined;
+  const staleId = "93490402-0aca-496d-a94f-a8313b255fce";
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd: command } = RequestEnvelope.parse(envelope);
-      if (command.type === "workflow.control") controls(command);
-      queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: command.type === "workflow.control" ? { ok: true } : { specs: [] } }));
+      const success = () => respond({ v: PROTOCOL_VERSION, id, ok: true, result: command.type === "workflow.control" ? { ok: true } : { specs: [] } });
+      if (command.type === "workflow.control") {
+        controls(command);
+        if (command.planId === staleId) {
+          queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: false, error: { code: "conflict", message: "This workflow plan is no longer current." } }));
+          return;
+        }
+        if (command.action === "begin") { releaseBegin = success; return; }
+      }
+      queueMicrotask(success);
     },
   });
   const listeners = new Map<string, (event: unknown, packet: unknown) => void>();
@@ -66,8 +77,13 @@ it("opens the workflow card over its parent without requesting focus, then resto
     await act(async () => {
       deliver({ botling: "action", action: { ...begin, coordinatorID: outsider.id } });
       deliver({ botling: "action", action: { ...begin, coordinatorID: second.id } });
-      deliver({ botling: "action", action: { ...begin, planId: "93490402-0aca-496d-a94f-a8313b255fce" } });
       expect(controls).not.toHaveBeenCalled();
+      deliver({ botling: "action", action: { ...begin, planId: staleId } });
+    });
+    expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no longer current") }));
+    fail.mockClear();
+    controls.mockClear();
+    await act(async () => {
       deliver({ botling: "action", action: begin });
       deliver({ botling: "action", action: begin });
     });
@@ -82,6 +98,21 @@ it("opens the workflow card over its parent without requesting focus, then resto
     expect(packets()).toContainEqual(expect.objectContaining({ botling: "floatChrome", chrome: expect.objectContaining({ name: workflow.name }) }));
     expect(packets()).not.toContainEqual(expect.objectContaining({ botling: "focus" }));
     expect(focus).not.toHaveBeenCalled();
+    const stop = { ...begin, action: "stop" } as const;
+    const parentFrame = host.querySelector<HTMLIFrameElement>("iframe.workflow-parent-chat")!;
+    const cancelFromParent = () => window.dispatchEvent(new MessageEvent("message", {
+      source: parentFrame.contentWindow, origin: CHAT_ORIGIN, data: { botling: "action", action: stop },
+    }));
+    await act(async () => {
+      cancelFromParent();
+      cancelFromParent();
+      expect(controls).toHaveBeenCalledTimes(1);
+      releaseBegin!();
+    });
+    expect(controls).toHaveBeenCalledTimes(2);
+    expect(controls).toHaveBeenLastCalledWith({
+      type: "workflow.control", botId: parent.id, subBotId: workflow.id, action: "stop", planId: plan.id,
+    });
     expect(fail).not.toHaveBeenCalled();
     await act(async () => deliver({ botling: "floatAct", act: "collapse" }));
     expect(host.querySelector("iframe.workflow-parent-chat")).toBeNull();

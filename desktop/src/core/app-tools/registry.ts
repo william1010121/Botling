@@ -33,6 +33,7 @@ export interface AppToolOptions {
   /** The providers this host exposes to app_handoff (all three by default). */
   engines?: readonly string[];
   workflow?: boolean;
+  workflowPlanning?: boolean;
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
@@ -341,13 +342,20 @@ const render = (provider: AppToolProvider, names: readonly AppToolName[], option
   return { name, description: form.description, inputSchema: { type: "object", properties, ...(form.required ? { required: [...form.required] } : {}), additionalProperties: false } };
 });
 
+const planningTools: ReadonlySet<string> = new Set<AppToolName>([
+  WORKFLOW_PLAN_TOOL, ...NOTE_READ_TOOL_NAMES, "app_read", "app_list_models", "app_component_usage",
+  "app_browser_tabs", "app_browser_requests", "app_browser_extract",
+]);
+export const workflowPlanningTool = (name: string): boolean => planningTools.has(name);
+
 /** A provider's app tools, as MCP lists them. */
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
   const names = PROVIDER_TOOLS[provider];
   if (!options.workflow || !capabilitiesOf(provider).appWorkers) return render(provider, names, options);
   const workflowTools = names.filter(name => name !== "app_routines" &&
     (!NOTE_TOOL_NAMES.includes(name) || NOTE_READ_TOOL_NAMES.includes(name)));
-  return render(provider, [...workflowTools, WORKFLOW_PLAN_TOOL, WORKFLOW_FINISH_TOOL], options);
+  const available: AppToolName[] = [...workflowTools, WORKFLOW_PLAN_TOOL, WORKFLOW_FINISH_TOOL];
+  return render(provider, options.workflowPlanning ? available.filter(workflowPlanningTool) : available, options);
 }
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */

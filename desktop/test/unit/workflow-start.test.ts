@@ -212,13 +212,15 @@ describe("workflow.start", () => {
         expect(args[args.indexOf("--session-id") + 1]).toBe(child.session.sessionId);
         expect(child.session.sessionId).not.toBe(source);
         expect(args).toEqual(expect.arrayContaining(["--fork-session", "--strict-mcp-config", "--system-prompt-snapshot", "off"]));
-        expect(toolNames(child)).toContain("app_workflow_finish");
+        expect(toolNames(child)).toContain("app_workflow_plan");
+        expect(toolNames(child)).not.toContain("app_workflow_finish");
         expect(toolNames(child)).not.toContain("app_routines");
         expect(toolNames(child)).not.toContain("app_note_insert");
         expect(parent.session.sessionId).toBe(source);
 
         const saved = { ...child.session, started: true };
         await confirmPlan(child, send);
+        expect(toolNames(child)).toContain("app_workflow_finish");
         await callTool(child)("app_workflow_finish", { summary: "Compared both runs." });
         child.headRun.sessionResumed(saved);
         const resumed = child.ensureHead();
@@ -271,6 +273,7 @@ describe("workflow coordinator tools", () => {
       const revised = await tool("app_workflow_plan", { steps: [{ ...step, title: "Verify" }] }) as { planId: string };
       bot.finishTurn(bot.turn!, "done");
       await expect(send({ ...control, planId: first.planId })).rejects.toMatchObject({ code: "conflict" });
+      await expect(send({ ...control, action: "stop", planId: first.planId })).rejects.toMatchObject({ code: "conflict" });
       await expect(send({ ...control, botId: bot.id, planId: revised.planId })).rejects.toMatchObject({ code: "not_found" });
       const file = Layout.projectsFile(dataDir), backup = file + ".saved";
       renameSync(file, backup);
@@ -454,6 +457,17 @@ async function activeWorkflow() {
   await confirmPlan(bot, harness.send);
   return { ...harness, bot, head: bot.head!, turn: bot.turn!, parent: harness.core.bot(harness.id), tool: callTool(bot) };
 }
+
+it("keeps an attempted Workflow start out of restart and hot-swap continuation", async () => {
+  const { bot, turn, core } = await activeWorkflow();
+  try {
+    bot.headRun.sessionStarted();
+    expect(bot.restartEntries()).toContainEqual(expect.objectContaining({
+      userId: turn.userId, blocked: expect.stringContaining("Workflow start is unconfirmed"),
+    }));
+    expect(bot.swapEntries(true)).toContainEqual(expect.objectContaining({ continue: false, queued: [] }));
+  } finally { await core.shutdown(); }
+});
 
 describe("workflow workers under their project in the rail", () => {
   it("renders tool-created workers from the project snapshot as a single or expanded workflow job, until seen", async () => {

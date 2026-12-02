@@ -7,6 +7,7 @@
 // `this.finishTurn(...)`; the BRIDGE BLOCK below is every name they borrow, one forwarder each. The names every part of a
 // bot shares go to `ctx`; the fields and methods of `Bot` itself go to `host`. `Bot` keeps a one-line delegate for every
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
+import { workflowStartState } from "../../contract/workflow";
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
 import { capabilitiesOf } from "../agent/capabilities";
@@ -587,7 +588,8 @@ export class HeadEvents {
     let failedTurn = false;
     if (turn?.open && turn.head === head) {
       // A resume of a session claude (or Antigravity: its conversation is not found) no longer has: start a new session and send the message again, once.
-      if (!lostToNetwork && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
+      const startAttempted = workflowStartState(this.owner.profile.workflow, turn.userId) === "attempted";
+      if (!startAttempted && !lostToNetwork && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
         this.log(`resuming session ${this.session.sessionId} failed (${why}: ${exit.stderr.slice(0, 200)}); starting a new session`);
         this.newSession();
         this.store.saveHead(this.session);

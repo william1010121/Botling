@@ -59,19 +59,19 @@
 .workflow-dock-steps { display: grid; gap: 4px; margin: 8px 0 2px; padding: 0; list-style: none; }
 .workflow-dock-steps > li { display: flex; align-items: center; gap: 8px; min-height: 27px; padding-left: 14px; }
 
-.ic-card[data-workflow-state="confirm"] .ic-status-text {
+.ic-card:is([data-workflow-state="confirm"], [data-workflow-state="retry-start"], [data-workflow-state="start-uncertain"]) .ic-status-text {
   position: static; width: auto; height: auto; clip-path: none;
 }
 .ic-card:is([data-workflow-state="waiting"], [data-workflow-state="idle"]) {
   --ic-tone: var(--muted); --ic-tone-bg: var(--chip); --ic-line: var(--card-line);
 }
-.workflow-rings .workflow-ring[data-state="confirm"] {
+.workflow-rings .workflow-ring:is([data-state="confirm"], [data-state="retry-start"], [data-state="start-uncertain"]) {
   --ring-tone: var(--orange-text);
 }
-.workflow-dock-state[data-state="confirm"] { color: var(--orange-text); background: var(--waiting-bg); }
+.workflow-dock-state:is([data-state="confirm"], [data-state="retry-start"], [data-state="start-uncertain"]) { color: var(--orange-text); background: var(--waiting-bg); }
 .wfc-plan { display: grid; gap: 7px; list-style: none; margin: 4px 0; padding: 0; }
 .wfc-plan-step { display: flex; gap: 8px; align-items: baseline; }
 .wfc-plan-words { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .wfc-plan-description { color: var(--muted); font-size: 12px; }
-.workflow-dock-details .wfc-plan-description { display: none; }
+.workflow-dock-details .wfc-plan-description { white-space: normal; }
 .workflow-dock-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 8px; }

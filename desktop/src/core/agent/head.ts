@@ -70,6 +70,7 @@ export interface HeadConfig {
    */
   harmless?: boolean;
   workflowReviewPending?: () => boolean;
+  workflowPlanning?: boolean;
   harmlessTools?: string[];
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
@@ -137,10 +138,11 @@ export function claudeSessionPermissionConfig(session: { autoMode?: boolean; all
 
 /** claude's arguments for a long-lived head (cf. `ClaudeAgentProcess.arguments`). */
 export function headArguments(config: HeadConfig): string[] {
+  const planning = !!config.workflowPlanning && !config.harmless;
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     config.resume ? "--resume" : "--session-id", config.sessionId,
-    "--permission-mode", config.harmless ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
+    "--permission-mode", config.harmless || planning ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
   ];
   if (config.forkFromSession && !config.resume) args.push("--resume", config.forkFromSession, "--fork-session");
   else if (config.forkSession && config.resume) args.push("--fork-session");
@@ -153,18 +155,20 @@ export function headArguments(config: HeadConfig): string[] {
   if (config.askPermission !== false) args.push("--permission-prompt-tool", "stdio");
   // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
   const guard = !!config.agentGuard && !config.harmless;
-  const layer = engineLayerOn(config);
+  const layer = engineLayerOn(config) && !planning;
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
     ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
-  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
+  const allowedNative = planning ? [...WORKFLOW_REVIEW_READS] : config.allowedTools;
+  const allowed = config.harmless ? [] : [...new Set([...allowedNative, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
-  if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
+  if (planning) args.push("--tools", [...WORKFLOW_REVIEW_READS].join(","));
+  else if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
   if (config.model) args.push("--model", config.model);
   if (config.effort) args.push("--effort", config.effort);
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
-  if (!config.harmless) {
+  if (!config.harmless && !planning) {
     const carried: Record<string, unknown> = layer ? layerSettings(config) : {};
     const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
@@ -176,9 +180,10 @@ export function headArguments(config: HeadConfig): string[] {
   // as text for minutes instead of answering (Phase 2a).
   if (config.systemPrompt && !config.harmless) args.push("--append-system-prompt", config.systemPrompt);
   const lean = !!config.lean && !config.harmless;
-  if (lean) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project");
+  if (planning) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "");
+  else if (lean) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project");
   if (layer) args.push("--strict-mcp-config", "--setting-sources", "project,local");
-  if (!config.harmless && !lean) for (const dir of config.pluginDirs ?? []) args.push("--plugin-dir", dir);
+  if (!config.harmless && !lean && !planning) for (const dir of config.pluginDirs ?? []) args.push("--plugin-dir", dir);
   if (!config.harmless) for (const dir of config.addDirs ?? []) args.push("--add-dir", dir);
   // With the layer `--strict-mcp-config` drops plugin servers too: they come here, beside opted-in external servers and the app's own (sdk) server.
   const external = layer ? safeExternalMcpForLaunch(config.externalMcp, config.pluginMcp, app?.server) : {};
@@ -369,7 +374,8 @@ export class ClaudeHead implements HeadAdapter {
       const name = message.request.input?.tool_name;
       const mcp = this.config.appMcp;
       const appTool = mcp?.tools.some(tool => name === `mcp__${mcp.server}__${tool.name}`);
-      const refused = this.config.workflowReviewPending?.() && !WORKFLOW_REVIEW_READS.has(name) && !appTool;
+      const refused = (this.config.workflowPlanning || this.config.workflowReviewPending?.()) &&
+        !WORKFLOW_REVIEW_READS.has(name) && !appTool;
       const response = refused ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
         permissionDecisionReason: "Wait for the user to confirm the workflow plan." } } : {};
       this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response } });

@@ -8,6 +8,7 @@ import { AGENT_GUARD_HOOK, ClaudeHead, agentGuardDecision, headArguments, type H
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { desktopPrompts, botPrompts, CLAUDE_WORKERS_RULE } from "../../src/core/prompts";
 import { claudeWorkersMode, launchSettings } from "../../src/core/settings";
+import { appTools } from "../../src/core/app-tools/registry";
 import { until } from "../helpers";
 
 const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
@@ -44,6 +45,22 @@ describe("headArguments", () => {
     for (const gone of ["--strict-mcp-config", "--disable-slash-commands", "--setting-sources"]) expect(plain).not.toContain(gone);
     expect(flag(plain, "--plugin-dir")).toBe("/plug");
   });
+  it("uses the Workflow plan SDK allowlist without configured MCP, plugins or native mutation tools", () => {
+    const config: HeadConfig = { ...base, ...app, engineLayer: true, workflowPlanning: true, bypassPermissions: true, allowRules: ["Bash"],
+      pluginDirs: ["/plugins"], pluginMcp: { helper: { command: "/unused" } },
+      externalMcp: { external: { command: "/unused" } },
+      appMcp: { server: CLAUDE_APP_SERVER, tools: appTools("claude", { workflow: true, workflowPlanning: true }) } };
+    const args = headArguments(config);
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).not.toContain("--plugin-dir");
+    expect(flag(args, "--setting-sources")).toBe("");
+    expect(flag(args, "--tools")).toBe("Read,Glob,Grep");
+    expect(flag(args, "--permission-mode")).toBe("default");
+    expect(flag(args, "--allowedTools")?.split(",")).not.toContain("Bash");
+    expect(args).not.toContain("--settings");
+    expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { botling: { type: "sdk", name: "botling" } } });
+  });
+
   it("a harmless (test) session is never lean", () => {
     const args = headArguments({ ...base, ...app, harmless: true, lean: true, systemPrompt: "RULES", pluginDirs: ["/plug"] });
     // (--strict-mcp-config is harmless mode's own flag; the lean ones are not added on top.)

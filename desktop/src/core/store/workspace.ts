@@ -89,7 +89,12 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
   if (!problem && !(existsSync(folder) && statSync(folder).isDirectory())) problem = `Its folder ${folder} is not there.`;
   const job = typeof project.job === "string" ? project.job : null;
   const parent = typeof project.parent === "string" && project.parent ? project.parent : null;
-  const workflow = parent ? WorkflowRun.safeParse(project.workflow).data : undefined;
+  let workflow = parent ? WorkflowRun.safeParse(project.workflow).data : undefined;
+  if (Object.hasOwn(project, "workflow") && !workflow) {
+    problem = "This Workflow has invalid or unsupported saved state. Its coordinator is disabled.";
+    // Keep Workflow isolation and cleanup checks without replacing the unreadable disk state.
+    workflow = { startedAt: 0, review: { state: "planning" } };
+  }
   return {
     id: project.id,
     name: project.name,

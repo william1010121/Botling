@@ -3,7 +3,7 @@
 // used as `this.host.x`; the two sub bot readers it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
 import { workflowAwaitingReview } from "../../contract/workflow";
-import { failWorkflow, finishWorkflow, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
+import { claimWorkflowStart, failWorkflow, finishWorkflow, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { launchSettings, readSettings } from "../settings";
@@ -77,6 +77,7 @@ export class CoreBotOptions {
       engineModels: options.engineModels,
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
+      workflowStartClaim: profile.workflow ? (caller, userId) => claimWorkflowStart(this.host, caller, userId) : undefined,
       workflowPlan: profile.workflow ? (caller, args) => proposeWorkflowPlan(this.host, caller, args) : undefined,
       workflowFinish: profile.workflow ? (caller, args) => finishWorkflow(this.host, caller, args) : undefined,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
@@ -134,8 +135,11 @@ export class CoreBotOptions {
       // What a line shows besides itself for the component studio (botling.component-studio, through its seam): the library component a
       // reply already is. The studio draws its chips under replies itself (chat.decorate).
       lineExtras: (_bot, record) => this.host.plugins.studioLineExtras(record),
-      replyFilter: (): ((text: string) => Promise<string>) | null => this.host.plugins.afterReplyFilter(() => this.host.botInfo(bot)),
-      replied: (bot, record) => this.host.replied(bot, record),
+      replyFilter: (): ((text: string) => Promise<string>) | null => workflowAwaitingReview(profile.workflow)
+        ? null : this.host.plugins.afterReplyFilter(() => this.host.botInfo(bot)),
+      replied: (bot, record) => {
+        if (!workflowAwaitingReview(profile.workflow)) this.host.replied(bot, record);
+      },
       pluginTags: (bot, tags) => {
         if (!workflowAwaitingReview(profile.workflow)) this.host.plugins.replyTags(this.host.botInfo(bot), tags);
       },

@@ -42,3 +42,33 @@ it('dispatches coordination tools and reconcile without an approval card',async(
   expect(items.some(item=>item.kind==='permission')).toBe(false);
  }finally{await bridge.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+it("exposes a restricted Workflow planner on the ACP MCP transport and rejects mutation without approval", async () => {
+ const {mkdtempSync,mkdirSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {AgyMcpBridge}=await import('../../src/core/agent/agy-mcp');
+ const dir=mkdtempSync(join(tmpdir(),'agy-workflow-planning-')),home=join(dir,'home');
+ mkdirSync(home);
+ const dispatch=vi.fn();
+ const bridge=new AgyMcpBridge(dir,home,dispatch,undefined,undefined,()=>true,undefined,[],undefined,undefined,undefined,true,true);
+ try {
+  const endpoint=await bridge.start();
+  bridge.beginTurn();
+  const rpc=(id:number,method:string,params:unknown={})=>fetch(endpoint.url,{
+   method:'POST',body:JSON.stringify({jsonrpc:'2.0',id,method,params}),
+  }).then(response=>response.json());
+  const {result}=await rpc(1,'tools/list');
+  expect(result.tools.map((tool:{name:string})=>tool.name).toSorted()).toEqual([
+   'app_browser_extract','app_browser_requests','app_browser_tabs','app_component_usage','app_list_models',
+   'app_note_outline','app_note_read','app_note_search','app_workflow_plan',
+  ]);
+  for (const [id,name] of ['app_handoff','app_browser_open','write_file','run_command'].entries()) {
+   await expect(rpc(id+2,'tools/call',{name})).resolves.toMatchObject({result:{isError:true}});
+  }
+  expect(dispatch).not.toHaveBeenCalled();
+ } finally {
+  await bridge.close();
+  rmSync(dir,{recursive:true,force:true});
+ }
+});

@@ -168,6 +168,7 @@ export function resumeWorkflow(host: Pick<StartHost, "bots" | "profiles" | "opti
 
 export async function failWorkflow(host: FinishHost, bot: Bot): Promise<void> {
   const workflow = bot.profile.workflow;
+  if (workflow?.review?.state === "approved" && workflow.review.launch === "ready") return;
   if (!workflow || workflow.endedAt !== undefined || workflowEnding(workflow)) return;
   await drainWorkflow(workflow, async () => {
     workflowParent(host, bot);
@@ -287,6 +288,8 @@ export async function controlWorkflow(
   if (!bot || !workflow || bot.profile.parent !== parent.id || !card?.workflow || parent.shuttingDown || bot.shuttingDown) {
     throw new ContractError("not_found", "That workflow is no longer available in this chat.");
   }
+  const problem = bot.profile.problem;
+  if (problem) throw new ContractError("conflict", problem);
   if (workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending.");
   if (cmd.action === "begin") {
     beginWorkflow(host, bot, workflow, cmd.planId);
@@ -294,6 +297,9 @@ export async function controlWorkflow(
     if (workflow.endedAt === undefined) throw new ContractError("conflict", "Only an ended workflow can be removed.");
     await removeWorkflow(host, bot, workflow);
   } else if (cmd.action === "stop") {
+    if (cmd.planId !== undefined && (!workflow.review || workflow.review.state === "planning" || workflow.review.plan.id !== cmd.planId)) {
+      throw new ContractError("conflict", "This workflow plan is no longer current.");
+    }
     if (workflow.endedAt === undefined) {
       await drainWorkflow(workflow, async () => {
         workflowParent(host, bot);
@@ -313,23 +319,43 @@ function beginWorkflow(host: FinishHost, bot: Bot, workflow: WorkflowRun, planId
   if (!planId || review?.state === "planning" || review?.plan.id !== planId) {
     throw new ContractError("conflict", "This workflow plan is no longer current.");
   }
-  if (review.state === "approved") return;
+  if (review.state === "approved" && review.launch !== "ready") return;
   if (workflow.endedAt !== undefined) throw new ContractError("conflict", "This workflow has ended.");
-  if ([bot, ...bot.peers].some(member => member.turn || member.queue.length)) {
+  const members = [bot, ...bot.peers];
+  const turnId = `t-${planId}`;
+  if (review.state === "approved" && members.some(member => member.turn?.id === turnId || member.queue.some(turn => turn.id === turnId))) {
+    return;
+  }
+  if (members.some(member => member.turn || member.queue.length)) {
     throw new ContractError("conflict", "Wait for the coordinator to finish updating the plan.");
   }
-  const approved = { state: "approved", plan: review.plan } as const;
-  saveReview(host, bot, workflow, approved);
-  try {
-    bot.send("Start the confirmed workflow plan.", {
-      ids: { userId: planId, turnId: `t-${planId}`, messageId: randomUUID() },
-    });
-  } catch (error) {
-    if (!bot.lines().some(line => line.id === planId)) {
-      saveReview(host, bot, workflow, { state: "pending", plan: review.plan });
+  if (review.state === "pending") saveReview(host, bot, workflow, { state: "approved", plan: review.plan, launch: "ready" });
+  const words = "Start the confirmed workflow plan.";
+  bot.group.presetUserLine({ id: planId, text: words, date: toSwiftDate() });
+  const { done } = bot.group.startPresetTurn({
+    ids: { userId: planId, turnId, messageId: requestKey(bot.id, planId, "start-reply") },
+    words, userId: planId, origin: "user",
+  });
+  void done.then(status => {
+    const current = workflow.review;
+    if (status === "done" && current?.state === "approved" && current.plan.id === planId &&
+      current.launch === "attempted" && workflow.endedAt === undefined && host.bots.get(bot.id) === bot && !bot.shuttingDown) {
+      saveReview(host, bot, workflow, { ...current, launch: "settled" });
     }
-    throw error;
+  }).catch(error => bot.options.log(`Could not save Workflow start completion: ${(error as Error).message}`));
+}
+
+/** Claim once, immediately before the potentially effectful engine send. Never replay a claimed turn. */
+export function claimWorkflowStart(host: FinishHost, caller: Bot, userId: string | null): void {
+  const bot = caller.owner;
+  const workflow = bot.profile.workflow;
+  const review = workflow?.review;
+  if (!workflow || review?.state !== "approved" || review.plan.id !== userId) return;
+  workflowParent(host, bot);
+  if (review.launch !== "ready" || workflow.endedAt !== undefined || workflowEnding(workflow)) {
+    throw new Error("Workflow start may have reached the coordinator. Review its chat before continuing.");
   }
+  saveReview(host, bot, workflow, { ...review, launch: "attempted" });
 }
 
 function saveReview(host: FinishHost, bot: Bot, workflow: WorkflowRun, review: NonNullable<WorkflowRun["review"]>): void {
@@ -352,7 +378,7 @@ function activeWorkflowTurn(caller: Bot) {
 
 export function proposeWorkflowPlan(host: FinishHost, caller: Bot, args: Record<string, unknown>): { planId: string } {
   const { bot, workflow, turn } = activeWorkflowTurn(caller);
-  if (turn.origin !== "user" || !workflowAwaitingReview(workflow) || workflow.endedAt !== undefined || workflowEnding(workflow)) {
+  if (turn.origin !== "user" || !workflow.review || workflow.review.state === "approved" || workflow.endedAt !== undefined || workflowEnding(workflow)) {
     throw new Error("This workflow is not accepting plan revisions.");
   }
   workflowParent(host, bot);

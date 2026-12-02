@@ -134,9 +134,15 @@ export class BotDelivery {
         given = undefined;
       }
     }
-    const waking = !given && !this.head?.running;
+    let waking = !given && !this.head?.running;
     let head: AgentHead;
     try {
+      if (this.host.headRun.hasWorkflowPlanner(turn)) {
+        await this.host.headRun.releaseWorkflowPlanner(turn);
+        if (this.turn !== turn || !turn.open || this.host.shuttingDown) return;
+        given = undefined;
+        waking = true;
+      }
       head = given ?? this.ensureHead();
     } catch (error) {
       if (this.engine === "agy" && this.session.started) this.store.saveSetting("agyRecovery", { sessionId: this.session.sessionId, state: "resume-required", reason: (error as Error).message.slice(-1000) });
@@ -165,7 +171,9 @@ export class BotDelivery {
       const words = this.compose(turn, brief, workflowForkGoal(head, turn.userId));
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
-      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, this.turnImages(turn));
+      const images = this.turnImages(turn);
+      this.options.workflowStartClaim?.(this.host, turn.userId);
+      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images);
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();
@@ -296,7 +304,7 @@ export class BotDelivery {
       }
       return words;
     }
-    const workflow = workflowTurnNote(this.owner.profile.workflow);
+    const workflow = workflowTurnNote(this.owner.profile.workflow, turn.userId);
     if (workflow) words = `${workflow}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();

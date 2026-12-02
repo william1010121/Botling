@@ -30,7 +30,10 @@ export type WorkflowPlan = z.infer<typeof WorkflowPlan>;
 const WorkflowReview = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("planning") }),
   z.strictObject({ state: z.literal("pending"), plan: WorkflowPlan }),
-  z.strictObject({ state: z.literal("approved"), plan: WorkflowPlan }),
+  z.strictObject({
+    state: z.literal("approved"), plan: WorkflowPlan,
+    launch: z.enum(["ready", "attempted", "settled"]).optional(),
+  }),
 ]);
 
 export const WorkflowRun = z.strictObject({
@@ -44,7 +47,13 @@ export type WorkflowRun = z.infer<typeof WorkflowRun>;
 
 /** Saved runs created before plan review keep their existing execution state. */
 export function workflowAwaitingReview(run: WorkflowRun | undefined): boolean {
-  return !!run?.review && run.review.state !== "approved";
+  const review = run?.review;
+  return !!review && (review.state !== "approved" || review.launch === "ready");
+}
+
+export function workflowStartState(run: WorkflowRun | undefined, userId: string | null | undefined) {
+  const review = run?.review;
+  return review?.state === "approved" && review.plan.id === userId ? review.launch : undefined;
 }
 
 export function isWorkflowTool(name: string): name is typeof WORKFLOW_PLAN_TOOL | typeof WORKFLOW_FINISH_TOOL {
@@ -82,7 +91,7 @@ const requestId = z.string().uuid();
 export const WorkflowControl = z.strictObject({
   type: z.literal("workflow.control"), botId: ContractId, subBotId: ContractId,
   action: z.enum(["stop", "remove", "continue", "begin"]), planId: z.uuid().optional(),
-}).refine(cmd => (cmd.action === "begin") === (cmd.planId !== undefined));
+}).refine(cmd => cmd.action === "begin" ? cmd.planId !== undefined : cmd.action === "stop" || cmd.planId === undefined);
 export const WORKFLOW_COMMANDS = [
   z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: z.string().trim().min(1).max(4_000), requestId, coordinator: WorkflowCoordinator.optional() }),
   WorkflowControl,

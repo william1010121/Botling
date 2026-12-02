@@ -15,9 +15,9 @@ export function workflowCardView(record: WorkflowCard, goal: string, time: numbe
     name: record.name, subBotId: record.subBotId, goal, state, available,
     startedAt: run?.startedAt ?? snapshot?.startedAt ?? time,
     endedAt: run?.endedAt ?? snapshot?.endedAt,
-    latest: outcome ? undefined : coordinator?.workflowProgress?.latest,
+    latest: coordinator?.problem ?? (outcome ? undefined : coordinator?.workflowProgress?.latest),
     summary: snapshot || !run || outcome ? record.summary : undefined,
-    workers, confirmation: state === "confirm" ? workflowConfirmation(coordinator) : undefined,
+    workers, confirmation: outcome ? undefined : workflowConfirmation(coordinator),
   };
 }
 
@@ -33,15 +33,21 @@ export function canStartWorkflow(bot: BotView): boolean {
 export function workflowState(bot: BotView): WorkflowCardView["state"] {
   if (bot.workflow?.outcome) return bot.workflow.outcome === "completed" ? "done" : bot.workflow.outcome;
   if (bot.problem) return "unavailable";
-  if (bot.workflow?.review?.state === "pending") return "confirm";
-  if (bot.workflow?.review?.state === "planning") return "planning";
+  const review = bot.workflow?.review;
+  if (review?.state === "pending") return "confirm";
+  if (review?.state === "planning") return "planning";
+  if (review?.state === "approved" && review.launch === "ready") return "retry-start";
+  if (review?.state === "approved" && review.launch === "attempted" && !bot.working &&
+    !bot.subagentRows.some(worker => !worker.subBot && worker.status === "running")) return "start-uncertain";
   if (bot.approvals || bot.workflowProgress?.waiting) return "waiting";
   return bot.working || bot.subagentRows.some(worker => !worker.subBot && worker.status === "running") ? "running" : "idle";
 }
 
 function workflowConfirmation(bot?: BotView): WorkflowCardView["confirmation"] {
   const review = bot?.workflow?.review;
-  return bot && review?.state === "pending" ? { plan: review.plan, busy: bot.working } : undefined;
+  if (!bot || !review || review.state === "planning") return;
+  const retry = review.state === "approved" && review.launch === "ready";
+  if (review.state === "pending" || retry) return { plan: review.plan, busy: bot.working, retry };
 }
 
 /** The live toolbar is independent of which page of the parent chat's history is loaded. */
@@ -52,7 +58,7 @@ export function workflowDockItems(botId: string, bots: readonly BotView[]): Work
     if (state === "done" || state === "stopped" || state === "unavailable") return [];
     return [{
       id: bot.id, name: bot.name, state, workers: workflowWorkers(bot.subagentRows),
-      confirmation: state === "confirm" ? workflowConfirmation(bot) : undefined,
+      confirmation: state === "failed" ? undefined : workflowConfirmation(bot),
     }];
   });
 }

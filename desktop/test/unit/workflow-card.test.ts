@@ -122,6 +122,30 @@ it("shows the current plan and Start only for its dedicated confirmation state",
   expect(action).toHaveBeenCalledExactlyOnceWith(plan.id);
 });
 
+it("exposes the complete plan in the keyboard-focusable dock before confirmation", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dock = new WorkflowDock(host);
+  const planId = "483f7122-52ae-48ec-a44a-b0761400ce45";
+  const description = "Check the full result, including discrepancies that the title alone cannot explain.";
+  const sentBefore = sent.length;
+  try {
+    dock.show("project", [{ id: "child", name: "Compare", state: "confirm", workers: [],
+      confirmation: { busy: false, plan: { id: planId, steps: [{ title: "Verify", description, engine: "claude" }] } } }]);
+    const region = host.querySelector<HTMLElement>(".workflow-dock-details[role='region']")!;
+    region.focus();
+    expect(document.activeElement).toBe(region);
+    expect(region.querySelector(".wfc-plan-description")?.textContent).toBe(description);
+    region.querySelector<HTMLButtonElement>("button[aria-label='Start']")!.click();
+    region.querySelector<HTMLButtonElement>("button[aria-label='Cancel or stop if started']")!.click();
+    expect(sent.slice(sentBefore)).toEqual(["begin", "stop"].map(action =>
+      ({ type: "workflowControl", botID: "project", coordinatorID: "child", action, planId })));
+  } finally {
+    host.remove();
+    sent.splice(sentBefore);
+  }
+});
+
 it("scopes /workflow to a leading complete slash command", () => {
   expect(workflowGoal("  /workflow  one\ntwo ")).toBe("one\ntwo");
   expect(workflowGoal("/workflow")).toBe("");

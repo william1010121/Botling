@@ -35,7 +35,10 @@ export function botBody(message: MessageView, components: Record<string, Compone
     bubble.append(workflowCard(view, {
       open: () => act("open"),
       begin: planId => post({ type: "workflowControl", botID: botId, coordinatorID: view.subBotId, action: "begin", planId }),
-      stop: () => act("stop"),
+      stop: () => {
+        if (!view.confirmation) return act("stop");
+        post({ type: "workflowControl", botID: botId, coordinatorID: view.subBotId, action: "stop", planId: view.confirmation.plan.id });
+      },
       resume: () => act("continue"),
       remove: () => act("remove"),
     }));

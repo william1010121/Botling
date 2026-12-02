@@ -35,10 +35,13 @@ export function workflowForkGoal(head: AgentHead, userId: string | null): string
 }
 
 /** Restore the app's authority and the accepted steps even when the engine starts a fresh session. */
-export function workflowTurnNote(run: WorkflowRun | undefined): string {
+export function workflowTurnNote(run: WorkflowRun | undefined, userId: string | null): string {
   if (!run) return "";
   const review = run.review;
   if (review?.state === "approved") {
+    if (review.launch === "ready" && review.plan.id !== userId) {
+      return "Workflow status from Botling: the plan is confirmed and its start is pending. The user can retry Start from the workflow card.";
+    }
     const steps = JSON.stringify(review.plan.steps).replaceAll("<", "\\u003c");
     return `<workflow_confirmed_plan>
 ${steps}

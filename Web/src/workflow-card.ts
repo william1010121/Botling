@@ -11,7 +11,7 @@ export interface WorkflowCardView {
   subBotId: string;
   name: string;
   goal: string;
-  state: "planning" | "confirm" | "idle" | "running" | "waiting" | "done" | "failed" | "stopped" | "unavailable";
+  state: "planning" | "confirm" | "retry-start" | "start-uncertain" | "idle" | "running" | "waiting" | "done" | "failed" | "stopped" | "unavailable";
   available: boolean;
   confirmation?: WorkflowConfirmation;
   startedAt: number;
@@ -29,18 +29,19 @@ export interface WorkflowCardHandlers {
   remove?(): void;
 }
 
-type WorkflowConfirmation = { plan: WorkflowPlan; busy: boolean };
+type WorkflowConfirmation = { plan: WorkflowPlan; busy: boolean; retry?: boolean };
 
 export interface WorkflowDockItem {
   id: string;
   name: string;
-  state: "planning" | "confirm" | "idle" | "running" | "waiting" | "failed";
+  state: Exclude<WorkflowCardView["state"], "done" | "stopped" | "unavailable">;
   confirmation?: WorkflowConfirmation;
   workers: readonly WorkflowWorker[];
 }
 
 const cardStates: Record<WorkflowCardView["state"], CardState> = {
-  planning: "running", confirm: "pending", idle: "pending", running: "running", waiting: "pending", done: "done", failed: "failed", stopped: "cancelled", unavailable: "failed",
+  planning: "running", confirm: "pending", "retry-start": "pending", "start-uncertain": "pending",
+  idle: "pending", running: "running", waiting: "pending", done: "done", failed: "failed", stopped: "cancelled", unavailable: "failed",
 };
 const workerStates = { running: "running", completed: "done", failed: "failed", stopped: "cancelled" } as const;
 
@@ -97,13 +98,23 @@ function planSteps(plan: WorkflowPlan): HTMLElement {
 }
 
 function planActions(confirmation: WorkflowConfirmation, handlers: WorkflowCardHandlers): HTMLButtonElement[] {
-  const { plan, busy } = confirmation;
+  const { plan, busy, retry } = confirmation;
   const actions: HTMLButtonElement[] = [];
-  if (handlers.stop) actions.push(cardButton({ text: t("workflow.plan.cancel"), onClick: handlers.stop }));
+  const cancel = handlers.stop ? cardButton({ text: t(retry ? "workflow.plan.stopIfStarted" : "workflow.plan.cancel"), onClick: handlers.stop }) : undefined;
+  if (cancel) actions.push(cancel);
   if (handlers.open) actions.push(cardButton({ icon: "message", text: t("workflow.plan.adjust"), onClick: handlers.open }));
   if (handlers.begin) {
     actions.push(cardButton({
-      text: t("workflow.plan.start"), kind: "primary", disabled: busy, onClick: () => handlers.begin?.(plan.id),
+      text: t(retry ? "workflow.plan.retryStart" : "workflow.plan.start"), kind: "primary", disabled: busy,
+      onClick: () => {
+        if (cancel) {
+          const label = t("workflow.plan.stopIfStarted");
+          cancel.firstElementChild!.textContent = label;
+          cancel.title = label;
+          cancel.setAttribute("aria-label", label);
+        }
+        handlers.begin?.(plan.id);
+      },
     }));
   }
   return actions;
@@ -120,10 +131,11 @@ export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandl
   }
   const body = view.confirmation ? [planSteps(view.confirmation.plan)] : view.workers.map(worker => workerRow(worker, view.endedAt));
   if (view.latest) {
-    const latest = el("div", "wfc-latest", view.latest);
+    const latest = el("div", view.state === "unavailable" ? "wfc-summary" : "wfc-latest", view.latest);
     latest.title = view.latest;
     body.push(latest);
   }
+  if (view.state === "start-uncertain") body.push(el("div", "wfc-plan-description", t("workflow.plan.reconcile")));
   if (view.summary) body.push(el("div", "wfc-summary", view.summary));
   const card = inlineCard({
     kind: "workflow", icon: "workflow", title: view.name, actions, body,
@@ -138,7 +150,8 @@ export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandl
 }
 
 const dockStates: Record<WorkflowDockItem["state"], Key> = {
-  planning: "workflow.card.planning", confirm: "workflow.card.confirm",
+  planning: "workflow.card.planning", confirm: "workflow.card.confirm", "retry-start": "workflow.card.retry-start",
+  "start-uncertain": "workflow.card.start-uncertain",
   idle: "workflow.card.idle", running: "workflow.card.running", waiting: "workflow.card.waiting", failed: "workflow.card.failed",
 };
 const DOCK_COLLAPSED = "botling.workflowDock.collapsed";
@@ -188,7 +201,7 @@ export class WorkflowDock {
   }
 
   private ring(label: string, state: WorkflowDockItem["state"], workers: readonly WorkflowWorker[], click: () => void): HTMLButtonElement {
-    const progress = state === "confirm" ? 100 : workers.length ? Math.round(100 * doneCount(workers) / workers.length) : 0;
+    const progress = state === "confirm" || state === "retry-start" || state === "start-uncertain" ? 100 : workers.length ? Math.round(100 * doneCount(workers) / workers.length) : 0;
     const ring = iconButton("workflow", label, click, "workflow-ring");
     ring.dataset.state = state;
     ring.style.setProperty("--workflow-progress", `${progress}%`);
@@ -205,7 +218,7 @@ export class WorkflowDock {
     const active = this.root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.workflowFocus : undefined;
     const rail = el("div", "workflow-rings");
     if (this.collapsed) {
-      const tone = ["failed", "confirm", "waiting", "running", "planning", "idle"] as const;
+      const tone = ["failed", "start-uncertain", "retry-start", "confirm", "waiting", "running", "planning", "idle"] as const;
       const state = tone.find(value => this.items.some(item => item.state === value)) ?? selected.state;
       const label = this.items.length === 1 ? selected.name : t("workflow.dock.count", { n: this.items.length });
       const ring = this.ring(`${t("card.expand")} · ${label} · ${t(dockStates[state])}`, state, this.items.flatMap(item => item.workers), () => this.fold(false));
@@ -228,7 +241,7 @@ export class WorkflowDock {
       rail.append(choices, collapse);
       this.root.replaceChildren(rail, this.details(selected));
     }
-    if (active) Array.from(this.root.querySelectorAll<HTMLButtonElement>("button"))
+    if (active) Array.from(this.root.querySelectorAll<HTMLElement>("[data-workflow-focus]"))
       .find(button => button.dataset.workflowFocus === active)?.focus({ preventScroll: true });
   }
 
@@ -246,15 +259,22 @@ export class WorkflowDock {
     if (item.workers.length) head.append(el("span", "workflow-dock-progress", `${doneCount(item.workers)}/${item.workers.length}`));
     details.append(head);
     if (item.confirmation) {
+      const { id: planId } = item.confirmation.plan;
+      details.tabIndex = 0;
+      details.dataset.workflowFocus = "plan-details";
+      details.setAttribute("role", "region");
+      details.setAttribute("aria-label", item.name);
       const actions = el("div", "workflow-dock-actions");
       const buttons = planActions(item.confirmation, {
-        stop: () => post({ type: "workflowControl", botID: this.botId, coordinatorID: item.id, action: "stop" }),
+        stop: () => post({ type: "workflowControl", botID: this.botId, coordinatorID: item.id, action: "stop", planId }),
         open: () => post({ type: "workflowOpen", botID: this.botId, coordinatorID: item.id }),
         begin: planId => post({ type: "workflowControl", botID: this.botId, coordinatorID: item.id, action: "begin", planId }),
       });
       buttons.forEach((button, index) => { button.dataset.workflowFocus = `plan:${item.id}:${index}`; });
       actions.append(...buttons);
       details.append(planSteps(item.confirmation.plan), actions);
+    } else if (item.state === "start-uncertain") {
+      details.append(el("div", "wfc-plan-description", t("workflow.plan.reconcile")));
     } else if (item.workers.length) {
       const steps = el("ul", "workflow-dock-steps");
       for (const worker of item.workers) {

@@ -21,6 +21,7 @@ import { WORKER_TOOLS } from "./codex-types";
 import { isWorkflowTool } from "../../contract/workflow";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
+import { workflowPlanningTool } from "../app-tools/registry";
 import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
@@ -495,6 +496,13 @@ export class CodexSessionTurns {
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
+    if (this.config.workflowPlanning && params.threadId === this.threadId && tool && !workflowPlanningTool(tool)) {
+      const known = replay();
+      if (known) return known;
+      const refused = reply({ error: "Wait for the user to confirm the workflow plan." }, false);
+      this.toolReplies.set(cacheKey, { intent, response: refused });
+      return [{ kind: "write", value: refused }];
+    }
     if (tool && isWorkflowTool(tool) && (!this.config.workflow || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
       return [{ kind: "write", value: reply({ error: "Workflow tools require the current coordinator turn." }, false) }];
@@ -535,9 +543,18 @@ export class CodexSessionTurns {
       }
       return [{ kind: "browser", rpcId, tool, args }];
     }
-    if (this.config.workflowReviewPending?.() &&
-      (tool === "app_handoff" || tool === "app_send_message" || tool === "app_monitor_start" || tool === "app_routines")) {
-      return [{ kind: "write", value: reply({ error: "Wait for the user to confirm the workflow plan." }, false) }];
+    if (this.config.workflow && (tool === "app_handoff" || tool === "app_send_message" ||
+      tool === "app_monitor_start" || tool === "app_routines")) {
+      const known = replay();
+      if (known) return known;
+      const active = this.turn?.id && !this.turn.interruptAsked && params.turnId === this.turn.id;
+      const error = this.config.workflowReviewPending?.() ? "Wait for the user to confirm the workflow plan."
+        : !active ? "Workflow execution requires the current coordinator turn." : null;
+      if (error) {
+        const refused = reply({ error }, false);
+        this.toolReplies.set(cacheKey, { intent, response: refused });
+        return [{ kind: "write", value: refused }];
+      }
     }
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];

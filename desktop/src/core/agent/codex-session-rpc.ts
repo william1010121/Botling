@@ -7,7 +7,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -326,6 +326,9 @@ export class CodexSessionRpc {
       case "initialize": {
         if (error) return [{ kind: "failed", message: message(error) }];
         const initialized: CodexOutput = { kind: "write", value: { jsonrpc: "2.0", method: "initialized" } };
+        if (this.config.workflowPlanning) {
+          return [initialized, this.request("config/read", { cwd: this.config.cwd, includeLayers: false }, { kind: "workflowPlanningConfig" })];
+        }
         const roots = this.config.skillRoots ?? [];
         const common = codexSharedRoot(roots);
         // Ask Codex about its native skills before mounting the shared root. A disabled or invalid local copy
@@ -334,6 +337,15 @@ export class CodexSessionRpc {
         // The plugins' skills first, so the thread starts with them (the answer, or a refusal, starts it).
         if (roots.length) return [initialized, this.request(CODEX_SKILLS_MOUNT, { extraRoots: [...roots] }, { kind: "skillRoots" })];
         return [initialized, this.startThread()];
+      }
+      case "workflowPlanningConfig": {
+        const config = result?.config;
+        const activeEntries = (map: unknown) => !map || typeof map !== "object" || Array.isArray(map) ||
+          Object.values(map).some(entry => entry?.enabled !== false);
+        if (error || !config || activeEntries(config.mcp_servers) || activeEntries(config.plugins) || config.hooks != null) {
+          return [{ kind: "failed", message: "Codex Workflow planning requires a profile with no active MCP servers, plugins or hooks." }];
+        }
+        return [this.startThread()];
       }
       case "nativeSkills": {
         const roots = this.config.skillRoots ?? [];
@@ -445,6 +457,14 @@ export class CodexSessionRpc {
     if (method === "item/tool/call") return this.managedTool(rpcId, params);
     // A worker's approvals are its adapter's (through the core's table).
     if (this.threads.serverRequest(method, rpcId, params)) return [];
+    if (this.config.workflowPlanning && params.threadId === this.threadId) {
+      if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
+        return [this.declineApproval({ rpcId, thread: params.threadId, turn: params.turnId ?? null, kind: "command" })];
+      }
+      if (method === "item/permissions/requestApproval") {
+        return [this.declineApproval({ rpcId, thread: params.threadId, turn: params.turnId ?? null, kind: { permissions: {} } })];
+      }
+    }
     const reason = typeof params.reason === "string" && params.reason ? params.reason : "";
     switch (method) {
       case "item/commandExecution/requestApproval": {
@@ -492,6 +512,7 @@ export class CodexSessionRpc {
 
   /** Codex's reviewer refused a call: a card with its reason (1.x `reviewed`). Allow lets it through next time. */
   reviewed(params: any, worker: { id: string; name: string } | null): CodexOutput[] {
+    if (this.config.workflowPlanning && !worker) return [];
     const review = params.review && typeof params.review === "object" ? params.review : {};
     if (review.status === "approved") return [];
     const action = params.action && typeof params.action === "object" ? params.action : {};
@@ -572,8 +593,15 @@ export class CodexSessionRpc {
     params.config = codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions);
     if (this.managed) {
       params.environments = [];
-      params.dynamicTools = this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
+      params.dynamicTools = this.config.workflowPlanning ? WORKFLOW_PLANNING_TOOLS
+        : this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
+      if (this.config.workflowPlanning) {
+        params.sandbox = "read-only";
+        params.approvalPolicy = "never";
+        params.config = { ...COORDINATOR_CONFIG, "features.apps": false, "features.remote_plugin": false,
+          "features.tool_suggest": false, "features.browser_use": false, "features.computer_use": false };
+      }
     }
     if (this.config.workerNotify) {
       params.dynamicTools = WORKER_TOOLS;

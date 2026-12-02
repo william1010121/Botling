@@ -37,6 +37,9 @@ import { leaveMarks, pinnedNumber } from "../app-shared";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 
 /** The reused chat page, in a frame. */
+// A floating and a parent chat share the same controls. Order Stop after the outstanding Start response.
+const workflowRequests = new WeakMap<Client, Map<string, Promise<void>>>();
+
 export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
   /** A plugin's `ccb.page.openChat`: show that bot's chat (at that line, when given). The app page checks the bot. */
   onOpenChat?: (botId: string, messageId?: string) => void;
@@ -265,12 +268,18 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const onSent = () => handlers.current.onSent();
     const onAsk: typeof handlers.current.onAsk = (view, approve, done) => handlers.current.onAsk(view, approve, done);
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
-    const workflowControls = new Set<string>();
+    const workflowControls = workflowRequests.get(client) ?? new Map<string, Promise<void>>();
+    workflowRequests.set(client, workflowControls);
     function sendWorkflowControl(input: unknown): void {
       const command = WorkflowControl.safeParse(input).data;
-      if (!command || workflowControls.has(command.subBotId)) return;
-      workflowControls.add(command.subBotId);
-      void client.request(command).catch(onError).finally(() => workflowControls.delete(command.subBotId));
+      if (!command) return;
+      const beginKey = JSON.stringify([command.subBotId, "begin", null]);
+      const key = JSON.stringify([command.subBotId, command.action, command.action === "stop" ? command.planId : undefined]);
+      if (workflowControls.has(key)) return;
+      const begin = command.action === "stop" ? workflowControls.get(beginKey) : undefined;
+      const send = () => client.request(command).then(() => {});
+      const pending = (begin ? begin.then(send) : send()).catch(onError).finally(() => workflowControls.delete(key));
+      workflowControls.set(key, pending);
     }
 
     const buckets = new Map<string, { tokens: number; at: number }>();
@@ -398,8 +407,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           if (!item) return;
           if (action.type === "workflowOpen") {
             if (paced("workflow.open")) handlers.current.onOpenChat?.(item.id);
-          } else if (item.confirmation && (action.action === "stop" ||
-            (action.action === "begin" && !item.confirmation.busy && item.confirmation.plan.id === action.planId))) {
+          } else if (action.action === "stop" || (action.action === "begin" && item.confirmation && !item.confirmation.busy)) {
             sendWorkflowControl({
               type: "workflow.control", botId: chat.botId, subBotId: item.id, action: action.action, planId: action.planId,
             });

@@ -6,6 +6,7 @@
 // of `core/bot/context.ts`: the moved bodies are what they were in `Bot` and say `this.owner`, `this.head`, `this.next()`;
 // the BRIDGE BLOCK below is every name it borrows, one forwarder each: the shared names through `ctx`, `Bot`'s own through
 // `host`. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
+import { workflowStartState } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
@@ -348,12 +349,16 @@ export class BotRestart {
   /** Its heads' sessions and the turns that wait, for the new core. */
   swapEntries(cutOff: boolean): SwapEntry[] {
     const entries: SwapEntry[] = [];
+    const workflow = this.owner.profile?.workflow;
     for (const bot of this.members) {
-      const queued = bot.queue.filter((turn) => turn.open && turn.origin !== "tidy").map(queuedSnapshot);
+      const launch = workflow?.review?.state === "approved" ? workflow.review.launch : undefined;
+      const queued = bot.queue.filter(turn => turn.open && turn.origin !== "tidy" && !workflowStartState(workflow, turn.userId)).map(queuedSnapshot);
       const sessionId = bot.session.started ? bot.session.sessionId : null;
       if (!sessionId && !queued.length) continue;
       // Only a head that was at work is told to carry on.
-      entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: cutOff && !!sessionId && (bot.engine === this.engine || !!bot.head?.running), queued, ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
+      const carryOn = cutOff && launch !== "ready" && launch !== "attempted" && !!sessionId &&
+        (bot.engine === this.engine || !!bot.head?.running);
+      entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued, ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
     }
     return entries;
   }
@@ -374,6 +379,7 @@ export class BotRestart {
   restartEntries(): RestartEntry[] {
     // The three-engine integration exposes all peers; older cores expose only partner.
     const peers = (this.host as Bot & { readonly peers?: Bot[] }).peers;
+    const workflow = this.owner.profile?.workflow;
     return [this.host, ...(peers ?? (this.partner ? [this.partner] : []))].flatMap(bot => {
       const turn = bot.turn;
       const workers = bot.head?.restartWorkers;
@@ -384,9 +390,13 @@ export class BotRestart {
       const claudeWorkers=capabilitiesOf(bot.engine).workersRunIn==="own-process"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
       const nativeConfig=bot.head?.nativeConfig;
       const active = !!turn?.open && turn.origin !== "tidy";
-      const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
+      const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy"&&!workflowStartState(workflow,t.userId))
+        .map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
+      const start = active && workflowStartState(workflow, turn?.userId);
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
-      const blocked = bot.readOnly ? "The conversation store is read-only."
+      const blocked = start === "ready" ? "Retry Workflow start from the plan."
+        : start === "attempted" ? "Workflow start is unconfirmed. Review the original coordinator chat before continuing."
+        : bot.readOnly ? "The conversation store is read-only."
         : bot.settings?.retiringHead ? "The previous head's process tree had not finished. Reconcile the handoff before continuing."
         : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
         : !capabilitiesOf(bot.engine).restartReconcilesWorkers && bot.managedPending ? "Antigravity worker execution reconciliation is not supported; original worker identities are retained."
