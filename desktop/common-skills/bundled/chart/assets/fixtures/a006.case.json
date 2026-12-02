@@ -1,0 +1,20 @@
+{
+  "id": "a006",
+  "title": "點圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 3
+  },
+  "texts": [
+    "72",
+    "68",
+    "53",
+    "Rank score"
+  ],
+  "source": "explicit synthetic example",
+  "note": "三個類別位置由共同的 0–100 刻度讀取",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

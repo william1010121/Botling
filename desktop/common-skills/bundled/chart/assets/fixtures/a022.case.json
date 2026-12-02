@@ -1,0 +1,22 @@
+{
+  "id": "a022",
+  "title": "小倍數圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 16,
+    "marks": 4
+  },
+  "texts": [
+    "84",
+    "103",
+    "76",
+    "50"
+  ],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/facets.json",
+  "note": "各 panel 3 條同色參考線以空值斷線合併，保存全部 16 條線、四端值和共用軸",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a022-chat-compact.json"
+}

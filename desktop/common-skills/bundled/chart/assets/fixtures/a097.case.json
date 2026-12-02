@@ -1,0 +1,21 @@
+{
+  "id": "a097",
+  "title": "留存曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 8
+  },
+  "texts": [
+    "Jan",
+    "Feb",
+    "Week",
+    "Retention (%)"
+  ],
+  "source": "explicit synthetic example",
+  "note": "各 cohort 從 100% 起，各週留存使用同一 cohort 分母",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

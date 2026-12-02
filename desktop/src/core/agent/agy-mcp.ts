@@ -1,4 +1,5 @@
 // Built-in, loopback-only tool transport. No external plugin installation or credentials.
+import type { ChartResources } from "../chart-skill";
 import type { StreamItem } from './stream';
 import { executableEnvironment } from '../process/executable';
 import { agyWorkerRuntimeEnabled } from './agy-capabilities';
@@ -72,6 +73,12 @@ function normalizeFileArgs(name: string, args: Args): Args {
   return {...rest, path:filePath};
 }
 
+/** Recognize reserved requests before the generic file and component routes. */
+export function agyChartSelector(tool: string, args: Args): string | undefined {
+  const values = tool === "read_file" ? [args.path, args.filePath] : tool === "app_component_usage" ? [args.name] : [];
+  return values.find((value): value is string => typeof value === "string" && value.startsWith("chart:"));
+}
+
 export class AgyMcpBridge {
   private server?: Server;
   private token = randomUUID();
@@ -82,6 +89,7 @@ export class AgyMcpBridge {
   private epoch = 0;
   private pendingApprovals = new Map<string, (allow: boolean) => void>();
   private fullTurn = false;
+  private chart?: { tool: string; prefix: string; resources: ChartResources };
   private scratch: string | undefined;
   readonly tools: AgyTool[];
   private base: string;
@@ -148,7 +156,47 @@ export class AgyMcpBridge {
   /** A tool call is at work (its result, when it comes, carries any offered words). */
   get busy() { return this.calls > 0; }
   beginTurn() { this.revoke(); if (!this.stopped) this.fullTurn = true; }
+
+  chartPrompt(resources: ChartResources): { instruction: string; activate(): void } | undefined {
+    const tool = this.tools.some(tool => tool.name === "read_file") ? "read_file" : "app_component_usage";
+    if (!this.tools.some(entry => entry.name === tool)) return undefined;
+    const key = tool === "read_file" ? "path" : "name";
+    const prefix = `chart:${randomUUID()}:`;
+    return {
+      instruction: [
+        `(App: For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
+        `Replace <ID> with your chosen ID. Read its example using "${prefix}fixture:<ID>".`,
+        'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
+        'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.)',
+      ].join(" "),
+      activate: () => { if (this.fullTurn && !this.stopped) this.chart = { tool, prefix, resources }; },
+    };
+  }
+
+  /** undefined leaves ordinary tool handling alone; null is a refused chart request. */
+  private chartSelection(tool: string, args: Args): string | null | undefined {
+    const value = agyChartSelector(tool, args);
+    if (value === undefined) return undefined;
+    const active = this.chart;
+    const key = tool === "read_file" ? "path" : "name";
+    if (!active || active.tool !== tool || !value.startsWith(active.prefix) || Object.keys(args).length !== 1 || args[key] !== value) return null;
+    const selection = value.slice(active.prefix.length);
+    return active.resources.has(selection) ? selection : null;
+  }
+
+  chartPermission(tool: string, args: Args): boolean | undefined {
+    const { toolSummary: _summary, toolAction: _action, arguments: wrapped, ...clean } = args;
+    const direct = this.chartSelection(tool, clean);
+    if (!wrapped || typeof wrapped !== "object" || Array.isArray(wrapped)) {
+      return direct === undefined ? undefined : wrapped === undefined && direct !== null;
+    }
+    const nested = this.chartSelection(tool, wrapped as Args);
+    if (direct === undefined && nested === undefined) return undefined;
+    const result = Object.keys(clean).length === 0 ? nested : null;
+    return result === undefined ? undefined : result !== null;
+  }
   revoke() {
+    this.chart = undefined;
     this.fullTurn = false; this.grants.clear(); this.epoch++;
     for (const [requestId, resolve] of this.pendingApprovals) {
       this.pendingApprovals.delete(requestId);
@@ -183,7 +231,7 @@ export class AgyMcpBridge {
     // These cards describe the operation this bridge actually executes. ACP's
     // mirrored tool updates can attribute a previous tool's error to this call.
     const id = `botling-mcp:${randomUUID()}`;
-    const observed = this.onToolEvent && AGY_LOCAL_TOOLS.some(tool => tool.name === name);
+    const observed = this.onToolEvent && !agyChartSelector(name, args) && AGY_LOCAL_TOOLS.some(tool => tool.name === name);
     if (observed) {
       this.onToolEvent!({kind:'textBlock'});
       this.onToolEvent!({kind:'toolUse',id,tool:'other',title:`botling_${name}`,detail:JSON.stringify(args),input:args,parent:null});
@@ -201,6 +249,11 @@ export class AgyMcpBridge {
   async invoke(name:string,args:Args):Promise<unknown> {
     if(this.stopped)throw new Error('Tool bridge closed.');
     const tool=this.tools.find(t=>t.name===name);if(!tool)throw new Error('Unsupported tool.');
+    const chart = this.chartSelection(name, args);
+    if (chart !== undefined) {
+      if (chart === null || !this.chart) throw new Error("Chart recipe or fixture unavailable for this request.");
+      return this.chart.resources.read(chart);
+    }
     args = normalizeFileArgs(name, args);
     const key=name+':'+canonical(args),grants=(this.grants.get(key)??[]).filter(deadline=>deadline>Date.now());
     const full = AGY_LOCAL_TOOLS.some(t=>t.name===name) && this.fullTurn && this.fullPermissionActive();

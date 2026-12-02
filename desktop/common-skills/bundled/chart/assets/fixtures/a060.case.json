@@ -1,0 +1,23 @@
+{
+  "id": "a060",
+  "title": "甘特圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 12,
+    "marks": 1,
+    "arrows": 3
+  },
+  "texts": [
+    "市場調查",
+    "量產準備",
+    "75%",
+    "25%"
+  ],
+  "source": ".bot/artifacts/chart-atlas-board/figs/gantt.json",
+  "note": "按不透明度合併 duration/progress traces，保留原任務起訖、依賴、里程碑",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "sameBars": "a060-atlas"
+}

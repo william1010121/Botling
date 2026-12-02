@@ -1,0 +1,23 @@
+{
+  "id": "a081",
+  "title": "PRISMA 流程圖",
+  "kind": "block",
+  "counts": {
+    "edges": 6
+  },
+  "texts": [
+    "Records 200",
+    "Duplicates 20",
+    "Screened 180",
+    "Excluded 140",
+    "Full text 40",
+    "Excluded 28",
+    "Included 12"
+  ],
+  "source": "explicit synthetic example",
+  "note": "各階段扣除後餘額 180 → 40 → 12",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

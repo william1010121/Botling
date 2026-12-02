@@ -1,0 +1,21 @@
+{
+  "id": "a091",
+  "title": "決策樹",
+  "kind": "block",
+  "counts": {
+    "edges": 2
+  },
+  "texts": [
+    "Demand high?",
+    "Expand",
+    "Wait",
+    "Yes",
+    "No"
+  ],
+  "source": "explicit synthetic example",
+  "note": "分裂條件與互斥分支指向決策",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

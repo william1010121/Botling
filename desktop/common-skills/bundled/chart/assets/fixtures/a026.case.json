@@ -1,0 +1,25 @@
+{
+  "id": "a026",
+  "title": "堆疊長條圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 6
+  },
+  "texts": [
+    "Fixed",
+    "Variable",
+    "4",
+    "5",
+    "6",
+    "2",
+    "3",
+    "1",
+    "Cost"
+  ],
+  "source": "explicit synthetic example",
+  "note": "讀取明文分量，總長應為 6/8/7",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

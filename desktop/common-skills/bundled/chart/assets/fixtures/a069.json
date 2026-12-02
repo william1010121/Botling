@@ -1,0 +1,1 @@
+{"nodes":[{"id":"n0","label":"Idle"},{"id":"n1","label":"Active"},{"id":"n2","label":"Closed"}],"edges":[{"from":"n0","to":"n1","label":"Open"},{"from":"n1","to":"n2","label":"Close"},{"from":"n1","to":"n0","label":"Cancel"}],"dir":"LR"}

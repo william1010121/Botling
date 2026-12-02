@@ -1,0 +1,1 @@
+{"nodes":[{"id":"n0","label":"Director"},{"id":"n1","label":"Operations"},{"id":"n2","label":"Finance"},{"id":"n3","label":"Dispatch"}],"edges":[{"from":"n0","to":"n1"},{"from":"n0","to":"n2"},{"from":"n1","to":"n3"}],"dir":"TB"}

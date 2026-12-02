@@ -1,0 +1,19 @@
+{
+  "id": "a057-expanded",
+  "title": "部分依賴圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 15,
+    "marks": 40
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a057.sourceInput",
+  "note": "已估部分依賴與特徵範圍",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "expectedFailure": {
+    "chat": "card-budget: original exceeds 12 traces"
+  }
+}

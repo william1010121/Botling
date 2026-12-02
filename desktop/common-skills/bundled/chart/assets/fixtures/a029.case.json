@@ -1,0 +1,22 @@
+{
+  "id": "a029",
+  "title": "直方圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 4
+  },
+  "texts": [
+    "2",
+    "5",
+    "3",
+    "1",
+    "Bin center",
+    "Count"
+  ],
+  "source": "explicit synthetic example",
+  "note": "11 筆樣本已分箱。分箱中心為 1/2/3/4，箱寬 1，計數總和 11",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

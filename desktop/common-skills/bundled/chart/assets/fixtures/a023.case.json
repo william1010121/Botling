@@ -1,0 +1,22 @@
+{
+  "id": "a023",
+  "title": "圓餅圖",
+  "kind": "plotly",
+  "counts": {
+    "slices": 3
+  },
+  "texts": [
+    "Alpha",
+    "Beta",
+    "Gamma",
+    "42",
+    "31",
+    "27"
+  ],
+  "source": "explicit synthetic example",
+  "note": "合計 100",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

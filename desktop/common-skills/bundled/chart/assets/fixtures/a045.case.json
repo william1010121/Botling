@@ -1,0 +1,19 @@
+{
+  "id": "a045",
+  "title": "散佈矩陣",
+  "kind": "plotly",
+  "counts": {
+    "marks": 8,
+    "bars": 4
+  },
+  "texts": [
+    "A",
+    "B"
+  ],
+  "source": "explicit synthetic example",
+  "note": "兩變數的對角線為各自分箱，非對角同四筆配對資料互換軸",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

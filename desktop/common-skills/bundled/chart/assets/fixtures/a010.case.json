@@ -1,0 +1,26 @@
+{
+  "id": "a010",
+  "title": "瀑布圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 4
+  },
+  "texts": [
+    "100",
+    "+25",
+    "−8",
+    "117"
+  ],
+  "source": "explicit synthetic example",
+  "note": "100 + 25 − 8 = 117",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "barRatios": [
+    100,
+    25,
+    8,
+    117
+  ]
+}

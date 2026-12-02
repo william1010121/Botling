@@ -1,0 +1,17 @@
+{
+  "id": "a049",
+  "title": "殘差圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 45,
+    "shapes": 1
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a049.sourceInput",
+  "note": "殘差及零參考線",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a049-chat-compact.json"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "a047",
+  "title": "六角分箱圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 3,
+    "annotations": 3
+  },
+  "texts": [
+    "9",
+    "3",
+    "6"
+  ],
+  "source": "explicit synthetic example",
+  "note": "18 筆已分箱，三個等面積六角格的線性色深與明文計數為 9/3/6",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

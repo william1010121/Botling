@@ -1,0 +1,21 @@
+{
+  "id": "a037",
+  "title": "誤差棒圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 3,
+    "errors": 3
+  },
+  "texts": [
+    "North",
+    "South",
+    "East",
+    "Mean / 95% CI"
+  ],
+  "source": "explicit synthetic example",
+  "note": "各組平均與對稱 95% CI 半寬 1/2/1",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

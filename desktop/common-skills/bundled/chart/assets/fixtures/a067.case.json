@@ -1,0 +1,23 @@
+{
+  "id": "a067",
+  "title": "泳道圖",
+  "kind": "block",
+  "counts": {
+    "edges": 3,
+    "regions": 2
+  },
+  "texts": [
+    "Submit",
+    "Confirm",
+    "Review",
+    "Approve",
+    "Customer",
+    "Support"
+  ],
+  "source": "explicit synthetic example",
+  "note": "兩條泳道明示責任，箭頭跨角色交接",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

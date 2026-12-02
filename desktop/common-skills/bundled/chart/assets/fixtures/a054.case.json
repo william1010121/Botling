@@ -1,0 +1,15 @@
+{
+  "id": "a054",
+  "title": "校準圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 3
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a054.sourceInput",
+  "note": "預測與觀測發生率、對角參考線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

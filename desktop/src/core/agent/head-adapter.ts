@@ -6,6 +6,7 @@
  * The three head classes implement it (`ClaudeHead`, `CodexHead`, `AgyAcpHead`). The values live on the
  * classes for now; a later card links them to the engine capabilities table.
  */
+import type { ChartResources } from "../chart-skill";
 import type { Engine } from "../heads";
 import type { TerminateResult } from "../process/tree";
 import type { CodexSession } from "./codex";
@@ -51,6 +52,7 @@ export interface HeadAdapter {
   /** -1 while there is no process. */
   readonly pid: number;
   readonly exited: Promise<void>;
+  send(text: string, id: string, images?: string[], options?: { now?: boolean; chart?: ChartResources }): void;
   interrupt(): string;
   finish(): void;
   terminate(graceMs?: number): Promise<TerminateResult>;

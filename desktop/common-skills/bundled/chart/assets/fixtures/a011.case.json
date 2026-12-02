@@ -1,0 +1,22 @@
+{
+  "id": "a011",
+  "title": "柏拉圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 4,
+    "lines": 1,
+    "marks": 4
+  },
+  "texts": [
+    "40%",
+    "65%",
+    "85%",
+    "100%"
+  ],
+  "source": "explicit synthetic example",
+  "note": "同類別軸上下兩圖，降序計數 8/5/4/3，累計使用總數 20",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

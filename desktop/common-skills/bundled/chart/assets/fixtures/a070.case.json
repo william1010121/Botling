@@ -1,0 +1,26 @@
+{
+  "id": "a070",
+  "title": "服務藍圖",
+  "kind": "block",
+  "counts": {
+    "edges": 4,
+    "regions": 3
+  },
+  "texts": [
+    "Browse",
+    "Place order",
+    "Show offer",
+    "Confirm order",
+    "Load stock",
+    "Reserve stock",
+    "Customer actions",
+    "Visible service",
+    "Backstage operations"
+  ],
+  "source": "explicit synthetic example",
+  "note": "顧客行動／前台／後台三道，前後台邊界以 scope 區帶分界",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

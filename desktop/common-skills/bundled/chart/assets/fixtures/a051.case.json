@@ -1,0 +1,19 @@
+{
+  "id": "a051",
+  "title": "ROC 曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 4
+  },
+  "texts": [
+    "False positive rate",
+    "True positive rate"
+  ],
+  "source": "explicit synthetic example",
+  "note": "ROC 點為 (FPR,TPR)，含 (0.15,0.70) 與機會基線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

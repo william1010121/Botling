@@ -302,6 +302,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   });
   // Another bot answering here (called in with @) while the chat's own bot is not at work: its typing bubble.
   const answering = runs.length === 0 && bot.guest ? bots.find((other) => other.id === bot.guest) ?? null : null;
+  const appSlash = [...appSlashCommands(bot, lang), { name: "chart", about: lang === "zh-Hant" ? "選擇圖種或繪製圖表" : "Choose or draw a chart" }];
   const state: ChatState = {
     botID: bot.id,
     botName: bot.name,
@@ -336,7 +337,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
         retrying: head === "codex" ? bot.codexRetry ?? null : null };
     }) } : {}),
     // The / menu: the app's and plugins' commands, then the bot's own components, then the rest of the library (`ChatPayload`).
-    slashCommands: [...appSlashCommands(bot, lang), ...slashMenu(plugins, appSlashCommands(bot, lang).map((row) => row.name))],
+    slashCommands: [...appSlash, ...slashMenu(plugins, appSlash.map((row) => row.name))],
     messageMenu: menuItems(plugins, "message/context", lang),
     previewMenu: menuItems(plugins, "message/preview", lang),
     linkMenu: chatLinkMenu(plugins, lang),

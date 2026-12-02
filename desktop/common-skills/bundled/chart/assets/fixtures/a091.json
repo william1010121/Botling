@@ -1,0 +1,1 @@
+{"nodes":[{"id":"n0","label":"Demand high?"},{"id":"n1","label":"Expand"},{"id":"n2","label":"Wait"}],"edges":[{"from":"n0","to":"n1","label":"Yes"},{"from":"n0","to":"n2","label":"No"}],"dir":"TB"}

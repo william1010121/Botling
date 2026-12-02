@@ -50,12 +50,12 @@ describe("the / menu row", () => {
     expect(zh).toMatchObject({ name: "discuss", command: DISCUSS_COMMAND });
     expect(zh.about).toMatch(/用完即丟/);
     // Next to the app's /design, which a plugin still brings.
-    expect(slashOf(project).map((entry) => entry.name)).toEqual(["discuss", "design"]);
+    expect(slashOf(project).map((entry) => entry.name)).toEqual(["discuss", "chart", "design"]);
   });
   it("is not there under the main bot, Maintainer, a bot of its own, a sub bot or a room", () => {
     for (const other of [main, maintainerById, maintainerFlagged, own, sub, managerWithParent, room]) {
       expect(slashOf(other).some((entry) => entry.command === DISCUSS_COMMAND || entry.name === "discuss")).toBe(false);
-      expect(slashOf(other).map((entry) => entry.name)).toEqual(["design"]);
+      expect(slashOf(other).map((entry) => entry.name)).toEqual(["chart", "design"]);
     }
   });
   it("keeps a plugin's own /discuss, shown with its plugin's name", () => {

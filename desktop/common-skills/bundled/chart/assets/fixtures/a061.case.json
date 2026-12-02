@@ -1,0 +1,20 @@
+{
+  "id": "a061",
+  "title": "里程碑圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 3
+  },
+  "texts": [
+    "Spec",
+    "Pilot",
+    "Ship",
+    "Day"
+  ],
+  "source": "explicit synthetic example",
+  "note": "三項檢核點各在第 2/5/7 天，時間軸，無工期",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

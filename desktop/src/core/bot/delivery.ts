@@ -179,7 +179,8 @@ export class BotDelivery {
       const images = this.turnImages(turn);
       if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) throw new Error(WORKFLOW_RECOVERY_PAUSED);
       this.options.workflowStartClaim?.(this.host, turn.userId);
-      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images);
+      const chart = turn.chart === "index" ? undefined : turn.chart;
+      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();

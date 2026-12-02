@@ -1,0 +1,17 @@
+{
+  "id": "a094",
+  "title": "KPI 指標卡",
+  "kind": "plotly",
+  "counts": {},
+  "texts": [
+    "On-time",
+    "96%",
+    "▲4"
+  ],
+  "source": "explicit synthetic example",
+  "note": "96% 對比前一期 92%，增加 4 百分點",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

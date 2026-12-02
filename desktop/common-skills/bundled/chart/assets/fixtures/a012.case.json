@@ -1,0 +1,19 @@
+{
+  "id": "a012",
+  "title": "龍捲風圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 6
+  },
+  "texts": [
+    "Low",
+    "High",
+    "Outcome change"
+  ],
+  "source": "explicit synthetic example",
+  "note": "低高情境以同基準比較，North 影響跨度最大",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

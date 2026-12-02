@@ -1,0 +1,15 @@
+{
+  "id": "a095",
+  "title": "漏斗圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 5
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a095.sourceInput",
+  "note": "保留階段及每階段人數",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

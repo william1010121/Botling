@@ -1,0 +1,41 @@
+{
+  "id": "a096",
+  "title": "世代分析圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 9,
+    "annotations": 15
+  },
+  "texts": [
+    "W0",
+    "W1",
+    "W2",
+    "Jan",
+    "Feb",
+    "Mar",
+    "56",
+    "72",
+    "100",
+    "66",
+    "69",
+    "50",
+    "48"
+  ],
+  "source": "explicit synthetic example",
+  "note": "留存 %；各世代以 W0 為分母",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#184b9e",
+    "#4f77b9",
+    "#6e91c9",
+    "#184b9e",
+    "#557cbc",
+    "#7a9ace",
+    "#184b9e",
+    "#5b81bf",
+    "#7e9dd0"
+  ]
+}

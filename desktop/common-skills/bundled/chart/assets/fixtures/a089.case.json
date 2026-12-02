@@ -1,0 +1,23 @@
+{
+  "id": "a089",
+  "title": "艾森豪矩陣",
+  "kind": "plotly",
+  "counts": {
+    "marks": 4,
+    "shapes": 2
+  },
+  "texts": [
+    "Schedule",
+    "Do now",
+    "Delegate",
+    "Drop",
+    "Urgency",
+    "Importance"
+  ],
+  "source": "explicit synthetic example",
+  "note": "高低急迫和重要各以 2.5 分隔，四象限是處置方式",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

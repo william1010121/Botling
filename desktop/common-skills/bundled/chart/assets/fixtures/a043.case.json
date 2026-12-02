@@ -1,0 +1,31 @@
+{
+  "id": "a043",
+  "title": "熱力圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 4,
+    "annotations": 8
+  },
+  "texts": [
+    "A",
+    "B",
+    "Q1",
+    "Q2",
+    "3",
+    "2",
+    "7",
+    "-1"
+  ],
+  "source": "explicit synthetic example",
+  "note": "差值；每格是數值著色方點與明文值",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#92a9cf",
+    "#2857a8",
+    "#adbdd9",
+    "#dcccd0"
+  ]
+}

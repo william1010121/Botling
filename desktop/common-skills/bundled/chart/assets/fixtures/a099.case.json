@@ -1,0 +1,21 @@
+{
+  "id": "a099",
+  "title": "效率前緣圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "marks": 6
+  },
+  "texts": [
+    "Frontier",
+    "Dominated",
+    "Cost",
+    "Benefit"
+  ],
+  "source": "explicit synthetic example",
+  "note": "成本越低越好，效益越高越好；分辨前緣及被支配點",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "a043-raw",
+  "title": "熱力圖",
+  "kind": "plotly",
+  "counts": {},
+  "texts": [],
+  "source": "minimal non-binary heatmap control",
+  "note": null,
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "expectedFailure": {
+    "report": "trace allowlist",
+    "chat": "trace allowlist"
+  }
+}

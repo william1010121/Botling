@@ -1,0 +1,21 @@
+{
+  "id": "a080",
+  "title": "CONSORT 流程圖",
+  "kind": "block",
+  "counts": {
+    "edges": 4
+  },
+  "texts": [
+    "Screened 120",
+    "Excluded 20",
+    "Randomized 100",
+    "Treatment 50",
+    "Control 50"
+  ],
+  "source": "explicit synthetic example",
+  "note": "120 − 20 = 100；兩組各 50",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

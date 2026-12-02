@@ -1,0 +1,20 @@
+{
+  "id": "a057",
+  "title": "部分依賴圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 15,
+    "marks": 40
+  },
+  "texts": [
+    "個別樣本 ICE",
+    "部分依賴 PDP（平均）",
+    "樣本分布"
+  ],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a057.sourceInput",
+  "note": "ICE 個體曲線共用一個 trace，保留每線點位與斷線，個體淺色化以凸顯平均。",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

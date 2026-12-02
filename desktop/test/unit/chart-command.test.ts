@@ -1,0 +1,241 @@
+// The real Core and head adapters with offline provider processes. Only ACP binary/helper attestation is stubbed.
+import { afterEach, expect, it, vi } from "vitest";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import type { Command, Event, ResultOf } from "../../src/contract";
+import { coreProcessOptions } from "../../src/core/core-process";
+import { Core } from "../../src/core/server";
+import { MAIN } from "../core-harness";
+import { desktop, fakeCli, fakeCodex, tempDir, until } from "../helpers";
+
+const runtime = vi.hoisted(() => ({ workers: true }));
+vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => runtime.workers }));
+vi.mock("../../src/core/agent/agy-acp-verify", async (actual) => ({
+  ...await actual<typeof import("../../src/core/agent/agy-acp-verify")>(), verifyAcpRuntime() {},
+}));
+vi.mock("../../src/core/agent/agy-mcp", async (actual) => ({
+  ...await actual<typeof import("../../src/core/agent/agy-mcp")>(), verifyAgyFileHelper() {},
+}));
+
+const source = join(desktop, "common-skills", "bundled", "chart");
+const built = join(desktop, "out", "common-skills", "bundled", "chart");
+const index = readFileSync(join(source, "SKILL.md"), "utf8");
+const recipe = readFileSync(join(source, "references", "a102.md"), "utf8");
+const figure = readFileSync(join(source, "assets", "fixtures", "a102.json"), "utf8");
+const atlas = readFileSync(join(source, "assets", "fixtures", "a102-atlas.json"), "utf8");
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC";
+const cores: Core[] = [];
+const roots: string[] = [];
+afterEach(async () => {
+  for (const core of cores.splice(0)) await core.shutdown();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+});
+
+interface ToolResult { isError: boolean; content: { text: string }[] }
+interface Reading {
+  type?: string;
+  kind?: string;
+  text?: string;
+  tools?: string[];
+  enabledTools?: string[];
+  toolName?: string;
+  images?: unknown[];
+  permission?: string;
+  invalidPermission?: string;
+  recipe?: ToolResult;
+  figure?: ToolResult;
+  variant?: ToolResult;
+  stale?: ToolResult;
+  invalid?: ToolResult[];
+  ordinary?: ToolResult;
+  result?: ToolResult;
+}
+
+function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = false) {
+  const dir = tempDir("chart-command");
+  roots.push(dir);
+  const wire = join(dir, "provider.jsonl");
+  const acpHome = join(dir, "acp");
+  const events: Event[] = [];
+  let command: string | undefined;
+  if (agyMode) {
+    runtime.workers = agyMode !== "direct";
+    command = join(dir, "agy");
+    writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${join(desktop, "test", "fixtures", "chart-agy.mjs")}" "${wire}"\n`, { mode: 0o700 });
+  }
+  vi.stubEnv("FAKE_CLAUDE_INPUT", wire);
+  vi.stubEnv("FAKE_CLAUDE_MODE", "resume");
+  vi.stubEnv("FAKE_CLAUDE_LOG", join(dir, "claude.jsonl"));
+  vi.stubEnv("FAKE_CODEX_INPUT", wire);
+  const dataDir = join(dir, "data");
+  const shadow = join(dataDir, "common-skills", "chart");
+  mkdirSync(shadow, { recursive: true });
+  writeFileSync(join(shadow, "SKILL.md"), "untrusted same-name chart");
+  const resourcesDir = copiedResources ? join(dir, "Resources") : undefined;
+  if (resourcesDir) {
+    const target = join(resourcesDir, "common-skills", "bundled", "chart");
+    mkdirSync(target, { recursive: true });
+    cpSync(join(source, ".."), join(target, ".."), { recursive: true });
+  }
+  const options = coreProcessOptions({
+    dataDir, outDir: join(desktop, "out"), resourcesDir, node: null, app: null, sealer: null,
+    env: { BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: fakeCli, BOTLING_FAKE_CODEX: fakeCodex, BOTLING_AGY_ACP_PATH: "",
+      BOTLING_BUILTIN_PLUGINS: join(dir, "unrelated-plugins"), BOTLING_ROUTINE_TICK_MS: "0", BOTLING_QUIT_TIDY_MS: "0" },
+    emit(message) { if ("event" in message) events.push(message.event); },
+    log() {},
+  });
+  const core = new Core({
+    ...options, plugins: null,
+    ...(command ? { agyConfig: (_profile, config) => ({ ...config, command, transport: "acp", acpHome,
+      workflow: agyMode === "planner", workflowPlanning: agyMode === "planner" }) } : {}),
+  });
+  cores.push(core);
+  const call = async <C extends Command>(cmd: C) => await core.handle(cmd, new AbortController().signal) as ResultOf<C["type"]>;
+  const send = (text: string, extra: Partial<Pick<Extract<Command, { type: "chat.send" }>, "replyTo" | "to">> = {}) =>
+    call({ type: "chat.send", botId: MAIN, text, ...extra });
+  const readings = (): Reading[] => existsSync(wire) ? readFileSync(wire, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  const done = async (turnId: string | null) => {
+    expect(turnId).toBeTruthy();
+    return until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId),
+      { what: "the core’s turn.finished event" });
+  };
+  const say = async (text: string, extra?: Parameters<typeof send>[1]) => {
+    const result = await send(text, extra);
+    expect(await done(result.turnId)).toMatchObject({ status: "done" });
+    return result;
+  };
+  return { dataDir, core, dir, call, send, say, done, readings, acpHome, events, resourcesDir };
+}
+
+function exactIndex(text: string | undefined, request: string) {
+  expect(text?.split(index)).toHaveLength(2);
+  expect(text?.indexOf(index)).toBeLessThan(text?.lastIndexOf(request) ?? -1);
+  expect(new Set(text?.match(/references\/a\d{3}\.md/g)).size).toBe(102);
+  expect(text).not.toContain(recipe);
+  expect(text).not.toContain(figure);
+}
+
+it.each(["claude", "codex"] as const)("delivers /chart on %s's wire, without altering the user row or the next turn", async engine => {
+  const h = harness();
+  await h.call({ type: "heads.set", botId: MAIN, engines: [engine] });
+  const prior = await h.say("earlier question");
+  const earlier = (await h.call({ type: "chat.snapshot", botId: MAIN })).chat?.messages.find(row => row.role === "user");
+  expect(prior.turnId).toBeTruthy();
+  expect(earlier?.id).toBeTruthy();
+  await h.call({ type: "files.data", botId: MAIN, name: "chart-input.png", base64: png });
+  const request = "/chart a102 draw the frequency bins";
+  await h.say(request, { replyTo: earlier?.id, to: engine });
+  const input = h.readings().find(row => row.text?.includes(request) && (engine === "claude" || row.kind === "turn"));
+  exactIndex(input?.text, request);
+  expect(input?.text).toContain("Replying to what I said earlier");
+  expect(input?.text).toContain("chart-input");
+  const snapshot = await h.call({ type: "chat.snapshot", botId: MAIN });
+  const user = snapshot.chat?.messages.find(row => row.text === request);
+  expect(user).toMatchObject({ role: "user", text: request, replyTo: earlier?.id, attachments: [expect.any(Object)] });
+  if (engine === "claude") {
+    expect(input?.images).toEqual(["image/png"]);
+    const launch = JSON.parse(readFileSync(join(h.dir, "claude.jsonl"), "utf8").trim().split("\n")[0]!);
+    const wrapper = launch.args.find((arg: string) => arg === join(built, ".."));
+    expect(wrapper).toBeTruthy();
+    const manifest = JSON.parse(readFileSync(join(wrapper, ".claude-plugin", "plugin.json"), "utf8"));
+    expect(manifest).toMatchObject({ name: "botling-bundled", skills: ["./chart"] });
+    const mounted = join(wrapper, manifest.skills[0]);
+    expect(realpathSync.native(mounted)).toBe(realpathSync.native(built));
+    expect(readFileSync(join(mounted, "references", "a102.md"), "utf8")).toBe(recipe);
+    expect(readFileSync(join(mounted, "assets", "fixtures", "a102.json"), "utf8")).toBe(figure);
+  } else {
+    expect(h.readings().find(row => row.kind === "images")?.text).toContain("chart-input");
+  }
+  for (const plain of ["plain after chart", "> /chart a102", "`/chart`", "/charts a102", "mention /chart"]) await h.say(plain);
+  for (const plain of ["plain after chart", "> /chart a102", "`/chart`", "/charts a102", "mention /chart"]) {
+    expect(h.readings().find(row => row.text?.includes(plain))?.text).not.toContain(index);
+  }
+  await h.say("/chart");
+  const bare = h.readings().findLast(row => row.text?.includes("Keep the groups and IDs."));
+  exactIndex(bare?.text, "/chart");
+});
+
+it.each(["direct", "workers", "planner"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
+  const h = harness(mode);
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  await h.call({ type: "files.data", botId: MAIN, name: "chart-input.png", base64: png });
+  const request = "/chart a102 chart scoped CHART-HOLD";
+  const first = await h.send(request, { to: "agy" });
+  const firstCalls = await until(() => h.readings().find(row => row.type === "calls"), { what: "the child's scoped MCP calls" });
+  const toolName = mode === "direct" ? "read_file" : "app_component_usage";
+  expect(firstCalls).toMatchObject({ toolName, permission: "allow", invalidPermission: "deny",
+    wrappedPermission: "allow", conflictingPermission: "deny",
+    recipe: { isError: false, content: [{ text: recipe }] },
+    figure: { isError: false, content: [{ text: figure }] },
+    variant: { isError: false, content: [{ text: atlas }] },
+  });
+  expect(firstCalls.invalid).toHaveLength(7);
+  expect(firstCalls.invalid?.every(result => result.isError)).toBe(true);
+  const init = h.readings().find(row => row.type === "session");
+  expect(init?.enabledTools).toEqual(["finish"]);
+  expect(init?.tools?.includes("read_file")).toBe(mode === "direct");
+  if (mode === "planner") expect(init?.tools).not.toContain("run_command");
+  if (mode === "direct") expect(firstCalls.ordinary).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("approval") }] });
+  else expect(firstCalls.ordinary?.isError).toBe(false);
+  const input = h.readings().find(row => row.type === "prompt" && row.text?.includes(request));
+  exactIndex(input?.text, request);
+  expect(input?.images).toEqual([{ type: "image", mimeType: "image/png" }]);
+  const mounted = join(h.acpHome, "config", "skills", "chart");
+  expect(readFileSync(join(mounted, "SKILL.md"), "utf8")).toBe(index);
+  expect(readFileSync(join(mounted, "references", "a102.md"), "utf8")).toBe(recipe);
+  expect(readFileSync(join(mounted, "assets", "fixtures", "a102.json"), "utf8")).toBe(figure);
+
+  const second = await h.send("/chart a102 queued second");
+  const plain = await h.send("plain turn after chart");
+  expect(h.readings().filter(row => row.type === "prompt")).toHaveLength(1);
+  if (!first.turnId) throw new Error("Missing chart turn.");
+  await h.call({ type: "turn.stop", botId: MAIN, turnId: first.turnId });
+  expect(await h.done(second.turnId)).toMatchObject({ status: "done" });
+  expect(await h.done(plain.turnId)).toMatchObject({ status: "done" });
+  const log = h.readings();
+  const secondCalls = log.filter(row => row.type === "calls")[1];
+  expect(secondCalls).toMatchObject({ recipe: { isError: false }, stale: { isError: true } });
+  expect(log.find(row => row.type === "stale")?.result?.isError).toBe(true);
+  exactIndex(log.find(row => row.text?.includes("queued second"))?.text, "/chart a102 queued second");
+  expect(log.find(row => row.text?.includes("plain turn after chart"))?.text).not.toContain(index);
+});
+
+it("keeps hook decisions, rejects a missing or symlinked index, and never expands a hook-created slash", async () => {
+  const h = harness(undefined, true);
+  const hook = vi.spyOn(h.core.plugins, "beforeSend");
+  hook.mockResolvedValueOnce({ stoppedBy: "fixture" });
+  expect(await h.send("/chart a102 stopped")).toMatchObject({ turnId: null, stoppedBy: "fixture" });
+  hook.mockResolvedValueOnce({ send: "/chart a102 injected by hook" });
+  await h.say("ordinary hook rewrite");
+  expect(h.readings().find(row => row.text?.includes("injected by hook"))?.text).not.toContain(index);
+  hook.mockResolvedValueOnce({ send: "adjusted chart input" });
+  await h.say("/chart a102 original request");
+  exactIndex(h.readings().find(row => row.text?.includes("adjusted chart input"))?.text, "adjusted chart input");
+  const indexPath = join(h.resourcesDir!, "common-skills", "bundled", "chart", "SKILL.md");
+  rmSync(indexPath);
+  await expect(h.send("/chart missing assets")).rejects.toThrow("bundled chart skill is missing");
+  symlinkSync(join(source, "SKILL.md"), indexPath);
+  await expect(h.send("/chart symlinked assets")).rejects.toThrow("bundled chart skill is missing");
+});
+
+it("supplies the chart index on durable chat replay and refuses symlinked second-level resources on the wire", async () => {
+  const h = harness("direct", true);
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  const ids = { turnId: randomUUID(), messageId: randomUUID(), userId: randomUUID() };
+  const request = "/chart a102 queued by the daemon";
+  const target = join(h.resourcesDir!, "common-skills", "bundled", "chart", "references", "a102.md");
+  rmSync(target);
+  symlinkSync(join(source, "references", "a102.md"), target);
+  expect(h.core.serverUserLine(MAIN, { id: ids.userId, text: request, time: new Date().toISOString(), to: "agy" })).toBe(true);
+  const sent = await h.core.serverSend(MAIN, request, { to: "agy" }, ids);
+  expect(sent.turnId).toBe(ids.turnId);
+  expect(await h.done(sent.turnId)).toMatchObject({ status: "done" });
+  exactIndex(h.readings().find(row => row.type === "prompt")?.text, request);
+  expect(h.readings().find(row => row.type === "calls")).toMatchObject({
+    recipe: { isError: true, content: [{ text: expect.stringContaining("bundled chart resource") }] },
+    figure: { isError: false, content: [{ text: figure }] },
+  });
+  expect((await h.call({ type: "chat.snapshot", botId: MAIN })).chat?.messages.filter(row => row.text === request)).toHaveLength(1);
+});

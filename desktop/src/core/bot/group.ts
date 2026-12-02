@@ -2,6 +2,7 @@
 // claim holds, and user message entry (`send`, `presetUserLine`, `startPresetTurn`).
 // Follows the M7-S41 bridge convention.
 import { randomUUID } from "node:crypto";
+import type { ChartTurn } from "../chart-skill";
 import { ContractError, type ResultOf } from "../../contract";
 import { ReplyText } from "../agent/stream";
 import { attachmentList, attachmentsFolder, keep } from "../attachments";
@@ -16,7 +17,23 @@ import type { BotContext } from "./context";
 import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
-type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery">> & { ids?: PresetTurnIds };
+type DeliveryOptions = Partial<Pick<Turn,
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart"
+>> & { ids?: PresetTurnIds };
+
+interface SendOptions {
+  replyTo?: string;
+  to?: AnswerTarget;
+  appNote?: string;
+  chart?: ChartTurn;
+  decisionOwner?: Engine;
+  files?: string[];
+  originals?: string[];
+  via?: string;
+  from?: string;
+  onDelivery?: (delivered: boolean) => void;
+  ids?: PresetTurnIds;
+}
 
 export class BotGroup {
   /** App-owned peers keyed by engine (on the conversation owner only). */
@@ -114,8 +131,9 @@ export class BotGroup {
    * plugin sent it (its title, shown on the line); `from`: the plugin (not shipped) the message comes from, whose it
    * stays for the turn it makes (M7-O05: `Turn.plugin`).
    */
-  send(text: string, { replyTo, to, appNote, decisionOwner, files, originals, via, from, onDelivery, ids }: { replyTo?: string; to?: AnswerTarget; appNote?: string; decisionOwner?: Engine; files?: string[]; originals?: string[]; via?: string; from?: string; onDelivery?: (delivered: boolean) => void; ids?: PresetTurnIds } = {}): ResultOf<"chat.send"> {
-    if (this.options.primary) return this.options.primary.send(text, { replyTo, to, appNote, decisionOwner, files, ...(originals ? { originals } : {}), via, ...(from ? { from } : {}), onDelivery, ...(ids ? { ids } : {}) });
+  send(text: string, options: SendOptions = {}): ResultOf<"chat.send"> {
+    if (this.options.primary) return this.options.primary.send(text, options);
+    const { replyTo, to, appNote, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
     this.refuseIfClosed();
     const words = text.trim();
     if (!words && !files?.length) throw new ContractError("bad_request", "Nothing to send.");
@@ -149,16 +167,17 @@ export class BotGroup {
     if (!two) {
       const made = this.host.newTurn("user", message, user.id, ids);
       if (from) made.plugin = from;
+      if (chart) made.chart = chart;
       const turn = this.route(this.watchDelivery(made, onDelivery));
       return { messageId: turn.messageId, turnId: turn.id };
     }
     this.conduct(this.conductor.userMessage(words));
     if (decisionOwner) {
       // A shared decision has one owner: no copy goes to the other head as context.
-      const turn = this.deliverTo(decisionOwner, message, user.id, { delivery: onDelivery, ids, ...(from ? { plugin: from } : {}) });
+      const turn = this.deliverTo(decisionOwner, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
       return { messageId: turn.messageId, turnId: turn.id };
     }
-    const turn = this.deliverTo(target, message, user.id, { delivery: onDelivery, ids, ...(from ? { plugin: from } : {}) });
+    const turn = this.deliverTo(target, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
     return { messageId: turn.messageId, turnId: turn.id };
   }
 
@@ -214,6 +233,7 @@ export class BotGroup {
     if (!bot) throw new ContractError("conflict", "Requested engine could not be created; nothing was rerouted.");
     const turn = bot.newTurn(extra.origin ?? (userId ? "user" : "app"), words, userId, extra.ids);
     if (extra.plugin) turn.plugin = extra.plugin;
+    if (extra.chart) turn.chart = extra.chart;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;
     if (extra.automaticRecovery) turn.automaticRecovery = true;

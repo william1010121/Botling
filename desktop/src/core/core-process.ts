@@ -4,7 +4,7 @@
 // two build the same core; what differs is passed in: where events go, the app around it, how secrets are sealed,
 // the plugin host's Node, and the store (2.x: the files; botlingd: server.db).
 import { discoverCodexSkills } from "./agent/codex-skills";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { discoverModels, discoveryFailure, modelDiscoveryService } from "./agent/model-discovery";
 import { agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
 import { retrieveQuota } from "./quota";
@@ -199,6 +199,8 @@ export interface CoreProcessParts {
   dataDir: string;
   /** The built app's out/ folder (host/, agent/, builtin-plugins/ live there). */
   outDir: string;
+  /** The build resources outside asar, when the daemon runs inside a packaged app. */
+  resourcesDir?: string;
   emit: CoreOptions["emit"];
   log: (line: string) => void;
   /** The plugin host's Node (null: plugins' program parts do not run). */
@@ -267,9 +269,10 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     // Whether Claude's API answers again, while a bot waits for the network (BOTLING_NETWORK_PROBE_URL: another address, for tests).
     networkProbe: () => probeNetwork(env.BOTLING_NETWORK_PROBE_URL || probeEndpoint()),
     engineCli: engineCliFor(env),
-    ...(isLiveAgent(env) ? {
-      codexSkills: roots => discoverCodexSkills(cliCommand(env, "codex"), roots),
-    } : {}),
+    skills: {
+      bundledRoot: resolve(parts.resourcesDir ?? outDir, "common-skills", "bundled"),
+      ...(isLiveAgent(env) ? { codex: (roots: readonly string[]) => discoverCodexSkills(cliCommand(env, "codex"), roots) } : {}),
+    },
     codexModels: codexModelsFor(env),
     engineModels: (engine, profile) => queryModels(engine, profile.folder),
     // The library and memory files are watched; these are the slow looks that catch what a watcher missed.

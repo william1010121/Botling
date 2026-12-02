@@ -1,0 +1,5 @@
+{
+  "name": "botling-bundled",
+  "description": "Skills bundled as Botling application resources.",
+  "skills": ["./chart"]
+}

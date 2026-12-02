@@ -1,0 +1,15 @@
+{
+  "id": "a064",
+  "title": "燃起圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a064.sourceInput",
+  "note": "累計完成及範圍",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

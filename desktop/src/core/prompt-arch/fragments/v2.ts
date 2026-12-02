@@ -87,20 +87,10 @@ const REPLY_FORM = lines(
 );
 
 const REPLY_VISUALS = lines(
-  "Chart a comparison, trend, composition or distribution. Use at most three charts and never invent data.",
-  "Skip single values, versions and IDs.",
-  'Use fenced `plotly` JSON with static traces, inline data and `layout.title.text`.',
-  "```plotly",
-  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7]}],"layout":{"title":{"text":"Counts by group"}}}',
-  "```",
-  "Use a donut or one stacked bar for parts of a whole. Label the total in the title or centre. Use a waterfall for start + additions = total.",
-  'Use fenced `block` JSON for KPI, table, options, diagrams, timeline or steps.',
-  'Prefer Gantt for plans/schedules/progress (`after`).',
-  'Untimed flowchart: one numbered grid, lane/group `regions`, `shape` dims.',
-  'Mark estimates ESTIMATED in the reply language. Use known dates or day/week offsets.',
-  "```block",
-  '{"type":"timeline","title":"Release (ESTIMATED)","unit":"day","items":[{"label":"Build","start":0,"end":2},{"label":"Review","start":2,"end":3,"after":["Build"]}]}',
-  "```",
+  'Compare categories with bars and signed changes with waterfalls. Use fenced `plotly` JSON with inline data and `layout.title.text`. Use the user’s data and label estimates.',
+  'Use fenced `block` JSON for untimed flows (`flowchart`, with nodes and edges) and Gantt schedules (`timeline`, with start, end and `after` dependencies).',
+  'For SVG output use a self-contained static SVG with a viewBox and no scripts, event handlers, or external resources. Attach the saved SVG via a file link when requested.',
+  'Read the chart skill when you need a chart recipe or example.',
 );
 
 // ---------------------------------------------------------------- work

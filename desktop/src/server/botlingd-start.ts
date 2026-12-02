@@ -176,6 +176,7 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     ...coreProcessOptions({
       env: env as NodeJS.ProcessEnv, dataDir: paths.dataDir, outDir: options.outDir, emit, log: (line) => log(`core: ${line}`),
       node: pluginNode, sealer: shell.sealer(), boundSecrets: true, app: shell.appBridge(),
+      ...(options.packaged && process.resourcesPath ? { resourcesDir: process.resourcesPath } : {}),
     }),
     deferTurn,
     mainBotId: ids.main,

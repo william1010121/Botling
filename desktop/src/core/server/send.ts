@@ -5,6 +5,7 @@ import type { Core, ApplyNowCommand } from "../server";
 import { dirname, join, relative } from "node:path";
 import { appCommandFolder, commandGuidePath } from "../plugins/app-command";
 import { rmSync } from "node:fs";
+import { chartRequest, isChartRequest } from "../chart-skill";
 import { linkIncoming, servedType, writeIncoming } from "../attachments";
 import { claudeWorkersMode, orchestrationPlugin, orchestrationPluginSha256 } from "../settings";
 import { botName } from "../projects";
@@ -117,10 +118,11 @@ export class CoreSend {
     const words = outcome.send.slice(0, 100_000) || text;
     // Bots you named with @ are called in: they answer here too, after reading the chat (`Workspace.send`).
     const called = this.host.conversations.calledIn(words, bot.id);
-    const appNote = this.host.conversations.notes(bot, called, words);
+    const chart = isChartRequest(text) ? chartRequest(this.host.options.skills?.bundledRoot, text, words) : undefined;
+    const appNote = [this.host.conversations.notes(bot, called, words), chart?.note].filter(Boolean).join("\n\n");
     // The rules plugin is asked now, off the turn: the turn below reads the set that is there, whatever the plugin does (M7-O04).
     void this.rulesBook.refresh((notice) => bot.appNotice(notice));
-    const sent = bot.send(words, { ...options, ...(appNote ? { appNote } : {}) });
+    const sent = bot.send(words, { ...options, ...(appNote ? { appNote } : {}), ...(chart ? { chart: chart.chart } : {}) });
     if (called.length) {
       // The line this message made (Botling 3's server: by its id, since lines sent after it may be in the chat already).
       const userId = options.ids?.userId;
@@ -278,6 +280,8 @@ export class CoreSend {
     const common = commonSkillsRoot(join(this.host.options.dataDir, "common-skills"));
     // Maintainer's on-demand procedure skill (`botling-maintainer`, M5 / B14) is scoped solely to Maintainer.
     const maintainer = profile?.id !== undefined && profile.id === (this.host.maintainerId ?? MAINTAINER_ID) ? ensureMaintainerSkill(this.host.options.dataDir) : null;
+    const knownBundled = this.host.options.skills?.bundledRoot;
+    const bundled = knownBundled && commonSkillsRoot(knownBundled);
     const own = [
       ...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })),
       ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : []),
@@ -285,6 +289,7 @@ export class CoreSend {
     ];
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
     const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.host.options.dataDir, "plugin-skills", "claude")));
+    // Claude reads the bundled skill in place using the resource folder’s native manifest.
     // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
     const special = profile ? this.specialSkillsReady(profile).dirs : [];
     const mcpServers = pluginMcpServers(contributions.claude);
@@ -293,8 +298,8 @@ export class CoreSend {
       : {};
     return {
       ...wiring,
-      dirs: [...wiring.dirs, ...special],
-      skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
+      dirs: [...(bundled ? [bundled] : []), ...wiring.dirs, ...special],
+      skillRoots: [...new Set([...(bundled ? [bundled] : []), ...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
       mcpServers,
       externalMcp,
     };

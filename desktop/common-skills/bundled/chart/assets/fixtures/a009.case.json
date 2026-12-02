@@ -1,0 +1,21 @@
+{
+  "id": "a009",
+  "title": "差距圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 3,
+    "shapes": 1
+  },
+  "texts": [
+    "−4",
+    "+3",
+    "−1",
+    "Gap (points)"
+  ],
+  "source": "explicit synthetic example",
+  "note": "實績減目標，差值 0 是達標線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

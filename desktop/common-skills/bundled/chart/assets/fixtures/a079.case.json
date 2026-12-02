@@ -1,0 +1,23 @@
+{
+  "id": "a079",
+  "title": "類別圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 10,
+    "annotations": 6
+  },
+  "texts": [
+    "Animal",
+    "+ age: int",
+    "+ speak()",
+    "Dog",
+    "+ breed: String",
+    "+ speak()"
+  ],
+  "source": "explicit synthetic example",
+  "note": "兩個各有三個分區的 UML 類別框；Dog 經空心三角指向 Animal，繼承方向固定。僅示範一般化連線。",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

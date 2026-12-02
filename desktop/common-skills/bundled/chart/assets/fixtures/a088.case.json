@@ -1,0 +1,40 @@
+{
+  "id": "a088",
+  "title": "風險矩陣",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 9,
+    "annotations": 15
+  },
+  "texts": [
+    "P1",
+    "P2",
+    "P3",
+    "I1",
+    "I2",
+    "I3",
+    "3",
+    "1",
+    "2",
+    "9",
+    "4",
+    "6"
+  ],
+  "source": "explicit synthetic example",
+  "note": "風險分數；P 機率／I 影響，等級 1 低、2 中、3 高，最大 9",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#c6d7f4",
+    "#b0c6e9",
+    "#9bb4df",
+    "#b0c6e9",
+    "#85a3d4",
+    "#5980be",
+    "#9bb4df",
+    "#5980be",
+    "#184b9e"
+  ]
+}

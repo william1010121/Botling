@@ -1,0 +1,23 @@
+{
+  "id": "a004",
+  "title": "啞鈴圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 6,
+    "lines": 3
+  },
+  "texts": [
+    "Before",
+    "After",
+    "North",
+    "South",
+    "East",
+    "Minutes"
+  ],
+  "source": "explicit synthetic example",
+  "note": "每列連接同一案例的改善前後端點",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

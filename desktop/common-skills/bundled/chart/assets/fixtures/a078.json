@@ -1,0 +1,1 @@
+{"actors":["使用者","網站","驗證服務","資料庫"],"messages":[{"from":0,"to":1,"label":"輸入帳密","kind":"call"},{"from":1,"to":2,"label":"驗證帳密","kind":"call"},{"from":2,"to":3,"label":"查詢使用者","kind":"call"},{"from":3,"to":2,"label":"使用者資料","kind":"reply"},{"from":2,"to":1,"label":"回傳 JWT","kind":"reply"},{"from":1,"to":0,"label":"登入成功","kind":"reply"}]}

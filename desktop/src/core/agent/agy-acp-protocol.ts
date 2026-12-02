@@ -10,7 +10,7 @@ import type { StreamItem } from "./stream";
 import { classifyRun, type RunEnd } from "../worker-core";
 import { imageMediaType } from "../attachments";
 import { settingsChange, type HotSettings } from "./hot-settings";
-import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
+import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
 import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj } from "./agy-acp-wire";
@@ -75,6 +75,7 @@ export class AgyAcpProtocol {
       localToolEvents?: boolean;
       mcpServers?: Promise<Obj[]>;
       onAllow?: (title: string, args: Obj) => void;
+      chartPermission?: (name: string, args: Obj) => boolean | undefined;
       onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void;
       revoke?: () => void;
     } = {},
@@ -231,7 +232,7 @@ export class AgyAcpProtocol {
     const pending = this.settingsPending = apply().catch(() => false).finally(() => { if (this.settingsPending === pending) this.settingsPending = undefined; });
     return pending;
   }
-  async send(text: string, uuid: string, images: string[] = []) {
+  async send(text: string, uuid: string, images: string[] = [], activate?: () => void) {
     if (this.settingsPending) await this.settingsPending;
     if (this.busy) throw new Error("ACP does not support in-turn steering; wait for this turn to finish.");
     if (/^\s*\/(logout|usage)\b/i.test(text)) throw new Error("ACP account slash commands are not available through Botling.");
@@ -255,6 +256,7 @@ export class AgyAcpProtocol {
       this.emit({ kind: "command", id: uuid, state: "started" });
       this.submitting = true;
       this.transport.onPolicy?.("active", `${this.mode === "yolo" ? "Full permission" : "Approval mode"} active for this turn.`);
+      activate?.();
       this.dbUsage?.mark();
       const promptStart = Date.now();
       const clock = this.turnClock = new AgyTurnClock(promptStart);
@@ -367,7 +369,9 @@ export class AgyAcpProtocol {
           if (this.turnClock.toolOpened(id, at)) this.liveSpeed(at);
           if (["completed", "failed"].includes(u.status)) this.turnClock.toolClosed(id, at);
         }
-        if (this.transport.localToolEvents && AGY_LOCAL_TOOLS.some(tool => extractBotlingToolName(str(u.name), str(u.title)) === tool.name)) this.bridgeTools.add(id);
+        const botlingName = extractBotlingToolName(str(u.name), str(u.title));
+        if (agyChartSelector(botlingName, obj(u.rawInput))) this.bridgeTools.add(id);
+        if (this.transport.localToolEvents && AGY_LOCAL_TOOLS.some(tool => botlingName === tool.name)) this.bridgeTools.add(id);
         if (this.bridgeTools.has(id)) {
           // Keep ACP's conservative turn/permission failure semantics, but never
           // overwrite bridge-owned execution cards with its mirrored results.
@@ -424,6 +428,14 @@ export class AgyAcpProtocol {
     }
     const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
+    const raw = obj(tool.rawInput);
+    // A title can identify a legacy request only if ACP did not give it an explicit tool name.
+    const chartTool = extractBotlingToolName(toolName || toolTitle);
+    const chart = this.transport.chartPermission?.(chartTool, raw);
+    if (chart !== undefined) {
+      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: chart ? allow.optionId : deny.optionId } } });
+      return;
+    }
     if (this.acpVersion === "1.5") {
       const action = agy15PermissionAction({
         toolName,

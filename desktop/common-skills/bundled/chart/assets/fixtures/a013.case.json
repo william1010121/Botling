@@ -1,0 +1,16 @@
+{
+  "id": "a013",
+  "title": "折線圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 3
+  },
+  "texts": [],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/lines.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a013-chat-compact.json"
+}

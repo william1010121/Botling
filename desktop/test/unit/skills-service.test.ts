@@ -489,7 +489,7 @@ describe("SkillsService", () => {
     const codexSkills = vi.fn(async () => ({ native: new Set<string>(), mounted: new Set([file]) }));
     const skillPlace = vi.fn(() => placed);
     const host = {
-      options: { dataDir: w.data, codexSkills }, bots: new Map(), skillPlace,
+      options: { dataDir: w.data, skills: { codex: codexSkills } }, bots: new Map(), skillPlace,
       plugins: { registry: { skillRoots: () => [{ plugin: "native-plugin", root: direct, claude: true }] } },
     };
     const view = await new CoreSkills(host as never).service.readView();

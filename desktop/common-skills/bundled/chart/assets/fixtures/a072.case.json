@@ -1,0 +1,20 @@
+{
+  "id": "a072",
+  "title": "組織圖",
+  "kind": "block",
+  "counts": {
+    "edges": 3
+  },
+  "texts": [
+    "Director",
+    "Operations",
+    "Finance",
+    "Dispatch"
+  ],
+  "source": "explicit synthetic example",
+  "note": "職位上下層級是匯報關係",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

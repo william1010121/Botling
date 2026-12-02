@@ -1,0 +1,15 @@
+{
+  "id": "a086",
+  "title": "浴缸曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 4
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a086.sourceInput",
+  "note": "各階段故障率",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

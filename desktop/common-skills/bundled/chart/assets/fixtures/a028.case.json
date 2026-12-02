@@ -1,0 +1,21 @@
+{
+  "id": "a028",
+  "title": "馬賽克圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 4,
+    "annotations": 4
+  },
+  "texts": [
+    "A · Yes 28",
+    "A · No 12",
+    "B · Yes 12",
+    "B · No 48"
+  ],
+  "source": "explicit synthetic example",
+  "note": "寬 A:B = 40:60，各欄高度是條件比例，面積對應 28/12/12/48",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

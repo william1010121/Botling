@@ -1,0 +1,24 @@
+{
+  "id": "a082",
+  "title": "統計製程管制圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "marks": 5,
+    "shapes": 3,
+    "annotations": 3
+  },
+  "texts": [
+    "LCL 2",
+    "CL 5",
+    "UCL 8",
+    "Subgroup",
+    "Process value"
+  ],
+  "source": "explicit synthetic example",
+  "note": "CL 5，LCL 2，UCL 8，第 4 點 9 超界",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

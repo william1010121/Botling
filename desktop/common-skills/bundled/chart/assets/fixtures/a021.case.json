@@ -1,0 +1,15 @@
+{
+  "id": "a021",
+  "title": "排名變化圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 5
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a021.sourceInput",
+  "note": "排名 1 在上方",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "a003",
+  "title": "棒棒糖圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 6,
+    "shapes": 3
+  },
+  "texts": [
+    "North",
+    "South",
+    "East",
+    "Orders"
+  ],
+  "source": "explicit synthetic example",
+  "note": "每條細線從零到對應數字，圓點是端值",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

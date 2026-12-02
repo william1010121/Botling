@@ -1,0 +1,26 @@
+{
+  "id": "a087",
+  "title": "魚骨圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 11,
+    "annotations": 9
+  },
+  "texts": [
+    "Late orders",
+    "People",
+    "Process",
+    "Tools",
+    "Materials",
+    "Training",
+    "Queue",
+    "Scanner",
+    "Stock"
+  ],
+  "source": "explicit synthetic example",
+  "note": "主幹箭頭指向延遲結果；四類原因各一支，子因接到類別支線。",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

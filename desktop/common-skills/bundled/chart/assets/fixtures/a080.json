@@ -1,0 +1,1 @@
+{"nodes":[{"id":"n0","label":"Screened 120"},{"id":"n1","label":"Excluded 20"},{"id":"n2","label":"Randomized 100"},{"id":"n3","label":"Treatment 50"},{"id":"n4","label":"Control 50"}],"edges":[{"from":"n0","to":"n1"},{"from":"n0","to":"n2"},{"from":"n2","to":"n3"},{"from":"n2","to":"n4"}],"dir":"TB"}

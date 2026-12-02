@@ -1,0 +1,20 @@
+{
+  "id": "a076",
+  "title": "有向無環圖",
+  "kind": "block",
+  "counts": {
+    "edges": 4
+  },
+  "texts": [
+    "Ingest",
+    "Normalize",
+    "Cache",
+    "Train"
+  ],
+  "source": "explicit synthetic example",
+  "note": "兩個支線依賴後合流，四個拓樸節點，無環",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

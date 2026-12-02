@@ -1,0 +1,20 @@
+{
+  "id": "a101",
+  "title": "頻譜圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 5
+  },
+  "texts": [
+    "4",
+    "2",
+    "Frequency (Hz)",
+    "Amplitude"
+  ],
+  "source": "explicit synthetic example",
+  "note": "頻譜 20 Hz 與 40 Hz 峰分別為 4 與 2",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

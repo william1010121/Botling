@@ -1,0 +1,18 @@
+{
+  "id": "a035",
+  "title": "累積分布圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1
+  },
+  "texts": [
+    "Value",
+    "Cumulative fraction"
+  ],
+  "source": "explicit synthetic example",
+  "note": "等權四筆值，最後 CDF 為 1",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

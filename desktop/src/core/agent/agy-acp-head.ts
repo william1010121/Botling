@@ -14,6 +14,7 @@ import { createAgyWorkerHead } from "./agy-worker-router";
 import { AgyWorkers, agyWorkerHost } from "./agy-workers";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 import type { HeadItem } from "./codex";
+import type { ChartResources } from "../chart-skill";
 import { AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
 import { agySpawnArgs, buildAgy15PolicyHooks, isAgy15Command, resolveAgyFileHelper } from "./agy-worker-policy";
 import { waitForExit } from "../process/supervision";
@@ -56,7 +57,7 @@ export class AgyAcpHead implements HeadAdapter {
   private process?: ManagedProcess;
   private bridge?: AgyMcpBridge;
   private workers?: AgyWorkers;
-  private queue: { text: string; uuid: string; images: string[]; taskId?: string; taskRun?: number }[] = [];
+  private queue: { text: string; uuid: string; images: string[]; taskId?: string; taskRun?: number; chart?: ChartResources }[] = [];
   private sending = false;
   /** Words offered into the turn under way, for its next tool result; `insertOpen` while a turn can still take them. */
   private inserts: { id: string; text: string }[] = [];
@@ -139,6 +140,7 @@ export class AgyAcpHead implements HeadAdapter {
         localToolEvents: true,
         mcpServers,
         onAllow: (title, args) => this.bridge?.grant(title, args),
+        chartPermission: (name, args) => this.bridge?.chartPermission(name, args),
         revoke: () => this.bridge?.revoke(),
         onPolicy: (state, message) => {
           if (state === "active") this.bridge?.beginTurn();
@@ -293,10 +295,10 @@ export class AgyAcpHead implements HeadAdapter {
     this.bridge.attach = () => this.takeInserts();
     return this.bridge.start().then(server => [server]);
   }
-  send(text: string, uuid: string, images: string[] = []) {
+  send(text: string, uuid: string, images: string[] = [], options: { chart?: ChartResources } = {}) {
     if (!this.protocol || this.stopped) throw new Error("ACP not running.");
     const sent = this.config.worker ? text : `${AGY_REPLY_REMINDER}\n\n${text}`;
-    this.queue.unshift({text: sent, uuid, images}); void this.drain();
+    this.queue.unshift({text: sent, uuid, images, chart: this.config.worker ? undefined : options.chart}); void this.drain();
   }
   private async drain() {
     if (this.sending || this.stopped || this.awaitingSpawn || !this.protocol) return;
@@ -316,17 +318,26 @@ export class AgyAcpHead implements HeadAdapter {
     // Read as the turn goes out, not when it was queued: a worker may have reported in between.
     const atWork = this.stillAtWorkNote(request.taskId);
     this.inserts = []; this.insertOpen = true;
-    try { let sent = atWork ? `${atWork}\n\n${request.text}` : request.text;
-      let completed = await this.protocol.send(sent, request.uuid, request.images);
+    const protocol = this.protocol;
+    const submit = (text: string, id: string, images: string[], chart?: ChartResources) => {
+      const access = chart && this.bridge?.chartPrompt(chart);
+      return protocol.send(access ? `${text}\n\n${access.instruction}` : text, id, images, access?.activate);
+    };
+    try {
+      let sent = atWork ? `${atWork}\n\n${request.text}` : request.text;
+      let chart = request.chart;
+      let completed = await submit(sent, request.uuid, request.images, chart);
       // Cancelled for words no tool result carried: the same turn again, the words added (a turn that ended on its
       // own meanwhile gets only the words). Its end is the turn's end.
       while (this.restarting && !this.stopped && this.protocol) {
         const { texts, result } = this.restarting; this.restarting = undefined;
         const words = `${this.insertNote()}\n${texts.join("\n\n")}`;
-        sent = !result || result.kind !== "result" || result.how === "cancelled" ? `${AGY_RESTART_NOTE}\n\n${sent}\n\n${words}` : words;
+        const continuing = !result || result.kind !== "result" || result.how === "cancelled";
+        sent = continuing ? `${AGY_RESTART_NOTE}\n\n${sent}\n\n${words}` : words;
+        if (!continuing) chart = undefined;
         this.insertOpen = true;
         this.handlers.onItem({ kind: "textBlock" });
-        completed = await this.protocol.send(sent, randomUUID(), []);
+        completed = await submit(sent, randomUUID(), [], chart);
       }
       if (request.taskId && request.taskRun !== undefined) this.workers?.finishReport(request.taskId, request.taskRun, completed === true);
     }

@@ -213,15 +213,22 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     ],
     menus: [{ menu: "message/context", command: "zeta.quote", plugin: "zeta", title: "Quote it" }, { menu: "bot/context", command: "zeta.wake", plugin: "zeta", title: "Wake" }],
   };
+  it("offers the app's /chart as a text command and reserves its name", () => {
+    const view = { ...plugins, slash: [...plugins.slash!, { name: "chart", about: "Other chart", plugin: "alpha", command: "alpha.chart" }] };
+    const rows = chatState(bot, chat, new Date(), null, { plugins: view }).state.slashCommands;
+    expect(rows?.find((row) => row.name === "chart")).toEqual({ name: "chart", about: "Choose or draw a chart" });
+    expect(rows?.find((row) => row.name === "chart (alpha)")).toMatchObject({ command: "alpha.chart" });
+  });
   it("keeps the app's own /design first and as it is today when no plugin adds any", () => {
-    // `bot` is a project bot, which also has the app's own /discuss (first); a bot of its own has only /design.
-    expect(chatState({ ...bot, role: "bot" }, chat).state.slashCommands).toEqual([{ name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
-    expect(chatState(bot, chat).state.slashCommands?.map((row) => row.name)).toEqual(["discuss", "design"]);
+    // `bot` is a project bot, which also has the app's own /discuss (first); a bot of its own has /chart and /design.
+    expect(chatState({ ...bot, role: "bot" }, chat).state.slashCommands).toEqual([{ name: "chart", about: "Choose or draw a chart" }, { name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
+    expect(chatState(bot, chat).state.slashCommands?.map((row) => row.name)).toEqual(["discuss", "chart", "design"]);
     expect(chatState(bot, chat).state.messageMenu).toEqual([]);
   });
   it("adds plugins' slash commands after it, by plugin name; a name already taken shows whose it is", () => {
     const { state } = chatState({ ...bot, role: "bot" }, chat, new Date(), null, { plugins });
     expect(state.slashCommands).toEqual([
+      { name: "chart", about: "Choose or draw a chart" },
       { name: "design", about: "Make a Claude Design and get its claude.ai link" },
       { name: "design (alpha)", about: "Not the app's", command: "alpha.design" },
       { name: "todo", about: "Another TODO", command: "alpha.todo" },

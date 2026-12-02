@@ -1,4 +1,5 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
+import type { ChartTurn } from "../chart-skill";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import type { AgyAcpHead } from "../agent/agy-acp-head";
 import type { HeadAdapter } from "../agent/head-adapter";
@@ -214,6 +215,8 @@ export interface Turn {
   origin: Origin;
   /** What goes to claude before the briefing and reactions are added (the user's lines, or the app's note). */
   words: string;
+  /** The bundled catalog opened by this user turn, scoped to its provider request. */
+  chart?: ChartTurn;
   reply: ReplyText;
   steps: StepRecord[];
   /** The reply's chat line, once it has something to show. */

@@ -234,15 +234,13 @@ describe("what the sections say", () => {
 
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
-    expect(reply).toContain("Prefer Gantt");
-    expect(reply).toContain("Prefer Gantt for plans/schedules/progress (`after`).");
-    expect(reply).toContain("donut or one stacked bar for parts of a whole. Label the total in the title or centre.");
-    expect(reply).toContain("Use a waterfall for start + additions = total.");
-    expect(reply).toContain("Use fenced `block` JSON for KPI, table, options, diagrams, timeline or steps.");
-    expect(reply).toContain("Untimed flowchart: one numbered grid, lane/group `regions`, `shape` dims.");
-    expect(reply).toContain("Mark estimates ESTIMATED in the reply language.");
-    expect(reply).toContain("Use known dates or day/week offsets.");
-    expect(reply).toMatch(/```block\n\{"type":"timeline".*"after":\["Build"\]\}.*\n```/);
+    expect(reply).toContain("bars and signed changes with waterfalls");
+    expect(reply).toContain("fenced `plotly` JSON");
+    expect(reply).toContain("untimed flows (`flowchart`, with nodes and edges)");
+    expect(reply).toContain("Gantt schedules (`timeline`, with start, end and `after` dependencies)");
+    expect(reply).toContain("static SVG with a viewBox and no scripts, event handlers, or external resources");
+    expect(reply).toContain("Read the chart skill when you need a chart recipe or example.");
+    expect(reply).not.toContain("references/a102.md");
   });
 
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {

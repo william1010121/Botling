@@ -1,0 +1,19 @@
+{
+  "id": "a039",
+  "title": "漏斗散佈圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 4,
+    "lines": 2
+  },
+  "texts": [
+    "Effect",
+    "Standard error"
+  ],
+  "source": "explicit synthetic example",
+  "note": "效應 0.7 為中心，上下界是 0.7 ± 2 SE，精度方向往上",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

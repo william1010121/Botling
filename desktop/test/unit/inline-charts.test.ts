@@ -17,7 +17,6 @@ import type { MessageView } from "../../../Web/src/types";
 import { Command, RENDERER_COMMANDS } from "../../src/contract";
 import { ComponentsContext, displayView } from "../../src/core/components/service";
 import { messageView } from "../../src/core/bot/view-functions";
-import { fragmentById } from "../../src/core/prompt-arch/compose";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { chatState, slashLists } from "../../src/renderer/payload";
 import { createChatDiagramRenderer, isChatDiagramSender } from "../../src/main/chat-diagram";
@@ -470,11 +469,12 @@ describe("shared chat diagrams", () => {
   });
 });
 
-it("validates and renders the Gantt example from the prompt in the shipped block frame", () => {
-  // The reply-visuals fragment ignores its context (`text: () => REPLY_VISUALS`): the text the model is given, not the source file.
-  const visuals = fragmentById("v2.reply-visuals")!.text(undefined as never);
-  const example = /^(\{"type":"timeline".*\})$/m.exec(visuals)?.[1];
-  expect(parseReportBlock(example!)).toMatchObject({ ok: true, label: "Release (ESTIMATED)" });
+it("validates and renders a relative Gantt in the shipped block frame", () => {
+  const example = JSON.stringify({
+    type: "timeline", title: "Release (ESTIMATED)", unit: "day",
+    items: [{ label: "Build", start: 0, end: 2 }, { label: "Review", start: 2, end: 3, after: ["Build"] }],
+  });
+  expect(parseReportBlock(example)).toMatchObject({ ok: true, label: "Release (ESTIMATED)" });
   const html = readFileSync(join(desktop, "out/renderer/block.html"), "utf8");
   const script = /<script>([\s\S]+)<\/script>$/.exec(html)![1];
   const root = document.createElement("div");
@@ -495,7 +495,7 @@ it("validates and renders the Gantt example from the prompt in the shipped block
   expect(root.querySelector(".gt")?.getAttribute("aria-label")).toContain("Review：2 d – 3 d · After Build");
   expect(root.querySelector(".bh")?.textContent).toContain("ESTIMATED");
   expect(root.querySelectorAll(".gr")[1]?.textContent).toContain("After Build");
-  receive!({ source: parent, ports: [port], data: example!.replace('["Build"]', '["Unknown"]') });
+  receive!({ source: parent, ports: [port], data: example.replace('["Build"]', '["Unknown"]') });
   expect(port.postMessage).toHaveBeenLastCalledWith(null);
   receive!({ source: parent, ports: [port], data: '{"type":"timeline","items":[{"label":"Ship","start":"2026-12-03","end":"2026-12-04"}]}' });
   expect(root.querySelectorAll(".gbar")).toHaveLength(1);

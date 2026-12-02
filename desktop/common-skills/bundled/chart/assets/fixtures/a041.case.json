@@ -1,0 +1,16 @@
+{
+  "id": "a041",
+  "title": "散佈圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 25
+  },
+  "texts": [],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/scatter.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a041-chat-compact.json"
+}
