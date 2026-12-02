@@ -9,13 +9,14 @@ import { join } from "node:path";
 import { mentionNames } from "../../src/renderer/payload";
 import { profilePaths } from "../../src/core/prompts";
 import { historicalChatNote } from "../../src/core/prompt-arch/notes";
-import { finishWorkflow } from "../../src/core/server/workflow";
+import { failWorkflow, finishWorkflow } from "../../src/core/server/workflow";
 import { WORKFLOW_FINISH_TOOL } from "../../src/contract/workflow";
 import { projectFolderName } from "../../src/core/claude-files";
 import { workflowWorkerPolicy } from "../../src/core/bot/workflow";
 import type { Bot } from "../../src/core/bot";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { CodexThreads, type CodexHeadConfig } from "../../src/core/agent/codex";
 import { headArguments, type HeadConfig, type HeadHandlers } from "../../src/core/agent/head";
 import { headsJSON, singleHead } from "../../src/core/heads";
 import { BotStore } from "../../src/core/store/bot-store";
@@ -65,6 +66,7 @@ vi.mock("../../src/core/agent/codex", async (original) => {
       readonly exited = Promise.resolve();
       readonly send = vi.fn();
       running = false;
+      constructor(readonly config: CodexHeadConfig) {}
       start() { this.running = true; }
       interrupt() {}
       gone() { return !this.running; }
@@ -1273,6 +1275,58 @@ describe("project bot workflow tools", () => {
     return { request, result, bot };
   }
 
+  it.each([false, true])("passes the original Codex project session to its head (restart recovery=%s)", async recovery => {
+    const { core, id, dataDir } = await setup(false, false, "codex");
+    try {
+      const parent = core.bot(id);
+      const sessionId = parent.session.sessionId;
+      const thread = "original-project-thread";
+      const threads = new CodexThreads(join(dataDir, "codex-threads"));
+      threads.save(thread, sessionId);
+      // The project-specific stamp makes this probe fail if BotHead validates it as a non-project coordinator.
+      threads.markManaged(thread, sessionId, recovery);
+      parent.session = { sessionId, started: true };
+      parent.briefing = false;
+      parent.restartRecovery = recovery;
+      if (recovery) {
+        parent.restartProviderTurn = "uninterrupted-provider-turn";
+        parent.restartWorkersSince = 123;
+      }
+      const head = parent.ensureHead();
+      expect(Reflect.get(head, "config")).toMatchObject({
+        projectWorkflow: true, resume: true, sessionId, strictResume: recovery, threads: { folder: threads.folder },
+        ...(recovery ? { restartTurn: "uninterrupted-provider-turn", restartRecovery: 123 } : {}),
+      });
+      expect(parent.session.sessionId).toBe(sessionId);
+    } finally { await core.shutdown(); }
+  });
+
+  it("rejects project workflow calls from guest, plugin, tidy, completed and replaced-head turns", async () => {
+    const { core, id, siblingId } = await setup();
+    try {
+      const parent = core.bot(id);
+      const tool = await openProjectTool(parent);
+      const oldHead = parent.head!;
+      const turn = parent.turn!;
+      const original = { ...turn };
+      const args = { goal, requestId: randomUUID() };
+      for (const ineligible of [{ guest: {} }, { plugin: "probe" }, { origin: "tidy" }, { sent: false }, { open: false }]) {
+        Object.assign(turn, ineligible);
+        try { await expect(tool(startTool, args)).rejects.toThrow(/active project coordinator/); }
+        finally { Object.assign(turn, original); delete turn.guest; delete turn.plugin; }
+      }
+      parent.head = turn.head = core.bot(siblingId).ensureHead();
+      try { await expect(tool(startTool, args)).rejects.toThrow(/no longer active/); }
+      finally { parent.head = turn.head = oldHead; }
+      core.bots.delete(id);
+      try { await expect(tool(startTool, args)).rejects.toThrow(/active project coordinator/); }
+      finally { core.bots.set(id, parent); }
+      parent.finishTurn(turn, "done");
+      await expect(tool(startTool, args)).rejects.toThrow(/no longer active|active project coordinator/);
+      expect(parent.lines().some(line => line.workflow)).toBe(false);
+    } finally { await core.shutdown(); }
+  });
+
   it("exposes the tools only in project coordinator inventories on every supported engine", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       const names = (tools: ReturnType<typeof appTools>) => tools.map(tool => tool.name);
@@ -1408,4 +1462,133 @@ describe("project bot workflow tools", () => {
       expect(core.agents.byHostBot(id, finished)?.owner.botId).toBe(id);
     } finally { await core.shutdown(); }
   });
+  async function projectWithWorkflow() {
+    const fixture = await setup();
+    const parent = fixture.core.bot(fixture.id);
+    const tool = await openProjectTool(parent);
+    const { bot } = await startFromBot(fixture.core, tool);
+    const startWorker = async (instructions: string) => (await tool("app_handoff", { instructions }) as { task_id: string }).task_id;
+    const moveTo = (ids: string[]) => fixture.core.groupAgents(parent.id, ids, { kind: "bot", botId: bot.id }, { runningOwned: true });
+    return { ...fixture, parent, tool, bot, startWorker, moveTo };
+  }
+
+  it("guards direct group moves to an unconfirmed, ending or ended workflow and out of an ending workflow", async () => {
+    const { core, id, send, bot, parent, startWorker, moveTo } = await projectWithWorkflow();
+    try {
+      const adopted = await startWorker("Adopt before stop");
+      const waiting = await startWorker("Keep outside");
+      await expect(moveTo([adopted])).rejects.toThrow(/confirm/i);
+      await confirmPlan(bot, send);
+      await moveTo([adopted]);
+      const entered = deferred();
+      const release = deferred();
+      const workerCore = parent.claudeWorkerHost!.core;
+      const cancel = workerCore.cancelManaged.bind(workerCore);
+      vi.spyOn(workerCore, "cancelManaged").mockImplementationOnce(async workerId => {
+        entered.resolve();
+        await release.promise;
+        return cancel(workerId);
+      });
+      const ending = send({ type: "workflow.control", botId: id, subBotId: bot.id, action: "stop" });
+      try {
+        await Promise.race([entered.promise, ending]);
+        await expect(moveTo([waiting])).rejects.toThrow(/ending/i);
+        await expect(core.groupAgents(bot.id, [adopted], { kind: "back" })).rejects.toThrow(/ending/i);
+        expect(core.agents.byHostBot(id, adopted)?.owner.botId).toBe(bot.id);
+      } finally {
+        release.resolve();
+        await ending;
+      }
+      await expect(moveTo([waiting])).rejects.toThrow(/ended/i);
+      expect(core.agents.byHostBot(id, waiting)?.owner.botId).toBe(id);
+    } finally { await core.shutdown(); }
+  });
+
+  it("refuses native sidechains and enforces the workflow worker limit at the group boundary", async () => {
+    const { core, id, send, bot, parent, startWorker, moveTo } = await projectWithWorkflow();
+    try {
+      await confirmPlan(bot, send);
+      const sidechain = "native-sidechain";
+      parent.workers.onSubagentItem({
+        kind: "subagentStarted", id: sidechain, description: "Native", prompt: "Read", type: null, background: true,
+      });
+      expect(core.agents.byHostBot(id, sidechain)?.host.kind).toBe("claude-sidechain");
+      await expect(moveTo([sidechain])).rejects.toThrow(/only app-managed/i);
+      const outside = await startWorker("Ninth worker");
+      const tool = callTool(bot);
+      for (let index = 0; index < 8; index++) await tool("app_handoff", { instructions: `Step ${index}` });
+      await expect(moveTo([outside])).rejects.toThrow(/at most 8 active workers/i);
+      expect(core.agents.byHostBot(id, outside)?.owner.botId).toBe(id);
+    } finally { await core.shutdown(); }
+  });
+
+  it("rolls back a live move if one host is unavailable, then tells the existing coordinator about each moved worker", async () => {
+    const { core, id, send, parent, bot, startWorker, moveTo } = await projectWithWorkflow();
+    try {
+      await confirmPlan(bot, send);
+      const first = await startWorker("First");
+      const second = await startWorker("Second");
+      const set = parent.workers.setWorkerOwner.bind(parent.workers);
+      const host = vi.spyOn(parent.workers, "setWorkerOwner").mockImplementation((worker, owner) =>
+        worker === second ? null : set(worker, owner));
+      try { await expect(moveTo([first, second])).rejects.toThrow(/host is unavailable/i); }
+      finally { host.mockRestore(); }
+      expect(core.agents.pendingMoves).toHaveLength(0);
+      expect(core.agents.byHostBot(id, first)?.owner.botId).toBe(id);
+      expect(core.agents.byHostBot(id, second)?.owner.botId).toBe(id);
+      expect(parent.claudeWorkerHost!.core.get(first)?.owner).toBeUndefined();
+      const tell = vi.spyOn(bot, "queueNote");
+      await expect(moveTo([first, second])).resolves.toMatchObject({ ownerBotId: bot.id });
+      expect(tell).toHaveBeenCalledWith(expect.stringContaining(first));
+      expect(tell).toHaveBeenCalledWith(expect.stringContaining(second));
+    } finally { await core.shutdown(); }
+  });
+
+  it.each(["review", "ended"] as const)("holds queued worker messages while the workflow is blocked by %s", async blocked => {
+    const { core, id, send, parent, bot, startWorker, moveTo } = await projectWithWorkflow();
+    try {
+      await confirmPlan(bot, send);
+      const worker = await startWorker("Worker with queued follow-up");
+      const { agentIds: [agentId] } = await moveTo([worker]);
+      const workflow = bot.profile.workflow!;
+      if (blocked === "review") workflow.review = { state: "planning" };
+      else workflow.endedAt = Date.now();
+      await expect(send({ type: "agent.message", botId: bot.id, subagentId: worker, text: "Try again" })).rejects.toThrow(/not accepting/i);
+      core.agents.queueMessage(agentId!, { text: "Queued earlier", from: bot.profile.name });
+      const dispatch = vi.spyOn(parent.workers, "commandWorker");
+      parent.onWorkerOutput({ kind: "workerReport", id: worker, run: 1, engine: "claude", status: "completed", report: "Work done." });
+      expect(core.agents.get(agentId!)?.relay.report).toMatchObject({ run: 1 });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(core.agents.get(agentId!)?.relay.pendingMessages).toMatchObject([{ text: "Queued earlier" }]);
+      expect(core.agents.byHostBot(id, worker)?.owner.botId).toBe(bot.id);
+    } finally { await core.shutdown(); }
+  });
+
+  it.each(["complete", "fail", "remove"] as const)("cleans up the adopted worker on %s", async action => {
+    const { core, id, send, parent, bot, startWorker, moveTo } = await projectWithWorkflow();
+    try {
+      await confirmPlan(bot, send);
+      const worker = await startWorker("Adopted cleanup");
+      await moveTo([worker]);
+      const cancel = vi.spyOn(parent.claudeWorkerHost!.core, "cancelManaged");
+      if (action === "complete") {
+        await expect(callTool(bot)("app_workflow_finish", { summary: "Work complete." })).resolves.toEqual({ finished: true });
+        expect(bot.profile.workflow?.outcome).toBe("completed");
+      } else if (action === "fail") {
+        await failWorkflow(core, bot);
+        expect(bot.profile.workflow?.outcome).toBe("failed");
+      } else {
+        cancel.mockResolvedValueOnce(false);
+        await failWorkflow(core, bot);
+        expect(bot.profile.workflow?.outcome).toBe("failed");
+        expect(core.agents.byHostBot(id, worker)?.state).toBe("running");
+        await send({ type: "workflow.control", botId: id, subBotId: bot.id, action: "remove" });
+        expect(core.bots.has(bot.id)).toBe(false);
+      }
+      expect(cancel).toHaveBeenCalledWith(worker);
+      expect(cancel).toHaveBeenCalledTimes(action === "remove" ? 2 : 1);
+      expect(core.agents.byHostBot(id, worker)?.state).toBe("stopped");
+    } finally { await core.shutdown(); }
+  });
+
 });

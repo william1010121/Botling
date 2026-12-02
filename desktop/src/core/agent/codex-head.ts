@@ -62,13 +62,13 @@ export class CodexThreads {
     writeFileAtomic(this.file(session), thread);
   }
 
-  isManaged(session: string, thread: string, options: { projectWorkflow?: boolean; recovery?: boolean } = {}): boolean {
+  isManaged(session: string, thread: string, options: { projectWorkflow?: boolean } = {}): boolean {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
       if (stamp?.thread !== thread) return false;
       if (stamp.tools === PROJECT_WORKFLOW_TOOL_SIGNATURE) return options.projectWorkflow === true;
-      // Recover an existing coordinator on its original thread, with the tools already mounted at creation.
-      return (!options.projectWorkflow || options.recovery === true) && (stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE);
+      // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
+      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
     } catch {
       return false;
     }
@@ -182,9 +182,9 @@ export class CodexHead implements HeadAdapter {
     let resumeThread: string | null = null;
     if (config.resume) {
       const thread = config.workerNotify ? config.sessionId : config.threads.thread(config.sessionId);
-      // Dynamic tools cannot change on resume: an old or unknown stamp gets a new coordinator.
+      // Dynamic tools cannot change on resume. Preserve threads with a compatible inventory.
       if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread, {
-        projectWorkflow: config.projectWorkflow, recovery: config.strictResume,
+        projectWorkflow: config.projectWorkflow,
       }))) resumeThread = thread;
     }
     if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");

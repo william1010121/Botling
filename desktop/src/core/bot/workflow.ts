@@ -95,7 +95,9 @@ export async function drainWorkflow(
       throw new Error("Workflow worker cleanup could not be confirmed.");
     }
     const adopted = await Promise.allSettled(stopAdopted?.() ?? []);
-    if (adopted.some(result => result.status === "rejected" || !result.value)) throw new Error("Workflow worker cleanup could not be confirmed.");
+    if (!coordinatorExited && adopted.some(result => result.status === "rejected" || !result.value)) {
+      throw new Error("Workflow worker cleanup could not be confirmed.");
+    }
     await finish();
   } finally {
     finishing.delete(workflow);

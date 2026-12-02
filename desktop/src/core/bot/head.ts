@@ -268,7 +268,7 @@ export class BotHead {
       const config = tree ? { ...base, cwd: tree.cwd, writableRoots: [...new Set([...(base.writableRoots ?? []), ...tree.addDirs])] } : base;
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
-        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow, recovery: true }))) {
+        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow }))) {
           this.host.restarts.restartResumed();
           this.host.restarts.recoveryEnded();
           this.freshSessionAsked();

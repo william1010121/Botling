@@ -1,12 +1,15 @@
 // The Codex head's protocol (agent/codex.ts), replayed with lines real `codex app-server`
 // (codex-cli 0.163.0) wrote — test/fixtures/codex-recordings.json, taken from the Swift app's
 // CodexRecordings.swift — and with app-managed worker exchanges built the same way.
+import { ChildProcess } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { CodexSession, CodexThreads, handbackFallback, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
+import { describe, expect, it, vi } from "vitest";
+import { CodexHead, CodexSession, CodexThreads, handbackFallback, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { INTERRUPTED_REPORT, NO_REPORT, WorkerCore } from "../../src/core/worker-core";
 import { Bot } from "../../src/core/bot";
+import type { ManagedProcess } from "../../src/core/process/tree";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { mainProfile } from "../../src/core/store/workspace";
 import { desktop, tempDir } from "../helpers";
@@ -401,15 +404,72 @@ describe("Codex project workflow tools", () => {
     } finally { await session.core.close(); }
   });
 
-  it("upgrades regular project threads while accepting the original stamp for in-progress recovery", () => {
+  function projectHead(threads: CodexThreads, sessionId: string, resume: boolean, strictResume = false) {
+    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+    const stdio: ManagedProcess["child"]["stdio"] = [stdin, stdout, stderr, undefined, undefined];
+    const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
+    const calls: { id: number; method: string; params: Record<string, unknown> }[] = [];
+    child.stdin.on("data", data => calls.push(JSON.parse(String(data))));
+    const onItem = vi.fn();
+    const head = new CodexHead({
+      command: process.execPath, cwd: threads.folder, threads, sessionId, resume, strictResume,
+      instructions: "Coordinate", workerInstructions: "Work", projectWorkflow: true,
+    }, { onItem, onExit: vi.fn() }, {
+      platform: process.platform, verified: true,
+      spawn: () => ({
+        child, pid: 0,
+        terminate: async () => { child.emit("close", 0, null); return { killed: [], forced: false }; },
+      }),
+    });
+    const reply = (id: number, result: object) => child.stdout.write(JSON.stringify({ id, result }) + "\n");
+    return { head, calls, reply, onItem };
+  }
+
+  it.each([
+    { strictResume: false, stamp: "standard" }, { strictResume: true, stamp: "standard" },
+    { strictResume: false, stamp: "pre-read" }, { strictResume: true, stamp: "project" },
+  ])("resumes the original project thread and preserves its inventory stamp (%j)", async ({ strictResume, stamp }) => {
     const threads = new CodexThreads(tempDir("project-workflow-threads"));
-    const session = "6A0B0000-0000-4000-8000-0000000000AA";
-    threads.markManaged("thread", session);
-    expect(threads.isManaged(session, "thread", { projectWorkflow: true })).toBe(false);
-    expect(threads.isManaged(session, "thread", { projectWorkflow: true, recovery: true })).toBe(true);
-    threads.markManaged("thread", session, true);
-    expect(threads.isManaged(session, "thread", { projectWorkflow: true })).toBe(true);
-    expect(threads.isManaged(session, "thread")).toBe(false);
+    const sessionId = "6a0b0000-0000-4000-8000-0000000000aa";
+    const original = "original-project-thread";
+    const path = join(threads.folder, `${sessionId}.managed`);
+    threads.save(original, sessionId);
+    if (stamp === "pre-read") {
+      const tools = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).filter((tool: { name: string }) => tool.name !== "app_read"));
+      writeFileSync(path, JSON.stringify({ thread: original, tools }));
+    } else threads.markManaged(original, sessionId, stamp === "project");
+    const saved = readFileSync(path, "utf8");
+    expect(threads.isManaged(sessionId, original, { projectWorkflow: true })).toBe(true);
+    const { head, calls, reply, onItem } = projectHead(threads, sessionId, true, strictResume);
+    try {
+      head.start();
+      reply(calls[0]!.id, {});
+      const resume = calls.find(call => call.method === "thread/resume");
+      expect(resume?.params.threadId).toBe(original);
+      expect(resume?.params).not.toHaveProperty("dynamicTools");
+      reply(resume!.id, { thread: { id: original } });
+      reply(calls.at(-1)!.id, {});
+      expect(onItem).toHaveBeenCalledWith({ kind: "init", sessionId });
+      expect(calls.some(call => call.method === "thread/start")).toBe(false);
+      expect(readFileSync(path, "utf8")).toBe(saved);
+    } finally { await head.terminate(); }
+  });
+
+  it("records the actual project inventory when a new coordinator thread starts", async () => {
+    const threads = new CodexThreads(tempDir("project-workflow-stamp"));
+    const sessionId = "6a0b0000-0000-4000-8000-0000000000aa";
+    const { head, calls, reply } = projectHead(threads, sessionId, false);
+    try {
+      head.start();
+      reply(calls[0]!.id, {});
+      const start = calls.find(call => call.method === "thread/start");
+      expect(start?.params.dynamicTools).toContainEqual(expect.objectContaining({ name: "app_workflow_start" }));
+      reply(start!.id, { thread: { id: COORD } });
+      expect(threads.thread(sessionId)).toBe(COORD);
+      expect(threads.isManaged(sessionId, COORD, { projectWorkflow: true })).toBe(true);
+      expect(threads.isManaged(sessionId, COORD)).toBe(false);
+      expect(JSON.parse(readFileSync(join(threads.folder, `${sessionId}.managed`), "utf8")).tools).toBe(JSON.stringify(start!.params.dynamicTools));
+    } finally { await head.terminate(); }
   });
 });
 
