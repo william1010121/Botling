@@ -244,20 +244,27 @@ export class BotRecords {
    * Work handed over by the app (`Bot.relay`): a "Handed to you" line, and the words to the head with
    * 1.x's relay prefix, as a message the reply answers.
    */
-  relay(text: string, { files = [], feedback }: { files?: string[]; feedback?: { about: string; words: string } } = {}): ResultOf<"chat.send"> {
-    if (this.options.primary) return this.options.primary.relay(text, { files, ...(feedback ? { feedback } : {}) });
+  relay(text: string, { files = [], feedback, id }: { files?: string[]; feedback?: { about: string; words: string }; id?: string } = {}): ResultOf<"chat.send"> {
+    if (this.options.primary) return this.options.primary.relay(text, { files, id, ...(feedback ? { feedback } : {}) });
     this.host.questions.refuseIfClosed();
     const words = text.trim();
     if (!words) throw new ContractError("bad_request", "Nothing to send.");
     // Its files are kept in the bot's own attachments folder (pictures go to the head as pictures).
     const kept = files.flatMap((file) => keep(file, attachmentsFolder(this.profile)) ?? []);
-    const line: ChatRecord = { id: newId(), role: "relay", text: words, date: toSwiftDate() };
+    const line: ChatRecord = { id: id ?? newId(), role: "relay", text: words, date: toSwiftDate() };
     if (kept.length) line.attachments = kept.map((file) => ({ url: file.url, kind: file.kind }));
     // A "not right" report shows short in the chat (1.x's `FeedbackNote`).
     if (feedback) line.feedback = feedback;
     this.add(line);
-    const turn = this.host.deliverTo(this.engine, (this.profile.parent ? SUB_BOT_RELAY_PREFIX : RELAY_PREFIX) + words + (kept.length ? `\n\n${attachmentList(kept.map((file) => file.path))}` : ""), line.id);
-    return { messageId: turn.messageId, turnId: turn.id };
+    const prefix = this.profile.parent ? SUB_BOT_RELAY_PREFIX : RELAY_PREFIX;
+    const attachments = kept.length ? `\n\n${attachmentList(kept.map((file) => file.path))}` : "";
+    try {
+      const turn = this.host.deliverTo(this.engine, prefix + words + attachments, line.id, id ? { origin: "app" } : undefined);
+      return { messageId: turn.messageId, turnId: turn.id };
+    } catch (error) {
+      if (id) this.remove(line);
+      throw error;
+    }
   }
 
   /** Something only the app says (no line in the chat): wakes it like a message (`Bot.appMessage`). */

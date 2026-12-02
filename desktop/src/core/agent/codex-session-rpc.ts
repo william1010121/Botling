@@ -7,7 +7,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, PROJECT_WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -594,7 +594,8 @@ export class CodexSessionRpc {
     if (this.managed) {
       params.environments = [];
       params.dynamicTools = this.config.workflowPlanning ? WORKFLOW_PLANNING_TOOLS
-        : this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
+        : this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS
+        : this.config.projectWorkflow ? PROJECT_WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
       if (this.config.workflowPlanning) {
         params.sandbox = "read-only";

@@ -3,16 +3,17 @@ import { realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
 import {
-  WorkflowFinishArgs, WorkflowPlanArgs, WORKFLOW_PROJECT_LIMIT, WORKFLOW_SUMMARY_BYTES,
+  WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_PROJECT_LIMIT, WORKFLOW_START_TOOL, WORKFLOW_SUMMARY_BYTES,
+  WorkflowFinishArgs, WorkflowHandoffArgs, WorkflowMoveWorkersArgs, WorkflowPlanArgs, WorkflowStartToolArgs, type ProjectWorkflowTool,
   workflowAwaitingReview, workflowWorkers, type WorkflowRun, type WorkflowSnapshot,
 } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { characterPrefix } from "../briefing";
-import { historicalChatNote } from "../prompt-arch/notes";
+import { appNote, historicalChatNote } from "../prompt-arch/notes";
 import { projectWorkspaceScope } from "../project-workspace-scope";
 import { botName, updateProjectRow } from "../projects";
 import { fromSwiftDate, toSwiftDate } from "../store/records";
-import { Layout } from "../store/workspace";
+import { Layout, type BotProfile } from "../store/workspace";
 import { guardedDirectory, PLAIN_ID } from "../sub-bot-files";
 import { handoffFolder } from "../sub-bots";
 import type { Bot } from "../bot";
@@ -42,14 +43,22 @@ function sameWorkingDirectory(parent: Bot, coordinatorCwd: string): boolean {
   } catch { return false; }
 }
 
+export function isWorkflowProject(profile: BotProfile): boolean {
+  return profile.role === "manager" && !profile.parent && !profile.plugin;
+}
+
+function requireWorkflowProject(parent: Bot): void {
+  if (!isWorkflowProject(parent.profile) || parent.profile.problem || parent.problem || parent.shuttingDown) {
+    throw new ContractError("conflict", "A workflow requires an available project bot.");
+  }
+}
+
 export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "workflow.start" }>): ResultOf<"workflow.start"> {
   const parent = host.bot(cmd.botId);
   const profile = parent.profile;
   const goal = cmd.goal.trim();
   if (!goal || !cmd.requestId) throw new ContractError("bad_request", "A workflow needs a goal and request ID.");
-  if (profile.role !== "manager" || profile.parent || profile.plugin || profile.problem || parent.problem || parent.shuttingDown) {
-    throw new ContractError("conflict", "A workflow requires an available project bot.");
-  }
+  requireWorkflowProject(parent);
 
   const subBotId = requestKey(profile.id, cmd.requestId, "workflow");
   const messageId = requestKey(profile.id, cmd.requestId, "card");
@@ -83,6 +92,7 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
   const authorizedGoal = coordinator.profile.job ?? goal;
   if (!card) {
     parent.add({ id: messageId, role: "notice", text: authorizedGoal, date: toSwiftDate(), workflow: { subBotId, name: coordinator.profile.name } });
+    parent.queueNote(appNote(`Opened workflow ${JSON.stringify(botName(coordinator.profile.name))} (subBotId=${JSON.stringify(subBotId)}).`));
   }
   if (!coordinator.lines().some(line => line.id === firstMessageId)) {
     if (cmd.coordinator?.forkContext === true && capabilitiesOf(engine).forkContext && parent.engine === engine && parent.session.started) {
@@ -101,9 +111,69 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
   return { subBotId, messageId };
 }
 
-type FinishHost = Pick<StartHost, "bots" | "options">;
+type ProjectWorkflowHost = StartHost & Pick<Core, "groupAgents">;
+type WorkflowHost = Pick<StartHost, "bots" | "options">;
+type FinishHost = WorkflowHost & Pick<Core, "agents">;
 
-function requireWorkflowInstallReady(host: FinishHost): void {
+export function projectWorkflowTool(host: ProjectWorkflowHost, caller: Bot, name: ProjectWorkflowTool, args: Record<string, unknown>) {
+  const parent = caller.owner;
+  requireWorkflowProject(parent);
+  if (!liveCoordinatorTurn(caller) || host.bots.get(parent.id) !== parent) {
+    throw new ContractError("conflict", "The active project coordinator must call this tool.");
+  }
+  if (name === WORKFLOW_START_TOOL) {
+    const parsed = WorkflowStartToolArgs.safeParse({ ...args });
+    if (!parsed.success) throw new ContractError("bad_request", "Supply a valid goal, UUID requestId and optional engine.");
+    const { goal, requestId, engine } = parsed.data;
+    return startWorkflow(host, { type: "workflow.start", botId: parent.id, goal, requestId,
+      ...(engine ? { coordinator: { engine, model: null, effort: null } } : {}) });
+  }
+  if (name === WORKFLOW_MOVE_WORKERS_TOOL) {
+    const parsed = WorkflowMoveWorkersArgs.safeParse({ ...args });
+    if (!parsed.success) throw new ContractError("bad_request", "Supply a valid workflow subBotId and worker taskIds.");
+    const { subBotId, taskIds } = parsed.data;
+    const coordinator = requireRunningWorkflow(host, parent, subBotId);
+    return host.groupAgents(parent.id, taskIds, { kind: "bot", botId: coordinator.id }, { runningOwned: true });
+  }
+  const parsed = WorkflowHandoffArgs.safeParse({ ...args });
+  if (!parsed.success) {
+    throw new ContractError("bad_request", "Supply a valid workflow subBotId, task text and UUID requestId.");
+  }
+  const { subBotId, task, requestId } = parsed.data;
+  const coordinator = requireRunningWorkflow(host, parent, subBotId);
+  const messageId = requestKey(parent.id, requestId, `task:${subBotId}`);
+  const existing = coordinator.line(messageId);
+  if (existing && (existing.role !== "relay" || existing.text !== task)) {
+    throw new ContractError("conflict", "This requestId already identifies another workflow task.");
+  }
+  if (!existing) coordinator.relay(task, { id: messageId });
+  return { messageId };
+}
+
+function requireRunningWorkflow(host: WorkflowHost, parent: Bot, subBotId: string): Bot {
+  const bot = host.bots.get(subBotId);
+  const workflow = bot?.profile.workflow;
+  if (!bot || !workflow || bot.profile.parent !== parent.id || !workflowCardRecord(parent, subBotId) || bot.shuttingDown) {
+    throw new ContractError("not_found", "That workflow is unavailable in this project.");
+  }
+  if (workflow.endedAt !== undefined || workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending or has ended.");
+  if (bot.profile.problem || bot.problem) throw new ContractError("conflict", "The workflow coordinator is unavailable.");
+  if (workflowAwaitingReview(workflow)) throw new ContractError("conflict", "Wait for the user to confirm the workflow plan.");
+  requireWorkflowInstallReady(host);
+  return bot;
+}
+
+function stopAdoptedWorkers(host: FinishHost, bot: Bot): Promise<boolean>[] {
+  workflowParent(host, bot);
+  return host.agents.movedIn(bot.id).map(async record => {
+    const source = host.bots.get(record.host.botId);
+    const workerHost = source?.members.map(member => member.workerHostFor(record.nativeId)).find(Boolean);
+    if (!workerHost) return record.state !== "running";
+    return workerHost.cancelManaged ? workerHost.cancelManaged(record.nativeId) : record.state !== "running";
+  });
+}
+
+function requireWorkflowInstallReady(host: WorkflowHost): void {
   if (devInstallVerificationPending(host)) {
     throw new ContractError("conflict", "Botling is verifying this developer install. Start or confirm the workflow once the install succeeds.");
   }
@@ -113,7 +183,7 @@ function workflowCardRecord(parent: Bot, subBotId: string) {
   return parent.lines().find(line => line.workflow?.subBotId === subBotId);
 }
 
-function workflowParent(host: FinishHost, bot: Bot): Bot {
+function workflowParent(host: Pick<FinishHost, "bots">, bot: Bot): Bot {
   const parent = host.bots.get(bot.profile.parent ?? "");
   if (!parent || parent.shuttingDown || bot.shuttingDown || host.bots.get(bot.id) !== bot) {
     throw new ContractError("not_found", "The workflow is no longer available.");
@@ -121,7 +191,7 @@ function workflowParent(host: FinishHost, bot: Bot): Bot {
   return parent;
 }
 
-function saveOutcome(host: FinishHost, bot: Bot, workflow: WorkflowRun, outcome: WorkflowSnapshot["outcome"], summary?: string): void {
+function saveOutcome(host: WorkflowHost, bot: Bot, workflow: WorkflowRun, outcome: WorkflowSnapshot["outcome"], summary?: string): void {
   const parent = workflowParent(host, bot);
   const endedAt = Date.now();
   const end = { ...workflow, endedAt, outcome, lastActivityAt: endedAt };
@@ -182,10 +252,10 @@ export async function failWorkflow(host: FinishHost, bot: Bot): Promise<void> {
     workflowParent(host, bot);
     await stopCoordinator(bot);
     saveOutcome(host, bot, workflow, "failed");
-  }, true);
+  }, true, () => stopAdoptedWorkers(host, bot));
 }
 
-type CleanupHost = Readonly<Pick<Core, "bots" | "options" | "closeSubBot" | "log">>;
+type CleanupHost = FinishHost & Readonly<Pick<Core, "closeSubBot" | "log">>;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const SCAN_MS = 6 * 60 * 60 * 1000;
 
@@ -254,7 +324,7 @@ async function removeWorkflow(host: CleanupHost, bot: Bot, workflow: WorkflowRun
     if (host.bots.has(id)) throw new ContractError("conflict", "The workflow is still open.");
     bot.store.retireExports?.();
     for (const path of checkedPaths()) rmSync(path, { recursive: true, force: true });
-  });
+  }, false, () => stopAdoptedWorkers(host, bot));
 }
 
 const cleanupClocks = new WeakMap<CleanupHost, { timer: ReturnType<typeof setInterval>; pending?: Promise<void> }>();
@@ -286,7 +356,7 @@ export function stopWorkflowCleanup(host: CleanupHost): Promise<void> | undefine
 }
 
 export async function controlWorkflow(
-  host: CleanupHost & Pick<Core, "bot">,
+  host: CleanupHost & Pick<Core, "bot" | "agents">,
   cmd: Extract<Command, { type: "workflow.control" }>,
 ): Promise<ResultOf<"workflow.control">> {
   const parent = host.bot(cmd.botId);
@@ -325,7 +395,7 @@ export async function controlWorkflow(
         workflowParent(host, bot);
         await stopCoordinator(bot);
         saveOutcome(host, bot, workflow, "stopped");
-      });
+      }, false, () => stopAdoptedWorkers(host, bot));
     }
   } else {
     if (workflow.outcome !== "failed") throw new ContractError("conflict", "This workflow coordinator has not failed.");
@@ -334,7 +404,7 @@ export async function controlWorkflow(
   return { ok: true };
 }
 
-function beginWorkflow(host: FinishHost, bot: Bot, workflow: WorkflowRun, planId?: string): void {
+function beginWorkflow(host: WorkflowHost, bot: Bot, workflow: WorkflowRun, planId?: string): void {
   const review = workflow.review;
   if (!planId || review?.state === "planning" || review?.plan.id !== planId) {
     throw new ContractError("conflict", "This workflow plan is no longer current.");
@@ -367,7 +437,7 @@ function beginWorkflow(host: FinishHost, bot: Bot, workflow: WorkflowRun, planId
 }
 
 /** Claim once, immediately before the potentially effectful engine send. Never replay a claimed turn. */
-export function claimWorkflowStart(host: FinishHost, caller: Bot, userId: string | null): void {
+export function claimWorkflowStart(host: WorkflowHost, caller: Bot, userId: string | null): void {
   const bot = caller.owner;
   const workflow = bot.profile.workflow;
   const review = workflow?.review;
@@ -380,25 +450,30 @@ export function claimWorkflowStart(host: FinishHost, caller: Bot, userId: string
   saveReview(host, bot, workflow, { ...review, launch: "attempted" });
 }
 
-function saveReview(host: FinishHost, bot: Bot, workflow: WorkflowRun, review: NonNullable<WorkflowRun["review"]>): void {
+function saveReview(host: WorkflowHost, bot: Bot, workflow: WorkflowRun, review: NonNullable<WorkflowRun["review"]>): void {
   updateProjectRow(host.options.dataDir, bot.id, { workflow: { ...workflow, review } });
   workflow.review = review;
   bot.refresh();
+}
+
+function liveCoordinatorTurn(caller: Bot) {
+  const turn = caller.turn;
+  return capabilitiesOf(caller.engine).appWorkers && turn?.open && turn.sent && caller.head?.running &&
+    turn.head === caller.head && !turn.guest && !turn.plugin && turn.origin !== "tidy" ? turn : undefined;
 }
 
 function activeWorkflowTurn(caller: Bot) {
   const bot = caller.owner;
   const profile = bot.profile;
   const workflow = profile.workflow;
-  const turn = caller.turn;
-  if (!profile.parent || !workflow || !capabilitiesOf(caller.engine).appWorkers || !turn?.open || !turn.sent ||
-    !caller.head?.running || turn.head !== caller.head || turn.guest || turn.plugin || turn.origin === "tidy") {
+  const turn = liveCoordinatorTurn(caller);
+  if (!profile.parent || !workflow || !turn) {
     throw new Error("The active workflow coordinator must call this tool.");
   }
   return { bot, workflow, turn };
 }
 
-export function proposeWorkflowPlan(host: FinishHost, caller: Bot, args: Record<string, unknown>): { planId: string } {
+export function proposeWorkflowPlan(host: WorkflowHost, caller: Bot, args: Record<string, unknown>): { planId: string } {
   const { bot, workflow, turn } = activeWorkflowTurn(caller);
   if (turn.origin !== "user" || !workflow.review || workflow.review.state === "approved" || workflow.endedAt !== undefined || workflowEnding(workflow)) {
     throw new Error("This workflow is not accepting plan revisions.");
@@ -431,6 +506,6 @@ export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record
     }
     await stopCoordinator(bot);
     saveOutcome(host, bot, workflow, "completed", summary);
-  });
+  }, false, () => stopAdoptedWorkers(host, bot));
   return { finished: true };
 }

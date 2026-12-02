@@ -21,6 +21,8 @@ Every engine adapter must provide these six primitives over its simplest native 
      - `usage`: token and cost accounting when reported by the engine.
 3. **Botling MCP Attachment** [review]
    - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), and plugin-contributed tools. Codex coordinators can use `app_read` to read UTF-8 text or list directories within the bot’s workspace. Codex advertises it only at `thread/start`. The workspace boundary is best-effort and does not resist a concurrent writer inside the bot’s folder.
+   - Project coordinators on engines with app workers can use `app_workflow_start`, `app_workflow_move_workers` and `app_workflow_handoff`.
+     The user confirms the plan before the Workflow can execute, adopt workers or receive tasks. [check: workflow-start.test.ts]
    - Workflow coordinators on engines with app workers can call `app_workflow_finish` to publish a summary and end the workflow. Their Note tools are read-only. [check: workflow-start.test.ts]
    - Product features live in Botling MCP once so engines never re-implement orchestration, Note, Browser, or plugin logic. *(Codex currently carries the same tool set via `thread/start` `dynamicTools` and should migrate toward standard MCP attachment opportunistically.)*
 4. **Unified Approval Callback (`allow / deny`)** [review]
@@ -56,6 +58,11 @@ If the resolved working directories differ or the transcript is missing at start
 
 Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss
 `app_workflow_finish` and expose parent-only tools. Revisit when Codex supports per-fork tool inventories. [check: engine-capabilities.test.ts]
+
+Codex keeps the dynamic tools set at `thread/start`. A project coordinator can resume a thread with a compatible
+standard, pre-`app_read` or project-specific stamp. Resuming preserves the existing inventory and stamp. The three
+project Workflow tools first appear when that project creates a thread with its project-specific inventory. The
+project-specific stamp is accepted only in project mode. [check: codex.test.ts]
 
 A Codex Workflow runs in a regular coordinator sub bot. It and its app workers use the same sandbox
 and approval settings as other Codex coordinators and workers. A step described as read-only is a task

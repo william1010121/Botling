@@ -33,6 +33,10 @@ function setup(optionsExtra: object = {}) {
   const host = hostOf<BotOptionsHost>({
     get activated() { return state.activated; },
     agentPort: () => ({ port: true }),
+    agents: {},
+    bot: vi.fn(),
+    groupAgents: vi.fn(),
+    makeSubBot: vi.fn(),
     agentWiring: () => ({ wiring: true }),
     agyWorkerPrompt: () => "agy",
     botInfo: () => ({}),

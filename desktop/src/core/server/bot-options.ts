@@ -3,7 +3,7 @@
 // used as `this.host.x`; the two sub bot readers it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
 import { workflowAwaitingReview } from "../../contract/workflow";
-import { claimWorkflowStart, failWorkflow, finishWorkflow, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
+import { claimWorkflowStart, failWorkflow, finishWorkflow, isWorkflowProject, projectWorkflowTool, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { launchSettings, readSettings } from "../settings";
@@ -38,6 +38,10 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "event"
   | "log"
   // agents (CoreAgents)
+  | "bot"
+  | "makeSubBot"
+  | "agents"
+  | "groupAgents"
   | "agentPort"
   | "ownedAgentsNote"
   // send (CoreSend)
@@ -80,6 +84,7 @@ export class CoreBotOptions {
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
       workflowStartClaim: profile.workflow ? (caller, userId) => claimWorkflowStart(this.host, caller, userId) : undefined,
       workflowPlan: profile.workflow ? (caller, args) => proposeWorkflowPlan(this.host, caller, args) : undefined,
+      projectWorkflowTool: isWorkflowProject(profile) ? (caller, name, args) => projectWorkflowTool(this.host, caller, name, args) : undefined,
       workflowFinish: profile.workflow ? (caller, args) => finishWorkflow(this.host, caller, args) : undefined,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),

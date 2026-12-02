@@ -4,7 +4,7 @@ import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
-import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
+import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, PROJECT_WORKFLOW_COORDINATOR_TOOLS, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +32,7 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 
 // app_read is additive. A coordinator that predates it can still resume its fixed tool list.
 const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));
+const PROJECT_WORKFLOW_TOOL_SIGNATURE = JSON.stringify(PROJECT_WORKFLOW_COORDINATOR_TOOLS);
 
 export class CodexThreads {
   constructor(readonly folder: string) {}
@@ -61,18 +62,21 @@ export class CodexThreads {
     writeFileAtomic(this.file(session), thread);
   }
 
-  isManaged(session: string, thread: string): boolean {
+  isManaged(session: string, thread: string, options: { projectWorkflow?: boolean } = {}): boolean {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
-      return stamp?.thread === thread && (stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE);
+      if (stamp?.thread !== thread) return false;
+      if (stamp.tools === PROJECT_WORKFLOW_TOOL_SIGNATURE) return options.projectWorkflow === true;
+      // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
+      return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
     } catch {
       return false;
     }
   }
 
-  markManaged(thread: string, session: string) {
+  markManaged(thread: string, session: string, projectWorkflow = false) {
     mkdirSync(this.folder, { recursive: true });
-    writeFileAtomic(this.file(session, ".managed"), JSON.stringify({ thread, tools: MANAGED_TOOL_SIGNATURE }));
+    writeFileAtomic(this.file(session, ".managed"), JSON.stringify({ thread, tools: projectWorkflow ? PROJECT_WORKFLOW_TOOL_SIGNATURE : MANAGED_TOOL_SIGNATURE }));
   }
 
   workers(session: string): WorkerRecord[] {
@@ -98,6 +102,7 @@ export interface CodexHeadConfig {
   browser?: BotToolRunner;
   workflow?: boolean;
   workflowPlanning?: boolean;
+  projectWorkflow?: boolean;
   workflowReviewPending?: () => boolean;
   restartWorkers?: WorkerRecord[];
   /** After an explicit restart (its time): the workers the ledger says it interrupted are checked and resumed. */
@@ -177,8 +182,10 @@ export class CodexHead implements HeadAdapter {
     let resumeThread: string | null = null;
     if (config.resume) {
       const thread = config.workerNotify ? config.sessionId : config.threads.thread(config.sessionId);
-      // Dynamic tools cannot change on resume: an old or unknown stamp gets a new coordinator.
-      if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread))) resumeThread = thread;
+      // Dynamic tools cannot change on resume. Preserve threads with a compatible inventory.
+      if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread, {
+        projectWorkflow: config.projectWorkflow,
+      }))) resumeThread = thread;
     }
     if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");
     let restoredMonitors: CommandMonitor[] = [];
@@ -188,7 +195,8 @@ export class CodexHead implements HeadAdapter {
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
-      workerNotify: config.workerNotify, workflow: config.workflow, workflowPlanning: config.workflowPlanning, workflowReviewPending: config.workflowReviewPending,
+      workerNotify: config.workerNotify, workflow: config.workflow, workflowPlanning: config.workflowPlanning,
+      workflowReviewPending: config.workflowReviewPending, projectWorkflow: config.projectWorkflow,
       asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
@@ -315,12 +323,15 @@ export class CodexHead implements HeadAdapter {
           this.handlers.onItem(output.item);
           if (output.item.kind === "apiRetry") this.findRetryTime(output.item);
           break;
-        case "thread":
+        case "thread": {
           if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
-          if (this.config.workerInstructions) this.config.threads.markManaged(output.id, this.config.sessionId);
+          if (this.config.workerInstructions && output.id !== this.session.config.resumeThread) {
+            this.config.threads.markManaged(output.id, this.config.sessionId, this.config.projectWorkflow);
+          }
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });
           break;
+        }
         case "recoverEditor": {
           const launch=this.config.componentEditor?.launch;
           const outcome=launch?inspectClaudeRestart({cwd:launch.cwd,configDir:claudeConfigFolder({...process.env,...launch.env}),sessionId:output.session,checkpoint:output.checkpoint}):{state:'blocked' as const,reason:'Original component-editor definition is unavailable; no replacement was created.'};
@@ -477,6 +488,7 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(session.cancelWorkers(new Set([id])));
       return true;
     },
+    cancelManaged: id => session.core.cancelManaged(id),
     setWorkerOwner(id, owner) {
       const set = session.setWorkerOwner(id, owner);
       if (!set.ok) return set;

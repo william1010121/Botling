@@ -18,7 +18,7 @@ import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
-import { isWorkflowTool } from "../../contract/workflow";
+import { isProjectWorkflowTool, isWorkflowTool } from "../../contract/workflow";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workflowPlanningTool } from "../app-tools/registry";
@@ -503,7 +503,10 @@ export class CodexSessionTurns {
       this.toolReplies.set(cacheKey, { intent, response: refused });
       return [{ kind: "write", value: refused }];
     }
-    if (tool && isWorkflowTool(tool) && (!this.config.workflow || !this.turn?.id || params.turnId !== this.turn.id ||
+    const workflowAllowed = tool && isProjectWorkflowTool(tool) ? this.config.projectWorkflow
+      : tool && isWorkflowTool(tool) ? this.config.workflow : true;
+    const workflowCall = tool && (isWorkflowTool(tool) || isProjectWorkflowTool(tool));
+    if (workflowCall && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
       return [{ kind: "write", value: reply({ error: "Workflow tools require the current coordinator turn." }, false) }];
     }

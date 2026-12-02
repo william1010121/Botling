@@ -96,6 +96,7 @@ export interface WorkerRecord {
 export interface CodexConfig {
   workflow?: boolean;
   workflowPlanning?: boolean;
+  projectWorkflow?: boolean;
   workflowReviewPending?: () => boolean;
   workerNotify?: (args: Record<string, unknown>) => unknown;
   asyncOutput?: (outputs: CodexOutput[]) => void;
@@ -177,6 +178,7 @@ export interface Approval {
 export const COORDINATOR_CONFIG = { "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled" };
 export const WORKFLOW_COORDINATOR_TOOLS = codexDynamicTools(appTools("codex", { workflow: true }));
 export const WORKFLOW_PLANNING_TOOLS = codexDynamicTools(appTools("codex", { workflow: true, workflowPlanning: true }));
+export const PROJECT_WORKFLOW_COORDINATOR_TOOLS = codexDynamicTools(appTools("codex", { projectWorkflow: true }));
 export const MANAGED_TOOLS: Record<string, unknown>[] = codexDynamicTools(appTools("codex"));
 /** The longest hand-off the worker core takes. */
 export const MAX_HANDOFF = 64_000;

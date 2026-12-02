@@ -8,7 +8,7 @@
 // `host`. A forwarder that sets another owner's field is allowed only until the refinement cards replace it by a named
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
-import { workflowStartState, isWorkflowTool, workflowAwaitingReview } from "../../contract/workflow";
+import { workflowStartState, isProjectWorkflowTool, isWorkflowTool, workflowAwaitingReview } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
@@ -67,7 +67,9 @@ export class BotHead {
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
-    if (isWorkflowTool(name) && (this.head !== head || this.turn?.head !== head)) throw new Error("The workflow coordinator turn is no longer active.");
+    if ((isWorkflowTool(name) || isProjectWorkflowTool(name)) && (this.head !== head || this.turn?.head !== head)) {
+      throw new Error("The workflow tool's coordinator turn is no longer active.");
+    }
     return this.host.botTool(name, args, caller);
   }
   private claudeWorkersOn(): boolean { return this.host.workers.claudeWorkersOn(); }
@@ -218,6 +220,7 @@ export class BotHead {
     // first message carries the wake briefing. Codex refreshes its instructions on resume, and agy is given
     // them again on session/load, so only claude is told apart.
     const workflow = !!this.profile.workflow && capabilitiesOf(this.engine).appWorkers;
+    const projectWorkflow = !!this.owner.options.projectWorkflowTool && capabilitiesOf(this.engine).appWorkers;
     const workflowReviewPending = workflow ? () => workflowAwaitingReview(this.profile.workflow) : undefined;
     const workflowPlanning = workflowReviewPending?.() === true && workflowStartState(this.profile.workflow, this.turn?.userId) !== "ready";
     if (workflow && capabilitiesOf(this.engine).toolTransport === "dynamicTools" && this.session.started) {
@@ -253,7 +256,8 @@ export class BotHead {
     let head: AgentHead;
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
-      const config = this.options.agyConfig(this.profile, { command: "agy", ...(workflow ? { workflow, workflowPlanning } : {}), cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
+      const config = this.options.agyConfig(this.profile, { command: "agy", projectWorkflow,
+        ...(workflow ? { workflow, workflowPlanning } : {}), cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
@@ -264,7 +268,7 @@ export class BotHead {
       const config = tree ? { ...base, cwd: tree.cwd, writableRoots: [...new Set([...(base.writableRoots ?? []), ...tree.addDirs])] } : base;
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
-        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread))) {
+        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow }))) {
           this.host.restarts.restartResumed();
           this.host.restarts.recoveryEnded();
           this.freshSessionAsked();
@@ -275,7 +279,8 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}), browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
+      head = new CodexHead({...config, projectWorkflow, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
+        browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);
       }, onExit: exit => this.onExit(head, exit) });
@@ -287,8 +292,10 @@ export class BotHead {
       const workers = !config.harmless && this.claudeWorkersOn() ? this.ensureClaudeWorkers() : null;
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
-      const tools = workflow && workers ? appTools("claude", { workflow, workflowPlanning }) : workers ? CLAUDE_APP_TOOLS : CLAUDE_ROUTINE_TOOLS;
-      const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools };
+      const tools = workflow || projectWorkflow ? appTools("claude", { workflow, workflowPlanning, projectWorkflow })
+        : CLAUDE_APP_TOOLS;
+      const available = workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name))];
+      const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
       const intent = workflow && workers && !config.harmless
         ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId, config.cwd) : undefined;
       const fork = intent && hasClaudeTranscript(config.cwd, intent.source, claudeEnvironment(config.env)) ? intent : undefined;
