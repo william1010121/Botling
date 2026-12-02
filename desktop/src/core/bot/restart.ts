@@ -146,7 +146,7 @@ export class BotRestart {
   restartWorkersSince?: number;
   /** The restart's recovery is on: a lost resume starts no new session. */
   recoveryStarted() { this.restartRecovery = true; }
-  /** A claude session the recovery handed over was replaced by a new one (it slept): the recovery is over for it. */
+  /** The recovered session has retired or its strict resume was refused. */
   recoveryEnded() { this.restartRecovery = false; }
   /** The restart hands the head its ledger: the workers, the time of the restart, the provider turn. */
   restartAdopted(workers: BotRestart["restartWorkerRecords"], since: number | undefined, providerTurn: string | undefined) { this.restartWorkerRecords = workers; this.restartWorkersSince = since; this.restartProviderTurn = providerTurn; }
@@ -435,6 +435,8 @@ export class BotRestart {
   retainRestartIdentity(entry: RestartEntry): Bot {
     const bot=this.botFor(entry.engine);
     if(!bot || !entry.sessionId)throw Error("Original engine/session unavailable; no replacement was created.");
+    // A worker-only startup can refuse the resume before the journal asks us to retain the same identity again.
+    if (bot.session.sessionId === entry.sessionId && bot.headRun.freshSessionPending) return bot;
     bot.headRun.sessionAdopted({sessionId:entry.sessionId,started:entry.sessionStarted!==false,...bot.restarts.savedPromptHash(entry.sessionId)});bot.headRun.briefingDue();
     bot.headRun.adoptedAs(!!entry.continue||!!entry.workers?.length||bot.restartedWorkers(entry).length>0);
     bot.store.saveHead(bot.session);

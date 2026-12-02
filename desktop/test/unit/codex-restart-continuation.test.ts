@@ -56,7 +56,7 @@ it("resumes a confirmed Codex head turn in its original thread", async () => {
   expect(f.calls().filter(call => call.text.includes("explicitly approved restarting"))).toMatchObject([{ thread: original, kind: "turn" }]);
 });
 
-it.each(["interrupted turn", "worker-only checkpoint"])("wakes in a fresh session after refusing strict recovery of an %s", async (kind) => {
+it.each(["interrupted turn", "worker-only checkpoint"])("wakes in a fresh session after refusing strict recovery (%s)", async (kind) => {
   const f = fixture();
   const a = f.boot();
   const prior = await send(a, "Earlier chat context");
@@ -75,19 +75,20 @@ it.each(["interrupted turn", "worker-only checkpoint"])("wakes in a fresh sessio
     // A restart can have worker reconciliation to do even after the coordinator turn finished.
     entry.continue = false;
     delete entry.providerTurnId;
-    entry.workers = [{ id: "worker", name: "worker", run: 1, wasActive: true, reportPending: false }];
+    entry.workers = [{ id: "worker", name: "worker", instructions: "Work interrupted by restart", run: 1, wasActive: true, reportPending: false }];
     writeFileSync(journalPath, JSON.stringify(journal));
   }
 
   const b = f.boot();
   const mappingError = "Mixed Codex conversation mapping unavailable; identity retained, no replacement or replay.";
   const failure = kind === "interrupted turn" ? mappingError : "Restart continuation stopped";
-  expect(JSON.stringify(await b.chat())).toContain(failure);
+  const notices = async () => (await b.chat()).messages.filter((message: { text: string }) => message.text.includes(failure));
+  await until(async () => (await notices()).length > 0, { what: "strict recovery refusal in chat" });
   expect(f.calls().filter(call => call.kind === "coordinator-start").map(call => call.thread)).toEqual([original]);
   expect(f.calls().filter(call => call.kind === "resume")).toEqual([]);
 
-  const next = await send(b, "Message after refused recovery");
-  expect(await finished(b, next.turnId)).toMatchObject({ status: "done" });
+  const next = await send(b, "/say Message after refused recovery");
+  expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after refused recovery" });
   const starts = f.calls().filter(call => call.kind === "coordinator-start");
   expect(starts).toHaveLength(2);
   const fresh = starts[1]!.thread;
@@ -98,9 +99,8 @@ it.each(["interrupted turn", "worker-only checkpoint"])("wakes in a fresh sessio
   expect(sent[0]!.text).toContain("Saved context from before the restart");
   expect(sent[0]!.text).toContain("Earlier chat context");
   expect(readFileSync(mapping, "utf8").trim()).toBe(original);
-  const chat = JSON.stringify(await b.chat());
-  expect(chat.split(failure)).toHaveLength(2);
-  if (failure !== mappingError) expect(chat).not.toContain(mappingError);
+  expect(await notices()).toHaveLength(1);
+  if (failure !== mappingError) expect(JSON.stringify(await b.chat())).not.toContain(mappingError);
 });
 
 it.each(["/holdtool", "/holdapproval"])("isolates an unsafe worker (%s) and continues the head and queue exactly once", async (task) => {

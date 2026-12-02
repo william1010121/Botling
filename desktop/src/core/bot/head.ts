@@ -110,7 +110,7 @@ export class BotHead {
   idleTimer: NodeJS.Timeout | null = null;
   /** While tidying, a Codex worker's report turn on the memory update (`internalReply` kept open in 1.x). */
   tidyFollowUp: ((text: string) => void) | null = null;
-  /** "Restart bot" on a claude head: its next start is a new session, whatever its prompt hash says. */
+  /** The next start opens a fresh session even if the current session still looks resumable. */
   freshSessionPending = false;
   /** ensureHead began a new session for the message being sent (its briefing says it all; no restart note). */
   startedFresh = false;
@@ -226,10 +226,11 @@ export class BotHead {
     }
     const adopted = this.adoptedSession;
     this.adoptedSession = false;
-    if (capabilitiesOf(this.engine).launchPromptFixed && this.session.started && !this.briefing && (this.freshSessionPending || (!adopted && this.session.promptHash !== this.promptHash()))) {
+    const fixedPrompt = capabilitiesOf(this.engine).launchPromptFixed;
+    if (this.session.started && !this.briefing && (this.freshSessionPending || (fixedPrompt && !adopted && this.session.promptHash !== this.promptHash()))) {
       this.newSession();
       this.startedFresh = true;
-      this.owner.add({ id: newId(), role: "divider", text: PROMPT_SESSION_DIVIDER, date: toSwiftDate() });
+      if (fixedPrompt) this.owner.add({ id: newId(), role: "divider", text: PROMPT_SESSION_DIVIDER, date: toSwiftDate() });
     }
     // Its last model call is older than the cache's warm window: resuming would write the whole conversation again at the full
     // price (eeg, 2026-11-17: 243,988 tokens written, none read), so it starts afresh from memory.md and the chat instead, as a
@@ -263,7 +264,12 @@ export class BotHead {
       const config = tree ? { ...base, cwd: tree.cwd, writableRoots: [...new Set([...(base.writableRoots ?? []), ...tree.addDirs])] } : base;
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
-        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread))) throw new Error("Mixed Codex conversation mapping unavailable; identity retained, no replacement or replay.");
+        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread))) {
+          this.host.restarts.restartResumed();
+          this.host.restarts.recoveryEnded();
+          this.freshSessionAsked();
+          throw new Error("Mixed Codex conversation mapping unavailable; identity retained, no replacement or replay.");
+        }
       }
       const restartWorkers=this.restartWorkerRecords;
       const restartTurn=this.restartProviderTurn;
