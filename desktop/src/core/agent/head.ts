@@ -69,6 +69,7 @@ export interface HeadConfig {
    * session written to ~/.claude, and only `harmlessTools` (default none) exist at all.
    */
   harmless?: boolean;
+  workflowReviewPending?: () => boolean;
   harmlessTools?: string[];
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
@@ -113,6 +114,8 @@ export interface HeadConfig {
 /** One app tool as MCP's tools/list gives it. */
 export interface AppToolSpec { name: string; description: string; inputSchema: Record<string, unknown> }
 
+const WORKFLOW_REVIEW_HOOK = "botling-workflow-review";
+const WORKFLOW_REVIEW_READS = new Set(["Read", "Glob", "Grep"]);
 /** The PreToolUse hook that keeps native subagents out of a head whose workers the app manages. */
 export const AGENT_GUARD_HOOK = "botling-agent-guard";
 const NATIVE_AGENT_TOOLS = ["Agent", "Task"];
@@ -306,12 +309,14 @@ export class ClaudeHead implements HeadAdapter {
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
+    const review = !this.config.harmless && this.config.workflowReviewPending;
     const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
-    if (guard || app || siteTools || bgCap) {
+    if (guard || app || siteTools || bgCap || review) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
       this.monitorInitTimer.unref();
-      const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
+      const hooks = [...(review ? [{ matcher: ".*", hookCallbackIds: [WORKFLOW_REVIEW_HOOK] }] : []),
+        ...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
         ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
@@ -357,6 +362,17 @@ export class ClaudeHead implements HeadAdapter {
       this.controls.delete(message.response.request_id);
       clearTimeout(control.timer);
       control.resolve(message.response.subtype === "success");
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" &&
+      message.request.callback_id === WORKFLOW_REVIEW_HOOK) {
+      const name = message.request.input?.tool_name;
+      const mcp = this.config.appMcp;
+      const appTool = mcp?.tools.some(tool => name === `mcp__${mcp.server}__${tool.name}`);
+      const refused = this.config.workflowReviewPending?.() && !WORKFLOW_REVIEW_READS.has(name) && !appTool;
+      const response = refused ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+        permissionDecisionReason: "Wait for the user to confirm the workflow plan." } } : {};
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === AGENT_GUARD_HOOK) {

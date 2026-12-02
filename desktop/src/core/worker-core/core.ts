@@ -518,6 +518,8 @@ export class WorkerCore implements WorkerHost {
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
   handoff(kind: WorkerAdapterKind, args: HandoffArgs, startedBy?: StartedBy): Promise<HandoffResult> {
+    const refusal = this.options.workflow?.refuseStart();
+    if (refusal) return Promise.reject(new Error(refusal));
     return this.options.admit ? this.options.admit(kind, args, (by) => this.handoffNow(kind, args, by ?? startedBy)) : this.handoffNow(kind, args, startedBy);
   }
 

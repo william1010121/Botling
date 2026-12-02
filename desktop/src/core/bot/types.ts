@@ -102,6 +102,7 @@ export interface BotOptions {
   log: (line: string) => void;
   workflowResume?: (bot: Bot) => void;
   workflowCrash?: (bot: Bot) => Promise<void>;
+  workflowPlan?: (caller: Bot, args: Record<string, unknown>) => { planId: string };
   workflowFinish?: (caller: Bot, args: Record<string, unknown>) => Promise<{ finished: true }>;
   /** No answer in this time counts as "Don't allow" (1.x: 10 minutes). */
   approvalTimeoutMs: number;

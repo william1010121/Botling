@@ -29,6 +29,7 @@ import { localMediaSource } from "../../contract/attachment-url";
 import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
+import { WorkflowDock } from "../../../../Web/src/workflow-card";
 import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
@@ -101,6 +102,9 @@ function decorate(extras: FrameExtras) {
 // ---------------------------------------------------------------------------------------------
 
 onTransportDisconnect(() => window.ccb?.previewReply());
+// Render in the chat document so the persistent toolbar never occludes the native editor.
+const workflowDock = WEB ? null : new WorkflowDock(document.body);
+onTransportDisconnect(() => workflowDock?.show("", []));
 let stateRevision = 0;
 let receivedRevision = 0;
 let receivedState: ChatState | null = null;
@@ -127,6 +131,7 @@ fromShell(message => {
     shownChat = state.botID;
     syncWorkflowDefault(state.botID, state.workflowEnabled ? state.workflowDefaultEngine : undefined);
     window.ccb.setState(state);
+    workflowDock?.show(state.botID, state.workflowDock ?? []);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
     // Which chat the page shows (the input box keeps a draft per chat, so typing before the first

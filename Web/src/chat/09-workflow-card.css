@@ -15,3 +15,63 @@
 .wfc-step-state[data-state="failed"] { color: var(--error); }
 .wfc-latest, .wfc-summary { color: var(--muted); font-size: 12px; }
 .wfc-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The desktop toolbar floats inside the chat document, above the scrollable transcript. */
+.workflow-dock {
+  position: fixed; z-index: 6; inset: 10px 16px auto auto; width: max-content; max-width: calc(100% - 32px);
+  display: flex; align-items: flex-start; gap: 8px; font-size: 12px;
+}
+.workflow-dock[hidden] { display: none; }
+.workflow-rings, .workflow-dock-details {
+  background: var(--card); border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgb(0 0 0 / calc(.35 * var(--shade, 1)));
+}
+.workflow-rings, .workflow-ring-list { display: grid; justify-items: center; gap: 8px; }
+.workflow-rings { padding: 6px; border-radius: 24px; flex-shrink: 0; }
+.workflow-ring-list { max-height: min(50dvh, 250px); overflow-y: auto; scrollbar-width: none; padding: 2px; }
+.workflow-rings .workflow-ring {
+  --ring-tone: var(--blue);
+  position: relative; width: 34px; height: 34px; border: 0; border-radius: 50%; color: var(--ring-tone);
+  background: conic-gradient(var(--ring-tone) var(--workflow-progress), var(--border) 0);
+}
+.workflow-rings .workflow-ring::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--card); }
+.workflow-rings .workflow-ring:is(:hover, [aria-pressed="true"], [aria-expanded])::before { background: var(--accent-bg); }
+.workflow-ring[data-state="failed"] { --ring-tone: var(--error); }
+.workflow-ring:is([data-state="waiting"], [data-state="idle"]) { --ring-tone: var(--muted); }
+.workflow-ring > svg { position: relative; }
+.workflow-ring-count {
+  position: absolute; inset: -4px -4px auto auto; min-width: 16px; height: 16px; padding: 0 3px;
+  font-size: 10px; line-height: 16px; border-radius: 8px; background: var(--blue); color: white;
+}
+.workflow-dock-details {
+  width: 300px; min-width: 0; max-height: min(calc(100dvh - 84px), 420px); overflow: auto; padding: 8px 14px; border-radius: 12px;
+}
+.workflow-dock-head { display: flex; align-items: center; gap: 8px; }
+.workflow-dock-name {
+  margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+  border: 0; border-radius: 4px; padding: 0; background: transparent; font-weight: 700; cursor: pointer;
+}
+.workflow-dock-name:hover { color: var(--link); }
+.workflow-dock-state { padding: 0 7px; border-radius: 10px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.workflow-dock-state[data-state="running"] { color: var(--link); background: var(--accent-bg); }
+.workflow-dock-state[data-state="failed"] { color: var(--error); }
+.workflow-dock-progress { font-variant-numeric: tabular-nums; color: var(--muted); }
+.workflow-dock-steps { display: grid; gap: 4px; margin: 8px 0 2px; padding: 0; list-style: none; }
+.workflow-dock-steps > li { display: flex; align-items: center; gap: 8px; min-height: 27px; padding-left: 14px; }
+
+.ic-card[data-workflow-state="confirm"] .ic-status-text {
+  position: static; width: auto; height: auto; clip-path: none;
+}
+.ic-card:is([data-workflow-state="waiting"], [data-workflow-state="idle"]) {
+  --ic-tone: var(--muted); --ic-tone-bg: var(--chip); --ic-line: var(--card-line);
+}
+.workflow-rings .workflow-ring[data-state="confirm"] {
+  --ring-tone: var(--orange-text);
+}
+.workflow-dock-state[data-state="confirm"] { color: var(--orange-text); background: var(--waiting-bg); }
+.wfc-plan { display: grid; gap: 7px; list-style: none; margin: 4px 0; padding: 0; }
+.wfc-plan-step { display: flex; gap: 8px; align-items: baseline; }
+.wfc-plan-words { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.wfc-plan-description { color: var(--muted); font-size: 12px; }
+.workflow-dock-details .wfc-plan-description { display: none; }
+.workflow-dock-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 8px; }

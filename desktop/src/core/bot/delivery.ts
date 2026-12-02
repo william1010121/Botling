@@ -1,7 +1,7 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
-import { workflowForkGoal } from "./workflow";
+import { workflowForkGoal, workflowTurnNote } from "./workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
@@ -296,6 +296,8 @@ export class BotDelivery {
       }
       return words;
     }
+    const workflow = workflowTurnNote(this.owner.profile.workflow);
+    if (workflow) words = `${workflow}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();
     if (callIns) words = `${callIns}\n\n${words}`;

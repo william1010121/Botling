@@ -18,7 +18,7 @@ import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
-import { WORKFLOW_FINISH_TOOL } from "../../contract/workflow";
+import { isWorkflowTool } from "../../contract/workflow";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workspaceRead } from "../app-tools/read";
@@ -351,7 +351,7 @@ export class CodexSessionTurns {
   approveMonitor(id: string, allow: boolean): CodexOutput[] {
     const record = this.monitors.get(id);
     if (this.stopped || !record || record.state !== "awaitingApproval") return [];
-    if (!allow) return this.cancelMonitors(new Set([id]));
+    if (!allow || this.config.workflowReviewPending?.()) return this.cancelMonitors(new Set([id]));
     record.state = "running";
     // Standalone command/exec does not inherit the thread's sandbox: it is said explicitly, so the
     // user's own full-access or network settings never take over.
@@ -495,9 +495,9 @@ export class CodexSessionTurns {
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
-    if (tool === WORKFLOW_FINISH_TOOL && (!this.config.workflow || !this.turn?.id || params.turnId !== this.turn.id ||
+    if (tool && isWorkflowTool(tool) && (!this.config.workflow || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
-      return [{ kind: "write", value: reply({ error: "Workflow completion requires the current coordinator turn." }, false) }];
+      return [{ kind: "write", value: reply({ error: "Workflow tools require the current coordinator turn." }, false) }];
     }
     if (tool && tool !== LIST_MODELS_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
@@ -534,6 +534,10 @@ export class CodexSessionTurns {
         return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
       }
       return [{ kind: "browser", rpcId, tool, args }];
+    }
+    if (this.config.workflowReviewPending?.() &&
+      (tool === "app_handoff" || tool === "app_send_message" || tool === "app_monitor_start" || tool === "app_routines")) {
+      return [{ kind: "write", value: reply({ error: "Wait for the user to confirm the workflow plan." }, false) }];
     }
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];

@@ -1,4 +1,4 @@
-import { canStartWorkflow } from "../workflow-view";
+import { canStartWorkflow, workflowDockItems } from "../workflow-view";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
@@ -119,6 +119,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     // Back in a project bot from its sub bot: "New while you were in Release" over what came meanwhile.
     if (!current.subagent) {
       state.workflowEnabled = !WEB && canStartWorkflow(bot);
+      if (state.workflowEnabled) state.workflowDock = workflowDockItems(bot.id, current.bots);
       if (state.workflowEnabled) {
         state.workflowEfforts = EFFORTS_BY_ENGINE;
         state.workflowForkContext = {
@@ -265,6 +266,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const onAsk: typeof handlers.current.onAsk = (view, approve, done) => handlers.current.onAsk(view, approve, done);
     // A frame's calls (saves, Detail commands, its chip) are paced: 20 at once, then 10 a second.
     const workflowControls = new Set<string>();
+    function sendWorkflowControl(input: unknown): void {
+      const command = WorkflowControl.safeParse(input).data;
+      if (!command || workflowControls.has(command.subBotId)) return;
+      workflowControls.add(command.subBotId);
+      void client.request(command).catch(onError).finally(() => workflowControls.delete(command.subBotId));
+    }
+
     const buckets = new Map<string, { tokens: number; at: number }>();
     const paced = (key: string) => {
       const now = Date.now();
@@ -379,6 +387,25 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "loadHistory":
           void store.loadOlder(typeof action.until === "string" ? action.until : undefined);
           return;
+        case "workflowOpen":
+        case "workflowControl": {
+          const current = store.getView();
+          if (WEB || !chat || current.subagent || action.botID !== chat.botId ||
+            !ContractId.safeParse(action.coordinatorID).success) return;
+          const owner = current.bots.find(bot => bot.id === chat.botId);
+          const item = owner && canStartWorkflow(owner)
+            ? workflowDockItems(owner.id, current.bots).find(item => item.id === action.coordinatorID) : undefined;
+          if (!item) return;
+          if (action.type === "workflowOpen") {
+            if (paced("workflow.open")) handlers.current.onOpenChat?.(item.id);
+          } else if (item.confirmation && (action.action === "stop" ||
+            (action.action === "begin" && !item.confirmation.busy && item.confirmation.plan.id === action.planId))) {
+            sendWorkflowControl({
+              type: "workflow.control", botId: chat.botId, subBotId: item.id, action: action.action, planId: action.planId,
+            });
+          }
+          return;
+        }
         case "workflowCard": {
           if (!chat || store.getView().subagent || action.botID !== chat.botId || !ContractId.safeParse(action.messageID).success) return;
           const card = chat.messages.find(message => message.id === action.messageID)?.workflow;
@@ -388,10 +415,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             if (paced("workflow.open")) handlers.current.onOpenChat?.(coordinator.id);
             return;
           }
-          const command = WorkflowControl.safeParse({ type: "workflow.control", botId: chat.botId, subBotId: coordinator.id, action: action.action }).data;
-          if (!command || workflowControls.has(coordinator.id)) return;
-          workflowControls.add(coordinator.id);
-          void client.request(command).catch(onError).finally(() => workflowControls.delete(coordinator.id));
+          sendWorkflowControl({ type: "workflow.control", botId: chat.botId, subBotId: coordinator.id, action: action.action });
           return;
         }
         case "send": {

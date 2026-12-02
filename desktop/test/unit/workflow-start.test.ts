@@ -161,6 +161,7 @@ describe("workflow.start", () => {
       await expect(send({ ...request(), botId: siblingId })).resolves.toMatchObject({ subBotId: expect.any(String) });
       const finished = core.bot(subs[0]!.id);
       await vi.waitFor(() => expect(finished.turn?.sent).toBe(true));
+      await confirmPlan(finished, send);
       await callTool(finished)("app_workflow_finish", { summary: "Compared both runs." });
       await expect(send(request())).resolves.toMatchObject({ subBotId: expect.any(String) });
     } finally { await core.shutdown(); }
@@ -217,6 +218,7 @@ describe("workflow.start", () => {
         expect(parent.session.sessionId).toBe(source);
 
         const saved = { ...child.session, started: true };
+        await confirmPlan(child, send);
         await callTool(child)("app_workflow_finish", { summary: "Compared both runs." });
         child.headRun.sessionResumed(saved);
         const resumed = child.ensureHead();
@@ -244,11 +246,120 @@ describe("workflow.start", () => {
 });
 
 describe("workflow coordinator tools", () => {
+  it("holds managed steps until the current persisted plan is confirmed", async () => {
+    const { id, core, dataDir, send, request } = await setup();
+    try {
+      const result = await send(request()) as { subBotId: string };
+      const bot = core.bot(result.subBotId);
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      const tool = callTool(bot);
+      const control = { type: "workflow.control", botId: id, subBotId: bot.id, action: "begin" };
+      const step = { title: "Compare", description: "Review the two files", engine: "claude" };
+      await expect(tool("app_handoff", { instructions: "Run prematurely" })).rejects.toThrow(/confirm/i);
+      await expect(tool("app_workflow_finish", { summary: "Premature" })).rejects.toThrow(/confirm/i);
+      await expect(tool("app_workflow_plan", { steps: [] })).rejects.toThrow();
+      const first = await tool("app_workflow_plan", { steps: [step] }) as { planId: string };
+      expect(loadProjects(dataDir).projects.find(row => row.id === bot.id)?.workflow).toMatchObject({
+        review: { state: "pending", plan: { id: first.planId, steps: [step] } },
+      });
+      await expect(send({ ...control, planId: first.planId })).rejects.toMatchObject({ code: "conflict" });
+      expect(await tool("app_workflow_plan", { steps: [step] })).toEqual(first);
+      bot.finishTurn(bot.turn!, "done");
+      await send({ type: "chat.send", botId: bot.id, text: "Adjust the first step to verify instead." });
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      await expect(tool("app_handoff", { instructions: "Still waiting" })).rejects.toThrow(/confirm/i);
+      const revised = await tool("app_workflow_plan", { steps: [{ ...step, title: "Verify" }] }) as { planId: string };
+      bot.finishTurn(bot.turn!, "done");
+      await expect(send({ ...control, planId: first.planId })).rejects.toMatchObject({ code: "conflict" });
+      await expect(send({ ...control, botId: bot.id, planId: revised.planId })).rejects.toMatchObject({ code: "not_found" });
+      const file = Layout.projectsFile(dataDir), backup = file + ".saved";
+      renameSync(file, backup);
+      mkdirSync(file);
+      try {
+        await expect(send({ ...control, planId: revised.planId })).rejects.toThrow();
+        expect(bot.profile.workflow?.review?.state).toBe("pending");
+        expect(bot.lines().some(line => line.id === revised.planId)).toBe(false);
+      } finally {
+        rmdirSync(file);
+        renameSync(backup, file);
+      }
+      await expect(Promise.all([send({ ...control, planId: revised.planId }), send({ ...control, planId: revised.planId })]))
+        .resolves.toEqual([{ ok: true }, { ok: true }]);
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      expect(bot.lines().filter(line => line.id === revised.planId)).toHaveLength(1);
+      expect(vi.mocked(bot.head!.send).mock.lastCall?.[0]).toContain('<workflow_confirmed_plan>\n[{"title":"Verify"');
+      await expect(callTool(bot)("app_workflow_plan", { steps: [step] })).rejects.toThrow(/not accepting/);
+      await expect(callTool(bot)("app_handoff", { instructions: "Run after confirmation" })).resolves.toBeDefined();
+    } finally { await core.shutdown(); }
+  });
+
+  it.each(["stop", "begin"] as const)("restores the pending plan after reopening and accepts %s", async action => {
+    const { id, core, send, request } = await setup();
+    let reopened: Core | undefined;
+    try {
+      const { subBotId } = await send(request()) as { subBotId: string };
+      const bot = core.bot(subBotId);
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      const steps = [{ title: "Compare", description: "Read the files", engine: "claude" }];
+      const { planId } = await callTool(bot)("app_workflow_plan", { steps }) as { planId: string };
+      bot.finishTurn(bot.turn!, "done");
+      await core.shutdown();
+      reopened = new Core(core.options);
+      const command = (input: object) => reopened!.handle(Command.parse(input), new AbortController().signal);
+      await command({ type: "boot.commit" });
+      const snapshot = reopened.snapshot(id);
+      expect(snapshot.bots.find(row => row.id === subBotId)?.workflow?.review)
+        .toEqual({ state: "pending", plan: { id: planId, steps } });
+      expect(reopened.bot(subBotId).view().subagentRows).toHaveLength(0);
+      const control = { type: "workflow.control", botId: id, subBotId };
+      if (action === "stop") {
+        await command({ ...control, action });
+        await expect(command({ ...control, action: "begin", planId })).rejects.toMatchObject({ code: "conflict" });
+        await expect(command({ type: "chat.send", botId: subBotId, text: "Go ahead" })).rejects.toThrow(/cancelled/);
+        expect(reopened.bot(subBotId).view().subagentRows).toHaveLength(0);
+      } else {
+        const begin = { ...control, action, planId };
+        await command(begin);
+        const child = reopened.bot(subBotId);
+        await vi.waitFor(() => expect(child.turn?.sent).toBe(true));
+        expect(child.profile.workflow?.review?.state).toBe("approved");
+        await reopened.shutdown();
+        reopened = new Core(core.options);
+        await command({ type: "boot.commit" });
+        await expect(command(begin)).resolves.toEqual({ ok: true });
+        expect(reopened.bot(subBotId).lines().filter(line => line.id === planId)).toHaveLength(1);
+      }
+    } finally { await reopened?.shutdown(); await core.shutdown(); }
+  });
+
+  it("keeps an already running workflow usable when its saved run has no review", async () => {
+    const { id, dataDir, core, folder } = await setup();
+    let reopened: Core | undefined;
+    const subBotId = randomUUID().toUpperCase();
+    try {
+      await core.shutdown();
+      saveProjectRow(dataDir, {
+        id: subBotId, name: "Existing workflow", parent: id, folder,
+        avatar: "circle", workflow: { startedAt: Date.now() },
+      });
+      reopened = new Core(core.options);
+      const command = (input: object) => reopened!.handle(Command.parse(input), new AbortController().signal);
+      await command({ type: "boot.commit" });
+      await command({ type: "chat.send", botId: subBotId, text: "Continue the work" });
+      const bot = reopened.bot(subBotId);
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      expect(bot.profile.workflow?.review).toBeUndefined();
+      await expect(callTool(bot)("app_handoff", { instructions: "Existing action" })).resolves.toBeDefined();
+    } finally { await reopened?.shutdown(); await core.shutdown(); }
+  });
+
   it("advertises finish only to a workflow coordinator on each provider", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
-      expect(appTools(engine, { workflow: true }).map(tool => tool.name)).toContain("app_workflow_finish");
-      expect(appTools(engine).map(tool => tool.name)).not.toContain("app_workflow_finish");
-      expect(workerAppTools(engine).map(tool => tool.name)).not.toContain("app_workflow_finish");
+      for (const name of ["app_workflow_finish", "app_workflow_plan"]) {
+        expect(appTools(engine, { workflow: true }).map(tool => tool.name)).toContain(name);
+        expect(appTools(engine).map(tool => tool.name)).not.toContain(name);
+        expect(workerAppTools(engine).map(tool => tool.name)).not.toContain(name);
+      }
     }
   });
 
@@ -261,6 +372,7 @@ describe("workflow coordinator tools", () => {
       await send(start);
       const bot = [...core.bots.values()].find(candidate => candidate.profile.parent === id)!;
       await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      await confirmPlan(bot, send);
       const head = bot.head!;
       expect(head.engine).toBe("claude");
       const tool = callTool(bot);
@@ -325,11 +437,21 @@ function toolNames(bot: Bot): string[] {
   return (Reflect.get(bot.head!, "config") as HeadConfig).appMcp!.tools.map(tool => tool.name);
 }
 
+async function confirmPlan(bot: Bot, send: (input: object) => Promise<unknown>) {
+  const plan = await callTool(bot)("app_workflow_plan", {
+    steps: [{ title: "Compare", description: "Review both results", engine: "claude" }],
+  }) as { planId: string };
+  bot.finishTurn(bot.turn!, "done");
+  await send({ type: "workflow.control", botId: bot.profile.parent, subBotId: bot.id, action: "begin", planId: plan.planId });
+  await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+}
+
 async function activeWorkflow() {
   const harness = await setup();
   await harness.send(harness.request());
   const bot = [...harness.core.bots.values()].find(candidate => candidate.profile.parent === harness.id)!;
   await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+  await confirmPlan(bot, harness.send);
   return { ...harness, bot, head: bot.head!, turn: bot.turn!, parent: harness.core.bot(harness.id), tool: callTool(bot) };
 }
 

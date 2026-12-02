@@ -11,11 +11,12 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
-import { WORKFLOW_FINISH_TOOL, WORKFLOW_SUMMARY_MAX_CHARS } from "../../contract/workflow";
+import { z } from "zod";
+import { WORKFLOW_FINISH_TOOL, WORKFLOW_PLAN_TOOL, WORKFLOW_SUMMARY_MAX_CHARS, WorkflowPlanArgs } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 
 export type AppToolProvider = "claude" | "agy" | "codex";
-export type AppToolName = typeof WORKFLOW_FINISH_TOOL
+export type AppToolName = typeof WORKFLOW_FINISH_TOOL | typeof WORKFLOW_PLAN_TOOL
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
   | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
@@ -41,6 +42,7 @@ const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
+  steps: () => z.toJSONSchema(WorkflowPlanArgs).properties!.steps as JsonSchema,
   summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
   path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
@@ -131,7 +133,12 @@ const workflowFinishForm: ToolForm = {
   description: "Complete this workflow, publish the summary to the project chat, and stop its coordinator and workers.",
   params: ["summary"], required: ["summary"],
 };
+const workflowPlanForm: ToolForm = {
+  description: "Publish or revise the structured plan for user confirmation. Give each step a title, description and engine. End the turn after publishing.",
+  params: ["steps"], required: ["steps"],
+};
 const APP_TOOLS: readonly AppToolDef[] = [
+  { name: WORKFLOW_PLAN_TOOL, forms: { claude: workflowPlanForm, codex: workflowPlanForm, agy: workflowPlanForm } },
   { name: WORKFLOW_FINISH_TOOL, forms: { claude: workflowFinishForm, codex: workflowFinishForm, agy: workflowFinishForm } },
   { name: "app_read", forms: { codex: {
     description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
@@ -340,7 +347,7 @@ export function appTools(provider: AppToolProvider, options: AppToolOptions = {}
   if (!options.workflow || !capabilitiesOf(provider).appWorkers) return render(provider, names, options);
   const workflowTools = names.filter(name => name !== "app_routines" &&
     (!NOTE_TOOL_NAMES.includes(name) || NOTE_READ_TOOL_NAMES.includes(name)));
-  return render(provider, [...workflowTools, WORKFLOW_FINISH_TOOL], options);
+  return render(provider, [...workflowTools, WORKFLOW_PLAN_TOOL, WORKFLOW_FINISH_TOOL], options);
 }
 
 /** The tools a provider's app-managed worker gets, as MCP lists them (Claude's worker `appMcp`, the agy worker bridge). */

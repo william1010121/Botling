@@ -103,6 +103,34 @@ describe("the guard", () => {
     }
     expect(t.items).toEqual([]);
   });
+  it("refuses native execution and external tools during workflow planning, even with bypass enabled", async () => {
+    let pending = true;
+    const t = transport({ ...app, bypassPermissions: true, workflowReviewPending: () => pending });
+    expect(t.writes[0].request.hooks.PreToolUse).toContainEqual({
+      matcher: ".*", hookCallbackIds: ["botling-workflow-review"],
+    });
+    function check(id: string, name?: string) {
+      t.receive({ type: "control_request", request_id: id, request: {
+        subtype: "hook_callback", callback_id: "botling-workflow-review",
+        input: { hook_event_name: "PreToolUse", tool_name: name },
+      } });
+    }
+    check("write", "Write");
+    check("shell", "Bash");
+    check("external", "mcp__outside__do_something");
+    check("unknown");
+    check("read", "Read");
+    await t.answered("write", "shell", "external", "unknown", "read");
+    pending = false;
+    check("approved", "Write");
+    await t.answered("approved");
+    const answer = (id: string) => t.writes.find(w => w.response?.request_id === id)?.response.response;
+    for (const id of ["write", "shell", "external", "unknown"]) {
+      expect(answer(id)?.hookSpecificOutput?.permissionDecision).toBe("deny");
+    }
+    expect(answer("read")).toEqual({});
+    expect(answer("approved")).toEqual({});
+  });
   it("leaves other tools alone", () => {
     expect(agentGuardDecision({ hook_event_name: "PreToolUse", tool_name: "Bash" }, "x")).toEqual({});
   });

@@ -10,7 +10,7 @@ import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
 import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, pluginSubBotLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
-import { WORKFLOW_FINISH_TOOL, WORKFLOW_WORKER_LIMIT } from "../../../contract/workflow";
+import { WORKFLOW_FINISH_TOOL, WORKFLOW_PLAN_TOOL, WORKFLOW_WORKER_LIMIT } from "../../../contract/workflow";
 import { capabilitiesOf } from "../../agent/capabilities";
 import { progressFile } from "../../sub-bots";
 import { L } from "./locals";
@@ -385,11 +385,13 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "workflow.coordinator", section: "work", when: (ctx) => ctx.flags.workflow && capabilitiesOf(ctx.engine).appWorkers,
     text: (ctx) => lines(
-      "Coordinate the user's workflow. Start independent steps in parallel with app_handoff as soon as their instructions are ready.",
+      `Coordinate the user's workflow. For new workflows, first publish a structured plan using ${WORKFLOW_PLAN_TOOL}, briefly describe it in chat, and end the turn.`,
+      `Discuss changes in this chat and publish revisions using ${WORKFLOW_PLAN_TOOL}. Wait for the app's <workflow_confirmed_plan> before executing steps.`,
+      "After confirmation, start independent steps in parallel with app_handoff as soon as their instructions are ready.",
       `Set group to ${JSON.stringify(ctx.input.profile.name)}, with at most ${WORKFLOW_WORKER_LIMIT} workers at a time.`,
       "Choose each worker's engine, model and effort. Give each a self-contained task with the user's scope, authorization phase and owned files. State read-only constraints in the task.",
       "Give workers the artifacts folder named in <bot> for deliverables. End the turn while they run and verify evidence when their reports arrive.",
-      `Begin without a plan review. When the work is ready to close, call ${WORKFLOW_FINISH_TOOL} with the evidenced summary.`,
+      `When the work is ready to close, call ${WORKFLOW_FINISH_TOOL} with the evidenced summary.`,
     ) },
   { id: "v2.work-sub", section: "work", when: (ctx) => !ctx.flags.workflow && ctx.kind === "subBot", text: () => WORK_SUB },
   { id: "v2.state-memory", section: "state", when: (ctx) => !ctx.flags.workflow, text: () => STATE_MEMORY },

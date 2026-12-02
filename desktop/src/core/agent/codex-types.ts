@@ -95,6 +95,7 @@ export interface WorkerRecord {
 
 export interface CodexConfig {
   workflow?: boolean;
+  workflowReviewPending?: () => boolean;
   workerNotify?: (args: Record<string, unknown>) => unknown;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   cwd: string;

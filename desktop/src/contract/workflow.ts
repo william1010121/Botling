@@ -14,17 +14,43 @@ export function workflowGoal(text: string): string | undefined {
   const start = text.trimStart();
   return /^\/workflow(?:\s|$)/.test(start) ? start.slice("/workflow".length).trim() : undefined;
 }
+export const WORKFLOW_PLAN_TOOL = "app_workflow_plan";
+export const WORKFLOW_FINISH_TOOL = "app_workflow_finish";
+export const WORKFLOW_PROJECT_LIMIT = 3;
+export const WORKFLOW_WORKER_LIMIT = 8;
+
+const PlanStep = z.strictObject({
+  title: z.string().trim().min(1).max(100),
+  description: z.string().trim().min(1).max(240),
+  engine: coordinatorEngine,
+});
+export const WorkflowPlanArgs = z.strictObject({ steps: z.array(PlanStep).min(1).max(WORKFLOW_WORKER_LIMIT) });
+export const WorkflowPlan = WorkflowPlanArgs.extend({ id: z.uuid() });
+export type WorkflowPlan = z.infer<typeof WorkflowPlan>;
+const WorkflowReview = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("planning") }),
+  z.strictObject({ state: z.literal("pending"), plan: WorkflowPlan }),
+  z.strictObject({ state: z.literal("approved"), plan: WorkflowPlan }),
+]);
+
 export const WorkflowRun = z.strictObject({
   startedAt: z.number(),
   endedAt: z.number().optional(),
   outcome: workflowOutcome.optional(),
   lastActivityAt: z.number().optional(),
+  review: WorkflowReview.optional(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRun>;
 
-export const WORKFLOW_FINISH_TOOL = "app_workflow_finish";
-export const WORKFLOW_PROJECT_LIMIT = 3;
-export const WORKFLOW_WORKER_LIMIT = 8;
+/** Saved runs created before plan review keep their existing execution state. */
+export function workflowAwaitingReview(run: WorkflowRun | undefined): boolean {
+  return !!run?.review && run.review.state !== "approved";
+}
+
+export function isWorkflowTool(name: string): name is typeof WORKFLOW_PLAN_TOOL | typeof WORKFLOW_FINISH_TOOL {
+  return name === WORKFLOW_PLAN_TOOL || name === WORKFLOW_FINISH_TOOL;
+}
+
 export const WORKFLOW_SUMMARY_BYTES = 4_096;
 export const WORKFLOW_SUMMARY_MAX_CHARS = 4_096;
 export const WorkflowFinishArgs = z.strictObject({ summary: z.string().trim().min(1).max(WORKFLOW_SUMMARY_MAX_CHARS) });
@@ -54,8 +80,9 @@ export type WorkflowCard = z.infer<typeof WorkflowCard>;
 
 const requestId = z.string().uuid();
 export const WorkflowControl = z.strictObject({
-  type: z.literal("workflow.control"), botId: ContractId, subBotId: ContractId, action: z.enum(["stop", "remove", "continue"]),
-});
+  type: z.literal("workflow.control"), botId: ContractId, subBotId: ContractId,
+  action: z.enum(["stop", "remove", "continue", "begin"]), planId: z.uuid().optional(),
+}).refine(cmd => (cmd.action === "begin") === (cmd.planId !== undefined));
 export const WORKFLOW_COMMANDS = [
   z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: z.string().trim().min(1).max(4_000), requestId, coordinator: WorkflowCoordinator.optional() }),
   WorkflowControl,

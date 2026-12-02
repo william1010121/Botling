@@ -2,7 +2,8 @@
 // options and the plugins, every callback reading the core when asked. What it borrows from `Core` is the narrow `BotOptionsHost` below,
 // used as `this.host.x`; the two sub bot readers it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
-import { failWorkflow, finishWorkflow, resumeWorkflow } from "./workflow";
+import { workflowAwaitingReview } from "../../contract/workflow";
+import { failWorkflow, finishWorkflow, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { launchSettings, readSettings } from "../settings";
@@ -76,6 +77,7 @@ export class CoreBotOptions {
       engineModels: options.engineModels,
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
+      workflowPlan: profile.workflow ? (caller, args) => proposeWorkflowPlan(this.host, caller, args) : undefined,
       workflowFinish: profile.workflow ? (caller, args) => finishWorkflow(this.host, caller, args) : undefined,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
@@ -124,7 +126,8 @@ export class CoreBotOptions {
       siteToolsFolder: profile.id === this.host.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
       subBotRows: profile.role === "main" || profile.id === this.host.maintainerId ? undefined : () => this.lists.subBotRows(profile.id),
       components: this.host.components,
-      onRequests: (bot, requests) => this.host.maintainer.handle(bot, this.host.projectRequests(bot, requests)),
+      onRequests: (bot, requests) => workflowAwaitingReview(profile.workflow) ? requests :
+        this.host.maintainer.handle(bot, this.host.projectRequests(bot, requests)),
       // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
       usage: (name, spent, tokens) => this.host.usage.record(spent, tokens, name),
       rateLimits: (engine, limits) => this.host.usage.note(engine, limits),
@@ -133,7 +136,9 @@ export class CoreBotOptions {
       lineExtras: (_bot, record) => this.host.plugins.studioLineExtras(record),
       replyFilter: (): ((text: string) => Promise<string>) | null => this.host.plugins.afterReplyFilter(() => this.host.botInfo(bot)),
       replied: (bot, record) => this.host.replied(bot, record),
-      pluginTags: (bot, tags) => this.host.plugins.replyTags(this.host.botInfo(bot), tags),
+      pluginTags: (bot, tags) => {
+        if (!workflowAwaitingReview(profile.workflow)) this.host.plugins.replyTags(this.host.botInfo(bot), tags);
+      },
       plugins: () => this.host.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
       pluginStamp: () => [

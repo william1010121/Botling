@@ -1,8 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
-import { WorkflowFinishArgs, WORKFLOW_PROJECT_LIMIT, WORKFLOW_SUMMARY_BYTES, type WorkflowRun, type WorkflowSnapshot, workflowWorkers } from "../../contract/workflow";
+import {
+  WorkflowFinishArgs, WorkflowPlanArgs, WORKFLOW_PROJECT_LIMIT, WORKFLOW_SUMMARY_BYTES,
+  workflowAwaitingReview, workflowWorkers, type WorkflowRun, type WorkflowSnapshot,
+} from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { characterPrefix } from "../briefing";
 import { historicalChatNote } from "../prompt-arch/notes";
@@ -67,7 +70,9 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
   if (!coordinator) {
     checkCapacity(host.profiles, profile.id);
     const name = characterPrefix(botName(goal), 24);
-    host.makeSubBot(profile, name, goal, undefined, engine, { workflow: { startedAt: Date.now() }, id: subBotId, coordinator: cmd.coordinator });
+    host.makeSubBot(profile, name, goal, undefined, engine, {
+      workflow: { startedAt: Date.now(), review: { state: "planning" } }, id: subBotId, coordinator: cmd.coordinator,
+    });
     coordinator = host.bot(subBotId);
   }
   if (!coordinator.profile.workflow || coordinator.profile.parent !== profile.id || coordinator.shuttingDown) {
@@ -142,9 +147,12 @@ export function resumeWorkflow(host: Pick<StartHost, "bots" | "profiles" | "opti
   if (!workflow) return;
   if (workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending.");
   if (workflow.endedAt === undefined) return;
+  if (workflow.outcome === "stopped" && workflowAwaitingReview(workflow)) {
+    throw new ContractError("conflict", "This workflow plan was cancelled.");
+  }
   const parent = workflowParent(host, bot);
   checkCapacity(host.profiles, parent.id);
-  const active = { startedAt: workflow.startedAt, lastActivityAt: Date.now() };
+  const active = { startedAt: workflow.startedAt, lastActivityAt: Date.now(), review: workflow.review };
   updateProjectRow(host.options.dataDir, bot.id, { workflow: active });
   Object.assign(workflow, active);
   delete workflow.endedAt;
@@ -280,7 +288,9 @@ export async function controlWorkflow(
     throw new ContractError("not_found", "That workflow is no longer available in this chat.");
   }
   if (workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending.");
-  if (cmd.action === "remove") {
+  if (cmd.action === "begin") {
+    beginWorkflow(host, bot, workflow, cmd.planId);
+  } else if (cmd.action === "remove") {
     if (workflow.endedAt === undefined) throw new ContractError("conflict", "Only an ended workflow can be removed.");
     await removeWorkflow(host, bot, workflow);
   } else if (cmd.action === "stop") {
@@ -298,7 +308,37 @@ export async function controlWorkflow(
   return { ok: true };
 }
 
-export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record<string, unknown>): Promise<{ finished: true }> {
+function beginWorkflow(host: FinishHost, bot: Bot, workflow: WorkflowRun, planId?: string): void {
+  const review = workflow.review;
+  if (!planId || review?.state === "planning" || review?.plan.id !== planId) {
+    throw new ContractError("conflict", "This workflow plan is no longer current.");
+  }
+  if (review.state === "approved") return;
+  if (workflow.endedAt !== undefined) throw new ContractError("conflict", "This workflow has ended.");
+  if ([bot, ...bot.peers].some(member => member.turn || member.queue.length)) {
+    throw new ContractError("conflict", "Wait for the coordinator to finish updating the plan.");
+  }
+  const approved = { state: "approved", plan: review.plan } as const;
+  saveReview(host, bot, workflow, approved);
+  try {
+    bot.send("Start the confirmed workflow plan.", {
+      ids: { userId: planId, turnId: `t-${planId}`, messageId: randomUUID() },
+    });
+  } catch (error) {
+    if (!bot.lines().some(line => line.id === planId)) {
+      saveReview(host, bot, workflow, { state: "pending", plan: review.plan });
+    }
+    throw error;
+  }
+}
+
+function saveReview(host: FinishHost, bot: Bot, workflow: WorkflowRun, review: NonNullable<WorkflowRun["review"]>): void {
+  updateProjectRow(host.options.dataDir, bot.id, { workflow: { ...workflow, review } });
+  workflow.review = review;
+  bot.refresh();
+}
+
+function activeWorkflowTurn(caller: Bot) {
   const bot = caller.owner;
   const profile = bot.profile;
   const workflow = profile.workflow;
@@ -307,6 +347,30 @@ export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record
     !caller.head?.running || turn.head !== caller.head || turn.guest || turn.plugin || turn.origin === "tidy") {
     throw new Error("The active workflow coordinator must call this tool.");
   }
+  return { bot, workflow, turn };
+}
+
+export function proposeWorkflowPlan(host: FinishHost, caller: Bot, args: Record<string, unknown>): { planId: string } {
+  const { bot, workflow, turn } = activeWorkflowTurn(caller);
+  if (turn.origin !== "user" || !workflowAwaitingReview(workflow) || workflow.endedAt !== undefined || workflowEnding(workflow)) {
+    throw new Error("This workflow is not accepting plan revisions.");
+  }
+  workflowParent(host, bot);
+  const parsed = WorkflowPlanArgs.safeParse(args);
+  if (!Object.hasOwn(args, "steps") || !parsed.success) throw new Error("Supply valid workflow steps.");
+  // Identical tool retries retain the same confirmation target.
+  const review = workflow.review;
+  if (review?.state === "pending" && JSON.stringify(review.plan.steps) === JSON.stringify(parsed.data.steps)) {
+    return { planId: review.plan.id };
+  }
+  const plan = { id: randomUUID(), steps: parsed.data.steps };
+  saveReview(host, bot, workflow, { state: "pending", plan });
+  return { planId: plan.id };
+}
+
+export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record<string, unknown>): Promise<{ finished: true }> {
+  const { bot, workflow, turn } = activeWorkflowTurn(caller);
+  if (workflowAwaitingReview(workflow)) throw new Error("Wait for the user to confirm the workflow plan.");
   const parsed = WorkflowFinishArgs.safeParse(args);
   if (!parsed.success || !Object.hasOwn(args, "summary") || Buffer.byteLength(JSON.stringify(parsed.data.summary)) > WORKFLOW_SUMMARY_BYTES) {
     throw new Error("Supply a summary that fits in 4 KB.");
@@ -314,7 +378,7 @@ export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record
   const { summary } = parsed.data;
   if (workflow.endedAt !== undefined) return { finished: true };
   await drainWorkflow(workflow, async () => {
-    if (caller.turn !== turn || !turn.open || bot.shuttingDown || host.bots.get(profile.id) !== bot) {
+    if (caller.turn !== turn || !turn.open || bot.shuttingDown || host.bots.get(bot.id) !== bot) {
       throw new Error("The workflow turn changed during worker cleanup.");
     }
     await stopCoordinator(bot);

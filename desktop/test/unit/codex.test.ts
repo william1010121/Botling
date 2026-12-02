@@ -267,7 +267,27 @@ const note = (method: string, params: unknown) => JSON.stringify({ method, param
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
 
-describe("Codex head: workflow finish", () => {
+describe("Codex head: workflow tools", () => {
+  it("refuses workflow execution and forwards only the current turn's plan while review is pending", async () => {
+    const session = new CodexSession(config({ workflow: true, workflowReviewPending: () => true }));
+    try {
+      ready(session);
+      session.send("Plan");
+      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+      for (const tool of ["app_handoff", "app_send_message", "app_monitor_start", "app_routines"]) {
+        const blocked = new Out(session.receive(toolCall(tool, { instructions: "Run", command: "ls" })));
+        expect(blocked.writes[0]?.result).toMatchObject({ success: false });
+        expect(receipt(blocked)).toMatchObject({ error: expect.stringMatching(/confirm/) });
+      }
+      const stale = new Out(session.receive(toolCall("app_workflow_plan", { steps: [] }, "older-turn")));
+      expect(stale.writes[0]?.result).toMatchObject({ success: false });
+      const plan = new Out(session.receive(toolCall("app_workflow_plan", { steps: [] })));
+      expect(plan.all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "app_workflow_plan" }));
+      expect(session.workerRecords).toHaveLength(0);
+      expect(session.monitorRecords).toHaveLength(0);
+    } finally { await session.core.close(); }
+  });
+
   it.each([false, true])("uses the active coordinator thread and turn (workflow=%s)", async workflow => {
     const session = new CodexSession(config({ workflow }));
     function finish(change: Record<string, unknown> = {}) {

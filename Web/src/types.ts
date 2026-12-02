@@ -1,4 +1,4 @@
-import type { WorkflowCardView } from "./workflow-card";
+import type { WorkflowCardView, WorkflowDockItem } from "./workflow-card";
 // What the Swift side sends to draw the chat, and what the page sends back.
 
 export type Role = "user" | "bot" | "divider" | "error" | "relay" | "notice";
@@ -345,6 +345,7 @@ export interface ChatState {
   workflowForkContext?: Record<"claude" | "codex" | "agy", boolean>;
   workflowDefaultEngine?: "claude" | "codex" | "agy";
   workflowEfforts?: Record<"claude" | "codex" | "agy", readonly string[]>;
+  workflowDock?: WorkflowDockItem[];
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */
@@ -476,6 +477,8 @@ export type Action =
   | { type: "dragFile"; url: string }
   | { type: "openSource"; messageID: string }
   | { type: "workflowCard"; botID: string; messageID: string; action: "open" | "stop" | "continue" | "remove" }
+  | { type: "workflowOpen"; botID: string; coordinatorID: string }
+  | { type: "workflowControl"; botID: string; coordinatorID: string; action: "stop" | "begin"; planId?: string }
   | { type: "openSubagent"; id: string }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }

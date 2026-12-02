@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { workflowCard } from "../../../Web/src/workflow-card";
+import { WorkflowDock, workflowCard, type WorkflowDockItem } from "../../../Web/src/workflow-card";
+import { sent } from "../../../Web/src/bridge";
 import { workflowCardFixtures } from "../../../Web/src/workflow-card-fixtures";
 import { workflowCardView } from "../../src/renderer/workflow-view";
 import type { BotView } from "../../src/contract";
@@ -37,7 +38,7 @@ it("uses the live worker rows after resume and withholds controls if the coordin
     .toMatchObject({ state: "unavailable", available: false });
 });
 
-it("renders worker engine icons and offers the appropriate actions without a panel or approval", () => {
+it("renders worker engine icons and keeps the inline card actions", () => {
   const handlers = { open: vi.fn(), stop: vi.fn(), remove: vi.fn(), resume: vi.fn() };
   const running = workflowCard(workflowCardFixtures.running, handlers);
   expect(running.querySelectorAll(".wfc-engine svg").length).toBeGreaterThan(0);
@@ -52,6 +53,73 @@ it("renders worker engine icons and offers the appropriate actions without a pan
   failed.querySelectorAll("button")[1]!.click();
   expect(handlers.resume).toHaveBeenCalledOnce();
   expect(workflowCard({ ...workflowCardFixtures.done, available: false }, handlers).querySelector("button")).toBeNull();
+});
+
+it("selects among live workflows, aggregates progress on collapse and restores the selection", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dock = new WorkflowDock(host);
+  const [done, running] = workflowCardFixtures.running.workers;
+  const items: WorkflowDockItem[] = [
+    { id: "one", name: "Compare", state: "running", workers: [done!, running!] },
+    { id: "two", name: "Verify", state: "waiting", workers: [running!] },
+  ];
+  const rings = () => [...host.querySelectorAll<HTMLButtonElement>(".workflow-ring")];
+  const details = () => host.querySelector(".workflow-dock-details");
+  const sentBefore = sent.length;
+  const key = "botling.workflowDock.collapsed";
+  const stored = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  try {
+    dock.show("project", items);
+    expect(rings()).toHaveLength(2);
+    expect(details()?.textContent).toContain("Compare");
+    rings()[1]!.click();
+    expect(details()?.textContent).toContain("Verify");
+    expect(details()?.querySelector<HTMLButtonElement>(".workflow-dock-name")?.textContent).toBe("Verify");
+    expect(details()?.textContent).toContain("Needs you");
+    expect(details()?.querySelector("button[title='Start']")).toBeNull();
+    details()?.querySelector("button")?.click();
+    expect(sent.at(-1)).toEqual({ type: "workflowOpen", botID: "project", coordinatorID: "two" });
+    host.querySelector<HTMLButtonElement>("button[aria-label='Collapse']")?.click();
+    expect(details()).toBeNull();
+    expect(rings()[0]?.textContent).toBe("2");
+    expect(rings()[0]?.style.getPropertyValue("--workflow-progress")).toBe("33%");
+    dock.show("project", [{ ...items[0]!, state: "failed" }, items[1]!]);
+    expect(rings()[0]?.dataset.state).toBe("failed");
+    rings()[0]!.click();
+    expect(rings()[1]?.getAttribute("aria-pressed")).toBe("true");
+    expect(details()?.textContent).toContain("Verify");
+    dock.show("project", [items[0]!]);
+    expect(details()?.textContent).toContain("Compare");
+  } finally {
+    host.remove();
+    sent.splice(sentBefore);
+    if (stored === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, stored);
+  }
+});
+
+it("shows the current plan and Start only for its dedicated confirmation state", () => {
+  const plan = { id: "483f7122-52ae-48ec-a44a-b0761400ce45", steps: [{ title: "Verify", description: "Check the result", engine: "claude" as const }] };
+  const record = { name: "Compare", subBotId: "child" };
+  const coordinator = { id: "child", parent: "parent", workflow: { startedAt: 1 }, approvals: 0, subagentRows: [] } as Partial<BotView>;
+  const view = (change: Partial<BotView>) => workflowCardView(record, "Compare results", 1, "parent", [{ ...coordinator, ...change } as BotView]);
+  const action = vi.fn();
+  const card = (bot: Partial<BotView>) => workflowCard(view(bot), { begin: action });
+  for (const ordinary of [{ approvals: 1 }, { workflowProgress: { waiting: true, latest: "Any questions?" } }]) {
+    const other = card(ordinary);
+    expect(other.dataset.workflowState).toBe("waiting");
+    expect(other.querySelector("button[title='Start']")).toBeNull();
+  }
+  const workflow = { startedAt: 1, review: { state: "pending", plan } } as const;
+  const waiting = card({ workflow });
+  expect(waiting.dataset.workflowState).toBe("confirm");
+  expect(waiting.textContent).toContain("Check the result");
+  expect(waiting.querySelector(".wfc-engine svg")).toBeTruthy();
+  expect(card({ workflow, working: true }).querySelector<HTMLButtonElement>("button[title='Start']")?.disabled).toBe(true);
+  waiting.querySelector<HTMLButtonElement>("button[title='Start']")?.click();
+  expect(action).toHaveBeenCalledExactlyOnceWith(plan.id);
 });
 
 it("scopes /workflow to a leading complete slash command", () => {

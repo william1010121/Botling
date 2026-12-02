@@ -8,7 +8,7 @@
 // `host`. A forwarder that sets another owner's field is allowed only until the refinement cards replace it by a named
 // transition on the owner. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
 import { randomUUID } from "node:crypto";
-import { WORKFLOW_FINISH_TOOL } from "../../contract/workflow";
+import { isWorkflowTool, workflowAwaitingReview } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
@@ -67,7 +67,7 @@ export class BotHead {
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
-    if (name === WORKFLOW_FINISH_TOOL && (this.head !== head || this.turn?.head !== head)) throw new Error("The workflow coordinator turn is no longer active.");
+    if (isWorkflowTool(name) && (this.head !== head || this.turn?.head !== head)) throw new Error("The workflow coordinator turn is no longer active.");
     return this.host.botTool(name, args, caller);
   }
   private claudeWorkersOn(): boolean { return this.host.workers.claudeWorkersOn(); }
@@ -222,6 +222,7 @@ export class BotHead {
     // An app-made worktree: the session starts there; the project's .bot (memory, inbox) stays reachable.
     const tree = this.owner.options.worktree?.() ?? null;
     const workflow = !!this.profile.workflow && capabilitiesOf(this.engine).appWorkers;
+    const workflowReviewPending = workflow ? () => workflowAwaitingReview(this.profile.workflow) : undefined;
     let head: AgentHead;
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
@@ -242,7 +243,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, ...(workflow ? { workflow } : {}), browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
+      head = new CodexHead({...config, ...(workflow ? { workflow, workflowReviewPending } : {}), browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);
       }, onExit: exit => this.onExit(head, exit) });
@@ -263,7 +264,7 @@ export class BotHead {
       if (fork) this.store.saveSetting("workflowForkSessionId", start.sessionId);
       const resumeFork = workflow && resume && capabilitiesOf(this.engine).forkContext &&
         this.store.loadSettings().workflowForkSessionId === start.sessionId;
-      head = new ClaudeHead({ ...config, ...siteTools, ...(fork ? { forkFromSession: fork.source } : {}),
+      head = new ClaudeHead({ ...config, ...siteTools, workflowReviewPending, ...(fork ? { forkFromSession: fork.source } : {}),
         ...(resumeFork ? { useCurrentSystemPrompt: true } : {}), ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)

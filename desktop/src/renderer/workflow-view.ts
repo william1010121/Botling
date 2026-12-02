@@ -1,6 +1,6 @@
 import { isMaintainer, type BotView } from "../contract";
 import { workflowWorkers, type WorkflowCard } from "../contract/workflow";
-import type { WorkflowCardView } from "../../../Web/src/workflow-card";
+import type { WorkflowCardView, WorkflowDockItem } from "../../../Web/src/workflow-card";
 
 export function workflowCardView(record: WorkflowCard, goal: string, time: number, parentId: string, bots: BotView[]): WorkflowCardView {
   const coordinator = bots.find(bot => bot.id === record.subBotId && bot.parent === parentId && bot.workflow);
@@ -17,7 +17,7 @@ export function workflowCardView(record: WorkflowCard, goal: string, time: numbe
     endedAt: run?.endedAt ?? snapshot?.endedAt,
     latest: outcome ? undefined : coordinator?.workflowProgress?.latest,
     summary: snapshot || !run || outcome ? record.summary : undefined,
-    workers,
+    workers, confirmation: state === "confirm" ? workflowConfirmation(coordinator) : undefined,
   };
 }
 
@@ -33,6 +33,26 @@ export function canStartWorkflow(bot: BotView): boolean {
 export function workflowState(bot: BotView): WorkflowCardView["state"] {
   if (bot.workflow?.outcome) return bot.workflow.outcome === "completed" ? "done" : bot.workflow.outcome;
   if (bot.problem) return "unavailable";
+  if (bot.workflow?.review?.state === "pending") return "confirm";
+  if (bot.workflow?.review?.state === "planning") return "planning";
   if (bot.approvals || bot.workflowProgress?.waiting) return "waiting";
   return bot.working || bot.subagentRows.some(worker => !worker.subBot && worker.status === "running") ? "running" : "idle";
+}
+
+function workflowConfirmation(bot?: BotView): WorkflowCardView["confirmation"] {
+  const review = bot?.workflow?.review;
+  return bot && review?.state === "pending" ? { plan: review.plan, busy: bot.working } : undefined;
+}
+
+/** The live toolbar is independent of which page of the parent chat's history is loaded. */
+export function workflowDockItems(botId: string, bots: readonly BotView[]): WorkflowDockItem[] {
+  return bots.flatMap(bot => {
+    if (bot.parent !== botId || !bot.workflow || bot.problem) return [];
+    const state = workflowState(bot);
+    if (state === "done" || state === "stopped" || state === "unavailable") return [];
+    return [{
+      id: bot.id, name: bot.name, state, workers: workflowWorkers(bot.subagentRows),
+      confirmation: state === "confirm" ? workflowConfirmation(bot) : undefined,
+    }];
+  });
 }

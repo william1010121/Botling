@@ -1,4 +1,4 @@
-import { WORKFLOW_WORKER_LIMIT, type WorkflowRun } from "../../contract/workflow";
+import { WORKFLOW_WORKER_LIMIT, workflowAwaitingReview, type WorkflowRun } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { AgentHead } from "./types";
 import type { Engine } from "../heads";
@@ -34,6 +34,20 @@ export function workflowForkGoal(head: AgentHead, userId: string | null): string
   if (fork && fork.userId === userId) return fork.goal;
 }
 
+/** Restore the app's authority and the accepted steps even when the engine starts a fresh session. */
+export function workflowTurnNote(run: WorkflowRun | undefined): string {
+  if (!run) return "";
+  const review = run.review;
+  if (review?.state === "approved") {
+    const steps = JSON.stringify(review.plan.steps).replaceAll("<", "\\u003c");
+    return `<workflow_confirmed_plan>
+${steps}
+</workflow_confirmed_plan>`;
+  }
+  return review ? "Workflow status from Botling: the user has not confirmed a plan. This turn is for planning."
+    : "Workflow status from Botling: this run started before plan confirmation was introduced. Continue execution.";
+}
+
 export function registerWorkflowWorkers(profile: BotProfile, engine: Engine, core: WorkerCore): void {
   if (!profile.workflow) return;
   const cores = workers.get(profile.workflow) ?? new Map<Engine, WorkerCore>();
@@ -48,6 +62,7 @@ export function workflowWorkerPolicy(profile: BotProfile): WorkerCoreOptions["wo
     group: profile.name,
     refuseStart() {
       if (finishing.has(workflow) || workflow.endedAt !== undefined) return "This workflow is ending or has ended.";
+      if (workflowAwaitingReview(workflow)) return "Wait for the user to confirm the workflow plan.";
       const cores = workers.get(workflow);
       if (!cores?.size) return "Workflow worker capacity is unavailable.";
       let active = 0;
