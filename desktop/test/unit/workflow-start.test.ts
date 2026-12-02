@@ -2,7 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RailWorkerList } from "../../src/renderer/RailWorkers";
 import { markViewed, railWorkers, UNREAD_FOR_MS, type RailMarks } from "../../src/renderer/rail-workers";
-import { existsSync, mkdirSync, realpathSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mentionNames } from "../../src/renderer/payload";
 import { profilePaths } from "../../src/core/prompts";
@@ -20,7 +22,8 @@ import { BotStore } from "../../src/core/store/bot-store";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
 import { Layout, loadProjects } from "../../src/core/store/workspace";
 import { Command, MessageView, type Event } from "../../src/contract";
-import { Core } from "../../src/core/server";
+import { Core, type CoreOptions } from "../../src/core/server";
+import { updateFolder } from "../../src/core/self-update";
 import { saveProjectRow } from "../../src/core/projects";
 import { tempDir } from "../helpers";
 
@@ -71,7 +74,8 @@ vi.mock("../../src/core/agent/codex", async (original) => {
   };
 });
 
-async function setup(appDataScope = false, alias = false, engine: "claude" | "codex" = "claude") {
+async function setup(appDataScope = false, alias = false, engine: "claude" | "codex" = "claude",
+  beforeBoot?: (dataDir: string, parent: { id: string; folder: string }) => CoreOptions["app"]) {
   const id = randomUUID().toUpperCase();
   const dataDir = tempDir("workflow-data");
   const claudeConfig = join(dataDir, "claude");
@@ -88,7 +92,8 @@ async function setup(appDataScope = false, alias = false, engine: "claude" | "co
     settings.saveSetting("heads", headsJSON(singleHead(engine)));
   }
   const events: Event[] = [];
-  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [], env: { CLAUDE_CONFIG_DIR: claudeConfig } }; },
+  const app = beforeBoot?.(dataDir, { id, folder: parentFolder });
+  const core = new Core({ dataDir, app, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [], env: { CLAUDE_CONFIG_DIR: claudeConfig } }; },
     codexConfig(profile, c, threads) { return { ...c, command: "/never-spawn", cwd: profile.folder, threads, instructions: c.systemPrompt }; },
     emit(message) { if ("event" in message) events.push(message.event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
@@ -102,6 +107,129 @@ async function setup(appDataScope = false, alias = false, engine: "claude" | "co
   };
   return { id, siblingId, core, dataDir, send, request, folder: parentFolder, writeTranscript, events };
 }
+
+describe("Workflow rollback window", () => {
+  it.each(["healthy exit", "last poll missed", "exit without verdict", "stale pid", "rolled back"] as const)(
+    "fences incompatible writes until the captured installer succeeds (%s)", async state => {
+      const ready = deferred();
+      const legacyId = randomUUID();
+      const plannedId = randomUUID();
+      const plan = { id: randomUUID(), steps: [{ title: "Read", description: "Read the results", engine: "claude" as const }] };
+      let installer: ChildProcess | undefined;
+      const setupCore = () => setup(false, false, "claude", (dataDir, parent) => {
+        const folder = updateFolder(dataDir);
+        mkdirSync(folder);
+        saveProjectRow(dataDir, { id: legacyId, name: "Legacy", folder: parent.folder, parent: parent.id,
+          avatar: "circle", job: "Existing workflow", workflow: { startedAt: Date.now() } });
+        if (state === "healthy exit") {
+          saveProjectRow(dataDir, { id: plannedId, name: "Planned", folder: parent.folder, parent: parent.id,
+            avatar: "circle", job: "Pending workflow", workflow: { startedAt: Date.now(), review: { state: "pending", plan } } });
+        }
+        writeFileSync(join(folder, "state.json"), JSON.stringify({ from: { path: "/old.app" }, to: { path: "/candidate.app" }, requesterID: parent.id }));
+        // The append-only log may contain the success from a previous install.
+        const log = join(folder, "install.log");
+        writeFileSync(log, "2026-12-01 18:00:00 the new build is up\n");
+        const script = join(folder, "install.sh");
+        writeFileSync(script, `folder="$1"
+if [ "$2" = "last poll missed" ]; then
+  [ ! -f "$folder/healthy" ] || exit 2
+  touch "$folder/last-poll-missed"
+  read -r _
+  echo "2026-12-02 18:00:00 putting the old one back"
+  echo "candidate failed" > "$folder/rolled-back"
+  exit 1
+fi
+read -r outcome
+[ "$outcome" = success ] && [ -f "$folder/healthy" ] || exit 1
+echo "2026-12-02 18:00:00 the new build is up"
+read -r _
+`);
+        if (state === "stale pid") writeFileSync(join(folder, "script.pid"), String(process.pid));
+        else if (state === "rolled back") writeFileSync(join(folder, "rolled-back"), "candidate failed\n");
+        else {
+          const out = openSync(log, "a");
+          try {
+            installer = spawn("/bin/bash", [script, folder, state], { stdio: ["pipe", out, out] });
+            writeFileSync(join(folder, "script.pid"), String(installer.pid));
+          } finally { closeSync(out); }
+        }
+        return { pid: null, dataDir, bundle: null, request: async () => { throw new Error("App operation unavailable in this fixture"); },
+          windowHeld: () => ready.promise };
+      });
+      let core: Core | undefined;
+      try {
+        const { core: booted, send, request, dataDir, id } = await setupCore();
+        core = booted;
+        const command = request();
+        const begin = { type: "workflow.control", botId: id, subBotId: plannedId, action: "begin", planId: plan.id };
+        if (state === "healthy exit") {
+          booted.bot(id).add({ id: randomUUID(), role: "notice", text: "Pending workflow", date: 0,
+            workflow: { subBotId: plannedId, name: "Planned" } });
+        }
+        const folder = updateFolder(dataDir);
+        const projects = Layout.projectsFile(dataDir);
+        const before = readFileSync(projects, "utf8");
+        const checkBlocked = async () => {
+          await expect(send(command)).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/developer install/i) });
+          expect(readFileSync(projects, "utf8")).toBe(before);
+          expect(booted.bot(id).lines().filter(line => line.workflow).map(line => line.workflow?.subBotId))
+            .toEqual(state === "healthy exit" ? [plannedId] : []);
+        };
+        if (installer) {
+          await checkBlocked();
+          if (state === "healthy exit") {
+            await expect(send(begin)).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/developer install/i) });
+            expect(booted.bot(plannedId).turn).toBeFalsy();
+            expect(readFileSync(projects, "utf8")).toBe(before);
+            await send({ type: "chat.send", botId: legacyId, text: "Continue the existing workflow" });
+            await vi.waitFor(() => expect(booted.bot(legacyId).turn?.sent).toBe(true));
+            expect(booted.bot(legacyId).profile.workflow?.review).toBeUndefined();
+          }
+          if (state === "last poll missed") {
+            await vi.waitFor(() => expect(existsSync(join(folder, "last-poll-missed"))).toBe(true));
+          }
+          // desk.ts can remove state.json while the script still owns the decision.
+          rmSync(join(folder, "state.json"));
+          ready.resolve();
+          await vi.waitFor(() => expect(existsSync(join(folder, "healthy"))).toBe(true));
+          await checkBlocked();
+          if (state === "healthy exit") {
+            installer.stdin?.write("success\n");
+            await vi.waitFor(() => expect(readFileSync(join(folder, "install.log"), "utf8")).toContain("2026-12-02 18:00:00 the new build is up"));
+            await checkBlocked();
+          }
+          const exited = once(installer, "exit");
+          installer.stdin?.end("continue\n");
+          expect((await exited)[0]).toBe(state === "healthy exit" ? 0 : 1);
+          if (state !== "healthy exit") {
+            await checkBlocked();
+            if (state === "last poll missed") {
+              rmSync(join(folder, "rolled-back")); // The outcome consumer can also remove this marker.
+              await checkBlocked();
+            }
+            return;
+          }
+        }
+        if (state === "healthy exit") {
+          await expect(send(begin)).resolves.toEqual({ ok: true });
+          await expect(send(begin)).resolves.toEqual({ ok: true });
+          await vi.waitFor(() => expect(booted.bot(plannedId).turn?.sent).toBe(true));
+          expect(booted.bot(plannedId).profile.workflow?.review).toEqual({ state: "approved", plan, launch: "attempted" });
+        }
+        const result = await send(command) as { subBotId: string };
+        expect(await send(command)).toEqual(result);
+        expect(loadProjects(dataDir).projects.find(row => row.id === result.subBotId)?.workflow?.review).toEqual({ state: "planning" });
+      } finally {
+        if (installer && installer.exitCode === null && installer.signalCode === null) {
+          const exited = once(installer, "exit");
+          installer.stdin?.end();
+          await exited;
+        }
+        await core?.shutdown();
+      }
+    },
+  );
+});
 
 describe("workflow.start", () => {
   it.each(["claude", "codex"] as const)("advertises the parent's fork engine only with an available session (%s)", async engine => {

@@ -18,6 +18,7 @@ import { handoffFolder } from "../sub-bots";
 import type { Bot } from "../bot";
 import { drainWorkflow, prepareWorkflowFork, workflowEnding } from "../bot/workflow";
 import type { Core } from "../server";
+import { devInstallVerificationPending } from "../self-update";
 
 type StartHost = Readonly<Pick<Core, "bot" | "bots" | "makeSubBot" | "options" | "profiles">>;
 
@@ -56,6 +57,7 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
   const card = parent.lines().find(line => line.id === messageId && line.workflow?.subBotId === subBotId);
   let coordinator = host.bots.get(subBotId);
   if (card && (!coordinator || coordinator.lines().some(line => line.id === firstMessageId))) return { subBotId, messageId };
+  requireWorkflowInstallReady(host);
   const engine = cmd.coordinator?.engine ?? parent.engine;
   if (!capabilitiesOf(engine).appWorkers) throw new ContractError("conflict", "This engine does not support workflow workers.");
   try {
@@ -100,6 +102,12 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
 }
 
 type FinishHost = Pick<StartHost, "bots" | "options">;
+
+function requireWorkflowInstallReady(host: FinishHost): void {
+  if (devInstallVerificationPending(host)) {
+    throw new ContractError("conflict", "Botling is verifying this developer install. Start or confirm the workflow once the install succeeds.");
+  }
+}
 
 function workflowCardRecord(parent: Bot, subBotId: string) {
   return parent.lines().find(line => line.workflow?.subBotId === subBotId);
@@ -341,6 +349,7 @@ function beginWorkflow(host: FinishHost, bot: Bot, workflow: WorkflowRun, planId
   if (members.some(member => member.turn || member.queue.length)) {
     throw new ContractError("conflict", "Wait for the coordinator to finish updating the plan.");
   }
+  requireWorkflowInstallReady(host);
   if (review.state === "pending") saveReview(host, bot, workflow, { state: "approved", plan: review.plan, launch: "ready" });
   const words = "Start the confirmed workflow plan.";
   bot.group.presetUserLine({ id: planId, text: words, date: toSwiftDate() });
@@ -367,6 +376,7 @@ export function claimWorkflowStart(host: FinishHost, caller: Bot, userId: string
   if (review.launch !== "ready" || workflow.endedAt !== undefined || workflowEnding(workflow)) {
     throw new Error("Workflow start may have reached the coordinator. Review its chat before continuing.");
   }
+  requireWorkflowInstallReady(host);
   saveReview(host, bot, workflow, { ...review, launch: "attempted" });
 }
 

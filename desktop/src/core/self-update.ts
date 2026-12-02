@@ -4,8 +4,8 @@
 //    stays here, since it must not depend on the plugin host (a plugin turned off or slow to load would have the
 //    install script put the old build back over a build that works). The plugin tells the bot that asked, afterwards;
 //  - newer signed releases (main/updates.ts): an update notice in the main bot's chat, in developer mode only.
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** How long a new build must have run before it counts as up (the install script waits HEALTH_WAIT_S for that). */
@@ -56,6 +56,63 @@ function installUnderWay(root: string): boolean {
     if (!state?.from?.path || !state?.to?.path || typeof state.requesterID !== "string") return false;
   } catch { return false; }
   return !existsSync(rolledBackFile(root));
+}
+
+function installerAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+const installVerifications = new WeakMap<object, () => boolean>();
+
+export function trackDevInstallVerification(core: object, root: string): void {
+  const pending = captureDevInstallVerification(root);
+  if (pending) installVerifications.set(core, pending);
+}
+
+export function devInstallVerificationPending(core: object): boolean {
+  return installVerifications.get(core)?.() === true;
+}
+
+/** Lock the live dev install to its PID marker and append-only log before any work can write new formats. */
+function captureDevInstallVerification(root: string): (() => boolean) | undefined {
+  if (existsSync(rolledBackFile(root))) return;
+  const pidFile = join(updateFolder(root), "script.pid");
+  const logFile = join(updateFolder(root), "install.log");
+  try {
+    const stamp = statSync(pidFile);
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !installerAlive(pid)) return;
+    const script = realpathSync.native(join(updateFolder(root), "install.sh"));
+    const command = execFileSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 1_000 });
+    if (!command.trimStart().startsWith(`/bin/bash ${script} `)) return;
+
+    const log = statSync(logFile, { throwIfNoEntry: false });
+    const healthyAtStartup = existsSync(healthyFile(root));
+    let pending = true;
+    return () => {
+      if (!pending || installerAlive(pid)) return pending;
+      try {
+        const current = statSync(pidFile);
+        const healthy = statSync(healthyFile(root));
+        if (current.dev !== stamp.dev || current.ino !== stamp.ino || current.mtimeMs !== stamp.mtimeMs ||
+            healthy.mtimeMs < stamp.mtimeMs || existsSync(rolledBackFile(root))) return true;
+        // The installer may have missed a late healthy. Its success log is emitted only on the branch
+        // that saw healthy, before its successful exit. The plugin may already have removed state.json.
+        const fd = openSync(logFile, "r");
+        try {
+          const end = fstatSync(fd);
+          if (!log || end.dev !== log.dev || end.ino !== log.ino || end.mtimeMs < stamp.mtimeMs ||
+              (!healthyAtStartup && end.size <= log.size)) return true;
+          const tail = Buffer.alloc(Math.min(end.size, 512));
+          const bytes = readSync(fd, tail, 0, tail.length, end.size - tail.length);
+          const lastLine = tail.toString("utf8", 0, bytes).trimEnd().split("\n").at(-1);
+          if (lastLine && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d the new build is up$/.test(lastLine)) pending = false;
+        } finally { closeSync(fd); }
+      } catch { return true; } // An incomplete outcome leaves the candidate fenced.
+      return pending;
+    };
+  } catch { return; }
 }
 
 /** What installing a build asks of the app around the core (CoreOptions.app). */

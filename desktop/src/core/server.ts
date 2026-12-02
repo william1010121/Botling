@@ -45,7 +45,7 @@ import { MaintainerDesk, builtInManifest, maintainerProfile, prepareLibrary, MAI
 import { PluginStore } from "./plugin-store";
 import { INDEX_URL_SETTING } from "./plugins/catalog";
 import type { ChatRecord } from "./store/records";
-import { ReleaseNotices, confirmHealthyWhen } from "./self-update";
+import { ReleaseNotices, confirmHealthyWhen, trackDevInstallVerification } from "./self-update";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
@@ -195,6 +195,7 @@ export class Core {
   }
 
   constructor(readonly options: CoreOptions) {
+    trackDevInstallVerification(this, options.dataDir);
     const marks = new PhaseMarks(options.phaseLog, "core construct");
     this.mainBotId = options.mainBotId ?? MAIN_BOT_ID;
     this.maintainerId = options.maintainerId ?? MAINTAINER_ID;
