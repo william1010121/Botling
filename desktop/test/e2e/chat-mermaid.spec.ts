@@ -47,7 +47,7 @@ test.afterAll(async () => { await browser?.close(); });
 
 async function openChat(page: Page, nativeDiagram = false): Promise<void> {
   const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
-  await page.exposeFunction("testRenderDiagram", (source: string) => nativeDiagram ? render(source) : null);
+  await page.exposeFunction("testRenderDiagram", (source: unknown) => nativeDiagram ? render(source) : null);
   await page.addInitScript(() => {
     const listeners = new Set<(packet: { message: unknown }) => void>();
     Object.assign(window, {
@@ -55,7 +55,7 @@ async function openChat(page: Page, nativeDiagram = false): Promise<void> {
         post: (message: FrameMessage) => {
           if (message.botling === "action" && message.action.type === "renderChatDiagram") {
             const { id, source } = message.action;
-            const bridge = window as unknown as { testRenderDiagram(source: string): Promise<unknown> };
+            const bridge = window as unknown as { testRenderDiagram(source: unknown): Promise<unknown> };
             void bridge.testRenderDiagram(source).then(value => {
               for (const listener of listeners) listener({ message: { botling: "chatDiagram", id, value } });
             });
