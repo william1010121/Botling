@@ -1,6 +1,7 @@
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createChatDiagramRenderer } from "../../src/main/chat-diagram";
 import { messageView } from "../../src/core/bot/view-functions";
 import { CHAT_CSP } from "../../src/main/renderer-loading";
 import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
@@ -44,15 +45,20 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await browser?.close(); });
 
-async function openChat(page: Page): Promise<void> {
+async function openChat(page: Page, nativeDiagram = false): Promise<void> {
+  const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
+  await page.exposeFunction("testRenderDiagram", (source: unknown) => nativeDiagram ? render(source) : null);
   await page.addInitScript(() => {
     const listeners = new Set<(packet: { message: unknown }) => void>();
     Object.assign(window, {
       botlingEditor: {
         post: (message: FrameMessage) => {
           if (message.botling === "action" && message.action.type === "renderChatDiagram") {
-            const reply = { botling: "chatDiagram", id: message.action.id, value: null };
-            queueMicrotask(() => { for (const listener of listeners) listener({ message: reply }); });
+            const { id, source } = message.action;
+            const bridge = window as unknown as { testRenderDiagram(source: unknown): Promise<unknown> };
+            void bridge.testRenderDiagram(source).then(value => {
+              for (const listener of listeners) listener({ message: { botling: "chatDiagram", id, value } });
+            });
           }
           return true;
         },
@@ -164,3 +170,64 @@ test("default folding still applies to long prose and long Mermaid source fallba
     await expect(reply.locator(".long-reply-toggle")).toBeVisible();
   } finally { await page.close(); }
 });
+
+for (const [name, index] of [["original", 0], ["original", 1], ["redraw", 0]] as const) {
+  test(`stored EEG grid ${name} #${index + 1} keeps its nodes, connections and lanes in chat and zoom`, async () => {
+    const text = readFileSync(join(desktop, `../Web/test/fixtures/eeg-grid-${name}.md`), "utf8");
+    const source = [...text.matchAll(/^`{3}block\n(.+)\n`{3}/gm)][index][1];
+    const grid: { nodes: { id: string; label: string }[]; edges: unknown[]; regions: { label: string; nodes: string[] }[] } = JSON.parse(source);
+    const page = await browser.newPage({ viewport: { width: 920, height: 850 } });
+    try {
+      await openChat(page, true);
+      await receiveReply(page, text);
+      const card = page.locator(row + ' .md-report-card').nth(index);
+      await card.scrollIntoViewIfNeeded();
+      await expect(card).toHaveAttribute("data-plot-state", "ready");
+      for (const expanded of [false, true]) {
+        if (expanded) await card.locator(".md-plot-expand").click();
+        const viewport = (expanded ? page.locator(".md-plot-sheet") : card).locator(".md-diagram-scroll");
+        const geometry = await viewport.evaluate(async (viewport, grid) => {
+          const image = viewport.querySelector("img")!;
+          await image.decode();
+          // Measure the exact decoded image's paths and text with the browser SVG engine.
+          const svg = new DOMParser().parseFromString(decodeURIComponent(image.src.slice(image.src.indexOf(",") + 1)), "image/svg+xml").documentElement;
+          svg.setAttribute("style", "position:fixed;left:0;top:0;visibility:hidden");
+          document.body.append(svg);
+          try {
+            await document.fonts.ready;
+            const box = (e: Element) => e.getBoundingClientRect();
+            const intersects = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+            const contains = (a: DOMRect, b: DOMRect) => a.left <= b.left && a.right >= b.right && a.top <= b.top && a.bottom >= b.bottom;
+            const problems: string[] = [];
+            const nodes = Array.from(svg.querySelectorAll(".nd"));
+            const regions = Array.from(svg.querySelectorAll(".sk-region-lane"));
+            for (const [i, region] of regions.entries()) {
+              const border = box(region.querySelector("path")!);
+              const heading = region.querySelector("text")!;
+              const lane = grid.regions[i];
+              if (heading.textContent !== lane.label || !contains(border, box(heading))) problems.push(lane.label + " heading");
+              for (const sibling of regions.slice(i + 1)) {
+                if (intersects(border, box(sibling.querySelector("path")!)) || intersects(box(heading), box(sibling.querySelector("text")!))) {
+                  problems.push(lane.label + " overlaps " + sibling.textContent);
+                }
+              }
+              for (const [j, node] of nodes.entries()) {
+                const bounds = box(node.querySelector(".nb")!);
+                const id = grid.nodes[j].id;
+                if (lane.nodes.includes(id) ? !contains(border, bounds) : intersects(border, bounds)) problems.push(lane.label + " membership " + id);
+                if (intersects(box(heading), bounds)) problems.push(lane.label + " heading covers " + id);
+              }
+            }
+            viewport.scrollLeft = viewport.scrollWidth;
+            return { problems, lanes: regions.length, edges: svg.querySelectorAll("path.edge").length,
+              labels: nodes.map(node => node.textContent?.replace(/\s/g, "")),
+              natural: image.clientWidth === image.naturalWidth,
+              reachable: image.getBoundingClientRect().right <= viewport.getBoundingClientRect().right + 1 };
+          } finally { svg.remove(); }
+        }, grid);
+        expect.soft(geometry).toMatchObject({ problems: [], lanes: grid.regions.length, edges: grid.edges.length,
+          labels: grid.nodes.map(node => node.label.replace(/\s/g, "")), natural: true, reachable: true });
+      }
+    } finally { await page.close(); }
+  });
+}
