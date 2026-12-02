@@ -5,6 +5,8 @@ import { brotliDecompressSync } from "node:zlib";
 // @ts-expect-error jsdom ships without .d.ts
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
+import { messageElement } from "../../../Web/src/messages";
+import { message } from "../../../Web/test/helpers/plugin-host";
 import { parsePlot, plotImage, prepareChartImage } from "../../../Web/src/plotly-chart";
 import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime.mjs";
 import { desktop } from "../helpers";
@@ -234,3 +236,106 @@ it("preserves an explicit stacked bar label angle and right margin", () => {
   expect(prepared.data[0]).toMatchObject({ textangle: -45, textposition: "auto", text: ["4.87", ""] });
   expect(prepared.layout.margin.r).toBe(48);
 });
+
+const savedWaffle = {
+  data: [{
+    type: "heatmap",
+    z: [
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+    ],
+    zmin: 0, zmax: 1, colorscale: [[0, "#51C9A0"], [1, "#526C91"]],
+    showscale: false, xgap: 4, ygap: 4, hoverinfo: "skip",
+  }],
+  layout: {
+    title: { text: "內建碟容量（共 460.43 GiB）" },
+    height: 310,
+    margin: { t: 48, b: 12, l: 12, r: 12 },
+    xaxis: { visible: false, fixedrange: true },
+    yaxis: { visible: false, fixedrange: true, autorange: "reversed", scaleanchor: "x", scaleratio: 1 },
+  },
+};
+
+it("exports the saved disk waffle as 100 vector squares in its original row order and colors", async () => {
+  const source = JSON.stringify(savedWaffle);
+  const row = waffleReply(source);
+  expect(row.querySelector('[data-plot-state="pending"]')).not.toBeNull();
+  expect(row.querySelector(".md-plot-source")).toBeNull();
+
+  const parsed = parsePlot(source);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.figure.title).toBe(savedWaffle.layout.title.text);
+
+  await exportChart(savedWaffle.data, savedWaffle.layout, (svg) => {
+    const points = [...svg.querySelectorAll(".scatterlayer .points > path")];
+    expect(points).toHaveLength(100);
+    expect(svg.querySelector("image")).toBeNull();
+    const rows = new Map<number, { x: number; fill: string | undefined }[]>();
+    for (const point of points) {
+      const [x, y] = translation(point);
+      if (!rows.has(y)) rows.set(y, []);
+      rows.get(y)!.push({ x, fill: pathFill(point) });
+    }
+    const actualColors = [...rows].sort(([a], [b]) => a - b)
+      .map(([, row]) => row.sort((a, b) => a.x - b.x).map(point => point.fill));
+    expect(actualColors).toEqual(savedWaffle.data[0]!.z.map(row =>
+      row.map(value => value === 1 ? "rgb(82, 108, 145)" : "rgb(81, 201, 160)")));
+  });
+});
+
+it("converts a different small waffle without requiring a title or a particular color split", async () => {
+  const [trace] = savedWaffle.data;
+  const { title: _title, ...layout } = savedWaffle.layout;
+  const data = [{ ...trace, z: [[0, 1], [1, 0]], colorscale: [[0, "#123456"], [1, "#DEAB97"]], xgap: 2, ygap: 2 }];
+  await exportChart(data, layout, (svg) => {
+    const points = [...svg.querySelectorAll(".scatterlayer .points > path")];
+    expect(points.map(pathFill)).toEqual(["rgb(18, 52, 86)", "rgb(222, 171, 151)", "rgb(222, 171, 151)", "rgb(18, 52, 86)"]);
+  });
+});
+
+const [waffleTrace] = savedWaffle.data;
+const { layout: waffleLayout } = savedWaffle;
+
+it.each([
+  ["continuous values", { ...waffleTrace, z: [[0, 0.5], [1, 0]] }],
+  ["non-square grid", { ...waffleTrace, z: [[0, 1, 0], [1, 0, 1]] }],
+  ["oversized grid", { ...waffleTrace, z: Array.from({ length: 21 }, () => Array<number>(21).fill(1)) }],
+  ["different gaps", { ...waffleTrace, ygap: 2 }],
+  ["gaps that consume the available space", { ...waffleTrace, xgap: 12, ygap: 12 }],
+  ["non-color palette entry", { ...waffleTrace, colorscale: [[0, "url(https://example.invalid/x)"], [1, "#526C91"]] }],
+  ["explicit cell coordinates", { ...waffleTrace, x: [4, 7] }],
+  ["visible color scale", { ...waffleTrace, showscale: true }],
+])("keeps the original Markdown fallback for a heatmap with %s", (_kind, trace) => {
+  expectWaffleFallback(JSON.stringify({ data: [trace], layout: waffleLayout }));
+});
+
+it.each([
+  ["multiple traces", { data: [waffleTrace, { type: "scatter", x: [1, 2], y: [1, 2] }], layout: waffleLayout }],
+  ["visible axes", { data: [waffleTrace], layout: { ...waffleLayout, xaxis: { ...waffleLayout.xaxis, visible: true } } }],
+  ["an image layer", { data: [waffleTrace], layout: { ...waffleLayout, images: [{ source: "https://example.invalid/x" }] } }],
+  ["invalid chart dimensions", { data: [waffleTrace], layout: { ...waffleLayout, width: 100 } }],
+])("keeps the original Markdown fallback for a heatmap with %s", (_kind, figure) => {
+  expectWaffleFallback(JSON.stringify(figure));
+});
+
+const waffleLegend = "每格代表約 1%，藍色是已用，綠色是可用。";
+
+function waffleReply(source: string): HTMLElement {
+  return messageElement(message({ text: waffleLegend + "\n\n```plotly\n" + source + "\n```" }), {});
+}
+
+function expectWaffleFallback(source: string): void {
+  const row = waffleReply(source);
+  expect(row.querySelector(".md-plot-source")?.textContent).toBe(source);
+  expect(row.textContent).toContain(waffleLegend);
+  expect(row.querySelector(".md-plot-card img")).toBeNull();
+}

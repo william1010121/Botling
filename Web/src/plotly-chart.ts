@@ -1,16 +1,26 @@
 import { inlineVisualFrame } from "./inline-visual-frame";
 import { sanitizeChartSvg } from "../../desktop/builtin-plugins/botling.report/src/lib/chart-svg";
-import { preparePlotlyFigure, themePlotlyPaint } from "../../desktop/builtin-plugins/botling.report/src/lib/plotly-figure";
+import { parseStaticJson, preparePlotlyFigure, themePlotlyPaint } from "../../desktop/builtin-plugins/botling.report/src/lib/plotly-figure";
 
 const MAX_SOURCE_BYTES = 128 * 1024;
 const MAX_SVG_CHARS = 512 * 1024;
 const RENDER_TIMEOUT = 10_000;
+const MIN_PLOT_WIDTH = 120;
+const MAX_WAFFLE_SIDE = 20;
+
+interface WaffleSize {
+  cellsPerSide: number;
+  gap: number;
+  horizontalMargins: number;
+  plotHeight: number;
+}
 
 export interface PlotFigure {
   title: string;
   subtitle: string;
   json: string;
   width: number;
+  waffle?: WaffleSize;
 }
 
 type PlotParse = { ok: true; figure: PlotFigure } | { ok: false; reason: "json" | "shape" };
@@ -62,10 +72,85 @@ function defaultStackedBarLabels(data: Record<string, unknown>[], layout: Record
   if (needsLabelMargin) layout.margin = { r: 36, ...object(layout.margin) };
 }
 
+function onlyKeys(value: Record<string, unknown>, ...keys: string[]): boolean {
+  return Object.keys(value).every(key => keys.includes(key));
+}
+
+function pixels(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function waffleColor(stop: unknown, endpoint: number): string | undefined {
+  if (!Array.isArray(stop) || stop.length !== 2 || stop[0] !== endpoint) return;
+  const color: unknown = stop[1];
+  if (typeof color === "string" && /^#[\da-f]{6}$/i.test(color)) return color;
+}
+
+/** Recognize the saved binary grid format before the shared static trace check. */
+function normalizeWaffle(input: unknown): WaffleSize | undefined {
+  const figure = object(input);
+  if (!figure || !onlyKeys(figure, "data", "layout") || !Array.isArray(figure.data) || figure.data.length !== 1) return;
+  const trace = object(figure.data[0]);
+  if (trace?.type !== "heatmap" || trace.zmin !== 0 || trace.zmax !== 1 ||
+      trace.showscale !== false || trace.hoverinfo !== "skip" ||
+      !onlyKeys(trace, "type", "z", "zmin", "zmax", "colorscale", "showscale", "xgap", "ygap", "hoverinfo")) return;
+
+  const { z, colorscale, xgap: gap } = trace;
+  if (!Array.isArray(z) || !z.length || z.length > MAX_WAFFLE_SIDE ||
+      !z.every((row): row is (0 | 1)[] => Array.isArray(row) && row.length === z.length &&
+        row.every(value => value === 0 || value === 1))) return;
+  if (!Array.isArray(colorscale) || colorscale.length !== 2 || !pixels(gap) || trace.ygap !== gap) return;
+  const zero = waffleColor(colorscale[0], 0);
+  const one = waffleColor(colorscale[1], 1);
+  if (!zero || !one) return;
+
+  const layout = object(figure.layout);
+  if (!layout || !pixels(layout.height) || !onlyKeys(layout, "title", "subtitle", "width", "height", "margin", "xaxis", "yaxis")) return;
+  const xaxis = object(layout.xaxis);
+  const yaxis = object(layout.yaxis);
+  if (xaxis?.visible !== false || xaxis.fixedrange !== true || !onlyKeys(xaxis, "visible", "fixedrange") ||
+      yaxis?.visible !== false || yaxis.fixedrange !== true || yaxis.autorange !== "reversed" ||
+      yaxis.scaleanchor !== "x" || yaxis.scaleratio !== 1 ||
+      !onlyKeys(yaxis, "visible", "fixedrange", "autorange", "scaleanchor", "scaleratio")) return;
+
+  const margin = object(layout.margin);
+  if (!margin || !onlyKeys(margin, "l", "r", "t", "b")) return;
+  const { l, r, t, b } = margin;
+  if (!pixels(l) || !pixels(r) || !pixels(t) || !pixels(b)) return;
+  const cellsPerSide = z.length;
+  const horizontalMargins = l + r;
+  const plotHeight = layout.height - t - b;
+  if (Math.min(MIN_PLOT_WIDTH - horizontalMargins, plotHeight) <= cellsPerSide * gap) return;
+
+  const indices = z.map((_, index) => index);
+  figure.data = [{
+    type: "scatter", mode: "markers", hoverinfo: "skip", showlegend: false, cliponaxis: true,
+    x: z.flatMap(() => indices),
+    y: z.flatMap((row, index) => row.map(() => index)),
+    marker: { symbol: "square", color: z.flatMap(row => row.map(value => value === 1 ? one : zero)) },
+  }];
+  // Keep a half-cell border and shrink the wider domain to keep the units square.
+  layout.xaxis = { ...xaxis, range: [-0.5, cellsPerSide - 0.5], constrain: "domain" };
+  layout.yaxis = { ...yaxis, autorange: false, range: [cellsPerSide - 0.5, -0.5], constrain: "domain" };
+  margin.autoexpand = false;
+  return { cellsPerSide, gap, horizontalMargins, plotHeight };
+}
+
+function waffleMarkerSize(width: number, waffle: WaffleSize): number {
+  return Math.min(width - waffle.horizontalMargins, waffle.plotHeight) / waffle.cellsPerSide - waffle.gap;
+}
+
 export function parsePlot(source: string): PlotParse {
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) return { ok: false, reason: "shape" };
+  let input: unknown;
   try {
-    const { data, layout } = JSON.parse(preparePlotlyFigure(source));
+    input = parseStaticJson(source);
+  } catch {
+    return { ok: false, reason: "json" };
+  }
+  try {
+    const waffle = normalizeWaffle(input);
+    const { data, layout } = JSON.parse(preparePlotlyFigure(waffle ? JSON.stringify(input) : source));
     if (data.length > 12) return { ok: false, reason: "shape" };
     // Plotly's automatic placement can rotate slice labels. Outside labels are horizontal.
     for (const trace of data) {
@@ -80,9 +165,10 @@ export function parsePlot(source: string): PlotParse {
     delete layout.title;
     delete layout.subtitle;
     layout.template.layout.margin.t = 14;
-    return { ok: true, figure: { title, subtitle, width: layout.width, json: JSON.stringify({ data, layout }) } };
-  } catch (error) {
-    return { ok: false, reason: error instanceof Error && error.message.startsWith("invalid Plotly figure JSON") ? "json" : "shape" };
+    if (waffle) data[0].marker.size = waffleMarkerSize(layout.width, waffle);
+    return { ok: true, figure: { title, subtitle, width: layout.width, json: JSON.stringify({ data, layout }), waffle } };
+  } catch {
+    return { ok: false, reason: "shape" };
   }
 }
 
@@ -151,6 +237,7 @@ async function renderInFrame(json: string): Promise<string> {
 export function renderPlot(figure: PlotFigure): Promise<string> {
   const prepared = JSON.parse(figure.json);
   prepared.layout.width = figure.width;
+  if (figure.waffle) prepared.data[0].marker.size = waffleMarkerSize(figure.width, figure.waffle);
   const json = JSON.stringify(prepared);
   const cached = cache.get(json);
   if (cached) return cached;
