@@ -130,7 +130,7 @@ function renderFlowNodeShape(n: PlacedNode): string {
   return `<rect class="nb" width="${r1(w)}" height="${r1(h)}" rx="${rx}"/>`;
 }
 
-function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult {
+function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>, chatGrid: boolean): DiagramResult {
   const dir = parsed.dir ?? parsed.direction ?? "LR";
   const idMap = new Map<string, number>();
   const gNodes: GNode[] = parsed.nodes.map((n, idx) => {
@@ -188,7 +188,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     statusLabel: n.status && Object.hasOwn(dict.status, n.status) ? dict.status[n.status as Status] : undefined,
   }));
   const graph = parsed.layout === "grid"
-    ? layoutGrid(nodes, gEdges, dir, parsed.minNodeWidth, { gap: parsed.gridGap, regions: parsed.regions })
+    ? layoutGrid(nodes, gEdges, dir, parsed.minNodeWidth, { gap: parsed.gridGap, regions: parsed.regions, chatGrid })
     : layoutGraph(nodes, gEdges, dir, parsed.minNodeWidth);
   const width = Math.max(graph.w, ...legend.map(entry => Math.ceil(textWidth(entry.label, 13)) + 32));
   let legendX = 9, legendY = graph.h + 13;
@@ -481,7 +481,7 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
 }
 
 /** Render a flowchart or sequence JSON object into a standalone inline SVG. */
-export function renderDiagram(raw: unknown): DiagramResult {
+export function renderDiagram(raw: unknown, { chatGrid = false } = {}): DiagramResult {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("diagram JSON must be an object with nodes/edges (flowchart) or actors/messages (sequence)");
   }
@@ -503,7 +503,7 @@ export function renderDiagram(raw: unknown): DiagramResult {
       const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
       throw new Error(`invalid flowchart diagram: ${msg}`);
     }
-    return renderFlowchart(parsed.data);
+    return renderFlowchart(parsed.data, chatGrid);
   }
   throw new Error("cannot determine diagram kind: provide nodes/edges (flowchart) or actors/messages (sequence)");
 }

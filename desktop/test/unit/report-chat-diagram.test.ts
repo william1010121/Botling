@@ -71,3 +71,16 @@ it("keeps a hostile Mermaid lane heading literal in the worker's SVG", async () 
   expect(heading?.textContent).toBe(title);
   expect(heading?.getAttribute("data-sk-label")).toBe(title);
 });
+
+it("reroutes only implicit chat grid paths and keeps explicit geometry errors", () => {
+  const grid = { layout: "grid", nodes: [
+    { id: "a", label: "A", at: [0, 1] }, { id: "b", label: "B", at: [2, 0] },
+    { id: "obstacle", label: "C", at: [1, 0] },
+  ] };
+  const draw = (geometry: object) => renderChatDiagram(JSON.stringify({ ...grid, edges: [{ from: "a", to: "b", ...geometry }] }));
+  expect(() => draw({})).not.toThrow();
+  expect(() => draw({ route: "hvh" })).toThrow("crosses a node");
+  expect(() => draw({ via: [[1, 0]] })).toThrow("needs orthogonal waypoints");
+  expect(() => draw({ label: "label", labelAt: [1, 0] })).toThrow("label overlaps a node");
+  expect(() => draw({ to: "missing" })).toThrow("unknown node id");
+});

@@ -9,7 +9,7 @@ import { DIAGRAM_CSS } from "./lib/sketch";
 
 export function renderChatDiagram(source: unknown): ChatDiagram {
   if (!isDiagramSource(source)) throw new Error("Diagram input exceeds the chat limit");
-  return prepareChatDiagram(renderDiagram(parseStaticJson(source)));
+  return prepareChatDiagram(renderDiagram(parseStaticJson(source), { chatGrid: true }));
 }
 
 export async function renderChatDiagramRequest(source: unknown): Promise<ChatDiagram> {
