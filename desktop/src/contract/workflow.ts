@@ -16,6 +16,14 @@ export function workflowGoal(text: string): string | undefined {
 }
 export const WORKFLOW_PLAN_TOOL = "app_workflow_plan";
 export const WORKFLOW_FINISH_TOOL = "app_workflow_finish";
+export const WORKFLOW_START_TOOL = "app_workflow_start";
+export const WORKFLOW_MOVE_WORKERS_TOOL = "app_workflow_move_workers";
+export const WORKFLOW_HANDOFF_TOOL = "app_workflow_handoff";
+export const PROJECT_WORKFLOW_TOOLS = [WORKFLOW_START_TOOL, WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_HANDOFF_TOOL] as const;
+export type ProjectWorkflowTool = typeof PROJECT_WORKFLOW_TOOLS[number];
+export function isProjectWorkflowTool(name: string): name is ProjectWorkflowTool {
+  return PROJECT_WORKFLOW_TOOLS.some(tool => tool === name);
+}
 export const WORKFLOW_PROJECT_LIMIT = 3;
 export const WORKFLOW_WORKER_LIMIT = 8;
 
@@ -94,12 +102,19 @@ export const WorkflowCard = z.strictObject({
 });
 export type WorkflowCard = z.infer<typeof WorkflowCard>;
 
-const requestId = z.string().uuid();
+const requestId = z.uuid();
+const workflowGoalText = z.string().trim().min(1).max(4_000);
+export const WorkflowStartToolArgs = z.strictObject({ goal: workflowGoalText, requestId, engine: coordinatorEngine.optional() });
+export const WorkflowMoveWorkersArgs = z.strictObject({
+  subBotId: ContractId, taskIds: z.array(z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/)).min(1).max(WORKFLOW_WORKER_LIMIT),
+});
+export const WorkflowHandoffArgs = z.strictObject({ subBotId: ContractId, task: workflowGoalText, requestId });
+
 export const WorkflowControl = z.strictObject({
   type: z.literal("workflow.control"), botId: ContractId, subBotId: ContractId,
   action: z.enum(["stop", "remove", "continue", "begin", "reconcile"]), planId: z.uuid().optional(),
 }).refine(cmd => cmd.action === "begin" || cmd.action === "reconcile" ? cmd.planId !== undefined : cmd.action === "stop" || cmd.planId === undefined);
 export const WORKFLOW_COMMANDS = [
-  z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: z.string().trim().min(1).max(4_000), requestId, coordinator: WorkflowCoordinator.optional() }),
+  z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: workflowGoalText, requestId, coordinator: WorkflowCoordinator.optional() }),
   WorkflowControl,
 ] as const;

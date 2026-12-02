@@ -17,6 +17,9 @@ import { AgentStatusWriter } from "../agent-status";
 import type { Bot } from "../bot";
 import type { BotRequest } from "../reply";
 import { PhaseMarks } from "../phase-marks";
+import { WORKFLOW_WORKER_LIMIT, workflowAwaitingReview } from "../../contract/workflow";
+import { workflowEnding } from "../bot/workflow";
+import { jobOf } from "../subagents";
 
 /** What `CoreAgents` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
 export type AgentsHost = Readonly<Pick<Core,
@@ -108,9 +111,12 @@ export class CoreAgents {
   /** The rows of agents this bot owns that another bot runs: the host's row, with the registry's status, settling and host. */
   private movedInRows(ownerId: string): SubagentRowView[] {
     const moves = this.agentFlags().agentMoves;
+    const owner = this.host.bots.get(ownerId);
+    const group = owner?.profile.workflow ? jobOf({ group: owner.profile.name }) : {};
     return this.agents.movedIn(ownerId).map((record): SubagentRowView => {
       const row = this.host.bots.get(record.host.botId)?.workers.subagentRowFor(record.nativeId) ?? null;
       return {
+        ...group,
         outputTokens: row?.outputTokens ?? null,
         id: record.nativeId.slice(0, 200),
         title: (row?.title || record.summary.description).slice(0, 400),
@@ -306,11 +312,25 @@ export class CoreAgents {
    * "New sub bot with these…" and `<sub-bot subagents="…">`: several agents shown in one bot's rows move to one new sub bot (or
    * one bot) together. Every one is planned first; one that cannot go refuses them all.
    */
-  async groupAgents(botId: string, subagentIds: string[], to: MoveTarget, options: { task?: string } = {}): Promise<ResultOf<"agent.group">> {
+  async groupAgents(botId: string, subagentIds: string[], to: MoveTarget, options: { task?: string; runningOwned?: true } = {}): Promise<ResultOf<"agent.group">> {
     this.requireAgentMoves();
-    const records = [...new Map(subagentIds.map((id) => { const record = this.resolveAgent(botId, id); return [record.id, record] as const; })).values()];
-    const owner = await this.moveOwners(records, to, { note: to.kind === "newSubBot" ? to.note : undefined, task: options.task });
-    return { ownerBotId: owner, agentIds: records.map((record) => record.id) };
+    const records = new Map<string, AgentRecord>();
+    for (const id of subagentIds) {
+      const record = options.runningOwned ? this.runningOwnedWorker(botId, id) : this.resolveAgent(botId, id);
+      records.set(record.id, record);
+    }
+    const owner = await this.moveOwners([...records.values()], to, {
+      note: to.kind === "newSubBot" ? to.note : undefined, task: options.task, requireLive: options.runningOwned,
+    });
+    return { ownerBotId: owner, agentIds: [...records.keys()] };
+  }
+
+  private runningOwnedWorker(botId: string, id: string): AgentRecord {
+    const record = this.ownedAgent(botId, id);
+    if (!record) throw new ContractError("not_found", "No such worker in this project bot's tasks.");
+    if (record.owner.botId !== botId) throw new ContractError("forbidden", "Only the worker's owner can move it.");
+    if (record.state !== "running") throw new ContractError("conflict", "Only running workers can be moved into a workflow.");
+    return record;
   }
 
   /** The owner of each of these (an app-managed worker) is told to its host: null when the new owner is the host itself. */
@@ -322,12 +342,30 @@ export class CoreAgents {
    * Owner moves of one or more agents to one target, all or none: intents first, the sub bot (once), each host told the new
    * owner (a refusal undoes the ones before it and the sub bot), then the commits and the notices.
    */
-  async moveOwners(records: AgentRecord[], to: MoveTarget, options: { notifyAgent?: boolean; note?: string; task?: string }): Promise<string> {
+  async moveOwners(
+    records: AgentRecord[], to: MoveTarget,
+    options: { notifyAgent?: boolean; note?: string; task?: string; requireLive?: true }
+  ): Promise<string> {
     if (!records.length) throw new ContractError("bad_request", "No agents to move.");
     // A /discuss room takes no workers: refused before anything is moved or told (its first message would be a hand-over).
     const targetBot = to.kind === "bot" ? to.botId : null;
     if (targetBot !== null && this.host.profiles.some((profile) => profile.id === targetBot && profile.ephemeral)) throw new ContractError("conflict", "A discussion room takes no workers.");
+    const destination = targetBot === null ? undefined : this.host.bots.get(targetBot);
+    const workflow = destination?.profile.workflow;
+    if (destination && workflow) {
+      if (workflow.endedAt !== undefined || workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending or has ended.");
+      if (workflowAwaitingReview(workflow)) throw new ContractError("conflict", "Wait for the user to confirm the workflow plan.");
+      if (records.some(record => record.host.kind === "claude-sidechain")) {
+        throw new ContractError("conflict", "Only app-managed workers can be moved into a workflow.");
+      }
+      const active = destination.view().subagentRows.filter(row => row.status === "running" && !row.subBot).length;
+      if (active + records.filter(record => record.state === "running").length > WORKFLOW_WORKER_LIMIT) {
+        throw new ContractError("conflict", `A workflow can have at most ${WORKFLOW_WORKER_LIMIT} active workers.`);
+      }
+    }
     const plans = records.map((record) => {
+      const source = this.host.bots.get(record.owner.botId)?.profile.workflow;
+      if (source && workflowEnding(source)) throw new ContractError("conflict", "This workflow is ending.");
       const plan = planMove(record, to, this.moveFacts(record, to));
       if ("refuse" in plan) throw new ContractError("conflict", records.length > 1 ? `"${record.summary.description || record.nativeId}" cannot move: ${plan.refuse}` : plan.refuse);
       if (plan.mode !== "owner") throw new ContractError("conflict", `"${record.summary.description || record.nativeId}" is a Claude subagent inside its parent: it can only be handed over on its own, through handoff.md.`);
@@ -353,6 +391,7 @@ export class CoreAgents {
         const target = this.agents.pendingMoves.find((candidate) => candidate.id === moves[i]!.id)!.to.owner.botId;
         if (record.host.kind === "claude-sidechain") continue;
         const set = this.host.bots.get(record.host.botId)?.workers.setWorkerOwner(record.nativeId, this.workerOwnerFor(record, target)) ?? null;
+        if (!set && options.requireLive) throw new Error("The running worker's host is unavailable.");
         if (set && !set.ok) throw new Error(`"${record.summary.description || record.nativeId}": ${set.reason}`);
         told.push(record);
       }
@@ -364,7 +403,7 @@ export class CoreAgents {
       if (subId) await this.host.removeBot(subId, { quiet: true }).catch(() => undefined);
       throw error instanceof ContractError ? error : new ContractError("conflict", `It was not moved: ${(error as Error).message}`);
     }
-    const group = records.length > 1 || !!options.task;
+    const group = !!subId && (records.length > 1 || !!options.task);
     for (const move of moves) {
       const committed = this.agents.pendingMoves.find((candidate) => candidate.id === move.id);
       if (!committed) continue;
@@ -486,6 +525,7 @@ export class CoreAgents {
     const host = this.host.removed.has(record.host.botId) ? undefined : this.host.bots.get(record.host.botId);
     const owner = this.host.removed.has(record.owner.botId) ? undefined : this.host.bots.get(record.owner.botId);
     if (!host) return;
+    if (actionBlockedByWorkflow(owner)) return;
     const words = this.agents.takeMessages(agentId);
     const sent = await host.workers.commandWorker(record.nativeId, { kind: "message", text: words.map((message) => message.text).join("\n\n") });
     const title = record.summary.description || "Agent";
@@ -523,6 +563,9 @@ export class CoreAgents {
     if (!record) throw new ContractError("not_found", `There is no agent "${key}".`);
     if (record.owner.botId !== ownerBotId) throw new ContractError("forbidden", `It belongs to ${this.agentBotName(record.owner.botId)}; only its owner may command it.`);
     if (record.host.kind === "claude-sidechain") throw new ContractError("conflict", "A Claude subagent inside its parent cannot be messaged or stopped on its own.");
+    if (action.kind === "message" && actionBlockedByWorkflow(this.host.bots.get(ownerBotId))) {
+      throw new ContractError("conflict", "This workflow is not accepting worker messages.");
+    }
     if (record.state === "lost") throw new ContractError("conflict", "Its host is gone.");
     const host = this.host.removed.has(record.host.botId) ? undefined : this.host.bots.get(record.host.botId);
     if (!host) throw new ContractError("conflict", "Its host is gone.");
@@ -569,4 +612,9 @@ export class CoreAgents {
       owner.appNotice(`${request.kind === "agentStop" ? "Did not stop" : "Did not send to"} "${record?.summary.description || request.to}": ${(error as Error).message}`);
     }
   }
+}
+
+function actionBlockedByWorkflow(owner: Bot | undefined): boolean {
+  const workflow = owner?.profile.workflow;
+  return !!workflow && (workflow.endedAt !== undefined || workflowEnding(workflow) || workflowAwaitingReview(workflow));
 }

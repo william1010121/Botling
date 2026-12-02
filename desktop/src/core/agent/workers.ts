@@ -86,6 +86,8 @@ export interface WorkerHost {
   sendToWorker(id: string, text: string): WorkerSendResult | Promise<WorkerSendResult>;
   /** Stops one worker; false when there is no such worker or it is not at work. No report is made. */
   stopWorker(id: string): Promise<boolean>;
+  /** Stop a managed task and confirm its cleanup, including on retry. */
+  cancelManaged?(id: string): Promise<boolean>;
   /**
    * Gives the worker to another bot (`owner`) or back to its coordinator (null). Never stops, restarts or re-prompts it.
    * With an owner, a report already waiting for the coordinator is pulled out and emitted as `workerReport`; refused only

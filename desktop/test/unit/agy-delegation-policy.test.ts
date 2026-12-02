@@ -51,7 +51,7 @@ it("exposes a restricted Workflow planner on the ACP MCP transport and rejects m
  const dir=mkdtempSync(join(tmpdir(),'agy-workflow-planning-')),home=join(dir,'home');
  mkdirSync(home);
  const dispatch=vi.fn();
- const bridge=new AgyMcpBridge(dir,home,dispatch,undefined,undefined,()=>true,undefined,[],undefined,undefined,undefined,true,true);
+ const bridge=new AgyMcpBridge(dir,home,dispatch,undefined,undefined,()=>true,undefined,[],undefined,undefined,undefined,{workflow:true,workflowPlanning:true});
  try {
   const endpoint=await bridge.start();
   bridge.beginTurn();
@@ -69,6 +69,29 @@ it("exposes a restricted Workflow planner on the ACP MCP transport and rejects m
   expect(dispatch).not.toHaveBeenCalled();
  } finally {
   await bridge.close();
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
+
+it('routes a project workflow tool through the coordinator bridge only', async () => {
+ const {mkdtempSync,mkdirSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {AgyMcpBridge}=await import('../../src/core/agent/agy-mcp');
+ const dir=mkdtempSync(join(tmpdir(),'agy-project-workflow-')),home=join(dir,'home');
+ mkdirSync(home);
+ const run=vi.fn(async()=>({subBotId:'workflow'}));
+ const name='app_workflow_start';
+ const args={goal:'Compare results',requestId:'acb3486f-b70e-43b9-b83d-6092be4da65d'};
+ const project=new AgyMcpBridge(dir,home,vi.fn(),undefined,undefined,undefined,undefined,[],undefined,run,undefined,{projectWorkflow:true});
+ const regular=new AgyMcpBridge(dir,home,vi.fn(),undefined,undefined,undefined,undefined,[],undefined,run);
+ try {
+  expect(project.tools.map(tool=>tool.name)).toContain(name);
+  await expect(project.invoke(name,args)).resolves.toEqual({subBotId:'workflow'});
+  await expect(regular.invoke(name,args)).rejects.toThrow(/Unsupported tool/);
+  expect(run).toHaveBeenCalledExactlyOnceWith(name,args);
+ } finally {
+  await Promise.all([project.close(),regular.close()]);
   rmSync(dir,{recursive:true,force:true});
  }
 });

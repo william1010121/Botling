@@ -248,12 +248,12 @@ export class BotWorkers {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
-    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile),
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
         const choices = this.owner.choices();
-        // Keep the raw worker and head choices separate. route() can compare against an awake head's model.
+        // route() compares the worker choice with the awake head's model.
         const { workerModel: model, headModel } = this.workerModels(engine, choices);
         const effort = engine === "claude" ? choices.subagentEffort
           : engine === "agy" ? choices.agyWorkerEffort : codexWorkerConfig(choices.codexWorkers).workerEffort;

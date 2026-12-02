@@ -653,7 +653,7 @@ describe("workflow boundaries", () => {
 
       parent.send("A normal project turn");
       await vi.waitFor(() => expect(parent.turn?.sent).toBe(true));
-      await expect(finishWorkflow({ bots: core.bots, options: { ...core.options, dataDir } }, parent, { summary: "Probe" }))
+      await expect(finishWorkflow({ bots: core.bots, agents: core.agents, options: { ...core.options, dataDir } }, parent, { summary: "Probe" }))
         .rejects.toThrow(/active workflow coordinator/);
     } finally { await core.shutdown(); }
   });
@@ -1248,6 +1248,164 @@ describe("uncertain Workflow launch recovery", () => {
       restore();
       expect(head.send).toHaveBeenCalledTimes(sends + 2);
       expect(vi.mocked(head.send).mock.calls.filter(([, id]) => id === planId)).toHaveLength(1);
+    } finally { await core.shutdown(); }
+  });
+});
+
+describe("project bot workflow tools", () => {
+  const startTool = "app_workflow_start";
+  const moveTool = "app_workflow_move_workers";
+  const taskTool = "app_workflow_handoff";
+  const goal = "Compare the two results";
+  const task = "Verify the calculation in the appendix.";
+  const movedWork = "Read the appendix";
+
+  function openProjectTool(bot: Bot) {
+    bot.send("Organize the work into a workflow.");
+    return vi.waitFor(() => expect(bot.turn?.sent).toBe(true)).then(() => callTool(bot));
+  }
+
+  async function startFromBot(core: Core, tool: ReturnType<typeof callTool>) {
+    const request = { goal, requestId: randomUUID() };
+    const result = await tool(startTool, request) as { subBotId: string; messageId: string };
+    const bot = core.bot(result.subBotId);
+    await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+    return { request, result, bot };
+  }
+
+  it("exposes the tools only in project coordinator inventories on every supported engine", () => {
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const names = (tools: ReturnType<typeof appTools>) => tools.map(tool => tool.name);
+      for (const name of [startTool, moveTool, taskTool]) {
+        expect(names(appTools(engine, { projectWorkflow: true }))).toContain(name);
+        expect(names(appTools(engine))).not.toContain(name);
+        expect(names(appTools(engine, { workflow: true, projectWorkflow: true }))).not.toContain(name);
+        expect(names(workerAppTools(engine))).not.toContain(name);
+      }
+    }
+  });
+
+  it("opens one workflow card per request and still requires the user to press Start", async () => {
+    const { core, id, send } = await setup();
+    try {
+      const parent = core.bot(id);
+      const tool = await openProjectTool(parent);
+      expect(toolNames(parent)).toEqual(expect.arrayContaining([startTool, moveTool, taskTool]));
+      await expect(tool(startTool, { goal })).rejects.toThrow(/valid/i);
+      await expect(tool(startTool, { goal, requestId: randomUUID(), engine: "unknown" })).rejects.toThrow(/valid/i);
+      await expect(parent.botTool(startTool, { goal, requestId: randomUUID() }, "worker")).rejects.toThrow(/project coordinator/i);
+      const { request, result, bot } = await startFromBot(core, tool);
+      expect(await tool(startTool, request)).toEqual(result);
+      expect(parent.lines().filter(line => line.workflow?.subBotId === bot.id)).toHaveLength(1);
+      expect(bot.profile.workflow?.review?.state).toBe("planning");
+      expect(core.bot(id).options.wakeNote?.()).toContain(`subBotId="${bot.id}"`);
+      const coordinator = callTool(bot);
+      await expect(coordinator(startTool, { goal, requestId: randomUUID() })).rejects.toThrow(/project/i);
+      await expect(coordinator("app_handoff", { instructions: "Premature work" })).rejects.toThrow(/confirm/i);
+      const handoff = { subBotId: bot.id, task, requestId: randomUUID() };
+      await expect(tool(taskTool, handoff)).rejects.toThrow(/confirm/i);
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: ["one"] })).rejects.toThrow(/confirm/i);
+      await confirmPlan(bot, send);
+      await expect(callTool(bot)("app_handoff", { instructions: "Approved work" })).resolves.toBeDefined();
+    } finally { await core.shutdown(); }
+  });
+
+  it("delivers a task to the owning workflow once and refuses missing, foreign and ended workflows", async () => {
+    const { core, id, siblingId, send } = await setup();
+    try {
+      const tool = await openProjectTool(core.bot(id));
+      const foreign = await openProjectTool(core.bot(siblingId));
+      const { bot } = await startFromBot(core, tool);
+      const handoff = { subBotId: bot.id, task, requestId: randomUUID() };
+      await confirmPlan(bot, send);
+      await expect(foreign(taskTool, handoff)).rejects.toThrow(/available/i);
+      await expect(tool(taskTool, { ...handoff, subBotId: randomUUID() })).rejects.toThrow(/available/i);
+      await expect(tool(taskTool, { ...handoff, requestId: undefined })).rejects.toThrow(/valid/i);
+      const receipt = await tool(taskTool, handoff);
+      expect(await tool(taskTool, handoff)).toEqual(receipt);
+      await expect(tool(taskTool, { ...handoff, task: "A different task" })).rejects.toThrow(/requestId/i);
+      expect(bot.lines().filter(line => line.role === "relay" && line.text === task)).toHaveLength(1);
+      bot.finishTurn(bot.turn!, "done");
+      await vi.waitFor(() => expect(vi.mocked(bot.head!.send).mock.lastCall?.[0]).toContain(task));
+      await send({ type: "workflow.control", botId: id, subBotId: bot.id, action: "stop" });
+      await expect(tool(taskTool, { ...handoff, requestId: randomUUID() })).rejects.toThrow(/ended/i);
+    } finally { await core.shutdown(); }
+  });
+
+  it("moves a running worker to the workflow group and routes its reports and notes to the new owner", async () => {
+    const { core, id, siblingId, send } = await setup();
+    try {
+      const parent = core.bot(id);
+      const other = core.bot(siblingId);
+      const tool = await openProjectTool(parent);
+      const foreign = await openProjectTool(other);
+      const { bot } = await startFromBot(core, tool);
+      await confirmPlan(bot, send);
+      await expect(foreign(moveTool, { subBotId: bot.id, taskIds: ["one"] })).rejects.toThrow(/available/i);
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [] })).rejects.toThrow(/valid/i);
+      const worker = await tool("app_handoff", { instructions: movedWork, group: "Previous job" }) as { task_id: string };
+      const foreignWorker = await foreign("app_handoff", { instructions: "Other work" }) as { task_id: string };
+      const taskId = worker.task_id;
+      const owner = () => core.agents.byHostBot(id, taskId)?.owner.botId;
+      expect(owner()).toBe(id);
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [taskId, foreignWorker.task_id] })).rejects.toThrow(/worker/i);
+      expect(owner()).toBe(id);
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [taskId] })).resolves.toMatchObject({ ownerBotId: bot.id });
+      expect(owner()).toBe(bot.id);
+      expect(bot.view().subagentRows).toContainEqual(expect.objectContaining({ id: taskId, group: expect.objectContaining({ title: bot.profile.name }), status: "running" }));
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [taskId] })).rejects.toThrow(/owner/i);
+      parent.onWorkerOutput({ kind: "workerNote", id: taskId, run: 1, engine: "claude", noteKind: "report", name: "Appendix", message: "Calculation found.", files: [] });
+      expect(bot.lines().some(line => line.text.includes("Calculation found."))).toBe(true);
+      expect(parent.lines().some(line => line.text.includes("Calculation found."))).toBe(false);
+      parent.onWorkerOutput({ kind: "workerReport", id: taskId, run: 1, engine: "claude", status: "completed", report: "Appendix verified." });
+      const report = bot.queue.find(turn => turn.words.includes("Appendix verified."));
+      expect(report).toBeDefined();
+      expect(parent.queue.some(turn => turn.words.includes("Appendix verified."))).toBe(false);
+
+      const extra = await tool("app_handoff", { instructions: "Running while workflow ends" }) as { task_id: string };
+      await tool(moveTool, { subBotId: bot.id, taskIds: [extra.task_id] });
+      const entered = deferred();
+      const release = deferred();
+      const workerCore = parent.claudeWorkerHost!.core;
+      const cancel = workerCore.cancelManaged.bind(workerCore);
+      vi.spyOn(workerCore, "cancelManaged").mockImplementationOnce(async workerId => {
+        entered.resolve();
+        await release.promise;
+        return cancel(workerId);
+      });
+      const followup = { type: "agent.message", botId: bot.id, subagentId: extra.task_id, text: "Keep working" };
+      const ending = send({ type: "workflow.control", botId: id, subBotId: bot.id, action: "stop" });
+      try {
+        await Promise.race([entered.promise, ending]);
+        await expect(tool(taskTool, { subBotId: bot.id, task, requestId: randomUUID() })).rejects.toThrow(/ending/i);
+        await expect(send(followup)).rejects.toThrow(/not accepting/i);
+        await expect(tool(moveTool, { subBotId: bot.id, taskIds: [foreignWorker.task_id] })).rejects.toThrow(/ending/i);
+      } finally {
+        release.resolve();
+        await ending;
+      }
+      await expect(send(followup)).rejects.toThrow(/not accepting/i);
+      expect(core.agents.byHostBot(id, extra.task_id)?.state).toBe("stopped");
+      expect(core.agents.byHostBot(id, taskId)?.state).toBe("stopped");
+      expect(parent.lines().find(line => line.workflow?.subBotId === bot.id)?.workflow?.snapshot?.workers)
+        .toContainEqual(expect.objectContaining({ id: taskId, status: "stopped" }));
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [taskId] })).rejects.toThrow(/ended/i);
+    } finally { await core.shutdown(); }
+  });
+
+  it("refuses a finished worker, and does not move any other workers in the same request", async () => {
+    const { core, id, send } = await setup();
+    try {
+      const parent = core.bot(id);
+      const tool = await openProjectTool(parent);
+      const { bot } = await startFromBot(core, tool);
+      await confirmPlan(bot, send);
+      const { task_id: finished, run } = await tool("app_handoff", { instructions: "Finished work" }) as { task_id: string; run: number };
+      await tool("app_cancel_task", { task_id: finished, run });
+      const { task_id: running } = await tool("app_handoff", { instructions: "Running work" }) as { task_id: string };
+      await expect(tool(moveTool, { subBotId: bot.id, taskIds: [running, finished] })).rejects.toThrow(/running/i);
+      expect(core.agents.byHostBot(id, running)?.owner.botId).toBe(id);
+      expect(core.agents.byHostBot(id, finished)?.owner.botId).toBe(id);
     } finally { await core.shutdown(); }
   });
 });

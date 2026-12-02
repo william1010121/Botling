@@ -375,6 +375,44 @@ describe("Codex head: workflow tools", () => {
   });
 });
 
+describe("Codex project workflow tools", () => {
+  it.each([false, true])("mounts and routes tools only for the current project turn (%s)", async projectWorkflow => {
+    const session = new CodexSession(config({ projectWorkflow }));
+    const name = "app_workflow_start";
+    try {
+      session.start();
+      const initialized = new Out(session.receive(JSON.stringify({ id: 1, result: {} })));
+      const thread = initialized.writes.find(row => row.method === "thread/start");
+      expect(thread.params.dynamicTools.some((tool: { name: string }) => tool.name === name)).toBe(projectWorkflow);
+      session.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } }));
+      session.send("Coordinate");
+      session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+      function call(turnId: string, threadId = COORD) {
+        const message = JSON.parse(toolCall(name, {}, turnId));
+        message.params.threadId = threadId;
+        return new Out(session.receive(JSON.stringify(message)));
+      }
+      if (projectWorkflow) expect(call("t1").all).toContainEqual(expect.objectContaining({ kind: "browser", tool: name }));
+      else expect(call("t1").writes[0]?.result.success).toBe(false);
+      expect(call("stale").writes[0]?.result.success).toBe(false);
+      expect(call("t1", "worker-thread").writes[0]?.result.success).toBe(false);
+      session.interrupt();
+      expect(call("t1").writes[0]?.result.success).toBe(false);
+    } finally { await session.core.close(); }
+  });
+
+  it("upgrades regular project threads while accepting the original stamp for in-progress recovery", () => {
+    const threads = new CodexThreads(tempDir("project-workflow-threads"));
+    const session = "6A0B0000-0000-4000-8000-0000000000AA";
+    threads.markManaged("thread", session);
+    expect(threads.isManaged(session, "thread", { projectWorkflow: true })).toBe(false);
+    expect(threads.isManaged(session, "thread", { projectWorkflow: true, recovery: true })).toBe(true);
+    threads.markManaged("thread", session, true);
+    expect(threads.isManaged(session, "thread", { projectWorkflow: true })).toBe(true);
+    expect(threads.isManaged(session, "thread")).toBe(false);
+  });
+});
+
 describe("Codex head: app_read", () => {
   function fixture() {
     const parent = tempDir("codex-app-read");

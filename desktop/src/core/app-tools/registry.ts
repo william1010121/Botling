@@ -12,7 +12,11 @@
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 import { z } from "zod";
-import { WORKFLOW_FINISH_TOOL, WORKFLOW_PLAN_TOOL, WORKFLOW_SUMMARY_MAX_CHARS, WorkflowPlanArgs } from "../../contract/workflow";
+import {
+  PROJECT_WORKFLOW_TOOLS, WORKFLOW_FINISH_TOOL, WORKFLOW_HANDOFF_TOOL, WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_PLAN_TOOL,
+  WORKFLOW_START_TOOL, WORKFLOW_SUMMARY_MAX_CHARS, WorkflowHandoffArgs, WorkflowMoveWorkersArgs, WorkflowPlanArgs,
+  WorkflowStartToolArgs, type ProjectWorkflowTool,
+} from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 
 export type AppToolProvider = "claude" | "agy" | "codex";
@@ -34,6 +38,7 @@ export interface AppToolOptions {
   engines?: readonly string[];
   workflow?: boolean;
   workflowPlanning?: boolean;
+  projectWorkflow?: boolean;
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
@@ -342,6 +347,27 @@ const render = (provider: AppToolProvider, names: readonly AppToolName[], option
   return { name, description: form.description, inputSchema: { type: "object", properties, ...(form.required ? { required: [...form.required] } : {}), additionalProperties: false } };
 });
 
+const projectWorkflowTools: Record<ProjectWorkflowTool, McpTool> = {
+  [WORKFLOW_START_TOOL]: {
+    name: WORKFLOW_START_TOOL,
+    description: "Open a workflow for this project with a goal and optional coordinator engine. Returns subBotId and messageId. " +
+      "Use a UUID requestId and reuse it on retry. The coordinator proposes a plan and waits for the user to press Start.",
+    inputSchema: z.toJSONSchema(WorkflowStartToolArgs, { target: "draft-7", io: "input" }),
+  },
+  [WORKFLOW_MOVE_WORKERS_TOOL]: {
+    name: WORKFLOW_MOVE_WORKERS_TOOL,
+    description: "Move active app-managed workers you own into a workflow in this project after the user has pressed Start. " +
+      "Pass its subBotId and the taskIds from app_handoff. The workers keep running and report to the workflow coordinator.",
+    inputSchema: z.toJSONSchema(WorkflowMoveWorkersArgs, { target: "draft-7", io: "input" }),
+  },
+  [WORKFLOW_HANDOFF_TOOL]: {
+    name: WORKFLOW_HANDOFF_TOOL,
+    description: "Give a task to the coordinator of a workflow in this project after the user has pressed Start. " +
+      "Pass its subBotId, the task text, and a UUID requestId to reuse on retry. The coordinator decides how to carry it out.",
+    inputSchema: z.toJSONSchema(WorkflowHandoffArgs, { target: "draft-7", io: "input" }),
+  },
+};
+
 const planningTools: ReadonlySet<string> = new Set<AppToolName>([
   WORKFLOW_PLAN_TOOL, ...NOTE_READ_TOOL_NAMES, "app_read", "app_list_models", "app_component_usage",
   "app_browser_tabs", "app_browser_requests", "app_browser_extract",
@@ -351,7 +377,11 @@ export const workflowPlanningTool = (name: string): boolean => planningTools.has
 /** A provider's app tools, as MCP lists them. */
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
   const names = PROVIDER_TOOLS[provider];
-  if (!options.workflow || !capabilitiesOf(provider).appWorkers) return render(provider, names, options);
+  if (!capabilitiesOf(provider).appWorkers) return render(provider, names, options);
+  if (!options.workflow) {
+    const tools = render(provider, names, options);
+    return options.projectWorkflow ? [...tools, ...PROJECT_WORKFLOW_TOOLS.map(name => projectWorkflowTools[name])] : tools;
+  }
   const workflowTools = names.filter(name => name !== "app_routines" &&
     (!NOTE_TOOL_NAMES.includes(name) || NOTE_READ_TOOL_NAMES.includes(name)));
   const available: AppToolName[] = [...workflowTools, WORKFLOW_PLAN_TOOL, WORKFLOW_FINISH_TOOL];

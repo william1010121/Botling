@@ -1,5 +1,6 @@
 import { WORKFLOW_WORKER_LIMIT, workflowAwaitingReview, type WorkflowRun } from "../../contract/workflow";
 import { capabilitiesOf } from "../agent/capabilities";
+import type { AgentPort } from "../agent-registry";
 import type { AgentHead } from "./types";
 import type { Engine } from "../heads";
 import type { BotProfile } from "../store/workspace";
@@ -60,7 +61,7 @@ export function registerWorkflowWorkers(profile: BotProfile, engine: Engine, cor
   workers.set(profile.workflow, cores);
 }
 
-export function workflowWorkerPolicy(profile: BotProfile): WorkerCoreOptions["workflow"] {
+export function workflowWorkerPolicy(profile: BotProfile, agents?: Pick<AgentPort, "movedInRows">): WorkerCoreOptions["workflow"] {
   const workflow = profile.workflow;
   if (!workflow) return undefined;
   return {
@@ -70,7 +71,7 @@ export function workflowWorkerPolicy(profile: BotProfile): WorkerCoreOptions["wo
       if (workflowAwaitingReview(workflow)) return "Wait for the user to confirm the workflow plan.";
       const cores = workers.get(workflow);
       if (!cores?.size) return "Workflow worker capacity is unavailable.";
-      let active = 0;
+      let active = agents?.movedInRows().filter(row => row.status === "running").length ?? 0;
       for (const core of cores.values()) active += core.runningIds().length;
       if (active >= WORKFLOW_WORKER_LIMIT) return `This workflow already has ${WORKFLOW_WORKER_LIMIT} active workers.`;
     },
@@ -82,7 +83,9 @@ export function workflowEnding(workflow: WorkflowRun): boolean {
 }
 
 /** Serialize completion against other finish calls and against fresh or resumed worker runs. */
-export async function drainWorkflow(workflow: WorkflowRun, finish: () => Promise<void>, coordinatorExited = false): Promise<void> {
+export async function drainWorkflow(
+  workflow: WorkflowRun, finish: () => Promise<void>, coordinatorExited = false, stopAdopted?: () => Promise<boolean>[],
+): Promise<void> {
   if (finishing.has(workflow)) throw new Error("This workflow is already ending.");
   finishing.add(workflow);
   try {
@@ -91,6 +94,8 @@ export async function drainWorkflow(workflow: WorkflowRun, finish: () => Promise
     if (!coordinatorExited && stopped.some(result => result.status === "rejected" || !result.value)) {
       throw new Error("Workflow worker cleanup could not be confirmed.");
     }
+    const adopted = await Promise.allSettled(stopAdopted?.() ?? []);
+    if (adopted.some(result => result.status === "rejected" || !result.value)) throw new Error("Workflow worker cleanup could not be confirmed.");
     await finish();
   } finally {
     finishing.delete(workflow);

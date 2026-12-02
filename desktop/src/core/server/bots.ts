@@ -1,4 +1,4 @@
-import type { WorkflowCoordinator } from "../../contract/workflow";
+import { workflowAwaitingReview, type WorkflowCoordinator } from "../../contract/workflow";
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
 // `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
@@ -212,7 +212,9 @@ export class CoreBots {
       const last = bot?.lines().findLast((row) => row.role === "bot" && row.text.trim());
       const status = view?.problem || !view ? "unavailable" : view.working ? "working" : view.approvals ? "needs approval" : "idle";
       const workers = `${count("running")} running, ${count("completed")} completed, ${count("failed")} failed`;
-      return `- ${JSON.stringify(botName(sub.name))} (${status}): ${workers}${last ? `; ${JSON.stringify(firstLine(last.text).slice(0, 200))}` : ""}`;
+      const reference = `${JSON.stringify(botName(sub.name))} (subBotId=${JSON.stringify(sub.id)})`;
+      const confirmation = workflowAwaitingReview(sub.workflow) ? ", waiting for the user to press Start" : "";
+      return `- ${reference} (${status}${confirmation}): ${workers}${last ? `; ${JSON.stringify(firstLine(last.text).slice(0, 200))}` : ""}`;
     });
     return [progress, workflows.length ? `${appNote("Active workflows")}\n${workflows.join("\n")}` : ""].filter(Boolean).join("\n\n");
   }

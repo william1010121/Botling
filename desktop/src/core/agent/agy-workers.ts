@@ -321,6 +321,7 @@ export class AgyWorkers {
     if(this.core.get(id)?.cleanup==='failed')throw new Error(CLEANUP_INCOMPLETE);
     return true;
   }
+  cancelManaged(id: string): Promise<boolean> { return this.core.cancelManaged(id); }
   /** workers.ts `setWorkerOwner`. */
   setOwner(id:string,owner:WorkerOwner|null):WorkerOwnerResult{return this.core.setWorkerOwner(id,owner);}
   /** The coordinator's app tools (agy-mcp.ts). A call on an existing task names its engine (if at all) and current run. */
@@ -378,6 +379,7 @@ export function agyWorkerHost(workers:()=>AgyWorkers|undefined):WorkerHost{
     listWorkers:()=>workers()?.list()??[],
     sendToWorker:(id,text):WorkerSendResult|Promise<WorkerSendResult>=>workers()?.continueTask(id,text)??{ok:false,reason:'This Antigravity head has no workers.'},
     stopWorker:async id=>(await workers()?.cancelTask(id))??false,
+    cancelManaged:async id=>(await workers()?.cancelManaged(id))??false,
     setWorkerOwner:(id,owner)=>workers()?.setOwner(id,owner)??{ok:false,reason:'This Antigravity head has no workers.'},
     answer:(id,allow,input,message)=>workers()?.answer(id,allow,input,message)??false,
     close:async()=>{await workers()?.close();},

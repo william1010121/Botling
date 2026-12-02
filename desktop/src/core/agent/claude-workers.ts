@@ -585,6 +585,7 @@ export class ClaudeWorkers implements WorkerHost {
   /** `via`: the plugin that sends (plugin-workers.ts): the words reach the worker with a line that says so. */
   sendToWorker(id: string, words: string, via?: StartedBy): WorkerSendResult | Promise<WorkerSendResult> { return this.core.sendToWorker(id, words, "owner", via); }
   stopWorker(id: string): Promise<boolean> { return this.core.stopWorker(id); }
+  cancelManaged(id: string): Promise<boolean> { return this.core.cancelManaged(id); }
   /** settings.json's `claudeWorkerLimit` changed: a raised limit lets waiting workers start now. */
   slotsChanged(): void { this.core.slotsChanged(); }
   /** workers.ts `setWorkerOwner`: a report still waiting for the coordinator goes to the owner instead. */
