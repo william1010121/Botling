@@ -117,3 +117,39 @@ it("caps the tick margin at 40% of the drawn width and keeps the full labels in 
     expect(left).toBeLessThanOrEqual(width * 0.4);
   }, width);
 });
+
+it("places both labels from the saved chat donut outside the ring in horizontal text", async () => {
+  const source = '{"data":[{"type":"pie","hole":0.55,"labels":["Claude 工作階段暫存","其他專案暫存"],"values":[3.99,4.18],"textinfo":"label+value"}],"layout":{"title":{"text":"/private/tmp 用量（共 8.17 GiB）"},"showlegend":false}}';
+  const parsed = parsePlot(source);
+  if (!parsed.ok) throw new Error("Could not prepare saved donut");
+  expect(parsed.figure.title).toBe("/private/tmp 用量（共 8.17 GiB）");
+  expect(JSON.parse(parsed.figure.json).data[0]).toMatchObject({ textposition: "outside", automargin: true });
+
+  const { data, layout } = JSON.parse(source);
+  // jsdom has no font layout. Chromium verifies the automatic margins separately.
+  await exportChart(data, { ...layout, margin: { autoexpand: false } }, (svg) => {
+    const text = [...svg.querySelectorAll(".pielayer .slice text")];
+    expect(text).toHaveLength(2);
+    expect(text.map(label => label.textContent)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/Claude 工作階段暫存\s*3\.99/),
+      expect.stringMatching(/其他專案暫存\s*4\.18/),
+    ]));
+    for (const label of text) expect(label.getAttribute("transform")).not.toMatch(/rotate\(/);
+  });
+});
+
+it("keeps explicit pie placement and hidden text and leaves other traces alone", () => {
+  const pie = { type: "pie", values: [2, 3] };
+  const data = [
+    { ...pie, textposition: "inside", insidetextorientation: "radial" },
+    { ...pie, textposition: ["inside", "none"] },
+    { ...pie, textposition: "auto" },
+    { ...pie, insidetextorientation: "tangential" },
+    { ...pie, textposition: "none" },
+    { ...pie, textinfo: "none" },
+    { type: "treemap", labels: ["A"], parents: [""] },
+  ];
+  const parsed = parsePlot(JSON.stringify({ data, layout: {} }));
+  if (!parsed.ok) throw new Error("Could not prepare explicit trace options");
+  expect(JSON.parse(parsed.figure.json).data).toEqual(data);
+});

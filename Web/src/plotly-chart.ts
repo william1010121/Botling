@@ -29,6 +29,13 @@ export function parsePlot(source: string): PlotParse {
   try {
     const { data, layout } = JSON.parse(preparePlotlyFigure(source));
     if (data.length > 12) return { ok: false, reason: "shape" };
+    // Plotly's automatic placement can rotate slice labels. Outside labels are horizontal.
+    for (const trace of data) {
+      if (trace.type !== "pie" || trace.textinfo === "none" ||
+          Object.hasOwn(trace, "textposition") || Object.hasOwn(trace, "insidetextorientation")) continue;
+      trace.textposition = "outside";
+      trace.automargin ??= true;
+    }
     const title = label(layout.title);
     const subtitle = label(object(layout.title)?.subtitle ?? layout.subtitle);
     delete layout.title;
