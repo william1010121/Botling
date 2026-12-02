@@ -191,9 +191,10 @@ it("prints only the four nonzero values on the saved stacked bar segments", asyn
   const { data, layout } = savedStackedBar;
   await exportChart(data, layout, (svg) => {
     const traces = [...svg.querySelectorAll(".barlayer .trace")];
-    const values = traces.map(trace => [...trace.querySelectorAll(".point text.bartext-inside")].map(text => text.textContent));
-    expect(values).toEqual([["4.87"], ["5.31"], ["3.36", "0.94"]]);
-    expect(svg.querySelectorAll(".barlayer text.bartext")).toHaveLength(4);
+    const labels = traces.map(trace => [...trace.querySelectorAll(".point text.bartext")]);
+    expect(labels.map(group => group.map(text => text.textContent))).toEqual([["4.87"], ["5.31"], ["3.36", "0.94"]]);
+    for (const text of labels.flat()) expect(text.getAttribute("transform")).not.toMatch(/rotate\(/);
+    expect([...svg.querySelectorAll("text.bartext-outside")].map(text => text.textContent)).toEqual(["3.36", "0.94"]);
   }, 640);
 });
 
@@ -221,4 +222,15 @@ it("preserves explicit stacked bar legend and label settings", async () => {
     expect([...svg.querySelectorAll(".legendtext")].map(text => text.textContent).sort())
       .toEqual(["MP4 快照", "其他"]);
   });
+});
+
+it("preserves an explicit stacked bar label angle and right margin", () => {
+  const [sqlite, ...other] = savedStackedBar.data;
+  const data = [{ ...sqlite, textangle: -45 }, ...other];
+  const layout = { ...savedStackedBar.layout, margin: { r: 48 } };
+  const parsed = parsePlot(JSON.stringify({ data, layout }));
+  if (!parsed.ok) throw new Error("Could not prepare the angled stacked bar");
+  const prepared = JSON.parse(parsed.figure.json);
+  expect(prepared.data[0]).toMatchObject({ textangle: -45, textposition: "auto", text: ["4.87", ""] });
+  expect(prepared.layout.margin.r).toBe(48);
 });

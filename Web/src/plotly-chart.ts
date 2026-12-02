@@ -39,17 +39,27 @@ function defaultStackedBarLabels(data: Record<string, unknown>[], layout: Record
     }
   }
 
+  let needsLabelMargin = false;
   for (const trace of data) {
     if (Object.hasOwn(trace, "text") || Object.hasOwn(trace, "texttemplate") || Object.hasOwn(trace, "textposition")) continue;
     const values = trace.x;
     if (!Array.isArray(values) || !values.every(value => typeof value === "number" && Number.isFinite(value))) continue;
     trace.text = values.map(value => value === 0 ? "" : String(value));
-    trace.textposition = "auto";
+    if (Object.hasOwn(trace, "textangle")) {
+      trace.textposition = "auto";
+    } else {
+      trace.textangle = 0;
+      // Plotly keeps interior stack labels inside and places the terminal label beyond the bar.
+      trace.textposition = "outside";
+      needsLabelMargin = true;
+    }
     trace.insidetextanchor ??= "middle";
     if (!Object.hasOwn(trace, "textfont") && !Object.hasOwn(trace, "insidetextfont")) {
       trace.insidetextfont = { shadow: "auto" };
     }
   }
+  // Leave room beyond the longest bar for a short numeric label.
+  if (needsLabelMargin) layout.margin = { r: 36, ...object(layout.margin) };
 }
 
 export function parsePlot(source: string): PlotParse {
