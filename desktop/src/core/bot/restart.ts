@@ -6,7 +6,7 @@
 // of `core/bot/context.ts`: the moved bodies are what they were in `Bot` and say `this.owner`, `this.head`, `this.next()`;
 // the BRIDGE BLOCK below is every name it borrows, one forwarder each: the shared names through `ctx`, `Bot`'s own through
 // `host`. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
-import { workflowStartState } from "../../contract/workflow";
+import { workflowRecoveryPaused, workflowStartState } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
@@ -32,6 +32,7 @@ import type { SubagentBook } from "../subagents";
 
 function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
+    ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
     ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}) };
 }
 
@@ -356,7 +357,7 @@ export class BotRestart {
       const sessionId = bot.session.started ? bot.session.sessionId : null;
       if (!sessionId && !queued.length) continue;
       // Only a head that was at work is told to carry on.
-      const carryOn = cutOff && launch !== "ready" && launch !== "attempted" && !!sessionId &&
+      const carryOn = cutOff && launch !== "ready" && !workflowRecoveryPaused(workflow) && !!sessionId &&
         (bot.engine === this.engine || !!bot.head?.running);
       entries.push({ botId: this.owner.id, engine: bot.engine, sessionId, continue: carryOn, queued, ...(bot.turn?.plugin ? { plugin: bot.turn.plugin } : {}) });
     }
@@ -395,7 +396,7 @@ export class BotRestart {
       const start = active && workflowStartState(workflow, turn?.userId);
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
       const blocked = start === "ready" ? "Retry Workflow start from the plan."
-        : start === "attempted" ? "Workflow start is unconfirmed. Review the original coordinator chat before continuing."
+        : start === "attempted" || workflowRecoveryPaused(workflow) ? "Workflow start is unconfirmed. Review the original coordinator chat before continuing."
         : bot.readOnly ? "The conversation store is read-only."
         : bot.settings?.retiringHead ? "The previous head's process tree had not finished. Reconcile the handoff before continuing."
         : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
@@ -449,6 +450,7 @@ export class BotRestart {
         const turn = bot.newTurn(userId ? saved.origin as Origin : saved.origin === "user" ? "app" : saved.origin as Origin, saved.words, userId);
         turn.id = saved.turnId; turn.messageId = saved.messageId; turn.handoffId = saved.handoffId; turn.conducted = saved.conducted;
         Object.assign(turn, restoredRoutine(saved));
+        if (saved.automaticRecovery === true) turn.automaticRecovery = true;
         if (saved.plugin) turn.plugin = saved.plugin;
         bot.turns.enqueue(turn);
       }
@@ -468,7 +470,9 @@ export class BotRestart {
     const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process" && r.engineData.restartSafe!==false).map(r=>r.id)];
     const nativeContext=entry.nativeChildren?.length?nativeRestartContext(entry.nativeChildren,{cwd:entry.nativeCwd??bot.commandFolder,configDir:entry.nativeConfigDir,sessionId:entry.sessionId!}):"";
     const pending: Turn[] = [];
-    if (entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || entry.providerTurnId?.trim())) {
+    const unresolved = workflowRecoveryPaused(bot.profile.workflow) ||
+      workflowStartState(bot.profile.workflow, entry.userId) === "attempted";
+    if (!unresolved && entry.continue && (!HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn || entry.providerTurnId?.trim())) {
       const turn=bot.newTurn(entry.userId ? "user" : "app",RESTART_NOTE+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
         +(ownWorkers.length ? "\nApp worker task IDs interrupted by the restart (nothing was replayed; continue any that are still needed with app_send_message to the same task_id, do not create replacements): "+ownWorkers.join(", ") : ""),entry.userId??null);
       turn.handoffId=entry.handoffId??null;
@@ -483,6 +487,7 @@ export class BotRestart {
       const turn=bot.newTurn(saved.origin as Origin,saved.words,saved.userId);
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
       Object.assign(turn, restoredRoutine(saved));
+      if (saved.automaticRecovery === true) turn.automaticRecovery = true;
       if(saved.plugin)turn.plugin=saved.plugin;
       pending.push(turn);
     }
@@ -512,14 +517,19 @@ export class BotRestart {
         if (cut) bot.delivery.queueNote(cut);
         this.log(`core swap: ${entry.engine} resumes session ${entry.sessionId}${entry.continue ? " and carries on" : ""}`);
       }
-      if (bot && entry.continue && entry.sessionId) this.deliverTo(entry.engine, CONTINUE_NOTE, null, { origin: "app", ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+      if (bot && entry.continue && entry.sessionId && !workflowRecoveryPaused(bot.profile.workflow)) {
+        this.deliverTo(entry.engine, CONTINUE_NOTE, null, { origin: "app", ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+      }
       for (const turn of entry.queued) {
         // A queued routine names its own recipient even when its former queue owner is gone.
         if (!bot && !turn.routineEngine) continue;
         const origin = (["user", "app", "background"] as string[]).includes(turn.origin) ? turn.origin as Origin : "app";
         const userId = turn.userId && this.owner.records.some((record) => record.id === turn.userId) ? turn.userId : null;
         try {
-          this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, { ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) });
+          this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, {
+            ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin,
+            ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
+          });
         } catch (error) {
           if (!turn.routineEngine) throw error;
           this.log(`core swap: routine for ${turn.routineEngine} could not be restored: ${(error as Error).message}`);

@@ -790,7 +790,7 @@ describe("workflow coordinator controls", () => {
       const finish = tool("app_workflow_finish", { summary: "Read both results." });
       try {
         await Promise.race([entered.promise, finish]);
-        await expect(send(control)).rejects.toMatchObject({ code: "conflict" });
+        await expect(Promise.resolve().then(() => send(control))).rejects.toMatchObject({ code: "conflict" });
       } finally {
         release.resolve();
         await finish;
@@ -811,9 +811,9 @@ describe("workflow coordinator controls", () => {
     const { bot, parent, core, send, tool } = await activeWorkflow();
     const control = { type: "workflow.control", botId: parent.id, subBotId: bot.id, action: "continue" };
     try {
-      await expect(send(control)).rejects.toMatchObject({ code: "conflict" });
+      await expect(Promise.resolve().then(() => send(control))).rejects.toMatchObject({ code: "conflict" });
       await tool("app_workflow_finish", { summary: "Finished." });
-      await expect(send(control)).rejects.toMatchObject({ code: "conflict" });
+      await expect(Promise.resolve().then(() => send(control))).rejects.toMatchObject({ code: "conflict" });
       expect(bot.profile.workflow?.outcome).toBe("completed");
     } finally { await core.shutdown(); }
   });
@@ -943,14 +943,24 @@ describe("head network recovery", () => {
     } finally { await core.shutdown(); }
   });
 
-  it.each([[true, false], [true, true], [false, false]])("resumes a network-lost coordinator and keeps app workers (open turn: %s, silent exit: %s)", async (open, silent) => {
-    const { bot, head, turn, parent, core, tool } = await activeWorkflow();
+  it.each([
+    { open: true, silent: false, legacy: false }, { open: true, silent: true, legacy: false },
+    { open: false, silent: false, legacy: false }, { open: true, silent: false, legacy: true },
+  ])("resumes an established coordinator and keeps app workers ($open, $silent, legacy $legacy)", async ({ open, silent, legacy }) => {
+    const { bot, head, turn, parent, core, tool, send } = await activeWorkflow();
     try {
       const handlers = Reflect.get(head, "handlers") as HeadHandlers;
       const sessionId = bot.session.sessionId;
       handlers.onItem({ kind: "init", sessionId });
       await tool("app_handoff", { name: "Compare", instructions: "Read results." });
-      if (!open) bot.finishTurn(turn, "done");
+      bot.finishTurn(turn, "done");
+      await turn.done;
+      expect(bot.profile.workflow?.review).toMatchObject({ state: "approved", launch: "settled" });
+      if (legacy) delete bot.profile.workflow!.review;
+      if (open) {
+        await send({ type: "chat.send", botId: bot.id, text: "Proceed to the next reports." });
+        await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      }
       expect(!!bot.turn?.open).toBe(open);
       const workers = bot.claudeWorkerHost!.core;
       const cancel = vi.spyOn(workers, "cancelManaged");
@@ -966,6 +976,150 @@ describe("head network recovery", () => {
       expect(parent.lines().find(line => line.workflow)?.workflow?.snapshot).toBeUndefined();
       expect(cancel).not.toHaveBeenCalled();
       expect(bot.view().subagentRows).toContainEqual(expect.objectContaining({ title: "Compare", status: "running" }));
+    } finally { await core.shutdown(); }
+  });
+});
+
+describe("uncertain Workflow launch recovery", () => {
+  it.each(["connection result", "network exit", "passing API error"] as const)("does not dispatch new work after %s", async mode => {
+    const { bot, head, core } = await activeWorkflow();
+    const sessionId = bot.session.sessionId;
+    vi.stubEnv("BOTLING_API_RETRY_MS", "10");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const handlers = Reflect.get(head, "handlers") as HeadHandlers;
+      handlers.onItem({ kind: "init", sessionId: bot.session.sessionId });
+      if (mode === "network exit") {
+        Reflect.apply(Reflect.get(head, "finish"), head, [false, "API Error: Connection refused (ECONNREFUSED)"]);
+      } else {
+        if (mode === "connection result") handlers.onItem({ kind: "connectionLost", parent: null });
+        handlers.onItem({ kind: "result", ok: false, subtype: "success", text: "", error: "provider unavailable",
+          ...(mode === "passing API error" ? { apiPassing: true } : {}) });
+      }
+      bot.networkRestored();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(head.send).toHaveBeenCalledTimes(1);
+      expect(bot.session.sessionId).toBe(sessionId);
+      if (bot.head !== head) expect(bot.head?.send).toBeUndefined();
+      expect(bot.turn).toBeNull();
+      expect(bot.outage).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await core.shutdown();
+    }
+  });
+
+  it("drops an API retry timer when launch becomes uncertain before it fires", async () => {
+    const { bot, head, turn, core } = await activeWorkflow();
+    const workflow = bot.profile.workflow!;
+    const attempted = workflow.review!;
+    vi.stubEnv("BOTLING_API_RETRY_MS", "10");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      workflow.review = { ...attempted, launch: "settled" } as typeof attempted;
+      expect(bot.progress.retryApiLater(turn)).toBe(true);
+      workflow.review = attempted;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(head.send).toHaveBeenCalledTimes(1);
+      expect(bot.turn).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await core.shutdown();
+    }
+  });
+
+  it("drops recovery already admitted when launch becomes uncertain before send", async () => {
+    const { bot, head, turn, core } = await activeWorkflow();
+    const workflow = bot.profile.workflow!;
+    const attempted = workflow.review!;
+    try {
+      bot.finishTurn(turn, "failed", "Fixture failure");
+      workflow.review = { ...attempted, launch: "settled" } as typeof attempted;
+      const drain = deferred();
+      bot.turns.draining = { ...drain, head };
+      bot.progress.recordOutage({ turnFailed: true });
+      bot.networkRestored();
+      const queued = bot.queue[0];
+      expect(queued).toMatchObject({ origin: "app", sent: false });
+      workflow.review = attempted;
+      bot.turns.draining = null;
+      drain.resolve();
+      bot.next();
+      await vi.waitFor(() => expect(bot.turn === null || bot.turn.sent).toBe(true));
+      expect(head.send).toHaveBeenCalledTimes(1);
+    } finally { await core.shutdown(); }
+  });
+
+  it("rechecks automatic recovery after an asynchronous head reconfiguration", async () => {
+    const { bot, head, turn, core } = await activeWorkflow();
+    const workflow = bot.profile.workflow!;
+    const attempted = workflow.review!;
+    const applying = deferred<boolean>();
+    try {
+      bot.finishTurn(turn, "failed", "Fixture failure");
+      workflow.review = { ...attempted, launch: "settled" } as typeof attempted;
+      bot.restarts.modelSettingsPending = true;
+      const switchInPlace = vi.spyOn(bot.headRun, "switchInPlace").mockReturnValueOnce(applying.promise);
+      bot.progress.recordOutage({ turnFailed: true });
+      bot.networkRestored();
+      expect(switchInPlace).toHaveBeenCalledOnce();
+      const recovery = bot.turn!;
+      expect(recovery.sent).toBe(false);
+      workflow.review = attempted;
+      bot.restarts.modelSettingsPending = false;
+      applying.resolve(true);
+      await expect(recovery.done).resolves.toBe("failed");
+      expect(head.send).toHaveBeenCalledTimes(1);
+    } finally {
+      applying.resolve(false);
+      await core.shutdown();
+    }
+  });
+
+  it("requires explicit review of the same plan and restores recovery for later work", async () => {
+    const { bot, head, turn, core, parent, send, dataDir } = await activeWorkflow();
+    const planId = turn.userId!;
+    const control = { type: "workflow.control", botId: parent.id, subBotId: bot.id, action: "reconcile", planId };
+    try {
+      await expect(Promise.resolve().then(() => send(control))).rejects.toMatchObject({ code: "conflict" });
+      bot.finishTurn(turn, "failed", "Provider outcome unknown");
+      await send({ type: "chat.send", botId: bot.id, text: "What did you already do?" });
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      bot.finishTurn(bot.turn!, "done");
+      expect(bot.profile.workflow?.review).toMatchObject({ state: "approved", launch: "attempted" });
+      await expect(send({ ...control, planId: randomUUID() })).rejects.toMatchObject({ code: "conflict" });
+      await expect(send({ ...control, botId: bot.id })).rejects.toMatchObject({ code: "not_found" });
+      const sends = vi.mocked(head.send).mock.calls.length;
+      const file = Layout.projectsFile(dataDir);
+      renameSync(file, file + ".original");
+      mkdirSync(file);
+      try {
+        await expect(send(control)).rejects.toThrow();
+        expect(bot.profile.workflow?.review).not.toHaveProperty("reconciled");
+        expect(head.send).toHaveBeenCalledTimes(sends);
+      } finally {
+        rmdirSync(file);
+        renameSync(file + ".original", file);
+      }
+      await expect(Promise.all([send(control), send(control)])).resolves.toEqual([{ ok: true }, { ok: true }]);
+      expect(head.send).toHaveBeenCalledTimes(sends);
+      expect(loadProjects(dataDir).projects.find(row => row.id === bot.id)?.workflow?.review)
+        .toMatchObject({ state: "approved", launch: "attempted", reconciled: true });
+      await send({ type: "chat.send", botId: bot.id, text: "Continue only the pending check." });
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      bot.headRun.sessionStarted();
+      expect(bot.swapEntries(true)).toContainEqual(expect.objectContaining({ continue: true }));
+      const failed = bot.turn!;
+      const restore = bot.progress.networkRestored.bind(bot.progress);
+      const handlers = Reflect.get(head, "handlers") as HeadHandlers;
+      handlers.onItem({ kind: "connectionLost", parent: null });
+      handlers.onItem({ kind: "result", ok: false, subtype: "success", text: "", error: "provider unavailable" });
+      await failed.done;
+      restore();
+      expect(head.send).toHaveBeenCalledTimes(sends + 2);
+      expect(vi.mocked(head.send).mock.calls.filter(([, id]) => id === planId)).toHaveLength(1);
     } finally { await core.shutdown(); }
   });
 });

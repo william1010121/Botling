@@ -293,6 +293,18 @@ export async function controlWorkflow(
   if (workflowEnding(workflow)) throw new ContractError("conflict", "This workflow is ending.");
   if (cmd.action === "begin") {
     beginWorkflow(host, bot, workflow, cmd.planId);
+  } else if (cmd.action === "reconcile") {
+    const review = workflow.review;
+    if (review?.state !== "approved" || review.launch !== "attempted" || review.plan.id !== cmd.planId) {
+      throw new ContractError("conflict", "This Workflow start is no longer awaiting reconciliation.");
+    }
+    if (review.reconciled) return { ok: true };
+    if (workflow.outcome === "stopped" || workflow.outcome === "completed" ||
+      [bot, ...bot.peers].some(member => member.turn || member.queue.length)) {
+      throw new ContractError("conflict", "Wait for the coordinator to stop working before confirming your review.");
+    }
+    for (const member of [bot, ...bot.peers]) member.progress.discardAutomaticRecovery();
+    saveReview(host, bot, workflow, { ...review, reconciled: true });
   } else if (cmd.action === "remove") {
     if (workflow.endedAt === undefined) throw new ContractError("conflict", "Only an ended workflow can be removed.");
     await removeWorkflow(host, bot, workflow);

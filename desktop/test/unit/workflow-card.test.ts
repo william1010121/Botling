@@ -152,3 +152,31 @@ it("scopes /workflow to a leading complete slash command", () => {
   expect(workflowGoal("/workflows hello")).toBeUndefined();
   expect(workflowGoal("talk about /workflow hello")).toBeUndefined();
 });
+
+it("sends versioned reconciliation from the 5D dock and clears the action after review", () => {
+  const plan = { id: "483f7122-52ae-48ec-a44a-b0761400ce45", steps: [{ title: "Verify", description: "Check status", engine: "claude" as const }] };
+  const parent = "parent";
+  const child: BotView = { id: "child", parent, name: "Compare", role: "bot", avatar: "square", folder: "/work",
+    phase: "asleep", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
+  const row = (reconciled?: true): BotView => ({ ...child,
+    workflow: { startedAt: 1, review: { state: "approved", launch: "attempted", plan, reconciled } },
+  });
+  const record = { name: child.name, subBotId: child.id };
+  const view = (bot: BotView) => workflowCardView(record, "", 1, parent, [bot]);
+  const host = document.createElement("div");
+  const dock = new WorkflowDock(host);
+  const sentBefore = sent.length;
+  try {
+    const uncertain = view(row());
+    expect(uncertain).toMatchObject({ state: "start-uncertain", reconciliationPlanId: plan.id });
+    dock.show(parent, [{ id: child.id, name: child.name, state: "start-uncertain", workers: [], reconciliationPlanId: uncertain.reconciliationPlanId }]);
+    host.querySelector<HTMLButtonElement>("button[aria-label='Reviewed · Enable recovery']")!.click();
+    expect(sent.at(-1)).toEqual({ type: "workflowControl", botID: parent, coordinatorID: child.id, action: "reconcile", planId: plan.id });
+    const reviewed = view(row(true));
+    expect(reviewed.state).toBe("idle");
+    expect(reviewed.reconciliationPlanId).toBeUndefined();
+    expect(workflowCard(reviewed).textContent).not.toContain("Start unconfirmed");
+  } finally {
+    sent.splice(sentBefore);
+  }
+});

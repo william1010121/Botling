@@ -407,7 +407,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           if (!item) return;
           if (action.type === "workflowOpen") {
             if (paced("workflow.open")) handlers.current.onOpenChat?.(item.id);
-          } else if (action.action === "stop" || (action.action === "begin" && item.confirmation && !item.confirmation.busy)) {
+          } else if (action.action === "stop" || action.action === "reconcile" ||
+            (action.action === "begin" && item.confirmation && !item.confirmation.busy)) {
             sendWorkflowControl({
               type: "workflow.control", botId: chat.botId, subBotId: item.id, action: action.action, planId: action.planId,
             });

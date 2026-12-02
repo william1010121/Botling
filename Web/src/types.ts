@@ -478,7 +478,7 @@ export type Action =
   | { type: "openSource"; messageID: string }
   | { type: "workflowCard"; botID: string; messageID: string; action: "open" | "stop" | "continue" | "remove" }
   | { type: "workflowOpen"; botID: string; coordinatorID: string }
-  | { type: "workflowControl"; botID: string; coordinatorID: string; action: "stop" | "begin"; planId?: string }
+  | { type: "workflowControl"; botID: string; coordinatorID: string; action: "stop" | "begin" | "reconcile"; planId?: string }
   | { type: "openSubagent"; id: string }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }

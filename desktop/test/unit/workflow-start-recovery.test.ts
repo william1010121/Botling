@@ -72,6 +72,15 @@ it.each(["after approval write", "after dispatch claim", "after provider receipt
     if (cut === "after approval write") {
       await until(() => rows().find(row => row.kind === "begin"), { what: "retry reaching the provider" });
     }
+    if (cut === "after provider receipt") {
+      const reconcile = { ...command, action: "reconcile" };
+      await expect(core.call(reconcile)).resolves.toEqual({ ok: true });
+      await core.kill();
+      core = new CoreHarness(data, env);
+      await expect(core.call(reconcile)).resolves.toEqual({ ok: true });
+      expect((await snapshot()).workflow?.review).toMatchObject({ state: "approved", launch: "attempted", reconciled: true });
+      await core.call(command);
+    }
     await core.kill();
     expect(rows().filter(row => row.kind === "begin")).toEqual(cut === "after dispatch claim"
       ? [] : [{ kind: "begin", uuid: review.plan.id }]);

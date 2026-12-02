@@ -6,6 +6,8 @@ import type { BotProfile } from "../store/workspace";
 import type { WorkerCore, WorkerCoreOptions } from "../worker-core";
 
 const workers = new WeakMap<WorkflowRun, Map<Engine, WorkerCore>>();
+export const WORKFLOW_RECOVERY_PAUSED = "Workflow start is unconfirmed. Review the coordinator chat before enabling recovery.";
+
 const finishing = new WeakSet<WorkflowRun>();
 
 type ForkIntent = { source(engine: Engine, cwd: string): string | undefined; userId: string; goal: string };

@@ -1,7 +1,8 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
-import { workflowForkGoal, workflowTurnNote } from "./workflow";
+import { workflowRecoveryPaused } from "../../contract/workflow";
+import { WORKFLOW_RECOVERY_PAUSED, workflowForkGoal, workflowTurnNote } from "./workflow";
 import { capabilitiesOf } from "../agent/capabilities";
 import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
@@ -89,6 +90,10 @@ export class BotDelivery {
     // A stopped turn's head may still be ending it: its result line must not land in this turn.
     while (this.draining) await this.draining.promise;
     if (this.turn !== turn || !turn.open) return;
+    if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) {
+      this.finishTurn(turn, "failed", WORKFLOW_RECOVERY_PAUSED);
+      return;
+    }
     const old = this.head;
     let restarted: { told: string; shown: string } | null = null;
     // The restart waiting was only for plugins, and they came back to what its session has (`restartWaiting`).
@@ -172,6 +177,7 @@ export class BotDelivery {
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
       const images = this.turnImages(turn);
+      if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) throw new Error(WORKFLOW_RECOVERY_PAUSED);
       this.options.workflowStartClaim?.(this.host, turn.userId);
       head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images);
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }

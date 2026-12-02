@@ -16,7 +16,7 @@ import type { BotContext } from "./context";
 import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
-type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds };
+type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery">> & { ids?: PresetTurnIds };
 
 export class BotGroup {
   /** App-owned peers keyed by engine (on the conversation owner only). */
@@ -216,6 +216,7 @@ export class BotGroup {
     if (extra.plugin) turn.plugin = extra.plugin;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;
+    if (extra.automaticRecovery) turn.automaticRecovery = true;
     if (extra.conducted) turn.conducted = true;
     if (extra.handoffId) turn.handoffId = extra.handoffId;
     if (extra.about) turn.about = extra.about;

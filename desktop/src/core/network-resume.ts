@@ -45,9 +45,9 @@ export function isConnectionLoss(line: Record<string, unknown>): boolean {
 }
 
 /** The chat line when a run fails this way. */
-export function lostText(detail: string): string {
+export function lostText(detail: string, recover = true): string {
   const trimmed = detail.trim();
-  return `${NETWORK_LABEL}：連不上 Claude（${trimmed || "connection lost"}）。網路恢復後會自動接著做。`;
+  return `${NETWORK_LABEL}：連不上 Claude（${trimmed || "connection lost"}）。${recover ? "網路恢復後會自動接著做。" : ""}`;
 }
 
 export type ResumeMode = "carryOn" | "restartSubagents";

@@ -14,6 +14,7 @@ export interface WorkflowCardView {
   state: "planning" | "confirm" | "retry-start" | "start-uncertain" | "idle" | "running" | "waiting" | "done" | "failed" | "stopped" | "unavailable";
   available: boolean;
   confirmation?: WorkflowConfirmation;
+  reconciliationPlanId?: string;
   startedAt: number;
   endedAt?: number;
   latest?: string;
@@ -24,6 +25,7 @@ export interface WorkflowCardView {
 export interface WorkflowCardHandlers {
   open?(): void;
   begin?(planId: string): void;
+  reconcile?(planId: string): void;
   stop?(): void;
   resume?(): void;
   remove?(): void;
@@ -36,6 +38,7 @@ export interface WorkflowDockItem {
   name: string;
   state: Exclude<WorkflowCardView["state"], "done" | "stopped" | "unavailable">;
   confirmation?: WorkflowConfirmation;
+  reconciliationPlanId?: string;
   workers: readonly WorkflowWorker[];
 }
 
@@ -123,9 +126,10 @@ function planActions(confirmation: WorkflowConfirmation, handlers: WorkflowCardH
 export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandlers = {}): HTMLElement {
   const actions: HTMLElement[] = [];
   const ended = view.endedAt !== undefined;
+  const reconcile = view.reconciliationPlanId;
   if (view.available && !view.confirmation) {
     if (handlers.open) actions.push(iconButton("message", t("workflow.card.open"), handlers.open));
-    if (view.state === "failed" && handlers.resume) actions.push(iconButton("play", t("workflow.card.resume"), handlers.resume));
+    if (view.state === "failed" && handlers.resume && !reconcile) actions.push(iconButton("play", t("workflow.card.resume"), handlers.resume));
     if (ended && handlers.remove) actions.push(iconButton("close", t("workflow.card.remove"), handlers.remove));
     if (!ended && handlers.stop) actions.push(iconButton("stop", t("workflow.card.stop"), handlers.stop));
   }
@@ -135,13 +139,14 @@ export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandl
     latest.title = view.latest;
     body.push(latest);
   }
-  if (view.state === "start-uncertain") body.push(el("div", "wfc-plan-description", t("workflow.plan.reconcile")));
+  if (reconcile) body.push(el("div", "wfc-plan-description", t("workflow.plan.reconcile")));
   if (view.summary) body.push(el("div", "wfc-summary", view.summary));
   const card = inlineCard({
     kind: "workflow", icon: "workflow", title: view.name, actions, body,
     state: cardStates[view.state], statusText: t(`workflow.card.${view.state}`),
     statusIcon: view.state === "waiting" || view.state === "confirm" ? "choices" : undefined,
-    buttons: view.available && view.confirmation ? planActions(view.confirmation, handlers) : undefined,
+    buttons: view.available && view.confirmation ? planActions(view.confirmation, handlers)
+      : reconcile && handlers.reconcile ? [cardButton({ text: t("workflow.plan.reconciled"), onClick: () => handlers.reconcile?.(reconcile) })] : undefined,
     sub: elapsed(view.startedAt, view.endedAt ?? (view.state === "unavailable" ? view.startedAt : undefined)),
   });
   card.dataset.workflowState = view.state;
@@ -273,8 +278,6 @@ export class WorkflowDock {
       buttons.forEach((button, index) => { button.dataset.workflowFocus = `plan:${item.id}:${index}`; });
       actions.append(...buttons);
       details.append(planSteps(item.confirmation.plan), actions);
-    } else if (item.state === "start-uncertain") {
-      details.append(el("div", "wfc-plan-description", t("workflow.plan.reconcile")));
     } else if (item.workers.length) {
       const steps = el("ul", "workflow-dock-steps");
       for (const worker of item.workers) {
@@ -283,6 +286,17 @@ export class WorkflowDock {
         steps.append(row);
       }
       details.append(steps);
+    }
+    if (item.reconciliationPlanId) {
+      const planId = item.reconciliationPlanId;
+      const actions = el("div", "workflow-dock-actions");
+      const button = cardButton({
+        text: t("workflow.plan.reconciled"),
+        onClick: () => post({ type: "workflowControl", botID: this.botId, coordinatorID: item.id, action: "reconcile", planId }),
+      });
+      button.dataset.workflowFocus = "reconcile";
+      actions.append(button);
+      details.append(el("div", "wfc-plan-description", t("workflow.plan.reconcile")), actions);
     }
     return details;
   }

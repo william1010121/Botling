@@ -33,6 +33,7 @@ const WorkflowReview = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("approved"), plan: WorkflowPlan,
     launch: z.enum(["ready", "attempted", "settled"]).optional(),
+    reconciled: z.literal(true).optional(),
   }),
 ]);
 
@@ -49,6 +50,12 @@ export type WorkflowRun = z.infer<typeof WorkflowRun>;
 export function workflowAwaitingReview(run: WorkflowRun | undefined): boolean {
   const review = run?.review;
   return !!review && (review.state !== "approved" || review.launch === "ready");
+}
+
+/** A human reconciliation permits future recovery while retaining the original dispatch evidence. */
+export function workflowRecoveryPaused(run: WorkflowRun | undefined): boolean {
+  const review = run?.review;
+  return review?.state === "approved" && review.launch === "attempted" && review.reconciled !== true;
 }
 
 export function workflowStartState(run: WorkflowRun | undefined, userId: string | null | undefined) {
@@ -90,8 +97,8 @@ export type WorkflowCard = z.infer<typeof WorkflowCard>;
 const requestId = z.string().uuid();
 export const WorkflowControl = z.strictObject({
   type: z.literal("workflow.control"), botId: ContractId, subBotId: ContractId,
-  action: z.enum(["stop", "remove", "continue", "begin"]), planId: z.uuid().optional(),
-}).refine(cmd => cmd.action === "begin" ? cmd.planId !== undefined : cmd.action === "stop" || cmd.planId === undefined);
+  action: z.enum(["stop", "remove", "continue", "begin", "reconcile"]), planId: z.uuid().optional(),
+}).refine(cmd => cmd.action === "begin" || cmd.action === "reconcile" ? cmd.planId !== undefined : cmd.action === "stop" || cmd.planId === undefined);
 export const WORKFLOW_COMMANDS = [
   z.strictObject({ type: z.literal("workflow.start"), botId: ContractId, goal: z.string().trim().min(1).max(4_000), requestId, coordinator: WorkflowCoordinator.optional() }),
   WorkflowControl,

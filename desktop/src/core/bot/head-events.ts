@@ -7,7 +7,8 @@
 // `this.finishTurn(...)`; the BRIDGE BLOCK below is every name they borrow, one forwarder each. The names every part of a
 // bot shares go to `ctx`; the fields and methods of `Bot` itself go to `host`. `Bot` keeps a one-line delegate for every
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
-import { workflowStartState } from "../../contract/workflow";
+import { workflowRecoveryPaused, workflowStartState } from "../../contract/workflow";
+import { WORKFLOW_RECOVERY_PAUSED } from "./workflow";
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
 import { capabilitiesOf } from "../agent/capabilities";
@@ -365,6 +366,14 @@ export class HeadEvents {
       case "result": {
         if (item.ok) turn.reply.add(item);
         const end = headTurnEnd(item, turn.reply.text, this.engine);
+        const recoveryPaused = end.status === "failed" && workflowRecoveryPaused(this.owner.profile.workflow);
+        if (recoveryPaused && turn.origin !== "tidy" && (turn.lostConnection || item.apiPassing)) {
+          this.progress.apiRetriesReset();
+          this.progress.retryingEnded();
+          this.finishTurn(turn, "failed", WORKFLOW_RECOVERY_PAUSED);
+          this.bumpUnread();
+          return;
+        }
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
@@ -569,6 +578,7 @@ export class HeadEvents {
     // at work are picked up again when the network is back (1.x's `lostToNetwork`).
     const lostToNetwork = !exit.expected && !this.shuttingDown && (this.outage !== null || (exit.code !== 0 && mentionsConnectionError(exit.stderr)));
     const workflowCrash = !exit.expected && !this.shuttingDown && !lostToNetwork;
+    const recoveryPaused = workflowRecoveryPaused(this.owner.profile.workflow);
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
     const lostSession = lostToNetwork && this.session.started ? { ...this.session } : null;
     this.detach();
@@ -629,13 +639,14 @@ export class HeadEvents {
         // Preserve identity across failed resumes, the next explicit message and app restart.
         this.store.saveSetting("agyRecovery", { sessionId: this.session.sessionId, state: "resume-required", reason: exit.stderr.slice(-1000) || why });
         this.briefingDue();
-      } else this.newSession();
+      } else if (recoveryPaused && lostSession) this.host.headRun.sessionResumed(lostSession);
+      else this.newSession();
       this.store.saveHead(this.session);
       if (lostToNetwork) {
         const shown = this.outage !== null;
         this.recordOutage({ subagents: cutOff, lostSession });
         if (!shown) {
-          this.add({ id: newId(), role: "error", text: lostText(connectionErrorLine(exit.stderr)), date: toSwiftDate() });
+          this.add({ id: newId(), role: "error", text: lostText(connectionErrorLine(exit.stderr), !recoveryPaused), date: toSwiftDate() });
           this.bumpUnread();
         }
       } else if (exit.code !== 0 && !failedTurn) {
