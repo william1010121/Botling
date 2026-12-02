@@ -24,6 +24,34 @@ function label(value: unknown): string {
   return typeof text === "string" ? text.slice(0, 200) : "";
 }
 
+function defaultStackedBarLabels(data: Record<string, unknown>[], layout: Record<string, unknown>): void {
+  if (layout.barmode !== "stack" || !data.every(trace => trace.type === "bar" && trace.orientation === "h")) return;
+
+  // A legend object configures the legend, but the shared chart template hides it by default.
+  const legend = object(layout.legend);
+  if (legend && !Object.hasOwn(layout, "showlegend")) {
+    const named = data.filter(trace => typeof trace.name === "string" && trace.name.trim() &&
+      trace.visible !== false && trace.showlegend !== false);
+    if (named.length >= 2) {
+      layout.showlegend = true;
+      // Grow downward when the legend wraps beneath the axis.
+      if (legend.orientation === "h" && typeof legend.y === "number" && legend.y < 0) legend.yanchor ??= "top";
+    }
+  }
+
+  for (const trace of data) {
+    if (Object.hasOwn(trace, "text") || Object.hasOwn(trace, "texttemplate") || Object.hasOwn(trace, "textposition")) continue;
+    const values = trace.x;
+    if (!Array.isArray(values) || !values.every(value => typeof value === "number" && Number.isFinite(value))) continue;
+    trace.text = values.map(value => value === 0 ? "" : String(value));
+    trace.textposition = "auto";
+    trace.insidetextanchor ??= "middle";
+    if (!Object.hasOwn(trace, "textfont") && !Object.hasOwn(trace, "insidetextfont")) {
+      trace.insidetextfont = { shadow: "auto" };
+    }
+  }
+}
+
 export function parsePlot(source: string): PlotParse {
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) return { ok: false, reason: "shape" };
   try {
@@ -36,6 +64,7 @@ export function parsePlot(source: string): PlotParse {
       trace.textposition = "outside";
       trace.automargin ??= true;
     }
+    defaultStackedBarLabels(data, layout);
     const title = label(layout.title);
     const subtitle = label(object(layout.title)?.subtitle ?? layout.subtitle);
     delete layout.title;

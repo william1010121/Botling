@@ -153,3 +153,72 @@ it("keeps explicit pie placement and hidden text and leaves other traces alone",
   if (!parsed.ok) throw new Error("Could not prepare explicit trace options");
   expect(JSON.parse(parsed.figure.json).data).toEqual(data);
 });
+
+const savedStackedBar = {
+  data: [
+    { type: "bar", orientation: "h", name: "舊 SQLite 日誌", y: ["Antigravity", "對話附件"], x: [4.87, 0] },
+    { type: "bar", orientation: "h", name: "MP4 快照", y: ["Antigravity", "對話附件"], x: [0, 5.31] },
+    { type: "bar", orientation: "h", name: "其他", y: ["Antigravity", "對話附件"], x: [3.36, 0.94] },
+  ],
+  layout: {
+    title: { text: "兩個資料目錄的用量（GiB）" },
+    barmode: "stack",
+    yaxis: { automargin: true },
+    legend: { orientation: "h", y: -0.24 },
+  },
+};
+
+function pathFill(path: Element | null | undefined): string | undefined {
+  return path?.getAttribute("style")?.match(/(?:^|;)\s*fill:\s*([^;]+)/)?.[1];
+}
+
+it("exports all three named legend swatches from the saved stacked bar chart", async () => {
+  const { data, layout } = savedStackedBar;
+  await exportChart(data, layout, (svg) => {
+    const entries = [...svg.querySelectorAll(".legend .traces")];
+    expect(entries).toHaveLength(data.length);
+    const traces = [...svg.querySelectorAll(".barlayer .trace")];
+    for (const [index, { name }] of data.entries()) {
+      const entry = entries.find(item => item.querySelector(".legendtext")?.textContent === name);
+      const swatch = pathFill(entry?.querySelector(".legendpoints path"));
+      expect(swatch, name).toBeTruthy();
+      expect(swatch, name).toBe(pathFill(traces[index]?.querySelector(".point path")));
+    }
+  });
+});
+
+it("prints only the four nonzero values on the saved stacked bar segments", async () => {
+  const { data, layout } = savedStackedBar;
+  await exportChart(data, layout, (svg) => {
+    const traces = [...svg.querySelectorAll(".barlayer .trace")];
+    const values = traces.map(trace => [...trace.querySelectorAll(".point text.bartext-inside")].map(text => text.textContent));
+    expect(values).toEqual([["4.87"], ["5.31"], ["3.36", "0.94"]]);
+    expect(svg.querySelectorAll(".barlayer text.bartext")).toHaveLength(4);
+  }, 640);
+});
+
+it("preserves explicit stacked bar legend and label settings", async () => {
+  const [sqlite, mp4, other] = savedStackedBar.data;
+  const data = [
+    { ...sqlite, showlegend: false, text: ["custom", ""] },
+    { ...mp4, texttemplate: "%{x:.1f}" },
+    { ...other, textposition: "none" },
+    { ...sqlite, showlegend: false, textposition: ["inside", "none"] },
+  ];
+  const legend = { orientation: "h", x: 0.25, y: -0.24, yanchor: "bottom" };
+  const layout = { ...savedStackedBar.layout, legend, showlegend: false };
+  const parsed = parsePlot(JSON.stringify({ data, layout }));
+  if (!parsed.ok) throw new Error("Could not prepare explicit stacked bar options");
+  const prepared = JSON.parse(parsed.figure.json);
+  expect(prepared.layout).toMatchObject({ legend, showlegend: false });
+  expect(prepared.data).toEqual(data);
+
+  const inferred = parsePlot(JSON.stringify({ data, layout: { ...savedStackedBar.layout, legend } }));
+  if (!inferred.ok) throw new Error("Could not prepare customised stacked bar legend");
+  expect(JSON.parse(inferred.figure.json).layout).toMatchObject({ legend, showlegend: true });
+
+  await exportChart(data, { ...layout, showlegend: true }, (svg) => {
+    expect([...svg.querySelectorAll(".legendtext")].map(text => text.textContent).sort())
+      .toEqual(["MP4 快照", "其他"]);
+  });
+});
