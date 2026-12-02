@@ -446,6 +446,17 @@ export class BotRestart {
     return kind === undefined ? undefined : chartForKind(this.options.bundledSkillsRoot, kind);
   }
 
+  /** A swap has already consumed its checkpoint. Null means skip just this chart turn. */
+  private restoreSwapChart(kind: ChartKind | undefined, phase: "interrupted" | "queued") {
+    try {
+      return this.restoreChart(kind);
+    } catch (error) {
+      if (!(error instanceof ContractError) || error.code !== "not_found") throw error;
+      this.appNotice(`Could not restore the ${phase} /chart request after the core swap. ${error.message}`);
+      return null;
+    }
+  }
+
   /**
    * An entry the restart did not continue (`reason`): said in this chat, with the messages that waited behind it. They never
    * reached the provider, so sending them cannot repeat anything: the notice offers to send them now as they were (your own
@@ -542,19 +553,23 @@ export class BotRestart {
         this.log(`core swap: ${entry.engine} resumes session ${entry.sessionId}${entry.continue ? " and carries on" : ""}`);
       }
       if (bot && entry.continue && entry.sessionId && !workflowRecoveryPaused(bot.profile.workflow)) {
-        const chart = this.restoreChart(entry.chart);
-        this.deliverTo(entry.engine, chart ? `${chart.note}\n\n${CONTINUE_NOTE}` : CONTINUE_NOTE, null,
-          { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+        const chart = this.restoreSwapChart(entry.chart, "interrupted");
+        if (chart !== null) {
+          this.deliverTo(entry.engine, chart ? `${chart.note}\n\n${CONTINUE_NOTE}` : CONTINUE_NOTE, null,
+            { origin: "app", chart: chart?.chart, ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+        }
       }
       for (const turn of entry.queued) {
         // A queued routine names its own recipient even when its former queue owner is gone.
         if (!bot && !turn.routineEngine) continue;
+        const chart = this.restoreSwapChart(turn.chart, "queued");
+        if (chart === null) continue;
         const origin = (["user", "app", "background"] as string[]).includes(turn.origin) ? turn.origin as Origin : "app";
         const userId = turn.userId && this.owner.records.some((record) => record.id === turn.userId) ? turn.userId : null;
         try {
           this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, {
             ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin,
-            chart: this.restoreChart(turn.chart)?.chart,
+            chart: chart?.chart,
             ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
           });
         } catch (error) {

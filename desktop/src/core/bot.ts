@@ -525,7 +525,7 @@ export class Bot {
 
   send(text: string, opts: Parameters<BotGroup["send"]>[1] = {}): ResultOf<"chat.send"> { return this.group.send(text, opts); }
 
-  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds }): Turn { return this.group.deliverTo(head, words, userId, extra); }
+  deliverTo(...args: Parameters<BotGroup["deliverTo"]>): Turn { return this.group.deliverTo(...args); }
 
   delivered(turn: Turn) { return this.group.delivered(turn); }
 

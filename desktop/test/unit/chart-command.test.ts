@@ -298,6 +298,79 @@ it.each(["restart", "swap"] as const)("recreates chart access for active and que
   ]);
 });
 
+it.each(["pending", "active and pending"] as const)("reports a missing index for %s chart work without dropping later swap messages", async work => {
+  const h = harness("workers", true);
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  if (work === "pending") {
+    await h.say("/chart a102 before swap");
+    h.core.bots.get(MAIN)!.holdForSwap(true);
+  } else {
+    await h.send("/chart a102 active CHART-HOLD");
+    await until(() => h.core.bots.get(MAIN)?.turn?.reply.text.includes("Offline chart fixture."),
+      { what: "the active chart response before swap" });
+  }
+  await h.send("/chart a102 pending before swap");
+  await h.send("first ordinary message after the missing chart");
+  await h.send("second ordinary message after the missing chart");
+  await h.core.drainForSwap(0, 0);
+  await h.reopen(SWAP_FILE, snapshot => {
+    rmSync(join(h.resourcesDir!, "common-skills", "bundled", "chart", "SKILL.md"));
+    return snapshot;
+  });
+
+  const chat = await h.call({ type: "chat.snapshot", botId: MAIN });
+  const errors = chat.chat?.messages.filter(row => row.text.includes("The bundled chart skill is missing or unreadable."));
+  expect(errors).toHaveLength(work === "pending" ? 1 : 2);
+  expect(existsSync(join(h.dataDir, SWAP_FILE))).toBe(false);
+  const replay = await until(() => {
+    const rows = h.readings();
+    return rows.filter(row => row.type === "stale").length === 2 ? rows : undefined;
+  }, { what: "the two ordinary prompts' stale-selector probes" });
+  const prompts = replay.filter(row => row.type === "prompt").slice(1);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]?.text).toMatch(/^first ordinary message after the missing chart$/m);
+  expect(prompts[1]?.text).toMatch(/^second ordinary message after the missing chart$/m);
+  for (const prompt of prompts) {
+    expect(prompt.text).not.toContain(index);
+    expect(prompt.text).not.toContain("use the Botling MCP tool");
+  }
+  expect(replay.filter(row => row.type === "stale").map(row => row.result?.isError)).toEqual([true, true]);
+});
+
+it("keeps the restart journal's explicit resend available after chart resources return", async () => {
+  const h = harness("workers", true);
+  await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
+  await h.say("/chart a102 before restart");
+  h.core.bots.get(MAIN)!.holdForSwap(true);
+  const queued = await h.send("/chart a102 queued for resend");
+  const ordinary = await h.send("ordinary queued for resend");
+  h.core.prepareRestart();
+  const skill = join(h.resourcesDir!, "common-skills", "bundled", "chart", "SKILL.md");
+  await h.reopen(RESTART_FILE, snapshot => {
+    rmSync(skill);
+    return snapshot;
+  });
+
+  const chat = await h.call({ type: "chat.snapshot", botId: MAIN });
+  const paused = chat.chat?.messages.find(row => row.text.includes("Restart continuation paused"));
+  expect(paused?.choices).toEqual([expect.objectContaining({ label: "Send them now" })]);
+  expect(h.readings().filter(row => row.type === "prompt")).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(h.dataDir, RESTART_FILE), "utf8")).entries).toContainEqual(expect.objectContaining({
+    engine: "agy", state: "blocked",
+  }));
+
+  writeFileSync(skill, index);
+  expect(await h.call({ type: "chat.choose", botId: MAIN, messageId: paused!.id, index: 0 })).toEqual({ accepted: true });
+  expect(await h.done(queued.turnId)).toMatchObject({ status: "done" });
+  expect(await h.done(ordinary.turnId)).toMatchObject({ status: "done" });
+  const replay = h.readings();
+  expect(replay.filter(row => row.type === "calls")[1]).toMatchObject({ recipe: { isError: false }, stale: { isError: true } });
+  const prompts = replay.filter(row => row.type === "prompt").slice(1);
+  expect(prompts).toHaveLength(2);
+  exactIndex(prompts[0]?.text, "/chart a102 queued for resend");
+  expect(prompts[1]?.text).toMatch(/^ordinary queued for resend$/m);
+});
+
 it.each(["legacy", "invalid restart", "invalid swap"] as const)("validates %s snapshot metadata without interpreting prompt text", async kind => {
   const h = harness("workers");
   await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
