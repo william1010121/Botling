@@ -67,7 +67,7 @@ Check: For a changed authorization or confirmation input, pass a missing or inva
 Why: A failed or retried wake turn lost a held report (2026-11-18). A background command ended the worker turn before its report could be delivered (2026-11-22). A native command could complete without a terminal report (2026-11-26).
 Check: End the turn or command while delivery is pending, including before a report exists when that path is supported. Verify the specified delivery, recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
 
-## CS-14 · Text that a handler, mover or reset takes off one surface is kept where the user can still see it   (from L-019, proposed 2026-12-04)
+## CS-14 · Text that a handler, mover or reset takes off one surface is kept where the user can still see it   (from L-019, promoted 2026-12-04)
 Why: A `<pin-say>` answer vanished with no open question (2026-11-17). A held worker report was lost to a failed or retried wake turn (2026-11-18). A finished workflow's summary lived only on a card that reopening reset (2026-12-04).
 Check: For a changed tag handler, mover, report holder or state reset that removes or replaces text, drive the path where its target is missing or the state is reset (no open question, failed turn, reopen) and assert the text is still visible in the chat history or on its old surface.
 
