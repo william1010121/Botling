@@ -38,6 +38,8 @@ export interface SwitchBarProps {
   boardTab: MainTab | null;
   dispatchOn?: boolean;
   storageOn: boolean;
+  /** The worker overview page is in the chat's place: no tab is pressed. */
+  overviewOn?: boolean;
   tabs: MainTab[];
   tabLayout: TabLayout;
   setWhiteboardOn: (on: boolean) => void;
@@ -47,9 +49,9 @@ export interface SwitchBarProps {
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge and the Sub bots button. */
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
-  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, overviewOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
   const dispatchTitle = view.settings?.effectiveLanguage === "zh-Hant" ? "資源調度" : "Resource dispatch";
-  const current = dispatchOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  const current = dispatchOn || overviewOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
   const history = useRef(new Map<string, string[]>());
   const recent = history.current.get(bot.id) ?? [];
   useEffect(() => {
