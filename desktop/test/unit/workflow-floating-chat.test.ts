@@ -136,7 +136,9 @@ it("opens the workflow card over its parent without requesting focus, then resto
     expect(divider?.getAttribute("role")).toBe("separator");
     const childChat = host.querySelector<HTMLElement>("#chat-frame")!;
     expect(divider?.nextElementSibling).toBe(childChat);
-    vi.spyOn(childChat, "getBoundingClientRect").mockReturnValue(new DOMRect(520, 0, 380, 720));
+    measure.mockImplementation(function (this: HTMLElement) {
+      return this === childChat ? new DOMRect(520, 0, 380, 720) : new DOMRect(0, 0, 520, 720);
+    });
     const pointer = (type: string, x: number) => divider!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, buttons: 1 }));
     pointer("pointerdown", 520);
     pointer("pointermove", 440);
