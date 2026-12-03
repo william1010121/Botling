@@ -8,6 +8,8 @@ import { editorBridge } from "../../src/preload/editor-bridge";
 import { MainRegion } from "../../src/renderer/app/MainRegion";
 import { CHAT_ORIGIN } from "../../src/renderer/chat-frame/protocol";
 import { Client } from "../../src/renderer/client";
+import { useFloatMemory, updateFloatMemory } from "../../src/renderer/FloatingChat";
+import { openWorkflowChat } from "../../src/renderer/app/use-workflow-chat";
 import { defaultMemory } from "../../src/renderer/floating-chat";
 import { WorkspaceStore } from "../../src/renderer/store";
 
@@ -60,6 +62,7 @@ it("opens the workflow card over its parent without requesting focus, then resto
   const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 900, 720));
   const focus = vi.spyOn(HTMLElement.prototype, "focus");
   const host = document.createElement("div");
+  host.className = "shell";
   document.body.append(host);
   const root = createRoot(host);
   const stamp = { surfaceId: "surface", documentGeneration: "document" };
@@ -67,11 +70,12 @@ it("opens the workflow card over its parent without requesting focus, then resto
   const packets = () => send.mock.calls.filter(([channel]) => channel === EDITOR_CHANNEL.down).map(([, packet]) => packet.message);
   const fail = vi.fn();
   try {
-    await act(async () => root.render(createElement(MainRegion, {
+    function Shell() { return createElement(MainRegion, {
       client, store, view: store.getView(), bot: parent, tab: null, storageOn: false, topBar: null, alerts: null, storagePage: null, workerBar: null, errorBar: null,
-      paneOpen: false, noteKey: null, noteOpen: false, noteDocked: false, noteArea: () => null, openNoteChat() {}, stripLine: "", floatMemory: defaultMemory(),
+      paneOpen: false, noteKey: null, noteOpen: false, noteDocked: false, noteArea: () => null, openNoteChat() {}, stripLine: "", floatMemory: useFloatMemory(),
       runBuiltin() {}, ask() {}, fail, setError() {}, askAbout: null, setAskAbout() {},
-    })));
+    }); }
+    await act(async () => root.render(createElement(Shell)));
     await act(async () => listeners.get(EDITOR_CHANNEL.bound)!({}, stamp));
     const statePacket = packets().find(packet => packet.botling === "state");
     expect(statePacket?.state.workflowDock?.map((item: { id: string }) => item.id)).toEqual([workflow.id, second.id]);
@@ -126,6 +130,25 @@ it("opens the workflow card over its parent without requesting focus, then resto
     expect(store.getView().chat?.botId).toBe(parent.id);
     expect(host.querySelector("#chat-frame")?.getAttribute("data-float-place")).toBe("workflow");
     expect(packets().filter(packet => packet.botling === "state").at(-1)?.state.botID).toBe(second.id);
+    await act(async () => deliver({ botling: "floatAct", act: "dock" }));
+    const parentChat = host.querySelector("iframe.workflow-parent-chat")!;
+    const divider = parentChat.nextElementSibling;
+    expect(divider?.getAttribute("role")).toBe("separator");
+    const childChat = host.querySelector<HTMLElement>("#chat-frame")!;
+    expect(divider?.nextElementSibling).toBe(childChat);
+    vi.spyOn(childChat, "getBoundingClientRect").mockReturnValue(new DOMRect(520, 0, 380, 720));
+    const pointer = (type: string, x: number) => divider!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, buttons: 1 }));
+    pointer("pointerdown", 520);
+    pointer("pointermove", 440);
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    expect(host.style.getPropertyValue("--workflow-chat-w")).toBe("460px");
+    pointer("pointerup", 440);
+    await act(async () => deliver({ botling: "floatAct", act: "collapse" }));
+    expect(divider!.isConnected).toBe(false);
+    host.style.removeProperty("--workflow-chat-w");
+    await act(async () => { openWorkflowChat(store, workflow.id, fail); });
+    expect(host.querySelector("iframe.workflow-parent-chat")?.nextElementSibling?.getAttribute("role")).toBe("separator");
+    expect(host.style.getPropertyValue("--workflow-chat-w")).toBe("460px");
     await act(async () => deliver({ botling: "floatAct", act: "collapse" }));
     await act(async () => deliver({ botling: "action", action: { type: "workflowCard", action: "open", botID: parent.id, messageID: "completed-card" } }));
     expect(packets().filter(packet => packet.botling === "state").at(-1)?.state.botID).toBe(ended.id);
@@ -133,6 +156,8 @@ it("opens the workflow card over its parent without requesting focus, then resto
     expect(chatSend).toHaveBeenCalledExactlyOnceWith({ type: "chat.send", botId: ended.id, text: "Continue the analysis" });
   } finally {
     await act(async () => root.unmount());
+    updateFloatMemory(defaultMemory);
+    localStorage.removeItem("botling.workflowChatWidth");
     host.remove();
     measure.mockRestore();
     focus.mockRestore();
