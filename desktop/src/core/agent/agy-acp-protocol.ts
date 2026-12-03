@@ -97,8 +97,8 @@ export class AgyAcpProtocol {
       },
     });
   }
-  private call(method: string, params: Obj, timeout = 30_000): Promise<Obj> {
-    return new Promise((resolve, reject) => this.peer.requestWith(method, params, { timeoutMs: timeout }, (error, result) => {
+  private call(method: string, params: Obj, options: { timeoutMs?: number } = { timeoutMs: 30_000 }): Promise<Obj> {
+    return new Promise((resolve, reject) => this.peer.requestWith(method, params, options, (error, result) => {
       if (error) return reject(error instanceof JsonRpcTimeoutError ? new Error(`ACP ${method} timed out.`) : error);
       const frame = obj(result);
       const hasError = Object.hasOwn(frame, "error");
@@ -150,7 +150,7 @@ export class AgyAcpProtocol {
     return true;
   }
   private async initialize() {
-    const init = await this.call("initialize", { protocolVersion: 1, clientInfo: { name: "Botling", version: "2" }, clientCapabilities: {} }, 60_000);
+    const init = await this.call("initialize", { protocolVersion: 1, clientInfo: { name: "Botling", version: "2" }, clientCapabilities: {} }, { timeoutMs: 60_000 });
     const version = init.protocolVersion === 1 ? isSupportedAcpServer(init.agentInfo) : null;
     if (!version) throw new Error("Unverified ACP server version; no task submitted.");
     this.acpVersion = version;
@@ -160,7 +160,7 @@ export class AgyAcpProtocol {
     if (this.config.systemPrompt) meta.antigravity.systemPrompt = { append: this.config.systemPrompt };
     const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: meta };
     if (this.config.resume) params.sessionId = this.config.sessionId;
-    const session = await this.call(this.config.resume ? "session/load" : "session/new", params, 60_000);
+    const session = await this.call(this.config.resume ? "session/load" : "session/new", params, { timeoutMs: 60_000 });
     this.sessionId = this.config.resume ? this.config.sessionId : str(session.sessionId);
     if (!this.sessionId || (session.sessionId && session.sessionId !== this.sessionId)) throw new Error("ACP returned an invalid conversation identity.");
     this.recordConfigOptions(session.configOptions);
@@ -261,7 +261,8 @@ export class AgyAcpProtocol {
       const promptStart = Date.now();
       const clock = this.turnClock = new AgyTurnClock(promptStart);
       const live = this.turnLive = { id: uuid, startMs: promptStart, calls: [] as AgyCall[], tokens: 0, segments: [] as number[], sent: 0 };
-      const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt }, 30 * 60_000);
+      // A turn waits for the ACP reply or transport closure, regardless of its duration.
+      const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt }, {});
       if (this.closed) throw new Error("ACP connection closed.");
       const promptEnd = Date.now();
       this.turnClock = undefined; this.turnLive = undefined;

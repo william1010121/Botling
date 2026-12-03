@@ -154,13 +154,13 @@ it.each([
   }
 });
 
-it.each(["answer", "close"] as const)("routes a same-ID permission request and defers its response until %s", async action => {
+function pendingPrompt(worker = false) {
   let promptIssued!: (id: number) => void;
   const prompt = new Promise<number>(resolve => { promptIssued = resolve; });
   const write = vi.fn();
   const emit = vi.fn();
   const fatal = vi.fn();
-  const client = new AgyAcpProtocol(config, frame => {
+  const client = new AgyAcpProtocol({ ...config, worker }, frame => {
     write(frame);
     switch (frame.method) {
       case "initialize":
@@ -178,6 +178,79 @@ it.each(["answer", "close"] as const)("routes a same-ID permission request and d
     }
   }, emit, fatal);
   const turn = client.send("fixture message", "fixture-turn");
+  return { client, prompt, turn, write, emit, fatal };
+}
+
+it.each([
+  { worker: false, tool: false },
+  { worker: true, tool: true },
+])("finishes a long prompt without a deadline (worker=$worker, tool=$tool)", async ({ worker, tool }) => {
+  vi.useFakeTimers();
+  const { client, prompt, turn, emit, fatal } = pendingPrompt(worker);
+  try {
+    const id = await prompt;
+    if (tool) {
+      client.receive({ jsonrpc: "2.0", method: "session/update", params: { sessionId: config.sessionId,
+        update: { sessionUpdate: "tool_call", toolCallId: "long-tool", status: "in_progress" } } });
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "toolUse", id: "long-tool" }));
+    }
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    expect(fatal).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    client.receive(reply(id, { stopReason: "end_turn" }));
+    await expect(turn).resolves.toBe(true);
+  } finally {
+    client.close();
+    await turn;
+    vi.useRealTimers();
+  }
+});
+
+it("ends a pending prompt when ACP acknowledges manual cancellation", async () => {
+  const { client, prompt, turn, write, emit } = pendingPrompt();
+  try {
+    const id = await prompt;
+    client.interrupt();
+    expect(write).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: config.sessionId } });
+    client.receive(reply(id, { stopReason: "cancelled" }));
+    await expect(turn).resolves.toBe(false);
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "result", how: "cancelled" }));
+  } finally {
+    client.close();
+    await turn;
+  }
+});
+
+it.each([
+  { method: "initialize", ms: 60_000 },
+  { method: "session/load", ms: 60_000 },
+  { method: "session/set_config_option", ms: 30_000 },
+])("keeps the $method deadline at $ms ms", async ({ method, ms }) => {
+  vi.useFakeTimers();
+  const fatal = vi.fn();
+  let issued!: () => void;
+  const pending = new Promise<void>(resolve => { issued = resolve; });
+  const client = new AgyAcpProtocol({ ...config, resume: true }, frame => {
+    if (frame.method === method) issued();
+    else if (frame.method === "initialize") client.receive(reply(frame.id, initialize));
+    else if (frame.method === "session/load") client.receive(reply(frame.id, { sessionId: config.sessionId }));
+  }, () => {}, fatal);
+  const started = client.start().catch(() => {});
+  try {
+    await pending;
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(fatal).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fatal).toHaveBeenCalledOnce();
+    await started;
+  } finally {
+    client.close();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["answer", "close"] as const)("routes a same-ID permission request and defers its response until %s", async action => {
+  const { client, prompt, turn, write, emit, fatal } = pendingPrompt();
   try {
     const id = await Promise.race([prompt, turn.then(() => { throw new Error("Turn ended before prompt"); })]);
     const requestId = `acp:${id}`;
