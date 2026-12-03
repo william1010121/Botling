@@ -71,6 +71,10 @@ Check: End the turn or command while delivery is pending, including before a rep
 Why: A `<pin-say>` answer vanished with no open question (2026-11-17). A held worker report was lost to a failed or retried wake turn (2026-11-18). A finished workflow's summary lived only on a card that reopening reset (2026-12-04).
 Check: For a changed tag handler, mover, report holder or state reset that removes or replaces text, drive the path where its target is missing or the state is reset (no open question, failed turn, reopen) and assert the text is still visible in the chat history or on its old surface.
 
+## CS-15 · A fixed timer never ends a wait on work that is still running; its end is the result or a closed transport   (from L-020, proposed 2026-12-04)
+Why: A 30 s grace timer ended a Monitor run while its wake turn was still working (2026-11-18). A plugin's 8 s wait outlasted the core's 5 s deadline and its 3.5 s default ran longer than real calls (2026-11-17). An Antigravity prompt was cut off after a fixed 30 minutes (2026-12-03, branch only).
+Check: For a changed deadline on a wait for a worker, turn or prompt, run a fake-clock test that advances past the old limit while the work is still running and assert the wait stays open and no timer is left; separately assert the end by result and by closed transport. A deadline that stays must be shorter than any outer one counted from the same start.
+
 Format of a rule:
 
 ```markdown
