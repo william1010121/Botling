@@ -306,10 +306,14 @@
 /* The Note's docked chat (NoteDock.tsx): no box of its own until docked, then the Note, the divider and the chat in a
    row. The chat's placeholder keeps its remembered width; the Note takes the rest. */
 .chat-body { display: contents; }
-.chat-body.note-docked { display: flex; flex-direction: row; flex: 1; min-height: 0; min-width: 0; }
-.chat-body.note-docked > .main-tab { min-width: 0; }
-.chat-body.note-docked:has(> .workflow-parent-chat) > #chat-frame,
+.chat-body.note-docked, .chat-body.workflow-docked { display: flex; flex-direction: row; flex: 1; min-height: 0; min-width: 0; }
+.chat-body:is(.note-docked, .workflow-docked) > .main-tab, .chat-body.workflow-docked > .workflow-parent-chat { min-width: 0; }
 .chat-column.main-tab-on .chat-body.note-docked > #chat-frame { display: block; flex: 0 0 var(--note-chat-w, 380px); width: auto; min-width: 0; max-width: calc(100% - 320px); border-top: 1px solid var(--line); }
+/* Reserve 320px for the parent when space permits. In a narrow chat column the two chats share the room. */
+.chat-column .chat-body.workflow-docked > #chat-frame {
+  display: block; flex: 0 0 var(--workflow-chat-w, 380px); width: auto; min-width: 0;
+  max-width: max(calc(50% - 3.5px), calc(100% - 327px)); border-top: 1px solid var(--line);
+}
 /* The bot's bubble at the bottom right of the Note: the browser's full screen bubble (BotBubble.tsx), floating. */
 .bp-bubble.note-bubble { position: absolute; right: 18px; bottom: 18px; margin: 0; z-index: 5; box-shadow: 0 4px 14px rgb(0 0 0 / calc(0.28 * var(--shade, 1))); }
 .main-tab-frame { flex: 1; width: 100%; border: 0; border-top: 1px solid var(--line); background: transparent; }

@@ -5,10 +5,10 @@
 import type { ReactNode } from "react";
 import { ColumnDivider } from "./ColumnDivider";
 
-export function ChatBody({ docked, children }: { docked: boolean; children: [ReactNode, ReactNode] }) {
+export function ChatBody({ docked, workflowDocked, children }: { docked: boolean; workflowDocked?: boolean; children: [ReactNode, ReactNode] }) {
   const [tab, chat] = children;
   return (
-    <div className={`chat-body${docked ? " note-docked" : ""}`}>
+    <div className={`chat-body${workflowDocked ? " workflow-docked" : docked ? " note-docked" : ""}`}>
       {tab}
       {docked && <ColumnDivider column="noteChat" />}
       {chat}

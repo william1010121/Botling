@@ -97,6 +97,8 @@
 .col-handle.dragging::after { transition-delay: 0s; }
 html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .shell.browser-full > .col-handle { display: none; }
+/* Give the workflow divider its own hit area between the parent iframe and the native editor. */
+.col-handle[data-column="workflowChat"] { width: 7px; }
 /* The Note's chat divider reaches into the Note (a frame of this page), never over the native chat on its right. */
 .col-handle[data-column="noteChat"]::before, .col-handle[data-column="noteChat"]::after { left: auto; right: 0; }
 @media (max-width: 860px) { .shell > .col-handle[data-column="right"] { display: none; } }
