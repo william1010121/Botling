@@ -25,6 +25,26 @@ function installConfirmation(message: MessageView): boolean {
   return primary?.label === "Install" && secondary?.label === "Don't install";
 }
 
+// Antigravity can echo the coordinator's worker report as assistant text. Keep the
+// stored message and its component offsets intact; clip just the rendered slices.
+function echoedReportRange(message: MessageView) {
+  if (message.role !== "bot" || message.sourceEngine !== "agy" || !message.text.startsWith("user\n<USER_REQUEST>\n")) return null;
+  const header = /^user\n<USER_REQUEST>\n<app_task_result task_id="[\da-f-]{36}" run="\d+" engine="(?:agy|claude|codex)" status="(?:completed|failed|stopped|interrupted)">\n/i.exec(message.text);
+  if (!header) return null;
+  // workerReportText escapes every literal '<' in the report, including code fences.
+  const start = header[0].length;
+  const closing = "\n</app_task_result>";
+  const end = message.text.indexOf(closing, start);
+  if (end < 0) {
+    if (!message.streaming) return null;
+    const lastLine = message.text.lastIndexOf("\n");
+    return { start, end: closing.startsWith(message.text.slice(lastLine)) ? lastLine : message.text.length };
+  }
+  const tail = message.text.slice(end + closing.length);
+  if (!message.streaming && !/^\nWorker completion is execution evidence,[^\n]*app_task_checkpoint[^\n]*\n<\/USER_REQUEST>\n<ADDITIONAL_METADATA>\n[^<]*<\/ADDITIONAL_METADATA>\s*$/.test(tail)) return null;
+  return { start, end };
+}
+
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
@@ -64,10 +84,13 @@ export function botBody(message: MessageView, components: Record<string, Compone
   });
   const overlays = message.chartOverlay?.status === "ready" ? message.chartOverlay.charts : [];
   // The text in pieces, with components and stored charts at their saved offsets.
+  const report = echoedReportRange(message);
   let from = 0;
   let pieces = 0;
   const appendText = (to: number) => {
-    const piece = message.text.slice(from, to);
+    const piece = report
+      ? message.text.slice(Math.max(from, report.start), Math.min(to, report.end)).replaceAll("&lt;", "<")
+      : message.text.slice(from, to);
     from = to;
     if (!piece.trim()) return;
     const text = document.createElement("div");
