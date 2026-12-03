@@ -203,15 +203,18 @@ function saveOutcome(host: WorkflowHost, bot: Bot, workflow: WorkflowRun, outcom
     card.workflow = { ...card.workflow, summary, snapshot: { outcome, startedAt: workflow.startedAt, endedAt, workers } };
     parent.changed(card);
   }
-  parent.appNotice(`Workflow ${JSON.stringify(botName(bot.profile.name))} ${outcome}.`, undefined, undefined, { sourceID: bot.id });
+  const notice = `Workflow ${JSON.stringify(botName(bot.profile.name))} ${outcome}.`;
+  parent.appNotice(summary ? `${notice}\n\n${summary}` : notice, undefined, undefined, { sourceID: bot.id });
   parent.refresh();
   bot.refresh();
 }
 
-async function stopCoordinator(bot: Bot): Promise<void> {
+async function stopCoordinator(bot: Bot, responding?: Bot): Promise<void> {
   const members = [bot, ...bot.peers];
   await Promise.all(members.flatMap(member => [...member.queue].map(queued => member.stop(queued.id))));
   for (const member of members) {
+    // The finish tool must return over the calling head before its turn can end normally.
+    if (member === responding) continue;
     if (member.turn) await member.stop(member.turn.id, { quitting: true });
     if (member.head?.running) await member.head.terminate(1_000);
     if (member.head?.running) throw new Error("Workflow coordinator shutdown could not be confirmed.");
@@ -237,6 +240,14 @@ export function resumeWorkflow(host: Pick<StartHost, "bots" | "profiles" | "opti
   delete workflow.outcome;
   const card = workflowCardRecord(parent, bot.id);
   if (card?.workflow) {
+    // Older versions stored the summary only on the mutable card.
+    if (card.workflow.summary) {
+      const notice = parent.lines().findLast(line => line.role === "notice" && line.sourceID === bot.id);
+      if (notice?.text === `Workflow ${JSON.stringify(botName(bot.profile.name))} completed.`) {
+        notice.text += "\n\n" + card.workflow.summary;
+        parent.changed(notice);
+      }
+    }
     card.workflow = { subBotId: bot.id, name: card.workflow.name };
     parent.changed(card);
   }
@@ -499,13 +510,27 @@ export async function finishWorkflow(host: FinishHost, caller: Bot, args: Record
     throw new Error("Supply a summary that fits in 4 KB.");
   }
   const { summary } = parsed.data;
+  if (turn.workflowFinish) {
+    await turn.workflowFinish;
+    return { finished: true };
+  }
   if (workflow.endedAt !== undefined) return { finished: true };
-  await drainWorkflow(workflow, async () => {
-    if (caller.turn !== turn || !turn.open || bot.shuttingDown || host.bots.get(bot.id) !== bot) {
+  const checkTurn = () => {
+    if (liveCoordinatorTurn(caller) !== turn || bot.shuttingDown || host.bots.get(bot.id) !== bot) {
       throw new Error("The workflow turn changed during worker cleanup.");
     }
-    await stopCoordinator(bot);
+  };
+  turn.workflowFinish = drainWorkflow(workflow, async () => {
+    checkTurn();
+    await stopCoordinator(bot, caller);
+    checkTurn();
     saveOutcome(host, bot, workflow, "completed", summary);
   }, false, () => stopAdoptedWorkers(host, bot));
+  try {
+    await turn.workflowFinish;
+  } catch (error) {
+    delete turn.workflowFinish;
+    throw error;
+  }
   return { finished: true };
 }

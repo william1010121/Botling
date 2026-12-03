@@ -352,6 +352,8 @@ describe("workflow.start", () => {
         await confirmPlan(child, send);
         expect(toolNames(child)).toContain("app_workflow_finish");
         await callTool(child)("app_workflow_finish", { summary: "Compared both runs." });
+        child.finishTurn(child.turn!, "done");
+        await child.head!.terminate(1_000);
         child.headRun.sessionResumed(saved);
         const resumed = child.ensureHead();
         const resumedArgs = headArguments(Reflect.get(resumed, "config") as HeadConfig);
@@ -486,6 +488,35 @@ describe("workflow coordinator tools", () => {
     } finally { await reopened?.shutdown(); await core.shutdown(); }
   });
 
+  it("opens a persisted completed workflow and sends the follow-up with its original history", async () => {
+    const { core, bot, parent, tool } = await activeWorkflow();
+    let reopened: Core | undefined;
+    try {
+      await tool("app_workflow_finish", { summary: "First report" });
+      bot.finishTurn(bot.turn!, "done");
+      const originalUser = bot.lines().find(line => line.role === "user")!.id;
+      // Reproduce the installed version's notice: only the mutable card carried its summary.
+      const notice = parent.lines().find(line => line.sourceID === bot.id)!;
+      notice.text = `Workflow ${JSON.stringify(bot.profile.name)} completed.`;
+      parent.changed(notice);
+      await core.shutdown();
+      reopened = new Core(core.options);
+      const command = (input: object) => reopened!.handle(Command.parse(input), new AbortController().signal);
+      await command({ type: "boot.commit" });
+      const child = reopened.bot(bot.id);
+      expect(child.profile.workflow?.outcome).toBe("completed");
+      await command({ type: "chat.send", botId: child.id, text: "Check another result" });
+      await vi.waitFor(() => expect(child.turn?.sent).toBe(true));
+      expect(child.turn?.words).toContain("Check another result");
+      expect(child.line(originalUser)?.role).toBe("user");
+      expect(child.profile.workflow?.endedAt).toBeUndefined();
+      const reports = reopened.bot(parent.id).lines().filter(line => line.sourceID === bot.id);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.text).toContain("First report");
+      await expect(callTool(child)("app_handoff", { instructions: "Check it" })).resolves.toBeDefined();
+    } finally { await reopened?.shutdown(); await core.shutdown(); }
+  });
+
   it("advertises finish only to a workflow coordinator on each provider", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       for (const name of ["app_workflow_finish", "app_workflow_plan"]) {
@@ -496,7 +527,7 @@ describe("workflow coordinator tools", () => {
     }
   });
 
-  it("rejects the ninth handoff, then stops the workers and head and publishes the summary", async () => {
+  it("rejects the ninth handoff, then drains workers and acknowledges finish on the live caller once", async () => {
     const { id, core, dataDir, send, request } = await setup();
     try {
       const parent = core.bot(id);
@@ -532,8 +563,9 @@ describe("workflow coordinator tools", () => {
       await expect(tool("app_workflow_finish", Object.create({ summary: "Inherited summary" }))).rejects.toThrow(/4 KB/);
       await expect(tool("app_workflow_finish", { summary: "比".repeat(1365) })).rejects.toThrow(/4 KB/);
       await expect(tool("app_workflow_finish", { summary: "Compared both runs." })).resolves.toEqual({ finished: true });
-      expect(head.running).toBe(false);
-      expect(bot.view().working).toBe(false);
+      expect(head.running).toBe(true);
+      expect(bot.turn?.open).toBe(true);
+      await expect(tool("app_workflow_finish", { summary: "Retried finish" })).resolves.toEqual({ finished: true });
       expect(bot.view().subagentRows.every(row => row.status === "stopped")).toBe(true);
       expect(bot.profile.workflow).toMatchObject({ endedAt: expect.any(Number), outcome: "completed" });
       expect(loadProjects(dataDir).projects.find(row => row.id === bot.id)?.workflow).toEqual(bot.profile.workflow);
@@ -541,11 +573,17 @@ describe("workflow coordinator tools", () => {
       expect(cards).toHaveLength(1);
       expect(MessageView.parse(parent.messageView(cards[0]!)).workflow?.summary).toBe("Compared both runs.");
       expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(1);
+      const finishingTurn = bot.turn!;
       await send({ type: "chat.send", botId: bot.id, text: "Continue comparing." });
+      // A queued follow-up reopens the run while the old tool caller can still retry.
+      await expect(tool("app_workflow_finish", { summary: "Late retry" })).resolves.toEqual({ finished: true });
+      expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(1);
+      bot.finishTurn(finishingTurn, "done");
       await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
       expect(bot.profile.workflow).toMatchObject({ lastActivityAt: expect.any(Number) });
       expect(bot.profile.workflow?.endedAt).toBeUndefined();
       expect(parent.lines().find(line => line.workflow?.subBotId === bot.id)?.workflow?.snapshot).toBeUndefined();
+      expect(parent.lines().find(line => line.sourceID === bot.id)?.text).toContain("Compared both runs.");
       await expect(callTool(bot)("app_handoff", { instructions: "New work." })).resolves.toBeDefined();
       await expect(callTool(bot)("app_workflow_finish", { summary: "Replay" })).resolves.toEqual({ finished: true });
       expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(2);
@@ -669,7 +707,7 @@ describe("workflow boundaries", () => {
     } finally { await core.shutdown(); }
   });
 
-  it("excludes worker starts and duplicate finish while cancellation is pending, then rechecks the turn", async () => {
+  it("excludes worker starts and shares the finish result while cancellation is pending", async () => {
     const { bot, turn, core, tool } = await activeWorkflow();
     const started = deferred<void>();
     const release = deferred<boolean>();
@@ -683,10 +721,10 @@ describe("workflow boundaries", () => {
       await started.promise;
       try {
         await expect(tool("app_handoff", { instructions: "Late work." })).rejects.toThrow(/is ending/);
-        await expect(tool("app_workflow_finish", { summary: "Duplicate" })).rejects.toThrow(/already ending/);
+        const duplicate = tool("app_workflow_finish", { summary: "Duplicate" });
         bot.turn = null;
         release.resolve(true);
-        await expect(ending).rejects.toThrow(/turn changed/);
+        await Promise.all([ending, duplicate].map(result => expect(result).rejects.toThrow(/turn changed/)));
         expect(bot.profile.workflow?.endedAt).toBeUndefined();
       } finally {
         bot.turn = turn;
@@ -707,22 +745,15 @@ describe("workflow boundaries", () => {
     } finally { await core.shutdown(); }
   });
 
-  it("checks the parent is still active after terminating the coordinator", async () => {
-    const { bot, head, parent, core, tool } = await activeWorkflow();
-    const stopping = deferred<void>();
-    const release = deferred<void>();
-    const terminate = head.terminate.bind(head);
+  it("checks the parent is still active after draining the workers", async () => {
+    const { bot, parent, core, tool } = await activeWorkflow();
     try {
-      vi.spyOn(head, "terminate").mockImplementationOnce(async ms => {
-        stopping.resolve();
-        await release.promise;
-        return terminate(ms);
+      await tool("app_handoff", { instructions: "Read results." });
+      vi.spyOn(bot.claudeWorkerHost!.core, "cancelManaged").mockImplementationOnce(async () => {
+        parent.shuttingDown = true;
+        return true;
       });
-      const ending = tool("app_workflow_finish", { summary: "Ending" });
-      await stopping.promise;
-      parent.shuttingDown = true;
-      release.resolve();
-      await expect(ending).rejects.toThrow(/no longer available/);
+      await expect(tool("app_workflow_finish", { summary: "Ending" })).rejects.toThrow(/no longer available/);
       expect(bot.profile.workflow?.endedAt).toBeUndefined();
       expect(parent.lines().find(row => row.workflow)?.workflow?.summary).toBeUndefined();
     } finally {

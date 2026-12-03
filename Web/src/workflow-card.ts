@@ -128,7 +128,7 @@ export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandl
   const ended = view.endedAt !== undefined;
   const reconcile = view.reconciliationPlanId;
   if (view.available && !view.confirmation) {
-    if (handlers.open) actions.push(iconButton("message", t("workflow.card.open"), handlers.open));
+    if (handlers.open) actions.push(iconButton("message", t(view.state === "done" ? "workflow.card.resume" : "workflow.card.open"), handlers.open));
     if (view.state === "failed" && handlers.resume && !reconcile) actions.push(iconButton("play", t("workflow.card.resume"), handlers.resume));
     if (ended && handlers.remove) actions.push(iconButton("close", t("workflow.card.remove"), handlers.remove));
     if (!ended && handlers.stop) actions.push(iconButton("stop", t("workflow.card.stop"), handlers.stop));

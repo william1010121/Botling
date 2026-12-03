@@ -218,6 +218,8 @@ export interface Turn {
   origin: Origin;
   /** What goes to claude before the briefing and reactions are added (the user's lines, or the app's note). */
   words: string;
+  /** Retries on this turn await the original finish, even after a follow-up reopens its workflow. */
+  workflowFinish?: Promise<void>;
   /** The bundled catalog opened by this user turn, scoped to its provider request. */
   chart?: ChartTurn;
   reply: ReplyText;

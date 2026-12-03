@@ -47,6 +47,11 @@ it("renders worker engine icons and keeps the inline card actions", () => {
   runningButtons[1]!.click();
   expect(handlers.stop).toHaveBeenCalledOnce();
   const done = workflowCard(workflowCardFixtures.done, handlers);
+  const reopen = done.querySelector<HTMLButtonElement>("button[aria-label='Continue workflow']");
+  expect(reopen).toBeTruthy();
+  reopen!.click();
+  expect(handlers.open).toHaveBeenCalledOnce();
+  expect(handlers.resume).not.toHaveBeenCalled();
   expect(done.querySelectorAll("button")).toHaveLength(2);
   const failed = workflowCard(workflowCardFixtures.failed, handlers);
   expect(failed.querySelectorAll("button")).toHaveLength(3);

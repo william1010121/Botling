@@ -258,7 +258,8 @@ export class TurnControl {
     // While it tidies before sleep nothing joins a turn of claude's own (a report): its process is about to end.
     if (current && (this.modelSettingsPending || this.folderPending || this.tidying)) { this.enqueue(turn); return turn; }
     // A scoped chart reader belongs to one provider turn. Keep chat sends on either side separate.
-    if (current && (current.chart || turn.chart)) { this.enqueue(turn); return turn; }
+    // A workflow finish receipt likewise belongs to its original caller, including during reopen.
+    if (current && (current.chart || turn.chart || current.workflowFinish)) { this.enqueue(turn); return turn; }
     if (current && this.canPause(current, turn)) return this.pause(current, turn);
     if (current && this.canSteer(current, turn) && this.steerInto(current, turn)) return current;
     if (current && this.offerInsert(current, turn)) {

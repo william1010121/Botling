@@ -18,13 +18,16 @@ it("opens the workflow card over its parent without requesting focus, then resto
   const workflow: BotView = { ...parent, id: "workflow", name: "Coordinator", parent: parent.id,
     workflow: { startedAt: 1, review: { state: "pending", plan } } };
   const second: BotView = { ...workflow, id: "second", name: "Second workflow", working: true };
+  const ended: BotView = { ...workflow, id: "ended", workflow: { startedAt: 1, endedAt: 2, outcome: "completed" } };
+  const chatSend = vi.fn();
   const outsider: BotView = { ...workflow, id: "outsider", parent: "elsewhere" };
   const fetch = vi.fn(async (id = parent.id): Promise<ResultOf<"chat.snapshot">> => ({
-    epoch: "test", seq: 0, bots: [parent, workflow, second, outsider], imported: null, components: {},
+    epoch: "test", seq: 0, bots: [parent, workflow, second, outsider, ended], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
     chat: { botId: id, messages: id === parent.id ? [{
       id: "card", role: "notice", time: "2026-12-02T00:00:00.000Z", text: "Goal", workflow: { subBotId: workflow.id, name: workflow.name },
-    }] : [], running: null, live: [], runs: [], heads: null },
+    }, { id: "completed-card", role: "notice", time: "2026-12-02T00:01:00.000Z", text: "Completed",
+      workflow: { subBotId: ended.id, name: ended.name } }] : [], running: null, live: [], runs: [], heads: null },
   }));
   const store = new WorkspaceStore(fetch);
   await store.select(parent.id);
@@ -35,7 +38,8 @@ it("opens the workflow card over its parent without requesting focus, then resto
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
     post(envelope) {
       const { id, cmd: command } = RequestEnvelope.parse(envelope);
-      const success = () => respond({ v: PROTOCOL_VERSION, id, ok: true, result: command.type === "workflow.control" ? { ok: true } : { specs: [] } });
+      if (command.type === "chat.send") chatSend(command);
+      const success = () => respond({ v: PROTOCOL_VERSION, id, ok: true, result: command.type === "workflow.control" ? { ok: true } : command.type === "chat.send" ? { turnId: "turn", messageId: "reply" } : { specs: [] } });
       if (command.type === "workflow.control") {
         controls(command);
         if (command.planId === staleId) {
@@ -122,6 +126,11 @@ it("opens the workflow card over its parent without requesting focus, then resto
     expect(store.getView().chat?.botId).toBe(parent.id);
     expect(host.querySelector("#chat-frame")?.getAttribute("data-float-place")).toBe("workflow");
     expect(packets().filter(packet => packet.botling === "state").at(-1)?.state.botID).toBe(second.id);
+    await act(async () => deliver({ botling: "floatAct", act: "collapse" }));
+    await act(async () => deliver({ botling: "action", action: { type: "workflowCard", action: "open", botID: parent.id, messageID: "completed-card" } }));
+    expect(packets().filter(packet => packet.botling === "state").at(-1)?.state.botID).toBe(ended.id);
+    await act(async () => deliver({ botling: "action", action: { type: "send", text: "Continue the analysis" } }));
+    expect(chatSend).toHaveBeenCalledExactlyOnceWith({ type: "chat.send", botId: ended.id, text: "Continue the analysis" });
   } finally {
     await act(async () => root.unmount());
     host.remove();
