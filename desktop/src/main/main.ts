@@ -459,12 +459,12 @@ const linkDrags: string[] = [];
 (globalThis as unknown as { __botlingLinkDrags: string[] }).__botlingLinkDrags = linkDrags;
 
 /**
- * A file dropped on the chat, by its path on disk: it waits in the input box like a picked one, so the
- * message attaches the original where it is (copied only from a temporary place). A folder is refused.
+ * A dropped file waits like a picked file. The core copies a staged clipboard image into its
+ * pending files before main removes the staging file.
  */
-async function droppedFile(botId: string, path: string): Promise<boolean> {
+async function attachEditorPath(botId: string, path: string, clipboard?: true): Promise<boolean> {
   try { if (!statSync(path).isFile()) return false; } catch { return false; }
-  const answer = await core.request({ type: "files.add", botId, paths: [path] });
+  const answer = await core.request({ type: "files.add", botId, paths: [path], ...(clipboard ? { clipboard } : {}) });
   return answer.ok;
 }
 
@@ -573,7 +573,12 @@ function createWindow() {
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
-  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark()),note});
+  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{
+    onDroppedFile:attachEditorPath,
+    clipboardIncoming:join(core.paths.serverDir,"incoming"),
+    background:()=>windowBackground(appDark()),
+    note,
+  });
   const opening=editor.revealWhenReady(hidden);
   // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});

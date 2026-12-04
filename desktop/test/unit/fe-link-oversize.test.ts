@@ -143,3 +143,18 @@ describe("an outbox item that can never be encoded", () => {
     expect(wireError({ kind: "skipped" }).message).toBe("Not sent: skipped after a restore.");
   });
 });
+
+it("accepts a clipboard path when the original PNG bytes cannot fit in a files.data command", async () => {
+  const server = new FakeServer();
+  const { link } = await open(server.dial, new MemoryFeStorage(), new FakeClock());
+  await flush();
+  const name = "CleanShot @2x.png";
+  const base64 = Buffer.alloc(FRAME_LIMIT + 1).toString("base64");
+  const framedData: Command = { type: "files.data", botId: "b1", name, base64 };
+  const stagedPath: Command = { type: "files.add", botId: "b1", paths: ["/tmp/incoming/clipboard-eX9iA3/" + name], clipboard: true };
+  const oversized = await link.submit(BOT, framedData);
+  const attachment = await link.submit(BOT, stagedPath);
+  await flush();
+  expect(link.pending(BOT)).toMatchObject([{ slot: oversized.slot, state: "not sent", reasonText: "too large to send" }]);
+  expect(server.applied).toEqual([{ slot: attachment.slot, cmd: stagedPath }]);
+});

@@ -287,7 +287,12 @@ export class CoreCommands {
         return bot.configure(change);
       }
       case "bot.restart": return this.host.bot(cmd.botId).restartNow();
-      case "files.add": this.host.bot(cmd.botId); return { files: this.host.pending.addPaths(cmd.botId, cmd.paths) };
+      case "files.add": {
+        this.host.bot(cmd.botId);
+        if (!cmd.clipboard) return { files: this.host.pending.addPaths(cmd.botId, cmd.paths) };
+        if (cmd.paths.length !== 1 || !cmd.paths[0]) throw new ContractError("bad_request", "Choose one clipboard image.");
+        return { files: await this.host.pending.addClipboardPath(cmd.botId, cmd.paths[0]) };
+      }
       case "files.data": this.host.bot(cmd.botId); return { files: await this.host.pending.addData(cmd.botId, cmd.name, cmd.base64) };
       case "files.remove": this.host.checkBot(cmd.botId); return { files: this.host.pending.remove(cmd.botId, cmd.id) };
       case "project.files": {

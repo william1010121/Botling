@@ -1,6 +1,10 @@
 // Main owns the native input surface and establishes it before the opening window is revealed.
 import {Menu,WebContentsView,clipboard,ipcMain,type BrowserWindow,type MenuItemConstructorOptions,type WebContents,type IpcMainEvent,type IpcMainInvokeEvent,type WebFrameMain} from 'electron';
 import {isAbsolute,join} from 'node:path';
+import {z} from 'zod';
+import {ClipboardImageBytes,ClipboardImageName} from '../contract/clipboard-image';
+import {BotId} from '../contract/views';
+import {withStagedClipboardImage} from '../core/clipboard-image';
 import {EditorHostBoundary} from './editor-host-boundary';
 import {EDITOR_CHANNEL,EDITOR_URL,isInlineVisualUrl} from '../editor-host-wire';
 import {editCommandFor,pageMenuItems,type EditCommand,type PageMenuEntry} from './browser-edit';
@@ -9,9 +13,18 @@ const hosts=new Map<WebContents,{loaded:boolean}>(),owners=new Set<WebContents>(
 export const hasNativeEditorHost=(owner:WebContents)=>owners.has(owner);
 /** The native chat view's own contents (the main chat, botling-chat://chat): one of the app's own pages, as the shell is. */
 export const isNativeEditorHost=(contents:WebContents)=>hosts.has(contents);
-/** Each editor's dropped-file handler; one invoke handler for the channel serves them all (by sender). */
-const droppers=new Map<WebContents,(event:IpcMainInvokeEvent,value:unknown)=>Promise<boolean>>();let dropChannel=false;
-const listenForDrops=()=>{if(dropChannel||typeof ipcMain.handle!=='function')return;dropChannel=true;ipcMain.handle(EDITOR_CHANNEL.drop,(event,value)=>droppers.get(event.sender)?.(event,value)??false);};
+type AttachmentHandler = (event:IpcMainInvokeEvent,value:unknown)=>Promise<boolean>;
+const attachmentHandlers = new Map<WebContents, { drop: AttachmentHandler; clipboardImage: AttachmentHandler }>();
+let attachmentChannels = false;
+function listenForAttachments(): void {
+ if(attachmentChannels || typeof ipcMain.handle !== 'function') return;
+ attachmentChannels = true;
+ ipcMain.handle(EDITOR_CHANNEL.drop,(event,value)=>attachmentHandlers.get(event.sender)?.drop(event,value)??false);
+ ipcMain.handle(EDITOR_CHANNEL.clipboardImage,(event,value)=>attachmentHandlers.get(event.sender)?.clipboardImage(event,value)??false);
+}
+const ClipboardImageRequest = z.strictObject({
+ stamp:z.unknown(),botID:BotId,name:ClipboardImageName,bytes:ClipboardImageBytes,
+});
 /** Clipboard shortcuts handled directly on the native chat WebContentsView.
  * selectAll / undo / redo stay untouched so CodeMirror 6 in Web/src/composer.ts keeps its own handling. */
 const CHAT_CLIPBOARD_COMMANDS=new Set<EditCommand>(['copy','cut','paste','pasteAndMatchStyle']);
@@ -20,7 +33,9 @@ const toMenuTemplate=(items:PageMenuEntry[]):MenuItemConstructorOptions[]=>items
  :{label:item.label,enabled:item.enabled,accelerator:item.accelerator,registerAccelerator:false,click:()=>item.run()});
 export interface NativeEditorOptions {
  /** A file dropped on the chat, by the path the editor's preload read from the dropped File; true once it waits in the input box. */
- onDroppedFile?:(botId:string,path:string)=>Promise<boolean>;
+ onDroppedFile?:(botId:string,path:string,clipboard?:true)=>Promise<boolean>;
+ /** Local core's transient incoming folder, where clipboard bytes are staged before the path command. */
+ clipboardIncoming?:string;
  /** The view's own background (the app's ground for the current look, app-theme.ts windowBackground): what shows before its page draws. */
  background?:()=>string;
  /** Platform for edit shortcuts and context-menu accelerators (defaults to process.platform). */
@@ -183,6 +198,21 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
   if(typeof v.botID!=='string'||!v.botID||v.botID.length>160||typeof v.path!=='string'||!isAbsolute(v.path)||v.path.length>4096||!options.onDroppedFile)return false;
   try{return (await options.onDroppedFile(v.botID,v.path))===true;}catch{return false;}
  };
+ let clipboardBusy = false;
+ const clipboardImage: AttachmentHandler = async(event,value)=>{
+  const parsed = ClipboardImageRequest.safeParse(value);
+  if(!parsed.success || clipboardBusy || !options.clipboardIncoming || !options.onDroppedFile) return false;
+  const {stamp,botID,name,bytes} = parsed.data;
+  const authorized = () => !closed && boundary.receiver('up',event,stamp) === ownerContents;
+  if(!authorized()) return false;
+  const attach = options.onDroppedFile;
+  clipboardBusy = true;
+  try {
+   return await withStagedClipboardImage(options.clipboardIncoming,name,bytes,authorized,path=>attach(botID,path,true));
+  } catch {
+   return false;
+  } finally { clipboardBusy = false; }
+ };
  // A video in the chat going fullscreen: the view, laid out over the chat column, fills the window
  // (Electron makes the window itself fullscreen) and goes back to its layout when the video leaves it.
  let htmlFullscreen=false;
@@ -190,7 +220,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
  const enterFullscreen=()=>{htmlFullscreen=true;if(cornerRadius)view.setBorderRadius(0);fillWindow();};
  const leaveFullscreen=()=>{if(!htmlFullscreen)return;htmlFullscreen=false;if(lastBounds)view.setBounds(lastBounds);if(cornerRadius)view.setBorderRadius(cornerRadius);};
  contents.on('enter-html-full-screen',enterFullscreen);contents.on('leave-html-full-screen',leaveFullscreen);owner.on('resize',fillWindow);
- droppers.set(contents,dropped);listenForDrops();
+ attachmentHandlers.set(contents,{drop:dropped,clipboardImage});listenForAttachments();
  ipcMain.on(EDITOR_CHANNEL.up,up);ipcMain.on(EDITOR_CHANNEL.down,down);ipcMain.on(EDITOR_CHANNEL.layout,layout);
  let surfaceId:string|undefined,lastStamp:import('../editor-host-wire').EditorStamp|undefined;
  const invalidateOwner=()=>{boundary.revoke(owner.webContents);if(lastStamp&&!contents.isDestroyed())contents.send(EDITOR_CHANNEL.unbound,lastStamp);};
@@ -198,7 +228,7 @@ function buildNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady
  const ownerNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame){stopSnapshots();occluded=false;wasFocused=false;laidOut=false;initialized=false;view.setBounds({x:0,y:0,width:0,height:0});view.setVisible(false);if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();invalidateOwner();}};
  const editorNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame&&host.loaded)dispose();};
  const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch(error){unbound(error);}}};
- const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
+ const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);attachmentHandlers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
  owner.webContents.on('did-start-navigation',ownerNavigation);owner.webContents.on('did-finish-load',ownerLoaded);contents.on('did-start-navigation',editorNavigation);
  // The chat's process ended under it (crash, out of memory, killed): a new view takes its place. A page that dies
  // again and again waits for a Reload (View → Reload or Reload Chat Page) instead of looping.

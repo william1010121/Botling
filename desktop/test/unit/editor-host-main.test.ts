@@ -1,6 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {EventEmitter} from 'node:events';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
+import {readFile,readdir,stat,writeFile} from 'node:fs/promises';
+import {MAX_CLIPBOARD_IMAGE_BYTES} from '../../src/contract/clipboard-image';
+import {expectSameBytes,tempDir} from '../helpers';
 import {Menu,clipboard,ipcMain,type MenuItem,type MenuItemConstructorOptions,type NativeImage} from 'electron';
 import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
@@ -690,4 +693,62 @@ it('a crash during Reload Chat Page makes one new view and leaves nothing waitin
  expect(f.owner.webContents.listenerCount('did-finish-load')).toBe(1);
  f.owner.webContents.emit('did-finish-load');await turn();expect(views()).toBe(2);
  f.owner.emit('closed');
+});
+
+it('only stages clipboard images from the bound editor root, then cleans up each temporary file',async()=>{
+ const incoming = join(tempDir('clipboard-ipc'), 'incoming');
+ const onDroppedFile = vi.fn(async (_botID: string, path: string) => {
+  expect(basename(path)).toBe('CleanShot @2x.png');
+  expect((await stat(path)).mode & 0o777).toBe(0o600);
+  expectSameBytes(await readFile(path), bytes);
+  return true;
+ });
+ const f = fixture(Promise.resolve(), { onDroppedFile, clipboardIncoming: incoming });
+ const stamp = await f.ready, contents = f.view.webContents;
+ const handle = foreign<(event:object,payload:object)=>Promise<unknown>>(
+  vi.mocked(ipcMain.handle).mock.calls.find(call=>call[0]===EDITOR_CHANNEL.clipboardImage)![1],
+ );
+ const editor = {sender:contents,senderFrame:contents.mainFrame};
+ const shell = {sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame};
+ const bytes = new Uint8Array(256 * 1024 + 1).fill(83);
+ const packet = { stamp, botID:'MAIN', name:'CleanShot @2x.png', bytes:bytes.buffer };
+ for (const value of [
+  { ...packet, name:'../outside.png' },
+  { ...packet, name:'nested\\outside.png' },
+  { ...packet, name:'.env' },
+  { ...packet, name:'pasted.png\n' },
+  { ...packet, name:'圖'.repeat(70) + '.png' },
+  { ...packet, bytes:new ArrayBuffer(MAX_CLIPBOARD_IMAGE_BYTES + 1) },
+  { ...packet, bytes:new ArrayBuffer(0) },
+  { ...packet, bytes:'not binary' },
+  { ...packet, path:'/tmp/unowned.png' },
+  { ...packet, botID:'../wrong' },
+  { ...packet, stamp:{ ...stamp, documentGeneration:'old' } },
+ ]) expect(await handle(editor,value)).toBe(false);
+ expect(await handle(shell,packet)).toBe(false);
+ expect(await handle({sender:contents,senderFrame:{url:EDITOR_URL}},packet)).toBe(false);
+ await expect(stat(incoming)).rejects.toMatchObject({code:'ENOENT'});
+ expect(onDroppedFile).not.toHaveBeenCalled();
+
+ expect(await handle(editor,packet)).toBe(true);
+ expect(onDroppedFile).toHaveBeenCalledExactlyOnceWith('MAIN', expect.any(String), true);
+ expect(await readdir(incoming)).toEqual([]);
+ onDroppedFile.mockRejectedValueOnce(new Error('backend write failed'));
+ expect(await handle(editor,packet)).toBe(false);
+ expect(await readdir(incoming)).toEqual([]);
+});
+
+it('never adds an attachment if staging cannot write to its incoming directory',async()=>{
+ const incoming = join(tempDir('clipboard-write-failure'), 'occupied');
+ await writeFile(incoming, 'original');
+ const onDroppedFile = vi.fn(async () => true);
+ const f = fixture(Promise.resolve(), { onDroppedFile, clipboardIncoming: incoming });
+ const stamp = await f.ready, contents = f.view.webContents;
+ const handle = foreign<(event:object,payload:object)=>Promise<unknown>>(
+  vi.mocked(ipcMain.handle).mock.calls.find(call=>call[0]===EDITOR_CHANNEL.clipboardImage)![1],
+ );
+ const packet = { stamp, botID:'MAIN', name:'pasted.png', bytes:new ArrayBuffer(10) };
+ expect(await handle({sender:contents,senderFrame:contents.mainFrame},packet)).toBe(false);
+ expect(onDroppedFile).not.toHaveBeenCalled();
+ expect(await readFile(incoming,'utf8')).toBe('original');
 });

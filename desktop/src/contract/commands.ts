@@ -231,7 +231,7 @@ const BASE_COMMANDS = [
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
   /** Main only (from its dialog): files to wait in the input box. Never from a page: a page names no paths. */
-  z.strictObject({ type: z.literal("files.add"), botId, paths: z.array(z.string().min(1).max(4_096)).min(1).max(50) }),
+  z.strictObject({ type: z.literal("files.add"), botId, paths: z.array(z.string().min(1).max(4_096)).min(1).max(50), clipboard: z.literal(true).optional() }),
   /** A pasted or dropped file, read by the page (`addFileData`). */
   z.strictObject({ type: z.literal("files.data"), botId, name: z.string().min(1).max(255), base64: z.string().min(1).max(FILE_DATA_LIMIT) }),
   z.strictObject({ type: z.literal("files.remove"), botId, id }),

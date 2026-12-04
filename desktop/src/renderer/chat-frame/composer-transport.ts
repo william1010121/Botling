@@ -1,6 +1,8 @@
 import { setComposerHost, DeliveryUncertain } from '../../../../Web/src/composer-host';
 import { fromShell, toShell, onTransportDisconnect, nativeChat } from './transport';
 import { UploadQueue } from './upload-queue';
+import { stagedName } from '../../contract/clipboard-image';
+import { FRAME_LIMIT } from '../../protocol/frame';
 import { ComposerRequests, ACCEPTANCE_TIMEOUT_MS } from './composer-requests';
 import { keptDraftStore, pageDraftStore } from './draft-keep';
 
@@ -73,11 +75,20 @@ export function readOriginal(file: File): Promise<string> {
     try { reader.readAsDataURL(file); } catch (error) { clearTimeout(timer); reject(error); }
   });
 }
+// Leave room for the escaped attachment name, bot ID and command envelope.
+const INLINE_ATTACHMENT_HEADROOM = 4 * 1024;
+// The largest file one frame carries as base64.
+const INLINE_ATTACHMENT_BYTES = Math.floor((FRAME_LIMIT - INLINE_ATTACHMENT_HEADROOM) / 4) * 3;
 const uploads = new UploadQueue(async (botID, file) => {
+  const name = file.name || `Pasted image.${file.type.split('/')[1] || 'png'}`;
+  if (typeof nativeChat?.attachClipboardImage === 'function' && file.size > INLINE_ATTACHMENT_BYTES) {
+    await nativeChat.attachClipboardImage(stagedName(name), await file.arrayBuffer(), botID);
+    return;
+  }
   const base64 = await readOriginal(file);
   let uncertainID: string | undefined;
   try {
-    await requests.request({ type: 'addFileData', botID, name: file.name || `Pasted image.${file.type.split('/')[1] || 'png'}`, base64 }, result => { if (uncertainID) uploads.settle(uncertainID, result); });
+    await requests.request({ type: 'addFileData', botID, name, base64 }, result => { if (uncertainID) uploads.settle(uncertainID, result); });
   } catch (error) {
     if (error instanceof DeliveryUncertain) uncertainID = error.requestID;
     throw error;
@@ -91,8 +102,10 @@ function render(): void {
   if (warning || picker) { const line = document.createElement('div'); line.textContent = warning || 'Choosing / adding attachments…'; status.append(line); }
   for (const item of uploads.items.filter(item => item.botID === selected)) {
     const row = document.createElement('div');
-    row.textContent = `${item.file.name}: ${item.state === 'failed' || item.state === 'uncertain' ? item.error : item.state === 'queued' ? 'Queued…' : 'Adding…'}`;
-    if (item.state === 'failed') {
+    // Sending the same bytes again cannot make them fit: say what to do instead.
+    const error = item.tooLarge ? `Too large to attach this way (limit about ${Math.floor(INLINE_ATTACHMENT_BYTES / 10_000) * 10} KB). Use the + button to add it.` : item.error;
+    row.textContent = `${item.file.name}: ${item.state === 'failed' || item.state === 'uncertain' ? error : item.state === 'queued' ? 'Queued…' : 'Adding…'}`;
+    if (item.state === 'failed' && !item.tooLarge) {
       const retry = document.createElement('button'); retry.textContent = 'Retry'; retry.onclick = () => uploads.retry(item); row.append(retry);
     }
     if (item.state !== 'uploading' && item.state !== 'uncertain') {
