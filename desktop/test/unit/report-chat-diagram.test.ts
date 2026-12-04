@@ -84,3 +84,27 @@ it("reroutes only implicit chat grid paths and keeps explicit geometry errors", 
   expect(() => draw({ label: "label", labelAt: [1, 0] })).toThrow("label overlaps a node");
   expect(() => draw({ to: "missing" })).toThrow("unknown node id");
 });
+
+it("renders all nodes and connections in the archived ESS-Net block", async () => {
+  const fence = readFileSync(join(__dirname, "../../../Web/test/fixtures/eeg-essnet-block.md"), "utf8");
+  const source = fence.trimEnd().split("\n").slice(1, -1).join("\n");
+  const { svg } = await renderChatDiagramRequest(source);
+  const image = new DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(image.querySelectorAll("g.nd")).toHaveLength(17);
+  expect(image.querySelectorAll("path.edge[marker-end]")).toHaveLength(21);
+});
+
+it("clamps grid spacing independently and preserves interior values", () => {
+  const grid = { ...small, nodes: [nodes[0], { ...nodes[1], at: [1, 1] }] };
+  const draw = (gridGap: number[]) => renderDiagram({ ...grid, gridGap }).svg;
+  expect(draw([-1, 141])).toBe(draw([44, 140]));
+  expect(draw([141, -1])).toBe(draw([140, 44]));
+  expect(draw([65, 70])).not.toBe(draw([66, 70]));
+  expect(draw([65, 70])).not.toBe(draw([65, 71]));
+});
+
+it("requires a pair of finite integers for grid spacing", () => {
+  for (const gridGap of [[44], [44, 45, 46], ["40", 45], [44, 40.5], [Infinity, 45], [44, NaN]]) {
+    expect(() => renderDiagram({ ...small, gridGap })).toThrow("gridGap");
+  }
+});
