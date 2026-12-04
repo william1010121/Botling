@@ -62,6 +62,8 @@ const FlowEdgeSchema = z.object({
   labelAt: GridPointSchema.optional(),
 });
 
+const GridGapAxis = z.number().refine(Number.isInteger).transform(gap => Math.min(140, Math.max(44, gap)));
+
 const FlowchartSchema = z.object({
   type: z.enum(["flowchart", "flow"]).optional(),
   kind: z.enum(["flowchart", "flow"]).optional(),
@@ -70,7 +72,7 @@ const FlowchartSchema = z.object({
   direction: z.enum(["LR", "TB"]).optional(),
   lang: z.enum(["zh-Hant", "en"]).optional(),
   layout: z.enum(["auto", "grid"]).optional(),
-  gridGap: z.tuple([z.number().int().min(44).max(140), z.number().int().min(44).max(140)]).optional(),
+  gridGap: z.tuple([GridGapAxis, GridGapAxis]).optional(),
   regions: z.array(z.object({
     label: z.string().trim().min(1).max(48),
     nodes: z.array(z.string()).min(1).max(40),
