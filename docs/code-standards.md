@@ -71,7 +71,7 @@ Check: End the turn or command while delivery is pending, including before a rep
 Why: A `<pin-say>` answer vanished with no open question (2026-11-17). A held worker report was lost to a failed or retried wake turn (2026-11-18). A finished workflow's summary lived only on a card that reopening reset (2026-12-04).
 Check: For a changed tag handler, mover, report holder or state reset that removes or replaces text, drive the path where its target is missing or the state is reset (no open question, failed turn, reopen) and assert the text is still visible in the chat history or on its old surface.
 
-## CS-15 · A replacement process, engine head or turn starts only after the old process group's exit is confirmed   (from L-033, proposed 2026-12-05)
+## CS-15 · A replacement process, engine head or turn starts only after the old process group's exit is confirmed   (from L-033, promoted 2026-12-05)
 Why: A Claude SDK stop could see the direct child close while descendants were still alive and a queued turn started (2026-11-25). Switching engines handed work over before the retiring Codex group had exited (2026-11-26). A Workflow planner handover waited only for `terminate` to resolve, so the execution turn could begin while the planner's ACP group was still exiting (2026-12-04).
 Check: For a changed stop, retire or handover path, add a test that keeps the old group (or its exit notification) alive and asserts the replacement work does not start; then let the exit be confirmed and assert the replacement work is allowed. Test timeout recovery (what stays retryable when confirmation never arrives) only where that path defines one. A reviewer reads that test.
 
