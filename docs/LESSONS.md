@@ -656,7 +656,7 @@ Three kinds of mistakes, one category per evidence line:
 - Rule: keep the retiring process group tracked until exit is confirmed. A test holds a descendant alive during shutdown and checks that the replacement starts only after the group exits.
 - Why: sending the stop signal or observing the direct child close can leave descendants alive while a queued turn or another engine starts.
 - Tags: wire, test
-- Status: open · days 3 of 3 (2026-11-25, 2026-11-26, 2026-12-04)
+- Status: proposed → CS-15 (days 3: 2026-11-25, 2026-11-26, 2026-12-04)
 - Evidence:
   - 2026-11-25 | rework | Claude SDK stop (the direct child could close first; the fix keeps the group in the ledger and the next turn queued until exit is confirmed) | fix `9d68e902b`
   - 2026-11-26 | rework | Codex T3 engine handoff (switching engines needed to wait for the retiring Codex group; the handoff test exercises this path) | fix `f8fd79af4`
