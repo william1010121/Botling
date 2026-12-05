@@ -75,6 +75,10 @@ Check: For a changed tag handler, mover, report holder or state reset that remov
 Why: A Claude SDK stop could see the direct child close while descendants were still alive and a queued turn started (2026-11-25). Switching engines handed work over before the retiring Codex group had exited (2026-11-26). A Workflow planner handover waited only for `terminate` to resolve, so the execution turn could begin while the planner's ACP group was still exiting (2026-12-04).
 Check: For a changed stop, retire or handover path, add a test that keeps the old group (or its exit notification) alive and asserts the replacement work does not start; then let the exit be confirmed and assert the replacement work is allowed. Test timeout recovery (what stays retryable when confirmation never arrives) only where that path defines one. A reviewer reads that test.
 
+## CS-16 · A style, font, script or event that a UI output relies on is verified to take effect on the surface where it is delivered, including a standalone exported file opened on its own, without its host page   (from L-030, proposed 2026-12-06)
+Why: The compact chat CSS used `--hover`, which the chat page does not define, and the card toolbar waited for a `.hovered` class the chat never sets (2026-11-21). A tooltip sat under an opacity-0 select and a sticky row's ground hid the flash it covers (2026-11-22). The report plugin's standalone `--diagram` SVG was written without the CSS and fonts the report page supplies, so it came out unstyled (2026-12-06, `020a0b19f`).
+Check: For a changed UI output, name the surface that delivers it and verify there, independently of the page that produced it, that what it depends on is present and has its effect: the real stylesheet or component is loaded for a page surface; a standalone exported file is opened on its own and its dependencies (styles, fonts, scripts, events) are shown to apply (for the diagram SVG: its own `<style>` and `@font-face` are present and the glyphs and shapes render styled). A string match for a declaration is not enough on its own. The reviewer opens the produced output on that surface.
+
 Format of a rule:
 
 ```markdown
