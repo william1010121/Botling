@@ -21,14 +21,19 @@ function fixture() {
   const changes = new Changes()
   const workers = new WorkerManager(db, engineRegistry(), changes.publish, {})
   cleanups.push(() => workers.close())
+  const permissions = new Map<string, ('reply' | 'approve')[]>([
+    ['reader', []], ['phone', ['reply', 'approve']], ['other', ['reply', 'approve']],
+    ['empty', ['reply', 'approve']], ['reply-only', ['reply']], ['approve-only', ['approve']],
+  ])
   let authenticated = true
   const access: AccessVerifier = async (token) => {
-    if (!authenticated || !['reader', 'phone', 'other', 'empty'].includes(token)) return
+    const granted = permissions.get(token)
+    if (!authenticated || !granted) return
     const subject = token
     return { kind: 'remote', actor: 'access:' + subject, expiresAt: Date.now() + 60_000, grant: {
       subject,
       projectIds: subject === 'other' ? ['other'] : subject === 'empty' ? ['missing'] : ['demo', 'extra'],
-      permissions: subject === 'reader' ? [] : ['reply', 'approve'],
+      permissions: granted,
     } }
   }
   const app = createApp(db, workers, changes, access)
@@ -153,15 +158,92 @@ class PhoneEvents extends EventTarget {
   emit(type: string) { this.dispatchEvent(new Event(type)) }
 }
 
-test('phone reconciles fresh snapshots, safely retries writes and asks for login after SSE loses authorization', async () => {
-  const { db, request, expire } = fixture()
+async function phonePage(request: ReturnType<typeof fixture>['request']) {
   const html = await (await request('/remote')).text()
   const script = await (await request('/remote/app.js')).text()
   const dom = new JSDOM(html, { url: 'http://localhost/remote', runScripts: 'outside-only' })
   const window = dom.window as Window & typeof globalThis
   cleanups.push(() => window.close())
+  PhoneEvents.instances = []
+  Object.assign(window, { EventSource: PhoneEvents, AbortSignal })
+  const pick = <T extends HTMLElement>(selector: string) => window.document.querySelector<T>(selector)!
+  return { window, script, pick }
+}
+
+test.each([
+  { token: 'reply-only', reply: true, approve: false },
+  { token: 'approve-only', reply: false, approve: true },
+])('snapshot and phone controls honor the $token grant', async ({ token, reply, approve }) => {
+  const { db, request } = fixture()
+  db.insert(approvals).values([
+    { projectId: 'demo', id: 'reply-card', prompt: 'Reply here', kind: 'reply', version: 1 },
+    { projectId: 'demo', id: 'approve-card', prompt: 'Run?', kind: 'approve', version: 1 },
+  ]).run()
+  const snapshot = await request('/api/bots/demo/snapshot', token)
+  expect(snapshot.status).toBe(200)
+  expect((await snapshot.json()).permissions).toEqual({ reply, approve })
+
+  const { window, script, pick } = await phonePage(request)
+  Object.assign(window, { fetch: (path: string, init?: RequestInit) => request(path, token, init) })
+  window.eval(script)
+  await vi.waitFor(() => {
+    expect(pick('#work').textContent).toContain('Reply here')
+    expect(pick('#work').textContent).toContain('Run?')
+  })
+  expect(pick('#composer').hidden).toBe(!reply)
+  const work = pick('#work')
+  expect(Boolean(work.querySelector('textarea'))).toBe(reply)
+  expect(Boolean(work.querySelector('button[value="reply"]'))).toBe(reply)
+  expect(Boolean(work.querySelector('button[value="allow"]'))).toBe(approve)
+  expect(Boolean(work.querySelector('button[value="deny"]'))).toBe(approve)
+})
+
+test.each([
+  ['opaque redirect', () => Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' })],
+  ['200 text/html', () => new Response('<h1>Sign in</h1>', {
+    status: 200, headers: { 'content-type': 'text/html' },
+  })],
+  ['403 text/html', () => new Response('<h1>Sign in</h1>', {
+    status: 403, headers: { 'content-type': 'text/html' },
+  })],
+] as const)('phone clears the loaded workspace when fetch returns %s', async (_label, accessResponse) => {
+  const { db, request } = fixture()
+  db.insert(messages).values({ projectId: 'demo', text: 'Loaded message', role: 'worker' }).run()
+  db.insert(approvals).values({
+    projectId: 'demo', id: 'pending', prompt: 'Loaded card', kind: 'approve', version: 1,
+  }).run()
+  const { window, script, pick } = await phonePage(request)
+  let expired = false
+  Object.assign(window, {
+    fetch: (path: string, init?: RequestInit) => expired ? accessResponse() : request(path, 'phone', init),
+  })
+  window.eval(script)
+  const login = pick('#login')
+  const bots = pick<HTMLSelectElement>('#bots')
+  const chat = pick('#messages')
+  const work = pick('#work')
+  const draft = pick<HTMLTextAreaElement>('#draft')
+  await vi.waitFor(() => {
+    expect(chat.textContent).toContain('Loaded message')
+    expect(work.textContent).toContain('Loaded card')
+  })
+  expect(login.hidden).toBe(true)
+  expect(bots.options).toHaveLength(2)
+  draft.value = 'Unsent message'
+
+  expired = true
+  PhoneEvents.instances[0].emit('changed')
+  await vi.waitFor(() => expect(login.hidden).toBe(false))
+  expect(bots.options).toHaveLength(0)
+  expect(chat.childNodes).toHaveLength(0)
+  expect(work.childNodes).toHaveLength(0)
+  expect(draft.value).toBe('')
+})
+
+test('phone reconciles fresh snapshots, safely retries writes and asks for login after SSE loses authorization', async () => {
+  const { db, request, expire } = fixture()
+  const { window, script, pick } = await phonePage(request)
   const { document } = window
-  const pick = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!
   const chat = pick('#messages')
   const work = pick('#work')
   const notice = pick('#notice')
@@ -191,9 +273,8 @@ test('phone reconciles fresh snapshots, safely retries writes and asks for login
     }
     return response
   }
-  PhoneEvents.instances = []
   const reconnects: (() => void)[] = []
-  Object.assign(window, { EventSource: PhoneEvents, fetch, AbortSignal,
+  Object.assign(window, { fetch,
     setTimeout: (callback: () => void) => reconnects.push(callback),
   })
   window.eval(script)
@@ -263,12 +344,15 @@ test('phone reconciles fresh snapshots, safely retries writes and asks for login
   pick<HTMLButtonElement>('#latest').click()
   await vi.waitFor(() => expect(chat.textContent).toContain('Extra message 101'))
 
+  draft.value = 'Unsent message'
+  expect(reconnected.readyState).toBe(PhoneEvents.OPEN)
   expire()
-  reconnected.close()
   reconnected.emit('error')
   await vi.waitFor(() => expect(pick('#login').hidden).toBe(false))
   expect(pick('#connection').textContent).toContain('重新登入')
   expect(reconnected.readyState).toBe(PhoneEvents.CLOSED)
+  expect(bots.options.length).toBe(0)
+  expect(draft.value).toBe('')
   expect(reconnects).toHaveLength(0)
   expect(pick('#project').hidden).toBe(true)
   expect(pick('#composer').hidden).toBe(true)

@@ -407,6 +407,9 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
   expect((await fetch(`http://127.0.0.1:${daemon.port}/mcp`, {
     method: 'POST', headers: { Authorization: 'Bearer ' + connection.token },
   })).status).toBe(404)
+  expect((await fetch(new URL('/api/bots', connection.url), {
+    headers: { Authorization: 'Bearer ' + connection.token },
+  })).status).toBe(404)
   const connect = () => new StreamableHTTPClientTransport(connection.url, {
     requestInit: { headers: { Authorization: 'Bearer ' + connection.token } },
   })
