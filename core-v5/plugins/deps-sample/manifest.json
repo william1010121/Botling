@@ -1,0 +1,7 @@
+{
+  "pluginId": "deps-sample",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [{ "id": "deps.describe", "title": "Describe dependencies" }],
+  "ui": { "tabs": [{ "id": "deps.inventory", "title": "Dependencies" }] }
+}

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { openDatabase, tryLockState } from './db/init.ts'
 import { projects } from './db/schema.ts'
@@ -12,7 +13,9 @@ import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUs
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
 import { builtinTools } from './mcp/builtin.ts'
 import { BotlingMcp } from './mcp/server.ts'
+import { pluginCli } from './plugins/cli.ts'
 import { PluginHost } from './plugins/host.ts'
+import type { PluginRoots } from './plugins/resolve.ts'
 import { WorkerManager } from './workers/manager.ts'
 
 type Options = {
@@ -23,6 +26,7 @@ type Options = {
   defaultEngine?: Engine
   cwd?: string
   access?: AccessVerifier
+  pluginRoots?: PluginRoots
 }
 
 export async function startDaemon({ stateDir, ...options }: Options) {
@@ -44,15 +48,15 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 }
 
 async function runDaemon(databasePath: string, socketPath: string,
-  { port, engine, engines = [], defaultEngine = engine?.engine, cwd, access }: Omit<Options, 'stateDir'>) {
+  { port, engine, engines = [], defaultEngine = engine?.engine, cwd, access, pluginRoots }: Omit<Options, 'stateDir'>) {
   const database = openDatabase(databasePath)
   const changes = new Changes()
-  const plugins = new PluginHost()
+  const plugins = new PluginHost(() => changes.publish())
   const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
   const workers = new WorkerManager(database.db, engineRegistry(engine ? [...engines, engine] : engines),
     changes.publish, { cwd, defaultEngine, mcp })
   const tools = builtinTools(workers)
-  const app = createApp(database.db, workers, changes, access)
+  const app = createApp(database.db, workers, changes, access, plugins)
   function coordinatorMcp(projectId: string) {
     return mcp.issue({ role: 'coordinator', projectId }, () =>
       !closed && !!database.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get())
@@ -63,7 +67,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     return closed ??= (async () => {
       mcp.close()
       try {
-        const results = await Promise.allSettled([...servers.map(closeListener), workers.close()])
+        const results = await Promise.allSettled([...servers.map(closeListener), workers.close(), plugins.close()])
         const failure = results.find((result) => result.status === 'rejected')
         if (failure) throw failure.reason
       } finally {
@@ -72,6 +76,14 @@ async function runDaemon(databasePath: string, socketPath: string,
     })()
   }
   try {
+    const stateDir = dirname(databasePath)
+    const warn = () => console.error('Plugin reload rejected one or more candidates')
+    const { rejected } = await plugins.start({
+      builtin: fileURLToPath(new URL('../plugins', import.meta.url)),
+      installed: join(stateDir, 'plugins'),
+      ...pluginRoots,
+    }, stateDir, warn)
+    if (rejected.length) warn()
     const http = await listen(app.fetch, { port })
     servers.push(http)
     const address = http.address()
@@ -114,16 +126,22 @@ function accessFromEnv() {
 if (import.meta.main) {
   try {
     process.umask(0o077)
-    const access = accessFromEnv()
     const stateDir = process.env.BOTLING_STATE_DIR ?? join(homedir(), '.botling-core-v5')
-    const port = Number(process.env.BOTLING_PORT ?? '4177')
-    const daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE })
-    console.log(`Botling core listening on 127.0.0.1:${daemon.port}`)
-    const close = () => { void daemon.close().catch(() => { process.exitCode = 1 }) }
-    process.once('SIGTERM', close)
-    process.once('SIGINT', close)
+    if (process.argv[2] === 'plugin') {
+      const result = await pluginCli(join(stateDir, 'botling.sock'), process.argv.slice(3))
+      process.stdout.write(result + (result.endsWith('\n') ? '' : '\n'))
+    } else {
+      const access = accessFromEnv()
+      const port = Number(process.env.BOTLING_PORT ?? '4177')
+      const daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE,
+        pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } })
+      console.log(`Botling core listening on 127.0.0.1:${daemon.port}`)
+      const close = () => { void daemon.close().catch(() => { process.exitCode = 1 }) }
+      process.once('SIGTERM', close)
+      process.once('SIGINT', close)
+    }
   } catch (error) {
-    console.error('Botling core failed to start:', JSON.stringify(startupMessage(error)))
+    console.error('Botling core command failed:', JSON.stringify(startupMessage(error)))
     process.exitCode = 1
   }
 }

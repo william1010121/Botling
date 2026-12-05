@@ -8,6 +8,7 @@ import ts from 'typescript'
 const root = realpathSync.native(fileURLToPath(new URL('../src', import.meta.url)))
 const ceiling = 10_000
 const lineWidth = 120
+const pluginCeiling = 760
 const totals = new Map()
 const errors = []
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -111,6 +112,7 @@ count(root)
 const total = [...totals.values()].reduce((sum, lines) => sum + lines, 0)
 for (const [module, lines] of [...totals].sort()) console.log(`${module}\t${lines}`)
 console.log(`TOTAL\t${total} / ${ceiling}`)
+if ((totals.get('plugins') ?? 0) > pluginCeiling) errors.push('Plugin host exceeds its 760-line ceiling')
 if (total > ceiling) errors.push('Core exceeds its physical line ceiling')
 if (errors.length) {
   console.error(errors.join('\n'))

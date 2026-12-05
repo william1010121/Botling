@@ -1,11 +1,20 @@
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Tool } from '../mcp/tools.ts'
-import { freezeManifest, manifestSchema } from './manifest.ts'
+import { buildCandidate, watchDev } from './dev.ts'
+import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
+import { materialize, resolvePlugin, scan, type PluginRoots, type Snapshot } from './resolve.ts'
 
 type Command = (input: unknown) => unknown
-type Manifest = ReturnType<typeof freezeManifest>
-type Revision = { manifest: Manifest; commands: ReadonlyMap<string, Command>; tools: ReadonlyMap<string, Tool> }
+type ActiveManifest = ReturnType<typeof freezeManifest>
+type Revision = {
+  manifest: ActiveManifest
+  commands: ReadonlyMap<string, Command>
+  tools: ReadonlyMap<string, Tool>
+}
+export class UnknownPluginCommand extends Error {}
 
-function entries(manifest: Manifest) {
+function entries(manifest: ActiveManifest) {
   return [
     ['ui.tabs', manifest.ui.tabs],
     ['ui.chatCards', manifest.ui.chatCards],
@@ -18,17 +27,104 @@ function entries(manifest: Manifest) {
 
 export class PluginHost {
   readonly #revisions = new Map<string, Map<string, Revision>>()
+  readonly #disk = new Set<string>()
   #active = new Map<string, Revision>()
   #commands = new Map<string, Command>()
   #tools = new Map<string, Tool>()
+  #roots: PluginRoots = {}
+  #staging?: string
+  #stopWatching?: () => void
+  #queue: Promise<unknown> = Promise.resolve()
+  #closed = false
+  readonly #changed: () => void
+
+  constructor(changed = () => {}) { this.#changed = changed }
+
+  async start(roots: PluginRoots, stateDir: string, watchFailure: () => void = () => {}) {
+    this.#roots = { ...roots }
+    this.#staging = mkdtempSync(join(realpathSync.native(stateDir), '.plugins-'))
+    if (roots.dev) {
+      if (!lstatSync(roots.dev).isDirectory()) throw new Error('Dev plugin root must be a real directory')
+      this.#stopWatching = watchDev(roots.dev, () => {
+        void this.reload().then(({ rejected }) => { if (rejected.length) watchFailure() }, watchFailure)
+      }, watchFailure)
+    }
+    return this.reload()
+  }
+
+  async close() {
+    this.#closed = true
+    this.#stopWatching?.()
+    await this.#queue
+    if (this.#staging) rmSync(this.#staging, { recursive: true, force: true })
+  }
+
+  reload() {
+    const pending = this.#queue.then(() => this.#reload())
+    this.#queue = pending.catch(() => {})
+    return pending
+  }
+
+  async #reload() {
+    if (this.#closed || !this.#staging) throw new Error('Plugin discovery unavailable')
+    const candidates = scan(this.#roots)
+    const remaining = new Map(this.#active)
+    for (const id of this.#disk) {
+      if (!candidates.has(id)) remaining.delete(id)
+    }
+    if (remaining.size !== this.#active.size) this.#commit(remaining)
+    const rejected: string[] = []
+    for (const [id, path] of candidates) {
+      if (this.#closed) break
+      try {
+        if (this.#revisions.has(id) && !this.#disk.has(id)) throw new Error('Plugin ID already registered')
+        const snapshot = resolvePlugin(id, path)
+        if (this.#active.get(id)?.manifest.revision === snapshot.revision) continue
+        const previous = this.#revisions.get(id)?.get(snapshot.revision)
+        if (previous) this.activate(id, snapshot.revision)
+        else await this.#install(snapshot, this.#staging)
+        this.#disk.add(id)
+      } catch {
+        rejected.push(id)
+      }
+    }
+    return { rejected }
+  }
+
+  async #install({ manifest, revision, files }: Snapshot, staging: string) {
+    const { entry, guides, skills, ...metadata } = manifest
+    const handlers = entry ? await buildCandidate(entry, files) : { commands: new Map(), tools: new Map() }
+    if (this.#closed) throw new Error('Plugin host closed')
+    if (this.#revisions.has(manifest.pluginId) && !this.#disk.has(manifest.pluginId)) {
+      throw new Error('Plugin ID already registered')
+    }
+    const dir = guides.length || skills.length ? mkdtempSync(join(staging, 'revision-')) : undefined
+    try {
+      if (dir) materialize(files, dir)
+      const assets = (paths: readonly string[]) => paths.map((path) => ({ path, file: join(dir ?? staging, path) }))
+      const active = activeManifestSchema.parse({
+        ...metadata, revision, guides: assets(guides), skills: assets(skills),
+      })
+      this.#register(active, handlers.commands, handlers.tools)
+    } catch (error) {
+      if (dir) rmSync(dir, { recursive: true, force: true })
+      throw error
+    }
+  }
 
   load(input: unknown, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool> = new Map()) {
-    const manifest = freezeManifest(manifestSchema.parse(input))
+    const manifest = manifestSchema.parse(input)
+    if (this.#disk.has(manifest.pluginId)) throw new Error('Plugin ID belongs to discovery')
+    return this.#register(manifest, handlers, tools)
+  }
+
+  #register(input: Manifest, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool>) {
+    const manifest = freezeManifest(input)
     const { pluginId, revision } = manifest
     const versions = this.#revisions.get(pluginId) ?? new Map<string, Revision>()
     if (versions.has(revision)) throw new Error('Plugin revision already registered')
     const candidate: Revision = { manifest, commands: new Map(handlers), tools: new Map(tools) }
-    this.#activate(candidate)
+    this.#commit(new Map(this.#active).set(pluginId, candidate))
     versions.set(revision, candidate)
     this.#revisions.set(pluginId, versions)
     return manifest
@@ -37,7 +133,7 @@ export class PluginHost {
   activate(pluginId: string, revision: string) {
     const candidate = this.#revisions.get(pluginId)?.get(revision)
     if (!candidate) throw new Error('Plugin revision unavailable')
-    this.#activate(candidate)
+    if (candidate !== this.#active.get(pluginId)) this.#commit(new Map(this.#active).set(pluginId, candidate))
   }
 
   list() {
@@ -46,14 +142,15 @@ export class PluginHost {
 
   tools(): ReadonlyMap<string, Tool> { return this.#tools }
 
-  async dispatch(commandId: string, input: unknown) {
-    const command = this.#commands.get(commandId)
-    if (!command) throw new Error('Unknown plugin command')
+  async dispatch(commandId: string, input: unknown, pluginId?: string) {
+    const command = pluginId === undefined ? this.#commands.get(commandId) :
+      this.#active.get(pluginId)?.commands.get(commandId)
+    if (this.#closed || !command) throw new UnknownPluginCommand('Unknown plugin command')
     return command(input)
   }
 
-  #activate(candidate: Revision) {
-    const active = new Map(this.#active).set(candidate.manifest.pluginId, candidate)
+  #commit(active: Map<string, Revision>) {
+    if (this.#closed) throw new Error('Plugin host closed')
     const registered = new Set<string>()
     const commands = new Map<string, Command>()
     const tools = new Map<string, Tool>()
@@ -77,9 +174,9 @@ export class PluginHost {
         }
       }
     }
-    // Validation uses replacement maps. Readers see the old revision until all slots pass.
     this.#active = active
     this.#commands = commands
     this.#tools = tools
+    this.#changed()
   }
 }

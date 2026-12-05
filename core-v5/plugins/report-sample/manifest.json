@@ -1,0 +1,10 @@
+{
+  "pluginId": "report-sample",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [{ "id": "report.render", "title": "Render report" }],
+  "mcp": { "tools": [{ "id": "report.render", "title": "Render report" }] },
+  "ui": { "chatCards": [{ "id": "report.preview", "title": "Report preview" }] },
+  "guides": ["guide.md"],
+  "skills": ["skills/report/SKILL.md"]
+}

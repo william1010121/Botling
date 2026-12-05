@@ -63,18 +63,55 @@ Example configuration with placeholder issuer, audience, and JWT subjects:
 | POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only) |
 | POST `/api/bots/:id/approvals` | `{kind, prompt}` (local only) |
 | POST `/api/approvals/:id` | `{kind:"reply", version, text}` or `{kind:"approve", version, decision:"allow"\|"deny"}` |
-| GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. |
+| GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. On `plugins`, local clients can refresh the plugin inventory. |
+| GET `/api/plugins` | Active revisions, six contribution slots, guide and skill paths (local only). |
+| POST `/api/plugins/:id/commands/:cmd` | JSON input, with JSON result (local only). |
+| POST `/api/plugins/reload` | Send `{}`. Returns `{rejected: string[]}` with the IDs of candidates that failed (local only). |
 
 A repeated message or dispatch with the same request ID and payload returns the original
 record. Reusing that request ID with a different payload returns 409. Approval rights follow
 the stored card kind. Repeating the same version and decision as the original actor returns
 the recorded result.
 
-Trusted in-process code calls `daemon.plugins.load(manifest, handlers, tools)` to register and
-activate a revision. Command handlers and MCP tool definitions are passed in separate maps
-keyed by their manifest contribution IDs. Use `defineTool` with a Zod object and a role list
-for each MCP tool. Calls resolve the active plugin revision and validate the input at dispatch.
-`daemon.plugins.activate(pluginId, revision)` restores a previously registered revision.
+## Plugins
+
+The daemon loads each plugin from a directory named for its `pluginId`. The bundled examples live
+under `core-v5/plugins/`. Put installed plugins under `BOTLING_STATE_DIR/plugins/`. To develop a
+plugin, set `BOTLING_PLUGIN_DEV_DIR` to an existing directory that contains your plugin directory.
+The dev directory is watched recursively. For any given ID, discovery selects dev, installed,
+then builtin. Invalid candidates retain the active revision. Removing an override lets the next
+source take over. Removing the last source deactivates the plugin.
+
+A `manifest.json` declares `pluginId`, a SemVer `version`, the six contribution slots and optional
+`guides` and `skills` arrays of relative file paths. `entry` points to the TypeScript or JavaScript
+module that exports `commands` and `tools` objects keyed by contribution ID. A command takes a JSON
+value. A tool supplies a description, roles, JSON Schema and an `invoke(input, context)` function.
+Each handler validates its inputs and returns a JSON-compatible result. The examples show both
+entry shapes.
+
+esbuild resolves relative source imports from a captured snapshot. The isolated runner supports
+JavaScript and promises, with time limits and an empty environment. Plugin handlers receive JSON
+values and MCP's scoped context. Write any reusable dependencies as modules in the plugin
+directory. The manifest, code, guide and skill files share a content-hashed revision. Guide and skill
+files are materialized in the daemon's private staging directory for its lifetime.
+
+Use the local Unix socket through the CLI:
+
+```sh
+node src/daemon.ts plugin list
+node src/daemon.ts plugin run report-sample report.render '{"title":"Weekly report"}'
+node src/daemon.ts plugin guide report-sample
+node src/daemon.ts plugin skill report-sample skills/report/SKILL.md
+node src/daemon.ts plugin reload
+```
+
+The reload command exits with status 1 when any candidate is rejected. Both builtin and installed
+sources can be resampled with this command. The report sample exercises CLI, MCP, chat card
+metadata and guides. The deps sample exposes a dependency inventory through its own command and tab.
+
+Trusted embedded callers can register in-process handlers with
+`daemon.plugins.load(manifest, handlers, tools)` and restore a previously registered revision
+with `daemon.plugins.activate(pluginId, revision)`.
 
 The daemon starts a separate, ephemeral loopback listener for the native engine `/mcp`
 endpoint. It uses short-lived, project- and role-scoped bearer credentials issued to

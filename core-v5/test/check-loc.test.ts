@@ -10,6 +10,8 @@ test('LOC gate rejects indirect resolution, non-registry dependencies and packed
   try {
     mkdirSync(join(root, 'src'))
     mkdirSync(join(root, 'scripts'))
+    mkdirSync(join(root, 'src', 'plugins'))
+    writeFileSync(join(root, 'src', 'plugins', 'fixture.ts'), '// plugin line\n'.repeat(761))
     copyFileSync(new URL('../scripts/check-loc.mjs', import.meta.url), join(root, 'scripts', 'check-loc.mjs'))
     symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir')
     writeFileSync(join(root, 'src', 'fixture.ts'), [
@@ -39,6 +41,7 @@ test('LOC gate rejects indirect resolution, non-registry dependencies and packed
       expect(result.stderr).toContain(`fixture.ts:${line}: only import.meta.url and import.meta.main are allowed`)
     }
     expect(result.stderr).toContain('fixture.ts:4: exceeds 120 characters')
+    expect(result.stderr).toContain('Plugin host exceeds its 760-line ceiling')
     for (const name of [
       'dependencies.fileDep', 'dependencies.linkDep', 'dependencies.workspaceDep', 'dependencies.gitDep',
       'dependencies.shorthandDep', 'devDependencies.devDep', 'optionalDependencies.optionalDep',

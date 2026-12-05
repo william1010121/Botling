@@ -397,6 +397,7 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
   const daemon = await start({
     stateDir: directory,
     engines: [new CodexAdapter(fixture('codex')), new AgyAdapter(fixture('agy'))],
+    pluginRoots: { builtin: undefined },
   })
   const events = await subscribe(daemon)
   await events()

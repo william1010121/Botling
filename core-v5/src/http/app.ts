@@ -3,10 +3,11 @@ import { eq } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
-import type { ZodType } from 'zod'
+import { z, type ZodType } from 'zod'
 import type { Database } from '../db/init.ts'
 import { approvals, projects } from '../db/schema.ts'
 import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
+import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
@@ -30,7 +31,7 @@ function local(c: ApiContext) {
 }
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
-  access?: AccessVerifier) {
+  access?: AccessVerifier, plugins?: PluginHost) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -146,6 +147,34 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     }
     return c.json({ version: result.version })
   })
+
+  if (plugins) {
+    app.get('/api/plugins', (c) => {
+      local(c)
+      return c.json(plugins.list())
+    })
+    app.post('/api/plugins/reload', async (c) => {
+      local(c)
+      await body(c, z.strictObject({}))
+      local(c)
+      try {
+        return c.json(await plugins.reload())
+      } catch {
+        throw new HTTPException(503)
+      }
+    })
+    app.post('/api/plugins/:id/commands/:cmd', async (c) => {
+      local(c)
+      const input = await body(c, z.json())
+      local(c)
+      try {
+        const result = await plugins.dispatch(c.req.param('cmd'), input, c.req.param('id'))
+        return c.json(result ?? null)
+      } catch (error) {
+        throw new HTTPException(error instanceof UnknownPluginCommand ? 404 : 422)
+      }
+    })
+  }
 
   app.get('/api/events', (c) => changes.stream(c, c.get('principal')))
   return app
