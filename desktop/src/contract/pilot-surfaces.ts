@@ -10,7 +10,10 @@ const stamp = z.int().min(0).max(8_640_000_000_000_000);
 const projectId = pilotId;
 const subject = { projectId, surfaceId: pilotPluginId };
 export const surfaceRoute = pilotTarget.extend({ projectId });
-const reference = pilotTarget.required().extend({ version: pilotVersion.optional(), available: z.boolean() });
+const reference = z.union([
+  pilotTarget.required().extend({ version: pilotVersion.optional(), available: z.literal(true) }),
+  z.strictObject({ available: z.literal(false) }),
+]);
 const jobStatus = z.enum(["queued", "running", "completed", "interrupted", "failed"]);
 const job = z.object({
   workerId: pilotId, status: jobStatus, exitPending: z.boolean(),

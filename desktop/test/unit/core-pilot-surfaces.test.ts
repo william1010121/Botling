@@ -27,6 +27,17 @@ const decision = {
   requestedAt: 1000, options: [{ id: "yes", label: "Yes", result: "approved" }, { id: "no", label: "No", result: "rejected" }],
   evidence: [],
 };
+const event = {
+  ...route, kind: "blocker", priority: 1, seq: 1, deliveryId: "delivery", count: 1, recordedAt: 1000,
+  payload: { summary: "Needs evidence" },
+};
+const center = {
+  projectId, cursor: 1, nextBefore: null, entries: [event], pending: [{ ...decision, status: "pending" }],
+};
+const unavailableReference = { available: false };
+const resolveDecision = {
+  type: "eventResolve", id: projectId, decisionId: decision.id, requestId: "answer", expectedVersion: 2, optionId: "yes",
+} satisfies PilotInput;
 const routine = { id: "schedule", kind: "recurring", task: "Reminder", status: "paused", cron: "0 9 * * *",
   at: null, timezone: "Asia/Taipei" };
 
@@ -119,31 +130,74 @@ it("validates link and action receipts and sends only versioned decision and Due
   await send({ type: "surfaceOpen", ...scope }, route, "/surfaces/open", { target });
   reply({ ...route, entityId: "other" });
   await expect(post({ type: "surfaceOpen", ...scope })).resolves.toEqual({ ok: false, status: 502 });
-  const option = { requestId: "answer", expectedVersion: 2, optionId: "yes" };
-  await send({ type: "eventResolve", id: projectId, decisionId: "decision", ...option },
-    decision, "/event-center/decisions/decision/resolve", option);
-  reply({ ...decision, version: 4 });
-  await expect(post({ type: "eventResolve", id: projectId, decisionId: "decision", ...option }))
-    .resolves.toEqual({ ok: false, status: 502 });
+  await send(resolveDecision, decision, "/event-center/decisions/decision/resolve",
+    { requestId: "answer", expectedVersion: 2, optionId: "yes" });
+  for (const mismatch of [{ version: 4 }, { id: "other" }, { projectId: "other" }, { status: "pending" }]) {
+    reply({ ...decision, ...mismatch });
+    await expect(post(resolveDecision), JSON.stringify(mismatch)).resolves.toEqual({ ok: false, status: 502 });
+  }
   await expect(post({ type: "eventResolve", id: projectId, decisionId: "decision", optionId: "yes", requestId: "answer" }))
     .resolves.toEqual({ ok: false, status: 400 });
   const duel = { surfaceId: "design-duel-pilot", entityId: "duel" } as const;
   const data = { title: "Deck", brief: "Design the deck" };
-  await send({ type: "duelCreate", id: projectId, requestId: "create", chatMessageId: 23, ...data },
-    { target: duel, status: "created", entityVersion: 1, requestId: "create" }, "/surfaces/emit",
+  const create = {
+    type: "duelCreate", id: projectId, requestId: "create", chatMessageId: 23, ...data,
+  } satisfies PilotInput;
+  const created = { target: duel, status: "created", entityVersion: 1, requestId: "create" };
+  await send(create, created, "/surfaces/emit",
     { target: { surfaceId: duel.surfaceId }, kind: "create", requestId: "create", input: data,
       refs: [{ surfaceId: "chat", entityId: "23" }] });
-  await send({ type: "duelConfirm", id: projectId, target: duel, requestId: "confirm", expectedVersion: 1 },
-    { target: duel, status: "queued", entityVersion: 2, requestId: "confirm" }, "/surfaces/emit",
-    { target: duel, kind: "confirm", requestId: "confirm", expectedVersion: 1 });
+  for (const mismatch of [{ requestId: "other" }, { target: { ...duel, surfaceId: "other" } }, { status: "queued" }]) {
+    reply({ ...created, ...mismatch });
+    await expect(post(create), JSON.stringify(mismatch)).resolves.toEqual({ ok: false, status: 502 });
+  }
+  const confirm = {
+    type: "duelConfirm", id: projectId, target: duel, requestId: "confirm", expectedVersion: 1,
+  } satisfies PilotInput;
+  const queued = { target: duel, status: "queued", entityVersion: 2, requestId: "confirm" };
+  await send(confirm, queued, "/surfaces/emit", { target: duel, kind: "confirm", requestId: "confirm", expectedVersion: 1 });
+  for (const mismatch of [
+    { requestId: "other" }, { target: { ...duel, surfaceId: "other" } }, { target: { ...duel, entityId: "other" } },
+    { status: "created" },
+  ]) {
+    reply({ ...queued, ...mismatch });
+    await expect(post(confirm), JSON.stringify(mismatch)).resolves.toEqual({ ok: false, status: 502 });
+  }
   await expect(post({ type: "duelConfirm", id: projectId, target, requestId: "confirm", expectedVersion: 1 }))
     .resolves.toEqual({ ok: false, status: 400 });
   await send({ type: "eventCenter", id: projectId, before: 19 },
     { projectId, cursor: 24, nextBefore: null, pending: [], entries: [] }, "/event-center?before=19", undefined);
   await send({ type: "routines", id: projectId, before: "next" }, { routines: [routine], nextBefore: null },
     "/routines?before=next", undefined);
-  await send({ type: "routineControl", id: projectId, routineId: "schedule", operation: "pause" },
-    routine, "/routines/control", { id: "schedule", operation: "pause" });
+  const pause = { type: "routineControl", id: projectId, routineId: "schedule", operation: "pause" } satisfies PilotInput;
+  await send(pause, routine, "/routines/control", { id: "schedule", operation: "pause" });
+  reply({ ...routine, id: "other" });
+  await expect(post(pause)).resolves.toEqual({ ok: false, status: 502 });
+});
+
+it("decodes surface views and event-center snapshots with unavailable references", async () => {
+  const { post, reply } = await fixture();
+  const view = {
+    route, state: [], nextBefore: null,
+    links: [{ seq: 1, entityId: target.entityId, refs: [unavailableReference] }],
+  };
+  reply(view);
+  await expect(post({ type: "surfaceView", ...scope })).resolves.toEqual({ ok: true, value: view });
+
+  const snapshot = {
+    ...center,
+    entries: [{ ...event, payload: { ...event.payload, evidence: [unavailableReference] } }],
+    pending: [{ ...center.pending[0], evidence: [unavailableReference] }],
+  };
+  reply(snapshot);
+  await expect(post({ type: "eventCenter", id: projectId })).resolves.toEqual({ ok: true, value: snapshot });
+});
+
+it("decodes a resolved decision with unavailable evidence", async () => {
+  const { post, reply } = await fixture();
+  const resolved = { ...decision, evidence: [unavailableReference] };
+  reply(resolved);
+  await expect(post(resolveDecision)).resolves.toEqual({ ok: true, value: resolved });
 });
 
 it.each([{ forwarded: true, supported: true, refused: 403 }, { forwarded: false, supported: false, refused: 404 }])
@@ -165,6 +219,8 @@ it("refuses cross-project and cross-surface data in catalog, view and event-cent
   reply([{ ...catalog[0], view: { kind: "frame", slot: "tabs", pluginId: "other", revision: "rev",
     contribution: "tab", entry: "frame.html" } }]);
   await expect(post(list)).resolves.toEqual({ ok: false, status: 502 });
+  reply([{ ...catalog[0], view: { kind: "chat" } }]);
+  await expect(post(list)).resolves.toEqual({ ok: false, status: 502 });
   const view = { route, links: [], nextBefore: null, state: [{
     ...route, id: target.entityId, version: 1, stale: false, refs: [], observations: [],
     data: { kind: "workstream", title: "Test", outcome: "Result", status: "running", dependsOn: [],
@@ -174,6 +230,10 @@ it("refuses cross-project and cross-surface data in catalog, view and event-cent
   reply(view);
   const read = { type: "surfaceView", ...scope };
   await expect(post(read)).resolves.toMatchObject({ ok: true });
+  for (const mismatch of [{ projectId: "other" }, { surfaceId: "other" }, { entityId: "other" }]) {
+    reply({ ...view, route: { ...route, ...mismatch } });
+    await expect(post(read), JSON.stringify(mismatch)).resolves.toEqual({ ok: false, status: 502 });
+  }
   for (const row of [
     { ...entity, id: "other" }, { ...entity, projectId: "other" }, { ...entity, surfaceId: "other" },
     { ...entity, data: {} },
@@ -181,11 +241,12 @@ it("refuses cross-project and cross-surface data in catalog, view and event-cent
     reply({ ...view, state: [row] });
     await expect(post(read)).resolves.toEqual({ ok: false, status: 502 });
   }
-  const center = { projectId, cursor: 1, nextBefore: null, entries: [], pending: [{ ...decision, status: "pending" }] };
   const events = { type: "eventCenter", id: projectId };
   reply(center);
   await expect(post(events)).resolves.toMatchObject({ ok: true });
   reply({ ...center, projectId: "other" });
+  await expect(post(events)).resolves.toEqual({ ok: false, status: 502 });
+  reply({ ...center, entries: [{ ...event, projectId: "other" }] });
   await expect(post(events)).resolves.toEqual({ ok: false, status: 502 });
   reply({ ...center, pending: [{ ...center.pending[0], projectId: "other" }] });
   await expect(post(events)).resolves.toEqual({ ok: false, status: 502 });
