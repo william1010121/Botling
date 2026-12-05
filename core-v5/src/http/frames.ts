@@ -67,12 +67,15 @@ export function frameAsset(c: Context, plugins: PluginHost) {
 export async function dispatchFrame(db: Database, plugins: PluginHost, input: z.infer<typeof frameCall>) {
   const { pluginId, revision, slot, contribution, projectId, instance, command, params } = input
   if (!db.select().from(projects).where(eq(projects.id, projectId)).get()) throw new HTTPException(404)
-  if (slot === 'tabs' ? instance !== undefined : !instance || !db.select({ id: frameRefs.id }).from(frameRefs)
+  const record = instance && db.select({ data: frameRefs.data }).from(frameRefs)
     .where(and(eq(frameRefs.projectId, projectId), eq(frameRefs.id, instance), eq(frameRefs.slot, slot),
       eq(frameRefs.pluginId, pluginId), eq(frameRefs.revision, revision), eq(frameRefs.contribution, contribution)))
-    .get()) throw new HTTPException(404)
+    .get()
+  if (slot === 'tabs' ? instance !== undefined : !record) throw new HTTPException(404)
   try {
-    return await plugins.dispatchFrame(pluginId, revision, slot, contribution, command, params, { projectId, instance })
+    return await plugins.dispatchFrame(pluginId, revision, slot, contribution, command, params, {
+      projectId, instance, data: record ? JSON.parse(record.data) : undefined,
+    })
   } catch (error) {
     if (error instanceof StalePluginRevision) throw new HTTPException(409)
     if (error instanceof UnknownPluginCommand) throw new HTTPException(404)

@@ -1,0 +1,175 @@
+{
+  "data": [
+    {
+      "line": {
+        "color": "#7A7A83",
+        "dash": "dash",
+        "width": 1.8
+      },
+      "mode": "lines",
+      "x": [
+        10,
+        74
+      ],
+      "y": [
+        24.532361809045227,
+        78.9763149078727
+      ],
+      "type": "scatter"
+    },
+    {
+      "marker": {
+        "color": "rgba(47,111,224,0.62)",
+        "line": {
+          "color": "#2F6FE0",
+          "width": 1.2
+        },
+        "size": 10
+      },
+      "mode": "markers",
+      "x": [
+        12,
+        16,
+        18,
+        21,
+        23,
+        25,
+        28,
+        30,
+        32,
+        35,
+        37,
+        40,
+        42,
+        45,
+        48,
+        51,
+        54,
+        56,
+        59,
+        61,
+        63,
+        66,
+        69,
+        71
+      ],
+      "y": [
+        21,
+        34,
+        26,
+        35,
+        42,
+        31,
+        45,
+        37,
+        49,
+        43,
+        54,
+        45,
+        57,
+        59,
+        49,
+        65,
+        53,
+        66,
+        62,
+        73,
+        66,
+        74,
+        68,
+        83
+      ],
+      "type": "scatter"
+    },
+    {
+      "marker": {
+        "color": "#B26A00",
+        "line": {
+          "color": "#FFFFFF",
+          "width": 2.5
+        },
+        "size": 13
+      },
+      "mode": "markers",
+      "x": [
+        51
+      ],
+      "y": [
+        65
+      ],
+      "type": "scatter"
+    }
+  ],
+  "layout": {
+    "annotations": [
+      {
+        "font": {
+          "color": "#B26A00"
+        },
+        "text": "站點 P：高於趨勢",
+        "x": 51,
+        "xanchor": "right",
+        "xshift": -8,
+        "y": 65,
+        "yanchor": "bottom",
+        "yshift": 6
+      },
+      {
+        "align": "left",
+        "font": {
+          "color": "#5F5F68",
+          "size": 12.5
+        },
+        "text": "每多 10 小時<br>約多 8.5 批<br>R² 0.89",
+        "x": 74,
+        "xanchor": "left",
+        "xshift": 6,
+        "y": 78.9763149078727
+      },
+      {
+        "font": {
+          "color": "#5F5F68",
+          "size": 13
+        },
+        "text": "每週完成批次",
+        "x": 0,
+        "xanchor": "left",
+        "xref": "paper",
+        "y": 1,
+        "yanchor": "bottom",
+        "yref": "paper",
+        "yshift": 10
+      }
+    ],
+    "margin": {
+      "r": 128
+    },
+    "title": {
+      "subtitle": {
+        "text": "每點為一個站點，虛線為線性迴歸（示意）"
+      },
+      "text": "運轉時數較長的站點通常完成更多批次"
+    },
+    "xaxis": {
+      "title": {
+        "text": "每週運轉時數"
+      },
+      "range": [
+        4,
+        75
+      ],
+      "showgrid": true,
+      "dtick": 10
+    },
+    "yaxis": {
+      "range": [
+        12,
+        99
+      ],
+      "dtick": 15,
+      "title": {}
+    },
+    "width": 640,
+    "height": 390
+  }
+}

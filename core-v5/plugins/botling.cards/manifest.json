@@ -1,0 +1,30 @@
+{
+  "pluginId": "botling.cards",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "cards.preview"
+    }
+  ],
+  "ui": {
+    "chatCards": [
+      {
+        "id": "botling.cards.web-preview",
+        "title": "網頁預覽卡片",
+        "entry": "frame.html",
+        "assets": [
+          "channel.js",
+          "frame.js",
+          "frame.css"
+        ],
+        "commands": [
+          "cards.preview"
+        ]
+      }
+    ]
+  },
+  "skills": [
+    "skills/cards/SKILL.md"
+  ]
+}

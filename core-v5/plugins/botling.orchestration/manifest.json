@@ -1,0 +1,10 @@
+{
+  "pluginId": "botling.orchestration",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "orchestration.rules"
+    }
+  ]
+}

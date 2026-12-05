@@ -1,0 +1,37 @@
+{
+  "pluginId": "botling.note",
+  "version": "1.19.1",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "note.outline"
+    }
+  ],
+  "ui": {
+    "tabs": [
+      {
+        "id": "botling.note.tab",
+        "title": "Note",
+        "entry": "frame.html",
+        "assets": [
+          "channel.js",
+          "frame.js",
+          "frame.css"
+        ],
+        "commands": [
+          "note.outline"
+        ]
+      }
+    ]
+  },
+  "skills": [
+    "skills/note/SKILL.md"
+  ],
+  "mcp": {
+    "tools": [
+      {
+        "id": "note.outline"
+      }
+    ]
+  }
+}

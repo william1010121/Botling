@@ -1,11 +1,11 @@
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Tool } from '../mcp/tools.ts'
-import { buildCandidate, watchDev } from './dev.ts'
+import { buildCandidate, watchDev, type FrameScope } from './dev.ts'
 import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
 import { materialize, resolvePlugin, scan, type PluginRoots, type Snapshot } from './resolve.ts'
 
-type Command = (input: unknown, scope?: Readonly<{ projectId: string; instance?: string }>) => unknown
+type Command = (input: unknown, scope?: FrameScope) => unknown
 export type Slot = keyof Manifest['ui']
 type ActiveManifest = ReturnType<typeof freezeManifest>
 type Revision = {
@@ -174,6 +174,11 @@ export class PluginHost {
     const commands = new Map<string, Command>()
     const tools = new Map<string, Tool>()
     for (const { manifest, commands: handlers, tools: toolHandlers } of active.values()) {
+      for (const { name, command } of manifest.slash ?? []) {
+        const key = 'slash:' + name
+        if (registered.has(key) || !handlers.has(command)) throw new Error('Invalid slash contribution')
+        registered.add(key)
+      }
       if (toolHandlers.size !== manifest.mcp.tools.length) throw new Error('Plugin tool handlers do not match')
       if (handlers.size !== manifest.commands.length) throw new Error('Plugin command handlers do not match')
       for (const [slot, contributions] of entries(manifest)) {

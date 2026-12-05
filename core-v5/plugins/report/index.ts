@@ -50,7 +50,18 @@ function build(input: unknown) {
   return { ok: true, title, html, warnings }
 }
 
-export const commands = { 'report.build': build }
+function preview(input: unknown, scope?: { data?: unknown }) {
+  const data = scope?.data
+  if (input !== null || !data || typeof data !== 'object' ||
+      !Object.hasOwn(data, 'title') || !('title' in data) || typeof data.title !== 'string' ||
+      !data.title.trim() || data.title.length > 120 ||
+      !Object.hasOwn(data, 'summary') || !('summary' in data) || typeof data.summary !== 'string') {
+    throw new Error('Expected a saved report summary')
+  }
+  return { title: data.title, summary: data.summary }
+}
+
+export const commands = { 'report.build': build, 'report.preview': preview }
 export const tools = {
   'report.build': {
     description: 'Build a standalone Botling HTML report from a title and a trusted HTML fragment. ' +

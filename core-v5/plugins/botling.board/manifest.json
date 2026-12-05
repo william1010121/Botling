@@ -1,0 +1,27 @@
+{
+  "pluginId": "botling.board",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "board.pin"
+    }
+  ],
+  "ui": {
+    "pinItems": [
+      {
+        "id": "botling.board.pin",
+        "title": "釘選",
+        "entry": "frame.html",
+        "assets": [
+          "channel.js",
+          "frame.js",
+          "frame.css"
+        ],
+        "commands": [
+          "board.pin"
+        ]
+      }
+    ]
+  }
+}

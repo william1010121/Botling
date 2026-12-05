@@ -20,7 +20,7 @@ const descriptor = z.strictObject({
   })])).max(128),
 })
 
-type FrameScope = Readonly<{ projectId: string; instance?: string }>
+export type FrameScope = Readonly<{ projectId: string; instance?: string; data?: unknown }>
 type Request = { kind: 'describe' } | { kind: 'command'; id: string; input: unknown; scope?: FrameScope } |
   { kind: 'tool'; id: string; input: unknown; context: ToolContext }
 

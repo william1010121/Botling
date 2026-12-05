@@ -23,12 +23,15 @@
 
 ## 建置並儲存
 
-從 core-v5 目錄執行。請沿用啟動 daemon 時的 `BOTLING_STATE_DIR`。
+在 core-v5 目錄執行。建置器從本機檔案讀取正文，將結果寫到指定路徑，並列出警告和交付連結。
 
 ```sh
-node plugins/report/cli.mjs "報告標題" body.html > report.html
+node plugins/report/cli.mjs --build-report body.html report.html
 ```
 
-MCP 工具 `report.build` 接收 `{ title, bodyHtml }`。檢視 `ok`、`warnings` 和可能的 `errors`。成功時將 `html` 存成 UTF-8 HTML 檔。請使用自行撰寫或可信任的正文，建置檢查適用於離線排版，並非 HTML 消毒。
+建置器支援 `--check`、`--strict`、`--json`、`--shell` 及 `--diagram`。正文大小以 16 MiB 為上限。
+圖表、公式、流程圖及試算範例見 [完整指南](skills/report/guide.md)。Plotly 會使用本機 Chromium 離線輸出 SVG。可用 `BOTLING_REPORT_CHROMIUM` 指定執行檔。
+
+小型內嵌報告可使用 MCP 的 `report.build`（`{ title, bodyHtml }`），或用既有的 `node plugins/report/cli.mjs "標題" body.html > report.html`。內嵌報告維持 64 KiB HTTP JSON 上限。
 
 開啟輸出檔並切換淺深色，確認文字、表格和圖都可讀。

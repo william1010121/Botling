@@ -1,0 +1,752 @@
+{
+  "data": [
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        52,
+        49,
+        59,
+        79,
+        91,
+        103
+      ],
+      "type": "scatter",
+      "xaxis": "x",
+      "yaxis": "y"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        65,
+        66,
+        70,
+        73,
+        71,
+        76
+      ],
+      "type": "scatter",
+      "xaxis": "x",
+      "yaxis": "y"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        47,
+        49,
+        48,
+        47,
+        50
+      ],
+      "type": "scatter",
+      "xaxis": "x",
+      "yaxis": "y"
+    },
+    {
+      "fill": "tozeroy",
+      "fillcolor": "rgba(138,138,147,0.08)",
+      "line": {
+        "color": "#5F5F68",
+        "width": 2.6
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        58,
+        57,
+        71,
+        83,
+        84
+      ],
+      "type": "scatter",
+      "xaxis": "x",
+      "yaxis": "y"
+    },
+    {
+      "marker": {
+        "color": "#5F5F68",
+        "size": 7
+      },
+      "mode": "markers+text",
+      "text": [
+        "84"
+      ],
+      "textfont": {
+        "color": "#5F5F68",
+        "size": 13
+      },
+      "textposition": "middle right",
+      "x": [
+        6
+      ],
+      "y": [
+        84
+      ],
+      "type": "scatter",
+      "xaxis": "x",
+      "yaxis": "y"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        58,
+        57,
+        71,
+        83,
+        84
+      ],
+      "type": "scatter",
+      "xaxis": "x2",
+      "yaxis": "y2"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        65,
+        66,
+        70,
+        73,
+        71,
+        76
+      ],
+      "type": "scatter",
+      "xaxis": "x2",
+      "yaxis": "y2"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        47,
+        49,
+        48,
+        47,
+        50
+      ],
+      "type": "scatter",
+      "xaxis": "x2",
+      "yaxis": "y2"
+    },
+    {
+      "fill": "tozeroy",
+      "fillcolor": "rgba(47,111,224,0.14)",
+      "line": {
+        "color": "#2F6FE0",
+        "width": 2.6
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        52,
+        49,
+        59,
+        79,
+        91,
+        103
+      ],
+      "type": "scatter",
+      "xaxis": "x2",
+      "yaxis": "y2"
+    },
+    {
+      "marker": {
+        "color": "#2F6FE0",
+        "size": 7
+      },
+      "mode": "markers+text",
+      "text": [
+        "103"
+      ],
+      "textfont": {
+        "color": "#2F6FE0",
+        "size": 13
+      },
+      "textposition": "middle right",
+      "x": [
+        6
+      ],
+      "y": [
+        103
+      ],
+      "type": "scatter",
+      "xaxis": "x2",
+      "yaxis": "y2"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        58,
+        57,
+        71,
+        83,
+        84
+      ],
+      "type": "scatter",
+      "xaxis": "x3",
+      "yaxis": "y3"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        52,
+        49,
+        59,
+        79,
+        91,
+        103
+      ],
+      "type": "scatter",
+      "xaxis": "x3",
+      "yaxis": "y3"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        47,
+        49,
+        48,
+        47,
+        50
+      ],
+      "type": "scatter",
+      "xaxis": "x3",
+      "yaxis": "y3"
+    },
+    {
+      "fill": "tozeroy",
+      "fillcolor": "rgba(138,138,147,0.08)",
+      "line": {
+        "color": "#5F5F68",
+        "width": 2.6
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        65,
+        66,
+        70,
+        73,
+        71,
+        76
+      ],
+      "type": "scatter",
+      "xaxis": "x3",
+      "yaxis": "y3"
+    },
+    {
+      "marker": {
+        "color": "#5F5F68",
+        "size": 7
+      },
+      "mode": "markers+text",
+      "text": [
+        "76"
+      ],
+      "textfont": {
+        "color": "#5F5F68",
+        "size": 13
+      },
+      "textposition": "middle right",
+      "x": [
+        6
+      ],
+      "y": [
+        76
+      ],
+      "type": "scatter",
+      "xaxis": "x3",
+      "yaxis": "y3"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        58,
+        57,
+        71,
+        83,
+        84
+      ],
+      "type": "scatter",
+      "xaxis": "x4",
+      "yaxis": "y4"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        52,
+        49,
+        59,
+        79,
+        91,
+        103
+      ],
+      "type": "scatter",
+      "xaxis": "x4",
+      "yaxis": "y4"
+    },
+    {
+      "line": {
+        "color": "rgba(138,138,147,0.38)",
+        "width": 1.2
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        65,
+        66,
+        70,
+        73,
+        71,
+        76
+      ],
+      "type": "scatter",
+      "xaxis": "x4",
+      "yaxis": "y4"
+    },
+    {
+      "fill": "tozeroy",
+      "fillcolor": "rgba(138,138,147,0.08)",
+      "line": {
+        "color": "#5F5F68",
+        "width": 2.6
+      },
+      "mode": "lines",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "y": [
+        48,
+        47,
+        49,
+        48,
+        47,
+        50
+      ],
+      "type": "scatter",
+      "xaxis": "x4",
+      "yaxis": "y4"
+    },
+    {
+      "marker": {
+        "color": "#5F5F68",
+        "size": 7
+      },
+      "mode": "markers+text",
+      "text": [
+        "50"
+      ],
+      "textfont": {
+        "color": "#5F5F68",
+        "size": 13
+      },
+      "textposition": "middle right",
+      "x": [
+        6
+      ],
+      "y": [
+        50
+      ],
+      "type": "scatter",
+      "xaxis": "x4",
+      "yaxis": "y4"
+    }
+  ],
+  "layout": {
+    "xaxis": {
+      "anchor": "y",
+      "domain": [
+        0.0,
+        0.47
+      ],
+      "matches": "x3",
+      "showticklabels": false,
+      "tickvals": [
+        1,
+        3,
+        6
+      ],
+      "ticktext": [
+        "1 月",
+        "3 月",
+        "6 月"
+      ],
+      "range": [
+        0.55,
+        6.7
+      ]
+    },
+    "yaxis": {
+      "anchor": "x",
+      "domain": [
+        0.5900000000000001,
+        1.0
+      ],
+      "range": [
+        0,
+        120
+      ],
+      "tickvals": [
+        50,
+        100
+      ],
+      "ticklabelposition": "outside"
+    },
+    "xaxis2": {
+      "anchor": "y2",
+      "domain": [
+        0.53,
+        1.0
+      ],
+      "matches": "x4",
+      "showticklabels": false,
+      "tickvals": [
+        1,
+        3,
+        6
+      ],
+      "ticktext": [
+        "1 月",
+        "3 月",
+        "6 月"
+      ],
+      "range": [
+        0.55,
+        6.7
+      ]
+    },
+    "yaxis2": {
+      "anchor": "x2",
+      "domain": [
+        0.5900000000000001,
+        1.0
+      ],
+      "matches": "y",
+      "showticklabels": false,
+      "range": [
+        0,
+        120
+      ],
+      "tickvals": [
+        50,
+        100
+      ],
+      "ticklabelposition": "outside"
+    },
+    "xaxis3": {
+      "anchor": "y3",
+      "domain": [
+        0.0,
+        0.47
+      ],
+      "tickvals": [
+        1,
+        3,
+        6
+      ],
+      "ticktext": [
+        "1 月",
+        "3 月",
+        "6 月"
+      ],
+      "range": [
+        0.55,
+        6.7
+      ]
+    },
+    "yaxis3": {
+      "anchor": "x3",
+      "domain": [
+        0.0,
+        0.41000000000000003
+      ],
+      "range": [
+        0,
+        120
+      ],
+      "tickvals": [
+        50,
+        100
+      ],
+      "ticklabelposition": "outside"
+    },
+    "xaxis4": {
+      "anchor": "y4",
+      "domain": [
+        0.53,
+        1.0
+      ],
+      "tickvals": [
+        1,
+        3,
+        6
+      ],
+      "ticktext": [
+        "1 月",
+        "3 月",
+        "6 月"
+      ],
+      "range": [
+        0.55,
+        6.7
+      ]
+    },
+    "yaxis4": {
+      "anchor": "x4",
+      "domain": [
+        0.0,
+        0.41000000000000003
+      ],
+      "matches": "y3",
+      "showticklabels": false,
+      "range": [
+        0,
+        120
+      ],
+      "tickvals": [
+        50,
+        100
+      ],
+      "ticklabelposition": "outside"
+    },
+    "annotations": [
+      {
+        "font": {
+          "color": "#1C1C1F",
+          "size": 13.5
+        },
+        "text": "北區",
+        "x": 0,
+        "xanchor": "left",
+        "xref": "x domain",
+        "y": 1,
+        "yanchor": "bottom",
+        "yref": "y domain",
+        "yshift": 8
+      },
+      {
+        "font": {
+          "color": "#2F6FE0",
+          "size": 13.5
+        },
+        "text": "<b>中區</b>",
+        "x": 0,
+        "xanchor": "left",
+        "xref": "x2 domain",
+        "y": 1,
+        "yanchor": "bottom",
+        "yref": "y2 domain",
+        "yshift": 8
+      },
+      {
+        "font": {
+          "color": "#1C1C1F",
+          "size": 13.5
+        },
+        "text": "南區",
+        "x": 0,
+        "xanchor": "left",
+        "xref": "x3 domain",
+        "y": 1,
+        "yanchor": "bottom",
+        "yref": "y3 domain",
+        "yshift": 8
+      },
+      {
+        "font": {
+          "color": "#1C1C1F",
+          "size": 13.5
+        },
+        "text": "東區",
+        "x": 0,
+        "xanchor": "left",
+        "xref": "x4 domain",
+        "y": 1,
+        "yanchor": "bottom",
+        "yref": "y4 domain",
+        "yshift": 8
+      }
+    ],
+    "margin": {
+      "t": 118,
+      "r": 14
+    },
+    "title": {
+      "subtitle": {
+        "text": "各區每月訂單數，共用同一縱軸尺度（示意）"
+      },
+      "text": "中區訂單成長最快"
+    },
+    "width": 640,
+    "height": 420
+  }
+}

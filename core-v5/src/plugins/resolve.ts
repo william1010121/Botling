@@ -7,6 +7,7 @@ import { diskManifestSchema, pluginId } from './manifest.ts'
 
 export type PluginRoots = Readonly<{ builtin?: string; installed?: string; dev?: string }>
 const sourceLimit = 4 * 1024 * 1024
+const offlineAssetLimit = 8 * 1024 * 1024
 const entryLimit = 1024
 
 function stat(path: string) {
@@ -78,6 +79,7 @@ function read(root: string, path: string, expected: ReturnType<typeof stat>) {
 export function resolvePlugin(id: string, { root, dir }: { root: string; dir: string }) {
   const files = new Map<string, Buffer>()
   let size = 0
+  let offlineBytes = 0
   let entries = 0
   if (!stat(dir).isDirectory()) throw new Error('Plugin must be a directory')
   const pluginRoot = inside(root, dir)
@@ -91,7 +93,10 @@ export function resolvePlugin(id: string, { root, dir }: { root: string; dir: st
       const info = stat(file)
       if (info.isDirectory()) walk(file, key + '/', depth + 1)
       else {
-        if (!info.isFile() || (size += info.size) > sourceLimit) throw new Error('Invalid plugin file')
+        if (!info.isFile()) throw new Error('Invalid plugin file')
+        const offline = /^assets\/[A-Za-z0-9_.-]+\.(?:br|wasm)$/.test(key)
+        const oversized = offline ? (offlineBytes += info.size) > offlineAssetLimit : (size += info.size) > sourceLimit
+        if (oversized) throw new Error('Invalid plugin file')
         files.set(key, read(pluginRoot, file, info))
       }
     }

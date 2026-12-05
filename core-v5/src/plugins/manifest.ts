@@ -19,12 +19,18 @@ const semver = z.string().max(256).refine((value) => {
   return parsed && value === parsed.version + (parsed.build.length ? '+' + parsed.build.join('.') : '')
 })
 const asset = z.strictObject({ path, file: z.string() })
+const slash = z.array(z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  about: z.string().min(1).max(128),
+  command: id,
+})).max(128).optional()
 const contributions = {
   pluginId: id,
   ui: z.strictObject({ tabs: uiSlots, chatCards: uiSlots, pinItems: uiSlots })
     .default(() => ({ tabs: [], chatCards: [], pinItems: [] })),
   mcp: z.strictObject({ tools: slots }).default(() => ({ tools: [] })),
   commands: slots,
+  slash,
   hooks: slots,
 }
 
@@ -65,6 +71,7 @@ export function freezeManifest(manifest: Manifest) {
     }),
     mcp: Object.freeze({ tools: freezeSlots(manifest.mcp.tools) }),
     commands: freezeSlots(manifest.commands),
+    ...manifest.slash && { slash: Object.freeze(manifest.slash.map((entry) => Object.freeze(entry))) },
     hooks: freezeSlots(manifest.hooks),
     ...manifest.version && { version: manifest.version },
     ...manifest.guides && { guides: Object.freeze(manifest.guides.map((asset) => Object.freeze(asset))) },

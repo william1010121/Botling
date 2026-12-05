@@ -1,0 +1,27 @@
+{
+  "pluginId": "botling.catchup",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "catchup.summary"
+    }
+  ],
+  "ui": {
+    "chatCards": [
+      {
+        "id": "botling.catchup.summary",
+        "title": "聊天摘要",
+        "entry": "frame.html",
+        "assets": [
+          "channel.js",
+          "frame.js",
+          "frame.css"
+        ],
+        "commands": [
+          "catchup.summary"
+        ]
+      }
+    ]
+  }
+}

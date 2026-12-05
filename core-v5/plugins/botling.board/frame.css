@@ -1,0 +1,6 @@
+html { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { margin: 8px; color: CanvasText; background: Canvas; }
+button, textarea { font: inherit; }
+textarea { display: block; box-sizing: border-box; width: 100%; margin-block: 6px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+output { display: block; }

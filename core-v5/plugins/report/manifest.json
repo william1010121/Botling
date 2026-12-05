@@ -2,8 +2,45 @@
   "pluginId": "report",
   "version": "1.0.0",
   "entry": "index.ts",
-  "commands": [{ "id": "report.build", "title": "Build an HTML report" }],
-  "mcp": { "tools": [{ "id": "report.build", "title": "Build an HTML report" }] },
-  "guides": ["guide.md"],
-  "skills": ["skills/report/SKILL.md"]
+  "commands": [
+    {
+      "id": "report.build",
+      "title": "Build an HTML report"
+    },
+    {
+      "id": "report.preview",
+      "title": "Read saved report summary"
+    }
+  ],
+  "mcp": {
+    "tools": [
+      {
+        "id": "report.build",
+        "title": "Build an HTML report"
+      }
+    ]
+  },
+  "guides": [
+    "guide.md"
+  ],
+  "skills": [
+    "skills/report/SKILL.md"
+  ],
+  "ui": {
+    "chatCards": [
+      {
+        "id": "botling.report.card",
+        "title": "報告",
+        "entry": "frame.html",
+        "assets": [
+          "channel.js",
+          "frame.js",
+          "frame.css"
+        ],
+        "commands": [
+          "report.preview"
+        ]
+      }
+    ]
+  }
 }

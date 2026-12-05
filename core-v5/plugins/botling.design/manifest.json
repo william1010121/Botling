@@ -1,0 +1,17 @@
+{
+  "pluginId": "botling.design",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [
+    {
+      "id": "design"
+    }
+  ],
+  "slash": [
+    {
+      "name": "design",
+      "about": "Make a Claude Design and get its claude.ai link",
+      "command": "design"
+    }
+  ]
+}

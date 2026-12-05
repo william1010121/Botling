@@ -161,3 +161,24 @@ archive. Importing does not activate old grants, reopen old decisions, or start 
 imported messages. Connect through `BOTLING_CORE_V5_EXTERNAL_STATE` after starting a desktop
 daemon on that new state with a separate approved workspace. An operator must keep v3
 and v5 writes separate. Each import uses a new destination.
+
+### Tier 1 pilot plugins
+
+The daemon discovers the Tier 1 packages in `plugins/`. Use `node src/daemon.ts plugin list` to see the active revisions. Each stored card or pin names the revision that created it. The pilot shell displays its saved fallback when that revision is unavailable.
+
+| Package | Pilot surface |
+| --- | --- |
+| `botling.note` | Tab and `note.outline` command/MCP tool for supplied Note Markdown, including cell IDs and routes |
+| `botling.board` | Saved pin chip and its text, via `board.pin` |
+| `botling.cards` | Static web preview card with a text fallback, via `cards.preview` |
+| `botling.catchup` | Saved summary bullets, via `catchup.summary` |
+| `botling.routines` | Tab for supplied schedules and commands for listing and computing state changes |
+| `report` | Saved report summary, inline `report.build`, and a local file builder |
+| `botling.orchestration` | `orchestration.rules` returns the bundled rule data |
+| `botling.design` | `/design` declaration and command metadata |
+
+The Note database, the routine scheduler, automatic catch-up generation, and legacy component services still run through their desktop paths. The pilot displays saved records and validates the data its plugins consume.
+
+For a full local report with figures, diagrams, math, and embedded images, run
+`node plugins/report/cli.mjs --build-report body.html output.html`. The file builder prints warnings
+and a link to the result. See [the report guide](plugins/report/guide.md) for other modes and the Chromium option.

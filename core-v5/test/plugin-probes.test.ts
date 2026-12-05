@@ -176,3 +176,41 @@ test('rejects 1025 watch directories including the dev root', async () => {
   await expect(host.start({ dev: root }, stateDir)).rejects.toThrow('Dev plugin directory tree is too large')
   expect(host.list()).toEqual([])
 })
+
+test('private offline bytes have an independent bounded budget and cannot become frame assets', async () => {
+  const root = temporary()
+  const { dir } = diskPlugin(root, pluginId, true)
+  const assets = join(dir, 'assets')
+  mkdirSync(assets)
+  const blob = join(assets, 'runtime.br')
+  writeFileSync(blob, Buffer.alloc(8 * 1024 * 1024))
+  const { host, stateDir } = createHost()
+  expect(await host.start({ builtin: root }, stateDir)).toEqual({ rejected: [] })
+  const active = host.list()[0]
+  expect(host.asset(pluginId, active.revision, 'assets/runtime.br')).toBeUndefined()
+  appendFileSync(blob, 'x')
+  expect(await host.reload()).toEqual({ rejected: [pluginId] })
+  expect(host.list()).toEqual([active])
+})
+
+test('slash declarations reject unknown command targets and duplicate names', async () => {
+  const root = temporary()
+  const { dir } = diskPlugin(root, pluginId, true)
+  writeFileSync(join(dir, 'index.js'), 'export const commands = { "fixture.echo": (value) => value }')
+  function writeSlash(command: string, names: string[]) {
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+      pluginId, version: '1.0.0', entry: 'index.js', commands: [{ id: 'fixture.echo' }],
+      slash: names.map((name) => ({ command, name, about: 'Echo' })),
+    }))
+  }
+  writeSlash('fixture.echo', ['echo'])
+  const { host, stateDir } = createHost()
+  expect(await host.start({ builtin: root }, stateDir)).toEqual({ rejected: [] })
+  const active = host.list()[0]
+  expect(active.slash).toEqual([{ command: 'fixture.echo', name: 'echo', about: 'Echo' }])
+  for (const [command, names] of [['fixture.missing', ['echo']], ['fixture.echo', ['echo', 'echo']]] as const) {
+    writeSlash(command, [...names])
+    expect(await host.reload()).toEqual({ rejected: [pluginId] })
+    expect(host.list()).toEqual([active])
+  }
+})
