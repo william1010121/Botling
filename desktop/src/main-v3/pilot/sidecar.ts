@@ -28,6 +28,7 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>) {
       if (line !== "Botling core listening on Unix socket") return;
       done(true);
       output.close();
+      child.stdout.resume();
     });
   });
   return { child, ready };

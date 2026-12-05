@@ -1,7 +1,5 @@
-// The two preloads (the shell's and the native chat editor's), on their own. A preload runs again
-// whenever its page reloads, so a new build here takes effect on the next shell Cmd+R (preload.cjs)
-// or Reload Chat Page (editor-host.cjs) without restarting the app. Never touches main, core,
-// renderer or the plugin host; publishes each file by atomic rename (a failed build keeps the last).
+// Builds the shell, native chat editor and pilot preloads. A preload runs again when its page
+// reloads. Files are published by atomic rename after all preload builds succeed.
 import { build } from "esbuild";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -136,19 +136,10 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     return;
   }
 
-  if (argv.includes("--core-v5") || (deps.env ?? process.env).BOTLING_CORE_V5 === "1") {
-    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot()))();
-    return;
-  }
-
-  if (deps.loadWindowMain) {
-    deps.loadWindowMain();
-    return;
-  }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  require("./guard");
   const buildReportAt = argv.indexOf("--build-report");
   if (buildReportAt >= 0 && !argv.includes("--check-plugin") && !argv.includes("--inspect-plugins")) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("./guard");
     const electron = require("electron") as typeof import("electron");
     const { app } = electron;
     const { configureHiddenApp } = require("../main/hidden-mode") as typeof import("../main/hidden-mode");
@@ -176,6 +167,18 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     // Electron can return from process.exit while it schedules quit. Never fall through to the window.
     return process.exit(code);
   }
+
+  if (argv.includes("--core-v5") || (deps.env ?? process.env).BOTLING_CORE_V5 === "1") {
+    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot()))();
+    return;
+  }
+
+  if (deps.loadWindowMain) {
+    deps.loadWindowMain();
+    return;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require("./guard");
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require("./content-install");
   // eslint-disable-next-line @typescript-eslint/no-require-imports

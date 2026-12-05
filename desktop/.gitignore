@@ -6,3 +6,4 @@ test-results/
 playwright-report/
 .cache/
 dist
+/dist-pilot/

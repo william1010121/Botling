@@ -5,13 +5,14 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotPage } from "../../src/contract/pilot-wire";
-import type { PilotBridge, PilotInput } from "../../src/contract/pilot";
+import type { PilotBridge, PilotEvent, PilotInput } from "../../src/contract/pilot";
 import { runMainV3 } from "../../src/main-v3/main";
 import { pilotIpc } from "../../src/main-v3/pilot/ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pilot/paths";
 import { sidecarSpec } from "../../src/main-v3/pilot/sidecar";
 import { PilotSocket } from "../../src/main-v3/pilot/socket";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
+import { deferred } from "../kernel-driver";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -143,6 +144,139 @@ function snapshot(messages: { id: number; role: "user"; text: string }[] = []) {
   return { project, messages, workers: [], approvals: [], nextBefore: null, halted: false, permissions: { reply: true, approve: true } };
 }
 
+function readyStream(res: ServerResponse, status = 200, contentType = "text/event-stream") {
+  res.writeHead(status, { "Content-Type": contentType });
+  res.write("event: ready\ndata: {}\n\n");
+}
+
+async function wireFixture({
+  path = pilotSocket(directory()),
+  capabilities = (res: ServerResponse) => json(res, { desktopProtocol: 1 }),
+  stream = readyStream,
+  reply = (res: ServerResponse) => json(res, [project]),
+}: {
+  path?: string;
+  capabilities?: (res: ServerResponse) => void;
+  stream?: (res: ServerResponse) => void;
+  reply?: (res: ServerResponse) => void;
+} = {}) {
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return capabilities(res);
+    if (req.url === "/api/events") return stream(res);
+    reply(res);
+  });
+  const client = new PilotSocket(path, 10_000);
+  cleanups.push(() => client.close());
+  const events: PilotEvent[] = [];
+  client.subscribe((event) => events.push(event));
+  return { client, events };
+}
+
+it("refuses requests when a connected pilot's state directory becomes shared", async () => {
+  const path = pilotSocket(directory());
+  const stream = deferred<ServerResponse>();
+  const reply = vi.fn((res: ServerResponse) => json(res, [project]));
+  const { client, events } = await wireFixture({ path, reply, stream(res) {
+    readyStream(res);
+    stream.resolve(res);
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+
+  chmodSync(dirname(path), 0o755);
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+  expect(reply).not.toHaveBeenCalled();
+
+  (await stream.promise).destroy();
+  await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "offline" }));
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+});
+
+it("re-checks the private directory after the capability reply before opening the event stream", async () => {
+  const path = pilotSocket(directory());
+  const stream = vi.fn(readyStream);
+  const { client, events } = await wireFixture({ path, stream, capabilities(res) {
+    json(res, { desktopProtocol: 1 });
+    chmodSync(dirname(path), 0o755);
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "offline" }));
+  expect(stream).not.toHaveBeenCalled();
+  expect(events).not.toContainEqual({ type: "ready" });
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+});
+
+it("rejects a valid snapshot for a different project", async () => {
+  const { client, events } = await wireFixture({ reply: (res) => json(res, snapshot()) });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+  await expect(client.post({ type: "snapshot", id: "another-project" })).resolves.toEqual({ ok: false, status: 502 });
+});
+
+it.each([
+  [302, "application/json"],
+  [200, "text/plain"],
+])("rejects a JSON reply with status %i and type %s", async (status, contentType) => {
+  const { client, events } = await wireFixture({ reply(res) {
+    res.writeHead(status, { "Content-Type": contentType });
+    res.end(JSON.stringify([project]));
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+  await expect(client.post({ type: "bots" })).resolves.toMatchObject({ ok: false });
+});
+
+it.each([
+  [201, "text/event-stream"],
+  [200, "text/plain"],
+])("stays offline when the event stream responds with status %i and type %s", async (status, contentType) => {
+  const { client, events } = await wireFixture({ stream: (res) => readyStream(res, status, contentType) });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "offline" }));
+  expect(events).not.toContainEqual({ type: "ready" });
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+});
+
+it("accepts a valid 8 MiB JSON response and rejects the same response one byte over", async () => {
+  const limit = 8 * 1024 * 1024;
+  const envelopeBytes = Buffer.byteLength(JSON.stringify([{ id: project.id, name: "" }]));
+  let body = JSON.stringify([{ id: project.id, name: "x".repeat(limit - envelopeBytes) }]);
+  const { client, events } = await wireFixture({ reply(res) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(body);
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+  await expect(client.post({ type: "bots" })).resolves.toMatchObject({ ok: true });
+  body += " ";
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 502 });
+});
+
+it.each(["complete", "unterminated"])("disconnects on a %s event over 64 KiB", async (frame) => {
+  const stream = deferred<ServerResponse>();
+  const { client, events } = await wireFixture({ stream(res) {
+    readyStream(res);
+    stream.resolve(res);
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+
+  const res = await stream.promise;
+  const header = "event: plugins\ndata: ";
+  res.write(header + "x".repeat(64 * 1024 - header.length));
+  // Cross the limit in one small HTTP chunk with the delimiter for the complete case.
+  res.write(frame === "complete" ? "x\n\n" : "x");
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "offline" }));
+  expect(events).not.toContainEqual({ type: "plugins" });
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+});
+
+it("delivers changed events with 128 project IDs and discards events with 129", async () => {
+  const projectIds = Array.from({ length: 128 }, (_, index) => `project-${index}`);
+  const { events } = await wireFixture({ stream(res) {
+    readyStream(res);
+    for (const ids of [projectIds, [...projectIds, "extra"]]) {
+      res.write(`event: changed\ndata: ${JSON.stringify({ projectIds: ids })}\n\n`);
+    }
+    res.write("event: refresh\ndata: {}\n\n");
+  } });
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "refresh" }));
+  expect(events).toEqual([{ type: "ready" }, { type: "changed", projectIds }, { type: "refresh" }]);
+});
+
 it("replays the same message body after losing a reply and refreshes the selected snapshot and plugins on reconnection", async () => {
   const path = pilotSocket(directory());
   const calls: { host?: string; url?: string; method?: string }[] = [];
@@ -238,8 +372,8 @@ it("replays the same message body after losing a reply and refreshes the selecte
 
 it("does not apply a snapshot from an earlier project selection", async () => {
   const next = { id: "next", name: "Next project" };
-  const held = Promise.withResolvers<{ ok: true; value: ReturnType<typeof snapshot> }>();
-  const started = Promise.withResolvers<void>();
+  const held = deferred<{ ok: true; value: ReturnType<typeof snapshot> }>();
+  const started = deferred<void>();
   let receive: Parameters<PilotBridge["subscribe"]>[0] = () => undefined;
   const model = new PilotModel({
     async post(input) {
