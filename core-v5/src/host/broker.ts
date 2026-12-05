@@ -76,6 +76,13 @@ export class EffectBroker {
     this.#changes.publish(projectId, input.pluginId)
   }
 
+  surfaceEpoch(scope: Scope) {
+    const grant = this.#grant(scope)
+    if (grant?.capabilities.includes('surfaces') && this.#active(scope)?.capabilities?.includes('surfaces')) {
+      return grant.epoch
+    }
+  }
+
   workerAllowed = (owner: Owner) => {
     const grant = this.#grant(owner)
     return grant?.epoch === owner.epoch && grant.workerScopes.includes(owner.executionScope) &&

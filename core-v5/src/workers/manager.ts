@@ -6,11 +6,19 @@ import { approvals, messages, workerCheckpoints, workers, pluginWorkers } from '
 import type { Engine, EngineAdapter, EngineSession, SessionOptions, TurnResult } from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
+import type { Tool } from '../mcp/tools.ts'
+import { surfaceWorkerScope } from '../surfaces/registry.ts'
 import type { BotlingMcp } from '../mcp/server.ts'
 import type { Owner } from './scoped.ts'
 
 type Worker = typeof workers.$inferSelect
-type Options = { mcp?: BotlingMcp; cwd?: string; defaultEngine?: Engine; stopMs?: number }
+type Options = {
+  mcp?: BotlingMcp; cwd?: string; defaultEngine?: Engine; stopMs?: number
+  surfaceAdapter?: EngineAdapter
+  surfaceChanged?: (projectId: string) => void
+  surface?: (owner: Owner) =>
+    { cwd: string; engine: Engine; tools: () => ReadonlyMap<string, Tool>; prompt?: string } | undefined
+}
 type Decision = 'allow' | 'deny'
 const interrupted = { status: 'interrupted' } as const
 
@@ -104,19 +112,25 @@ export class WorkerManager {
     this.#approvals.get(id)?.(decision)
   }
 
+  #notify(projectId: string, owner?: Owner) {
+    if (owner?.executionScope === surfaceWorkerScope) this.#options.surfaceChanged?.(projectId)
+    else this.#changed(projectId, owner?.pluginId)
+  }
+
   #schedule() {
     if (this.#job || this.#shutdown.signal.aborted || this.#halted) return
     while (true) {
       const next = this.#db.select({ worker: workers, owner: pluginWorkers }).from(workers)
         .leftJoin(pluginWorkers, eq(pluginWorkers.workerId, workers.id))
-        .where(eq(workers.status, 'queued')).orderBy(sql`workers.rowid`).get()
+        .where(and(eq(workers.status, 'queued'), this.#options.surfaceAdapter ? undefined :
+          sql`${pluginWorkers.executionScope} IS NOT ${surfaceWorkerScope}`)).orderBy(sql`workers.rowid`).get()
       if (!next) return
       const { worker, owner } = next
       const permitted = !owner || this.#authority(owner)
       const claimed = this.#db.update(workers).set({ status: permitted ? 'running' : 'interrupted' })
         .where(and(eq(workers.id, worker.id), eq(workers.status, 'queued'))).run()
       if (!claimed.changes) continue
-      this.#changed(worker.projectId, owner?.pluginId)
+      this.#notify(worker.projectId, owner ?? undefined)
       if (!permitted) continue
       const controller = new AbortController()
       this.#active = { controller, owner: owner ?? undefined }
@@ -128,7 +142,7 @@ export class WorkerManager {
       }).catch(() => {
         this.#active = undefined
         this.#halted = true
-        this.#changed(worker.projectId, owner?.pluginId)
+        this.#notify(worker.projectId, owner ?? undefined)
       })
       return
     }
@@ -164,22 +178,27 @@ export class WorkerManager {
     let safeToReplace = true
     let result: TurnResult = { status: 'failed' }
     try {
-      const adapter = this.#engines.get(worker.engine)
+      const isSurface = owner?.executionScope === surfaceWorkerScope
+      const adapter = isSurface ? this.#options.surfaceAdapter : this.#engines.get(worker.engine)
       if (!adapter || !caps) throw new Error('Engine unavailable')
+      const binding = isSurface ? this.#options.surface?.(owner) : undefined
+      if (isSurface && (!binding || binding.engine !== worker.engine || !caps.toolTransport || !this.#options.mcp)) {
+        throw new Error('Surface execution unavailable')
+      }
       if (caps.toolTransport && this.#options.mcp) {
         grant = this.#options.mcp.issue(context, () =>
           !signal.aborted && (!owner || this.#authority(owner)) &&
-          !!this.#db.select({ id: workers.id }).from(workers).where(running).get())
+          !!this.#db.select({ id: workers.id }).from(workers).where(running).get(), binding?.tools)
       }
       if (caps.toolTransport) this.#db.update(workers).set({ exitPending: true }).where(running).run()
-      session = await adapter.start({ ...context, cwd: this.#options.cwd, mcp: grant?.connection,
-        approve: (input) => this.approve(worker.projectId, {
+      session = await adapter.start({ ...context, cwd: binding?.cwd ?? this.#options.cwd, mcp: grant?.connection,
+        approve: (input) => binding ? Promise.resolve('deny') : this.approve(worker.projectId, {
           ...input, signal: AbortSignal.any([signal, input.signal]),
         }),
       })
       this.#db.update(workers).set({ sessionId: session.id }).where(running).run()
       result = signal.aborted ? interrupted :
-        await Promise.race([session.turn(worker.task, signal, () => {}), shutdown.promise])
+        await Promise.race([session.turn(binding?.prompt ?? worker.task, signal, () => {}), shutdown.promise])
     } catch (error) {
       safeToReplace = !(error instanceof ExitUnconfirmed)
     } finally {
@@ -206,6 +225,6 @@ export class WorkerManager {
           text: result.text, workerId: worker.id }).run()
       }
     }, { behavior: 'immediate' })
-    this.#changed(worker.projectId, owner?.pluginId)
+    this.#notify(worker.projectId, owner ?? undefined)
   }
 }

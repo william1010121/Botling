@@ -1,0 +1,14 @@
+{
+  "pluginId": "research-os",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "capabilities": ["surfaces"],
+  "mcp": {"tools": [{"id": "research.observe"}]},
+  "surface": {
+    "schemaVersion": 1,
+    "executionScopes": ["thread"],
+    "allowedToolsByRole": {"worker": ["research.observe"]},
+    "acceptedCommands": ["open", "create", "link", "observe"],
+    "acceptsFrom": ["chat", "design-duel-pilot"]
+  }
+}

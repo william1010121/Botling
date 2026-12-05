@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { SurfaceRuntime } from '../surfaces/runtime.ts'
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -21,10 +22,11 @@ import { mountRemote } from './remote/assets.ts'
 import { body, local, socketOnly, type ApiContext, type Env } from './request.ts'
 import { mountRoutines } from './routines.ts'
 import { mountPluginHost, pluginError } from './plugin-host.ts'
+import { mountSurfaces } from './surfaces.ts'
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
   access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false,
-  routines?: Routines, broker?: EffectBroker) {
+  routines?: Routines, broker?: EffectBroker, surfaces?: SurfaceRuntime) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -66,7 +68,8 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
-    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }), ...(sshUnix && { sshUnix: true }) })
+    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }), ...(sshUnix && { sshUnix: true }),
+      ...(surfaces && { surfaces: true }) })
   })
 
   app.get('/api/bots', (c) => {
@@ -108,7 +111,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return downloadAttachment(db, project(c).id, ...parsed.data)
   })
 
-  app.post('/api/bots/:id/messages', async (c) => {
+  const chatMessage = async (c: ApiContext) => {
     const input = await body(c, messageInput)
     const { id } = project(c)
     const principal = c.get('principal')
@@ -131,7 +134,12 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     if (result.created) changes.publish(id)
     coordinator?.schedule(id)
     return c.json(result.message, result.created ? 201 : 200)
-  })
+  }
+  app.post('/api/bots/:id/messages', chatMessage)
+  if (surfaces) {
+    app.post('/api/bots/:id/surfaces/chat/messages', (c) => { socketOnly(c); return chatMessage(c) })
+    mountSurfaces(app, project, surfaces, changes)
+  }
 
   app.post('/api/bots/:id/turns/cancel', async (c) => {
     const { messageId } = await body(c, z.strictObject({ messageId: z.int().positive() }))

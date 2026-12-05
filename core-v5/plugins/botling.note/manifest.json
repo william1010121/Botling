@@ -33,5 +33,30 @@
         "id": "note.outline"
       }
     ]
+  },
+  "capabilities": [
+    "surfaces"
+  ],
+  "surface": {
+    "schemaVersion": 1,
+    "viewContribution": "botling.note.tab",
+    "executionScopes": [
+      "thread"
+    ],
+    "allowedToolsByRole": {
+      "worker": [
+        "note.outline"
+      ]
+    },
+    "sharedReadTools": [
+      "note.outline"
+    ],
+    "acceptedCommands": [
+      "open",
+      "link"
+    ],
+    "acceptsFrom": [
+      "chat"
+    ]
   }
 }

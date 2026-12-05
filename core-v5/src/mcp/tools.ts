@@ -16,6 +16,6 @@ export function defineTool<S extends z.ZodObject>(description: string, roles: re
     description,
     roles: Object.freeze([...roles]),
     inputSchema: z.toJSONSchema(schema, { io: 'input' }),
-    invoke: (input: unknown, context: ToolContext) => handler(schema.parse(input), context),
+    invoke: (input: unknown, context: ToolContext, live) => handler(schema.parse(input), context, live),
   })
 }

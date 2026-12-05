@@ -1,0 +1,31 @@
+{
+  "source": "Surface OS spec §1, summary of the 2026-12-06 02:05 Asia/Taipei audit",
+  "observedAt": "2026-12-06T02:05:00+08:00",
+  "workstreams": [
+    {
+      "key": "mf-3mean", "title": "MF-3mean", "outcome": "Track the dual-GPU runs and resource transfer.",
+      "deliverableIds": ["mf-3mean-runs"], "dependsOn": [], "status": "running", "owner": "Audit",
+      "priority": "normal", "resources": [{"host": "4090-3", "kind": "GPU", "device": "gpu", "occupant": "MF-3mean"}]
+    },
+    {
+      "key": "cpu", "title": "CPU backfill", "outcome": "Track CPU backfill as an independent resource observation.",
+      "deliverableIds": ["cpu-backfill"], "dependsOn": [], "status": "running", "owner": "Audit",
+      "priority": "normal", "resources": [{"host": "4090-3", "kind": "CPU", "device": "cpu", "occupant": "Unconfirmed"}]
+    },
+    {
+      "key": "wave-1", "title": "Wave 1", "outcome": "Recover weights for L1/L3 after the unsynced checkpoint.",
+      "deliverableIds": ["wave-1-weights"], "dependsOn": [], "status": "running", "owner": "Audit",
+      "priority": "required", "resources": []
+    },
+    {
+      "key": "evaluation", "title": "L1/L3", "outcome": "Evaluate the eligible runs after confirming weights.",
+      "deliverableIds": ["l1-l3-results"], "dependsOn": ["mf-3mean", "wave-1"], "status": "waiting",
+      "owner": "Audit", "priority": "required", "resources": []
+    },
+    {
+      "key": "dec-7", "title": "12/7 charts", "outcome": "Track preprocessing figures and the last-epoch choice.",
+      "deliverableIds": ["dec-7-charts"], "dependsOn": ["evaluation"], "status": "decision",
+      "blocker": "Last-epoch substitution rule", "owner": "Audit", "priority": "required", "resources": []
+    }
+  ]
+}

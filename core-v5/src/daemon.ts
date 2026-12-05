@@ -23,6 +23,10 @@ import type { PluginRoots } from './plugins/resolve.ts'
 import { routineTool } from './mcp/routines.ts'
 import { Routines } from './routines/service.ts'
 import { WorkerManager } from './workers/manager.ts'
+import { pilotEngine, type SurfacePilot } from './surfaces/engine.ts'
+import { surfaceWorkerScope, SurfaceRegistry } from './surfaces/registry.ts'
+import { SurfaceRuntime } from './surfaces/runtime.ts'
+import { bindSurfaceWorker, chatSurfaceTools } from './surfaces/tools.ts'
 
 type Options = {
   stateDir: string
@@ -37,6 +41,7 @@ type Options = {
   watchEnabled?: boolean
   watchWorkspaces?: ReadonlyMap<string, string>
   pluginRoots?: PluginRoots
+  surfacePilot?: SurfacePilot
 }
 
 export async function startDaemon({ stateDir, ...options }: Options) {
@@ -59,7 +64,9 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 
 async function runDaemon(databasePath: string, socketPath: string,
   { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
-    pluginRoots, watchEnabled, watchWorkspaces }: Omit<Options, 'stateDir'>) {
+    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot }: Omit<Options, 'stateDir'>) {
+  const pilot = sshUnix ? undefined : surfacePilot
+  const scopedEngine = pilotEngine(pilot, cwd ?? process.cwd(), dirname(databasePath))
   const database = openDatabase(databasePath)
   const changes = new Changes()
   let pluginsReady = false
@@ -69,12 +76,19 @@ async function runDaemon(databasePath: string, socketPath: string,
     changes.publish()
   })
   const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
-  const registry = engineRegistry(engine ? [...engines, engine] : engines)
-  const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp })
+  const registry = engineRegistry([...engines, ...(engine ? [engine] : [])])
+  const surfaceAdapter = pilot && pilot !== true ? pilot.verifiedAdapter : undefined
+  const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp,
+    surface: (owner) => surfaces && bindSurfaceWorker(surfaces, owner), surfaceAdapter,
+    surfaceChanged: changes.publishSurface })
   const broker = new EffectBroker(database.db, workers, changes, (identity) => plugins.current(identity))
   plugins.setBroker(broker)
-  workers.setPluginAuthority(broker.workerAllowed)
+  const surfaces = pilot && new SurfaceRuntime(database.db, new SurfaceRegistry(database.db, plugins, broker),
+    changes, workers, { engine: scopedEngine })
+  workers.setPluginAuthority((owner) => owner.executionScope === surfaceWorkerScope
+    ? !!surfaces?.workerBinding(owner) : broker.workerAllowed(owner))
   const tools = builtinTools(workers)
+  if (surfaces) for (const [id, tool] of chatSurfaceTools(surfaces)) tools.set(id, tool)
   let closed: Promise<void> | undefined
   function coordinatorMcp(projectId: string, live = () => true) {
     return mcp.issue({ role: 'coordinator', projectId }, () =>
@@ -90,11 +104,12 @@ async function runDaemon(databasePath: string, socketPath: string,
   })
   tools.set('app_routines', routineTool(routines))
   const app = createApp(database.db, workers, changes, access, plugins, coordinator,
-    sshUnix && port === null, routines, broker)
+    sshUnix && port === null, routines, broker, surfaces)
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
       mcp.close()
+      surfaces?.close()
       try {
         const results = await Promise.allSettled([
           ...servers.map(closeListener), coordinator?.close(), workers.close(), plugins.close(), routines.close(),
@@ -131,6 +146,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     const toolsAddress = toolsHttp.address()
     if (!toolsAddress || typeof toolsAddress === 'string') throw new Error('MCP listener unavailable')
     mcp.listen(toolsAddress.port)
+    surfaces?.start()
     workers.recover()
     coordinator?.recover()
     servers.push(await listen(app.fetch, { path: socketPath }))
@@ -209,6 +225,7 @@ if (import.meta.main) {
       daemon = await startDaemon({
         stateDir, port, sshUnix, access, coordinatorEngine, watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
         cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces: watchWorkspacesFromEnv(),
+        surfacePilot: desktop && !sshUnix && process.env.BOTLING_ENABLE_SURFACES === '1' ? true : undefined,
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR },
       }).catch((error) => {
         close()

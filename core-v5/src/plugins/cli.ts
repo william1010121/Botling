@@ -1,36 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { request } from 'node:http'
+import { callSocket } from '../http/socket-client.ts'
 import type { PluginHost } from './host.ts'
 
 type ActivePlugin = ReturnType<PluginHost['list']>[number]
 
-function call(socketPath: string, path: string, payload?: string): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const req = request({
-      socketPath, path, method: payload === undefined ? 'GET' : 'POST',
-      headers: { host: 'localhost', 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(30_000),
-    }, (response) => {
-      response.setEncoding('utf8')
-      let json = ''
-      response.on('data', (data: string) => { json += data })
-      response.on('error', reject)
-      response.on('end', () => {
-        if (response.statusCode !== 200) {
-          reject(new Error('Plugin request failed (HTTP ' + response.statusCode + ')'))
-          return
-        }
-        try {
-          resolve(JSON.parse(json))
-        } catch (error) {
-          reject(error)
-        }
-      })
-    })
-    req.on('error', reject)
-    req.end(payload)
-  })
-}
+const call = (socketPath: string, path: string, payload?: string) => callSocket(socketPath, path, payload,
+  'Plugin request')
 
 export async function pluginCli(socketPath: string, args: string[]) {
   const [action, id, name, input] = args
