@@ -1,0 +1,8 @@
+{
+  "pluginId": "deps",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [{ "id": "deps.graph", "title": "Project dependency graph" }],
+  "mcp": { "tools": [{ "id": "deps.graph", "title": "Project dependency graph" }] },
+  "ui": { "tabs": [{ "id": "deps.graph", "title": "Dependencies" }] }
+}

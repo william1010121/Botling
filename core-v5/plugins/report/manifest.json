@@ -1,0 +1,9 @@
+{
+  "pluginId": "report",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [{ "id": "report.build", "title": "Build an HTML report" }],
+  "mcp": { "tools": [{ "id": "report.build", "title": "Build an HTML report" }] },
+  "guides": ["guide.md"],
+  "skills": ["skills/report/SKILL.md"]
+}
