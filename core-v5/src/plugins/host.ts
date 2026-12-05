@@ -1,5 +1,7 @@
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { EffectDenied } from '../host/errors.ts'
+import type { EffectBroker, Identity } from '../host/broker.ts'
 import type { Tool } from '../mcp/tools.ts'
 import { buildCandidate, watchDev, type FrameScope } from './dev.ts'
 import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
@@ -34,6 +36,9 @@ export class PluginHost {
   #active = new Map<string, Revision>()
   #commands = new Map<string, Command>()
   #tools = new Map<string, Tool>()
+  #slash = new Map<string, { active: Revision; command: Command }>()
+  readonly #generation = new Map<string, symbol>()
+  #broker?: EffectBroker
   #roots: PluginRoots = {}
   #staging?: string
   #stopWatching?: () => void
@@ -144,6 +149,33 @@ export class PluginHost {
     return Array.from(this.#active.values(), ({ manifest }) => manifest)
   }
 
+  setBroker(broker: EffectBroker) { this.#broker = broker }
+
+  current({ pluginId, revision }: Identity) {
+    const active = this.#active.get(pluginId)?.manifest
+    return !this.#closed && active?.revision === revision ? active : undefined
+  }
+
+  slashName(text: string) { return /^\/([a-z][a-z0-9-]{0,63})(?:\s|$)/.exec(text)?.[1] }
+
+  hasSlash(name: string) { return this.#slash.has(name) }
+
+  dispatchSlash(name: string, projectId: string, actor: string, requestId: string, text: string) {
+    const route = this.#slash.get(name)
+    if (!route || this.#closed || !this.#broker) throw new UnknownPluginCommand()
+    const args = text.slice(name.length + 1).trim()
+    const slash = { actor, requestId, text }
+    return this.#broker.invoke({ ...this.#invocation(route.active, projectId), slash },
+      () => route.command(args || null, Object.freeze({ projectId, requestId })))
+  }
+
+  #invocation({ manifest }: Revision, projectId: string, authorized = () => true) {
+    const { pluginId, revision, capabilities, ui } = manifest
+    const stamp = this.#generation.get(pluginId)
+    return { projectId, pluginId, revision, ui, declares: capabilities ?? [],
+      live: () => !!this.current(manifest) && this.#generation.get(pluginId) === stamp && authorized() }
+  }
+
   tools(): ReadonlyMap<string, Tool> { return this.#tools }
 
   async dispatch(commandId: string, input: unknown, pluginId?: string) {
@@ -159,13 +191,14 @@ export class PluginHost {
   }
 
   async dispatchFrame(plugin: string, revision: string, slot: Slot, contribution: string, commandId: string,
-    input: unknown, scope: NonNullable<Parameters<Command>[1]>) {
+    input: unknown, scope: NonNullable<Parameters<Command>[1]>, live?: () => boolean) {
     const active = this.#active.get(plugin)
     if (this.#closed || !active || active.manifest.revision !== revision) throw new StalePluginRevision()
     const view = active.manifest.ui[slot].find(({ id }) => id === contribution)
     const command = active.commands.get(commandId)
     if (!view?.entry || !view.commands?.includes(commandId) || !command) throw new UnknownPluginCommand()
-    return command(input, Object.freeze(scope))
+    const run = () => command(input, Object.freeze(scope))
+    return this.#broker ? this.#broker.invoke(this.#invocation(active, scope.projectId, live), run) : run()
   }
 
   #commit(active: Map<string, Revision>) {
@@ -173,11 +206,13 @@ export class PluginHost {
     const registered = new Set<string>()
     const commands = new Map<string, Command>()
     const tools = new Map<string, Tool>()
-    for (const { manifest, commands: handlers, tools: toolHandlers } of active.values()) {
+    const slash = new Map<string, { active: Revision; command: Command }>()
+    for (const candidate of active.values()) {
+      const { manifest, commands: handlers, tools: toolHandlers } = candidate
       for (const { name, command } of manifest.slash ?? []) {
-        const key = 'slash:' + name
-        if (registered.has(key) || !handlers.has(command)) throw new Error('Invalid slash contribution')
-        registered.add(key)
+        const handler = handlers.get(command)
+        if (slash.has(name) || !handler) throw new Error('Invalid slash contribution')
+        slash.set(name, { active: candidate, command: handler })
       }
       if (toolHandlers.size !== manifest.mcp.tools.length) throw new Error('Plugin tool handlers do not match')
       if (handlers.size !== manifest.commands.length) throw new Error('Plugin command handlers do not match')
@@ -189,7 +224,16 @@ export class PluginHost {
           if (slot === 'mcp.tools') {
             const handler = toolHandlers.get(id)
             if (id.startsWith('app_') || !handler) throw new Error('Invalid plugin tool registration')
-            tools.set(id, handler)
+            tools.set(id, manifest.capabilities?.length ? {
+              ...handler, roles: handler.roles.filter((role) => role === 'coordinator'),
+              invoke: (input, context, live) => {
+                if (!live?.() || !this.#broker || context.role !== 'coordinator' || !this.current(manifest)) {
+                  throw new EffectDenied()
+                }
+                return this.#broker.invoke(this.#invocation(candidate, context.projectId, live),
+                  () => handler.invoke(input, context))
+              },
+            } : handler)
           }
           if (slot !== 'commands') continue
           const handler = handlers.get(id)
@@ -198,7 +242,12 @@ export class PluginHost {
         }
       }
     }
+    for (const [id, candidate] of active) {
+      if (this.#active.get(id) !== candidate) this.#generation.set(id, Symbol())
+    }
+    for (const id of this.#active.keys()) if (!active.has(id)) this.#generation.delete(id)
     this.#active = active
+    this.#slash = slash
     this.#commands = commands
     this.#tools = tools
     this.#changed()

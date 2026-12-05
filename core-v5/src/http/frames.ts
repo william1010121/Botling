@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import { and, eq } from 'drizzle-orm'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
+import { EffectConflict, EffectDenied, EffectLimit } from '../host/errors.ts'
 import type { Database } from '../db/init.ts'
 import { frameRefs, messages, projects } from '../db/schema.ts'
 import { StalePluginRevision, UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
@@ -67,18 +68,28 @@ export function frameAsset(c: Context, plugins: PluginHost) {
 export async function dispatchFrame(db: Database, plugins: PluginHost, input: z.infer<typeof frameCall>) {
   const { pluginId, revision, slot, contribution, projectId, instance, command, params } = input
   if (!db.select().from(projects).where(eq(projects.id, projectId)).get()) throw new HTTPException(404)
-  const record = instance && db.select({ data: frameRefs.data }).from(frameRefs)
+  const readRecord = () => instance && db.select({ data: frameRefs.data, version: frameRefs.version })
+    .from(frameRefs)
     .where(and(eq(frameRefs.projectId, projectId), eq(frameRefs.id, instance), eq(frameRefs.slot, slot),
+      eq(frameRefs.removed, false),
       eq(frameRefs.pluginId, pluginId), eq(frameRefs.revision, revision), eq(frameRefs.contribution, contribution)))
     .get()
+  const record = readRecord()
   if (slot === 'tabs' ? instance !== undefined : !record) throw new HTTPException(404)
   try {
     return await plugins.dispatchFrame(pluginId, revision, slot, contribution, command, params, {
       projectId, instance, data: record ? JSON.parse(record.data) : undefined,
+    }, () => {
+      if (!record) return true
+      const current = readRecord()
+      return !!current && current.version === record.version
     })
   } catch (error) {
     if (error instanceof StalePluginRevision) throw new HTTPException(409)
     if (error instanceof UnknownPluginCommand) throw new HTTPException(404)
+    if (error instanceof EffectDenied) throw new HTTPException(403)
+    if (error instanceof EffectConflict) throw new HTTPException(409)
+    if (error instanceof EffectLimit) throw new HTTPException(429)
     throw new HTTPException(422)
   }
 }

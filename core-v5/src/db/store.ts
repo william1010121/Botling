@@ -3,10 +3,11 @@ import type { Database } from './init.ts'
 import type { Engine } from '../engines/adapter.ts'
 import {
   approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects,
-  rehearsalAttachments, rehearsalProjects, workers,
+  pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workers,
 } from './schema.ts'
 
-const active = inArray(workers.status, ['queued', 'running'])
+const active = and(inArray(workers.status, ['queued', 'running']),
+  sql`NOT EXISTS (SELECT 1 FROM ${pluginWorkers} WHERE ${pluginWorkers.workerId} = ${workers.id})`)
 const pending = isNull(approvals.response)
 
 export function listProjects(db: Database, readableIds?: readonly string[]) {
@@ -30,11 +31,13 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       .where(and(eq(messages.projectId, project.id),
       before === undefined ? undefined : lt(messages.id, before)))
       .orderBy(desc(messages.id)).limit(pageSize + 1).all()
-    const recent = page.slice(0, pageSize).reverse().map(({ message, coordinator }) =>
-      coordinator === null ? message : { ...message, role: 'coordinator' as const })
+    const recent = page.slice(0, pageSize).reverse().map(({ message: { source, ...message }, coordinator }) => ({
+      ...message, ...(source && { source }), ...((source || coordinator !== null) && { role: 'coordinator' as const }),
+    }))
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
-      .where(and(eq(frameRefs.projectId, project.id), clause)).orderBy(frameRefs.id).limit(100).all()
-      .map((record) => ({ ...record, data: JSON.parse(record.data) }))
+      .where(and(eq(frameRefs.projectId, project.id), eq(frameRefs.removed, false), clause))
+      .orderBy(frameRefs.id).limit(100).all()
+      .map(({ removed: _removed, ...record }) => ({ ...record, data: JSON.parse(record.data) }))
     const ids = recent.map(({ id }) => id)
     const cards = includeLocal ? refs(inArray(frameRefs.messageId, ids)) : []
     const attachments = includeLocal ? tx.select({
@@ -45,8 +48,13 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
     const rehearsal = includeLocal && tx.select({ waitingCount: rehearsalProjects.waitingCount })
       .from(rehearsalProjects).where(eq(rehearsalProjects.projectId, project.id)).get()
     const pins = includeLocal && before === undefined ? refs(eq(frameRefs.slot, 'pinItems')) : []
+    const tabs = includeLocal && before === undefined ? tx.select().from(pluginTabs)
+      .where(eq(pluginTabs.projectId, project.id))
+      .orderBy(pluginTabs.pluginId, pluginTabs.contribution).limit(128).all()
+      .map((record) => ({ ...record, data: JSON.parse(record.data) })) : []
     return {
       project,
+      ...tabs.length && { tabs },
       ...cards.length && { cards },
       ...pins.length && { pins },
       ...attachments.length && { attachments },
@@ -62,13 +70,18 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
 export function sendMessage(db: Database, projectId: string, actor: string, requestId: string,
   text: string, engine?: Engine) {
   return db.transaction((tx) => {
-    const prior = tx.select({ message: messages }).from(idempotencyKeys)
+    if (tx.select({ requestId: slashReceipts.requestId }).from(slashReceipts).where(and(
+      eq(slashReceipts.projectId, projectId), eq(slashReceipts.actor, actor), eq(slashReceipts.requestId, requestId),
+    )).get()) return
+    const prior = tx.select({ message: { id: messages.id, projectId: messages.projectId, role: messages.role,
+      text: messages.text, workerId: messages.workerId } }).from(idempotencyKeys)
       .innerJoin(messages, eq(idempotencyKeys.messageId, messages.id))
       .where(and(eq(idempotencyKeys.projectId, projectId), eq(idempotencyKeys.actor, actor),
         eq(idempotencyKeys.operation, 'message'), eq(idempotencyKeys.requestId, requestId))).get()
     if (prior) return prior.message.text === text ? { message: prior.message, created: false } : undefined
 
-    const message = tx.insert(messages).values({ projectId, role: 'user', text }).returning().get()
+    const { source: _source, ...message } = tx.insert(messages).values({ projectId, role: 'user', text })
+      .returning().get()
     tx.insert(idempotencyKeys).values({
       projectId, actor, operation: 'message', requestId, messageId: message.id,
     }).run()

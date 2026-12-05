@@ -165,6 +165,88 @@ imported messages. Connect through `BOTLING_CORE_V5_EXTERNAL_STATE` after starti
 daemon on that new state with a separate approved workspace. An operator must keep v3
 and v5 writes separate. Each import uses a new destination.
 
+### Built-in routines
+
+The daemon reads its schedule on startup and every 15 seconds. Use coordinator MCP
+`app_routines` with `operation` set to `list`, `create`, `history`, `pause`, `resume`, or
+`cancel`. The local Unix socket exposes the same service under `/api/bots/:id/routines`:
+
+| Request | Input |
+| --- | --- |
+| GET base | Optional `?before=<routine-id>` cursor |
+| POST base | `{kind, request_id, task, timezone?, at?, cron?, command?, cooldownMs?}` |
+| POST `/control` | `{id, operation}` |
+| GET `/:routine/history` | Optional `?before=<epoch-milliseconds>` cursor |
+
+A `once` schedule takes a future ISO-8601 `at` with seconds and an explicit offset. A
+`recurring` schedule takes a five-field numeric `cron`. The scheduler stores the IANA
+`timezone` and coalesces missed recurring occurrences to the latest due local minute
+that day. Once schedules catch up across days. Pause and cancel stop future occurrences,
+and resuming a recurring schedule starts from the resume time. Reuse the same
+`request_id` to retry a create. If a coordinator is unavailable, the occurrence waits
+in SQLite. Queueing the coordinator turn and marking the occurrence delivered share
+one transaction. A scheduled chat entry carries `source: "routine"`.
+
+A `watch` takes `cron` and a one-line shell `command`. Its first failure wakes the
+coordinator. Further failures wake it after the stored cooldown (six hours by default),
+and a passing check re-arms it. Nonzero exit, a timeout, or a line starting with
+`ALERT` on either stream constitutes failure. The runner uses `/bin/sh`, a two-minute
+timeout, and a fixed system PATH. It records the outcome and reason. Shell output
+stays out of the stored prompt. A crash during a shell claim leaves the routine
+`delivery_uncertain` so the operator can inspect the previous run before replacing it.
+
+Watch execution is opt-in via `BOTLING_ENABLE_WATCH=1`. This authorizes the project's
+coordinator to register local commands running as the daemon user. The default watch
+directory is `BOTLING_WORKSPACE` or daemon cwd. Set `BOTLING_WATCH_PROJECTS_JSON`
+to a JSON object mapping project IDs to existing absolute directories to restrict
+watch execution to those projects and give each its own cwd.
+
+For one-way v3 schedule import, add a `routineBackup` field to each chosen project in a
+staged rehearsal JSON file. Supply `scheduled` as the version-1 `scheduled-routines.json`
+object. Supply `cron` as the text of `routines.cron` and `timezone` as the file's original
+IANA zone. Optional `routineRuns` and `routineWatches` preserve last-run and cooldown data
+from the v3 settings. The importer converts Swift timestamps, keeps legacy IDs, and
+preserves uncertain claims. Start only one scheduler against the imported workload.
+
+### Scoped plugin host effects
+
+A plugin declares the capabilities it needs in its manifest, using `records`,
+`workers`, `events`, and `slots`. The local socket operator grants a subset to one
+project and one active revision through POST `/api/bots/:id/plugin-grants`, with
+`{pluginId, revision, capabilities, workerScopes?}`. For `workers`, name the
+allowed execution scopes in `workerScopes`. Use an empty capability array to revoke.
+A changed or removed revision loses its old grant.
+
+A bound frame command, recognized slash command, or coordinator MCP plugin tool can
+return `{value?, hostEffects: [...]}`. The host validates and runs up to eight effects
+in one SQLite transaction. It returns `{value, effects}` to the caller. The host derives
+project, plugin, revision and caller from the invocation. Unscoped CLI commands return
+ordinary JSON. Effect scopes and the active revision are checked again after the handler
+returns and before its effects run.
+
+- `records.get/list/put/remove` provide project and plugin namespaced storage. The
+  store allows 256 keys per namespace and 8 KiB of JSON-escaped UTF-8 per value.
+  Mutations use an expected `version`, starting at 0 for a new key. Deletions retain
+  a version so an old update cannot recreate a record.
+- `workers.handoff/list/get/cancel` take an explicitly granted `scope`. Handoff uses
+  a `requestId` per scope. A queued worker rechecks its grant at start. Running work
+  stops on revocation, and the scheduler waits for its process group to exit
+  before starting the next worker. Status and a bounded terminal report are
+  available through the same scope.
+- `slots.getTab/setTab` and `slots.getFrame/putFrame/removeFrame` use contributions
+  declared by that plugin. Writes use an expected `version` and allow 2 KiB of
+  JSON data. A chat card references a message in the same project. Socket
+  snapshots include tab state, cards, and pins with their saved revision.
+- GET `/api/bots/:id/plugin-events?pluginId=…&revision=…` streams project-scoped
+  invalidations with an `events` grant. URL-encode the revision. Refetch the
+  relevant snapshot on connection and on change. Revoking the grant or changing
+  the revision closes its stream.
+- The socket composer dispatches registered exact slash tokens through
+  `/api/bots/:id/messages`. The handler receives the remainder of the input and
+  host-provided `projectId` and `requestId`. Receipts and effects commit together;
+  replaying the request returns the previous result. Unregistered text uses the
+  ordinary chat path.
+
 ### Tier 1 pilot plugins
 
 The daemon discovers the Tier 1 packages in `plugins/`. Use `node src/daemon.ts plugin list` to see the active revisions. Each stored card or pin names the revision that created it. The pilot shell displays its saved fallback when that revision is unavailable.
@@ -175,12 +257,11 @@ The daemon discovers the Tier 1 packages in `plugins/`. Use `node src/daemon.ts 
 | `botling.board` | Saved pin chip and its text, via `board.pin` |
 | `botling.cards` | Static web preview card with a text fallback, via `cards.preview` |
 | `botling.catchup` | Saved summary bullets, via `catchup.summary` |
-| `botling.routines` | Tab for supplied schedules and commands for listing and computing state changes |
 | `report` | Saved report summary, inline `report.build`, and a local file builder |
 | `botling.orchestration` | `orchestration.rules` returns the bundled rule data |
 | `botling.design` | `/design` declaration and command metadata |
 
-The Note database, the routine scheduler, automatic catch-up generation, and legacy component services still run through their desktop paths. The pilot displays saved records and validates the data its plugins consume.
+The Note database, automatic catch-up generation, and legacy component services still run through their desktop paths. The pilot displays saved records and validates the data its plugins consume.
 
 For a full local report with figures, diagrams, math, and embedded images, run
 `node plugins/report/cli.mjs --build-report body.html output.html`. The file builder prints warnings

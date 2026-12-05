@@ -20,8 +20,6 @@ const cases = [
     params: { markdown: '<!-- cell: stable -->\n# Title\n<!-- branch: Fork -->\n<!-- route: A -->\nDetails\n<!-- end branch -->' },
     expected: [expect.objectContaining({ id: 'stable', text: '# Title' }),
       expect.objectContaining({ name: 'Fork', routes: expect.arrayContaining([expect.objectContaining({ name: 'A' })]) })] },
-  { pluginId: 'botling.routines', slot: 'tabs', contribution: 'botling.routines.panel', command: 'routines.list',
-    params: [{ id: 'job', label: 'Job', status: 'active' }], expected: [{ id: 'job', label: 'Job', status: 'active' }] },
   { pluginId: 'botling.board', slot: 'pinItems', contribution: 'botling.board.pin', command: 'board.pin',
     data: { text: pinText }, expected: { label: '🧪'.repeat(13) + '…', text: pinText } },
   { pluginId: 'botling.cards', slot: 'chatCards', contribution: 'botling.cards.web-preview', command: 'cards.preview',
@@ -139,7 +137,7 @@ test('command-only manifests expose the exact immutable rules and slash descript
   }
 })
 
-test('Note accepts maximum escaped input and Routines refuses invalid transitions and frame escalation', async () => {
+test('Note accepts maximum escaped input', async () => {
   const note = manifest('botling.note')
   const outline = { pluginId: note.pluginId, revision: note.revision, slot: 'tabs', projectId,
     command: 'note.outline', contribution: 'botling.note.tab' }
@@ -148,15 +146,6 @@ test('Note accepts maximum escaped input and Routines refuses invalid transition
   expect((await socket(frameRoute, { ...outline, params: { markdown } })).status).toBe(200)
   expect((await socket(frameRoute, { ...outline, params: { markdown: markdown + '字' } })).status).toBe(422)
 
-  const routines = manifest('botling.routines')
-  const change = { routine: { id: 'job', label: 'Job', status: 'active' }, operation: 'pause' }
-  const route = '/api/plugins/botling.routines/commands/routines.change'
-  expect(JSON.parse((await socket(route, change)).body)).toMatchObject({ status: 'paused' })
-  expect((await socket(route, { ...change, operation: 'execute' })).status).toBe(422)
-  expect((await socket(route, { ...change, routine: { ...change.routine, id: '../job' } })).status).toBe(422)
-  expect((await socket(route, { ...change, routine: { ...change.routine, status: 'cancelled' } })).status).toBe(422)
-  expect((await socket(frameRoute, { ...outline, pluginId: routines.pluginId, revision: routines.revision,
-    contribution: 'botling.routines.panel', command: 'routines.change', params: change })).status).toBe(404)
 })
 
 test('coordinator MCP exposes bounded Note outline and leaves unrelated project routes private', async () => {

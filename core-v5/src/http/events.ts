@@ -1,21 +1,31 @@
 import type { Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { streamSSE } from 'hono/streaming'
 import { canRead, type Principal } from './remote/access.ts'
 
-export class Changes {
-  readonly #listeners = new Set<(projectId?: string) => void>()
+type Scope = { projectId: string; pluginId: string; live: () => boolean }
 
-  publish = (projectId?: string) => {
-    for (const listener of this.#listeners) listener(projectId)
+export class Changes {
+  readonly #listeners = new Set<(projectId?: string, pluginId?: string) => void>()
+  #scoped = 0
+
+  publish = (projectId?: string, pluginId?: string) => {
+    for (const listener of this.#listeners) listener(projectId, pluginId)
   }
 
-  stream(c: Context, principal: Principal) {
+  stream(c: Context, principal: Principal, scope?: Scope) {
+    if (scope && this.#scoped >= 32) throw new HTTPException(429)
+    if (scope) this.#scoped++
     const response = streamSSE(c, async (stream) => {
       const pending = new Set<string>()
       let refresh = false
       let plugins = false
       let wake: (() => void) | undefined
-      const listener = (id?: string) => {
+      const listener = (id?: string, pluginId?: string) => {
+        if (scope) {
+          if (!scope.live()) { wake?.(); return }
+          if (id !== scope.projectId || (pluginId !== undefined && pluginId !== scope.pluginId)) return
+        }
         if (id === undefined) {
           if (principal.kind === 'local') {
             plugins = true
@@ -23,7 +33,7 @@ export class Changes {
           }
           return
         }
-        if (!canRead(principal, id) || refresh) return
+        if ((principal.kind === 'remote' && pluginId !== undefined) || !canRead(principal, id) || refresh) return
         pending.add(id)
         if (pending.size > 128) {
           pending.clear()
@@ -35,7 +45,7 @@ export class Changes {
       stream.onAbort(() => wake?.())
       try {
         await stream.writeSSE({ event: 'ready', data: '{}' })
-        while (!stream.aborted) {
+        while (!stream.aborted && (!scope || scope.live())) {
           if (!pending.size && !refresh && !plugins) {
             const delay = principal.kind === 'local' ? 15_000 :
               Math.min(15_000, Math.max(0, principal.expiresAt - Date.now()))
@@ -48,7 +58,8 @@ export class Changes {
             }
           }
           wake = undefined
-          if (stream.aborted || (principal.kind === 'remote' && Date.now() >= principal.expiresAt)) break
+          if (stream.aborted || (scope && !scope.live()) ||
+            (principal.kind === 'remote' && Date.now() >= principal.expiresAt)) break
           if (plugins) {
             plugins = false
             await stream.writeSSE({ event: 'plugins', data: '{}' })
@@ -62,6 +73,7 @@ export class Changes {
         }
       } finally {
         this.#listeners.delete(listener)
+        if (scope) this.#scoped--
       }
     })
     response.headers.set('Cache-Control', 'no-store')

@@ -29,6 +29,7 @@ export const messages = sqliteTable('messages', {
   role: text({ enum: ['user', 'worker'] }).notNull(),
   text: text().notNull(),
   workerId: text('worker_id').unique().references(() => workers.id),
+  source: text({ enum: ['routine'] }),
 })
 
 export const approvals = sqliteTable('approvals', {
@@ -69,6 +70,8 @@ export const frameRefs = sqliteTable('frame_refs', {
   contribution: text().notNull(),
   messageId: integer('message_id').references(() => messages.id),
   fallback: text().notNull(),
+  version: integer().notNull().default(1),
+  removed: integer({ mode: 'boolean' }).notNull().default(false),
   data: text().notNull(),
 }, (table) => [primaryKey({ columns: [table.projectId, table.id] })])
 
@@ -99,3 +102,84 @@ export const rehearsalAttachments = sqliteTable('rehearsal_attachments', {
   name: text().notNull(),
   sha256: text().references(() => rehearsalBlobs.sha256),
 }, (table) => [primaryKey({ columns: [table.projectId, table.messageId, table.id] })])
+
+export const routines = sqliteTable('routines', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  id: text().notNull(),
+  request_id: text('request_id').notNull(),
+  sourceId: text('source_id'),
+  controlVersion: integer('control_version').notNull().default(0),
+  kind: text({ enum: ['once', 'recurring', 'watch'] }).notNull(),
+  task: text().notNull(),
+  at: integer(),
+  cron: text(),
+  timezone: text().notNull(),
+  command: text(),
+  cooldownMs: integer('cooldown_ms'),
+  status: text({
+    enum: ['active', 'paused', 'cancelled', 'pending_delivery', 'fired', 'delivery_uncertain'],
+  }).notNull(),
+  createdAt: integer('created_at').notNull(),
+  baseline: integer().notNull(),
+  lastDue: integer('last_due'),
+  lastWake: integer('last_wake'),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.id] }),
+  unique().on(table.projectId, table.request_id),
+])
+
+export const routineOccurrences = sqliteTable('routine_occurrences', {
+  projectId: text('project_id').notNull(),
+  routineId: text('routine_id').notNull(),
+  dueAt: integer('due_at').notNull(),
+  state: text({ enum: ['running', 'pending', 'queued', 'quiet', 'delivery_uncertain'] }).notNull(),
+  outcome: text(),
+  reason: text(),
+  messageId: integer('message_id').unique().references(() => messages.id),
+}, (table) => [primaryKey({ columns: [table.projectId, table.routineId, table.dueAt] })])
+
+export const pluginGrants = sqliteTable('plugin_grants', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  pluginId: text('plugin_id').notNull(),
+  revision: text().notNull(),
+  epoch: text().notNull(),
+  capabilities: text({ mode: 'json' }).$type<string[]>().notNull(),
+  workerScopes: text('worker_scopes', { mode: 'json' }).$type<string[]>().notNull(),
+}, (table) => [primaryKey({ columns: [table.projectId, table.pluginId] })])
+
+export const pluginRecords = sqliteTable('plugin_records', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  pluginId: text('plugin_id').notNull(),
+  key: text().notNull(),
+  version: integer().notNull(),
+  value: text().notNull(),
+  removed: integer({ mode: 'boolean' }).notNull().default(false),
+}, (table) => [primaryKey({ columns: [table.projectId, table.pluginId, table.key] })])
+
+export const pluginTabs = sqliteTable('plugin_tabs', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  pluginId: text('plugin_id').notNull(),
+  contribution: text().notNull(),
+  revision: text().notNull(),
+  version: integer().notNull(),
+  data: text().notNull(),
+}, (table) => [primaryKey({ columns: [table.projectId, table.pluginId, table.contribution] })])
+
+export const pluginWorkers = sqliteTable('plugin_workers', {
+  workerId: text('worker_id').primaryKey().notNull().references(() => workers.id),
+  projectId: text('project_id').notNull().references(() => projects.id),
+  pluginId: text('plugin_id').notNull(),
+  revision: text().notNull(),
+  epoch: text().notNull(),
+  executionScope: text('execution_scope').notNull(),
+  report: text(),
+  requestId: text('request_id').notNull(),
+}, (table) => [unique().on(table.projectId, table.pluginId, table.executionScope, table.requestId)])
+
+export const slashReceipts = sqliteTable('slash_receipts', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  actor: text().notNull(),
+  requestId: text('request_id').notNull(),
+  text: text().notNull(),
+  result: text({ mode: 'json' }).notNull(),
+}, (table) => [primaryKey({ columns: [table.projectId, table.actor, table.requestId] })])

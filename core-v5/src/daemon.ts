@@ -1,15 +1,18 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
+import { z } from 'zod'
 import { CoordinatorTurns } from './coordinator/turns.ts'
 import { openDatabase, tryLockState } from './db/init.ts'
 import { projects } from './db/schema.ts'
 import { engines as engineNames, type Engine, type EngineAdapter } from './engines/adapter.ts'
 import { engineRegistry } from './engines/registry.ts'
+import { EffectBroker } from './host/broker.ts'
 import { createApp } from './http/app.ts'
 import { Changes } from './http/events.ts'
+import { identifier } from './http/input.ts'
 import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUse } from './http/listen.ts'
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
 import { builtinTools } from './mcp/builtin.ts'
@@ -17,6 +20,8 @@ import { BotlingMcp } from './mcp/server.ts'
 import { pluginCli } from './plugins/cli.ts'
 import { PluginHost } from './plugins/host.ts'
 import type { PluginRoots } from './plugins/resolve.ts'
+import { routineTool } from './mcp/routines.ts'
+import { Routines } from './routines/service.ts'
 import { WorkerManager } from './workers/manager.ts'
 
 type Options = {
@@ -29,6 +34,8 @@ type Options = {
   coordinatorEngine?: Engine
   cwd?: string
   access?: AccessVerifier
+  watchEnabled?: boolean
+  watchWorkspaces?: ReadonlyMap<string, string>
   pluginRoots?: PluginRoots
 }
 
@@ -52,13 +59,21 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 
 async function runDaemon(databasePath: string, socketPath: string,
   { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
-    pluginRoots }: Omit<Options, 'stateDir'>) {
+    pluginRoots, watchEnabled, watchWorkspaces }: Omit<Options, 'stateDir'>) {
   const database = openDatabase(databasePath)
   const changes = new Changes()
-  const plugins = new PluginHost(() => changes.publish())
+  let pluginsReady = false
+  const plugins = new PluginHost(() => {
+    if (pluginsReady) broker.discardInactiveGrants()
+    workers.refreshPluginAuthority()
+    changes.publish()
+  })
   const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
   const registry = engineRegistry(engine ? [...engines, engine] : engines)
   const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp })
+  const broker = new EffectBroker(database.db, workers, changes, (identity) => plugins.current(identity))
+  plugins.setBroker(broker)
+  workers.setPluginAuthority(broker.workerAllowed)
   const tools = builtinTools(workers)
   let closed: Promise<void> | undefined
   function coordinatorMcp(projectId: string, live = () => true) {
@@ -70,14 +85,19 @@ async function runDaemon(databasePath: string, socketPath: string,
     engine: coordinatorEngine, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
     approve: (project, input) => workers.approve(project, input),
   })
-  const app = createApp(database.db, workers, changes, access, plugins, coordinator, sshUnix && port === null)
+  const routines = new Routines(database.db, changes.publish, {
+    coordinator, cwd: cwd ?? process.cwd(), watchEnabled, watchWorkspaces,
+  })
+  tools.set('app_routines', routineTool(routines))
+  const app = createApp(database.db, workers, changes, access, plugins, coordinator,
+    sshUnix && port === null, routines, broker)
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
       mcp.close()
       try {
         const results = await Promise.allSettled([
-          ...servers.map(closeListener), coordinator?.close(), workers.close(), plugins.close(),
+          ...servers.map(closeListener), coordinator?.close(), workers.close(), plugins.close(), routines.close(),
         ])
         const failure = results.find((result) => result.status === 'rejected')
         if (failure) throw failure.reason
@@ -95,6 +115,8 @@ async function runDaemon(databasePath: string, socketPath: string,
       ...pluginRoots,
     }, stateDir, warn)
     if (rejected.length) warn()
+    pluginsReady = true
+    broker.discardInactiveGrants()
     let productPort: number | null = null
     if (port !== null) {
       const http = await listen(app.fetch, { port })
@@ -112,6 +134,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     workers.recover()
     coordinator?.recover()
     servers.push(await listen(app.fetch, { path: socketPath }))
+    routines.start()
     return { socketPath, port: productPort, plugins, coordinatorMcp, close }
   } catch (error) {
     try {
@@ -137,6 +160,21 @@ function accessFromEnv() {
     throw new Error('Invalid BOTLING_ACCESS_JSON configuration')
   }
   return cloudflareAccess(config)
+}
+
+function watchWorkspacesFromEnv() {
+  const raw = process.env.BOTLING_WATCH_PROJECTS_JSON
+  if (raw === undefined) return
+  try {
+    const config = z.record(identifier, z.string().max(4096).refine(isAbsolute)).parse(JSON.parse(raw))
+    return new Map(Object.entries(config).map(([id, folder]) => {
+      const path = realpathSync.native(folder)
+      if (!statSync(path).isDirectory()) throw new Error('Not a directory')
+      return [id, path]
+    }))
+  } catch {
+    throw new Error('Invalid BOTLING_WATCH_PROJECTS_JSON configuration')
+  }
 }
 
 if (import.meta.main) {
@@ -169,7 +207,8 @@ if (import.meta.main) {
       const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
       if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
       daemon = await startDaemon({
-        stateDir, port, sshUnix, access, coordinatorEngine, cwd: process.env.BOTLING_WORKSPACE,
+        stateDir, port, sshUnix, access, coordinatorEngine, watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
+        cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces: watchWorkspacesFromEnv(),
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR },
       }).catch((error) => {
         close()

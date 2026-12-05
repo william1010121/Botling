@@ -56,7 +56,7 @@ export class BotlingMcp {
       if (!tool?.roles.includes(grant.context.role) || !authorized()) return fail('Tool unavailable for this scope')
       try {
         // Resolve the current plugin revision and validate against it at invocation.
-        const result = await tool.invoke(params.arguments ?? {}, grant.context)
+        const result = await tool.invoke(params.arguments ?? {}, grant.context, authorized)
         if (!authorized()) return fail('Tool scope expired')
         return { content: [{ type: 'text' as const, text: JSON.stringify(result ?? null) }] }
       } catch {

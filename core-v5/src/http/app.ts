@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { Hono, type Context } from 'hono'
+import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
-import { z, type ZodType } from 'zod'
+import { z } from 'zod'
 import type { CoordinatorTurns } from '../coordinator/turns.ts'
 import type { Database } from '../db/init.ts'
+import type { EffectBroker } from '../host/broker.ts'
+import type { Routines } from '../routines/service.ts'
 import { approvals, projects } from '../db/schema.ts'
 import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
 import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
@@ -13,28 +15,16 @@ import type { WorkerManager } from '../workers/manager.ts'
 import { dispatchFrame, frameAsset, frameCall, frameRecord, saveFrameRecord } from './frames.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
-import { canAct, canRead, type AccessVerifier, type Principal } from './remote/access.ts'
+import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
 import { downloadAttachment } from './rehearsal.ts'
 import { mountRemote } from './remote/assets.ts'
-
-type Env = { Bindings: { transport: 'socket' | 'loopback' }; Variables: { principal: Principal } }
-type ApiContext = Context<Env>
-
-async function body<T>(c: ApiContext, schema: ZodType<T>) {
-  if (c.req.header('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-    throw new HTTPException(415)
-  }
-  const parsed = schema.safeParse(await c.req.json().catch(() => undefined))
-  if (!parsed.success) throw new HTTPException(400)
-  return parsed.data
-}
-
-function local(c: ApiContext) {
-  if (c.get('principal').kind !== 'local') throw new HTTPException(403)
-}
+import { body, local, socketOnly, type ApiContext, type Env } from './request.ts'
+import { mountRoutines } from './routines.ts'
+import { mountPluginHost, pluginError } from './plugin-host.ts'
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
-  access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false) {
+  access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false,
+  routines?: Routines, broker?: EffectBroker) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -123,6 +113,19 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     const { id } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
+    if (plugins && broker && principal.kind === 'local' && c.env.transport === 'socket') {
+      try {
+        const replay = broker.replay(id, { ...input, actor: principal.actor })
+        if (replay) return c.json(replay.result)
+      } catch (error) { pluginError(error) }
+    }
+    const name = plugins?.slashName(input.text)
+    if (name && plugins?.hasSlash(name) && broker) {
+      socketOnly(c)
+      try {
+        return c.json(await plugins.dispatchSlash(name, id, principal.actor, input.requestId, input.text))
+      } catch (error) { pluginError(error) }
+    }
     const result = sendMessage(db, id, principal.actor, input.requestId, input.text, coordinator?.engine)
     if (!result) throw new HTTPException(409)
     if (result.created) changes.publish(id)
@@ -176,10 +179,6 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   })
 
   if (plugins) {
-    const socketOnly = (c: ApiContext) => {
-      local(c)
-      if (c.env.transport !== 'socket') throw new HTTPException(404)
-    }
     app.get('/api/plugins/:id/revisions/:rev/assets/*', (c) => {
       socketOnly(c)
       return frameAsset(c, plugins)
@@ -224,6 +223,8 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     })
   }
 
+  if (broker) mountPluginHost(app, project, broker, changes)
+  if (routines) mountRoutines(app, project, routines)
   app.get('/api/events', (c) => changes.stream(c, c.get('principal')))
   return app
 }

@@ -7,11 +7,11 @@ export type Tool = Readonly<{
   description: string
   roles: readonly Role[]
   inputSchema: Readonly<Record<string, unknown>>
-  invoke: (input: unknown, context: ToolContext) => unknown
+  invoke: (input: unknown, context: ToolContext, live?: () => boolean) => unknown
 }>
 
 export function defineTool<S extends z.ZodObject>(description: string, roles: readonly Role[], schema: S,
-  handler: (input: z.output<S>, context: ToolContext) => unknown): Tool {
+  handler: (input: z.output<S>, context: ToolContext, live?: () => boolean) => unknown): Tool {
   return Object.freeze({
     description,
     roles: Object.freeze([...roles]),

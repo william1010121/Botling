@@ -30,3 +30,4 @@ export function openDatabase(path: string) {
 }
 
 export type Database = ReturnType<typeof openDatabase>['db']
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]

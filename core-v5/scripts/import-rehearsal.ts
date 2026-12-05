@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants, lstatSync, mkdirSync, openSync, fstatSync, readSync, closeSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
+import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
 import { openDatabase } from '../src/db/init.ts'
 import {
   messages, projects, rehearsalAttachments, rehearsalBlobs, rehearsalMessages, rehearsalProjects,
@@ -14,6 +15,7 @@ const bundle = z.strictObject({
   format: z.literal('botling-v3-rehearsal-1'),
   projects: z.array(z.strictObject({
     id, name: text.min(1).max(128), archived: z.json(), waitingCount: z.int().nonnegative(),
+    routineBackup: routineBackupSchema.optional(),
     messages: z.array(z.strictObject({
       id, text, role: z.enum(['user', 'worker']), archived: z.json(),
       attachments: z.array(z.strictObject({ name: text.min(1).max(400), sha256: sha256.nullable() })),
@@ -43,6 +45,7 @@ function read(path: string, limit: number) {
 }
 
 export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string) {
+  const importedAt = Date.now()
   const source = bundle.parse(JSON.parse(read(bundlePath, 128 * MiB).toString('utf8')))
   if (!lstatSync(assetsDir).isDirectory()) throw new Error('Rehearsal asset root must be a real directory')
   const blobs = new Map<string, Buffer>()
@@ -82,7 +85,10 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
             }
             return { legacyId: message.id, messageId, sha256: message.attachments.map((asset) => asset.sha256) }
           })
-          return { legacyId: project.id, projectId, messageCount: ids.length, waitingCount: project.waitingCount, ids }
+          const routineCount = project.routineBackup &&
+            importRoutineBackup(tx, projectId, project.routineBackup, importedAt)
+          return { legacyId: project.id, projectId, messageCount: ids.length, waitingCount: project.waitingCount, ids,
+            ...(routineCount !== undefined && { routineCount }) }
         })
       }, { behavior: 'immediate' })
     } finally { database.close() }

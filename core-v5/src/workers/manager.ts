@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Database } from '../db/init.ts'
-import { approvals, messages, workerCheckpoints, workers } from '../db/schema.ts'
+import { approvals, messages, workerCheckpoints, workers, pluginWorkers } from '../db/schema.ts'
 import type { Engine, EngineAdapter, EngineSession, SessionOptions, TurnResult } from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
 import type { BotlingMcp } from '../mcp/server.ts'
+import type { Owner } from './scoped.ts'
 
 type Worker = typeof workers.$inferSelect
 type Options = { mcp?: BotlingMcp; cwd?: string; defaultEngine?: Engine; stopMs?: number }
@@ -16,14 +17,17 @@ const interrupted = { status: 'interrupted' } as const
 export class WorkerManager {
   readonly #db: Database
   readonly #engines: ReadonlyMap<Engine, EngineAdapter>
-  readonly #changed: (projectId: string) => void
+  readonly #changed: (projectId: string, pluginId?: string) => void
   readonly #shutdown = new AbortController()
   readonly #options: Options
   readonly #approvals = new Map<string, (decision: Decision) => void>()
   #job?: Promise<void>
   #halted = false
+  #authority: (owner: Owner) => boolean = () => false
+  #active?: { owner?: Owner; controller: AbortController }
 
-  constructor(db: Database, engines: ReadonlyMap<Engine, EngineAdapter>, changed: (projectId: string) => void,
+  constructor(db: Database, engines: ReadonlyMap<Engine, EngineAdapter>,
+    changed: (projectId: string, pluginId?: string) => void,
     options: Options = {}) {
     this.#db = db
     this.#engines = engines
@@ -32,6 +36,25 @@ export class WorkerManager {
   }
 
   get halted() { return this.#halted }
+
+  engineFor(engine = this.#options.defaultEngine ?? 'mock') {
+    return this.#engines.has(engine) ? engine : undefined
+  }
+
+  setPluginAuthority(authority: (owner: Owner) => boolean) {
+    this.#authority = authority
+  }
+
+  refreshPluginAuthority() {
+    const job = this.#active
+    if (job?.owner && !this.#authority(job.owner)) job.controller.abort()
+  }
+
+  cancelScoped(id: string) {
+    if (this.#active?.owner?.workerId === id) this.#active.controller.abort()
+  }
+
+  kick() { this.#schedule() }
 
   dispatch(projectId: string, requestId: string, task: string, engine = this.#options.defaultEngine ?? 'mock') {
     if (!this.#engines.has(engine)) return undefined
@@ -83,20 +106,32 @@ export class WorkerManager {
 
   #schedule() {
     if (this.#job || this.#shutdown.signal.aborted || this.#halted) return
-    const worker = this.#db.update(workers).set({ status: 'running' }).where(and(
-      eq(workers.status, 'queued'),
-      eq(workers.id, this.#db.select({ id: workers.id }).from(workers)
-        .where(eq(workers.status, 'queued')).orderBy(sql`rowid`).limit(1)),
-    )).returning().get()
-    if (!worker) return
-    this.#changed(worker.projectId)
-    this.#job = this.#run(worker).then(() => {
-      this.#job = undefined
-      this.#schedule()
-    }).catch(() => {
-      this.#halted = true
-      this.#changed(worker.projectId)
-    })
+    while (true) {
+      const next = this.#db.select({ worker: workers, owner: pluginWorkers }).from(workers)
+        .leftJoin(pluginWorkers, eq(pluginWorkers.workerId, workers.id))
+        .where(eq(workers.status, 'queued')).orderBy(sql`workers.rowid`).get()
+      if (!next) return
+      const { worker, owner } = next
+      const permitted = !owner || this.#authority(owner)
+      const claimed = this.#db.update(workers).set({ status: permitted ? 'running' : 'interrupted' })
+        .where(and(eq(workers.id, worker.id), eq(workers.status, 'queued'))).run()
+      if (!claimed.changes) continue
+      this.#changed(worker.projectId, owner?.pluginId)
+      if (!permitted) continue
+      const controller = new AbortController()
+      this.#active = { controller, owner: owner ?? undefined }
+      const signal = AbortSignal.any([controller.signal, this.#shutdown.signal])
+      this.#job = this.#run(worker, signal, owner ?? undefined).then(() => {
+        this.#job = undefined
+        this.#active = undefined
+        this.#schedule()
+      }).catch(() => {
+        this.#active = undefined
+        this.#halted = true
+        this.#changed(worker.projectId, owner?.pluginId)
+      })
+      return
+    }
   }
 
   async approve(projectId: string, { signal, prompt }: Parameters<NonNullable<SessionOptions['approve']>>[0]) {
@@ -118,8 +153,7 @@ export class WorkerManager {
     }
   }
 
-  async #run(worker: Worker) {
-    const signal = this.#shutdown.signal
+  async #run(worker: Worker, signal: AbortSignal, owner?: Owner) {
     const running = this.#running(worker.projectId, worker.id)
     const context = { projectId: worker.projectId, role: 'worker', workerId: worker.id } as const
     const caps = Object.hasOwn(ENGINE_CAPABILITIES, worker.engine) ? ENGINE_CAPABILITIES[worker.engine] : undefined
@@ -134,11 +168,15 @@ export class WorkerManager {
       if (!adapter || !caps) throw new Error('Engine unavailable')
       if (caps.toolTransport && this.#options.mcp) {
         grant = this.#options.mcp.issue(context, () =>
-          !signal.aborted && !!this.#db.select({ id: workers.id }).from(workers).where(running).get())
+          !signal.aborted && (!owner || this.#authority(owner)) &&
+          !!this.#db.select({ id: workers.id }).from(workers).where(running).get())
       }
       if (caps.toolTransport) this.#db.update(workers).set({ exitPending: true }).where(running).run()
       session = await adapter.start({ ...context, cwd: this.#options.cwd, mcp: grant?.connection,
-        approve: (input) => this.approve(worker.projectId, input) })
+        approve: (input) => this.approve(worker.projectId, {
+          ...input, signal: AbortSignal.any([signal, input.signal]),
+        }),
+      })
       this.#db.update(workers).set({ sessionId: session.id }).where(running).run()
       result = signal.aborted ? interrupted :
         await Promise.race([session.turn(worker.task, signal, () => {}), shutdown.promise])
@@ -156,16 +194,18 @@ export class WorkerManager {
     if (!safeToReplace) {
       this.#halted = true
       result = { status: 'failed' }
-    }
+    } else if (signal.aborted) result = interrupted
 
     this.#db.transaction((tx) => {
       const settled = tx.update(workers).set({ status: result.status, exitPending: !safeToReplace })
         .where(running).run()
       if (settled.changes && result.status === 'completed') {
-        tx.insert(messages).values({ projectId: worker.projectId, role: 'worker',
+        if (owner) tx.update(pluginWorkers).set({ report: result.text.slice(0, 8192) })
+          .where(eq(pluginWorkers.workerId, worker.id)).run()
+        else tx.insert(messages).values({ projectId: worker.projectId, role: 'worker',
           text: result.text, workerId: worker.id }).run()
       }
     }, { behavior: 'immediate' })
-    this.#changed(worker.projectId)
+    this.#changed(worker.projectId, owner?.pluginId)
   }
 }

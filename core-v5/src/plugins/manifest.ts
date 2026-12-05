@@ -1,6 +1,7 @@
 import { parse } from 'semver'
 import { z } from 'zod'
 
+export const capabilities = z.enum(['records', 'workers', 'events', 'slots'])
 export const pluginId = z.string().regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/).max(128)
 const id = pluginId
 const slots = z.array(z.strictObject({ id, title: z.string().min(1).max(128).optional() }))
@@ -31,6 +32,7 @@ const contributions = {
   mcp: z.strictObject({ tools: slots }).default(() => ({ tools: [] })),
   commands: slots,
   slash,
+  capabilities: z.array(capabilities).max(4).refine((list) => new Set(list).size === list.length).optional(),
   hooks: slots,
 }
 
@@ -72,6 +74,7 @@ export function freezeManifest(manifest: Manifest) {
     mcp: Object.freeze({ tools: freezeSlots(manifest.mcp.tools) }),
     commands: freezeSlots(manifest.commands),
     ...manifest.slash && { slash: Object.freeze(manifest.slash.map((entry) => Object.freeze(entry))) },
+    ...manifest.capabilities && { capabilities: Object.freeze(manifest.capabilities) },
     hooks: freezeSlots(manifest.hooks),
     ...manifest.version && { version: manifest.version },
     ...manifest.guides && { guides: Object.freeze(manifest.guides.map((asset) => Object.freeze(asset))) },
