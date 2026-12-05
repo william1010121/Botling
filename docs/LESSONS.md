@@ -623,7 +623,7 @@ Three kinds of mistakes, one category per evidence line:
   toolbar's figure bars waited for a `.hovered` class that only Board tiles, pins and floats set, so they never
   appeared in the chat; `tokens.test` also did not know the three new chat spacing tokens; the report plugin's standalone `--diagram` SVG came out without the CSS and fonts that the report page normally supplies.
 - Tags: ui, web, test
-- Status: open · days 3 of 3 (2026-11-21, 2026-11-22, 2026-12-06); the rule wording was widened on 2026-12-06 to cover a stylesheet a standalone file needs
+- Status: proposed → CS-16 (days 3 of 3: 2026-11-21, 2026-11-22, 2026-12-06; proposed 2026-12-06, not yet checked by a second worker; the rule wording was widened on 2026-12-06 to cover a stylesheet a standalone file needs)
 - Evidence:
   - 2026-11-21 | thin-check | (no review file; commit messages) `--hover` used where the chat page reads `--chip`; the card toolbar's bars followed a `.hovered` class the chat never sets; the new spacing tokens were missing in `tokens.test` | fixes `85bca7648`, `15c630ea6`, `fc45371f5`
   - 2026-11-22 | thin-check | (no review file; commit messages) the Chat style icon's tooltip sat on `.qs-current`, which the opacity-0 select covers, so it never showed; the sticky question row's opaque ground hid the `.row.flash` it covers | fixes `4d2997a1a`, `3f5b4abc0`, merge `119f66578`
