@@ -29,6 +29,7 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("cancel"), id, messageId: z.int().positive() }),
   pilotFrameCall,
   z.strictObject({ type: z.literal("plugins") }),
+  z.strictObject({ type: z.literal("reloadPlugins") }),
   z.strictObject({ type: z.literal("snapshot"), id, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id, name: sqliteText(128) }),
   z.strictObject({ type: z.literal("send"), id, requestId: id, text }),
@@ -59,6 +60,10 @@ const frameRecord = z.object({
 export type PilotFrameRecord = z.infer<typeof frameRecord>;
 export type PilotPlugin = z.infer<typeof pilotPlugins>[number];
 const messageId = z.int().positive();
+const attachment = z.object({
+  id: z.int().nonnegative(), messageId, name: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+});
+export type PilotAttachment = z.infer<typeof attachment>;
 const coordinator = z.object({
   halted: z.boolean(),
   live: z.object({ messageId, text: z.string(), tool: z.string().optional(), cancelling: z.boolean() }).optional(),
@@ -73,6 +78,8 @@ export const pilotSnapshot = z.object({
   coordinator: coordinator.optional(),
   cards: z.array(frameRecord).optional(),
   pins: z.array(frameRecord).optional(),
+  attachments: z.array(attachment).optional(),
+  rehearsal: z.object({ waitingCount: z.int().nonnegative() }).optional(),
   halted: z.boolean(),
   permissions: z.object({ reply: z.boolean(), approve: z.boolean() }),
 });

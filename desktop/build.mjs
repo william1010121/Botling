@@ -41,7 +41,7 @@ await Promise.all([
   buildMainV3(),
   build({ ...node, entryPoints: [join(here, "src/main-v3/pilot/entry.ts")],
     outfile: join(out, "main-v3/pilot.cjs"), external: ["electron"] }),
-  build({ bundle: true, platform: "browser", format: "iife", target: "chrome130", jsx: "automatic", minify: true, tsconfigRaw: {},
+  build({ bundle: true, platform: "browser", format: "iife", target: "chrome130", jsx: "automatic", minify: true,
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     entryPoints: [join(here, "src/renderer/pilot/index.tsx")], outfile: join(out, "pilot/index.js") }),
   // The shell's preload and the native chat editor's (build-preloads.mjs; also `npm run preload:build`).

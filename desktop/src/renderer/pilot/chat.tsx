@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import MarkdownIt from "markdown-it";
+import MarkdownIt from "markdown-it/index.mjs";
 import type { PilotMessage } from "../../contract/pilot";
 
 const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true });

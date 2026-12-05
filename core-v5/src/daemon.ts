@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm'
 import { CoordinatorTurns } from './coordinator/turns.ts'
 import { openDatabase, tryLockState } from './db/init.ts'
 import { projects } from './db/schema.ts'
-import type { Engine, EngineAdapter } from './engines/adapter.ts'
+import { engines as engineNames, type Engine, type EngineAdapter } from './engines/adapter.ts'
 import { engineRegistry } from './engines/registry.ts'
 import { createApp } from './http/app.ts'
 import { Changes } from './http/events.ts'
@@ -164,11 +164,8 @@ if (import.meta.main) {
         process.stdin.resume()
       }
       const selected = process.env.BOTLING_COORDINATOR_ENGINE ?? 'mock'
-      if (desktop && selected !== 'mock' && selected !== 'codex' && selected !== 'claude' && selected !== 'agy') {
-        throw new Error('Unknown desktop coordinator engine')
-      }
-      const coordinatorEngine = desktop && (selected === 'mock' || selected === 'codex' ||
-        selected === 'claude' || selected === 'agy') ? selected : undefined
+      const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
+      if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
       daemon = await startDaemon({ stateDir, port, access, coordinatorEngine, cwd: process.env.BOTLING_WORKSPACE,
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } }).catch((error) => {
         close()

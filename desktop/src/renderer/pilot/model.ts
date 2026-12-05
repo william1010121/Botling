@@ -1,6 +1,6 @@
 import {
   pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotEvent, type PilotInput,
-  type PilotFrameRecord, type PilotMessage, type PilotResult, type PilotSnapshot,
+  type PilotAttachment, type PilotFrameRecord, type PilotMessage, type PilotResult, type PilotSnapshot,
 } from "../../contract/pilot";
 import type { z } from "zod";
 
@@ -12,12 +12,13 @@ type View = {
   snapshot?: PilotSnapshot;
   history: PilotMessage[];
   olderCards: PilotFrameRecord[];
+  olderAttachments: PilotAttachment[];
   before: number | null;
   error?: number;
 };
 
 export class PilotModel {
-  #view: View = { online: false, bots: [], plugins: [], history: [], olderCards: [], before: null };
+  #view: View = { online: false, bots: [], plugins: [], history: [], olderCards: [], olderAttachments: [], before: null };
   #listeners = new Set<() => void>();
   #generation = 0;
   #revision = 0;
@@ -59,7 +60,7 @@ export class PilotModel {
   select(id: string | undefined) {
     if (id === this.#view.selected) return;
     this.#generation++;
-    this.#set({ selected: id, snapshot: undefined, history: [], olderCards: [], before: null });
+    this.#set({ selected: id, snapshot: undefined, history: [], olderCards: [], olderAttachments: [], before: null });
     this.refresh();
   }
 
@@ -80,7 +81,8 @@ export class PilotModel {
       if (generation !== this.#generation || revision !== this.#revision) return;
       if (page?.success) this.#set({
         history: [...page.data.messages, ...this.#view.history],
-        olderCards: [...page.data.cards ?? [], ...this.#view.olderCards], before: page.data.nextBefore,
+        olderCards: [...page.data.cards ?? [], ...this.#view.olderCards],
+        olderAttachments: [...page.data.attachments ?? [], ...this.#view.olderAttachments], before: page.data.nextBefore,
       });
       else this.#set({ error: result.ok ? 502 : result.status });
     } finally {
@@ -132,7 +134,9 @@ export class PilotModel {
         const before = !previous || gap || !this.#view.history.length ? snapshot.data.nextBefore : this.#view.before;
         const olderCards = [...this.#view.olderCards, ...(previous?.cards ?? [])]
           .filter(({ messageId }) => messageId !== null && !newIds.has(messageId));
-        this.#set({ snapshot: snapshot.data, history, olderCards, before });
+        const olderAttachments = [...this.#view.olderAttachments, ...(previous?.attachments ?? [])]
+          .filter(({ messageId }) => !newIds.has(messageId));
+        this.#set({ snapshot: snapshot.data, history, olderCards, olderAttachments, before });
       }
     } finally {
       this.#refreshing = false;

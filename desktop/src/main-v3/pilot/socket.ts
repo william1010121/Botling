@@ -11,6 +11,7 @@ const eventLimit = 64 * 1024;
 import { privateDirectory } from "./paths";
 
 const capabilities = z.object({ desktopProtocol: z.literal(1) });
+const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
 function route(input: PilotInput): [path: string, data?: object] {
@@ -22,6 +23,7 @@ function route(input: PilotInput): [path: string, data?: object] {
     }
     case "bots": return ["/api/bots"];
     case "plugins": return ["/api/plugins"];
+    case "reloadPlugins": return ["/api/plugins/reload", {}];
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
     case "create": return ["/api/bots", { id: input.id, name: input.name }];
     case "send": return [`/api/bots/${input.id}/messages`, { requestId: input.requestId, text: input.text }];
@@ -37,7 +39,8 @@ function readResult(input: PilotInput, result: PilotResult): PilotResult {
     if (!parsed.success || parsed.data.project.id !== input.id) return { ok: false, status: 502 };
     return { ok: true, value: parsed.data };
   }
-  const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins : undefined;
+  const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins
+    : input.type === "reloadPlugins" ? reload : undefined;
   if (!schema) return { ok: true, value: null };
   const parsed = schema.safeParse(result.value);
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
@@ -135,6 +138,11 @@ export class PilotSocket {
   async asset(path: string, mime: string) {
     if (!this.#ready) return { ok: false, status: 503 } as const;
     return this.#read(path, mime, 4 * 1024 * 1024);
+  }
+
+  async attachment(projectId: string, messageId: string, id: string) {
+    if (!this.#ready) return { ok: false, status: 503 } as const;
+    return this.#read(`/api/bots/${projectId}/attachments/${messageId}/${id}`, "application/octet-stream", 16 * 1024 * 1024);
   }
 
   #read(path: string, type: string, limit: number, data?: object):

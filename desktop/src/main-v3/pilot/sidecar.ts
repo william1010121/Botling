@@ -41,7 +41,8 @@ export function stopSidecar(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     const done = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(() => { child.kill("SIGKILL"); }, 10_000);
+    // Opening a native session can take 30 s, followed by interrupt and process-group exit.
+    const timer = setTimeout(() => { child.kill("SIGKILL"); }, 45_000);
     child.once("exit", done);
     child.stdin?.end();
   });

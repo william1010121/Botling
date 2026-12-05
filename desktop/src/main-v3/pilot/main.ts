@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
+import { servePilotAttachment } from "./attachments";
 import { servePilotAsset } from "./frame-assets";
 import { pilotIpc } from "./ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
@@ -34,7 +35,7 @@ export async function runPilot() {
   const out = resolve(__dirname, "..");
   protocol.handle("botling-pilot", async (request) => {
     const asset = request.method === "GET" ? assets.get(request.url) : undefined;
-    if (!asset) return new Response(null, { status: 404 });
+    if (!asset) return servePilotAttachment(request, client);
     const [file, type] = asset;
     const body = await readFile(join(out, "pilot", file));
     return new Response(new Uint8Array(body), {

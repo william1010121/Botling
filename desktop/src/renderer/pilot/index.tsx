@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { pilotEngines, type PilotApproval, type PilotBridge, type PilotInput } from "../../contract/pilot";
+import { pilotOrigin } from "../../contract/pilot-wire";
 import { History, MessageText } from "./chat";
 import { frameKey, PilotFrame, PilotFrameRecordView, views } from "./frames";
 import { PilotModel, PilotWrites } from "./model";
@@ -144,16 +145,38 @@ function StopTurn({ projectId, messageId, enabled }: { projectId: string; messag
 
 function Pilot() {
   const [tab, setTab] = useState<string>();
+  const [reloadState, setReloadState] = useState("");
+  const [reloading, setReloading] = useState(false);
+  async function reloadPlugins() {
+    setReloading(true);
+    setReloadState("");
+    try {
+      const result = await model.post({ type: "reloadPlugins" });
+      if (!result.ok) {
+        setReloadState(failure(result.status));
+        return;
+      }
+      if (result.value && typeof result.value === "object" && "rejected" in result.value &&
+        Array.isArray(result.value.rejected) && result.value.rejected.length) {
+        setReloadState(`無法載入：${result.value.rejected.join("、")}`);
+      }
+      model.refresh(true);
+    } finally {
+      setReloading(false);
+    }
+  }
   useEffect(() => {
     document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     return model.connect();
   }, []);
-  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards } = useSyncExternalStore(model.listen, model.get);
+  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments } = useSyncExternalStore(model.listen, model.get);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
   const tabs = views(plugins, "tabs");
   const activeTab = tabs.find((view) => frameKey(view) === tab);
   const cards = [...new Map([...olderCards, ...snapshot?.cards ?? []].map((card) => [card.id, card])).values()];
+  const attachments = [...new Map([...olderAttachments, ...snapshot?.attachments ?? []]
+    .map((file) => [`${file.messageId}:${file.id}`, file])).values()];
   const turn = snapshot?.coordinator;
   const live = turn?.live;
   return <>
@@ -166,6 +189,9 @@ function Pilot() {
         <CreateProject online={online} />
       </div>
       <details><summary>外掛</summary>
+        <button type="button" aria-label="重新載入外掛" title="重新載入外掛" disabled={!online || reloading}
+          onClick={() => void reloadPlugins()}>↻</button>
+        {reloadState && <p role="status">{reloadState}</p>}
         {plugins.map(({ pluginId, revision, version }) => <div key={pluginId}>{pluginId} · {version ?? revision}</div>)}
       </details>
     </aside>
@@ -189,6 +215,10 @@ function Pilot() {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
             return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
               <MessageText row={row} />
+              {attachments.filter(({ messageId }) => messageId === row.id).map((file) => file.sha256
+                ? <a key={file.id} download={file.name}
+                  href={`${pilotOrigin}/attachments/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>
+                : <small key={file.id}>{file.name}（附件未匯入）</small>)}
               {cards.filter(({ messageId }) => messageId === row.id).map((record) => <PilotFrameRecordView key={record.id}
                 record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
               {status === "queued" && <><small>等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
@@ -205,6 +235,7 @@ function Pilot() {
           </article>}
         </History>
         <section key={snapshot.project.id} className="work" aria-label="派工及核准">
+          {snapshot.rehearsal && <p>匯入時有 {snapshot.rehearsal.waitingCount} 筆待處理記錄。舊授權需要重新確認。</p>}
           {snapshot.halted && <p>工作佇列已暫停。</p>}
           {snapshot.workers.map((worker) => <article key={worker.id}>
             {worker.status === "queued" ? "等待中" : "執行中"} · {worker.task}

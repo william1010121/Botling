@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import { blob, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 import { engines } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
@@ -71,3 +71,31 @@ export const frameRefs = sqliteTable('frame_refs', {
   fallback: text().notNull(),
   data: text({ mode: 'json' }).notNull(),
 }, (table) => [primaryKey({ columns: [table.projectId, table.id] })])
+
+export const rehearsalProjects = sqliteTable('rehearsal_projects', {
+  projectId: text('project_id').primaryKey().notNull().references(() => projects.id),
+  legacyId: text('legacy_id').notNull().unique(),
+  archived: text({ mode: 'json' }).notNull(),
+  waitingCount: integer('waiting_count').notNull(),
+})
+
+export const rehearsalMessages = sqliteTable('rehearsal_messages', {
+  messageId: integer('message_id').primaryKey().notNull().references(() => messages.id),
+  projectId: text('project_id').notNull().references(() => projects.id),
+  legacyId: text('legacy_id').notNull(),
+  sourceOrder: integer('source_order').notNull(),
+  archived: text({ mode: 'json' }).notNull(),
+}, (table) => [unique().on(table.projectId, table.legacyId)])
+
+export const rehearsalBlobs = sqliteTable('rehearsal_blobs', {
+  sha256: text().primaryKey().notNull(),
+  bytes: blob({ mode: 'buffer' }).notNull(),
+})
+
+export const rehearsalAttachments = sqliteTable('rehearsal_attachments', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  messageId: integer('message_id').notNull().references(() => messages.id),
+  id: integer().notNull(),
+  name: text().notNull(),
+  sha256: text().references(() => rehearsalBlobs.sha256),
+}, (table) => [primaryKey({ columns: [table.projectId, table.messageId, table.id] })])

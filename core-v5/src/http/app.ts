@@ -14,6 +14,7 @@ import { dispatchFrame, frameAsset, frameCall, frameRecord, saveFrameRecord } fr
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
 import { canAct, canRead, type AccessVerifier, type Principal } from './remote/access.ts'
+import { downloadAttachment } from './rehearsal.ts'
 import { mountRemote } from './remote/assets.ts'
 
 type Env = { Bindings: { transport: 'socket' | 'loopback' }; Variables: { principal: Principal } }
@@ -102,10 +103,19 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
       throw new HTTPException(400)
     }
     const principal = c.get('principal')
-    return c.json({ ...snapshot(db, row, before), halted: workers.halted,
+    return c.json({ ...snapshot(db, row, before, c.env.transport === 'socket'), halted: workers.halted,
       ...(coordinator && { coordinator: coordinator.view(row.id) }),
       permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
     })
+  })
+
+  app.get('/api/bots/:id/attachments/:message/:attachment', (c) => {
+    if (c.env.transport !== 'socket') throw new HTTPException(404)
+    const message = c.req.param('message')
+    const attachment = c.req.param('attachment')
+    const parsed = z.tuple([z.int().positive(), z.int().nonnegative()]).safeParse([Number(message), Number(attachment)])
+    if (!/^\d+$/.test(message) || !/^\d+$/.test(attachment) || !parsed.success) throw new HTTPException(400)
+    return downloadAttachment(db, project(c).id, ...parsed.data)
   })
 
   app.post('/api/bots/:id/messages', async (c) => {

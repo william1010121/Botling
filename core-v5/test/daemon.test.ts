@@ -702,5 +702,49 @@ test('frame asset and call routes bind exact active revision, slot, project and 
   const pin = { ...call, slot: record.slot, contribution: record.contribution, instance: record.id }
   expect(await socket(daemon, route, pin)).toEqual({ status: 200, body: { projectId: 'demo', instance: 'pin' } })
   expect((await socket(daemon, route, { ...pin, projectId: 'other' })).status).toBe(404)
-  expect(await readSnapshot(daemon)).toMatchObject({ pins: [record] })
+  expect(await socket(daemon, bot + '/snapshot')).toMatchObject({ body: { pins: [record] } })
+  expect(await readSnapshot(daemon)).not.toHaveProperty('pins')
+})
+
+test('frame reload retains the previous revision on invalid input and revokes replaced calls and assets', async () => {
+  const dir = stateDir()
+  const installed = join(dir, 'plugins')
+  const plugin = join(installed, 'sample')
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(plugin, { recursive: true })
+  writeFileSync(join(plugin, 'index.ts'), 'export const commands = { "sample.ping": () => "pong" }')
+  writeFileSync(join(plugin, 'frame.html'), '<p>original</p>')
+  function manifest(entry: string) {
+    writeFileSync(join(plugin, 'manifest.json'), JSON.stringify({
+      pluginId: 'sample', version: '1.0.0', entry: 'index.ts', commands: [{ id: 'sample.ping' }],
+      ui: { chatCards: [{ id: 'sample.card', entry, commands: ['sample.ping'] }] },
+    }))
+  }
+  manifest('frame.html')
+  const daemon = await start({ stateDir: dir })
+  await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  const created = await socket(daemon, bot + '/messages', { requestId: 'seed', text: 'seed' })
+  const messageId = z.object({ id: z.int() }).parse(created.body).id
+  const current = () => daemon.plugins.list().find(({ pluginId }) => pluginId === 'sample')!.revision
+  const revision = current()
+  const identity = { pluginId: 'sample', revision, slot: 'chatCards', contribution: 'sample.card' }
+  const record = { ...identity, id: 'card', messageId, fallback: 'Saved historical card', data: null }
+  expect((await socket(daemon, bot + '/frame-records', { ...record, messageId: messageId + 1 })).status).toBe(404)
+  expect((await socket(daemon, bot + '/frame-records', record)).status).toBe(201)
+  const call = { ...identity, projectId: 'demo', command: 'sample.ping', instance: 'card', params: null }
+
+  manifest('absent.html')
+  expect(await socket(daemon, '/api/plugins/reload', {})).toEqual({ status: 200, body: { rejected: ['sample'] } })
+  expect(current()).toBe(revision)
+  expect(daemon.plugins.asset('sample', revision, 'frame.html')?.toString()).toBe('<p>original</p>')
+  expect(await socket(daemon, '/api/plugins/frame-call', call)).toEqual({ status: 200, body: 'pong' })
+
+  manifest('frame.html')
+  writeFileSync(join(plugin, 'frame.html'), '<p>replacement</p>')
+  expect(await socket(daemon, '/api/plugins/reload', {})).toEqual({ status: 200, body: { rejected: [] } })
+  expect(current()).not.toBe(revision)
+  expect(daemon.plugins.asset('sample', revision, 'frame.html')).toBeUndefined()
+  expect((await socket(daemon, '/api/plugins/frame-call', call)).status).toBe(409)
+  expect((await socket(daemon, '/api/plugins/frame-call', { ...call, revision: current() })).status).toBe(404)
+  expect(await socket(daemon, bot + '/snapshot')).toMatchObject({ body: { cards: [record] } })
 })

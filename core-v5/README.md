@@ -120,3 +120,44 @@ native sessions. Trusted coordinator code can obtain a scoped connection through
 can call `app_handoff` with the worker request shape above. A worker can call
 `app_task_checkpoint` with `{requestId, text}` to persist progress for its own work item.
 Antigravity forwards MCP over a local stdio bridge. Claude and Codex use MCP over HTTP.
+
+## Desktop M2 pilot
+
+The separate desktop entry starts the coordinator on the pilot socket. The pilot uses the
+mock adapter by default. Set `BOTLING_CORE_V5_ENGINE=codex`, `claude`, or `agy` on the
+pilot launcher to try an installed native adapter in the pilot workspace. For an externally
+managed `node src/daemon.ts --desktop` process the equivalent variable is
+`BOTLING_COORDINATOR_ENGINE`. A completed turn saves the session for the next turn.
+Cleanly cancelled turns settle after the engine group exits. A turn interrupted by an
+unclean daemon exit is recorded as interrupted, and a project with an unconfirmed native
+group stays halted across restarts pending an operator's investigation.
+
+The bundled `pilot-sample` proves the tab, chat-card and pin contracts. The active revision
+comes from `plugin list`. The local socket operator can create persistent examples by POSTing
+to `/api/bots/:id/frame-records` with `pluginId`, `revision`, `id`, `slot` (`chatCards` or
+`pinItems`), `contribution` (`pilot-sample.card` or `pilot-sample.pin`), `fallback` and
+`data: {"text":"Pilot sample"}`. A card also needs the numeric `messageId` from that project.
+The pilot confirms each frame command in its own UI. The same sandboxed command can run
+via `node src/daemon.ts plugin run pilot-sample pilot-sample.inspect null`.
+
+### Rehearse a v3 import
+
+Use a full v3 backup and explicit project IDs. The exporter requires the backup's
+`backupAt` marker, opens it read-only, and uses the existing message codec and
+content-ref checks. From the checkout root:
+
+```sh
+desktop/node_modules/.bin/esbuild desktop/scripts/export-core-v5-rehearsal.ts \
+  --bundle --platform=node --format=cjs --outfile=desktop/out/export-core-v5-rehearsal.cjs
+node desktop/out/export-core-v5-rehearsal.cjs /path/to/v3-backup.db /path/to/new-export.json bot-id
+node core-v5/scripts/import-rehearsal.ts /path/to/new-export.json /path/to/staged-assets /tmp/new-pilot-state
+```
+
+Stage approved attachment bytes in the asset directory under their plain SHA-256 filenames.
+The importer verifies the hashes and prints the project/message ID mapping, order,
+attachment hashes and archived waiting counts. Missing legacy refs appear as unavailable.
+Settings, legacy message payloads, list data and waiting state are kept in the rehearsal
+archive. Importing does not activate old grants, reopen old decisions, or start turns for
+imported messages. Connect through `BOTLING_CORE_V5_EXTERNAL_STATE` after starting a desktop
+daemon on that new state with a separate approved workspace. An operator must keep v3
+and v5 writes separate. Each import uses a new destination.

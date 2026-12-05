@@ -1,7 +1,10 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { Database } from './init.ts'
 import type { Engine } from '../engines/adapter.ts'
-import { approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects, workers } from './schema.ts'
+import {
+  approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects,
+  rehearsalAttachments, rehearsalProjects, workers,
+} from './schema.ts'
 
 const active = inArray(workers.status, ['queued', 'running'])
 const pending = isNull(approvals.response)
@@ -20,7 +23,7 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
 
 const pageSize = 100
 
-export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number) {
+export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number, includeLocal = false) {
   return db.transaction((tx) => {
     const page = tx.select({ message: messages, coordinator: coordinatorTurns.replyId }).from(messages)
       .leftJoin(coordinatorTurns, eq(coordinatorTurns.replyId, messages.id))
@@ -31,12 +34,22 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       coordinator === null ? message : { ...message, role: 'coordinator' as const })
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
       .where(and(eq(frameRefs.projectId, project.id), clause)).orderBy(frameRefs.id).limit(100).all()
-    const cards = refs(inArray(frameRefs.messageId, recent.map(({ id }) => id)))
-    const pins = before === undefined ? refs(eq(frameRefs.slot, 'pinItems')) : []
+    const ids = recent.map(({ id }) => id)
+    const cards = includeLocal ? refs(inArray(frameRefs.messageId, ids)) : []
+    const attachments = includeLocal ? tx.select({
+      id: rehearsalAttachments.id, messageId: rehearsalAttachments.messageId,
+      name: rehearsalAttachments.name, sha256: rehearsalAttachments.sha256,
+    }).from(rehearsalAttachments).where(and(eq(rehearsalAttachments.projectId, project.id),
+      inArray(rehearsalAttachments.messageId, ids))).orderBy(rehearsalAttachments.id).all() : []
+    const rehearsal = includeLocal && tx.select({ waitingCount: rehearsalProjects.waitingCount })
+      .from(rehearsalProjects).where(eq(rehearsalProjects.projectId, project.id)).get()
+    const pins = includeLocal && before === undefined ? refs(eq(frameRefs.slot, 'pinItems')) : []
     return {
       project,
       ...cards.length && { cards },
       ...pins.length && { pins },
+      ...attachments.length && { attachments },
+      ...rehearsal && { rehearsal },
       messages: recent,
       nextBefore: page.length > pageSize ? recent[0].id : null,
       workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all(),
