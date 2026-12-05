@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
@@ -52,7 +52,7 @@ function http(daemon: Daemon, path: string, input?: unknown, token?: string) {
   })
 }
 
-function socket(daemon: Daemon, path: string, input?: unknown, host = 'localhost') {
+function socket(daemon: Pick<Daemon, 'socketPath'>, path: string, input?: unknown, host = 'localhost') {
   return new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
     const payload = JSON.stringify(input)
     const req = request({
@@ -279,6 +279,45 @@ test('runs the desktop CLI sidecar until its parent closes stdin', async () => {
   child.stdin.end()
   expect(await closed).toEqual([0, null])
   expect(existsSync(join(dir, 'botling.sock'))).toBe(false)
+})
+
+test('serves the SSH CLI over a private Unix socket after stdin closes and removes it on SIGTERM', async () => {
+  const dir = stateDir()
+  const socketPath = join(dir, 'botling.sock')
+  const child = spawn(process.execPath, ['src/daemon.ts', '--ssh'], {
+    cwd: new URL('../', import.meta.url),
+    env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_PORT: 'invalid-in-ssh-mode',
+      BOTLING_ACCESS_JSON: 'invalid-in-ssh-mode' },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  const closed = once(child, 'close')
+  cleanups.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await closed
+  })
+  child.stdin.end()
+  const output = createInterface({ input: child.stdout })
+  expect(await Promise.race([once(output, 'line'), closed])).toEqual(['Botling core listening on Unix socket'])
+  expect(lstatSync(socketPath).mode & 0o777).toBe(0o600)
+  expect(await socket({ socketPath }, '/api/capabilities')).toEqual({
+    status: 200, body: { desktopProtocol: 1, coordinator: true, sshUnix: true },
+  })
+  expect(await socket({ socketPath }, '/api/bots', undefined, 'untrusted.example')).toMatchObject({ status: 403 })
+  expect(await socket({ socketPath }, '/api/bots', { id: 'demo', name: 'Remote' })).toMatchObject({ status: 201 })
+  child.kill('SIGTERM')
+  expect(await closed).toEqual([0, null])
+  expect(existsSync(socketPath)).toBe(false)
+  const loopback = await start({ sshUnix: true })
+  expect(await socket(loopback, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1 } })
+})
+
+test('refuses an existing shared socket without probing or replacing it', async () => {
+  const daemon = await start()
+  const before = lstatSync(daemon.socketPath)
+  chmodSync(daemon.socketPath, 0o666)
+  await expect(start({ stateDir: dirname(daemon.socketPath) })).rejects.toThrow('State socket must be private')
+  expect(lstatSync(daemon.socketPath).ino).toBe(before.ino)
+  expect(await socket(daemon, '/api/bots')).toEqual({ status: 200, body: [] })
 })
 
 test('persists project, deduplication and terminal worker states across daemon restart', async () => {

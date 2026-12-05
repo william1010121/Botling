@@ -34,7 +34,7 @@ function local(c: ApiContext) {
 }
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
-  access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns) {
+  access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -76,7 +76,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
-    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }) })
+    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }), ...(sshUnix && { sshUnix: true }) })
   })
 
   app.get('/api/bots', (c) => {

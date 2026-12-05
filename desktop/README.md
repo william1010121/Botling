@@ -37,11 +37,80 @@ managed daemon is already running against a private pilot fixture directory, lau
 Use a separate test workspace and state for that daemon. The app leaves its lifecycle
 to its operator.
 
-`electron-builder.pilot.cjs` defines the optional **Botling Core Pilot** bundle ID
-and separate output directory. This bundle requires the explicit opt-in and an
-accessible core checkout via `BOTLING_CORE_V5_ROOT`. The pilot appends plain text,
-lists plugin manifests and exposes manual worker dispatch and pending approvals.
-Coordinator turns and plugin frames are scheduled for later cutover phases.
+### Packaged rehearsal
+
+On a Mac, from `desktop/`:
+
+```sh
+node scripts/verify-core-pilot.mjs
+```
+
+The script builds an ad-hoc signed unpacked **Botling Core Pilot.app** under
+`BOTLING_DIST_DIR` or `dist-pilot/`, then checks its asar, bundled Node and eight
+Tier 1 plugins. It launches a hidden Electron window with a disposable profile and
+an isolated SQLite database. It requires no Node on the app's PATH and checks that
+the renderer receives the plugin inventory over preload IPC and the daemon's Unix
+socket. Use `--verify-only` to repeat the smoke against an existing unpacked build.
+Start the normal pilot window with `--core-v5` or `BOTLING_CORE_V5=1`. A packaged
+build uses its own Node and core runtime.
+
+### SSH rehearsal
+
+Deploy the matching `core-v5/` checkout on a machine you control, install its
+production dependencies with `npm ci --omit=dev --prefix core-v5`, and use Node
+24.2+ on the remote service and SSH login PATH. Run this under a supervisor as
+the SSH login user, with a separate private state directory and workspace:
+
+```sh
+BOTLING_STATE_DIR=/home/operator/.botling-pilot BOTLING_WORKSPACE=/home/operator/workspace \
+  node core-v5/src/daemon.ts --ssh
+```
+
+Connect from the desktop:
+
+```sh
+BOTLING_CORE_V5_SSH_HOST=operator@host.example \
+BOTLING_CORE_V5_SSH_SOCKET=/home/operator/.botling-pilot/botling.sock \
+  npm start -- --core-v5
+```
+
+Set `BOTLING_CORE_V5_SSH_PORT` for a nonstandard SSH port. The app requires an
+existing trusted host key and SSH agent or default key, and accepts a literal
+hostname or IPv4 address with optional user. The dedicated connection ignores
+SSH config files so aliases cannot add forwards, proxies, or multiplexing.
+Use the canonical remote path without symlinks. The local and remote socket
+files are mode 0600 in private directories owned by their respective users.
+The app verifies the remote path in the SSH session, requires the compatible
+SSH-mode API, and reconnects after the previous SSH process has exited.
+It opens no product TCP listener or TCP forward. The daemon keeps its separate
+private loopback MCP listener for native engines. Closing the desktop disconnects
+the tunnel while the remote service continues running.
+
+Project writes and imported attachment downloads use the same Unix HTTP API.
+The pilot connects to an operator-provisioned service. Automatic installation
+and upgrades, native workspace parity, and a live production-host rehearsal
+remain cutover gates. See [remote server design](../docs/remote-server-ssh.md).
+
+### Default and rollback
+
+`node scripts/package.mjs --dir --with-core-pilot` builds a daily-shaped
+candidate with both runtimes. The packaged default is stamped by
+`botlingCorePilotDefault` in `electron-builder.config.cjs`, currently `false`.
+The signed-off candidate can select v5 by changing that value to `true`; the
+same setting includes the v5 resources. The v5 default uses a separate durable
+`Botling Core Pilot` directory under the OS app data directory. Set an
+absolute private `BOTLING_CORE_V5_DATA_DIR` to rehearse against a dedicated
+durable location ahead of that switch. The standalone pilot keeps its explicit
+launch flag and separate bundle identity.
+
+For the daily-shaped bundle, `--core-v3` or `BOTLING_CORE_V5=0` takes precedence
+over the stamp and v5 opt-ins. Headless `--botlingd` and the report CLI take
+precedence over desktop selection. Before transferring write ownership, freeze
+v3 writes, drain the outbox and active turns, confirm process-group exit, and
+verify the final export and backup. For rollback, freeze v5 writes and retain
+its database and assets. Replay the verified incremental import or retain those
+writes for recovery before resuming writes on v3. Keep a runnable v3 installer
+and snapshots through the signed-off rollback window.
 
 ## Removed features
 

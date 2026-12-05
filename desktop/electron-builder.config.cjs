@@ -11,10 +11,15 @@
 //     APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER, or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD +
 //     APPLE_TEAM_ID, or APPLE_KEYCHAIN + APPLE_KEYCHAIN_PROFILE are set. Without a certificate: ad-hoc
 //     ("-"), no hardened runtime (ad-hoc + hardened runtime fails library validation), no notarization.
+const { accessSync, constants } = require("node:fs");
 const { join } = require("node:path");
+const corePilotResources = require("./core-pilot-resources.cjs");
 const { releaseChannel } = require("./release-channel.cjs");
 
 const env = process.env;
+// Release sign-off is a source change. The candidate can include both runtimes before then.
+const botlingCorePilotDefault = false;
+const bundleCorePilot = botlingCorePilotDefault || env.BOTLING_BUNDLE_CORE_PILOT === "1";
 const appId = "io.github.william1010121.Botling3";
 // The update channel of this build, from the package major (one rule, shared with release-check.mjs and src/main/updates.ts).
 const channel = releaseChannel(require("./package.json").version);
@@ -46,19 +51,31 @@ module.exports = {
   // Everything the app runs is bundled into out/ by build.mjs (main-v3, preload, core, server, plugin host,
   // renderer); no node_modules, no source maps, no test fixtures.
   // The built-in plugins go beside app.asar instead (below), where bots can read them.
-  files: ["package.json", "out/**/*", "!out/**/*.map", "!out/builtin-plugins/**/*", "!out/common-skills/**/*", "!node_modules/**/*"],
+  files: ["package.json", "out/**/*", "!out/**/*.map", "!out/builtin-plugins/**/*", "!out/common-skills/**/*", "!out/core-runtime/**/*", "!node_modules/**/*"],
   // The first-party plugins (ccb-latex, botling.cards, botling.chat-extras, botling.design, ...): read-only, Resources/builtin-plugins.
   extraResources: [
     { from: "out/builtin-plugins", to: "builtin-plugins" },
     { from: "out/common-skills", to: "common-skills" },
+    ...(bundleCorePilot ? corePilotResources : []),
   ],
+  beforePack({ packager }) {
+    if (!packager.config.extraResources?.some(({ to }) => to === "core-runtime")) return;
+    const runtime = join(packager.projectDir, "out", "core-runtime");
+    try {
+      accessSync(join(runtime, "bin", "node"), constants.X_OK);
+      accessSync(join(runtime, "src", "daemon.ts"), constants.R_OK);
+      accessSync(join(runtime, "node_modules", "hono", "package.json"), constants.R_OK);
+    } catch {
+      throw new Error("Core pilot runtime is missing. Build it with scripts/package.mjs.");
+    }
+  },
   asar: true,
   // Electron's zip comes from (and is kept in) this cache, never ~/Library/Caches (the package script sets it).
   electronDownload: { cache: env.ELECTRON_CACHE || env.electron_config_cache || join(__dirname, ".cache", "electron") },
   npmRebuild: false,
   nodeGypRebuild: false,
   buildDependenciesFromSource: false,
-  extraMetadata: { main: "out/main-v3/main.cjs", appId },
+  extraMetadata: { main: "out/main-v3/main.cjs", appId, botlingCorePilotDefault },
   publish: [{ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel }],
   // Electron's fuses, flipped in the binary before it is signed (https://www.electronjs.org/docs/latest/tutorial/fuses).
   electronFuses: {

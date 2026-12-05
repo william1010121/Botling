@@ -10,7 +10,7 @@ const responseLimit = 8 * 1024 * 1024;
 const eventLimit = 64 * 1024;
 import { privateDirectory } from "./paths";
 
-const capabilities = z.object({ desktopProtocol: z.literal(1) });
+const capabilities = z.object({ desktopProtocol: z.literal(1), sshUnix: z.boolean().optional() });
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
@@ -52,14 +52,17 @@ export class PilotSocket {
   #stream?: ClientRequest;
   #retry?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly socketPath: string, private readonly retryMs = 500) {}
+  constructor(private readonly socketPath: string, private readonly retryMs = 500,
+    private readonly forwarded?: { available(): boolean }) {}
 
   #isSocket(): boolean {
     try {
+      if (this.forwarded && !this.forwarded.available()) return false;
       const dir = dirname(this.socketPath);
       if (privateDirectory(dir) !== dir) return false;
       const socket = lstatSync(this.socketPath);
-      return socket.isSocket() && socket.uid === process.getuid?.();
+      return socket.isSocket() && socket.uid === process.getuid?.() &&
+        (!this.forwarded || (socket.mode & 0o777) === 0o600);
     } catch {
       return false;
     }
@@ -99,7 +102,9 @@ export class PilotSocket {
       const result = await this.#json("/api/capabilities");
       this.#retry = undefined;
       if (this.#lifetime.signal.aborted) return;
-      if (!result.ok || !capabilities.safeParse(result.value).success || !this.#isSocket()) return reconnect();
+      const protocol = result.ok && capabilities.safeParse(result.value);
+      if (!protocol || !protocol.success || (this.forwarded && protocol.data.sshUnix !== true) ||
+          !this.#isSocket()) return reconnect();
       const stream = this.#stream = request({
         socketPath: this.socketPath, path: "/api/events", signal: this.#lifetime.signal,
         agent: false, headers: { Host: "localhost", Accept: "text/event-stream" },

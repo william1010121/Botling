@@ -1,12 +1,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
+export function pilotRuntime(out: string, resources?: string) {
+  if (resources === undefined) return { root: resolve(out, "..", "..", "core-v5") };
+  const root = join(resources, "core-runtime");
+  return { root, node: join(root, "bin", "node") };
+}
+
 export function sidecarSpec(
-  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string },
+  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string }, bundledNode?: string,
 ) {
-  const program = env.BOTLING_CORE_V5_NODE || "node";
-  const script = resolve(env.BOTLING_CORE_V5_ROOT || coreRoot, "src", "daemon.ts");
+  const program = bundledNode ?? (env.BOTLING_CORE_V5_NODE || "node");
+  const script = resolve(bundledNode ? coreRoot : (env.BOTLING_CORE_V5_ROOT || coreRoot), "src", "daemon.ts");
   const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
     !/^(BOTLING_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(name)));
   return {
@@ -19,8 +25,8 @@ export function sidecarSpec(
   };
 }
 
-export function startSidecar(spec: ReturnType<typeof sidecarSpec>) {
-  const child = spawn(spec.program, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "ignore"] });
+export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics = false) {
+  const child = spawn(spec.program, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", diagnostics ? "inherit" : "ignore"] });
   child.stdin.on("error", () => child.stdin.destroy());
   const ready = new Promise<boolean>((done) => {
     child.once("error", () => done(false));

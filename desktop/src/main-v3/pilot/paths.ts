@@ -20,7 +20,7 @@ export function pilotDirs(root: string) {
   const profile = privateDirectory(join(home, "profile"), true);
   const state = privateDirectory(join(home, "state"), true);
   const workspace = privateDirectory(join(home, "workspace"), true);
-  return { profile, state, workspace };
+  return { profile, state, workspace, runtime: home };
 }
 
 export function pilotSocket(state: string): string {

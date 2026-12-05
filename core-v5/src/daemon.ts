@@ -22,6 +22,7 @@ import { WorkerManager } from './workers/manager.ts'
 type Options = {
   stateDir: string
   port: number | null
+  sshUnix?: boolean
   engine?: EngineAdapter
   engines?: readonly EngineAdapter[]
   defaultEngine?: Engine
@@ -50,7 +51,7 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 }
 
 async function runDaemon(databasePath: string, socketPath: string,
-  { port, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
+  { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
     pluginRoots }: Omit<Options, 'stateDir'>) {
   const database = openDatabase(databasePath)
   const changes = new Changes()
@@ -69,7 +70,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     engine: coordinatorEngine, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
     approve: (project, input) => workers.approve(project, input),
   })
-  const app = createApp(database.db, workers, changes, access, plugins, coordinator)
+  const app = createApp(database.db, workers, changes, access, plugins, coordinator, sshUnix && port === null)
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
@@ -146,7 +147,8 @@ if (import.meta.main) {
       const result = await pluginCli(join(stateDir, 'botling.sock'), process.argv.slice(3))
       process.stdout.write(result + (result.endsWith('\n') ? '' : '\n'))
     } else {
-      const desktop = process.argv[2] === '--desktop'
+      const sshUnix = process.argv[2] === '--ssh'
+      const desktop = sshUnix || process.argv[2] === '--desktop'
       if (desktop && !process.env.BOTLING_STATE_DIR) throw new Error('Desktop mode requires a state directory')
       const port = desktop ? null : Number(process.env.BOTLING_PORT ?? '4177')
       const access = desktop ? undefined : accessFromEnv()
@@ -154,20 +156,22 @@ if (import.meta.main) {
       let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined
       const close = () => {
         stopping = true
-        if (desktop) process.stdin.pause()
+        if (desktop && !sshUnix) process.stdin.pause()
         void daemon?.close().catch(() => { process.exitCode = 1 })
       }
       process.once('SIGTERM', close)
       process.once('SIGINT', close)
-      if (desktop) {
+      if (desktop && !sshUnix) {
         process.stdin.once('end', close)
         process.stdin.resume()
       }
       const selected = process.env.BOTLING_COORDINATOR_ENGINE ?? 'mock'
       const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
       if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
-      daemon = await startDaemon({ stateDir, port, access, coordinatorEngine, cwd: process.env.BOTLING_WORKSPACE,
-        pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } }).catch((error) => {
+      daemon = await startDaemon({
+        stateDir, port, sshUnix, access, coordinatorEngine, cwd: process.env.BOTLING_WORKSPACE,
+        pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR },
+      }).catch((error) => {
         close()
         throw error
       })

@@ -1,6 +1,6 @@
 import { getRequestListener } from '@hono/node-server'
 import { once } from 'node:events'
-import { lstatSync, unlinkSync } from 'node:fs'
+import { chmodSync, lstatSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createConnection } from 'node:net'
 import { dirname } from 'node:path'
@@ -23,6 +23,9 @@ export async function prepareSocket(path: string) {
   let stale: typeof existing
   if (existing) {
     if (!existing.isSocket()) throw new Error('State socket path is occupied by a non-socket file')
+    if (existing.uid !== process.getuid?.() || (existing.mode & 0o077) !== 0) {
+      throw new Error('State socket must be private and owned by the daemon user')
+    }
     const probe = createConnection(path)
     try {
       await once(probe, 'connect')
@@ -57,6 +60,10 @@ export async function listen(handle: RequestHandler, address: { port: number } |
   const ready = once(server, 'listening')
   server.listen('path' in address ? address : { ...address, host: '127.0.0.1' })
   await ready
+  if ('path' in address) {
+    try { chmodSync(address.path, 0o600) }
+    catch (error) { await closeListener(server); throw error }
+  }
   return server
 }
 

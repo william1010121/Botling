@@ -11,7 +11,10 @@ npm start
 
 The daemon defaults to `~/.botling-core-v5`, `botling.sock` in that directory, and HTTP on
 `127.0.0.1:4177`. Set `BOTLING_STATE_DIR` and `BOTLING_PORT` to override those defaults. The
-state directory must be private to the daemon user. Workers default to the in-process Mock
+state directory must be private to the daemon user. Use `node src/daemon.ts --ssh`
+with an explicit `BOTLING_STATE_DIR` for a supervised SSH pilot. It serves product
+HTTP only on its mode-0600 Unix socket, advertises the SSH capability on that socket,
+and stays running when SSH disconnects. Workers default to the in-process Mock
 engine. Set `engine` to `claude`, `codex`, or `agy` when dispatching real work. The native
 engines use `BOTLING_WORKSPACE` as their working directory, defaulting to the daemon's cwd.
 Claude uses the official Agent SDK and its bundled CLI. Codex requires `codex app-server`

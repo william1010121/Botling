@@ -21,13 +21,18 @@ export function botlingdArgs(argv: readonly string[]): string[] | null {
   return at >= 0 ? argv.slice(at + 1) : null;
 }
 
-export function packagedAppId(root = resolve(__dirname, "..", "..")): string | undefined {
+function packagedMetadata(root = resolve(__dirname, "..", "..")) {
   try {
-    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { appId?: unknown };
-    return typeof pkg.appId === "string" && pkg.appId.length > 0 ? pkg.appId : undefined;
+    return JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as
+      { appId?: unknown; botlingCorePilotDefault?: unknown } | null;
   } catch {
     return undefined;
   }
+}
+
+export function packagedAppId(root?: string): string | undefined {
+  const id = packagedMetadata(root)?.appId;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
 }
 
 /**
@@ -168,8 +173,11 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     return process.exit(code);
   }
 
-  if (argv.includes("--core-v5") || (deps.env ?? process.env).BOTLING_CORE_V5 === "1") {
-    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot()))();
+  const { usePilot } = await import("./pilot/launch");
+  const pilotDefault = isPackagedElectron(deps.electron ?? loadElectron()) &&
+    packagedMetadata(deps.root)?.botlingCorePilotDefault === true;
+  if (usePilot(argv, deps.env ?? process.env, pilotDefault)) {
+    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot({ durable: pilotDefault })))();
     return;
   }
 

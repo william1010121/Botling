@@ -27,8 +27,8 @@ const TEAM_ID_RE = /^[A-Za-z0-9]{1,32}$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SECURITY_FIND_IDENTITY_TIMEOUT_MS = 5_000;
 
-export function resolveBuilderConfigPath(_args = [], root = desktop) {
-  return join(root, "electron-builder.config.cjs");
+export function resolveBuilderConfigPath(args = [], root = desktop) {
+  return join(root, args.includes("--pilot") ? "electron-builder.pilot.cjs" : "electron-builder.config.cjs");
 }
 
 /** Parse `security find-identity -v -p codesigning` output and return the first valid
@@ -118,6 +118,7 @@ export function assertV3ReleaseVersion(_args, env, packageVersion) {
 }
 
 export async function runPackage(args = process.argv.slice(2)) {
+  if (args.includes("--with-core-pilot")) process.env.BOTLING_BUNDLE_CORE_PILOT = "1";
   assertV3ReleaseVersion(args, process.env, JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version);
   const workDrive = (() => {
     const dir = process.env.BOTLING_DEV_WORK_DIR?.trim() || "/Volumes/My-SSD/botling-work";
@@ -150,6 +151,13 @@ export async function runPackage(args = process.argv.slice(2)) {
   if (args.includes("--linux")) platforms.push(Platform.LINUX);
   if (!platforms.length) platforms.push(Platform.current());
   const config = (await import(pathToFileURL(resolveBuilderConfigPath(args, desktop)).href)).default;
+  if (config.extraResources.some(({ to }) => to === "core-runtime")) {
+    if (args.includes("--linux") || args.includes("--win") || (!args.includes("--dir") && process.arch !== "arm64")) {
+      throw new Error("Core pilot distribution requires an arm64 Mac. Use --dir for a native unpacked rehearsal.");
+    }
+    const { stageCorePilot } = await import("./stage-core-pilot.mjs");
+    stageCorePilot(desktop);
+  }
   // The config's targets (macOS: an arm64 zip and DMG), or with --dir only the unpacked app (for this machine's arch).
   const targets = new Map();
   for (const platform of platforms) {

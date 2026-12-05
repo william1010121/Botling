@@ -1,6 +1,8 @@
 # SSH-managed remote `botlingd` (design, phase 1)
 
-Status: **design only, nothing is implemented.** Written 2026-12-01 for Botling 4.0.0 (card D2). User decision the
+Status: **v5 pilot transport implemented**. For manual deployment and the Unix HTTP/SSE
+forward see [the desktop SSH rehearsal](../desktop/README.md#ssh-rehearsal). The FeLink
+port, installer, and settings described below remain design work. Written 2026-12-01 for Botling 4.0.0 (card D2). User decision the
 same day: 「我想要的是真的跨機。就是我可以提供機器當作 remote server，我不想要過 Tailscale」 (real cross-machine use: the user
 supplies a machine to act as the remote server, no Tailscale). Direction chosen: the way T3 Code's desktop app manages
 an SSH remote, not a network-exposed server. Tier: Tier 1 for this surface only (`docs/plugin-tiers.md`).
