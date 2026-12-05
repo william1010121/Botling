@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export const tierOneCorePlugins = [
+export const corePilotPlugins = [
   "botling.board", "botling.cards", "botling.catchup", "botling.design",
-  "botling.note", "botling.orchestration", "botling.routines", "report",
+  "botling.note", "botling.orchestration", "design-duel-pilot", "report", "research-os",
 ];
 
 const nodeVersion = "v24.23.0";
@@ -39,7 +39,7 @@ export function stageCorePilot(desktop) {
   for (const path of ["package.json", "package-lock.json", "src"]) {
     cpSync(join(source, path), join(stage, path), { recursive: true });
   }
-  for (const id of tierOneCorePlugins) {
+  for (const id of corePilotPlugins) {
     cpSync(join(source, "plugins", id), join(stage, "plugins", id), { recursive: true });
   }
   execFileSync("/usr/bin/env", ["npm", "ci", "--omit=dev", "--no-audit", "--no-fund"], {

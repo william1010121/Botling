@@ -1,14 +1,14 @@
 import { z } from "zod";
 
 // The pilot refuses text SQLite cannot round-trip without changing its bytes.
-const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const pilotId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const sqliteText = (max: number) => z.string().min(1).max(max).refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
 const text = sqliteText(8192);
-const version = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
+export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 export const pilotEngines = ["mock", "claude", "codex", "agy"] as const;
 const decision = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("reply"), version, text }),
-  z.strictObject({ kind: z.literal("approve"), version, decision: z.enum(["allow", "deny"]) }),
+  z.strictObject({ kind: z.literal("reply"), version: pilotVersion, text }),
+  z.strictObject({ kind: z.literal("approve"), version: pilotVersion, decision: z.enum(["allow", "deny"]) }),
 ]);
 
 export const pilotPluginId = z.string().max(128).regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/);
@@ -20,29 +20,53 @@ const ref = {
 };
 const slot = z.enum(["tabs", "chatCards", "pinItems"]);
 export const pilotFrameCall = z.strictObject({
-  ...ref, slot, type: z.literal("frameCall"), projectId: id, instance: id.optional(), command: pilotPluginId, params: z.json(),
+  ...ref, slot, type: z.literal("frameCall"), projectId: pilotId, instance: pilotId.optional(), command: pilotPluginId, params: z.json(),
 });
 export type PilotFrameCall = z.infer<typeof pilotFrameCall>;
 
+export const pilotTarget = z.strictObject({ surfaceId: pilotPluginId, entityId: pilotId.optional() });
+export type PilotTarget = z.infer<typeof pilotTarget>;
+const duel = z.literal("design-duel-pilot");
+const surfaceInputs = [
+  z.strictObject({ type: z.literal("surfaceCatalog"), id: pilotId }),
+  z.strictObject({ type: z.literal("surfaceView"), id: pilotId, target: pilotTarget, before: pilotId.optional() }),
+  z.strictObject({ type: z.literal("surfaceOpen"), id: pilotId, target: pilotTarget }),
+  z.strictObject({ type: z.literal("surfaceThread"), id: pilotId, target: pilotTarget, before: z.int().positive().optional() }),
+  z.strictObject({ type: z.literal("surfaceSend"), id: pilotId, target: pilotTarget, requestId: pilotId, text }),
+  z.strictObject({ type: z.literal("duelCreate"), id: pilotId, requestId: pilotId, title: sqliteText(256),
+    brief: sqliteText(2048), chatMessageId: z.int().positive().optional() }),
+  z.strictObject({ type: z.literal("duelConfirm"), id: pilotId, requestId: pilotId,
+    target: pilotTarget.extend({ surfaceId: duel, entityId: pilotId }), expectedVersion: pilotVersion }),
+  z.strictObject({ type: z.literal("eventCenter"), id: pilotId, before: z.int().positive().optional() }),
+  z.strictObject({ type: z.literal("eventResolve"), id: pilotId, decisionId: pilotId, requestId: pilotId,
+    optionId: pilotId, expectedVersion: pilotVersion }),
+  z.strictObject({ type: z.literal("routines"), id: pilotId, before: pilotId.optional() }),
+  z.strictObject({ type: z.literal("routineControl"), id: pilotId, routineId: pilotId,
+    operation: z.enum(["pause", "resume", "cancel"]) }),
+] as const;
+
+export type PilotSurfaceInput = z.infer<(typeof surfaceInputs)[number]>;
+
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
-  z.strictObject({ type: z.literal("cancel"), id, messageId: z.int().positive() }),
+  z.strictObject({ type: z.literal("cancel"), id: pilotId, messageId: z.int().positive() }),
   pilotFrameCall,
+  ...surfaceInputs,
   z.strictObject({ type: z.literal("plugins") }),
   z.strictObject({ type: z.literal("reloadPlugins") }),
-  z.strictObject({ type: z.literal("snapshot"), id, before: z.number().int().positive().optional() }),
-  z.strictObject({ type: z.literal("create"), id, name: sqliteText(128) }),
-  z.strictObject({ type: z.literal("send"), id, requestId: id, text }),
-  z.strictObject({ type: z.literal("dispatch"), id, requestId: id, task: text, engine: z.enum(pilotEngines) }),
-  z.strictObject({ type: z.literal("decide"), id, decision }),
+  z.strictObject({ type: z.literal("snapshot"), id: pilotId, before: z.number().int().positive().optional() }),
+  z.strictObject({ type: z.literal("create"), id: pilotId, name: sqliteText(128) }),
+  z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text }),
+  z.strictObject({ type: z.literal("dispatch"), id: pilotId, requestId: pilotId, task: text, engine: z.enum(pilotEngines) }),
+  z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
 ]);
 
 export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
-const project = z.object({ id, name: z.string() });
+const project = z.object({ id: pilotId, name: z.string() });
 const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string() });
-const approval = z.object({ id, kind: z.enum(["reply", "approve"]), version, prompt: z.string() });
+const approval = z.object({ id: pilotId, kind: z.enum(["reply", "approve"]), version: pilotVersion, prompt: z.string() });
 export const pilotBots = z.array(project);
 const contribution = z.object({
   id: pilotPluginId, title: z.string().max(128).optional(), entry: pilotAssetPath.optional(),
@@ -54,7 +78,7 @@ export const pilotPlugins = z.array(z.object({
   ui: z.object({ tabs: slots, chatCards: slots, pinItems: slots }).optional(),
 }));
 const frameRecord = z.object({
-  ...ref, slot: z.enum(["chatCards", "pinItems"]), id, messageId: z.int().positive().nullable(),
+  ...ref, slot: z.enum(["chatCards", "pinItems"]), id: pilotId, messageId: z.int().positive().nullable(),
   fallback: z.string(), data: z.json(),
 });
 export type PilotFrameRecord = z.infer<typeof frameRecord>;
@@ -73,7 +97,7 @@ export const pilotSnapshot = z.object({
   project,
   messages: z.array(message),
   nextBefore: z.number().int().positive().nullable(),
-  workers: z.array(z.object({ id, task: z.string(), status: z.enum(["queued", "running"]) })),
+  workers: z.array(z.object({ id: pilotId, task: z.string(), status: z.enum(["queued", "running"]) })),
   approvals: z.array(approval),
   coordinator: coordinator.optional(),
   cards: z.array(frameRecord).optional(),
@@ -87,7 +111,8 @@ export type PilotMessage = z.infer<typeof message>;
 export type PilotApproval = z.infer<typeof approval>;
 export type PilotSnapshot = z.infer<typeof pilotSnapshot>;
 export type PilotEvent =
-  | { type: "ready" | "offline" | "refresh" | "plugins" }
+  | { type: "ready"; surfaces?: true }
+  | { type: "offline" | "refresh" | "plugins" }
   | { type: "changed"; projectIds: string[] };
 
 export interface PilotBridge {

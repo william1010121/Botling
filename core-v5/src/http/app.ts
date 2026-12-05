@@ -69,7 +69,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
     return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }), ...(sshUnix && { sshUnix: true }),
-      ...(surfaces && { surfaces: true }) })
+      ...(surfaces && { surfaces: true, surfaceDesktop: true }) })
   })
 
   app.get('/api/bots', (c) => {
@@ -233,6 +233,13 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   if (broker) mountPluginHost(app, project, broker, changes)
   if (routines) mountRoutines(app, project, routines)
-  app.get('/api/events', (c) => changes.stream(c, c.get('principal')))
+  app.get('/api/events', (c) => {
+    const includeSurfaces = c.req.query('surfaces') === '1'
+    if (includeSurfaces) {
+      socketOnly(c)
+      if (!surfaces) throw new HTTPException(404)
+    }
+    return changes.stream(c, c.get('principal'), undefined, includeSurfaces)
+  })
   return app
 }

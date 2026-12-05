@@ -12,7 +12,10 @@ export function MessageText({ row }: { row: PilotMessage }) {
     dangerouslySetInnerHTML={{ __html: markdown.render(row.text) }} />;
 }
 
-export function History({ projectId, children }: { projectId: string; children: ReactNode }) {
+export function History({ projectId, children, focusMessage }: {
+  projectId: string; children: ReactNode; focusMessage?: string;
+}) {
+  const focused = useRef<string | undefined>(undefined);
   const list = useRef<HTMLElement>(null);
   const anchor = useRef<{ id?: string; top: number; bottom: boolean; projectId: string } | null>(null);
   function remember() {
@@ -28,6 +31,17 @@ export function History({ projectId, children }: { projectId: string; children: 
   useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
+    const focus = focusMessage && /^\d+$/.test(focusMessage) ? focusMessage : undefined;
+    if (focus !== focused.current) {
+      const row = focus && node.querySelector<HTMLElement>(`[data-message="${focus}"]`);
+      if (row) {
+        row.scrollIntoView({ block: "center" });
+        focused.current = focus;
+        remember();
+        return;
+      }
+      if (!focus) focused.current = undefined;
+    }
     const previous = anchor.current;
     if (!previous || previous.projectId !== projectId || previous.bottom) node.scrollTop = node.scrollHeight;
     else {

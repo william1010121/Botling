@@ -1,10 +1,15 @@
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { pilotEngines, type PilotApproval, type PilotBridge, type PilotInput } from "../../contract/pilot";
+import { pilotEngines, type PilotApproval, type PilotBridge } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { History, MessageText } from "./chat";
-import { frameKey, PilotFrame, PilotFrameRecordView, views } from "./frames";
+import { PilotFrameRecordView } from "./frames";
 import { PilotModel, PilotWrites } from "./model";
+import { ErrorText, failure, PilotActions, useWrite } from "./actions";
+import type { SurfaceRoute } from "../../contract/pilot-surfaces";
+import { DuelCreate } from "./duel";
+import { SurfaceShell } from "./shell";
+import { chatSurface, readRoute, routeHash } from "./surface-data";
 
 declare global {
   interface Window { pilot: PilotBridge }
@@ -15,35 +20,6 @@ const writes = new PilotWrites(model);
 const drafts = new Map<string, string>();
 const postFrame: PilotBridge["post"] = (input) => model.post(input);
 
-function failure(status: number) {
-  if (status === 409) return "狀態已更新，請確認後重試。";
-  if (status === 413) return "內容超出大小上限。";
-  if (status === 415) return "資料格式不受支援。";
-  if (status === 403) return "此操作未獲授權。";
-  return status >= 500 ? "核心無法回應，請重試。" : `操作失敗（${status}）。`;
-}
-
-function useWrite(key: string) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<number>();
-  async function run(input: () => PilotInput) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const result = await writes.run(key, input);
-      if (result && !result.ok) setError(result.status);
-      return result?.ok;
-    } finally {
-      setBusy(false);
-    }
-  }
-  return { busy, error, run, pending: writes.pending(key) };
-}
-
-function ErrorText({ status }: { status?: number }) {
-  return status ? <div role="alert" className="error">{failure(status)}</div> : null;
-}
-
 function CreateProject({ online }: { online: boolean }) {
   const [name, setName] = useState("");
   const [open, setOpen] = useState(false);
@@ -52,7 +28,7 @@ function CreateProject({ online }: { online: boolean }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     const id = pending?.id ?? crypto.randomUUID();
-    if (await write.run(() => ({ type: "create", id, name: name.trim() }))) {
+    if ((await write.run(() => ({ type: "create", id, name: name.trim() })))?.ok) {
       setName("");
       setOpen(false);
       model.select(id);
@@ -86,8 +62,8 @@ function Composer({ id, online, dispatch = false }: { id: string; online: boolea
     event.preventDefault();
     if (composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
-    if (await write.run(() => dispatch ? { ...input, type: "dispatch", task: body, engine }
-      : { ...input, type: "send", text: body })) setText("");
+    if ((await write.run(() => dispatch ? { ...input, type: "dispatch", task: body, engine }
+      : { ...input, type: "send", text: body }))?.ok) setText("");
   }
   const label = dispatch ? "派工" : "送出";
   return <form onSubmit={submit} className="composer">
@@ -144,7 +120,15 @@ function StopTurn({ projectId, messageId, enabled }: { projectId: string; messag
 }
 
 function Pilot() {
-  const [tab, setTab] = useState<string>();
+  const [path, setPath] = useState(() => readRoute(location.hash));
+  const navigate = useCallback((route: SurfaceRoute) => {
+    const hash = routeHash(route);
+    if (location.hash !== hash) window.history.pushState(null, "", hash);
+    setPath(route);
+    model.select(route.projectId);
+  }, []);
+  const [duelSource, setDuelSource] = useState<number>();
+
   const [reloadState, setReloadState] = useState("");
   const [reloading, setReloading] = useState(false);
   async function reloadPlugins() {
@@ -167,22 +151,32 @@ function Pilot() {
   }
   useEffect(() => {
     document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-    return model.connect();
+    const fromLocation = () => {
+      const route = readRoute(location.hash);
+      setPath(route);
+      if (route) model.select(route.projectId);
+    };
+    fromLocation();
+    window.addEventListener("hashchange", fromLocation);
+    const stop = model.connect();
+    return () => {
+      stop();
+      window.removeEventListener("hashchange", fromLocation);
+    };
   }, []);
-  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments } = useSyncExternalStore(model.listen, model.get);
+  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments, surfaces, surfaceRevision } = useSyncExternalStore(model.listen, model.get);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
-  const tabs = views(plugins, "tabs");
-  const activeTab = tabs.find((view) => frameKey(view) === tab);
+
   const cards = [...new Map([...olderCards, ...snapshot?.cards ?? []].map((card) => [card.id, card])).values()];
   const attachments = [...new Map([...olderAttachments, ...snapshot?.attachments ?? []]
     .map((file) => [`${file.messageId}:${file.id}`, file])).values()];
   const turn = snapshot?.coordinator;
   const live = turn?.live;
-  return <>
+  return <PilotActions.Provider value={{ writes, post: postFrame }}>
     <aside>
       <div className="project-picker">
-        <select aria-label="專案" value={selected ?? ""} onChange={(event) => { setTab(undefined); model.select(event.target.value); }}>
+        <select aria-label="專案" value={selected ?? ""} onChange={(event) => { setDuelSource(undefined); navigate({ projectId: event.target.value, surfaceId: chatSurface }); }}>
           {!bots.length && <option value="">專案</option>}
           {bots.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
@@ -202,14 +196,13 @@ function Pilot() {
       </header>
       <ErrorText status={error} />
       {snapshot && <>
-        {tabs.length > 0 && <nav className="tabs" aria-label="專案分頁">
-          <button aria-pressed={!activeTab} onClick={() => setTab(undefined)}>聊天</button>
-          {tabs.map((view) => <button key={frameKey(view)} aria-pressed={activeTab === view}
-            onClick={() => setTab(frameKey(view))}>{view.title}</button>)}
-        </nav>}
-        {activeTab ? <PilotFrame key={snapshot.project.id + ":" + frameKey(activeTab)}
-          view={activeTab} projectId={snapshot.project.id} post={postFrame} /> : <>
-        <History projectId={snapshot.project.id}>
+        <SurfaceShell key={snapshot.project.id} route={path?.projectId === snapshot.project.id ? path :
+          { projectId: snapshot.project.id, surfaceId: chatSurface }} navigate={(route) => {
+            setDuelSource(undefined);
+            navigate(route);
+          }} connection={{ online, revision: surfaceRevision }} surfaces={surfaces} plugins={plugins}>
+          {({ enabled, open }) => <>
+        <History projectId={snapshot.project.id} focusMessage={path?.projectId === snapshot.project.id ? path.entityId : undefined}>
           {before !== null && <button disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
           {messages.map((row) => {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
@@ -221,6 +214,10 @@ function Pilot() {
                 : <small key={file.id}>{file.name}（附件未匯入）</small>)}
               {cards.filter(({ messageId }) => messageId === row.id).map((record) => <PilotFrameRecordView key={record.id}
                 record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
+              {enabled && row.role === "user" && <button className="chat-duel" type="button" title="用這則訊息建立 Design Duel"
+                aria-label="用這則訊息建立 Design Duel" onClick={() => setDuelSource(duelSource === row.id ? undefined : row.id)}>◇</button>}
+              {enabled && duelSource === row.id && <DuelCreate key={snapshot.project.id + ":" + row.id}
+                projectId={snapshot.project.id} enabled={enabled} chatMessageId={row.id} initialBrief={row.text} created={open} />}
               {status === "queued" && <><small>等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
                 enabled={online && snapshot.permissions.reply} /></>}
               {status === "failed" && <small>回合失敗</small>}
@@ -248,10 +245,11 @@ function Pilot() {
             plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
           {snapshot.permissions.reply && <Composer id={snapshot.project.id} online={online} />}
         </section>
-        </>}
+          </>}
+        </SurfaceShell>
       </>}
     </main>
-  </>;
+  </PilotActions.Provider>;
 }
 
 createRoot(document.getElementById("root")!).render(<Pilot />);

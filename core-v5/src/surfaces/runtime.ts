@@ -17,7 +17,7 @@ import {
   resolveDecision,
 } from './events.ts'
 import type { Command, Ref, Target, eventInput, resolveInput, threadInput, withdrawInput } from './input.ts'
-import { confirmDuel, createData, researchSurface, staleAfter } from './pilot.ts'
+import { confirmDuel, createData, duelSurface, researchSurface, staleAfter } from './pilot.ts'
 import { canonical, once } from './receipts.ts'
 import { chat, surfaceWorkerScope, type Actor, type SurfaceRegistry } from './registry.ts'
 
@@ -74,7 +74,7 @@ export class SurfaceRuntime {
   }
 
   thread(actor: Actor, target: Target, before?: number) {
-    this.open(actor, target)
+    const route = this.open(actor, target)
     const { projectId } = actor
     const { surfaceId } = target
     if (surfaceId === chat) {
@@ -87,7 +87,7 @@ export class SurfaceRuntime {
     const engine = this.#engine(projectId)
     const execution = !active.declaration.executionScopes.includes('thread') ? 'thread-unavailable' :
       !engine ? 'verified-engine-required' : 'available'
-    return { messages: page.slice(0, 100).reverse(), nextBefore: page.length > 100 ? page[99].sequence : null,
+    return { route, messages: page.slice(0, 100).reverse(), nextBefore: page.length > 100 ? page[99].sequence : null,
       execution }
   }
 
@@ -308,7 +308,13 @@ export class SurfaceRuntime {
       conflict: (cohorts.get(key)?.size ?? 0) > 1, stale: this.#clock() - observedAt > staleAfter }))
     const data = row.data as { observedAt?: number }
     const state = latestState(this.#db, { projectId, surfaceId, entityId: id })
-    return { ...row, refs: row.refs.map((ref) => this.#reference(actor, ref)), observations: latest, ...state,
+    const command = surfaceId === duelSurface ? this.#db.select({ workerId: jobs.workerId,
+      status: workers.status, report: pluginWorkers.report, exitPending: workers.exitPending }).from(jobs)
+      .innerJoin(workers, eq(workers.id, jobs.workerId))
+      .innerJoin(pluginWorkers, eq(pluginWorkers.workerId, jobs.workerId))
+      .where(and(eq(jobs.projectId, projectId), eq(jobs.surfaceId, surfaceId), eq(jobs.entityId, id),
+        eq(jobs.kind, 'command'))).get() : undefined
+    return { ...row, command, refs: row.refs.map((ref) => this.#reference(actor, ref)), observations: latest, ...state,
       stale: data.observedAt !== undefined && this.#clock() - data.observedAt > staleAfter }
   }
 
@@ -352,7 +358,7 @@ export class SurfaceRuntime {
     }).filter((entry) => entry !== undefined)
     const pending = center.pending.filter(({ surfaceId }) => this.registry.active(actor.projectId, surfaceId))
       .map((decision) => ({ ...decision, evidence: decision.evidence.map((ref) => this.#reference(actor, ref)) }))
-    return { ...center, entries, pending }
+    return { ...center, projectId: actor.projectId, entries, pending }
   }
 
   decision(actor: Actor, id: string) {

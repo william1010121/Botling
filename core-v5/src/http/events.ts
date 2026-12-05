@@ -18,7 +18,7 @@ export class Changes {
     for (const listener of this.#listeners) listener(projectId, undefined, true)
   }
 
-  stream(c: Context, principal: Principal, scope?: Scope) {
+  stream(c: Context, principal: Principal, scope?: Scope, includeSurfaces = false) {
     if (scope && this.#scoped >= 32) throw new HTTPException(429)
     if (scope) this.#scoped++
     const response = streamSSE(c, async (stream) => {
@@ -27,7 +27,7 @@ export class Changes {
       let plugins = false
       let wake: (() => void) | undefined
       const listener: Listener = (id, pluginId, surface) => {
-        if (surface && !scope?.surface) return
+        if (surface && !scope?.surface && !includeSurfaces) return
         if (scope) {
           if (!scope.live()) { wake?.(); return }
           if (id !== scope.projectId || (!scope.surface && pluginId !== undefined && pluginId !== scope.pluginId)) {

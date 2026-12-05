@@ -6,6 +6,8 @@ import type { z } from "zod";
 
 type View = {
   online: boolean;
+  surfaces: boolean;
+  surfaceRevision: number;
   bots: z.infer<typeof pilotBots>;
   plugins: z.infer<typeof pilotPlugins>;
   selected?: string;
@@ -18,7 +20,7 @@ type View = {
 };
 
 export class PilotModel {
-  #view: View = { online: false, bots: [], plugins: [], history: [], olderCards: [], olderAttachments: [], before: null };
+  #view: View = { online: false, surfaces: false, surfaceRevision: 0, bots: [], plugins: [], history: [], olderCards: [], olderAttachments: [], before: null };
   #listeners = new Set<() => void>();
   #generation = 0;
   #revision = 0;
@@ -53,7 +55,8 @@ export class PilotModel {
       return;
     }
     if (event.type === "plugins") this.#set({ plugins: [] });
-    if (event.type === "ready") this.#set({ online: true });
+    if (event.type === "ready") this.#set({ online: true, surfaces: event.surfaces === true });
+    if (event.type !== "changed" || event.projectIds.includes(this.#view.selected ?? "")) this.refreshSurfaces();
     this.refresh(event.type === "ready" || event.type === "refresh" || event.type === "plugins");
   };
 
@@ -88,6 +91,10 @@ export class PilotModel {
     } finally {
       this.#historyBusy = false;
     }
+  }
+
+  refreshSurfaces() {
+    this.#set({ surfaceRevision: this.#view.surfaceRevision + 1 });
   }
 
   refresh(plugins = false) {
@@ -148,7 +155,7 @@ export class PilotWrites {
   #pending = new Map<string, PilotInput>();
   #busy = new Set<string>();
 
-  constructor(private readonly model: Pick<PilotModel, "post" | "refresh">) {}
+  constructor(private readonly model: Pick<PilotModel, "post" | "refresh"> & Partial<Pick<PilotModel, "refreshSurfaces">>) {}
 
   pending(key: string) { return this.#pending.get(key); }
 
@@ -160,7 +167,10 @@ export class PilotWrites {
     try {
       const result = await this.model.post(command);
       if (result.ok || (result.status >= 400 && result.status < 500)) this.#pending.delete(key);
-      if (result.ok || result.status === 409) this.model.refresh();
+      if (result.ok || result.status === 409) {
+        this.model.refreshSurfaces?.();
+        this.model.refresh();
+      }
       return result;
     } finally {
       this.#busy.delete(key);

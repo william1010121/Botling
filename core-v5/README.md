@@ -293,13 +293,17 @@ All paths below start with `/api/bots/:id`.
 | POST `/surfaces/open` | Get a deep link using `{"target":{"surfaceId":"research-os","entityId":"…"}}`. The entity ID is optional. |
 | GET `/surfaces/:surface/view` | Read entity state, source freshness, links and the tab projection. Supports `?entity=…` or `?before=…`. |
 | GET `/surfaces/:surface/thread` | Read the selected Surface's conversation. Use `nextBefore` for older turns. |
-| POST `/surfaces/:surface/messages` | Send `{requestId,text,entityId?}`. Chat uses the existing handler and accepts `{requestId,text}`. |
+| POST `/surfaces/:surface/thread` | Send `{requestId,text,entityId?}` to a scoped thread. `POST /surfaces/:surface/messages` is the earlier alias. Chat uses its existing message handler. |
 | POST `/surfaces/emit` | Send `{requestId,kind,target,refs?,input?,expectedVersion?}`. Commands are `create`, `link`, `confirm`, and `observe`. |
 | GET `/surfaces/:surface/jobs/:worker` | Read a scoped job receipt and report. POST `/cancel` with `{}` to cancel a job. |
 | GET `/surfaces/changes` | Subscribe to local Surface invalidations. On reconnect, refetch the selected View, Thread or Event Center. |
 | GET `/event-center` | Read P0–P2 deliveries and pending decisions. Use `?after=<cursor>` for updates or `?before=<nextBefore>` for older deliveries. Group duplicate reminders by `deliveryId`. |
 | POST `/event-center/events` | Submit `{sourceEventId,target,event,historical?}` as the local producer. Historical mode performs silent replay. |
-| GET or POST `/event-center/decisions/:decision` | Read a decision or submit `{expectedVersion,optionId,requestId}`. POST `/withdraw` with `{expectedVersion,requestId}` to withdraw. |
+| GET `/event-center/decisions/:decision` | Read a decision. POST `/resolve` with `{expectedVersion,optionId,requestId}` or POST `/withdraw` with `{expectedVersion,requestId}`. The earlier POST route without `/resolve` also accepts answers. |
+
+The desktop socket advertises `surfaceDesktop: true` when the shell can use these routes.
+Its `GET /api/events?surfaces=1` stream sends the same Chat and plugin invalidations plus
+Surface updates. The plain event stream retains its existing behavior.
 
 Seed the read-only audit summary into the pilot with
 `node scripts/seed-surface-pilot.ts "$PILOT_STATE/botling.sock" demo`. The command prints the

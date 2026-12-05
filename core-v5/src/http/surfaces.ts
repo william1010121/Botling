@@ -66,11 +66,13 @@ export function mountSurfaces(app: Api, lookup: ProjectLookup, runtime: SurfaceR
   })
   app.get(base + '/:surface/thread', (c) => reply(c,
     () => runtime.thread(actor(c), target(c), cursor(c.req.query('before')))))
-  app.post(base + '/:surface/messages', async (c) => {
+  const send = async (c: ApiContext) => {
     socketOnly(c)
     const input = await body(c, threadInput)
     return reply(c, () => runtime.send(actor(c), surface(c), input))
-  })
+  }
+  app.post(base + '/:surface/messages', send)
+  app.post(base + '/:surface/thread', send)
   app.get(base + '/:surface/view', (c) => reply(c, () => runtime.view(actor(c), target(c),
     c.req.query('before') === undefined ? undefined : parsed(identifier, c.req.query('before')))))
   app.get(base + '/:surface/jobs/:worker', (c) => reply(c,
@@ -94,11 +96,13 @@ export function mountSurfaces(app: Api, lookup: ProjectLookup, runtime: SurfaceR
   })
   app.get(center + '/decisions/:decision', (c) => reply(c,
     () => runtime.decision(actor(c), parsed(identifier, c.req.param('decision')))))
-  app.post(center + '/decisions/:decision', async (c) => {
+  const resolve = async (c: ApiContext) => {
     socketOnly(c)
     const input = await body(c, resolveInput)
     return reply(c, () => runtime.resolve(actor(c), parsed(identifier, c.req.param('decision')), input))
-  })
+  }
+  app.post(center + '/decisions/:decision', resolve)
+  app.post(center + '/decisions/:decision/resolve', resolve)
   app.post(center + '/decisions/:decision/withdraw', async (c) => {
     socketOnly(c)
     const input = await body(c, withdrawInput)

@@ -99,7 +99,7 @@ async function listTools(connection: Connection) {
 test('registers Chat and an optional Note frame, keeps Phase A entry points, and gates the pilot to the local socket',
   async () => {
     const { api, daemon, launch } = await fixture()
-    expect((await api('/api/capabilities')).body).toMatchObject({ surfaces: true })
+    expect((await api('/api/capabilities')).body).toMatchObject({ surfaces: true, surfaceDesktop: true })
     expect((await api(base)).body).toEqual(expect.arrayContaining([
       expect.objectContaining({ surfaceId: 'chat', granted: true, view: { kind: 'chat' } }),
       expect.objectContaining({ surfaceId: note, granted: false, view: expect.objectContaining({ kind: 'frame' }) }),
@@ -113,12 +113,13 @@ test('registers Chat and an optional Note frame, keeps Phase A entry points, and
     expect((await api(base + '/chat/messages', { requestId: 'chat-send', text: 'Chat only' })).status).toBe(201)
     expect((await api(base + '/chat/thread')).body.messages).toMatchObject([{ text: 'Chat only' }])
     expect((await api(base + '/' + note + '/thread')).body).toMatchObject({
-      messages: [], execution: 'verified-engine-required',
+      route: { projectId: 'alpha', surfaceId: note }, messages: [], execution: 'verified-engine-required',
     })
     expect(await api(base + '/' + note + '/messages', { requestId: 'note-send', text: 'Note only' })).toEqual({
       status: 409, body: { error: 409, reason: 'verified-engine-required' },
     })
     expect((await fetch('http://127.0.0.1:' + daemon.port + base)).status).toBe(404)
+    expect((await fetch('http://127.0.0.1:' + daemon.port + '/api/events?surfaces=1')).status).toBe(404)
     const ssh = await launch({ stateDir: temp(), port: null, sshUnix: true })
     const sshCapabilities = await ssh.api('/api/capabilities')
     expect(sshCapabilities.status).toBe(200)
@@ -355,7 +356,8 @@ test('atomically confirms a Duel job once, and rediscovers its report after rest
   expect(await recovered.api(base + '/emit', confirm)).toEqual(first)
   expect((await recovered.api(job)).body.report).toBe('Duel output')
   expect((await recovered.api(base + '/' + duel + '/view?entity=' + entry.target.entityId)).body.state[0])
-    .toMatchObject({ version: 2, data: { status: 'confirmed' } })
+    .toMatchObject({ version: 2, data: { status: 'confirmed' },
+      command: { workerId: first.body.worker.id, status: 'completed', report: 'Duel output' } })
   expect(engine.start).toHaveBeenCalledTimes(1)
 })
 
@@ -407,14 +409,18 @@ test('routes 139 routine updates away from Chat and recovers an idempotent decis
     api(center + '/events', { sourceEventId, target, event, historical })
   const surfaceChanges = await connectSocket(daemon.socketPath, base + '/changes')
   const chatChanges = await connectSocket(daemon.socketPath, '/api/events')
+  const desktopChanges = await connectSocket(daemon.socketPath, '/api/events?surfaces=1')
+  const desktopStream = desktopChanges[Symbol.asyncIterator]()
   const surfaceStream = surfaceChanges[Symbol.asyncIterator]()
   const chatStream = chatChanges[Symbol.asyncIterator]()
   try {
     expect(String((await surfaceStream.next()).value)).toContain('event: ready')
     expect(String((await chatStream.next()).value)).toContain('event: ready')
+    expect(String((await desktopStream.next()).value)).toContain('event: ready')
     const firstSilent = await post('progress', { kind: 'progress', summary: 'First update' })
     expect(firstSilent.body.priority).toBe(3)
     expect(String((await surfaceStream.next()).value)).toContain('event: changed')
+    expect(String((await desktopStream.next()).value)).toContain('["alpha"]')
     // A later Chat write is the first cause visible on the Chat SSE stream.
     const beta = await api('/api/bots/beta/messages', { requestId: 'next', text: 'Only Chat invalidation' })
     expect(beta.status).toBe(201)
@@ -422,6 +428,7 @@ test('routes 139 routine updates away from Chat and recovers an idempotent decis
   } finally {
     surfaceChanges.destroy()
     chatChanges.destroy()
+    desktopChanges.destroy()
   }
   for (let i = 0; i < 139; i++) {
     const event = i % 2 ? { kind: 'heartbeat' } : { kind: 'progress', summary: 'Routine ' + i }
@@ -440,6 +447,7 @@ test('routes 139 routine updates away from Chat and recovers an idempotent decis
   expect((await post('ask', { ...decision, options: options.slice().reverse() })).status).toBe(409)
   expect((await post('ask-other-source-id', decision)).body.decisionId).toBe(first.body.decisionId)
   const before = (await api(center)).body
+  expect(before.projectId).toBe('alpha')
   expect(before.entries).toMatchObject([{ priority: 1, count: 2 }])
   expect(before.pending).toMatchObject([{ id: first.body.decisionId, evidence: [{ ...source, available: true }] }])
   await daemon.close()
@@ -450,7 +458,7 @@ test('routes 139 routine updates away from Chat and recovers an idempotent decis
   expect((await reopened(path, { ...answer, expectedVersion: 2 })).status).toBe(409)
   expect((await reopened(path, { ...answer, optionId: 'missing' })).status).toBe(409)
   expect((await reopened(path.replace(root, '/api/bots/beta'), answer)).status).toBe(403)
-  const resolved = await reopened(path, answer)
+  const resolved = await reopened(path + '/resolve', answer)
   expect(resolved.body).toMatchObject({ status: 'approved', actor: 'local', version: 2,
     outcome: { optionId: 'substitute', receipt: { entityVersion: 2, ...target } } })
   expect(await reopened(path, answer)).toEqual(resolved)
@@ -588,7 +596,8 @@ test('rejects unknown thread entities and bounds schema-valid messages by JSON b
 
   const room = 16 * 1024 - Buffer.byteLength(JSON.stringify({ ...input, text: '' }))
   const text = '圖'.repeat(Math.floor(room / 3)) + 'a'.repeat(room % 3)
-  const selected = await api(messages, { ...input, text })
+  const selected = await api(thread, { ...input, text })
+  expect(await api(messages, { ...input, text })).toEqual(selected)
   expect(selected.status).toBe(200)
   const different = await api(messages, { requestId: 'other', text: 'Other entity', entityId: other.target.entityId })
   expect(different.status).toBe(200)
@@ -597,8 +606,10 @@ test('rejects unknown thread entities and bounds schema-valid messages by JSON b
   expect((await api(thread)).body.messages).toMatchObject([
     { workerId: selected.body.id }, { workerId: different.body.id }, { workerId: unbound.body.id },
   ])
-  expect((await api(thread + '?entity=' + target.entityId)).body.messages)
-    .toMatchObject([{ workerId: selected.body.id, entityId: target.entityId }])
+  expect((await api(thread + '?entity=' + target.entityId)).body).toMatchObject({
+    route: { projectId: 'alpha', ...target },
+    messages: [{ workerId: selected.body.id, entityId: target.entityId }],
+  })
 })
 
 test('caps each project and Surface at 512 entities', async () => {

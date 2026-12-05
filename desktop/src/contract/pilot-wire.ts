@@ -5,3 +5,7 @@ export const pilotOrigin = "botling-pilot://desktop";
 export const pilotPage = pilotOrigin + "/index.html";
 export const pilotFrameScheme = "botling-pilot-frame";
 export const pilotFrameOrigin = pilotFrameScheme + "://assets";
+
+export function isPilotPage(url: string | undefined) {
+  return url === pilotPage || url?.startsWith(pilotPage + "#") === true;
+}

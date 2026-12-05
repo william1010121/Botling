@@ -4,7 +4,7 @@ import { accessSync, constants, existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractFile } from "@electron/asar";
-import { tierOneCorePlugins } from "./stage-core-pilot.mjs";
+import { corePilotPlugins } from "./stage-core-pilot.mjs";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const output = resolve(process.env.BOTLING_DIST_DIR || join(desktop, "dist-pilot"));
@@ -31,7 +31,7 @@ const core = join(resources, "core-runtime");
 accessSync(join(core, "bin", "node"), constants.X_OK);
 accessSync(join(core, "node_modules", "drizzle-orm", "package.json"), constants.R_OK);
 accessSync(join(core, "node_modules", "esbuild", "bin", "esbuild"), constants.X_OK);
-assert.deepEqual(readdirSync(join(core, "plugins")).sort(), [...tierOneCorePlugins].sort());
+assert.deepEqual(readdirSync(join(core, "plugins")).sort(), [...corePilotPlugins].sort());
 
 const stdout = execFileSync(join(app, "MacOS", appName), ["--core-pilot-smoke"], {
   cwd: "/", env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME }, encoding: "utf8", timeout: 75_000,
@@ -40,5 +40,5 @@ const stdout = execFileSync(join(app, "MacOS", appName), ["--core-pilot-smoke"],
 const result = stdout.split("\n").find((line) => line.startsWith("CORE_PILOT_SMOKE "));
 assert.ok(result, "Bundled Electron renderer did not receive plugins through its preload");
 assert.deepEqual(JSON.parse(result.slice("CORE_PILOT_SMOKE ".length)).map(({ pluginId }) => pluginId).sort(),
-  [...tierOneCorePlugins].sort());
-console.log(`Verified ${appName} (asar, standalone Node, SQLite, Unix/SSE, renderer/preload, ${tierOneCorePlugins.length} plugins and shutdown).`);
+  [...corePilotPlugins].sort());
+console.log(`Verified ${appName} (asar, standalone Node, SQLite, Unix/SSE, renderer/preload, ${corePilotPlugins.length} plugins and shutdown).`);

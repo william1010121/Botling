@@ -79,7 +79,7 @@ it("isolates bundle, profile, singleton, socket, workspace and sidecar environme
     BOTLING_CORE_V5_NODE: "/some/node", NODE_OPTIONS: "--require=file", ELECTRON_RUN_AS_NODE: "1", PATH: "/bin",
   }, "/checkout/core-v5", dirs)).toEqual({
     program: "/some/node", args: ["/checkout/core-v5/src/daemon.ts", "--desktop"], cwd: dirs.workspace,
-    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace },
+    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1" },
   });
   expect(readFileSync(serverDb, "utf8")).toBe("sentinel");
 });

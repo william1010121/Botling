@@ -4,17 +4,19 @@ import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { z } from "zod";
 import { pilotInput, pilotBots, pilotPlugins, pilotSnapshot, type PilotInput, type PilotEvent, type PilotResult } from "../../contract/pilot";
 
+import { privateDirectory } from "./paths";
+import { surfaceRequest } from "./surfaces";
+
 const timeout = 10_000;
 const bodyLimit = 64 * 1024;
 const responseLimit = 8 * 1024 * 1024;
 const eventLimit = 64 * 1024;
-import { privateDirectory } from "./paths";
 
-const capabilities = z.object({ desktopProtocol: z.literal(1), sshUnix: z.boolean().optional() });
+const capabilities = z.object({ desktopProtocol: z.literal(1), sshUnix: z.boolean().optional(), surfaceDesktop: z.boolean().optional() });
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
-function route(input: PilotInput): [path: string, data?: object] {
+function route(input: PilotInput): [path: string, data?: object] | undefined {
   switch (input.type) {
     case "cancel": return [`/api/bots/${input.id}/turns/cancel`, { messageId: input.messageId }];
     case "frameCall": {
@@ -49,6 +51,7 @@ function readResult(input: PilotInput, result: PilotResult): PilotResult {
 export class PilotSocket {
   readonly #lifetime = new AbortController();
   #ready = false;
+  #surfaceDesktop = false;
   #stream?: ClientRequest;
   #retry?: ReturnType<typeof setTimeout>;
 
@@ -75,7 +78,16 @@ export class PilotSocket {
     })();
     if (!input?.success) return { ok: false, status: 400 };
     if (!this.#ready) return { ok: false, status: 503 };
-    const [path, data] = route(input.data);
+    const surface = surfaceRequest(input.data);
+    if (surface) {
+      if (this.forwarded) return { ok: false, status: 403 };
+      if (surface.needsSurface && !this.#surfaceDesktop) return { ok: false, status: 404 };
+      const result = await this.#json(surface.path, surface.data);
+      return result.ok ? surface.decode(result.value) : result;
+    }
+    const endpoint = route(input.data);
+    if (!endpoint) return { ok: false, status: 400 };
+    const [path, data] = endpoint;
     const result = await this.#json(path, data);
     if (input.data.type === "create" && !result.ok && result.status === 409 && this.#ready) {
       const existing = await this.#json(`/api/bots/${input.data.id}/snapshot`);
@@ -87,12 +99,17 @@ export class PilotSocket {
     return readResult(input.data, result);
   }
 
+  #readyEvent(): PilotEvent {
+    return this.#surfaceDesktop ? { type: "ready", surfaces: true } : { type: "ready" };
+  }
+
   subscribe(emit: (event: PilotEvent) => void): void {
-    if (this.#ready) { emit({ type: "ready" }); return; }
+    if (this.#ready) { emit(this.#readyEvent()); return; }
     if (this.#stream || this.#retry || this.#lifetime.signal.aborted) return;
     // Reserve the connection slot while the protocol probe is in flight.
     const reconnect = () => {
       this.#ready = false;
+      this.#surfaceDesktop = false;
       this.#stream = undefined;
       if (this.#lifetime.signal.aborted) return;
       this.#retry = setTimeout(connect, this.retryMs);
@@ -105,8 +122,10 @@ export class PilotSocket {
       const protocol = result.ok && capabilities.safeParse(result.value);
       if (!protocol || !protocol.success || (this.forwarded && protocol.data.sshUnix !== true) ||
           !this.#isSocket()) return reconnect();
+      this.#surfaceDesktop = !this.forwarded && protocol.data.surfaceDesktop === true;
       const stream = this.#stream = request({
-        socketPath: this.socketPath, path: "/api/events", signal: this.#lifetime.signal,
+        socketPath: this.socketPath, path: this.#surfaceDesktop ? "/api/events?surfaces=1" : "/api/events",
+        signal: this.#lifetime.signal,
         agent: false, headers: { Host: "localhost", Accept: "text/event-stream" },
       }, (res) => {
         if (res.statusCode !== 200 || res.headers["content-type"]?.split(";")[0] !== "text/event-stream") {
@@ -116,7 +135,7 @@ export class PilotSocket {
         stream.setTimeout(35_000, () => stream.destroy());
         readEvents(res, (event) => {
           if (event.type === "ready") this.#ready = true;
-          if (this.#ready) emit(event);
+          if (this.#ready) emit(event.type === "ready" ? this.#readyEvent() : event);
         });
       });
       stream.setTimeout(timeout, () => stream.destroy());

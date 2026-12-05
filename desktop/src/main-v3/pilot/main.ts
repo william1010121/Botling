@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
+import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, isPilotPage, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
 import { allowPilotFrameNavigation, servePilotAsset } from "./frame-assets";
 import { pilotIpc } from "./ipc";
@@ -71,7 +71,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   catch { client = undefined; }
 
   const emit: Parameters<PilotSocket["subscribe"]>[0] = (event) => {
-    if (!contents.isDestroyed() && contents.getURL() === pilotPage) contents.send(PILOT_EVENT, event);
+    if (!contents.isDestroyed() && isPilotPage(contents.getURL())) contents.send(PILOT_EVENT, event);
   };
   const runtime = pilotRuntime(out, app.isPackaged ? process.resourcesPath : undefined);
   const sidecar = client && !forward && externalState === undefined

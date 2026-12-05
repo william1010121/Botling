@@ -37,6 +37,19 @@ managed daemon is already running against a private pilot fixture directory, lau
 Use a separate test workspace and state for that daemon. The app leaves its lifecycle
 to its operator.
 
+### Surface OS pilot
+
+The local pilot opens Chat, Note, Research OS and Design Duel as peer workspaces. AI Event
+Center shows unviewed P0/P2 deliveries from its latest page and pending P1 decisions.
+Routines uses the daemon's existing schedule controls. Surface URLs retain the project,
+Surface and optional entity, so Back and Forward restore the same view and thread scope.
+
+Use a private fixture project and grant each opted-in Surface using the
+[Core v5 socket pilot setup](../core-v5/README.md#surface-os-socket-pilot). Seed Research OS
+there if the project needs audit data. The timeline uses dependency stages because the
+audit records carry observation times. Scoped thread sends and Design Duel execution
+require a private daemon with a verified adapter and a project-bound workspace.
+
 ### Packaged rehearsal
 
 On a Mac, from `desktop/`:
@@ -46,7 +59,7 @@ node scripts/verify-core-pilot.mjs
 ```
 
 The script builds an ad-hoc signed unpacked **Botling Core Pilot.app** under
-`BOTLING_DIST_DIR` or `dist-pilot/`, then checks its asar, bundled Node and eight
+`BOTLING_DIST_DIR` or `dist-pilot/`, then checks its asar, bundled Node and nine
 Tier 1 plugins. It launches a hidden Electron window with a disposable profile and
 an isolated SQLite database. It requires no Node on the app's PATH and checks that
 the renderer receives the plugin inventory over preload IPC and the daemon's Unix
