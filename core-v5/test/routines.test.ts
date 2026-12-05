@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { and, eq } from 'drizzle-orm'
@@ -316,3 +316,68 @@ test('socket and MCP manage the same routines; an overdue once waits for a coord
     source === 'routine')).toHaveLength(1)
   expect((await api('/api/bots/alpha/snapshot')).body.messages).toHaveLength(2)
 }, 20_000)
+
+test('probe R1: pause/resume during a first failing watch suppresses its stale alert', async () => {
+  const done = Promise.withResolvers<{ ok: boolean; reason?: string }>()
+  const { service, jump, wake } = setup(() => done.promise)
+  const { routine: { id } } = service.create('alpha', watchSchedule())
+  jump(epoch + minute)
+  service.control('alpha', { id, operation: 'pause' })
+  service.control('alpha', { id, operation: 'resume' })
+  done.resolve({ ok: false, reason: 'ALERT line' })
+  await vi.waitFor(() => expect(service.history('alpha', id)?.runs[0]).toMatchObject({ state: 'quiet' }))
+  expect(wake).not.toHaveBeenCalled()
+})
+
+test('probe R15: a watch failure seen after shutdown does not wake the coordinator', async () => {
+  const done = Promise.withResolvers<{ ok: boolean; reason?: string }>()
+  const { db, service, jump, wake } = setup(() => done.promise)
+  const { routine: { id } } = service.create('alpha', watchSchedule())
+  jump(epoch + minute)
+  const closing = service.close()
+  done.resolve({ ok: false, reason: 'did not finish' })
+  await closing
+  expect(wake).not.toHaveBeenCalled()
+  expect(service.history('alpha', id)?.runs[0]).toMatchObject({ state: 'quiet', outcome: 'interrupted' })
+  expect(db.select().from(coordinatorTurns).all()).toHaveLength(0)
+})
+
+test('probe R14: a stored watch is not claimed while watch execution is off', () => {
+  const { db, service, jump } = setup()
+  db.insert(rows).values({
+    projectId: 'alpha', id: 'w', request_id: 'w', kind: 'watch', task: 'Check',
+    cron: '* * * * *', timezone: 'UTC', command: 'fixture', cooldownMs: 3 * minute, status: 'active',
+    createdAt: epoch, baseline: epoch,
+  }).run()
+  jump(epoch + minute)
+  expect(service.history('alpha', 'w')?.runs).toEqual([])
+  expect(db.select().from(coordinatorTurns).all()).toHaveLength(0)
+})
+
+test('probe R11: runWatch reaps background descendants before it resolves', async () => {
+  const dir = temp()
+  const signal = new AbortController().signal
+  const startDescendant = 'sleep 60 >/dev/null 2>&1 & echo $! > pid'
+
+  function expectDescendantGone() {
+    const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
+    expect(pid).toBeGreaterThan(1)
+    try {
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+    } catch (error) {
+      // Stop the fixture process if the assertion finds it still running.
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // It may have exited after the assertion checked it.
+      }
+      throw error
+    }
+  }
+
+  await expect(runWatch(startDescendant + '; exec sleep 60', dir, 300, signal))
+    .resolves.toEqual({ ok: false, reason: 'timed out' })
+  expectDescendantGone()
+  await expect(runWatch(startDescendant + '; exit 0', dir, 10_000, signal)).resolves.toEqual({ ok: true })
+  expectDescendantGone()
+}, 15_000)

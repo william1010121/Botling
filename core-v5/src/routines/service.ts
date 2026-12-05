@@ -9,7 +9,6 @@ import { runWatch, type Watch } from './watch.ts'
 
 type Routine = typeof routines.$inferSelect
 type Occurrence = typeof occurrences.$inferSelect
-type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Coordinator = Readonly<Pick<CoordinatorTurns, 'engine' | 'schedule'>>
 type Options = {
   cwd: string

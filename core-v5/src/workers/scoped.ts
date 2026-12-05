@@ -33,7 +33,7 @@ function workerView({ id, engine, status, exitPending }: typeof workers.$inferSe
   return { id, engine, status, exitPending }
 }
 
-export function scopedWorkers(db: Tx, owner: WorkerScope, before?: string) {
+export function scopedWorkers(db: Transaction, owner: WorkerScope, before?: string) {
   const rows = db.select({ row: workers }).from(owners).innerJoin(workers, eq(owners.workerId, workers.id))
     .where(and(scope(owner), before === undefined ? undefined : lt(owners.workerId, before)))
     .orderBy(desc(owners.workerId)).limit(21).all()
@@ -41,14 +41,14 @@ export function scopedWorkers(db: Tx, owner: WorkerScope, before?: string) {
     nextBefore: rows.length > 20 ? rows[19].row.id : null }
 }
 
-export function scopedWorker(db: Tx, owner: WorkerScope, id: string) {
+export function scopedWorker(db: Transaction, owner: WorkerScope, id: string) {
   const row = db.select({ worker: workers, report: owners.report }).from(owners)
     .innerJoin(workers, eq(owners.workerId, workers.id))
     .where(and(scope(owner), eq(owners.workerId, id))).get()
   return row && { ...workerView(row.worker), report: row.report }
 }
 
-export function cancelQueued(db: Tx, owner: WorkerScope, id: string) {
+export function cancelQueued(db: Transaction, owner: WorkerScope, id: string) {
   const row = scopedWorker(db, owner, id)
   if (!row) return
   if (row.status === 'queued') {

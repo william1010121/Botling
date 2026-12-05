@@ -402,3 +402,140 @@ test('queued scoped workers recheck permissions after a running worker releases 
   })
   expect(starts).toBe(1)
 })
+
+test('probe H4: each effect needs its own capability in the project grant', async () => {
+  const { grant, call } = await open()
+  expect((await grant('plug', ['slots'])).status).toBe(200)
+  expect((await call(put('k', 1))).status).toBe(403)
+  expect((await call(get('k'))).status).toBe(403)
+})
+
+test('probe H12: a revoke and re-grant before the slot frees still interrupts old-epoch queued workers', async () => {
+  const entered = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<{ status: 'completed'; text: string }>()
+  let starts = 0
+  const engine: EngineAdapter = {
+    engine: 'mock',
+    async start() {
+      return {
+        id: 'gate-' + ++starts,
+        async turn() {
+          entered.resolve()
+          return finish.promise
+        },
+        stop: async () => {},
+        interrupt: async () => {},
+      }
+    },
+    resume: async () => { throw new Error('unexpected resume') },
+  }
+  const { api, grant, call } = await open(engine)
+  cleanups.push(() => finish.resolve({ status: 'completed', text: 'First completed' }))
+  await grant('plug', ['workers'])
+  await api('/api/bots/alpha/workers', { requestId: 'busy', task: 'Keep the slot occupied' })
+  await entered.promise
+  expect((await call({ op: 'workers.handoff', scope: 'round-a', task: 'Old epoch', requestId: 'old' })).status).toBe(200)
+  await grant('plug', [])
+  await grant('plug', ['workers'])
+  finish.resolve({ status: 'completed', text: 'First completed' })
+  await vi.waitFor(async () => {
+    const view = (await call({ op: 'workers.list', scope: 'round-a' })).body.effects[0]
+    expect(view.workers).toMatchObject([{ status: 'interrupted' }])
+  })
+  expect(starts).toBe(1)
+})
+
+test('probe H13: revoking the grant stops a running scoped worker', async () => {
+  const entered = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<void>()
+  const engine: EngineAdapter = {
+    engine: 'mock',
+    async start() {
+      return {
+        id: 'revoke',
+        async turn(_task: string, signal: AbortSignal) {
+          entered.resolve()
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+          return { status: 'completed' as const, text: 'Should not be stored' }
+        },
+        stop: async () => { stopped.resolve() },
+        interrupt: async () => {},
+      }
+    },
+    resume: async () => { throw new Error('unexpected resume') },
+  }
+  const { grant, call } = await open(engine)
+  await grant('plug', ['workers'])
+  const dispatched = await call({ op: 'workers.handoff', scope: 'round-a', task: 'Long', requestId: 'long' })
+  expect(dispatched.status).toBe(200)
+  const { id } = dispatched.body.effects[0]
+  await entered.promise
+  await grant('plug', [])
+  await stopped.promise
+  await grant('plug', ['workers'])
+  await vi.waitFor(async () => {
+    const view = (await call({ op: 'workers.get', scope: 'round-a', id })).body.effects[0]
+    expect(view).toMatchObject({ status: 'interrupted', report: null })
+  })
+}, 15_000)
+
+test('probe H18: plugin grants are refused over the loopback TCP listener', async () => {
+  const ctx = await open()
+  const response = await fetch('http://127.0.0.1:' + ctx.daemon.port + '/api/bots/alpha/plugin-grants', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pluginId: 'plug', revision: ctx.revision('plug'), capabilities: ['records'] }),
+  })
+  expect(response.status).toBe(404)
+  expect((await ctx.call(get('k'))).status).toBe(403)
+})
+
+async function gated() {
+  const ctx = await open()
+  const gate = { entered: Promise.withResolvers<void>(), complete: Promise.withResolvers<void>() }
+  cleanups.push(() => gate.complete.resolve())
+  const { entry: _entry, version: _version, ...manifest } = fixture('slow', ['records', 'slots'])
+  const load = (revision: string, handler: (params: unknown) => Promise<unknown>) =>
+    ctx.daemon.plugins.load({ ...manifest, revision }, new Map([['slow.do', handler]]), new Map([['slow.tool', {
+      description: 'Slow', inputSchema: { type: 'object' }, roles: ['coordinator'], invoke: handler,
+    }]]))
+  load('1.0.0', async (params) => {
+    const { wait, out } = params as { wait?: boolean; out: unknown }
+    if (wait) {
+      gate.entered.resolve()
+      await gate.complete.promise
+    }
+    return out
+  })
+  expect((await ctx.grant('slow', ['records', 'slots'])).status).toBe(200)
+  const frame = (params: unknown, extra = {}) => ctx.api('/api/plugins/frame-call', {
+    pluginId: 'slow', revision: '1.0.0', slot: 'tabs', contribution: 'slow.tab', command: 'slow.do',
+    projectId: 'alpha', params, ...extra,
+  })
+  return { api: ctx.api, daemon: ctx.daemon, gate, load, frame }
+}
+
+test('probe H25: a frame instance removed during its handler refuses the handler effects', async () => {
+  const { api, gate, frame } = await gated()
+  expect((await api('/api/bots/alpha/frame-records', {
+    pluginId: 'slow', revision: '1.0.0', contribution: 'slow.pin',
+    id: 'pin1', slot: 'pinItems', data: null, fallback: 'Pin',
+  })).status).toBe(201)
+  const pinned = frame({ wait: true, out: { hostEffects: [put('key', 'stale')] } },
+    { slot: 'pinItems', contribution: 'slow.pin', instance: 'pin1' })
+  await gate.entered.promise
+  const remove = { op: 'slots.removeFrame', slot: 'pinItems', id: 'pin1', contribution: 'slow.pin', version: 1 }
+  expect((await frame({ out: { hostEffects: [remove] } })).status).toBe(200)
+  gate.complete.resolve()
+  expect((await pinned).status).toBe(403)
+  expect((await frame({ out: { hostEffects: [get('key')] } })).body.effects[0]).toBeNull()
+})
+
+test('probe H26: an A to B to A revision swap during a handler refuses its result', async () => {
+  const { gate, frame, load, daemon } = await gated()
+  const pending = frame({ wait: true, out: { plain: true } })
+  await gate.entered.promise
+  load('1.0.1', async () => null)
+  daemon.plugins.activate('slow', '1.0.0')
+  gate.complete.resolve()
+  expect((await pending).status).toBe(403)
+})
