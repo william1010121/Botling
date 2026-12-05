@@ -5,7 +5,8 @@ import { sql } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { openDatabase } from '../src/db/init.ts'
 import { projects } from '../src/db/schema.ts'
-import { append, decisionView, eventCenter, maintainEvents } from '../src/surfaces/events.ts'
+import { EffectConflict, EffectLimit } from '../src/host/errors.ts'
+import { append, decisionView, eventCenter, maintainEvents, resolveDecision } from '../src/surfaces/events.ts'
 import type { Notice } from '../src/surfaces/input.ts'
 import { once } from '../src/surfaces/receipts.ts'
 
@@ -74,6 +75,8 @@ test('deduplicates P1 gates, applies the reminder window, supersedes and expires
   const record = (at: number, notice: Notice) => db.transaction((tx) =>
     append(tx, subject, { producer: 'input', sourceId: 'source-' + ++count }, notice, at * minute))
   try {
+    expect(() => record(1, { ...decision, dueAt: 0 })).toThrow(EffectConflict)
+    expect(center()).toMatchObject({ cursor: 0, entries: [], pending: [] })
     const first = record(0, decision).decisionId!
     expect(record(20, decision).decisionId).toBe(first)
     expect(center().entries[0]).toMatchObject({ count: 2, deliveredAt: 0 })
@@ -121,5 +124,35 @@ test('a rollback leaves no event or receipt, a committed SQLite retry returns th
   } finally {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('caps pending decisions per project and releases capacity when a decision resolves', () => {
+  const storage = openDatabase(':memory:')
+  const { db } = storage
+  const other = { ...subject, projectId: 'other' }
+  db.insert(projects).values([{ id: subject.projectId, name: 'Research' }, { id: other.projectId, name: 'Other' }]).run()
+  function request(index: number, target = subject) {
+    return db.transaction((tx) => append(tx, target, { producer: 'input', sourceId: 'request-' + index }, {
+      kind: 'decision', gate: 'gate-' + index, evidence: refs,
+      options: [{ id: 'yes', label: 'Approve', result: 'approved' }, { id: 'no', label: 'Reject', result: 'rejected' }],
+    }, 0))
+  }
+  try {
+    const first = request(0).decisionId!
+    for (let index = 1; index < 128; index++) request(index)
+    const before = eventCenter(db, subject.projectId)
+    expect(before.pending).toHaveLength(128)
+    expect(() => request(128)).toThrow(EffectLimit)
+    expect(eventCenter(db, subject.projectId)).toEqual(before)
+    expect(request(128, other).decisionId).toBeDefined()
+
+    const reject = { requestId: 'reject-first', expectedVersion: 1, optionId: 'no' }
+    expect(db.transaction((tx) => resolveDecision(tx, subject.projectId, first, 'local', 1,
+      reject, () => {}, () => null))).toMatchObject({ status: 'rejected', version: 2 })
+    expect(request(128).decisionId).toBeDefined()
+    expect(eventCenter(db, subject.projectId).pending).toHaveLength(128)
+  } finally {
+    storage.close()
   }
 })

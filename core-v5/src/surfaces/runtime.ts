@@ -82,7 +82,7 @@ export class SurfaceRuntime {
       const { messages, nextBefore } = snapshot(this.#db, project, before, true)
       return { messages, nextBefore, execution: null }
     }
-    const page = this.#threadPage(projectId, surfaceId, 101, before)
+    const page = this.#threadPage(projectId, surfaceId, 101, before, target.entityId)
     const active = this.registry.active(projectId, surfaceId)!
     const engine = this.#engine(projectId)
     const execution = !active.declaration.executionScopes.includes('thread') ? 'thread-unavailable' :
