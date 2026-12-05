@@ -320,6 +320,19 @@ test('refuses an existing shared socket without probing or replacing it', async 
   expect(await socket(daemon, '/api/bots')).toEqual({ status: 200, body: [] })
 })
 
+test('refuses an existing socket owned by a different uid and leaves it intact', async () => {
+  const daemon = await start()
+  const before = lstatSync(daemon.socketPath)
+  // Let the directory check see the real uid, then simulate a different owner for the socket check.
+  const getuid = vi.spyOn(process, 'getuid').mockReturnValueOnce(before.uid).mockReturnValue(before.uid + 1)
+  try {
+    await expect(start({ stateDir: dirname(daemon.socketPath) })).rejects.toThrow('State socket must be private')
+    expect(lstatSync(daemon.socketPath).ino).toBe(before.ino)
+  } finally {
+    getuid.mockRestore()
+  }
+})
+
 test('persists project, deduplication and terminal worker states across daemon restart', async () => {
   const directory = stateDir()
   const first = await start({ stateDir: directory })

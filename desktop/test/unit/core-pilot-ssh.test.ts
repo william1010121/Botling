@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
+  renameSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -56,8 +59,8 @@ it.each([":", "%", "\n"])("rejects ambiguous local SSH paths before spawning (%j
 const proxy = `
 const { spawn } = require("node:child_process");
 const net = require("node:net");
-const [local, remote, command, mode] = process.argv.slice(1);
-const check = spawn("/bin/sh", ["-c", command], {stdio: ["pipe", "pipe", "ignore"]});
+const [local, remote, command] = process.argv.slice(1);
+const check = spawn("/bin/sh", ["-c", command], {stdio: ["pipe", "pipe", "inherit"]});
 const peers = new Set();
 const server = net.createServer(peer => {
   const upstream = net.createConnection(remote);
@@ -71,7 +74,7 @@ const server = net.createServer(peer => {
   peer.pipe(upstream).pipe(peer);
 });
 server.listen(local, () => {
-  require("node:fs").chmodSync(local, Number(mode));
+  require("node:fs").chmodSync(local, 0o600);
   check.stdout.pipe(process.stdout);
 });
 check.on("close", code => {
@@ -90,7 +93,7 @@ async function serverAt(path: string, handler: (req: IncomingMessage, res: Serve
   return server;
 }
 
-function connect(rootPath: string, remote: string, retryMs = 20, mode = 0o600) {
+function connect(rootPath: string, remote: string, retryMs = 20, nodeBin = dirname(process.execPath)) {
   const target = sshPilotTarget({ ...env, BOTLING_CORE_V5_SSH_SOCKET: remote, BOTLING_CORE_V5_SSH_PORT: "2222" })!;
   const children: ChildProcess[] = [];
   const ssh = vi.fn<Launch>();
@@ -112,9 +115,9 @@ function connect(rootPath: string, remote: string, retryMs = 20, mode = 0o600) {
     expect(lstatSync(dirname(local)).mode & 0o777).toBe(0o700);
     const previous = children.at(-1);
     if (previous) expect(previous.exitCode !== null || previous.signalCode !== null).toBe(true);
-    const child = spawn(process.execPath, ["-e", proxy, local, endpoint, argv.at(-1)!, String(mode)], {
-      env: { ...process.env, PATH: dirname(process.execPath) + ":" + process.env.PATH },
-      stdio: ["pipe", "pipe", "ignore"],
+    const child = spawn(process.execPath, ["-e", proxy, local, endpoint, argv.at(-1)!], {
+      env: { ...process.env, PATH: nodeBin + ":" + process.env.PATH },
+      stdio: ["pipe", "pipe", "pipe"],
     });
     children.push(child);
     return child;
@@ -125,7 +128,7 @@ function connect(rootPath: string, remote: string, retryMs = 20, mode = 0o600) {
   cleanups.push(() => client.close());
   const events: PilotEvent[] = [];
   client.subscribe((event) => events.push(event));
-  return { forward, events, children, client };
+  return { forward, events, children, client, ssh };
 }
 
 it("validates the forwarded protocol and socket at use, then reconnects after SSH exits and removes the listener on quit", async () => {
@@ -175,7 +178,31 @@ it("validates the forwarded protocol and socket at use, then reconnects after SS
   expect(await client.post({ type: "bots" })).toMatchObject({ status: 503 });
 });
 
-it.each(["remote socket mode", "remote socket symlink", "remote state mode", "remote parent alias", "remote writable ancestor"])(
+function nodeWithDifferentStateOwner(bin: string, sameOwnerPaths: string[]) {
+  mkdirSync(bin, { mode: 0o700 });
+  symlinkSync(process.execPath, join(bin, "fixture-node"));
+  writeFileSync(join(bin, "node"),
+    '#!/bin/sh\nexec "${0%/*}/fixture-node" --require "${0%/*}/uid.cjs" "$@"\n', { mode: 0o700 });
+  // Keep the socket and fixture ancestors owned by the simulated user. The state directory keeps its real uid.
+  writeFileSync(join(bin, "uid.cjs"), `
+const fs = require("node:fs");
+const uid = process.getuid() + 1;
+process.getuid = () => uid;
+const sameOwnerPaths = new Set(${JSON.stringify(sameOwnerPaths)});
+const lstat = fs.lstatSync;
+fs.lstatSync = (path, ...args) => {
+  const stat = lstat(path, ...args);
+  if (sameOwnerPaths.has(path)) stat.uid = uid;
+  return stat;
+};
+`);
+  return bin;
+}
+
+it.each([
+  "remote socket mode", "remote socket symlink", "remote socket regular file",
+  "remote state mode", "remote state owner", "remote parent alias", "remote writable ancestor",
+])(
   "fails closed on %s before the HTTP capability probe", async (boundary) => {
     const base = root();
     const parent = join(base, "parent");
@@ -189,15 +216,26 @@ it.each(["remote socket mode", "remote socket symlink", "remote state mode", "re
       const real = join(state, "actual.sock");
       await serverAt(real, received);
       symlinkSync(real, path);
+    } else if (boundary === "remote socket regular file") {
+      writeFileSync(path, "keep", { mode: 0o600 });
+      chmodSync(path, 0o600);
     } else {
       await serverAt(path, received, boundary === "remote socket mode" ? 0o660 : 0o600);
     }
     if (boundary === "remote state mode") chmodSync(state, 0o750);
     if (boundary === "remote writable ancestor") chmodSync(parent, 0o777);
     if (boundary === "remote parent alias") symlinkSync(parent, alias);
-    const { forward, children, events } = connect(root(), boundary === "remote parent alias" ? join(alias, "state", "botling.sock") : path, 5_000);
-    const [code] = await once(children[0], "close");
+    const nodeBin = boundary === "remote state owner"
+      ? nodeWithDifferentStateOwner(join(base, "bin"), [path, parent, base])
+      : undefined;
+    const remote = boundary === "remote parent alias" ? join(alias, "state", "botling.sock") : path;
+    const { forward, children, events } = connect(root(), remote, 5_000, nodeBin);
+    const child = children[0];
+    let stderr = "";
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    const [code] = await Promise.race([once(child, "close"), once(child.stdout!, "data")]);
     expect(code).toBe(1);
+    expect(stderr).toBe("");
     expect(forward.available()).toBe(false);
     expect(events).not.toContainEqual({ type: "ready" });
     expect(received).not.toHaveBeenCalled();
@@ -205,3 +243,41 @@ it.each(["remote socket mode", "remote socket symlink", "remote state mode", "re
     expect(existsSync(dirname(forward.socketPath))).toBe(false);
   },
 );
+
+async function closeVerifiedChild(forward: ReturnType<typeof startSshForward>, child: ChildProcess) {
+  const closed = once(child, "close");
+  await Promise.race([once(child.stdout!, "data"), closed]);
+  expect(forward.available()).toBe(true);
+  child.stdin!.end();
+  expect(await closed).toEqual([0, null]);
+}
+
+it("preserves a regular file placed at the forward path after SSH exits", async () => {
+  const remote = join(root(), "botling.sock");
+  await serverAt(remote, vi.fn());
+  const { forward, children } = connect(root(), remote, 5_000);
+  await closeVerifiedChild(forward, children[0]);
+
+  writeFileSync(forward.socketPath, "keep", { flag: "wx", mode: 0o600 });
+  const directory = dirname(forward.socketPath);
+  const before = lstatSync(directory);
+  await forward.close();
+  expect(lstatSync(forward.socketPath).isFile()).toBe(true);
+  expect(lstatSync(directory).ino).toBe(before.ino);
+});
+
+it("does not retry when the forward directory was replaced after SSH exited", async () => {
+  const remote = join(root(), "botling.sock");
+  await serverAt(remote, vi.fn());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  cleanups.push(() => { vi.useRealTimers(); });
+  const retryMs = 20;
+  const { forward, children, ssh } = connect(root(), remote, retryMs);
+  await closeVerifiedChild(forward, children[0]);
+
+  const directory = dirname(forward.socketPath);
+  renameSync(directory, directory + "-retired");
+  mkdirSync(directory, { mode: 0o700 });
+  await vi.advanceTimersByTimeAsync(retryMs);
+  expect(ssh).toHaveBeenCalledTimes(1);
+});
