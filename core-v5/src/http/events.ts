@@ -24,12 +24,21 @@ export class Changes {
         wake?.()
       }
       this.#listeners.add(listener)
-      const heartbeat = setInterval(() => wake?.(), 15_000)
       stream.onAbort(() => wake?.())
       try {
         await stream.writeSSE({ event: 'ready', data: '{}' })
-        while (!stream.aborted && (principal.kind === 'local' || Date.now() < principal.expiresAt)) {
-          if (!pending.size && !refresh) await new Promise<void>((resolve) => { wake = resolve })
+        while (!stream.aborted) {
+          if (!pending.size && !refresh) {
+            const delay = principal.kind === 'local' ? 15_000 :
+              Math.min(15_000, Math.max(0, principal.expiresAt - Date.now()))
+            const idle = new Promise<void>((resolve) => { wake = resolve })
+            const timer = setTimeout(() => wake?.(), delay)
+            try {
+              await idle
+            } finally {
+              clearTimeout(timer)
+            }
+          }
           wake = undefined
           if (stream.aborted || (principal.kind === 'remote' && Date.now() >= principal.expiresAt)) break
           const projectIds = [...pending]
@@ -40,7 +49,6 @@ export class Changes {
         }
       } finally {
         this.#listeners.delete(listener)
-        clearInterval(heartbeat)
       }
     })
     response.headers.set('Cache-Control', 'no-store')

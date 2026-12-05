@@ -3,6 +3,19 @@ import { migrate } from 'drizzle-orm/node-sqlite/migrator'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { fileURLToPath } from 'node:url'
 
+export function tryLockState(path: string) {
+  const sqlite = new DatabaseSync(path)
+  try {
+    // Hold SQLite's writer lock until the daemon closes or the OS releases it on process exit.
+    sqlite.exec('BEGIN IMMEDIATE')
+    return () => sqlite.close()
+  } catch (error) {
+    sqlite.close()
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5) return undefined
+    throw error
+  }
+}
+
 export function openDatabase(path: string) {
   const sqlite = new DatabaseSync(path)
   try {

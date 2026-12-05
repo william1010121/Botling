@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest'
+import { setImmediate } from 'node:timers/promises'
+import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/db/init.ts'
-import { messages, projects } from '../src/db/schema.ts'
+import { messages, projects, workers } from '../src/db/schema.ts'
 import type { EngineAdapter, EngineSession } from '../src/engines/adapter.ts'
 import { WorkerManager } from '../src/workers/manager.ts'
 
@@ -42,6 +43,49 @@ test('a queued worker starts only after the previous session stops', async () =>
     expect(database.db.select().from(messages).all().map((message) => message.text)).toEqual(['1', '2'])
   } finally {
     exiting.resolve()
+    await manager.close()
+    database.close()
+  }
+})
+
+test('M20 keeps the next worker queued if stopping the previous session rejects', async () => {
+  const database = openDatabase(':memory:')
+  database.db.insert(projects).values({ id: 'demo', name: 'Demo' }).run()
+  const stopping = Promise.withResolvers<void>()
+  const exit = Promise.withResolvers<void>()
+  const failed = Promise.withResolvers<void>()
+  const start = vi.fn(async (): Promise<EngineSession> => ({
+    id: 'session',
+    async turn() { return { status: 'completed', text: 'discarded' } },
+    async interrupt() {},
+    async stop() {
+      stopping.resolve()
+      await exit.promise
+    },
+  }))
+  const manager = new WorkerManager(database.db, {
+    engine: 'mock',
+    start,
+    async resume() { throw new Error('Unexpected resume') },
+  }, () => {
+    if (database.db.select().from(workers).all().some((worker) => worker.status === 'failed')) failed.resolve()
+  })
+
+  try {
+    manager.dispatch('demo', 'a', 'first')
+    manager.dispatch('demo', 'b', 'second')
+    await stopping.promise
+    exit.reject(new Error('Could not confirm session exit'))
+    await failed.promise
+    // The completion callback has had a microtask turn to attempt scheduling.
+    await setImmediate()
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(database.db.select().from(workers).all()).toMatchObject([
+      { requestId: 'a', status: 'failed' }, { requestId: 'b', status: 'queued' },
+    ])
+    expect(database.db.select().from(messages).all()).toEqual([])
+  } finally {
+    exit.resolve()
     await manager.close()
     database.close()
   }

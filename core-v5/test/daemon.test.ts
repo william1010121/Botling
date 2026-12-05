@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
 import { workers } from '../src/db/schema.ts'
@@ -89,6 +90,85 @@ const bot = '/api/bots/demo'
 const readSnapshot = async (daemon: Daemon, token?: string) =>
   (await http(daemon, bot + '/snapshot', undefined, token)).json()
 
+test('restarts after a process dies and leaves its Unix socket behind', async () => {
+  const directory = stateDir()
+  const socketPath = join(directory, 'botling.sock')
+  const crashed = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import { startDaemon } from './src/daemon.ts'
+    await startDaemon({ stateDir: process.argv[1], port: 0 })
+    process.kill(process.pid, 'SIGKILL')
+  `, directory], { cwd: new URL('../', import.meta.url), timeout: 3_000 })
+  expect(crashed.error).toBeUndefined()
+  expect(crashed.signal).toBe('SIGKILL')
+  expect(lstatSync(socketPath).isSocket()).toBe(true)
+
+  const daemon = await start({ stateDir: directory })
+  expect((await socket(daemon, '/api/bots', { id: 'demo', name: 'Restarted' })).status).toBe(201)
+})
+
+test('refuses a second daemon and leaves the active worker and Unix socket intact', async () => {
+  const directory = stateDir()
+  const running = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<string>()
+  const daemon = await start({ stateDir: directory, engine: new MockEngineAdapter(() => {
+    running.resolve()
+    return release.promise
+  }) })
+  cleanups.push(() => release.resolve('finished'))
+  expect((await socket(daemon, '/api/bots', { id: 'demo', name: 'First' })).status).toBe(201)
+  expect((await http(daemon, bot + '/workers', { requestId: 'w', task: 'work' })).status).toBe(202)
+  await running.promise
+
+  await expect(start({ stateDir: directory })).rejects.toMatchObject({ code: 'EADDRINUSE' })
+  expect(await readSnapshot(daemon)).toMatchObject({ workers: [{ status: 'running' }] })
+  expect((await socket(daemon, '/api/bots', { id: 'other', name: 'Still active' })).status).toBe(201)
+})
+
+test('allows only one of two simultaneous starts for a fresh state directory', async () => {
+  const directory = stateDir()
+  const results = await Promise.allSettled([start({ stateDir: directory }), start({ stateDir: directory })])
+  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+  expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+    reason: { code: 'EADDRINUSE' },
+  })
+})
+
+test('refuses a non-socket file at the socket path', async () => {
+  const directory = stateDir()
+  const socketPath = join(directory, 'botling.sock')
+  writeFileSync(socketPath, 'keep')
+  await expect(start({ stateDir: directory })).rejects.toThrow('occupied by a non-socket file')
+  expect(lstatSync(socketPath).isFile()).toBe(true)
+})
+
+test('M22 refuses a state directory with mode 0755', async () => {
+  const directory = stateDir()
+  chmodSync(directory, 0o755)
+  await expect(start({ stateDir: directory })).rejects.toThrow('State directory must be private')
+  expect(existsSync(join(directory, 'core.sqlite'))).toBe(false)
+})
+
+test('M02 refuses duplicate Access subjects at startup', () => {
+  const grant = { subject: 'duplicate', projectIds: ['demo'], permissions: ['reply'] }
+  const child = spawnSync(process.execPath, ['src/daemon.ts'], {
+    cwd: new URL('../', import.meta.url),
+    encoding: 'utf8',
+    timeout: 3_000,
+    env: {
+      ...process.env,
+      BOTLING_STATE_DIR: stateDir(),
+      BOTLING_PORT: '0',
+      BOTLING_ACCESS_JSON: JSON.stringify({
+        issuer: 'https://fixture.cloudflareaccess.com', audience: 'phase-1',
+        grants: [grant, { ...grant, permissions: ['approve'] }],
+      }),
+    },
+  })
+  expect(child.error).toBeUndefined()
+  expect(child.status).toBe(1)
+  expect(child.stderr).toContain('Duplicate Access subject')
+})
+
 test('creates a project on Unix socket, dedupes concurrent loopback sends, streams changes and delivers a worker report', async () => {
   const gate = Promise.withResolvers<string>()
   const executeStarted = Promise.withResolvers<string>()
@@ -160,10 +240,18 @@ test('persists project, deduplication and terminal worker states across daemon r
   }
 
   const executed: string[] = []
-  const second = await start({ stateDir: directory, engine: new MockEngineAdapter((prompt) => {
+  const engine = new MockEngineAdapter((prompt) => {
     executed.push(prompt)
     return 'Recovered queue'
-  }) })
+  })
+  const startSession = engine.start.bind(engine)
+  const socketAtRecovery: boolean[] = []
+  vi.spyOn(engine, 'start').mockImplementation((options) => {
+    socketAtRecovery.push(existsSync(first.socketPath))
+    return startSession(options)
+  })
+  const second = await start({ stateDir: directory, engine })
+  expect(socketAtRecovery).toEqual([false])
   const replay = await http(second, bot + '/messages', input)
   expect(replay.status).toBe(200)
   expect(await replay.json()).toEqual(message)
@@ -203,6 +291,7 @@ test('Access enforces JWT claims, projects, stored card kind and version, with s
     grants: [
       { subject: 'replier', projectIds: ['demo'], permissions: ['reply'] },
       { subject: 'approver', projectIds: ['demo'], permissions: ['approve'] },
+      { subject: 'second-approver', projectIds: ['demo'], permissions: ['approve'] },
       { subject: 'other', projectIds: ['other'], permissions: ['reply', 'approve'] },
     ],
   }, jwks)
@@ -225,6 +314,7 @@ test('Access enforces JWT claims, projects, stored card kind and version, with s
   const reply = await jwt('replier')
   const approve = await jwt('approver')
   const other = await jwt('other')
+  const secondApprover = await jwt('second-approver')
   expect((await http(daemon, '/api/bots', { id: 'demo', name: 'Remote' }, reply)).status).toBe(403)
   expect((await socket(daemon, '/api/bots', { id: 'demo', name: 'Remote' })).status).toBe(201)
   expect((await socket(daemon, '/api/bots', { id: 'other', name: 'Private' })).status).toBe(201)
@@ -263,7 +353,33 @@ test('Access enforces JWT claims, projects, stored card kind and version, with s
     expect(result.status).toBe(200)
     expect(await result.json()).toEqual({ version: 2 })
   }
+  // M14: the other actor can resolve this kind of card, but cannot replay its resolution.
+  const secondCard = await socket(daemon, bot + '/approvals', { kind: 'approve', prompt: 'Another decision?' })
+  expect(secondCard.status).toBe(201)
+  expect((await http(daemon, cardPath(secondCard.body as { id: string }), yes, secondApprover)).status).toBe(200)
+  expect((await http(daemon, approvalPath, yes, secondApprover)).status).toBe(409)
+  // M16: even the original actor needs the original request version.
+  expect((await http(daemon, approvalPath, { ...yes, version: 2 }, approve)).status).toBe(409)
   expect((await http(daemon, approvalPath, { ...yes, decision: 'deny' }, approve)).status).toBe(409)
   expect((await http(daemon, replyPath, answer, reply)).status).toBe(200)
   expect((await readSnapshot(daemon, reply)).approvals).toEqual([])
+})
+
+test('M12/M13 closes an idle Access event stream when its JWT expires', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256')
+  const keys = createLocalJWKSet({ keys: [{ ...await exportJWK(publicKey), kid: 'fixture' }] })
+  const issuer = 'https://fixture.cloudflareaccess.com'
+  const audience = 'phase-1'
+  const access = cloudflareAccess({
+    issuer, audience, grants: [{ subject: 'reader', projectIds: ['demo'], permissions: [] }],
+  }, keys)
+  const daemon = await start({ access })
+  const expires = Math.ceil(Date.now() / 1_000) + 1
+  const token = await new SignJWT({ type: 'app' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setSubject('reader')
+    .setIssuer(issuer).setAudience(audience).setExpirationTime(expires).sign(privateKey)
+  const next = await subscribe(daemon, token)
+  expect(await next()).toMatchObject({ event: 'ready' })
+  await expect(next()).rejects.toThrow('SSE closed')
+  expect(Date.now()).toBeGreaterThanOrEqual(expires * 1_000)
 })

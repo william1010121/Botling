@@ -1,7 +1,8 @@
 import { getRequestListener } from '@hono/node-server'
 import { once } from 'node:events'
-import { lstatSync } from 'node:fs'
+import { lstatSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createConnection } from 'node:net'
 import { dirname } from 'node:path'
 import type { createApp } from './app.ts'
 
@@ -12,9 +13,42 @@ export function checkPrivateDirectory(path: string) {
   }
 }
 
+export function socketInUse() {
+  return Object.assign(new Error('State socket is already in use'), { code: 'EADDRINUSE' })
+}
+
+export async function prepareSocket(path: string) {
+  const directory = dirname(path)
+  checkPrivateDirectory(directory)
+  const existing = lstatSync(path, { throwIfNoEntry: false })
+  let stale: typeof existing
+  if (existing) {
+    if (!existing.isSocket()) throw new Error('State socket path is occupied by a non-socket file')
+    const probe = createConnection(path)
+    try {
+      await once(probe, 'connect')
+      throw socketInUse()
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error)) throw error
+      if (error.code === 'ECONNREFUSED') stale = existing
+      else if (error.code !== 'ENOENT') throw error
+    } finally {
+      probe.destroy()
+    }
+  }
+
+  return () => {
+    checkPrivateDirectory(directory)
+    const current = lstatSync(path, { throwIfNoEntry: false })
+    if (!current) return
+    if (!stale || !current.isSocket() || current.dev !== stale.dev || current.ino !== stale.ino ||
+      current.ctimeMs !== stale.ctimeMs) throw socketInUse()
+    unlinkSync(path)
+  }
+}
+
 export async function listen(app: ReturnType<typeof createApp>, address: { port: number } | { path: string }) {
   const transport = 'path' in address ? 'socket' : 'loopback'
-  if ('path' in address) checkPrivateDirectory(dirname(address.path))
   const server = createServer(getRequestListener(
     (request) => app.fetch(request, { transport }),
     { overrideGlobalObjects: false },

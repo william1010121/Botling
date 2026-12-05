@@ -41,9 +41,11 @@ export function cloudflareAccess(input: AccessConfig, keys?: JWTVerifyGetKey): A
 }
 
 export function canRead(principal: Principal, projectId: string) {
-  return principal.kind === 'local' || (Date.now() < principal.expiresAt && principal.grant.projectIds.includes(projectId))
+  return principal.kind === 'local' ||
+    (Date.now() < principal.expiresAt && principal.grant.projectIds.includes(projectId))
 }
 
 export function canAct(principal: Principal, projectId: string, permission: 'reply' | 'approve') {
-  return principal.kind === 'local' || (canRead(principal, projectId) && principal.grant.permissions.includes(permission))
+  return principal.kind === 'local' ||
+    (canRead(principal, projectId) && principal.grant.permissions.includes(permission))
 }

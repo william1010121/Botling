@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
 
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
@@ -12,7 +12,7 @@ export const workers = sqliteTable('workers', {
   task: text().notNull(),
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
-})
+}, (table) => [unique().on(table.projectId, table.requestId)])
 
 export const messages = sqliteTable('messages', {
   id: integer().primaryKey(),
