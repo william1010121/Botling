@@ -70,7 +70,11 @@ test('legacy diagram mode renders offline font-subset SVG', async () => {
   const output = join(dir, 'sequence.svg')
   const { stdout } = await build('--diagram', definition, output)
   expect(JSON.parse(stdout)).toMatchObject({ ok: true, kind: 'sequence' })
-  expect(readFileSync(output, 'utf8')).toContain('讀取')
+  const svg = readFileSync(output, 'utf8')
+  expect(svg).toContain('讀取')
+  const style = svg.match(/<style>([\s\S]*?)<\/style>/)?.[1]
+  expect(style).toContain('.sq-svg .sq-ab{')
+  expect(style).toContain('@font-face{font-family:"Report WenKai"')
 })
 
 const chrome = process.env.BOTLING_REPORT_CHROMIUM ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'

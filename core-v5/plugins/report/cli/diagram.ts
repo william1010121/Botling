@@ -508,3 +508,10 @@ export function renderDiagram(raw: unknown, { chatGrid = false } = {}): DiagramR
   }
   throw new Error("cannot determine diagram kind: provide nodes/edges (flowchart) or actors/messages (sequence)");
 }
+
+/** Render a diagram spec with the styles required by a standalone SVG. */
+export function renderStandaloneDiagram(raw: unknown): DiagramResult {
+  const result = renderDiagram(raw);
+  const css = DIAGRAM_CSS + handwritingCss(result.svg) + mathCss(result.svg);
+  return { ...result, svg: result.svg.replace(/^(<svg[^>]*>)/, (_tag, open) => `${open}<style>${css}</style>`) };
+}

@@ -10,7 +10,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildReport, readLocalReportFile, type BuildReportOptions } from "./build-report";
-import { renderDiagram } from "./diagram";
+import { renderStandaloneDiagram } from "./diagram";
 
 export const USAGE =
   "Usage: <report command> body.html /abs/path/artifacts/report.html [--shell shell.html] [--strict] [--json]" +
@@ -165,7 +165,7 @@ export async function runCli(
       if (!input || extra.length > 0) throw new Error(USAGE);
       const source = readLocalReportFile(input, "diagram", 512 * 1024);
       if (!source.bytes) throw new Error(source.error ?? "Diagram input unavailable");
-      const rendered = renderDiagram(JSON.parse(source.bytes.toString("utf8")));
+      const rendered = renderStandaloneDiagram(JSON.parse(source.bytes.toString("utf8")));
       if (output) {
         const written = writeFileAtomicSafe(output, rendered.svg, [".svg", ".html"]);
         if (parsed.json) {
