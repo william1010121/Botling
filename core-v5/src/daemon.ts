@@ -20,7 +20,7 @@ import { WorkerManager } from './workers/manager.ts'
 
 type Options = {
   stateDir: string
-  port: number
+  port: number | null
   engine?: EngineAdapter
   engines?: readonly EngineAdapter[]
   defaultEngine?: Engine
@@ -84,10 +84,14 @@ async function runDaemon(databasePath: string, socketPath: string,
       ...pluginRoots,
     }, stateDir, warn)
     if (rejected.length) warn()
-    const http = await listen(app.fetch, { port })
-    servers.push(http)
-    const address = http.address()
-    if (!address || typeof address === 'string') throw new Error('Loopback listener unavailable')
+    let productPort: number | null = null
+    if (port !== null) {
+      const http = await listen(app.fetch, { port })
+      servers.push(http)
+      const address = http.address()
+      if (!address || typeof address === 'string') throw new Error('Loopback listener unavailable')
+      productPort = address.port
+    }
     const toolsHttp = await listen((request) => new URL(request.url).pathname === '/mcp'
       ? mcp.handle(request) : new Response(null, { status: 404 }), { port: 0 })
     servers.push(toolsHttp)
@@ -96,7 +100,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     mcp.listen(toolsAddress.port)
     workers.recover()
     servers.push(await listen(app.fetch, { path: socketPath }))
-    return { socketPath, port: address.port, plugins, coordinatorMcp, close }
+    return { socketPath, port: productPort, plugins, coordinatorMcp, close }
   } catch (error) {
     try {
       await close()
@@ -131,14 +135,31 @@ if (import.meta.main) {
       const result = await pluginCli(join(stateDir, 'botling.sock'), process.argv.slice(3))
       process.stdout.write(result + (result.endsWith('\n') ? '' : '\n'))
     } else {
-      const access = accessFromEnv()
-      const port = Number(process.env.BOTLING_PORT ?? '4177')
-      const daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE,
-        pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } })
-      console.log(`Botling core listening on 127.0.0.1:${daemon.port}`)
-      const close = () => { void daemon.close().catch(() => { process.exitCode = 1 }) }
+      const desktop = process.argv[2] === '--desktop'
+      if (desktop && !process.env.BOTLING_STATE_DIR) throw new Error('Desktop mode requires a state directory')
+      const port = desktop ? null : Number(process.env.BOTLING_PORT ?? '4177')
+      const access = desktop ? undefined : accessFromEnv()
+      let stopping = false
+      let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined
+      const close = () => {
+        stopping = true
+        if (desktop) process.stdin.pause()
+        void daemon?.close().catch(() => { process.exitCode = 1 })
+      }
       process.once('SIGTERM', close)
       process.once('SIGINT', close)
+      if (desktop) {
+        process.stdin.once('end', close)
+        process.stdin.resume()
+      }
+      daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE,
+        pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } }).catch((error) => {
+        close()
+        throw error
+      })
+      if (stopping) close()
+      else console.log(daemon.port === null ? 'Botling core listening on Unix socket'
+        : `Botling core listening on 127.0.0.1:${daemon.port}`)
     }
   } catch (error) {
     console.error('Botling core command failed:', JSON.stringify(startupMessage(error)))

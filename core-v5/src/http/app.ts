@@ -71,6 +71,11 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return row
   }
 
+  app.get('/api/capabilities', (c) => {
+    if (c.env.transport !== 'socket') throw new HTTPException(404)
+    return c.json({ desktopProtocol: 1 })
+  })
+
   app.get('/api/bots', (c) => {
     const principal = c.get('principal')
     const ids = principal.kind === 'remote'

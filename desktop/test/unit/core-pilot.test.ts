@@ -1,0 +1,268 @@
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { pilotPage } from "../../src/contract/pilot-wire";
+import type { PilotBridge, PilotInput } from "../../src/contract/pilot";
+import { runMainV3 } from "../../src/main-v3/main";
+import { pilotIpc } from "../../src/main-v3/pilot/ipc";
+import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pilot/paths";
+import { sidecarSpec } from "../../src/main-v3/pilot/sidecar";
+import { PilotSocket } from "../../src/main-v3/pilot/socket";
+import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+function directory() {
+  const path = mkdtempSync("/tmp/btl-pilot-test-");
+  cleanups.push(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+
+it("opts in only through the pilot flag or explicit env and preserves headless/default routing", async () => {
+  const loadWindowMain = vi.fn();
+  const loadPilotMain = vi.fn(async () => undefined);
+  const runServerCli = vi.fn(async () => undefined);
+  const deps = { loadWindowMain, loadPilotMain, runServerCli };
+  await runMainV3({ ...deps, argv: ["app"], env: { BOTLING_CORE_V5: "0" } });
+  expect(loadWindowMain).toHaveBeenCalledTimes(1);
+  expect(loadPilotMain).not.toHaveBeenCalled();
+  await runMainV3({ ...deps, argv: ["app", "--core-v5"], env: {} });
+  await runMainV3({ ...deps, argv: ["app"], env: { BOTLING_CORE_V5: "1" } });
+  await runMainV3({ ...deps, argv: ["app", "--botlingd", "start"], env: { BOTLING_CORE_V5: "1" } });
+  expect(loadPilotMain).toHaveBeenCalledTimes(2);
+  expect(loadWindowMain).toHaveBeenCalledTimes(1);
+  expect(runServerCli).toHaveBeenCalledWith(["start"], expect.any(Object));
+});
+
+it("isolates bundle, profile, singleton, socket, workspace and sidecar environment from daily data", () => {
+  const require = createRequire(import.meta.url);
+  const daily = require("../../electron-builder.config.cjs");
+  const pilot = require("../../electron-builder.pilot.cjs");
+  expect(pilot.appId).not.toBe(daily.appId);
+  expect(pilot.extraMetadata.main).not.toBe(daily.extraMetadata.main);
+  const entry = resolve(__dirname, "../..", pilot.extraMetadata.main);
+  const out = resolve(dirname(entry), "..");
+  for (const file of [entry, ...["preload/pilot.cjs", "pilot/index.html", "pilot/index.js", "pilot/index.css"]
+    .map((file) => join(out, file))]) expect(existsSync(file), file).toBe(true);
+
+  const root = directory();
+  const dailyProfile = join(root, "daily");
+  mkdirSync(dailyProfile);
+  const serverDb = join(dailyProfile, "server.db");
+  writeFileSync(serverDb, "sentinel");
+  const dirs = pilotDirs(join(root, "pilot"));
+  const paths = new Map<string, string>();
+  const configure = {
+    setName: vi.fn(), setPath: (name: string, path: string) => { paths.set(name, path); },
+    requestSingleInstanceLock: vi.fn(() => {
+      expect(paths.get("userData")).toBe(dirs.profile);
+      expect(paths.get("sessionData")).toBe(dirs.profile);
+      return true;
+    }),
+  };
+  expect(claimPilotProfile(configure, dirs.profile)).toBe(true);
+  expect(configure.setName).toHaveBeenCalledWith("Botling Core Pilot");
+  expect(configure.requestSingleInstanceLock).toHaveBeenCalledTimes(1);
+  const socket = pilotSocket(dirs.state);
+  expect(Buffer.byteLength(socket)).toBeLessThan(104);
+  expect(socket).not.toBe(join(dailyProfile, "botling.sock"));
+  expect(sidecarSpec({
+    BOTLING_DATA_DIR: dailyProfile, BOTLING_SERVER_SOCKET: join(dailyProfile, "botling.sock"),
+    BOTLING_PLUGIN_DEV_DIR: dailyProfile, BOTLING_ACCESS_JSON: "ignored",
+    BOTLING_CORE_V5_NODE: "/some/node", NODE_OPTIONS: "--require=file", ELECTRON_RUN_AS_NODE: "1", PATH: "/bin",
+  }, "/checkout/core-v5", dirs)).toEqual({
+    program: "/some/node", args: ["/checkout/core-v5/src/daemon.ts", "--desktop"], cwd: dirs.workspace,
+    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace },
+  });
+  expect(readFileSync(serverDb, "utf8")).toBe("sentinel");
+});
+
+it("rejects aliased, shared, relative and UTF-8 overlong state paths", () => {
+  const root = directory();
+  const alias = join(root, "alias");
+  symlinkSync(root, alias);
+  expect(() => pilotSocket(alias)).toThrow(/private/);
+  expect(() => pilotSocket("relative")).toThrow(/absolute/);
+  const wide = join(root, "界".repeat(30));
+  mkdirSync(wide, { mode: 0o700 });
+  expect(() => pilotSocket(wide)).toThrow(/104 bytes/);
+  chmodSync(wide, 0o755);
+  expect(() => pilotSocket(wide)).toThrow(/private/);
+});
+
+it("limits requests and subscriptions to the pilot window's current top frame", async () => {
+  const frame = { url: pilotPage };
+  const sender = { id: 17, mainFrame: frame };
+  const post = vi.fn(async () => ({ ok: true as const, value: [] }));
+  const connect = vi.fn();
+  const ipc = pilotIpc(17, { post }, connect);
+  for (const bad of [
+    { sender, senderFrame: null },
+    { sender, senderFrame: { ...frame } },
+    { sender: { id: 99, mainFrame: frame }, senderFrame: frame },
+    { sender: { id: 17, mainFrame: { url: pilotPage + "-other" } }, senderFrame: { url: pilotPage + "-other" } },
+  ]) {
+    await expect(ipc.post(bad, { type: "bots" })).resolves.toEqual({ ok: false, status: 403 });
+    expect(() => ipc.connect(bad)).toThrow();
+  }
+  expect(post).not.toHaveBeenCalled();
+  expect(connect).not.toHaveBeenCalled();
+  await expect(ipc.post({ sender, senderFrame: frame }, { type: "bots" })).resolves.toMatchObject({ ok: true });
+  ipc.connect({ sender, senderFrame: frame });
+  expect(connect).toHaveBeenCalledTimes(1);
+});
+
+function json(response: ServerResponse, value: unknown, status = 200) {
+  response.writeHead(status, { "Content-Type": "application/json" });
+  response.end(JSON.stringify(value));
+}
+
+async function fixture(path: string, handler: (req: IncomingMessage, res: ServerResponse) => void) {
+  const server = createServer(handler);
+  server.listen(path);
+  await once(server, "listening");
+  let closing: Promise<void> | undefined;
+  function close() {
+    return closing ??= new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    });
+  }
+  cleanups.push(close);
+  return close;
+}
+
+const project = { id: "constructor", name: "Pilot fixture" };
+function snapshot(messages: { id: number; role: "user"; text: string }[] = []) {
+  return { project, messages, workers: [], approvals: [], nextBefore: null, halted: false, permissions: { reply: true, approve: true } };
+}
+
+it("replays the same message body after losing a reply and refreshes the selected snapshot and plugins on reconnection", async () => {
+  const path = pilotSocket(directory());
+  const calls: { host?: string; url?: string; method?: string }[] = [];
+  const payloads: { requestId: string; text: string }[] = [];
+  const rows: { id: number; role: "user"; text: string }[] = [];
+  let version = "1.0.0";
+  let daemonProtocol = 1;
+  function handler(req: IncomingMessage, res: ServerResponse) {
+    calls.push({ host: req.headers.host, url: req.url, method: req.method });
+    switch (req.url) {
+      case "/api/capabilities": return json(res, { desktopProtocol: daemonProtocol });
+      case "/api/events":
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write("event: ready\r\n");
+        res.write("data: {}\r\n\r\n");
+        return;
+      case "/api/bots": return json(res, [project]);
+      case "/api/plugins": return json(res, [{ pluginId: "fixture", revision: version, version }]);
+      case "/api/bots/constructor/snapshot": return json(res, snapshot(rows));
+      case "/api/bots/constructor/messages": {
+        const chunks: Buffer[] = [];
+        req.on("data", (value: Buffer) => chunks.push(value));
+        req.on("end", () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          const prior = payloads.find(({ requestId }) => requestId === body.requestId);
+          payloads.push(body);
+          if (prior) json(res, rows[0], 200);
+          else {
+            rows.push({ id: 1, role: "user", text: body.text });
+            res.destroy();
+          }
+        });
+        return;
+      }
+      default: return json(res, {}, 404);
+    }
+  }
+
+  const stop = await fixture(path, handler);
+  const client = new PilotSocket(path, 5);
+  cleanups.push(() => client.close());
+  let receive: Parameters<PilotBridge["subscribe"]>[0] = () => undefined;
+  const model = new PilotModel({
+    post: (input) => client.post(input),
+    subscribe(listener) { receive = listener; return () => undefined; },
+    connect: async () => client.subscribe((event) => receive(event)),
+  });
+  const writes = new PilotWrites(model);
+  model.connect();
+  await vi.waitFor(() => expect(model.get().snapshot?.project).toEqual(project));
+  expect(model.get().plugins[0]?.version).toBe("1.0.0");
+  const beforeBad = calls.length;
+  for (const invalid of [
+    { type: "snapshot", id: "../bots" },
+    { type: "snapshot", id: project.id, before: 0 },
+    { type: "send", id: project.id, text: "x" },
+    { type: "send", id: project.id, requestId: "invalid", text: "a\u0000b" },
+    { type: "send", id: project.id, requestId: "invalid", text: "\uD801" },
+    { type: "bots", socketPath: "/tmp/daily.sock", method: "POST", headers: { Host: "other" } },
+    { type: "decide", id: project.id, decision: { kind: "approve", version: 0, decision: "allow" } },
+  ]) await expect(client.post(invalid)).resolves.toEqual({ ok: false, status: 400 });
+  expect(calls.slice(beforeBad).every(({ method }) => method === "GET")).toBe(true);
+
+  const text = ("\u0001\n中😀").repeat(1638) + "中\u0001";
+  expect(text.length).toBe(8192);
+  const input = { type: "send", id: project.id, requestId: "__proto__", text } satisfies PilotInput;
+  const first = writes.run("send", () => input);
+  await expect(writes.run("send", () => input)).resolves.toBeUndefined();
+  await expect(first).resolves.toEqual({ ok: false, status: 503 });
+  expect(writes.pending("send")).toEqual(input);
+  await expect(writes.run("send", () => { throw new Error("retry replaced its request"); })).resolves.toMatchObject({ ok: true });
+  expect(payloads).toEqual([{ requestId: "__proto__", text }, { requestId: "__proto__", text }]);
+  expect(rows).toHaveLength(1);
+  expect(calls.every(({ host }) => host === "localhost")).toBe(true);
+
+  await stop();
+  await vi.waitFor(() => expect(model.get().online).toBe(false));
+  rows.push({ id: 2, role: "user", text: "written while disconnected" });
+  version = "2.0.0";
+  daemonProtocol = 9;
+  await fixture(path, handler);
+  const probes = calls.filter(({ url }) => url === "/api/capabilities").length;
+  await vi.waitFor(() => expect(calls.filter(({ url }) => url === "/api/capabilities").length).toBeGreaterThan(probes));
+  expect(model.get().online).toBe(false);
+  await expect(client.post(input)).resolves.toEqual({ ok: false, status: 503 });
+  daemonProtocol = 1;
+  await vi.waitFor(() => {
+    expect(model.get().online).toBe(true);
+    expect(model.get().snapshot?.messages.at(-1)?.text).toBe("written while disconnected");
+    expect(model.get().plugins[0]?.version).toBe("2.0.0");
+  });
+});
+
+it("does not apply a snapshot from an earlier project selection", async () => {
+  const next = { id: "next", name: "Next project" };
+  const held = Promise.withResolvers<{ ok: true; value: ReturnType<typeof snapshot> }>();
+  const started = Promise.withResolvers<void>();
+  let receive: Parameters<PilotBridge["subscribe"]>[0] = () => undefined;
+  const model = new PilotModel({
+    async post(input) {
+      if (input.type === "bots") return { ok: true, value: [project, next] };
+      if (input.type === "plugins") return { ok: true, value: [] };
+      if (input.type === "snapshot" && input.id === project.id) {
+        started.resolve();
+        return held.promise;
+      }
+      return { ok: true, value: { ...snapshot(), project: next } };
+    },
+    subscribe(listener) { receive = listener; return () => undefined; },
+    connect: async () => receive({ type: "ready" }),
+  });
+  const selected: string[] = [];
+  model.listen(() => {
+    const shown = model.get().snapshot?.project.id;
+    if (shown) selected.push(shown);
+  });
+  model.connect();
+  await started.promise;
+  model.select(next.id);
+  held.resolve({ ok: true, value: snapshot() });
+  await vi.waitFor(() => expect(model.get().snapshot?.project).toEqual(next));
+  expect(new Set(selected)).toEqual(new Set([next.id]));
+});

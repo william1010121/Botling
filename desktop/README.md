@@ -12,6 +12,37 @@ that used to fill this file are in [`docs/history.md`](../docs/history.md); how 
 shared character art is in `desktop/assets/avatars-static`. Web/src is *bundled from source* into the desktop's chat frame
 (its packages come from `desktop/node_modules`); `Web/src/contract.json` is read (for the shared `ccb.save` limit), never written.
 
+## Core desktop pilot
+
+From the checkout, install the isolated daemon's dependencies and launch the pilot:
+
+```sh
+npm ci --prefix core-v5
+cd desktop
+npm run build
+npm start -- --core-v5
+```
+
+`BOTLING_CORE_V5=1` is equivalent to the flag. The pilot uses separate Electron
+user data, session data and a single-instance lock under `/tmp/botling-pilot-<uid>`.
+Its private `state/` holds the Unix socket, SQLite database and installed plugins.
+App-managed workers run in `workspace/`. The OS may clean these temporary directories.
+
+The launcher starts Node 24.2+ from PATH, or from `BOTLING_CORE_V5_NODE`. Use
+`BOTLING_CORE_V5_ROOT` for an alternate core-v5 checkout with dependencies installed.
+The Electron app closes its own daemon on exit. The daemon serves product APIs over
+the Unix socket and keeps the separate loopback MCP listener. If an independently
+managed daemon is already running against a private pilot fixture directory, launch with
+`BOTLING_CORE_V5_EXTERNAL_STATE=/absolute/private/fixture` to use its `botling.sock`.
+Use a separate test workspace and state for that daemon. The app leaves its lifecycle
+to its operator.
+
+`electron-builder.pilot.cjs` defines the optional **Botling Core Pilot** bundle ID
+and separate output directory. This bundle requires the explicit opt-in and an
+accessible core checkout via `BOTLING_CORE_V5_ROOT`. The pilot appends plain text,
+lists plugin manifests and exposes manual worker dispatch and pending approvals.
+Coordinator turns and plugin frames are scheduled for later cutover phases.
+
 ## Removed features
 
 Temporary teams (the `<team>` tag, `core/teams.ts`, the built-in `ccb-teams` plugin, the Now card's team

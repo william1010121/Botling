@@ -1,7 +1,9 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { z } from 'zod'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -49,12 +51,14 @@ function http(daemon: Daemon, path: string, input?: unknown, token?: string) {
   })
 }
 
-function socket(daemon: Daemon, path: string, input: unknown, host = 'localhost') {
+function socket(daemon: Daemon, path: string, input?: unknown, host = 'localhost') {
   return new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
     const payload = JSON.stringify(input)
     const req = request({
-      socketPath: daemon.socketPath, path, method: 'POST', signal: AbortSignal.timeout(4_000),
-      headers: { host, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+      socketPath: daemon.socketPath, path, method: payload === undefined ? 'GET' : 'POST',
+      signal: AbortSignal.timeout(4_000),
+      headers: { host, ...payload === undefined ? {} :
+        { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
     }, async (response) => {
       try {
         response.setEncoding('utf8')
@@ -225,6 +229,55 @@ test('creates a project on Unix socket, dedupes concurrent loopback sends, strea
   const replay = await http(daemon, bot + '/workers', task)
   expect(replay.status).toBe(200)
   expect(await replay.json()).toMatchObject({ id: worker.id, status: 'completed' })
+})
+
+test('serves desktop capabilities and persistent writes on the Unix socket with product HTTP disabled', async () => {
+  const dir = stateDir()
+  const desktop = await start({ stateDir: dir, port: null })
+  const daily = await start()
+  expect(desktop.port).toBeNull()
+  expect(await socket(desktop, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1 } })
+  expect((await http(daily, '/api/capabilities')).status).toBe(404)
+  expect(await socket(desktop, '/api/bots', { id: 'demo', name: 'Pilot' })).toMatchObject({ status: 201 })
+  expect(await socket(daily, '/api/bots')).toEqual({ status: 200, body: [] })
+  const input = { requestId: '__proto__', text: '\u0001'.repeat(8192) }
+  const original = await socket(desktop, bot + '/messages', input)
+  expect(original.status).toBe(201)
+  await desktop.close()
+
+  const reopened = await start({ stateDir: dir, port: null })
+  expect(await socket(reopened, bot + '/messages', input)).toEqual({ status: 200, body: original.body })
+  expect(await socket(reopened, bot + '/snapshot')).toMatchObject({ body: { messages: [original.body] } })
+  const { connection: grant } = reopened.coordinatorMcp('demo')
+  const client = new Client({ name: 'desktop-pilot-test', version: '1.0.0' })
+  await client.connect(new StreamableHTTPClientTransport(grant.url, {
+    requestInit: { headers: { Authorization: `Bearer ${grant.token}` } },
+  }))
+  try {
+    expect((await client.listTools()).tools.map(({ name }) => name)).toContain('app_handoff')
+  } finally {
+    await client.close()
+  }
+})
+
+test('runs the desktop CLI sidecar until its parent closes stdin', async () => {
+  const dir = stateDir()
+  const child = spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
+    cwd: new URL('../', import.meta.url),
+    env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_PORT: 'invalid-in-desktop-mode' },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  const closed = once(child, 'close')
+  cleanups.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await closed
+  })
+  const output = createInterface({ input: child.stdout })
+  expect(await Promise.race([once(output, 'line'), closed])).toEqual(['Botling core listening on Unix socket'])
+  expect(lstatSync(join(dir, 'botling.sock')).isSocket()).toBe(true)
+  child.stdin.end()
+  expect(await closed).toEqual([0, null])
+  expect(existsSync(join(dir, 'botling.sock'))).toBe(false)
 })
 
 test('persists project, deduplication and terminal worker states across daemon restart', async () => {

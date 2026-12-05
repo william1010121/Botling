@@ -1,0 +1,28 @@
+@import "../../../../Web/src/tokens.css";
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 14px system-ui, sans-serif; }
+#root { display: grid; grid-template-columns: minmax(150px, 22%) minmax(0, 1fr); height: 100vh; }
+aside { background: var(--side); border-right: 1px solid var(--line); padding: 16px 12px; overflow: auto; }
+main { min-width: 0; display: flex; flex-direction: column; padding: 0 18px 16px; overflow: auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
+header span, summary { color: var(--muted); }
+article, details { overflow-wrap: anywhere; }
+details { margin-block: 12px; }
+summary { cursor: pointer; }
+button, input, textarea, select {
+  font: inherit; color: var(--text); background: var(--bubble); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 8px; min-width: 0; max-width: 100%;
+}
+button:disabled { opacity: .5; }
+button:not(:disabled), select { cursor: pointer; }
+textarea { width: 100%; resize: vertical; }
+.project-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.project-picker select { flex: 1; }
+.project-picker input { width: 100%; margin-bottom: 6px; }
+.messages { flex: 1; min-height: 90px; overflow: auto; }
+.messages article, .work article { margin: 6px 0; padding: 8px 12px; border-radius: 8px; background: var(--bubble); white-space: pre-wrap; }
+.messages .user { background: var(--user-bubble); }
+.work { max-height: 55%; overflow: auto; }
+.actions { display: flex; justify-content: flex-end; gap: 6px; }
+.error { color: var(--error); padding: 5px 0; }

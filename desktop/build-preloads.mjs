@@ -9,7 +9,11 @@ import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
-export const PRELOADS = { "preload.cjs": "src/preload/preload.ts", "editor-host.cjs": "src/preload/editor-host.ts" };
+export const PRELOADS = {
+  "preload.cjs": "src/preload/preload.ts",
+  "editor-host.cjs": "src/preload/editor-host.ts",
+  "pilot.cjs": "src/preload/pilot.ts",
+};
 export async function buildPreloads({ root = desktopRoot, outdir = join(root, "out/preload") } = {}) {
   root = resolve(root);
   outdir = resolve(outdir);

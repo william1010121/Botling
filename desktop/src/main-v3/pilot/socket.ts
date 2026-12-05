@@ -1,0 +1,184 @@
+import { lstatSync } from "node:fs";
+import { dirname } from "node:path";
+import { request, type ClientRequest, type IncomingMessage } from "node:http";
+import { z } from "zod";
+import { pilotInput, pilotBots, pilotPlugins, pilotSnapshot, type PilotInput, type PilotEvent, type PilotResult } from "../../contract/pilot";
+
+const timeout = 10_000;
+const bodyLimit = 64 * 1024;
+const responseLimit = 8 * 1024 * 1024;
+const eventLimit = 64 * 1024;
+import { privateDirectory } from "./paths";
+
+const capabilities = z.object({ desktopProtocol: z.literal(1) });
+const changed = z.object({ projectIds: z.array(z.string()).max(128) });
+
+function route(input: PilotInput): [path: string, data?: object] {
+  switch (input.type) {
+    case "bots": return ["/api/bots"];
+    case "plugins": return ["/api/plugins"];
+    case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
+    case "create": return ["/api/bots", { id: input.id, name: input.name }];
+    case "send": return [`/api/bots/${input.id}/messages`, { requestId: input.requestId, text: input.text }];
+    case "dispatch": return [`/api/bots/${input.id}/workers`, { requestId: input.requestId, task: input.task, engine: input.engine }];
+    case "decide": return [`/api/approvals/${input.id}`, input.decision];
+  }
+}
+
+function readResult(input: PilotInput, result: PilotResult): PilotResult {
+  if (!result.ok) return result;
+  if (input.type === "snapshot") {
+    const parsed = pilotSnapshot.safeParse(result.value);
+    if (!parsed.success || parsed.data.project.id !== input.id) return { ok: false, status: 502 };
+    return { ok: true, value: parsed.data };
+  }
+  const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins : undefined;
+  if (!schema) return { ok: true, value: null };
+  const parsed = schema.safeParse(result.value);
+  return parsed.success ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
+}
+
+export class PilotSocket {
+  readonly #lifetime = new AbortController();
+  #ready = false;
+  #stream?: ClientRequest;
+  #retry?: ReturnType<typeof setTimeout>;
+
+  constructor(private readonly socketPath: string, private readonly retryMs = 500) {}
+
+  #isSocket(): boolean {
+    try {
+      const dir = dirname(this.socketPath);
+      if (privateDirectory(dir) !== dir) return false;
+      const socket = lstatSync(this.socketPath);
+      return socket.isSocket() && socket.uid === process.getuid?.();
+    } catch {
+      return false;
+    }
+  }
+
+  async post(value: unknown): Promise<PilotResult> {
+    const input = pilotInput.safeParse(value);
+    if (!input.success) return { ok: false, status: 400 };
+    if (!this.#ready) return { ok: false, status: 503 };
+    const [path, data] = route(input.data);
+    const result = await this.#json(path, data);
+    if (input.data.type === "create" && !result.ok && result.status === 409 && this.#ready) {
+      const existing = await this.#json(`/api/bots/${input.data.id}/snapshot`);
+      const snapshot = existing.ok ? pilotSnapshot.safeParse(existing.value) : undefined;
+      if (snapshot?.success && snapshot.data.project.id === input.data.id && snapshot.data.project.name === input.data.name) {
+        return { ok: true, value: null };
+      }
+    }
+    return readResult(input.data, result);
+  }
+
+  subscribe(emit: (event: PilotEvent) => void): void {
+    if (this.#ready) { emit({ type: "ready" }); return; }
+    if (this.#stream || this.#retry || this.#lifetime.signal.aborted) return;
+    // Reserve the connection slot while the protocol probe is in flight.
+    const reconnect = () => {
+      this.#ready = false;
+      this.#stream = undefined;
+      if (this.#lifetime.signal.aborted) return;
+      this.#retry = setTimeout(connect, this.retryMs);
+      emit({ type: "offline" });
+    };
+    const connect = async () => {
+      const result = await this.#json("/api/capabilities");
+      this.#retry = undefined;
+      if (this.#lifetime.signal.aborted) return;
+      if (!result.ok || !capabilities.safeParse(result.value).success || !this.#isSocket()) return reconnect();
+      const stream = this.#stream = request({
+        socketPath: this.socketPath, path: "/api/events", signal: this.#lifetime.signal,
+        agent: false, headers: { Host: "localhost", Accept: "text/event-stream" },
+      }, (res) => {
+        if (res.statusCode !== 200 || res.headers["content-type"]?.split(";")[0] !== "text/event-stream") {
+          stream.destroy();
+          return;
+        }
+        stream.setTimeout(35_000, () => stream.destroy());
+        readEvents(res, (event) => {
+          if (event.type === "ready") this.#ready = true;
+          if (this.#ready) emit(event);
+        });
+      });
+      stream.setTimeout(timeout, () => stream.destroy());
+      stream.on("error", () => {});
+      stream.once("close", reconnect);
+      stream.end();
+    };
+    this.#retry = setTimeout(connect, 0);
+  }
+
+  close(): void {
+    clearTimeout(this.#retry);
+    this.#lifetime.abort();
+    this.#ready = false;
+  }
+
+  #json(path: string, data?: object): Promise<PilotResult> {
+    if (!this.#isSocket()) return Promise.resolve({ ok: false, status: 503 });
+    const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
+    if (body && body.length > bodyLimit) return Promise.resolve({ ok: false, status: 413 });
+    return new Promise((resolve) => {
+      const fail = () => resolve({ ok: false, status: 503 });
+      const req = request({
+        socketPath: this.socketPath, path, method: body ? "POST" : "GET", agent: false,
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeout)]),
+        headers: { Host: "localhost", Accept: "application/json",
+          ...(body && { "Content-Type": "application/json", "Content-Length": body.length }) },
+      }, (res) => {
+        res.on("error", fail);
+        res.once("aborted", fail);
+        const status = res.statusCode ?? 502;
+        if (status < 200 || status >= 300 || res.headers["content-type"]?.split(";")[0] !== "application/json") {
+          res.destroy();
+          resolve({ ok: false, status: status >= 400 && status < 600 ? status : 502 });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let length = 0;
+        res.on("data", (chunk: Buffer) => {
+          length += chunk.length;
+          if (length <= responseLimit) chunks.push(chunk);
+          else {
+            resolve({ ok: false, status: 502 });
+            res.destroy();
+          }
+        });
+        res.on("end", () => {
+          try { resolve({ ok: true, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); }
+          catch { resolve({ ok: false, status: 502 }); }
+        });
+      });
+      req.on("error", fail);
+      req.end(body);
+    });
+  }
+}
+
+function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void) {
+  res.setEncoding("utf8");
+  let pending = "";
+  res.on("error", () => {});
+  res.on("data", (chunk: string) => {
+    pending += chunk;
+    while (true) {
+      const boundary = /\r?\n\r?\n/.exec(pending);
+      if (!boundary) break;
+      if (boundary.index > eventLimit) { res.destroy(); return; }
+      const frame = pending.slice(0, boundary.index);
+      pending = pending.slice(boundary.index + boundary[0].length);
+      const event = /^event: ?(\w+)$/m.exec(frame)?.[1];
+      if (event === "ready" || event === "refresh" || event === "plugins") emit({ type: event });
+      if (event === "changed") {
+        try {
+          const payload = changed.safeParse(JSON.parse(/^data: ?(.*)$/m.exec(frame)?.[1] ?? ""));
+          if (payload.success) emit({ type: event, projectIds: payload.data.projectIds });
+        } catch { continue; }
+      }
+    }
+    if (pending.length > eventLimit) res.destroy();
+  });
+}

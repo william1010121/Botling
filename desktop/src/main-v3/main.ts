@@ -87,6 +87,7 @@ export interface MainV3Deps {
   execPath?: string;
   runServerCli?: (argv: string[], options: ServerCliOptions) => Promise<void>;
   loadWindowMain?: () => void;
+  loadPilotMain?: () => Promise<void>;
   exit?: (code: number) => void;
 }
 
@@ -132,6 +133,11 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
       const code = typeof process.exitCode === "number" ? process.exitCode : 0;
       (deps.exit ?? ((c: number) => process.exit(c)))(code);
     }
+    return;
+  }
+
+  if (argv.includes("--core-v5") || (deps.env ?? process.env).BOTLING_CORE_V5 === "1") {
+    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot()))();
     return;
   }
 

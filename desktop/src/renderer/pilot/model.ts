@@ -1,0 +1,158 @@
+import {
+  pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotEvent, type PilotInput,
+  type PilotMessage, type PilotResult, type PilotSnapshot,
+} from "../../contract/pilot";
+import type { z } from "zod";
+
+type View = {
+  online: boolean;
+  bots: z.infer<typeof pilotBots>;
+  plugins: z.infer<typeof pilotPlugins>;
+  selected?: string;
+  snapshot?: PilotSnapshot;
+  history: PilotMessage[];
+  before: number | null;
+  error?: number;
+};
+
+export class PilotModel {
+  #view: View = { online: false, bots: [], plugins: [], history: [], before: null };
+  #listeners = new Set<() => void>();
+  #generation = 0;
+  #revision = 0;
+  #refreshing = false;
+  #dirty = false;
+  #pluginsDirty = false;
+  #historyBusy = false;
+
+  constructor(private readonly bridge: PilotBridge) {}
+
+  get = () => this.#view;
+  listen = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  };
+
+  connect(): () => void {
+    const stop = this.bridge.subscribe(this.#onEvent);
+    void this.bridge.connect().catch(() => this.#onEvent({ type: "offline" }));
+    return stop;
+  }
+
+  #set(patch: Partial<View>) {
+    this.#view = { ...this.#view, ...patch };
+    for (const listener of this.#listeners) listener();
+  }
+
+  #onEvent = (event: PilotEvent) => {
+    if (event.type === "offline") {
+      this.#revision++;
+      this.#set({ online: false });
+      return;
+    }
+    if (event.type === "ready") this.#set({ online: true });
+    this.refresh(event.type === "ready" || event.type === "refresh" || event.type === "plugins");
+  };
+
+  select(id: string | undefined) {
+    if (id === this.#view.selected) return;
+    this.#generation++;
+    this.#set({ selected: id, snapshot: undefined, history: [], before: null });
+    this.refresh();
+  }
+
+  async post(input: PilotInput): Promise<PilotResult> {
+    try { return await this.bridge.post(input); }
+    catch { return { ok: false, status: 503 }; }
+  }
+
+  async older() {
+    const { selected, before } = this.#view;
+    if (!selected || before === null || !this.#view.online || this.#historyBusy) return;
+    this.#historyBusy = true;
+    const generation = this.#generation;
+    const revision = this.#revision;
+    try {
+      const result = await this.post({ type: "snapshot", id: selected, before });
+      const page = result.ok ? pilotSnapshot.safeParse(result.value) : undefined;
+      if (generation !== this.#generation || revision !== this.#revision) return;
+      if (page?.success) this.#set({ history: [...page.data.messages, ...this.#view.history], before: page.data.nextBefore });
+      else this.#set({ error: result.ok ? 502 : result.status });
+    } finally {
+      this.#historyBusy = false;
+    }
+  }
+
+  refresh(plugins = false) {
+    this.#dirty = true;
+    this.#pluginsDirty ||= plugins;
+    if (this.#view.online && !this.#refreshing) void this.#flush();
+  }
+
+  async #flush() {
+    this.#refreshing = true;
+    try {
+      while (this.#dirty && this.#view.online) {
+        this.#dirty = false;
+        const plugins = this.#pluginsDirty;
+        this.#pluginsDirty = false;
+        const revision = this.#revision;
+        const selection = this.#generation;
+        const [bots, inventory] = await Promise.all([
+          this.post({ type: "bots" }), plugins ? this.post({ type: "plugins" }) : undefined,
+        ]);
+        if (revision !== this.#revision) continue;
+        if (inventory?.ok) {
+          const parsed = pilotPlugins.safeParse(inventory.value);
+          if (parsed.success) this.#set({ plugins: parsed.data });
+        }
+        if (!bots.ok) { this.#set({ error: bots.status }); continue; }
+        const choices = pilotBots.safeParse(bots.value);
+        if (!choices.success) { this.#set({ error: 502 }); continue; }
+        this.#set({ bots: choices.data, error: inventory && !inventory.ok ? inventory.status : undefined });
+        if (selection !== this.#generation) continue;
+        if (!choices.data.some(({ id }) => id === this.#view.selected)) this.select(choices.data[0]?.id);
+        const selected = this.#view.selected;
+        if (!selected) continue;
+        const generation = this.#generation;
+        const result = await this.post({ type: "snapshot", id: selected });
+        if (generation !== this.#generation || revision !== this.#revision) continue;
+        if (!result.ok) { this.#set({ error: result.status }); continue; }
+        const snapshot = pilotSnapshot.safeParse(result.value);
+        if (!snapshot.success) { this.#set({ error: 502 }); continue; }
+        const previous = this.#view.snapshot;
+        const newIds = new Set(snapshot.data.messages.map(({ id }) => id));
+        const history = [...this.#view.history, ...(previous?.messages ?? [])].filter(({ id }) => !newIds.has(id));
+        const gap = previous?.messages.length && !previous.messages.some(({ id }) => newIds.has(id));
+        const before = !previous || gap || !this.#view.history.length ? snapshot.data.nextBefore : this.#view.before;
+        this.#set({ snapshot: snapshot.data, history, before });
+      }
+    } finally {
+      this.#refreshing = false;
+    }
+  }
+}
+
+export class PilotWrites {
+  #pending = new Map<string, PilotInput>();
+  #busy = new Set<string>();
+
+  constructor(private readonly model: Pick<PilotModel, "post" | "refresh">) {}
+
+  pending(key: string) { return this.#pending.get(key); }
+
+  async run(key: string, input: () => PilotInput): Promise<PilotResult | undefined> {
+    if (this.#busy.has(key)) return;
+    const command = this.#pending.get(key) ?? input();
+    this.#pending.set(key, command);
+    this.#busy.add(key);
+    try {
+      const result = await this.model.post(command);
+      if (result.ok || (result.status >= 400 && result.status < 500)) this.#pending.delete(key);
+      if (result.ok || result.status === 409) this.model.refresh();
+      return result;
+    } finally {
+      this.#busy.delete(key);
+    }
+  }
+}
