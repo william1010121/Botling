@@ -64,7 +64,9 @@ const report = {
   bodyHtml: '<main class="rp"><header class="rp-head"><h1>Measurements</h1></header>' +
     '<table><caption>Median latency</caption><tr><td>12 ms</td></tr></table>' +
     '<figure class="fg" data-zoom="" tabindex="0"><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg></figure>' +
-    '<p>Literal {{TITLE}} and /*KATEX_CSS*/.</p></main>',
+    '<p id="anchor">Literal {{TITLE}} and /*KATEX_CSS*/.</p><a href="#anchor">See results</a>' +
+    '<img alt="Sample" src="data:image/png;base64,' +
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr1sAAAAASUVORK5CYII="></main>',
 }
 
 test('daemon serves a real package graph and standalone report via the CLI and MCP', async () => {
@@ -134,14 +136,22 @@ test('daemon serves a real package graph and standalone report via the CLI and M
   expect(await tool('report.build', { title: 'Warnings', bodyHtml: '<p>Summary</p>' })).toMatchObject({
     ok: true, warnings: [expect.stringContaining('<main'), expect.stringContaining('<h1>')],
   })
-  for (const bodyHtml of ['<script>alert(1)</script>', '<img src=https://example.test/figure.png>',
-    '<img src="local.png">', '<span onclick="anything()">unsafe</span>']) {
+  for (const bodyHtml of [
+    '<script>alert(1)</script>', '<img src=https://example.test/figure.png>',
+    '<img src="local.png">', '<span onclick="anything()">unsafe</span>',
+    '<img/src=https://example.test/a.png>', '<a/href="https://example.test/">x</a>',
+    '<p/style="color:red">x</p>', '<img srcset="sample.png 1x">', '<iframe></iframe>',
+  ]) {
     const rejected = { title: 'Refused', bodyHtml }
     const rejection = await tool('report.build', rejected)
-    expect(rejection).toMatchObject({ ok: false, errors: [expect.any(String)] })
+    expect(rejection, bodyHtml).toMatchObject({ ok: false, errors: [expect.any(String)] })
     expect(rejection).not.toHaveProperty('html')
     expect(JSON.parse(await cli('run', 'report', 'report.build', JSON.stringify(rejected)))).toEqual(rejection)
   }
+  const longTitle = { ...report, title: 'x'.repeat(121) }
+  expect(await client.callTool({ name: 'report.build', arguments: longTitle })).toMatchObject({ isError: true })
+  await expect(cli('run', 'report', 'report.build', JSON.stringify(longTitle)))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('HTTP 422') })
 }, 12_000)
 
 test('dev watch activates the shell, guide and skill together and retains that revision on invalid shell', async () => {

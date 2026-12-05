@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+const writeDiagnostic = (message) => process.stderr.write(String(message).replace(/[\p{Cc}\p{Cf}]+/gu, ' ') + '\n')
+
 try {
   const [title, path] = process.argv.slice(2)
   if (!title || !path || process.argv.length !== 4) throw new Error('Usage: node cli.mjs <title> <body.html>')
@@ -13,10 +15,10 @@ try {
   const result = await promisify(execFile)(process.execPath, [daemon, 'plugin', 'run', 'report', 'report.build', payload])
     .catch(() => { throw new Error('The daemon rejected the report command or could not be reached') })
   const { ok, html, warnings, errors } = JSON.parse(result.stdout)
-  for (const warning of warnings) process.stderr.write(warning + '\n')
+  for (const warning of warnings) writeDiagnostic(warning)
   if (!ok) throw new Error(errors.join('\n'))
   process.stdout.write(html)
 } catch (error) {
-  process.stderr.write(String(error.message).replace(/[\p{Cc}\p{Cf}]+/gu, ' ') + '\n')
+  writeDiagnostic(error.message)
   process.exitCode = 1
 }

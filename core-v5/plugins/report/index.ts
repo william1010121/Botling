@@ -9,7 +9,7 @@ if (!/^<!doctype html>/i.test(shell) || slots.some((slot) => shell.split(slot).l
 
 const entities = new Map([['&', '&amp;'], ['<', '&lt;'], ['>', '&gt;']])
 const escapeText = (value: string) => value.replace(/[&<>]/g, (character) => entities.get(character)!)
-const urlAttributes = /\s(src|(?:xlink:)?href|poster|background|cite)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/gi
+const urlAttributes = /[\s/](src|(?:xlink:)?href|poster|background|cite)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))/gi
 const embeddedImage = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=]+$/i
 
 function build(input: unknown) {
@@ -22,7 +22,7 @@ function build(input: unknown) {
   const errors: string[] = []
   const warnings: string[] = []
   if (/<\/?(?:html|head|body|script|style|base|link|meta|iframe|object|embed|form)\b|<!doctype/i.test(body) ||
-    /[\s/]on[a-z]+\s*=|\s(?:style|srcset|data-chart|data-plotly|data-diagram)\s*=/i.test(body)) {
+    /[\s/](?:on[a-z]+|style|srcset|data-chart|data-plotly|data-diagram)\s*=/i.test(body)) {
     errors.push('Supply a body fragment with inline figures and no scripts, styles or build-time assets.')
   }
   for (const [, attribute, quoted, singleQuoted, unquoted] of body.matchAll(urlAttributes)) {
