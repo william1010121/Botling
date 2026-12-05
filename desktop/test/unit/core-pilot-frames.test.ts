@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { pilotInput } from "../../src/contract/pilot";
-import { pilotFrameOrigin } from "../../src/contract/pilot-wire";
+import { pilotFrameOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
+import { servePilotAttachment } from "../../src/main-v3/pilot/attachments";
 import { allowPilotFrameNavigation, pilotAssetRequest, servePilotAsset } from "../../src/main-v3/pilot/frame-assets";
 import { connectPilotFrame, type FrameScope, type PendingCall } from "../../src/renderer/pilot/frame-channel";
 import { deferred } from "../kernel-driver";
@@ -28,6 +29,51 @@ it("only forwards canonical, typed asset reads and sends revision-qualified CSP"
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect((await servePilotAsset(new Request(base + "frame.html"))).status).toBe(503);
+});
+
+const attachmentBase = pilotOrigin + "/attachments/";
+const attachmentUrl = attachmentBase + "demo/42/0";
+
+it("only forwards GET requests with canonical pilot attachment IDs", async () => {
+  const read = vi.fn(async () => ({ ok: true as const, bytes: Buffer.from("attachment bytes") }));
+  const socket = { attachment: read };
+  expect((await servePilotAttachment(new Request(attachmentUrl, { method: "POST" }), socket)).status).toBe(404);
+  for (const url of [
+    attachmentUrl.replace("://desktop", "://other"), attachmentBase + "bad%2Fproject/42/0",
+    attachmentBase + "x".repeat(65) + "/42/0", attachmentBase + "demo/0/0", attachmentBase + "demo/042/0",
+    attachmentBase + "demo/42/01", attachmentBase + "demo/42/-1", attachmentBase + "demo/42",
+    attachmentBase + "demo/9007199254740992/0", attachmentBase + "demo/42/9007199254740992",
+    attachmentUrl + "/extra", attachmentUrl + "?download=1", attachmentUrl + "#fragment",
+  ]) {
+    expect((await servePilotAttachment(new Request(url), socket)).status, url).toBe(404);
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("serves pilot attachment bytes with isolated download headers", async () => {
+  const bytes = Buffer.from([0, 0xff, 0x42]);
+  const read = vi.fn(async () => ({ ok: true as const, bytes }));
+  const res = await servePilotAttachment(new Request(attachmentUrl), { attachment: read });
+  expect(read).toHaveBeenCalledExactlyOnceWith("demo", "42", "0");
+  expect(res.status).toBe(200);
+  expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(res.headers.get("Content-Disposition")).toBe("attachment");
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(res.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'");
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+});
+
+it("returns 503 without a pilot attachment socket", async () => {
+  expect((await servePilotAttachment(new Request(attachmentUrl))).status).toBe(503);
+});
+
+it.each([404, 502])("passes through pilot attachment upstream status %s", async (status) => {
+  const read = vi.fn(async () => ({ ok: false as const, status }));
+  const res = await servePilotAttachment(new Request(attachmentUrl), { attachment: read });
+  expect(read).toHaveBeenCalledExactlyOnceWith("demo", "42", "0");
+  expect(res.status).toBe(status);
+  expect(await res.text()).toBe("");
 });
 
 it("allows declared pilot frame mounts and refuses frame-driven document navigation", () => {

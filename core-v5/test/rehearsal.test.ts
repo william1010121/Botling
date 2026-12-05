@@ -54,8 +54,15 @@ function socket(path: string, route: string) {
 }
 
 test('reconciles imported text, ID mapping, archived waiting count and project-scoped attachment hashes', async () => {
-  const { state, assets, manifest, sha256 } = fixture()
-  const [{ projectId, ids, waitingCount, messageCount }] = importRehearsal(manifest, assets, state)
+  const { state, assets, manifest, input, sha256 } = fixture()
+  input.projects.push({
+    id: 'v3:other', name: 'Other', archived: { permissionState: 'confirmation-required', settings: { name: 'Other' } },
+    waitingCount: 0,
+    messages: [{ id: 'c', role: 'user', text: 'other project', archived: { view: 'other' },
+      attachments: [{ name: 'other.pdf', sha256 }] }],
+  })
+  writeFileSync(manifest, JSON.stringify(input))
+  const [{ projectId, ids, waitingCount, messageCount }, other] = importRehearsal(manifest, assets, state)
   expect([waitingCount, messageCount]).toEqual([1, 2])
   expect(ids).toEqual([
     { legacyId: 'b', messageId: 1, sha256: [sha256] },
@@ -64,7 +71,7 @@ test('reconciles imported text, ID mapping, archived waiting count and project-s
   const db = openDatabase(join(state, 'core.sqlite'))
   try {
     expect(db.db.select().from(rehearsalMessages).all()).toMatchObject([
-      { legacyId: 'b', sourceOrder: 0 }, { legacyId: 'a', sourceOrder: 1 },
+      { legacyId: 'b', sourceOrder: 0 }, { legacyId: 'a', sourceOrder: 1 }, { legacyId: 'c', sourceOrder: 0 },
     ])
     expect(db.db.select().from(rehearsalProjects).get()).toMatchObject({
       legacyId: 'v3:first', archived: { permissionState: 'confirmation-required' }, waitingCount: 1,
@@ -85,6 +92,9 @@ test('reconciles imported text, ID mapping, archived waiting count and project-s
     expect(download).toMatchObject({ status: 200, headers: { 'content-disposition': 'attachment' } })
     expect(createHash('sha256').update(download.body).digest('hex')).toBe(sha256)
     expect((await socket(daemon.socketPath, base + '/attachments/2/0')).status).toBe(404)
+    const otherAttachment = `/attachments/${other.ids[0].messageId}/0`
+    expect((await socket(daemon.socketPath, `/api/bots/${other.projectId}` + otherAttachment)).status).toBe(200)
+    expect((await socket(daemon.socketPath, base + otherAttachment)).status).toBe(404)
     expect((await socket(daemon.socketPath, url.replace(projectId, 'unrelated'))).status).toBe(404)
     expect((await fetch(`http://127.0.0.1:${daemon.port}${url}`)).status).toBe(404)
   } finally { await daemon.close() }

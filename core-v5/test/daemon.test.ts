@@ -644,8 +644,12 @@ test('coordinator cancellation is project scoped and waits for group exit before
   const { id: messageId } = await send.json()
   while ((await readSnapshot(daemon)).coordinator.live?.text !== 'partial') await events()
   expect((await readSnapshot(daemon)).coordinator.live.tool).toBe('example')
-  await http(daemon, bot + '/messages', { requestId: 'two', text: 'second' })
+  const queued = await http(daemon, bot + '/messages', { requestId: 'two', text: 'second' })
+  expect(queued.status).toBe(201)
+  const { id: queuedId } = await queued.json()
   expect((await http(daemon, '/api/bots/other/turns/cancel', { messageId })).status).toBe(404)
+  expect((await http(daemon, '/api/bots/other/turns/cancel', { messageId: queuedId })).status).toBe(404)
+  expect((await readSnapshot(daemon)).coordinator.recent[0]).toEqual({ messageId: queuedId, status: 'queued' })
   expect((await http(daemon, bot + '/turns/cancel', { messageId })).status).toBe(200)
   await stopped.promise
   expect(prompts).toEqual(['first'])
@@ -658,6 +662,57 @@ test('coordinator cancellation is project scoped and waits for group exit before
   }
   expect(prompts).toEqual(['first', 'second'])
   expect((await http(daemon, bot + '/turns/cancel', { messageId })).status).toBe(200)
+})
+
+test('a rejected coordinator stop persists the unconfirmed exit and halts its queue across restart', async () => {
+  const dir = stateDir()
+  const release = Promise.withResolvers<string>()
+  const run = vi.fn((prompt: string) => prompt === 'first' ? release.promise : prompt)
+  const adapter = new MockEngineAdapter(run)
+  const original = adapter.start.bind(adapter)
+  const stop = vi.fn(async () => { throw new Error('Exit unconfirmed') })
+  const startSession = vi.spyOn(adapter, 'start').mockImplementationOnce(async (options) => ({
+    ...await original(options), stop,
+  }))
+  const options = { stateDir: dir, coordinatorEngine: 'mock', engine: adapter } as const
+  const daemon = await start(options)
+  cleanups.push(() => release.resolve('first'))
+  expect((await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })).status).toBe(201)
+  const events = await subscribe(daemon)
+  await events()
+  const send = async (text: string) => {
+    const created = await socket(daemon, bot + '/messages', { requestId: text, text })
+    expect(created.status).toBe(201)
+    return z.object({ id: z.int() }).parse(created.body).id
+  }
+  const firstId = await send('first')
+  const secondId = await send('second')
+  const queued = { messageId: secondId, status: 'queued' }
+  expect((await readSnapshot(daemon)).coordinator.recent).toEqual([
+    queued, { messageId: firstId, status: 'running' },
+  ])
+  release.resolve('first')
+  let view = (await readSnapshot(daemon)).coordinator
+  while (!view.halted && view.recent[0].status === 'queued') {
+    await events()
+    view = (await readSnapshot(daemon)).coordinator
+  }
+  const halted = { halted: true, recent: [queued, { messageId: firstId, status: 'failed' }] }
+  expect(view).toMatchObject(halted)
+  expect(stop).toHaveBeenCalledTimes(1)
+  expect(startSession).toHaveBeenCalledTimes(1)
+  const database = openDatabase(join(dir, 'core.sqlite'))
+  try {
+    expect(database.db.select().from(coordinatorTurns).all()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ messageId: firstId, projectId: 'demo', status: 'failed', exitPending: true }),
+      expect.objectContaining({ messageId: secondId, projectId: 'demo', status: 'queued', exitPending: false }),
+    ]))
+  } finally { database.close() }
+  await daemon.close()
+  const restarted = await start(options)
+  expect((await readSnapshot(restarted)).coordinator).toMatchObject(halted)
+  expect(startSession).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls).toEqual([['first', expect.any(AbortSignal)]])
 })
 
 test('frame asset and call routes bind exact active revision, slot, project and instance', async () => {
@@ -713,12 +768,20 @@ test('frame reload retains the previous revision on invalid input and revokes re
   const installed = join(dir, 'plugins')
   const plugin = join(installed, 'sample')
   mkdirSync(plugin, { recursive: true })
-  writeFileSync(join(plugin, 'index.ts'), 'export const commands = { "sample.ping": () => "pong" }')
+  writeFileSync(join(plugin, 'index.js'), 'export const commands = { "sample.ping": () => "pong", "sample.hidden": () => "hidden" }')
   writeFileSync(join(plugin, 'frame.html'), '<p>original</p>')
-  function manifest(entry: string) {
+  writeFileSync(join(plugin, 'guide.html'), '<p>Private guide</p>')
+  function manifest(entry: string, assets: string[] = []) {
     writeFileSync(join(plugin, 'manifest.json'), JSON.stringify({
-      pluginId: 'sample', version: '1.0.0', entry: 'index.ts', commands: [{ id: 'sample.ping' }],
-      ui: { chatCards: [{ id: 'sample.card', entry, commands: ['sample.ping'] }] },
+      pluginId: 'sample', version: '1.0.0', entry: 'index.js', guides: ['guide.html'],
+      commands: [{ id: 'sample.ping' }, { id: 'sample.hidden' }],
+      ui: {
+        chatCards: [{ id: 'sample.card', entry, assets, commands: ['sample.ping'] }],
+        pinItems: [
+          { id: 'sample.card', entry, commands: ['sample.ping'] },
+          { id: 'sample.pin', entry, commands: ['sample.ping', 'sample.hidden'] },
+        ],
+      },
     }))
   }
   manifest('frame.html')
@@ -726,17 +789,43 @@ test('frame reload retains the previous revision on invalid input and revokes re
   await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
   const created = await socket(daemon, bot + '/messages', { requestId: 'seed', text: 'seed' })
   const messageId = z.object({ id: z.int() }).parse(created.body).id
+  expect((await socket(daemon, '/api/bots', { id: 'other', name: 'Other' })).status).toBe(201)
+  const foreign = await socket(daemon, '/api/bots/other/messages', { requestId: 'seed', text: 'foreign' })
+  expect(foreign.status).toBe(201)
+  const foreignId = z.object({ id: z.int() }).parse(foreign.body).id
   const current = () => daemon.plugins.list().find(({ pluginId }) => pluginId === 'sample')!.revision
   const revision = current()
   const identity = { pluginId: 'sample', revision, slot: 'chatCards', contribution: 'sample.card' }
   const record = { ...identity, id: 'card', messageId, fallback: 'Saved historical card', data: null }
-  expect((await socket(daemon, bot + '/frame-records', { ...record, messageId: messageId + 1 })).status).toBe(404)
-  expect((await socket(daemon, bot + '/frame-records', record)).status).toBe(201)
+  const records = bot + '/frame-records'
+  expect((await socket(daemon, records, { ...record, messageId: foreignId })).status).toBe(404)
+  expect((await socket(daemon, records, { ...record, messageId: foreignId + 1 })).status).toBe(404)
+  expect((await socket(daemon, records, record)).status).toBe(201)
+  const pin = { ...identity, slot: 'pinItems', id: 'pin', fallback: 'Saved pin', data: null }
+  const otherPin = { ...pin, id: 'other-pin', contribution: 'sample.pin' }
+  expect((await socket(daemon, records, pin)).status).toBe(201)
+  expect((await socket(daemon, records, otherPin)).status).toBe(201)
   const call = { ...identity, projectId: 'demo', command: 'sample.ping', instance: 'card', params: null }
+  const route = '/api/plugins/frame-call'
+  const pinCall = { ...call, slot: pin.slot, instance: pin.id }
+  const otherPinCall = { ...pinCall, contribution: otherPin.contribution, instance: otherPin.id }
+  expect(await socket(daemon, route, pinCall)).toEqual({ status: 200, body: 'pong' })
+  expect(await socket(daemon, route, { ...otherPinCall, command: 'sample.hidden' })).toEqual({
+    status: 200, body: 'hidden',
+  })
+  expect((await socket(daemon, route, { ...call, command: 'sample.hidden' })).status).toBe(404)
+  expect((await socket(daemon, route, { ...otherPinCall, instance: pin.id })).status).toBe(404)
+  expect((await socket(daemon, route, { ...pinCall, instance: record.id })).status).toBe(404)
 
-  manifest('absent.html')
-  expect(await socket(daemon, '/api/plugins/reload', {})).toEqual({ status: 200, body: { rejected: ['sample'] } })
-  expect(current()).toBe(revision)
+  for (const [entry, assets] of [
+    ['absent.html', []], ['frame.html', ['index.js']], ['frame.html', ['guide.html']],
+  ] as const) {
+    manifest(entry, [...assets])
+    expect(await socket(daemon, '/api/plugins/reload', {}), `${entry} ${assets.join(', ')}`).toEqual({
+      status: 200, body: { rejected: ['sample'] },
+    })
+    expect(current()).toBe(revision)
+  }
   expect(daemon.plugins.asset('sample', revision, 'frame.html')?.toString()).toBe('<p>original</p>')
   expect(await socket(daemon, '/api/plugins/frame-call', call)).toEqual({ status: 200, body: 'pong' })
 
