@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { lstatSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pilotSocket, privateDirectory } from "./paths";
@@ -46,7 +46,9 @@ export function sshPilotTarget(env: NodeJS.ProcessEnv) {
 
 type Target = NonNullable<ReturnType<typeof sshPilotTarget>>;
 
-export function startSshForward(root: string, target: Target, launch = spawn, retryMs = 1_000) {
+type Launch = (program: string, args: string[], options: SpawnOptions) => ChildProcess;
+
+export function startSshForward(root: string, target: Target, launch: Launch = spawn, retryMs = 1_000) {
   const parent = privateDirectory(root);
   const directory = mkdtempSync(join(parent, "ssh-"));
   const identity = lstatSync(directory);
@@ -59,7 +61,7 @@ export function startSshForward(root: string, target: Target, launch = spawn, re
     throw error;
   }
 
-  let child: ReturnType<typeof spawn> | undefined;
+  let child: ChildProcess | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let verified = false;
   let stopping = false;

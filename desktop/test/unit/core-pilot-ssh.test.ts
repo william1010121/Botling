@@ -8,6 +8,8 @@ import type { PilotEvent } from "../../src/contract/pilot";
 import { PilotSocket } from "../../src/main-v3/pilot/socket";
 import { sshPilotTarget, startSshForward } from "../../src/main-v3/pilot/ssh";
 
+type Launch = NonNullable<Parameters<typeof startSshForward>[2]>;
+
 const env = { BOTLING_CORE_V5_SSH_HOST: "operator@botling.example", BOTLING_CORE_V5_SSH_SOCKET: "/home/operator/.botling/botling.sock" };
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -43,7 +45,7 @@ it("treats absent SSH settings as local and refuses partial, unsafe or conflicti
 it.each([":", "%", "\n"])("rejects ambiguous local SSH paths before spawning (%j)", (char) => {
   const path = join(root(), "state" + char + "dir");
   mkdirSync(path, { mode: 0o700 });
-  const launch = vi.fn<typeof spawn>();
+  const launch = vi.fn<Launch>();
   expect(() => startSshForward(path, sshPilotTarget(env)!, launch)).toThrow(/local SSH socket path/);
   expect(launch).not.toHaveBeenCalled();
   expect(readdirSync(path)).toEqual([]);
@@ -91,10 +93,9 @@ async function serverAt(path: string, handler: (req: IncomingMessage, res: Serve
 function connect(rootPath: string, remote: string, retryMs = 20, mode = 0o600) {
   const target = sshPilotTarget({ ...env, BOTLING_CORE_V5_SSH_SOCKET: remote, BOTLING_CORE_V5_SSH_PORT: "2222" })!;
   const children: ChildProcess[] = [];
-  const ssh = vi.fn<typeof spawn>();
-  ssh.mockImplementation((command, args) => {
+  const ssh = vi.fn<Launch>();
+  ssh.mockImplementation((command, argv) => {
     expect(command).toBe("/usr/bin/ssh");
-    const argv = args as readonly string[];
     expect(argv.slice(0, 3)).toEqual(["-F", "/dev/null", "-T"]);
     for (const option of ["BatchMode=yes", "StrictHostKeyChecking=yes", "ExitOnForwardFailure=yes",
       "StreamLocalBindMask=0177", "StreamLocalBindUnlink=no", "ControlMaster=no", "EscapeChar=none"]) {
