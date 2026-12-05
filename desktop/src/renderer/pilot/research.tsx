@@ -101,17 +101,21 @@ export function ResearchView({ entities, selected, open }: {
       {!rows.some(({ row }) => row.observations.length) && <p>尚無實驗進度觀測。</p>}
       <div className="surface-table"><table>
         <thead><tr><th>工作線</th><th>Run／Cohort</th><th>指標</th><th>進度</th><th>來源</th></tr></thead>
-        <tbody>{rows.flatMap(({ row, data }) => row.observations.map(({ key, producer, payload, conflict, stale }) =>
-          <tr key={JSON.stringify([row.id, key, producer])}>
-            <td><button className="text-button" onClick={() => select(row.id)}>{data.title}</button></td>
-            <td>{payload.runId} · {payload.cohort}</td><td>{payload.metric}</td>
-            <td><progress value={payload.done} max={payload.total} aria-label={payload.metric} />
-              <small>{payload.done} / {payload.total}{conflict && " · 來源衝突"}{stale && " · 資料待確認"}</small></td>
-            <td><small>{timeLabel(payload.observedAt)}</small>
-              {payload.evidence.available
-                ? <button className="text-button" onClick={() => open(payload.evidence)}>開啟證據 ↗</button>
-                : <small>證據無法存取</small>}</td>
-          </tr>))}</tbody>
+        <tbody>{rows.flatMap(({ row, data }) => row.observations.map(({ key, producer, payload, conflict, stale }) => {
+          const evidence = payload.evidence;
+          return (
+            <tr key={JSON.stringify([row.id, key, producer])}>
+                <td><button className="text-button" onClick={() => select(row.id)}>{data.title}</button></td>
+                <td>{payload.runId} · {payload.cohort}</td><td>{payload.metric}</td>
+                <td><progress value={payload.done} max={payload.total} aria-label={payload.metric} />
+                  <small>{payload.done} / {payload.total}{conflict && " · 來源衝突"}{stale && " · 資料待確認"}</small></td>
+                <td><small>{timeLabel(payload.observedAt)}</small>
+                  {evidence.available
+                    ? <button className="text-button" onClick={() => open(evidence)}>開啟證據 ↗</button>
+                    : <small>證據無法存取</small>}</td>
+            </tr>
+          );
+        }))}</tbody>
       </table></div>
     </section>
   </>;
