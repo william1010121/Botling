@@ -403,6 +403,10 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
   expect((await http(daemon, '/api/bots', { id: 'demo', name: 'MCP' })).status).toBe(201)
   expect(() => daemon.coordinatorMcp('missing')).toThrow('scope')
   const { connection, revoke } = daemon.coordinatorMcp('demo')
+  expect(connection.url.port).not.toBe(String(daemon.port))
+  expect((await fetch(`http://127.0.0.1:${daemon.port}/mcp`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + connection.token },
+  })).status).toBe(404)
   const connect = () => new StreamableHTTPClientTransport(connection.url, {
     requestInit: { headers: { Authorization: 'Bearer ' + connection.token } },
   })

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Botling</title>
+  <link rel="manifest" href="/remote/manifest.webmanifest">
+  <link rel="stylesheet" href="/remote/app.css">
+  <script src="/remote/app.js" defer></script>
+</head>
+<body>
+  <header><strong>Botling</strong>
+    <select id="bots" aria-label="選擇專案" disabled></select></header>
+  <div id="connection" role="status">連線中…</div>
+  <a id="login" href="/remote" hidden>重新登入</a>
+  <main id="project" hidden>
+    <section id="work" aria-label="執行中與待確認項目" hidden></section>
+    <nav aria-label="對話分頁">
+      <button id="older" type="button" hidden>較早訊息</button>
+      <button id="latest" type="button" hidden>回到最新</button>
+    </nav>
+    <section id="messages" aria-label="對話"></section>
+  </main>
+  <footer>
+    <div id="notice" role="status"></div>
+    <form id="composer" hidden>
+      <textarea id="draft" aria-label="訊息" placeholder="輸入訊息…" rows="2" maxlength="8192" required></textarea>
+      <button id="send" title="送出訊息" aria-label="送出訊息">↑</button>
+    </form>
+  </footer>
+</body>
+</html>

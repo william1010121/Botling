@@ -4,7 +4,6 @@ import { lstatSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createConnection } from 'node:net'
 import { dirname } from 'node:path'
-import type { createApp } from './app.ts'
 
 export function checkPrivateDirectory(path: string) {
   const info = lstatSync(path)
@@ -47,10 +46,12 @@ export async function prepareSocket(path: string) {
   }
 }
 
-export async function listen(app: ReturnType<typeof createApp>, address: { port: number } | { path: string }) {
+type RequestHandler = (request: Request, env: { transport: 'socket' | 'loopback' }) => Response | Promise<Response>
+
+export async function listen(handle: RequestHandler, address: { port: number } | { path: string }) {
   const transport = 'path' in address ? 'socket' : 'loopback'
   const server = createServer(getRequestListener(
-    (request) => app.fetch(request, { transport }),
+    (request) => handle(request, { transport }),
     { overrideGlobalObjects: false },
   ))
   const ready = once(server, 'listening')

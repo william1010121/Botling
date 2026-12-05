@@ -1,0 +1,49 @@
+:root {
+  color-scheme: dark;
+  --ground: #0e0e10;
+  --bubble: #1b1b1f; --user: #2b2b31;
+  --text: #ededf0; --muted: #a0a0a8;
+  --line: #3a3a42; --link: #8db5ff;
+  --waiting: #2a2116; --accent: #1e2a44;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --ground: #f5f5f7;
+    --bubble: #fff; --user: #e9e9ee;
+    --text: #1c1c1f; --muted: #5f5f68;
+    --line: #cfcfd6; --link: #2f6fe0;
+    --waiting: #fff2df; --accent: #eaf1ff;
+  }
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0 auto; max-width: 54rem; background: var(--ground); color: var(--text);
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    0 max(14px, env(safe-area-inset-left));
+  font: 16px/1.5 system-ui, sans-serif; overflow-wrap: anywhere;
+}
+header, nav, form { display: flex; gap: 8px; align-items: center }
+header { margin-bottom: 8px }
+select, textarea { min-width: 0; flex: 1 }
+button, select, textarea {
+  font: inherit; color: inherit; background: var(--bubble); border: 1px solid var(--line);
+  border-radius: 8px; min-height: 44px; padding: 8px 12px;
+}
+button { background: var(--accent); cursor: pointer; min-width: 44px }
+button:disabled, select:disabled { opacity: .55; cursor: default }
+textarea { resize: vertical }
+a { color: var(--link) }
+#connection, #notice, small { color: var(--muted); font-size: .875rem }
+#work, #messages { display: grid; gap: 8px; margin: 12px 0 }
+article { border-radius: 10px; padding: 10px 12px; background: var(--bubble); white-space: pre-wrap }
+article.user { justify-self: end; max-width: 90%; background: var(--user) }
+article.card { background: var(--waiting) }
+article form { flex-wrap: wrap; margin-top: 8px }
+article textarea { flex-basis: min(15rem, 100%) }
+small { display: block; margin-bottom: 3px }
+footer {
+  position: sticky; bottom: 0; background: var(--ground);
+  padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+}

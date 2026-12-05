@@ -52,7 +52,7 @@ async function runDaemon(databasePath: string, socketPath: string,
   const workers = new WorkerManager(database.db, engineRegistry(engine ? [...engines, engine] : engines),
     changes.publish, { cwd, defaultEngine, mcp })
   const tools = builtinTools(workers)
-  const app = createApp(database.db, workers, changes, access, mcp)
+  const app = createApp(database.db, workers, changes, access)
   function coordinatorMcp(projectId: string) {
     return mcp.issue({ role: 'coordinator', projectId }, () =>
       !closed && !!database.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get())
@@ -72,13 +72,18 @@ async function runDaemon(databasePath: string, socketPath: string,
     })()
   }
   try {
-    const http = await listen(app, { port })
+    const http = await listen(app.fetch, { port })
     servers.push(http)
     const address = http.address()
     if (!address || typeof address === 'string') throw new Error('Loopback listener unavailable')
-    mcp.listen(address.port)
+    const toolsHttp = await listen((request) => new URL(request.url).pathname === '/mcp'
+      ? mcp.handle(request) : new Response(null, { status: 404 }), { port: 0 })
+    servers.push(toolsHttp)
+    const toolsAddress = toolsHttp.address()
+    if (!toolsAddress || typeof toolsAddress === 'string') throw new Error('MCP listener unavailable')
+    mcp.listen(toolsAddress.port)
     workers.recover()
-    servers.push(await listen(app, { path: socketPath }))
+    servers.push(await listen(app.fetch, { path: socketPath }))
     return { socketPath, port: address.port, plugins, coordinatorMcp, close }
   } catch (error) {
     try {

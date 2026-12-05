@@ -30,8 +30,18 @@ curl --unix-socket ~/.botling-core-v5/botling.sock http://localhost/api/bots \
 ```
 
 Set `BOTLING_ACCESS_JSON` to require Cloudflare Access JWTs on HTTP API requests. Keep the
-Unix socket for local administration. Only configure a Tunnel to this port with Access mode
-enabled. Example configuration with placeholder issuer, audience, and JWT subjects:
+Unix socket for local administration. Configure the Cloudflare Tunnel origin to
+`http://127.0.0.1:4177` (or `BOTLING_PORT`) only with Access mode enabled. Protect `/remote`,
+`/remote/*`, and `/api/*` with the same Access application. Restrict ingress to those paths
+and use a catch-all 404. Never route `/mcp` or the separate MCP listener through the Tunnel.
+
+Open `https://<access-host>/remote` on the phone. The app supports adding it to the home
+screen where the browser offers that action. It requires a network connection and keeps
+project data in page memory. It reconnects using EventSource and reloads the selected
+snapshot on SSE notifications or when the page becomes visible. If the session expires,
+choose **重新登入** to open the Access sign-in flow again.
+
+Example configuration with placeholder issuer, audience, and JWT subjects:
 
 ```json
 {
@@ -47,7 +57,8 @@ enabled. Example configuration with placeholder issuer, audience, and JWT subjec
 | Method and path | JSON body or response |
 | --- | --- |
 | POST `/api/bots` | `{id, name}` (local only) |
-| GET `/api/bots/:id/snapshot` | Project, 100 recent messages, active workers, pending approvals, queue `halted` |
+| GET `/api/bots` | Readable projects with `id`, `name`, `latestMessage` (up to 160 characters or null), `activeWorkers` (queued + running), and `pendingApprovals` |
+| GET `/api/bots/:id/snapshot` | Project, up to 100 messages, active workers, pending approvals, queue `halted`, and action permissions. Pass `?before=<nextBefore>` for older messages when `nextBefore` is present and non-null. |
 | POST `/api/bots/:id/messages` | `{requestId, text}` (requires reply grant) |
 | POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only) |
 | POST `/api/bots/:id/approvals` | `{kind, prompt}` (local only) |
@@ -65,8 +76,9 @@ keyed by their manifest contribution IDs. Use `defineTool` with a Zod object and
 for each MCP tool. Calls resolve the active plugin revision and validate the input at dispatch.
 `daemon.plugins.activate(pluginId, revision)` restores a previously registered revision.
 
-The loopback `/mcp` endpoint uses short-lived, project- and role-scoped bearer credentials
-issued to native sessions. Trusted coordinator code can obtain a scoped connection through
+The daemon starts a separate, ephemeral loopback listener for the native engine `/mcp`
+endpoint. It uses short-lived, project- and role-scoped bearer credentials issued to
+native sessions. Trusted coordinator code can obtain a scoped connection through
 `daemon.coordinatorMcp(projectId)` and revoke it when the session ends. The coordinator
 can call `app_handoff` with the worker request shape above. A worker can call
 `app_task_checkpoint` with `{requestId, text}` to persist progress for its own work item.

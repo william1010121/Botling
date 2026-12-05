@@ -1,17 +1,38 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { Database } from './init.ts'
 import { approvals, idempotencyKeys, messages, projects, workers } from './schema.ts'
 
-export function snapshot(db: Database, project: typeof projects.$inferSelect) {
-  return db.transaction((tx) => ({
-    project,
-    messages: tx.select().from(messages).where(eq(messages.projectId, project.id))
-      .orderBy(desc(messages.id)).limit(100).all().reverse(),
-    workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id),
-      inArray(workers.status, ['queued', 'running']))).all(),
-    approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id),
-      isNull(approvals.response))).all(),
-  }))
+const active = inArray(workers.status, ['queued', 'running'])
+const pending = isNull(approvals.response)
+
+export function listProjects(db: Database, readableIds?: readonly string[]) {
+  return db.select({
+    id: projects.id,
+    name: projects.name,
+    latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
+      WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
+    activeWorkers: sql`(SELECT count(*) FROM workers WHERE project_id = projects.id AND ${active})`.mapWith(Number),
+    pendingApprovals: sql`(SELECT count(*) FROM approvals
+      WHERE project_id = projects.id AND ${pending})`.mapWith(Number),
+  }).from(projects).where(readableIds && inArray(projects.id, readableIds)).orderBy(projects.name, projects.id).all()
+}
+
+const pageSize = 100
+
+export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number) {
+  return db.transaction((tx) => {
+    const page = tx.select().from(messages).where(and(eq(messages.projectId, project.id),
+      before === undefined ? undefined : lt(messages.id, before)))
+      .orderBy(desc(messages.id)).limit(pageSize + 1).all()
+    const recent = page.slice(0, pageSize).reverse()
+    return {
+      project,
+      messages: recent,
+      nextBefore: page.length > pageSize ? recent[0].id : null,
+      workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all(),
+      approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id), pending)).all(),
+    }
+  })
 }
 
 export function sendMessage(db: Database, projectId: string, actor: string, requestId: string, text: string) {

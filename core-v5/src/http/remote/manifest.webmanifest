@@ -1,0 +1,15 @@
+{
+  "id": "/remote",
+  "name": "Botling",
+  "short_name": "Botling",
+  "lang": "zh-Hant",
+  "start_url": "/remote",
+  "scope": "/remote",
+  "display": "standalone",
+  "background_color": "#0e0e10",
+  "theme_color": "#141417",
+  "icons": [
+    { "src": "/remote/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/remote/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -6,12 +6,12 @@ import { HTTPException } from 'hono/http-exception'
 import type { ZodType } from 'zod'
 import type { Database } from '../db/init.ts'
 import { approvals, projects } from '../db/schema.ts'
-import { resolveApproval, sendMessage, snapshot } from '../db/store.ts'
-import type { BotlingMcp } from '../mcp/server.ts'
+import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
 import { canAct, canRead, type AccessVerifier, type Principal } from './remote/access.ts'
+import { mountRemote } from './remote/assets.ts'
 
 type Env = { Bindings: { transport: 'socket' | 'loopback' }; Variables: { principal: Principal } }
 type ApiContext = Context<Env>
@@ -30,15 +30,14 @@ function local(c: ApiContext) {
 }
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
-  access?: AccessVerifier, mcp?: BotlingMcp) {
+  access?: AccessVerifier) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
     return c.json({ error: status }, status)
   })
 
-  app.all('/mcp', (c) => c.env?.transport === 'loopback' && mcp
-    ? mcp.handle(c.req.raw) : c.notFound())
+  mountRemote(app)
 
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -71,6 +70,13 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return row
   }
 
+  app.get('/api/bots', (c) => {
+    const principal = c.get('principal')
+    const ids = principal.kind === 'remote'
+      ? principal.grant.projectIds.filter((id) => canRead(principal, id)) : undefined
+    return c.json(listProjects(db, ids))
+  })
+
   app.post('/api/bots', async (c) => {
     local(c)
     const input = await body(c, projectInput)
@@ -80,7 +86,18 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return c.json(row, 201)
   })
 
-  app.get('/api/bots/:id/snapshot', (c) => c.json({ ...snapshot(db, project(c)), halted: workers.halted }))
+  app.get('/api/bots/:id/snapshot', (c) => {
+    const row = project(c)
+    const cursor = c.req.query('before')
+    const before = cursor === undefined ? undefined : Number(cursor)
+    if (cursor !== undefined && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(before))) {
+      throw new HTTPException(400)
+    }
+    const principal = c.get('principal')
+    return c.json({ ...snapshot(db, row, before), halted: workers.halted,
+      permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
+    })
+  })
 
   app.post('/api/bots/:id/messages', async (c) => {
     const input = await body(c, messageInput)
