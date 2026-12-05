@@ -3,14 +3,19 @@ import { HTTPException } from 'hono/http-exception'
 import { streamSSE } from 'hono/streaming'
 import { canRead, type Principal } from './remote/access.ts'
 
-type Scope = { projectId: string; pluginId: string; live: () => boolean }
+type Scope = { projectId: string; pluginId?: string; live: () => boolean; surface?: true }
+type Listener = (projectId?: string, pluginId?: string, surface?: true) => void
 
 export class Changes {
-  readonly #listeners = new Set<(projectId?: string, pluginId?: string) => void>()
+  readonly #listeners = new Set<Listener>()
   #scoped = 0
 
   publish = (projectId?: string, pluginId?: string) => {
     for (const listener of this.#listeners) listener(projectId, pluginId)
+  }
+
+  publishSurface = (projectId: string) => {
+    for (const listener of this.#listeners) listener(projectId, undefined, true)
   }
 
   stream(c: Context, principal: Principal, scope?: Scope) {
@@ -21,10 +26,13 @@ export class Changes {
       let refresh = false
       let plugins = false
       let wake: (() => void) | undefined
-      const listener = (id?: string, pluginId?: string) => {
+      const listener: Listener = (id, pluginId, surface) => {
+        if (surface && !scope?.surface) return
         if (scope) {
           if (!scope.live()) { wake?.(); return }
-          if (id !== scope.projectId || (pluginId !== undefined && pluginId !== scope.pluginId)) return
+          if (id !== scope.projectId || (!scope.surface && pluginId !== undefined && pluginId !== scope.pluginId)) {
+            return
+          }
         }
         if (id === undefined) {
           if (principal.kind === 'local') {

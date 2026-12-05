@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { EffectDenied } from '../host/errors.ts'
 import type { EffectBroker, Identity } from '../host/broker.ts'
 import type { Tool } from '../mcp/tools.ts'
+import { validateSurface } from '../surfaces/declaration.ts'
 import { buildCandidate, watchDev, type FrameScope } from './dev.ts'
 import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
 import { materialize, resolvePlugin, scan, type PluginRoots, type Snapshot } from './resolve.ts'
@@ -178,6 +179,8 @@ export class PluginHost {
 
   tools(): ReadonlyMap<string, Tool> { return this.#tools }
 
+  surfaceTool(pluginId: string, id: string) { return this.#active.get(pluginId)?.tools.get(id) }
+
   async dispatch(commandId: string, input: unknown, pluginId?: string) {
     const command = pluginId === undefined ? this.#commands.get(commandId) :
       this.#active.get(pluginId)?.commands.get(commandId)
@@ -209,6 +212,8 @@ export class PluginHost {
     const slash = new Map<string, { active: Revision; command: Command }>()
     for (const candidate of active.values()) {
       const { manifest, commands: handlers, tools: toolHandlers } = candidate
+      if (manifest.surface) validateSurface(manifest.pluginId, manifest.surface, manifest.ui.tabs,
+        toolHandlers, manifest.capabilities)
       for (const { name, command } of manifest.slash ?? []) {
         const handler = handlers.get(command)
         if (slash.has(name) || !handler) throw new Error('Invalid slash contribution')
@@ -224,6 +229,10 @@ export class PluginHost {
           if (slot === 'mcp.tools') {
             const handler = toolHandlers.get(id)
             if (id.startsWith('app_') || !handler) throw new Error('Invalid plugin tool registration')
+            if (manifest.surface?.allowedToolsByRole.worker.includes(id)) {
+              if (manifest.surface.sharedReadTools.includes(id)) tools.set(id, handler)
+              continue
+            }
             tools.set(id, manifest.capabilities?.length ? {
               ...handler, roles: handler.roles.filter((role) => role === 'coordinator'),
               invoke: (input, context, live) => {
@@ -231,7 +240,7 @@ export class PluginHost {
                   throw new EffectDenied()
                 }
                 return this.#broker.invoke(this.#invocation(candidate, context.projectId, live),
-                  () => handler.invoke(input, context))
+                  () => handler.invoke(input, context, live))
               },
             } : handler)
           }

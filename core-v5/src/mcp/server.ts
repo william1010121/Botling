@@ -5,7 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { SessionOptions } from '../engines/adapter.ts'
 import type { Tool, ToolContext } from './tools.ts'
 
-type Grant = { context: ToolContext; live: () => boolean }
+type Grant = { context: ToolContext; live: () => boolean; tools: () => ReadonlyMap<string, Tool> }
 
 export class BotlingMcp {
   readonly #grants = new Map<string, Grant>()
@@ -20,10 +20,10 @@ export class BotlingMcp {
     this.#url = new URL('/mcp', `http://127.0.0.1:${port}`)
   }
 
-  issue(context: ToolContext, live: () => boolean) {
+  issue(context: ToolContext, live: () => boolean, tools = this.#tools) {
     if (!this.#url || !live()) throw new Error('MCP scope unavailable')
     const token = randomBytes(32).toString('base64url')
-    this.#grants.set(token, { context: Object.freeze({ ...context }), live })
+    this.#grants.set(token, { context: Object.freeze({ ...context }), live, tools })
     const connection: NonNullable<SessionOptions['mcp']> = { url: new URL(this.#url), token }
     return { connection, revoke: () => { this.#grants.delete(token) } }
   }
@@ -45,14 +45,14 @@ export class BotlingMcp {
       enableJsonResponse: true, maxRequestBodySize: 64 * 1024,
     })
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: authorized() ? [...this.#tools()].filter(([, tool]) => tool.roles.includes(grant.context.role))
+      tools: authorized() ? [...grant.tools()].filter(([, tool]) => tool.roles.includes(grant.context.role))
         .map(([name, tool]) => ({ name, description: tool.description, inputSchema: {
           ...tool.inputSchema, type: 'object' as const,
         } })) : [],
     }))
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const fail = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] })
-      const tool = this.#tools().get(params.name)
+      const tool = grant.tools().get(params.name)
       if (!tool?.roles.includes(grant.context.role) || !authorized()) return fail('Tool unavailable for this scope')
       try {
         // Resolve the current plugin revision and validate against it at invocation.

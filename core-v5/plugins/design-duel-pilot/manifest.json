@@ -1,0 +1,12 @@
+{
+  "pluginId": "design-duel-pilot",
+  "version": "1.0.0",
+  "capabilities": ["surfaces"],
+  "surface": {
+    "schemaVersion": 1,
+    "executionScopes": ["thread", "command"],
+    "allowedToolsByRole": {"worker": []},
+    "acceptedCommands": ["open", "create", "confirm", "link"],
+    "acceptsFrom": ["chat"]
+  }
+}

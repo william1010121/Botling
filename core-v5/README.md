@@ -266,3 +266,57 @@ The Note database, automatic catch-up generation, and legacy component services 
 For a full local report with figures, diagrams, math, and embedded images, run
 `node plugins/report/cli.mjs --build-report body.html output.html`. The file builder prints warnings
 and a link to the result. See [the report guide](plugins/report/guide.md) for other modes and the Chromium option.
+
+### Surface OS socket pilot
+
+Use a dedicated local v5 daemon and a fresh private state directory. Surface APIs are opt-in
+on its Unix socket. Chat's existing message and slash routes, including `/design`, and Note's
+outline endpoint remain available. To stop the pilot, stop the daemon and retain its state
+directory. Relaunch with the flag to recover the same state.
+
+```sh
+PILOT_STATE=$(mktemp -d /tmp/botling-surface.XXXXXX)
+BOTLING_STATE_DIR="$PILOT_STATE" BOTLING_ENABLE_SURFACES=1 node src/daemon.ts --desktop
+```
+
+Keep the launcher stdin open. Use the socket at `$PILOT_STATE/botling.sock` from another shell.
+Create a project with `POST /api/bots`. Read `GET /api/plugins` for revision IDs and grant each
+selected plugin via `POST /api/bots/:id/plugin-grants` with
+`{"pluginId":"research-os","revision":"<active revision>","capabilities":["surfaces"]}`.
+Send the same identifiers with `capabilities: []` to revoke.
+
+All paths below start with `/api/bots/:id`.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/surfaces` | List Chat and plugin Surfaces with grants and optional frame routes. |
+| POST `/surfaces/open` | Get a deep link using `{"target":{"surfaceId":"research-os","entityId":"…"}}`. The entity ID is optional. |
+| GET `/surfaces/:surface/view` | Read entity state, source freshness, links and the tab projection. Supports `?entity=…` or `?before=…`. |
+| GET `/surfaces/:surface/thread` | Read the selected Surface's conversation. Use `nextBefore` for older turns. |
+| POST `/surfaces/:surface/messages` | Send `{requestId,text,entityId?}`. Chat uses the existing handler and accepts `{requestId,text}`. |
+| POST `/surfaces/emit` | Send `{requestId,kind,target,refs?,input?,expectedVersion?}`. Commands are `create`, `link`, `confirm`, and `observe`. |
+| GET `/surfaces/:surface/jobs/:worker` | Read a scoped job receipt and report. POST `/cancel` with `{}` to cancel a job. |
+| GET `/surfaces/changes` | Subscribe to local Surface invalidations. On reconnect, refetch the selected View, Thread or Event Center. |
+| GET `/event-center` | Read P0–P2 deliveries and pending decisions. Use `?after=<cursor>` for updates or `?before=<nextBefore>` for older deliveries. Group duplicate reminders by `deliveryId`. |
+| POST `/event-center/events` | Submit `{sourceEventId,target,event,historical?}` as the local producer. Historical mode performs silent replay. |
+| GET or POST `/event-center/decisions/:decision` | Read a decision or submit `{expectedVersion,optionId,requestId}`. POST `/withdraw` with `{expectedVersion,requestId}` to withdraw. |
+
+Seed the read-only audit summary into the pilot with
+`node scripts/seed-surface-pilot.ts "$PILOT_STATE/botling.sock" demo`. The command prints the
+canonical workstream IDs and can be rerun. Each record carries its source and observation time.
+To record an observation, send `kind:"observe"` and
+`input: {runId,cohort,metric,sourceSeq,observedAt,done,total,evidence}`, where evidence is a
+`{surfaceId,entityId,version?}` reference. To open a P1 chart gate, submit
+`event: {kind:"decision",gate:"last-epoch",evidence,options,dueAt?}` with evidence references
+and choices shaped as `{id,label,result:"approved"|"rejected"}`.
+
+For the Design Duel pilot, create a `design-duel-pilot` entity with `input: {title,brief}` and
+optional same-project Chat references. Open the returned entity, then submit
+`{requestId,kind:"confirm",target,expectedVersion:1}`. With a verified adapter, confirmation
+queues the scoped job in the same SQLite transaction as the state change.
+
+The standalone launcher enables the Views and local commands. Surface execution requires a
+verified adapter supplied by a trusted embedder using
+`startDaemon({…,surfacePilot:{verifiedAdapter,workspaces}})`. Each enabled project uses its
+own canonical workspace and bound MCP grant. An unavailable execution profile appears as
+`verified-engine-required`.
