@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { pilotInput } from "../../src/contract/pilot";
 import { pilotFrameOrigin } from "../../src/contract/pilot-wire";
-import { pilotAssetRequest, servePilotAsset } from "../../src/main-v3/pilot/frame-assets";
+import { allowPilotFrameNavigation, pilotAssetRequest, servePilotAsset } from "../../src/main-v3/pilot/frame-assets";
 import { connectPilotFrame, type FrameScope, type PendingCall } from "../../src/renderer/pilot/frame-channel";
 import { deferred } from "../kernel-driver";
 
@@ -28,6 +28,22 @@ it("only forwards canonical, typed asset reads and sends revision-qualified CSP"
   expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect((await servePilotAsset(new Request(base + "frame.html"))).status).toBe(503);
+});
+
+it("allows declared pilot frame mounts and refuses frame-driven document navigation", () => {
+  const main = { url: "botling-pilot://desktop/index.html", parent: null };
+  const frame = { url: "about:blank", parent: main };
+  const mount = { url: base + "frame.html", frame, initiator: main, isMainFrame: false };
+  expect(allowPilotFrameNavigation(main, mount)).toBe(true);
+  expect(allowPilotFrameNavigation(main, { ...mount, initiator: null })).toBe(true);
+  for (const denied of [
+    { ...mount, isMainFrame: true },
+    { ...mount, initiator: frame },
+    { ...mount, url: base + "frame.js" },
+    { ...mount, url: "https://example.org/" },
+    { ...mount, frame: { url: "", parent: frame } },
+    { ...mount, frame: { ...frame, url: base + "frame.html" }, initiator: null },
+  ]) expect(allowPilotFrameNavigation(main, denied)).toBe(false);
 });
 
 it("validates frame route DTOs without fields for destinations or headers", () => {

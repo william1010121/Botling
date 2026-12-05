@@ -34,6 +34,7 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       coordinator === null ? message : { ...message, role: 'coordinator' as const })
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
       .where(and(eq(frameRefs.projectId, project.id), clause)).orderBy(frameRefs.id).limit(100).all()
+      .map((record) => ({ ...record, data: JSON.parse(record.data) }))
     const ids = recent.map(({ id }) => id)
     const cards = includeLocal ? refs(inArray(frameRefs.messageId, ids)) : []
     const attachments = includeLocal ? tx.select({

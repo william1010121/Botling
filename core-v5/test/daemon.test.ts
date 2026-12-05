@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,8 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { workerCheckpoints, workers } from '../src/db/schema.ts'
+import { approvals, coordinatorTurns, messages, projects, workerCheckpoints, workers } from '../src/db/schema.ts'
+import type { EngineAdapter, SessionOptions } from '../src/engines/adapter.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
 import { cloudflareAccess } from '../src/http/remote/access.ts'
 
@@ -601,6 +602,7 @@ test('desktop coordinator dedupes sends and resumes a completed session after re
   expect((await socket(second, bot + '/messages', payload)).status).toBe(200)
   await socket(second, bot + '/messages', { requestId: 'two', text: 'second' })
   while ((await readSnapshot(second)).messages.length < 4) await resumed()
+  // MockEngineAdapter.start also delegates to resume; only the second call reuses a durable ID.
   expect(resumeSession.mock.calls.map(([id]) => id)).toEqual([session, session])
   expect(await readSnapshot(second)).toMatchObject({ messages: [
     { role: 'user', text: 'first' }, { role: 'coordinator', text: 'Answer first' },
@@ -710,7 +712,6 @@ test('frame reload retains the previous revision on invalid input and revokes re
   const dir = stateDir()
   const installed = join(dir, 'plugins')
   const plugin = join(installed, 'sample')
-  const { mkdirSync } = await import('node:fs')
   mkdirSync(plugin, { recursive: true })
   writeFileSync(join(plugin, 'index.ts'), 'export const commands = { "sample.ping": () => "pong" }')
   writeFileSync(join(plugin, 'frame.html'), '<p>original</p>')
@@ -747,4 +748,95 @@ test('frame reload retains the previous revision on invalid input and revokes re
   expect((await socket(daemon, '/api/plugins/frame-call', call)).status).toBe(409)
   expect((await socket(daemon, '/api/plugins/frame-call', { ...call, revision: current() })).status).toBe(404)
   expect(await socket(daemon, bot + '/snapshot')).toMatchObject({ body: { cards: [record] } })
+})
+
+test('coordinator gets a live project MCP grant and shares native approval decisions with the host', async () => {
+  const opened = Promise.withResolvers<SessionOptions>()
+  const adapter: EngineAdapter = {
+    engine: 'codex',
+    async start(options) {
+      opened.resolve(options)
+      return {
+        id: 'native-session',
+        async turn(_prompt, signal) {
+          const decision = await options.approve!({ id: 'native-tool', prompt: 'Authorize this project?', signal })
+          return { status: 'completed', text: decision }
+        },
+        async interrupt() {},
+        async stop() {},
+      }
+    },
+    async resume() { throw new Error('Unexpected resume') },
+  }
+  const daemon = await start({ engine: adapter, coordinatorEngine: 'codex' })
+  await http(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  const events = await subscribe(daemon)
+  await events()
+  await socket(daemon, bot + '/messages', { requestId: 'approval', text: 'need approval' })
+  const options = await opened.promise
+  expect(options).toMatchObject({ role: 'coordinator', projectId: 'demo', mcp: { token: expect.any(String) } })
+  const mcp = options.mcp!
+  const connection = new Client({ name: 'test', version: '1' })
+  await connection.connect(new StreamableHTTPClientTransport(mcp.url, {
+    requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } },
+  }))
+  try {
+    const names = (await connection.listTools()).tools.map(({ name }) => name)
+    expect(names).toContain('app_handoff')
+    expect(names).not.toContain('app_task_checkpoint')
+    const handoff = await connection.callTool({
+      name: 'app_handoff', arguments: { requestId: 'worker', task: 'test', engine: 'mock', projectId: 'another' },
+    })
+    expect(handoff.isError).toBe(true)
+    const snapshot = await readSnapshot(daemon)
+    expect(snapshot.workers).toEqual([])
+    const card = snapshot.approvals[0]
+    const reply = { kind: 'approve', version: card.version, decision: 'deny' }
+    expect((await socket(daemon, '/api/approvals/' + card.id, reply)).status).toBe(200)
+    expect((await socket(daemon, '/api/approvals/' + card.id, reply)).status).toBe(200)
+    while (!(await readSnapshot(daemon)).messages.some(({ role }: { role: string }) => role === 'coordinator')) {
+      await events()
+    }
+    expect(await readSnapshot(daemon)).toMatchObject({ approvals: [], messages: [
+      { role: 'user' }, { role: 'coordinator', text: 'deny' },
+    ] })
+    await expect(connection.listTools()).rejects.toThrow()
+  } finally { await connection.close() }
+})
+
+test('recovery preserves queued intents, retires orphan approvals and blocks only projects with unconfirmed exit', async () => {
+  const dir = stateDir()
+  const database = openDatabase(join(dir, 'core.sqlite'))
+  try {
+    database.db.insert(projects).values([{ id: 'demo', name: 'Demo' }, { id: 'other', name: 'Other' }]).run()
+    database.db.insert(messages).values([
+      { id: 1, projectId: 'demo', role: 'user', text: 'crashed' },
+      { id: 2, projectId: 'demo', role: 'user', text: 'blocked' },
+      { id: 3, projectId: 'other', role: 'user', text: 'recover' },
+    ]).run()
+    database.db.insert(coordinatorTurns).values([
+      { messageId: 1, projectId: 'demo', engine: 'codex', status: 'running', exitPending: true },
+      { messageId: 2, projectId: 'demo', engine: 'mock', status: 'queued' },
+      { messageId: 3, projectId: 'other', engine: 'mock', status: 'queued' },
+    ]).run()
+    database.db.insert(approvals).values([
+      { id: 'native', projectId: 'demo', kind: 'approve', prompt: 'Orphan', version: 1, engineOwned: true },
+      { id: 'manual', projectId: 'demo', kind: 'reply', prompt: 'Manual', version: 1 },
+    ]).run()
+  } finally { database.close() }
+
+  const done = Promise.withResolvers<void>()
+  const run = vi.fn((prompt: string) => { done.resolve(); return prompt })
+  const daemon = await start({ stateDir: dir, coordinatorEngine: 'mock', engine: new MockEngineAdapter(run) })
+  await done.promise
+  expect(run.mock.calls).toEqual([['recover', expect.any(AbortSignal)]])
+  expect(await readSnapshot(daemon)).toMatchObject({
+    approvals: [{ id: 'manual' }],
+    coordinator: { halted: true, recent: [
+      { messageId: 2, status: 'queued' }, { messageId: 1, status: 'interrupted' },
+    ] },
+  })
+  expect((await socket(daemon, bot + '/turns/cancel', { messageId: 2 })).status).toBe(200)
+  expect((await socket(daemon, bot + '/turns/cancel', { messageId: 2 })).status).toBe(200)
+  expect((await readSnapshot(daemon)).coordinator.recent[0]).toEqual({ messageId: 2, status: 'interrupted' })
 })

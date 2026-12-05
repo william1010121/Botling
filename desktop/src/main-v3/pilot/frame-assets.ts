@@ -19,6 +19,18 @@ export function pilotAssetRequest(url: string) {
     base: `${pilotFrameOrigin}/${plugin}/${revision}/` };
 }
 
+type PilotNavigationFrame = { parent: PilotNavigationFrame | null; url: string };
+
+export function allowPilotFrameNavigation(
+  main: PilotNavigationFrame,
+  event: { isMainFrame: boolean; url: string; frame: PilotNavigationFrame | null; initiator?: PilotNavigationFrame | null },
+) {
+  if (event.isMainFrame || event.frame?.parent !== main) return false;
+  const asset = pilotAssetRequest(event.url);
+  if (asset?.type !== "text/html") return false;
+  return event.initiator === main || (!event.initiator && (!event.frame.url || event.frame.url === "about:blank"));
+}
+
 export async function servePilotAsset(request: Request, socket?: Pick<PilotSocket, "asset">) {
   const asset = request.method === "GET" && pilotAssetRequest(request.url);
   if (!asset) return new Response(null, { status: 404 });

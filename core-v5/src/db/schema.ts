@@ -69,7 +69,7 @@ export const frameRefs = sqliteTable('frame_refs', {
   contribution: text().notNull(),
   messageId: integer('message_id').references(() => messages.id),
   fallback: text().notNull(),
-  data: text({ mode: 'json' }).notNull(),
+  data: text().notNull(),
 }, (table) => [primaryKey({ columns: [table.projectId, table.id] })])
 
 export const rehearsalProjects = sqliteTable('rehearsal_projects', {

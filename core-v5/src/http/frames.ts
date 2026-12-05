@@ -32,7 +32,9 @@ export function saveFrameRecord(db: Database, projectId: string, input: z.infer<
   if (input.messageId !== undefined && !db.select({ id: messages.id }).from(messages).where(and(
     eq(messages.projectId, projectId), eq(messages.id, input.messageId),
   )).get()) throw new HTTPException(404)
-  if (!db.insert(frameRefs).values({ ...input, projectId }).onConflictDoNothing().run().changes) {
+  const saved = db.insert(frameRefs).values({ ...input, projectId, data: JSON.stringify(input.data) })
+    .onConflictDoNothing().run()
+  if (!saved.changes) {
     throw new HTTPException(409)
   }
 }

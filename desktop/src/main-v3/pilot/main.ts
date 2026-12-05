@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
-import { servePilotAsset } from "./frame-assets";
+import { allowPilotFrameNavigation, servePilotAsset } from "./frame-assets";
 import { pilotIpc } from "./ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
 import { sidecarSpec, startSidecar, stopSidecar } from "./sidecar";
@@ -51,7 +51,9 @@ export async function runPilot() {
     },
   });
   const contents = window.webContents;
-  contents.on("will-frame-navigate", (event) => event.preventDefault());
+  contents.on("will-frame-navigate", (event) => {
+    if (!allowPilotFrameNavigation(contents.mainFrame, event)) event.preventDefault();
+  });
   contents.on("will-redirect", (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
