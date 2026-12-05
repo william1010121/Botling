@@ -51,8 +51,13 @@ export function startSshForward(root: string, target: Target, launch = spawn, re
   const directory = mkdtempSync(join(parent, "ssh-"));
   const identity = lstatSync(directory);
   let socketPath: string;
-  try { socketPath = pilotSocket(directory); }
-  catch (error) { rmdirSync(directory); throw error; }
+  try {
+    socketPath = pilotSocket(directory);
+    if (/[:%\x00-\x1f\x7f]/.test(socketPath)) throw new Error("Invalid local SSH socket path.");
+  } catch (error) {
+    rmdirSync(directory);
+    throw error;
+  }
 
   let child: ReturnType<typeof spawn> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -76,7 +81,7 @@ export function startSshForward(root: string, target: Target, launch = spawn, re
 
   function connect() {
     if (!sameDirectory()) return;
-    const remote = "exec node -e '" + remoteCheck.replaceAll("'", "'\\''") + "' -- '" + target.socket + "'";
+    const remote = "exec env -u NODE_OPTIONS -u NODE_PATH node -e '" + remoteCheck.replaceAll("'", "'\\''") + "' -- '" + target.socket + "'";
     const args = [
       "-F", "/dev/null", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
       "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5",

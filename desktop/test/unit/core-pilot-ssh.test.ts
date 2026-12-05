@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -38,6 +38,15 @@ it("treats absent SSH settings as local and refuses partial, unsafe or conflicti
     { BOTLING_CORE_V5_SSH_SOCKET: env.BOTLING_CORE_V5_SSH_SOCKET },
     { ...env, BOTLING_CORE_V5_EXTERNAL_STATE: "/tmp/local" },
   ]) expect(() => sshPilotTarget(partial)).toThrow(/SSH configuration/);
+});
+
+it.each([":", "%", "\n"])("rejects ambiguous local SSH paths before spawning (%j)", (char) => {
+  const path = join(root(), "state" + char + "dir");
+  mkdirSync(path, { mode: 0o700 });
+  const launch = vi.fn<typeof spawn>();
+  expect(() => startSshForward(path, sshPilotTarget(env)!, launch)).toThrow(/local SSH socket path/);
+  expect(launch).not.toHaveBeenCalled();
+  expect(readdirSync(path)).toEqual([]);
 });
 
 // Exercise the production command in a child with the real validator and real byte streams;

@@ -105,15 +105,13 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   let stopping = false;
   let quitting = false;
   const quitOnSignal = () => app.quit();
-  process.once("SIGTERM", quitOnSignal);
-  process.once("SIGINT", quitOnSignal);
+  process.on("SIGTERM", quitOnSignal);
+  process.on("SIGINT", quitOnSignal);
   app.on("before-quit", (event) => {
     if (quitting) return;
     event.preventDefault();
     if (stopping) return;
     stopping = true;
-    process.removeListener("SIGTERM", quitOnSignal);
-    process.removeListener("SIGINT", quitOnSignal);
     client?.close();
     ipcMain.removeHandler(PILOT_POST);
     ipcMain.removeHandler(PILOT_CONNECT);
@@ -127,6 +125,8 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
         smokeExit = 1;
         process.stderr.write("Core pilot could not clean up its connection.\n");
       } finally {
+        process.removeListener("SIGTERM", quitOnSignal);
+        process.removeListener("SIGINT", quitOnSignal);
         quitting = true;
         if (smoke) app.exit(smokeExit);
         else app.quit();

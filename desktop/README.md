@@ -74,7 +74,9 @@ BOTLING_CORE_V5_SSH_SOCKET=/home/operator/.botling-pilot/botling.sock \
   npm start -- --core-v5
 ```
 
-Set `BOTLING_CORE_V5_SSH_PORT` for a nonstandard SSH port. The app requires an
+Set `BOTLING_CORE_V5_SSH_PORT` for a nonstandard SSH port. The remote SSH
+policy must allow local stream-local forwarding and an SSH command session.
+The app requires an
 existing trusted host key and SSH agent or default key, and accepts a literal
 hostname or IPv4 address with optional user. The dedicated connection ignores
 SSH config files so aliases cannot add forwards, proxies, or multiplexing.
