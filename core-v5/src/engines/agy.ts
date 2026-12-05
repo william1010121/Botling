@@ -103,7 +103,10 @@ export class AgyAdapter implements EngineAdapter {
       const turn: Active = { emit, signal, tools: new Map(), text: '' }
       active = turn
       try {
-        const response = await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] })
+        const response = await Promise.race([
+          agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }),
+          group.exit.then(() => { throw new Error('ACP process exited during turn') }),
+        ])
         if (response.stopReason === 'cancelled') return { status: 'interrupted' }
         if (response.stopReason !== 'end_turn') return { status: 'failed' }
         return { status: 'completed', text: turn.text }

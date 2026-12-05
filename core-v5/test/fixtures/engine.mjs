@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -60,9 +62,14 @@ async function frame(msg) {
     reply(acp ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } : { userAgent: 'fixture' })
   } else if (method === 'thread/start' || method === 'thread/resume') {
     const field = args.find((arg) => arg.startsWith('mcp_servers.botling.url='))
-    if (field) transport = new StreamableHTTPClientTransport(new URL(JSON.parse(field.split('=').slice(1).join('='))), {
-      requestInit: { headers: { Authorization: 'Bearer ' + process.env.BOTLING_MCP_BEARER } },
-    })
+    if (field) {
+      const tokenEnv = args.find((arg) => arg.startsWith('mcp_servers.botling.bearer_token_env_var='))
+      const tokenName = JSON.parse(tokenEnv.slice(tokenEnv.indexOf('=') + 1))
+      if (tokenName !== 'BOTLING_MCP_TOKEN') throw new Error('wrong MCP token variable')
+      transport = new StreamableHTTPClientTransport(new URL(JSON.parse(field.split('=').slice(1).join('='))), {
+        requestInit: { headers: { Authorization: 'Bearer ' + process.env[tokenName] } },
+      })
+    }
     if (method === 'thread/resume' && params.threadId !== sessionId) throw new Error('wrong thread to resume')
     reply({ thread: { id: sessionId } })
   } else if (method === 'session/new' || method === 'session/load') {
@@ -84,6 +91,14 @@ async function frame(msg) {
     }
     if (text === 'hold') {
       chunk('waiting')
+    } else if (acp && text === 'exit with stdout open') {
+      // Let the test close inherited stdout independently of group shutdown.
+      const descendant = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15_000)'], {
+        detached: true, stdio: ['ignore', 'inherit', 'ignore'],
+      })
+      await once(descendant, 'spawn')
+      chunk(String(descendant.pid))
+      process.stdout.write('', () => process.exit(1))
     } else if (text === 'use mcp') {
       await runMcp()
       chunk('checkpoint stored')
@@ -98,15 +113,21 @@ async function frame(msg) {
         ],
       } })
     } else {
+      active.stalePermission = text === 'request stale permission'
       const context = { threadId: sessionId, turnId: active.turnId }
       send({ method: 'item/started', params: {
         ...context, item: { type: 'commandExecution', id: 'tool' },
       } })
       send({ id: 'permission', method: 'item/commandExecution/requestApproval', params: {
-        ...context, itemId: 'tool', command: 'echo fixture',
+        ...context, turnId: active.stalePermission ? 'stale-turn' : context.turnId, itemId: 'tool', command: 'echo fixture',
       } })
     }
   } else if (id === 'permission') {
+    if (active.stalePermission) {
+      chunk('approval decision: ' + result?.decision)
+      complete('completed')
+      return
+    }
     const allowed = acp ? result?.outcome?.optionId === 'allow' : result?.decision === 'accept'
     if (acp) update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'completed' })
     else send({ method: 'item/completed', params: {

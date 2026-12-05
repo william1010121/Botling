@@ -31,6 +31,7 @@ export class BotlingMcp {
   close() { this.#grants.clear() }
 
   async handle(request: Request) {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
     if (request.headers.has('origin') || request.headers.get('host') !== this.#url?.host) {
       return new Response(null, { status: 403 })
     }

@@ -48,11 +48,11 @@ export class CodexAdapter implements EngineAdapter {
   async #connect(options: SessionOptions, resume?: string) {
     const cwd = options.cwd ?? process.cwd()
     const [command, ...args] = this.#cli
-    const env = { ...process.env, BOTLING_MCP_BEARER: options.mcp?.token }
+    const env = { ...process.env, BOTLING_MCP_TOKEN: options.mcp?.token }
     const config = ['-c', 'features.multi_agent=false']
     if (options.mcp) config.push(
       '-c', 'mcp_servers.botling.url=' + JSON.stringify(options.mcp.url.href),
-      '-c', 'mcp_servers.botling.bearer_token_env_var="BOTLING_MCP_BEARER"',
+      '-c', 'mcp_servers.botling.bearer_token_env_var="BOTLING_MCP_TOKEN"',
       '-c', 'mcp_servers.botling.required=true',
     )
     const group = processGroup(command, [...args, ...config], { cwd, env }, this.#stopMs)

@@ -5,6 +5,7 @@ import type { EngineEvent, SessionOptions } from '../src/engines/adapter.ts'
 import { AgyAdapter } from '../src/engines/agy.ts'
 import { ClaudeAdapter } from '../src/engines/claude.ts'
 import { CodexAdapter } from '../src/engines/codex.ts'
+import { within } from '../src/engines/process.ts'
 
 const options = { role: 'worker', projectId: 'fixture' } as const
 const signal = () => new AbortController().signal
@@ -52,6 +53,27 @@ function mockClaude() {
 }
 
 const variants = ['claude', 'agy', 'codex'] as const
+
+test('agy fails the turn when the main process exits with stdout still held open', async () => {
+  const started = await new AgyAdapter(fixture('agy')).start(options)
+  const descendant = Promise.withResolvers<number>()
+  const events: EngineEvent[] = []
+  const turn = started.turn('exit with stdout open', signal(), (event) => {
+    events.push(event)
+    if (event.type === 'textDelta') descendant.resolve(Number(event.text))
+  })
+  let pid: number | undefined
+  try {
+    pid = await within(descendant.promise, 2_000)
+    expect(pid).toBeGreaterThan(1)
+    await expect(within(turn, 2_000)).resolves.toEqual({ status: 'failed' })
+    expect(events.at(-1)).toEqual({ type: 'turnDone', result: { status: 'failed' } })
+    expect(process.kill(pid, 0)).toBe(true)
+  } finally {
+    if (pid !== undefined && pid > 1) process.kill(pid, 'SIGKILL')
+    await started.stop()
+  }
+})
 
 test.each(variants)('%s starts, streams, interrupts, stops, and resumes native state', async (engine) => {
   const claude = mockClaude()

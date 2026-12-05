@@ -451,8 +451,8 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
     db.close()
   }
 
-  expect((await fetch(connection.url)).status).toBe(401)
-  expect((await fetch(connection.url, { headers: {
+  expect((await fetch(connection.url, { method: 'POST' })).status).toBe(401)
+  expect((await fetch(connection.url, { method: 'POST', headers: {
     Origin: 'https://other.example', Authorization: 'Bearer ' + connection.token,
   } })).status).toBe(403)
   revoke()
@@ -478,6 +478,22 @@ test('native approval waits for the existing daemon approval endpoint', async ()
   })).status).toBe(200)
   while (!(await readSnapshot(daemon)).messages.length) await events()
   expect(await readSnapshot(daemon)).toMatchObject({ approvals: [], messages: [{ text: 'approved' }] })
+})
+
+test('Codex declines an approval for a different turn without creating an approval card', async () => {
+  const daemon = await start({ engines: [new CodexAdapter(fixture('codex'))] })
+  const events = await subscribe(daemon)
+  await events()
+  expect((await http(daemon, '/api/bots', { id: 'demo', name: 'Approve' })).status).toBe(201)
+  const task = { requestId: 'stale-approval', engine: 'codex', task: 'request stale permission' }
+  expect((await http(daemon, bot + '/workers', task)).status).toBe(202)
+  let snapshot = await readSnapshot(daemon)
+  while (!snapshot.messages.length && !snapshot.approvals.length) {
+    await events()
+    snapshot = await readSnapshot(daemon)
+  }
+  expect(snapshot.approvals).toEqual([])
+  expect(snapshot.messages).toMatchObject([{ text: 'approval decision: decline' }])
 })
 
 test('snapshot reports a halted queue and restart preserves the unconfirmed native exit', async () => {
