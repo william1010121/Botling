@@ -146,11 +146,14 @@ test('broken candidates retain active handlers, paths and metadata, and isolated
   }
   expect(await host.dispatch(command, { title: 'Still here' })).toMatchObject({ format: 'good' })
 
-  writeFileSync(index, code.replace("'report.render': render", `'report.render': async () => {
-    const specifier = ['node', 'fs'].join(':')
+  writeFileSync(index, code.replace("'report.render': render", `'report.render': async (probe) => {
+    if (probe === 'import') {
+      const specifier = ['node', 'fs'].join(':')
+      await import(specifier)
+    }
     return {
       process: typeof process, fetch: typeof fetch,
-      importDenied: await import(specifier).then(() => false, () => true),
+      asyncResult: await Promise.resolve(true),
       evalDenied: (() => { try { Function('return 42')() } catch { return true } })(),
     }
   }`))
@@ -159,8 +162,9 @@ test('broken candidates retain active handlers, paths and metadata, and isolated
   expect(await reloading).toEqual({ rejected: [] })
   expect(await inFlight).toMatchObject({ format: 'good' })
   expect(await host.dispatch(command, null)).toEqual({
-    process: 'undefined', fetch: 'undefined', importDenied: true, evalDenied: true,
+    process: 'undefined', fetch: 'undefined', asyncResult: true, evalDenied: true,
   })
+  await expect(host.dispatch(command, 'import')).rejects.toThrow('Plugin execution rejected')
 })
 
 async function events(url: string, headers?: HeadersInit) {
