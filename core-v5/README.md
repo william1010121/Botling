@@ -1,6 +1,6 @@
 # Botling v5 core
 
-Phase 1 runs on macOS or Linux with Node 24.2+ and a single daemon per state directory.
+The core runs on macOS or Linux with Node 24.2+ and a single daemon per state directory.
 
 ```sh
 npm ci
@@ -11,9 +11,16 @@ npm start
 
 The daemon defaults to `~/.botling-core-v5`, `botling.sock` in that directory, and HTTP on
 `127.0.0.1:4177`. Set `BOTLING_STATE_DIR` and `BOTLING_PORT` to override those defaults. The
-state directory must be private to the daemon user. The Mock engine writes a report for each
-completed work item. On restart the daemon resumes the queue and marks interrupted running
-items failed, since an external engine may already have acted on them.
+state directory must be private to the daemon user. Workers default to the in-process Mock
+engine. Set `engine` to `claude`, `codex`, or `agy` when dispatching real work. The native
+engines use `BOTLING_WORKSPACE` as their working directory, defaulting to the daemon's cwd.
+Claude uses the official Agent SDK and its bundled CLI. Codex requires `codex app-server`
+on PATH and Antigravity requires `agy acp` on PATH. Authenticate each CLI before using it.
+Native permission prompts use the existing project approvals endpoint.
+
+The queue waits for the previous worker's process group to exit before starting the next.
+An unconfirmed native exit sets `halted` in snapshots and leaves queued work untouched,
+including after restart. Running work whose daemon exited is marked failed at startup.
 
 For local clients the Unix socket accepts `Host: localhost`:
 
@@ -22,7 +29,7 @@ curl --unix-socket ~/.botling-core-v5/botling.sock http://localhost/api/bots \
   -H 'Content-Type: application/json' -d '{"id":"demo","name":"Demo"}'
 ```
 
-Set `BOTLING_ACCESS_JSON` to require Cloudflare Access JWTs on every HTTP request. Keep the
+Set `BOTLING_ACCESS_JSON` to require Cloudflare Access JWTs on HTTP API requests. Keep the
 Unix socket for local administration. Only configure a Tunnel to this port with Access mode
 enabled. Example configuration with placeholder issuer, audience, and JWT subjects:
 
@@ -40,9 +47,9 @@ enabled. Example configuration with placeholder issuer, audience, and JWT subjec
 | Method and path | JSON body or response |
 | --- | --- |
 | POST `/api/bots` | `{id, name}` (local only) |
-| GET `/api/bots/:id/snapshot` | Project, 100 recent messages, active workers, pending approvals |
+| GET `/api/bots/:id/snapshot` | Project, 100 recent messages, active workers, pending approvals, queue `halted` |
 | POST `/api/bots/:id/messages` | `{requestId, text}` (requires reply grant) |
-| POST `/api/bots/:id/workers` | `{requestId, task}` (local only) |
+| POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only) |
 | POST `/api/bots/:id/approvals` | `{kind, prompt}` (local only) |
 | POST `/api/approvals/:id` | `{kind:"reply", version, text}` or `{kind:"approve", version, decision:"allow"\|"deny"}` |
 | GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. |
@@ -52,8 +59,15 @@ record. Reusing that request ID with a different payload returns 409. Approval r
 the stored card kind. Repeating the same version and decision as the original actor returns
 the recorded result.
 
-Trusted in-process code calls `daemon.plugins.load(manifest, handlers)` to register and activate
-a revision, `dispatch(commandId, input)` to run a command and `activate(pluginId, revision)` to
-select a previous revision. Phase 1 indexes all six slots in memory and executes command
-handlers. UI, MCP tool and hook bindings and the three production engine adapters are later
-integration points.
+Trusted in-process code calls `daemon.plugins.load(manifest, handlers, tools)` to register and
+activate a revision. Command handlers and MCP tool definitions are passed in separate maps
+keyed by their manifest contribution IDs. Use `defineTool` with a Zod object and a role list
+for each MCP tool. Calls resolve the active plugin revision and validate the input at dispatch.
+`daemon.plugins.activate(pluginId, revision)` restores a previously registered revision.
+
+The loopback `/mcp` endpoint uses short-lived, project- and role-scoped bearer credentials
+issued to native sessions. Trusted coordinator code can obtain a scoped connection through
+`daemon.coordinatorMcp(projectId)` and revoke it when the session ends. The coordinator
+can call `app_handoff` with the worker request shape above. A worker can call
+`app_task_checkpoint` with `{requestId, text}` to persist progress for its own work item.
+Antigravity forwards MCP over a local stdio bridge. Claude and Codex use MCP over HTTP.

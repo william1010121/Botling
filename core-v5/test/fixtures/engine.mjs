@@ -1,0 +1,127 @@
+import { createInterface } from 'node:readline'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+const [engine, ...args] = process.argv.slice(2)
+const acp = engine === 'agy'
+const sessionId = 'fixture-session'
+let counter = 0
+let active
+let transport
+
+function send(message) {
+  process.stdout.write(JSON.stringify(acp ? { jsonrpc: '2.0', ...message } : message) + '\n')
+}
+
+function update(update) {
+  send({ method: 'session/update', params: { sessionId, update } })
+}
+
+function chunk(text) {
+  if (acp) update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  else send({ method: 'item/agentMessage/delta', params: {
+    threadId: sessionId, turnId: active.turnId, itemId: 'message', delta: text,
+  } })
+}
+
+function complete(status) {
+  if (acp) send({ id: active.requestId, result: { stopReason: status === 'interrupted' ? 'cancelled' : 'end_turn' } })
+  else send({ method: 'turn/completed', params: {
+    threadId: sessionId, turn: { id: active.turnId, status },
+  } })
+  active = undefined
+}
+
+async function runMcp() {
+  const client = new Client({ name: 'engine test fixture', version: '1' })
+  await client.connect(transport)
+  try {
+    const { tools } = await client.listTools()
+    if (!tools.some((tool) => tool.name === 'app_task_checkpoint') ||
+      tools.some((tool) => tool.name === 'app_handoff')) throw new Error('wrong worker scope')
+    const saved = await client.callTool({
+      name: 'app_task_checkpoint', arguments: { requestId: 'checkpoint', text: 'progress' },
+    })
+    if (saved.isError) throw new Error('checkpoint rejected')
+    const denied = await client.callTool({
+      name: 'app_handoff', arguments: { requestId: 'forbidden', task: 'no' },
+    })
+    if (!denied.isError) throw new Error('worker dispatched')
+  } finally {
+    await client.close()
+  }
+}
+
+async function frame(msg) {
+  const { id, method, params, result } = msg
+  const reply = (value) => send({ id, result: value })
+  if (method === 'initialize') {
+    reply(acp ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } : { userAgent: 'fixture' })
+  } else if (method === 'thread/start' || method === 'thread/resume') {
+    const field = args.find((arg) => arg.startsWith('mcp_servers.botling.url='))
+    if (field) transport = new StreamableHTTPClientTransport(new URL(JSON.parse(field.split('=').slice(1).join('='))), {
+      requestInit: { headers: { Authorization: 'Bearer ' + process.env.BOTLING_MCP_BEARER } },
+    })
+    if (method === 'thread/resume' && params.threadId !== sessionId) throw new Error('wrong thread to resume')
+    reply({ thread: { id: sessionId } })
+  } else if (method === 'session/new' || method === 'session/load') {
+    const mcp = params.mcpServers?.[0]
+    if (mcp) transport = new StdioClientTransport({
+      command: mcp.command, args: mcp.args,
+      env: Object.fromEntries(mcp.env.map(({ name, value }) => [name, value])),
+    })
+    if (method === 'session/load' && params.sessionId !== sessionId) throw new Error('wrong session to load')
+    reply(method === 'session/load' ? {} : { sessionId })
+  } else if (method === 'turn/start' || method === 'session/prompt') {
+    const text = (params.input ?? params.prompt)[0].text
+    active = { requestId: id, turnId: 'turn-' + ++counter }
+    if (!acp) {
+      send({ method: 'turn/started', params: {
+        threadId: sessionId, turn: { id: active.turnId, status: 'inProgress' },
+      } })
+      reply({ turn: { id: active.turnId } })
+    }
+    if (text === 'hold') {
+      chunk('waiting')
+    } else if (text === 'use mcp') {
+      await runMcp()
+      chunk('checkpoint stored')
+      complete('completed')
+    } else if (acp) {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Run command', status: 'pending' })
+      send({ id: 'permission', method: 'session/request_permission', params: {
+        sessionId, toolCall: { toolCallId: 'tool', title: 'Run command' },
+        options: [
+          { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Reject once', kind: 'reject_once' },
+        ],
+      } })
+    } else {
+      const context = { threadId: sessionId, turnId: active.turnId }
+      send({ method: 'item/started', params: {
+        ...context, item: { type: 'commandExecution', id: 'tool' },
+      } })
+      send({ id: 'permission', method: 'item/commandExecution/requestApproval', params: {
+        ...context, itemId: 'tool', command: 'echo fixture',
+      } })
+    }
+  } else if (id === 'permission') {
+    const allowed = acp ? result?.outcome?.optionId === 'allow' : result?.decision === 'accept'
+    if (acp) update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'completed' })
+    else send({ method: 'item/completed', params: {
+      threadId: sessionId, turnId: active.turnId, item: { id: 'tool', type: 'commandExecution' },
+    } })
+    chunk(allowed ? 'approved' : 'denied')
+    complete('completed')
+  } else if (method === 'turn/interrupt' || method === 'session/cancel') {
+    if (!acp) {
+      if (params.turnId !== active?.turnId) throw new Error('wrong turn to interrupt')
+      reply({})
+    }
+    complete('interrupted')
+  }
+}
+
+const lines = createInterface({ input: process.stdin })
+for await (const line of lines) await frame(JSON.parse(line))

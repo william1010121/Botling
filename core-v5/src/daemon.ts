@@ -1,19 +1,31 @@
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { openDatabase, tryLockState } from './db/init.ts'
-import type { EngineAdapter } from './engines/adapter.ts'
-import { MockEngineAdapter } from './engines/mock.ts'
+import { projects } from './db/schema.ts'
+import type { Engine, EngineAdapter } from './engines/adapter.ts'
+import { engineRegistry } from './engines/registry.ts'
 import { createApp } from './http/app.ts'
 import { Changes } from './http/events.ts'
 import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUse } from './http/listen.ts'
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
+import { builtinTools } from './mcp/builtin.ts'
+import { BotlingMcp } from './mcp/server.ts'
 import { PluginHost } from './plugins/host.ts'
 import { WorkerManager } from './workers/manager.ts'
 
-type Options = { stateDir: string; port: number; engine?: EngineAdapter; access?: AccessVerifier }
+type Options = {
+  stateDir: string
+  port: number
+  engine?: EngineAdapter
+  engines?: readonly EngineAdapter[]
+  defaultEngine?: Engine
+  cwd?: string
+  access?: AccessVerifier
+}
 
-export async function startDaemon({ stateDir, port, engine = new MockEngineAdapter(), access }: Options) {
+export async function startDaemon({ stateDir, ...options }: Options) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const socketPath = join(stateDir, 'botling.sock')
   const claimSocket = await prepareSocket(socketPath)
@@ -22,7 +34,7 @@ export async function startDaemon({ stateDir, port, engine = new MockEngineAdapt
   if (!releaseState) throw socketInUse()
   try {
     claimSocket()
-    const daemon = await runDaemon(join(stateDir, 'core.sqlite'), socketPath, { port, engine, access })
+    const daemon = await runDaemon(join(stateDir, 'core.sqlite'), socketPath, options)
     let closed: Promise<void> | undefined
     return { ...daemon, close: () => closed ??= daemon.close().finally(releaseState) }
   } catch (error) {
@@ -32,16 +44,24 @@ export async function startDaemon({ stateDir, port, engine = new MockEngineAdapt
 }
 
 async function runDaemon(databasePath: string, socketPath: string,
-  { port, engine, access }: Pick<Options, 'port' | 'access'> & { engine: EngineAdapter }) {
+  { port, engine, engines = [], defaultEngine = engine?.engine, cwd, access }: Omit<Options, 'stateDir'>) {
   const database = openDatabase(databasePath)
   const changes = new Changes()
-  const workers = new WorkerManager(database.db, engine, changes.publish)
   const plugins = new PluginHost()
-  const app = createApp(database.db, workers, changes, access)
+  const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
+  const workers = new WorkerManager(database.db, engineRegistry(engine ? [...engines, engine] : engines),
+    changes.publish, { cwd, defaultEngine, mcp })
+  const tools = builtinTools(workers)
+  const app = createApp(database.db, workers, changes, access, mcp)
+  function coordinatorMcp(projectId: string) {
+    return mcp.issue({ role: 'coordinator', projectId }, () =>
+      !closed && !!database.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get())
+  }
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   let closed: Promise<void> | undefined
   function close() {
     return closed ??= (async () => {
+      mcp.close()
       try {
         const results = await Promise.allSettled([...servers.map(closeListener), workers.close()])
         const failure = results.find((result) => result.status === 'rejected')
@@ -52,13 +72,14 @@ async function runDaemon(databasePath: string, socketPath: string,
     })()
   }
   try {
-    workers.recover()
-    servers.push(await listen(app, { path: socketPath }))
     const http = await listen(app, { port })
     servers.push(http)
     const address = http.address()
     if (!address || typeof address === 'string') throw new Error('Loopback listener unavailable')
-    return { socketPath, port: address.port, plugins, close }
+    mcp.listen(address.port)
+    workers.recover()
+    servers.push(await listen(app, { path: socketPath }))
+    return { socketPath, port: address.port, plugins, coordinatorMcp, close }
   } catch (error) {
     try {
       await close()
@@ -91,7 +112,7 @@ if (import.meta.main) {
     const access = accessFromEnv()
     const stateDir = process.env.BOTLING_STATE_DIR ?? join(homedir(), '.botling-core-v5')
     const port = Number(process.env.BOTLING_PORT ?? '4177')
-    const daemon = await startDaemon({ stateDir, port, access })
+    const daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE })
     console.log(`Botling core listening on 127.0.0.1:${daemon.port}`)
     const close = () => { void daemon.close().catch(() => { process.exitCode = 1 }) }
     process.once('SIGTERM', close)

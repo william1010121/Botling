@@ -7,6 +7,7 @@ import type { ZodType } from 'zod'
 import type { Database } from '../db/init.ts'
 import { approvals, projects } from '../db/schema.ts'
 import { resolveApproval, sendMessage, snapshot } from '../db/store.ts'
+import type { BotlingMcp } from '../mcp/server.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
@@ -28,12 +29,16 @@ function local(c: ApiContext) {
   if (c.get('principal').kind !== 'local') throw new HTTPException(403)
 }
 
-export function createApp(db: Database, workers: WorkerManager, changes: Changes, access?: AccessVerifier) {
+export function createApp(db: Database, workers: WorkerManager, changes: Changes,
+  access?: AccessVerifier, mcp?: BotlingMcp) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
     return c.json({ error: status }, status)
   })
+
+  app.all('/mcp', (c) => c.env?.transport === 'loopback' && mcp
+    ? mcp.handle(c.req.raw) : c.notFound())
 
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -75,7 +80,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return c.json(row, 201)
   })
 
-  app.get('/api/bots/:id/snapshot', (c) => c.json(snapshot(db, project(c))))
+  app.get('/api/bots/:id/snapshot', (c) => c.json({ ...snapshot(db, project(c)), halted: workers.halted }))
 
   app.post('/api/bots/:id/messages', async (c) => {
     const input = await body(c, messageInput)
@@ -91,7 +96,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   app.post('/api/bots/:id/workers', async (c) => {
     local(c)
     const input = await body(c, workerInput)
-    const result = workers.dispatch(project(c).id, input.requestId, input.task)
+    const result = workers.dispatch(project(c).id, input.requestId, input.task, input.engine)
     if (!result) throw new HTTPException(409)
     return c.json(result.worker, result.created ? 202 : 200)
   })
@@ -118,7 +123,10 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     const result = resolveApproval(db, card, principal.actor, input.version,
       input.kind === 'reply' ? input.text : input.decision)
     if (!result) throw new HTTPException(409)
-    if (result.changed) changes.publish(card.projectId)
+    if (result.changed) {
+      if (input.kind === 'approve') workers.resolveApproval(card.id, input.decision)
+      changes.publish(card.projectId)
+    }
     return c.json({ version: result.version })
   })
 

@@ -1,18 +1,13 @@
-export const ENGINE_CAPABILITIES = {
-  claude: { connector: '@anthropic-ai/claude-agent-sdk', available: false },
-  agy: { connector: '@agentclientprotocol/sdk', available: false },
-  codex: { connector: 'Codex App Server', available: false },
-  mock: { connector: 'in-process', available: true },
-} as const
-
-export type Engine = keyof typeof ENGINE_CAPABILITIES
+export const engines = ['claude', 'codex', 'agy', 'mock'] as const
+export type Engine = typeof engines[number]
+export type Role = 'coordinator' | 'worker'
 
 export type SessionOptions = {
   projectId: string
-  role: 'coordinator' | 'worker'
-  mcp?: { url: URL; tools: readonly string[] }
-  skillDirectories?: readonly string[]
-  approve?: (input: { id: string; prompt: string }) => Promise<'allow' | 'deny'>
+  role: Role
+  cwd?: string
+  mcp?: { url: URL; token: string }
+  approve?: (input: { id: string; prompt: string; signal: AbortSignal }) => Promise<'allow' | 'deny'>
 }
 
 export type TurnResult =

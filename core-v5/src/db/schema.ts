@@ -1,4 +1,5 @@
 import { integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import { engines } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
@@ -12,7 +13,15 @@ export const workers = sqliteTable('workers', {
   task: text().notNull(),
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
+  engine: text({ enum: engines }).notNull().default('mock'),
+  exitPending: integer('exit_pending', { mode: 'boolean' }).notNull().default(false),
 }, (table) => [unique().on(table.projectId, table.requestId)])
+
+export const workerCheckpoints = sqliteTable('worker_checkpoints', {
+  workerId: text('worker_id').notNull().references(() => workers.id),
+  requestId: text('request_id').notNull(),
+  text: text().notNull(),
+}, (table) => [primaryKey({ columns: [table.workerId, table.requestId] })])
 
 export const messages = sqliteTable('messages', {
   id: integer().primaryKey(),

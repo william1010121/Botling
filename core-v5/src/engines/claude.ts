@@ -1,0 +1,148 @@
+import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { EngineAdapter, EngineEvent, SessionOptions, TurnResult } from './adapter.ts'
+import { ExitUnconfirmed, openProcess, processGroup, within } from './process.ts'
+import { approved, session } from './session.ts'
+
+type Active = {
+  emit: (event: EngineEvent) => void
+  signal: AbortSignal
+  tools: Map<string, string>
+  result: PromiseWithResolvers<TurnResult>
+  streamed: boolean
+}
+
+function translate(message: SDKMessage, turn: Active) {
+  const { emit, tools } = turn
+  if (message.type === 'stream_event' && !message.parent_tool_use_id) {
+    const event = message.event
+    if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+      turn.streamed = true
+      emit({ type: 'textDelta', text: event.delta.text })
+    }
+  } else if (message.type === 'assistant') {
+    for (const block of message.message.content) {
+      if (block.type === 'tool_use' && !tools.has(block.id)) {
+        tools.set(block.id, block.name)
+        emit({ type: 'toolCall', id: block.id, name: block.name, phase: 'started' })
+      }
+    }
+  } else if (message.type === 'user' && Array.isArray(message.message.content)) {
+    for (const block of message.message.content) {
+      if (block.type !== 'tool_result') continue
+      const name = tools.get(block.tool_use_id)
+      if (tools.delete(block.tool_use_id) && name !== undefined) {
+        emit({ type: 'toolCall', id: block.tool_use_id, name, phase: 'finished' })
+      }
+    }
+  } else if (message.type === 'result') {
+    emit({ type: 'usage', inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens })
+    if (message.subtype !== 'success' || message.is_error) {
+      turn.result.resolve({ status: 'failed' })
+    } else {
+      if (!turn.streamed && message.result) emit({ type: 'textDelta', text: message.result })
+      turn.result.resolve({ status: 'completed', text: message.result })
+    }
+  }
+}
+
+export class ClaudeAdapter implements EngineAdapter {
+  readonly engine = 'claude'
+  readonly #query: typeof query
+  readonly #stopMs?: number
+
+  constructor(sdkQuery = query, stopMs?: number) {
+    this.#query = sdkQuery
+    this.#stopMs = stopMs
+  }
+
+  start(options: SessionOptions) { return this.#connect(options, randomUUID(), false) }
+  resume(id: string, options: SessionOptions) { return this.#connect(options, z.uuid().parse(id), true) }
+
+  async #connect(options: SessionOptions, id: string, resume: boolean) {
+    let group: ReturnType<typeof processGroup> | undefined
+    let active: Active | undefined
+    let next = Promise.withResolvers<string | undefined>()
+    let closing = false
+    let disconnected = false
+    async function* input(): AsyncGenerator<SDKUserMessage> {
+      while (!closing) {
+        const content = await next.promise
+        if (closing || content === undefined) return
+        next = Promise.withResolvers()
+        yield { type: 'user', session_id: id, parent_tool_use_id: null, message: { role: 'user', content } }
+      }
+    }
+
+    try {
+      const sdk = this.#query({ prompt: input(), options: {
+        cwd: options.cwd,
+        ...(resume ? { resume: id } : { sessionId: id }),
+        includePartialMessages: true,
+        permissionMode: 'default',
+        settingSources: [],
+        disallowedTools: ['Agent', 'Task'],
+        strictMcpConfig: true,
+        mcpServers: options.mcp ? { botling: {
+          type: 'http', url: options.mcp.url.href, headers: { Authorization: 'Bearer ' + options.mcp.token },
+        } } : {},
+        spawnClaudeCodeProcess: ({ command, args, cwd, env }) => {
+          if (closing || group) throw new Error('Unexpected Claude launch')
+          group = processGroup(command, args, { cwd, env }, this.#stopMs)
+          return group.child
+        },
+        canUseTool: async (name, toolInput, details) => {
+          const turn = active
+          const signal = turn && AbortSignal.any([turn.signal, details.signal])
+          const allow = signal && await approved(options, details.toolUseID, details.title ?? name, signal)
+          return allow && active === turn ? { behavior: 'allow', updatedInput: toolInput } :
+            { behavior: 'deny', message: 'Tool approval unavailable' }
+        },
+      } })
+      const reader = (async () => {
+        try {
+          for await (const message of sdk) {
+            if ('session_id' in message && message.session_id !== id) throw new Error('Wrong Claude session')
+            if (active) translate(message, active)
+          }
+        } finally {
+          disconnected = true
+          active?.result.reject(new Error('Claude disconnected during turn'))
+        }
+      })()
+      void reader.catch(() => {})
+      const initialize = () => sdk.initializationResult()
+      if (group) await openProcess(group, initialize)
+      else await within(initialize(), 30_000)
+      if (!group || disconnected) throw new Error('Claude did not launch a session')
+      const managed = group
+      return session(id, async (prompt, emit, signal) => {
+        if (disconnected) throw new Error('Claude disconnected')
+        const turn: Active = { emit, signal, tools: new Map(), result: Promise.withResolvers(), streamed: false }
+        active = turn
+        next.resolve(prompt)
+        try {
+          return await Promise.race([turn.result.promise, managed.exit.then(() => {
+            throw new Error('Claude process exited during turn')
+          })])
+        } finally {
+          active = undefined
+        }
+      }, async () => { await sdk.interrupt() }, async () => {
+        if (!closing) {
+          closing = true
+          next.resolve(undefined)
+          try { sdk.close() } catch { /* The process group still determines shutdown. */ }
+        }
+        await managed.stop()
+      })
+    } catch (error) {
+      closing = true
+      next.resolve(undefined)
+      if (error instanceof ExitUnconfirmed) throw error
+      await group?.stop()
+      throw new Error('Claude session could not be initialized')
+    }
+  }
+}

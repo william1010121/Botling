@@ -1,5 +1,9 @@
+import { z } from 'zod'
+import { defineTool } from '../src/mcp/tools.ts'
 import { expect, test } from 'vitest'
 import { PluginHost } from '../src/plugins/host.ts'
+
+const tools = new Map([['read_note', defineTool('Read a note', ['coordinator'], z.strictObject({}), () => 1)]])
 
 const sample = (revision: string) => ({
   pluginId: 'fixture',
@@ -14,7 +18,7 @@ test('loads all six slots and commits a coherent revision, preserving the old re
   const host = new PluginHost()
   const first = sample('1.0.0')
   const firstHandlers = new Map([['note', (input: unknown) => ({ revision: 1, input })]])
-  const manifest = host.load(first, firstHandlers)
+  const manifest = host.load(first, firstHandlers, tools)
   first.ui.tabs[0].id = 'modified'
   firstHandlers.clear()
   expect(host.list()).toEqual([sample('1.0.0')])
@@ -22,16 +26,16 @@ test('loads all six slots and commits a coherent revision, preserving the old re
   expect(await host.dispatch('note', 'payload')).toEqual({ revision: 1, input: 'payload' })
 
   const second = { ...sample('2.0.0'), commands: [{ id: 'note2' }] }
-  expect(() => host.load(second, new Map([['unrelated', () => 2]]))).toThrow('handler missing')
+  expect(() => host.load(second, new Map([['unrelated', () => 2]]), tools)).toThrow('handler missing')
   expect(() => host.activate('fixture', '2.0.0')).toThrow('unavailable')
   expect(await host.dispatch('note', null)).toEqual({ revision: 1, input: null })
   expect(host.list()).toEqual([sample('1.0.0')])
 
-  host.load(second, new Map([['note2', () => 2]]))
+  host.load(second, new Map([['note2', () => 2]]), tools)
   expect(host.list()).toEqual([second])
   await expect(host.dispatch('note', null)).rejects.toThrow('Unknown')
   expect(await host.dispatch('note2', null)).toBe(2)
-  expect(() => host.load(second, new Map([['note2', () => 3]]))).toThrow('already registered')
+  expect(() => host.load(second, new Map([['note2', () => 3]]), tools)).toThrow('already registered')
 
   host.activate('fixture', '1.0.0')
   expect(await host.dispatch('note', 'rollback')).toEqual({ revision: 1, input: 'rollback' })
@@ -40,9 +44,10 @@ test('loads all six slots and commits a coherent revision, preserving the old re
 test('rejects invalid and conflicting manifests atomically across plugins', async () => {
   const host = new PluginHost()
   const handlers = new Map([['note', () => 1]])
-  host.load(sample('1.0.0'), handlers)
-  expect(() => host.load(sample('latest'), handlers)).toThrow()
-  expect(() => host.load({ ...sample('1.0.0'), pluginId: 'other', revision: '2.0.0' }, handlers)).toThrow('Duplicate')
+  host.load(sample('1.0.0'), handlers, tools)
+  expect(() => host.load(sample('latest'), handlers, tools)).toThrow()
+  const duplicate = { ...sample('1.0.0'), pluginId: 'other', revision: '2.0.0' }
+  expect(() => host.load(duplicate, handlers, tools)).toThrow('Duplicate')
   expect(host.list()).toEqual([sample('1.0.0')])
   expect(await host.dispatch('note', null)).toBe(1)
   await expect(host.dispatch('__proto__', null)).rejects.toThrow('Unknown')

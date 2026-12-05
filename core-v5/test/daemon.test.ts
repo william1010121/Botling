@@ -1,3 +1,6 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { z } from 'zod'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
@@ -7,9 +10,14 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { workers } from '../src/db/schema.ts'
+import { workerCheckpoints, workers } from '../src/db/schema.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
 import { cloudflareAccess } from '../src/http/remote/access.ts'
+
+import { AgyAdapter } from '../src/engines/agy.ts'
+import { CodexAdapter } from '../src/engines/codex.ts'
+import { defineTool } from '../src/mcp/tools.ts'
+import { fixture } from './fixtures/cli.ts'
 
 type Daemon = Awaited<ReturnType<typeof startDaemon>>
 const cleanups: (() => unknown | Promise<unknown>)[] = []
@@ -382,4 +390,111 @@ test('M12/M13 closes an idle Access event stream when its JWT expires', async ()
   expect(await next()).toMatchObject({ event: 'ready' })
   await expect(next()).rejects.toThrow('SSE closed')
   expect(Date.now()).toBeGreaterThanOrEqual(expires * 1_000)
+})
+
+test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scoped MCP server', async (engine) => {
+  const directory = stateDir()
+  const daemon = await start({
+    stateDir: directory,
+    engines: [new CodexAdapter(fixture('codex')), new AgyAdapter(fixture('agy'))],
+  })
+  const events = await subscribe(daemon)
+  await events()
+  expect((await http(daemon, '/api/bots', { id: 'demo', name: 'MCP' })).status).toBe(201)
+  expect(() => daemon.coordinatorMcp('missing')).toThrow('scope')
+  const { connection, revoke } = daemon.coordinatorMcp('demo')
+  const connect = () => new StreamableHTTPClientTransport(connection.url, {
+    requestInit: { headers: { Authorization: 'Bearer ' + connection.token } },
+  })
+  const client = new Client({ name: 'coordinator fixture', version: '1' })
+  cleanups.push(() => client.close())
+  await client.connect(connect())
+
+  const run = vi.fn(({ text }: { text: string }) => ({ text }))
+  const read = defineTool('Project note', ['coordinator'], z.strictObject({ text: z.string().max(16) }), run)
+  const plugin = (revision: string) => ({ pluginId: 'fixture', revision, mcp: { tools: [{ id: 'fixture.note' }] } })
+  daemon.plugins.load(plugin('1.0.0'), new Map(), new Map([['fixture.note', read]]))
+  expect(() => daemon.plugins.load({ pluginId: 'reserved', revision: '1.0.0',
+    mcp: { tools: [{ id: 'app_handoff' }] } }, new Map(), new Map([['app_handoff', read]]))).toThrow()
+  const list = await client.listTools()
+  expect(list.tools.map(({ name }) => name)).toEqual(['app_handoff', 'fixture.note'])
+  expect(list.tools.find(({ name }) => name === 'fixture.note')?.inputSchema).toMatchObject({
+    type: 'object', required: ['text'], additionalProperties: false, properties: { text: { maxLength: 16 } },
+  })
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args })
+  expect(await call('fixture.note', { text: 'x', extra: true })).toMatchObject({ isError: true })
+  expect(await call('constructor', {})).toMatchObject({ isError: true })
+  const wrongRole = await call('app_task_checkpoint', { requestId: 'x', text: 'not a worker' })
+  expect(wrongRole).toMatchObject({ isError: true })
+  expect(run).not.toHaveBeenCalled()
+  expect(await call('fixture.note', { text: 'valid' })).toMatchObject({ content: [{ text: '{"text":"valid"}' }] })
+  daemon.plugins.load(plugin('2.0.0'), new Map(), new Map([['fixture.note',
+    defineTool('Worker note', ['worker'], z.strictObject({ text: z.string() }), run)]]))
+  expect(await call('fixture.note', { text: 'blocked' })).toMatchObject({ isError: true })
+  expect(run).toHaveBeenCalledTimes(1)
+
+  const task = { requestId: 'handoff', engine, task: 'use mcp' }
+  expect(await call('app_handoff', { ...task, projectId: 'other' })).toMatchObject({ isError: true })
+  expect(await call('app_handoff', task)).not.toHaveProperty('isError')
+  expect(await call('app_handoff', task)).not.toHaveProperty('isError')
+  expect(await call('app_handoff', { ...task, engine: 'mock' })).toMatchObject({ isError: true })
+  while (!(await readSnapshot(daemon)).messages.length) await events()
+  expect(await readSnapshot(daemon)).toMatchObject({
+    messages: [{ text: 'checkpoint stored' }], workers: [], halted: false,
+  })
+  expect((await http(daemon, bot + '/workers', task)).status).toBe(200)
+  const db = openDatabase(join(directory, 'core.sqlite'))
+  try {
+    expect(db.db.select().from(workers).all()).toMatchObject([{ engine, status: 'completed', exitPending: false }])
+    expect(db.db.select().from(workerCheckpoints).all()).toMatchObject([{ text: 'progress' }])
+  } finally {
+    db.close()
+  }
+
+  expect((await fetch(connection.url)).status).toBe(401)
+  expect((await fetch(connection.url, { headers: {
+    Origin: 'https://other.example', Authorization: 'Bearer ' + connection.token,
+  } })).status).toBe(403)
+  revoke()
+  await expect(client.listTools()).rejects.toThrow()
+})
+
+test('native approval waits for the existing daemon approval endpoint', async () => {
+  const daemon = await start({ engines: [new CodexAdapter(fixture('codex'))] })
+  const events = await subscribe(daemon)
+  await events()
+  await http(daemon, '/api/bots', { id: 'demo', name: 'Approve' })
+  const task = { requestId: 'approval', engine: 'codex', task: 'request permission' }
+  expect((await http(daemon, bot + '/workers', task)).status).toBe(202)
+  let snapshot = await readSnapshot(daemon)
+  while (!snapshot.approvals.length) {
+    await events()
+    snapshot = await readSnapshot(daemon)
+  }
+  const [card] = snapshot.approvals
+  expect(snapshot.messages).toEqual([])
+  expect((await http(daemon, '/api/approvals/' + card.id, {
+    kind: 'approve', version: 1, decision: 'allow',
+  })).status).toBe(200)
+  while (!(await readSnapshot(daemon)).messages.length) await events()
+  expect(await readSnapshot(daemon)).toMatchObject({ approvals: [], messages: [{ text: 'approved' }] })
+})
+
+test('snapshot reports a halted queue and restart preserves the unconfirmed native exit', async () => {
+  const directory = stateDir()
+  const db = openDatabase(join(directory, 'core.sqlite'))
+  try {
+    const daemon = await start({ stateDir: directory })
+    await http(daemon, '/api/bots', { id: 'demo', name: 'Halt' })
+    await daemon.close()
+    db.db.insert(workers).values([
+      { id: 'uncertain', projectId: 'demo', requestId: 'uncertain', task: 'first', status: 'running',
+        engine: 'codex', exitPending: true },
+      { id: 'queued', projectId: 'demo', requestId: 'queued', task: 'next', status: 'queued' },
+    ]).run()
+    const restarted = await start({ stateDir: directory })
+    expect(await readSnapshot(restarted)).toMatchObject({ halted: true, workers: [{ id: 'queued', status: 'queued' }] })
+  } finally {
+    db.close()
+  }
 })
