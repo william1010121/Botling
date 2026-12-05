@@ -1,0 +1,127 @@
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { HTTPException } from 'hono/http-exception'
+import type { ZodType } from 'zod'
+import type { Database } from '../db/init.ts'
+import { approvals, projects } from '../db/schema.ts'
+import { resolveApproval, sendMessage, snapshot } from '../db/store.ts'
+import type { WorkerManager } from '../workers/manager.ts'
+import { Changes } from './events.ts'
+import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
+import { canAct, canRead, type AccessVerifier, type Principal } from './remote/access.ts'
+
+type Env = { Bindings: { transport: 'socket' | 'loopback' }; Variables: { principal: Principal } }
+type ApiContext = Context<Env>
+
+async function body<T>(c: ApiContext, schema: ZodType<T>) {
+  if (c.req.header('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    throw new HTTPException(415)
+  }
+  const parsed = schema.safeParse(await c.req.json().catch(() => undefined))
+  if (!parsed.success) throw new HTTPException(400)
+  return parsed.data
+}
+
+function local(c: ApiContext) {
+  if (c.get('principal').kind !== 'local') throw new HTTPException(403)
+}
+
+export function createApp(db: Database, workers: WorkerManager, changes: Changes, access?: AccessVerifier) {
+  const app = new Hono<Env>()
+  app.onError((error, c) => {
+    const status = error instanceof HTTPException ? error.status : 500
+    return c.json({ error: status }, status)
+  })
+
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const transport = c.env?.transport
+    if (transport === 'loopback' && access) {
+      const token = c.req.header('Cf-Access-Jwt-Assertion')
+      const principal = token && await access(token)
+      if (!principal || principal.kind !== 'remote' || Date.now() >= principal.expiresAt) {
+        throw new HTTPException(401)
+      }
+      c.set('principal', principal)
+    } else {
+      if (transport !== 'loopback' && transport !== 'socket') throw new HTTPException(401)
+      const host = c.req.header('host')
+      const origin = c.req.header('origin')
+      if (!host || !/^(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(host) ||
+        (origin && origin !== `http://${host}`)) throw new HTTPException(403)
+      c.set('principal', { kind: 'local', actor: 'local' })
+    }
+    await next()
+  })
+  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 413 }, 413) }))
+
+  const project = (c: ApiContext) => {
+    const id = identifier.safeParse(c.req.param('id'))
+    if (!id.success) throw new HTTPException(400)
+    if (!canRead(c.get('principal'), id.data)) throw new HTTPException(404)
+    const row = db.select().from(projects).where(eq(projects.id, id.data)).get()
+    if (!row) throw new HTTPException(404)
+    return row
+  }
+
+  app.post('/api/bots', async (c) => {
+    local(c)
+    const input = await body(c, projectInput)
+    const row = db.insert(projects).values(input).onConflictDoNothing().returning().get()
+    if (!row) throw new HTTPException(409)
+    changes.publish(row.id)
+    return c.json(row, 201)
+  })
+
+  app.get('/api/bots/:id/snapshot', (c) => c.json(snapshot(db, project(c))))
+
+  app.post('/api/bots/:id/messages', async (c) => {
+    const input = await body(c, messageInput)
+    const { id } = project(c)
+    const principal = c.get('principal')
+    if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
+    const result = sendMessage(db, id, principal.actor, input.requestId, input.text)
+    if (!result) throw new HTTPException(409)
+    if (result.created) changes.publish(id)
+    return c.json(result.message, result.created ? 201 : 200)
+  })
+
+  app.post('/api/bots/:id/workers', async (c) => {
+    local(c)
+    const input = await body(c, workerInput)
+    const result = workers.dispatch(project(c).id, input.requestId, input.task)
+    if (!result) throw new HTTPException(409)
+    return c.json(result.worker, result.created ? 202 : 200)
+  })
+
+  app.post('/api/bots/:id/approvals', async (c) => {
+    local(c)
+    const input = await body(c, approvalInput)
+    const projectId = project(c).id
+    const card = db.insert(approvals).values({ ...input, projectId, id: randomUUID(), version: 1 })
+      .returning().get()
+    changes.publish(projectId)
+    return c.json(card, 201)
+  })
+
+  app.post('/api/approvals/:id', async (c) => {
+    const input = await body(c, decisionInput)
+    const id = identifier.safeParse(c.req.param('id'))
+    if (!id.success) throw new HTTPException(400)
+    const principal = c.get('principal')
+    const card = db.select().from(approvals).where(eq(approvals.id, id.data)).get()
+    if (!card || !canRead(principal, card.projectId)) throw new HTTPException(404)
+    if (!canAct(principal, card.projectId, card.kind)) throw new HTTPException(403)
+    if (input.kind !== card.kind) throw new HTTPException(400)
+    const result = resolveApproval(db, card, principal.actor, input.version,
+      input.kind === 'reply' ? input.text : input.decision)
+    if (!result) throw new HTTPException(409)
+    if (result.changed) changes.publish(card.projectId)
+    return c.json({ version: result.version })
+  })
+
+  app.get('/api/events', (c) => changes.stream(c, c.get('principal')))
+  return app
+}

@@ -1,0 +1,29 @@
+{
+  "name": "botling-core-v5",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.2.0"
+  },
+  "scripts": {
+    "start": "node src/daemon.ts",
+    "test": "vitest run",
+    "check:loc": "node scripts/check-loc.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "drizzle-orm": "1.0.0-rc.6",
+    "esbuild": "^0.28.2",
+    "hono": "^4.13.23",
+    "jose": "^6.3.0",
+    "semver": "^7.8.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/semver": "^7.8.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

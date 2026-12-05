@@ -1,0 +1,269 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { afterEach, expect, test } from 'vitest'
+import { startDaemon } from '../src/daemon.ts'
+import { openDatabase } from '../src/db/init.ts'
+import { workers } from '../src/db/schema.ts'
+import { MockEngineAdapter } from '../src/engines/mock.ts'
+import { cloudflareAccess } from '../src/http/remote/access.ts'
+
+type Daemon = Awaited<ReturnType<typeof startDaemon>>
+const cleanups: (() => unknown | Promise<unknown>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+function stateDir() {
+  const path = mkdtempSync(join(tmpdir(), 'core-v5-'))
+  cleanups.push(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+async function start(options: Partial<Parameters<typeof startDaemon>[0]> = {}) {
+  const daemon = await startDaemon({ stateDir: options.stateDir ?? stateDir(), port: 0, ...options })
+  cleanups.push(daemon.close)
+  return daemon
+}
+
+function http(daemon: Daemon, path: string, input?: unknown, token?: string) {
+  return fetch(`http://127.0.0.1:${daemon.port}${path}`, {
+    signal: AbortSignal.timeout(4_000),
+    method: input === undefined ? 'GET' : 'POST',
+    headers: {
+      ...input === undefined ? {} : { 'content-type': 'application/json' },
+      ...token ? { 'cf-access-jwt-assertion': token } : {},
+    },
+    body: input === undefined ? undefined : JSON.stringify(input),
+  })
+}
+
+function socket(daemon: Daemon, path: string, input: unknown, host = 'localhost') {
+  return new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
+    const payload = JSON.stringify(input)
+    const req = request({
+      socketPath: daemon.socketPath, path, method: 'POST', signal: AbortSignal.timeout(4_000),
+      headers: { host, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+    }, async (response) => {
+      try {
+        response.setEncoding('utf8')
+        let text = ''
+        for await (const chunk of response) text += chunk
+        resolve({ status: response.statusCode, body: JSON.parse(text) })
+      } catch (error) {
+        reject(error)
+      }
+    })
+    req.on('error', reject)
+    req.end(payload)
+  })
+}
+
+async function subscribe(daemon: Daemon, token?: string) {
+  const response = await http(daemon, '/api/events', undefined, token)
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toContain('text/event-stream')
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  cleanups.push(() => reader.cancel().catch(() => {}))
+  let buffer = ''
+  return async function next() {
+    while (!buffer.includes('\n\n')) {
+      const { done, value } = await reader.read()
+      if (done) throw new Error('SSE closed')
+      buffer += value
+    }
+    const index = buffer.indexOf('\n\n')
+    const frame = buffer.slice(0, index)
+    buffer = buffer.slice(index + 2)
+    return {
+      event: frame.match(/^event: (.+)$/m)?.[1],
+      data: JSON.parse(frame.match(/^data: (.+)$/m)?.[1] ?? 'null'),
+    }
+  }
+}
+
+const bot = '/api/bots/demo'
+const readSnapshot = async (daemon: Daemon, token?: string) =>
+  (await http(daemon, bot + '/snapshot', undefined, token)).json()
+
+test('creates a project on Unix socket, dedupes concurrent loopback sends, streams changes and delivers a worker report', async () => {
+  const gate = Promise.withResolvers<string>()
+  const executeStarted = Promise.withResolvers<string>()
+  const daemon = await start({ engine: new MockEngineAdapter((prompt) => {
+    executeStarted.resolve(prompt)
+    return gate.promise
+  }) })
+  cleanups.push(() => gate.resolve('cancelled'))
+  const nextEvent = await subscribe(daemon)
+  expect(await nextEvent()).toMatchObject({ event: 'ready' })
+
+  const project = { id: 'demo', name: 'Phase 1' }
+  expect(await socket(daemon, '/api/bots', project)).toEqual({ status: 201, body: project })
+  expect(await nextEvent()).toEqual({ event: 'changed', data: { projectIds: ['demo'] } })
+
+  const input = { requestId: 'constructor', text: '你好' }
+  const sends = await Promise.all([http(daemon, bot + '/messages', input), http(daemon, bot + '/messages', input)])
+  expect(sends.map(({ status }) => status).sort()).toEqual([200, 201])
+  const [message, retry] = await Promise.all(sends.map((result) => result.json()))
+  expect(retry).toEqual(message)
+  expect(await nextEvent()).toMatchObject({ event: 'changed' })
+  expect((await http(daemon, bot + '/messages', { ...input, text: 'changed' })).status).toBe(409)
+
+  const task = { requestId: 'task-1', task: 'Verify the vertical slice' }
+  expect((await http(daemon, bot + '/workers', task)).status).toBe(202)
+  expect(await executeStarted.promise).toBe(task.task)
+  expect(await nextEvent()).toMatchObject({ event: 'changed' })
+  expect(await readSnapshot(daemon)).toMatchObject({
+    project, messages: [message], workers: [{ status: 'running', task: task.task }], approvals: [],
+  })
+  const duplicate = await http(daemon, bot + '/workers', task)
+  expect(duplicate.status).toBe(200)
+  const worker = await duplicate.json()
+  expect((await http(daemon, bot + '/workers', { ...task, task: 'another task' })).status).toBe(409)
+
+  gate.resolve('Finished once')
+  do {
+    expect(await nextEvent()).toMatchObject({ event: 'changed' })
+  } while ((await readSnapshot(daemon)).workers.length)
+  expect(await readSnapshot(daemon)).toMatchObject({
+    messages: [message, { role: 'worker', text: 'Finished once', workerId: worker.id }], workers: [],
+  })
+  daemon.plugins.load({ pluginId: 'fixture', revision: '1.0.0', commands: [{ id: 'summarize' }] },
+    new Map([['summarize', (value: unknown) => ({ value })]]))
+  await expect(daemon.plugins.dispatch('summarize', message.text)).resolves.toEqual({ value: '你好' })
+  const replay = await http(daemon, bot + '/workers', task)
+  expect(replay.status).toBe(200)
+  expect(await replay.json()).toMatchObject({ id: worker.id, status: 'completed' })
+})
+
+test('persists project, deduplication and terminal worker states across daemon restart', async () => {
+  const directory = stateDir()
+  const first = await start({ stateDir: directory })
+  expect((await http(first, '/api/bots', { id: 'demo', name: 'Persistent' })).status).toBe(201)
+  const input = { requestId: 'persist', text: 'one row' }
+  const original = await http(first, bot + '/messages', input)
+  expect(original.status).toBe(201)
+  const message = await original.json()
+  await first.close()
+
+  const database = openDatabase(join(directory, 'core.sqlite'))
+  try {
+    database.db.insert(workers).values([
+      { id: 'cut', projectId: 'demo', requestId: 'cut', task: 'may have run', status: 'running' },
+      { id: 'waiting', projectId: 'demo', requestId: 'waiting', task: 'queued task', status: 'queued' },
+    ]).run()
+  } finally {
+    database.close()
+  }
+
+  const executed: string[] = []
+  const second = await start({ stateDir: directory, engine: new MockEngineAdapter((prompt) => {
+    executed.push(prompt)
+    return 'Recovered queue'
+  }) })
+  const replay = await http(second, bot + '/messages', input)
+  expect(replay.status).toBe(200)
+  expect(await replay.json()).toEqual(message)
+  const aborted = await http(second, bot + '/workers', { requestId: 'cut', task: 'may have run' })
+  expect(aborted.status).toBe(200)
+  expect(await aborted.json()).toMatchObject({ status: 'failed' })
+  expect(await readSnapshot(second)).toMatchObject({
+    messages: [message, { text: 'Recovered queue', workerId: 'waiting' }], workers: [],
+  })
+  expect(executed).toEqual(['queued task'])
+})
+
+test('loopback local mode rejects other origins, invalid hosts and oversized or non-JSON requests', async () => {
+  const daemon = await start()
+  const url = `http://127.0.0.1:${daemon.port}`
+  const project = { id: 'demo', name: 'Local' }
+  expect((await socket(daemon, '/api/bots', project, 'other.example')).status).toBe(403)
+  expect((await fetch(url + '/api/bots', {
+    method: 'POST', body: JSON.stringify(project),
+    headers: { origin: 'https://other.example', 'content-type': 'application/json' },
+  })).status).toBe(403)
+  expect((await fetch(url + '/api/bots', { method: 'POST', body: JSON.stringify(project) })).status).toBe(415)
+  expect((await http(daemon, '/api/bots', project)).status).toBe(201)
+  expect((await http(daemon, bot + '/messages', { requestId: 'huge', text: '字'.repeat(23_000) })).status).toBe(413)
+  const largest = { requestId: 'x'.repeat(64), text: '\u0000'.repeat(8_192) }
+  expect((await http(daemon, bot + '/messages', largest)).status).toBe(201)
+})
+
+test('Access enforces JWT claims, projects, stored card kind and version, with separate reply and approval grants', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256')
+  const wrongKey = (await generateKeyPair('RS256')).privateKey
+  const jwks = createLocalJWKSet({ keys: [{ ...await exportJWK(publicKey), kid: 'fixture' }] })
+  const issuer = 'https://fixture.cloudflareaccess.com'
+  const audience = 'phase-1'
+  const access = cloudflareAccess({
+    issuer, audience,
+    grants: [
+      { subject: 'replier', projectIds: ['demo'], permissions: ['reply'] },
+      { subject: 'approver', projectIds: ['demo'], permissions: ['approve'] },
+      { subject: 'other', projectIds: ['other'], permissions: ['reply', 'approve'] },
+    ],
+  }, jwks)
+  const jwt = (subject: string, options: {
+    aud?: string; iss?: string; exp?: string | number; type?: string; signWith?: typeof privateKey
+  } = {}) => new SignJWT({ type: options.type ?? 'app' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'fixture' }).setSubject(subject)
+    .setIssuer(options.iss ?? issuer).setAudience(options.aud ?? audience)
+    .setExpirationTime(options.exp ?? '2m').sign(options.signWith ?? privateKey)
+
+  const daemon = await start({ access })
+  const invalid = await Promise.all([
+    jwt('replier', { aud: 'other' }), jwt('replier', { iss: 'https://other.example' }),
+    jwt('replier', { exp: 1 }), jwt('replier', { signWith: wrongKey }),
+    jwt('replier', { type: 'org' }), jwt('__proto__'),
+  ])
+  for (const token of [undefined, 'bad', ...invalid]) {
+    expect((await http(daemon, '/api/events', undefined, token)).status).toBe(401)
+  }
+  const reply = await jwt('replier')
+  const approve = await jwt('approver')
+  const other = await jwt('other')
+  expect((await http(daemon, '/api/bots', { id: 'demo', name: 'Remote' }, reply)).status).toBe(403)
+  expect((await socket(daemon, '/api/bots', { id: 'demo', name: 'Remote' })).status).toBe(201)
+  expect((await socket(daemon, '/api/bots', { id: 'other', name: 'Private' })).status).toBe(201)
+  expect((await http(daemon, bot + '/snapshot', undefined, other)).status).toBe(404)
+  expect((await http(daemon, bot + '/workers', { requestId: 'w', task: 'blocked' }, reply)).status).toBe(403)
+  expect((await http(daemon, bot + '/approvals', { kind: 'approve', prompt: 'blocked' }, approve)).status).toBe(403)
+
+  const readEvents = await subscribe(daemon, reply)
+  expect(await readEvents()).toMatchObject({ event: 'ready' })
+  const msg = { requestId: 'm', text: 'allowed' }
+  expect((await http(daemon, bot + '/messages', msg, approve)).status).toBe(403)
+  expect((await http(daemon, '/api/bots/other/messages', msg, other)).status).toBe(201)
+  expect((await http(daemon, bot + '/messages', msg, reply)).status).toBe(201)
+  expect(await readEvents()).toEqual({ event: 'changed', data: { projectIds: ['demo'] } })
+
+  const approvalCard = await socket(daemon, bot + '/approvals', { kind: 'approve', prompt: 'Allow?' })
+  const replyCard = await socket(daemon, bot + '/approvals', { kind: 'reply', prompt: 'What should we do?' })
+  expect([approvalCard.status, replyCard.status]).toEqual([201, 201])
+  const cardPath = ({ id }: { id: string }) => '/api/approvals/' + id
+  const yes = { kind: 'approve', version: 1, decision: 'allow' }
+  const answer = { kind: 'reply', version: 1, text: 'Proceed' }
+  const approvalPath = cardPath(approvalCard.body as { id: string })
+  const replyPath = cardPath(replyCard.body as { id: string })
+  expect((await http(daemon, approvalPath, yes, reply)).status).toBe(403)
+  expect((await http(daemon, replyPath, answer, approve)).status).toBe(403)
+  expect((await http(daemon, approvalPath, yes, other)).status).toBe(404)
+  expect((await http(daemon, approvalPath, answer, reply)).status).toBe(403)
+  expect((await http(daemon, approvalPath, answer, approve)).status).toBe(400)
+  expect((await http(daemon, approvalPath, { ...yes, version: undefined }, approve)).status).toBe(400)
+  expect((await http(daemon, approvalPath, { ...yes, version: 2 }, approve)).status).toBe(409)
+  expect((await readSnapshot(daemon, reply)).approvals).toHaveLength(2)
+
+  for (const result of await Promise.all([
+    http(daemon, approvalPath, yes, approve), http(daemon, approvalPath, yes, approve),
+  ])) {
+    expect(result.status).toBe(200)
+    expect(await result.json()).toEqual({ version: 2 })
+  }
+  expect((await http(daemon, approvalPath, { ...yes, decision: 'deny' }, approve)).status).toBe(409)
+  expect((await http(daemon, replyPath, answer, reply)).status).toBe(200)
+  expect((await readSnapshot(daemon, reply)).approvals).toEqual([])
+})
