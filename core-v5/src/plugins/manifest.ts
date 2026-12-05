@@ -6,16 +6,22 @@ const id = pluginId
 const slots = z.array(z.strictObject({ id, title: z.string().min(1).max(128).optional() }))
   .max(128).default([])
 
+const path = z.string().max(512).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+  .refine((value) => value.split('/').every((part) => part !== '.' && part !== '..'))
+const uiSlots = z.array(z.strictObject({
+  id, title: z.string().min(1).max(128).optional(),
+  entry: path.regex(/\.html$/).optional(), assets: z.array(path).max(32).optional(),
+  commands: z.array(id).max(32).optional(),
+})).max(128).default([])
+
 const semver = z.string().max(256).refine((value) => {
   const parsed = parse(value)
   return parsed && value === parsed.version + (parsed.build.length ? '+' + parsed.build.join('.') : '')
 })
-const path = z.string().max(512).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
-  .refine((value) => value.split('/').every((part) => part !== '.' && part !== '..'))
 const asset = z.strictObject({ path, file: z.string() })
 const contributions = {
   pluginId: id,
-  ui: z.strictObject({ tabs: slots, chatCards: slots, pinItems: slots })
+  ui: z.strictObject({ tabs: uiSlots, chatCards: uiSlots, pinItems: uiSlots })
     .default(() => ({ tabs: [], chatCards: [], pinItems: [] })),
   mcp: z.strictObject({ tools: slots }).default(() => ({ tools: [] })),
   commands: slots,
@@ -44,13 +50,18 @@ export type Manifest = z.infer<typeof activeManifestSchema>
 
 export function freezeManifest(manifest: Manifest) {
   const freezeSlots = (list: Manifest['commands']) => Object.freeze(list.map((slot) => Object.freeze(slot)))
+  const freezeUI = (list: Manifest['ui']['tabs']) => Object.freeze(list.map((slot) => {
+    if (slot.assets) Object.freeze(slot.assets)
+    if (slot.commands) Object.freeze(slot.commands)
+    return Object.freeze(slot)
+  }))
   return Object.freeze({
     pluginId: manifest.pluginId,
     revision: manifest.revision,
     ui: Object.freeze({
-      tabs: freezeSlots(manifest.ui.tabs),
-      chatCards: freezeSlots(manifest.ui.chatCards),
-      pinItems: freezeSlots(manifest.ui.pinItems),
+      tabs: freezeUI(manifest.ui.tabs),
+      chatCards: freezeUI(manifest.ui.chatCards),
+      pinItems: freezeUI(manifest.ui.pinItems),
     }),
     mcp: Object.freeze({ tools: freezeSlots(manifest.mcp.tools) }),
     commands: freezeSlots(manifest.commands),

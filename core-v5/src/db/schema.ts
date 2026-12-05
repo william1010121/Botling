@@ -39,6 +39,7 @@ export const approvals = sqliteTable('approvals', {
   version: integer().notNull(),
   response: text(),
   resolvedBy: text('resolved_by'),
+  engineOwned: integer('engine_owned', { mode: 'boolean' }).notNull().default(false),
 })
 
 export const idempotencyKeys = sqliteTable('idempotency_keys', {
@@ -48,3 +49,25 @@ export const idempotencyKeys = sqliteTable('idempotency_keys', {
   requestId: text('request_id').notNull(),
   messageId: integer('message_id').notNull().references(() => messages.id),
 }, (table) => [primaryKey({ columns: [table.projectId, table.actor, table.operation, table.requestId] })])
+
+export const coordinatorTurns = sqliteTable('coordinator_turns', {
+  messageId: integer('message_id').primaryKey().notNull().references(() => messages.id),
+  projectId: text('project_id').notNull().references(() => projects.id),
+  engine: text({ enum: engines }).notNull(),
+  status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
+  sessionId: text('session_id'),
+  exitPending: integer('exit_pending', { mode: 'boolean' }).notNull().default(false),
+  replyId: integer('reply_id').unique().references(() => messages.id),
+})
+
+export const frameRefs = sqliteTable('frame_refs', {
+  projectId: text('project_id').notNull().references(() => projects.id),
+  id: text().notNull(),
+  slot: text({ enum: ['chatCards', 'pinItems'] }).notNull(),
+  pluginId: text('plugin_id').notNull(),
+  revision: text().notNull(),
+  contribution: text().notNull(),
+  messageId: integer('message_id').references(() => messages.id),
+  fallback: text().notNull(),
+  data: text({ mode: 'json' }).notNull(),
+}, (table) => [primaryKey({ columns: [table.projectId, table.id] })])

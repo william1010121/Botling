@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { Database } from './init.ts'
-import { approvals, idempotencyKeys, messages, projects, workers } from './schema.ts'
+import type { Engine } from '../engines/adapter.ts'
+import { approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects, workers } from './schema.ts'
 
 const active = inArray(workers.status, ['queued', 'running'])
 const pending = isNull(approvals.response)
@@ -21,12 +22,21 @@ const pageSize = 100
 
 export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number) {
   return db.transaction((tx) => {
-    const page = tx.select().from(messages).where(and(eq(messages.projectId, project.id),
+    const page = tx.select({ message: messages, coordinator: coordinatorTurns.replyId }).from(messages)
+      .leftJoin(coordinatorTurns, eq(coordinatorTurns.replyId, messages.id))
+      .where(and(eq(messages.projectId, project.id),
       before === undefined ? undefined : lt(messages.id, before)))
       .orderBy(desc(messages.id)).limit(pageSize + 1).all()
-    const recent = page.slice(0, pageSize).reverse()
+    const recent = page.slice(0, pageSize).reverse().map(({ message, coordinator }) =>
+      coordinator === null ? message : { ...message, role: 'coordinator' as const })
+    const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
+      .where(and(eq(frameRefs.projectId, project.id), clause)).orderBy(frameRefs.id).limit(100).all()
+    const cards = refs(inArray(frameRefs.messageId, recent.map(({ id }) => id)))
+    const pins = before === undefined ? refs(eq(frameRefs.slot, 'pinItems')) : []
     return {
       project,
+      ...cards.length && { cards },
+      ...pins.length && { pins },
       messages: recent,
       nextBefore: page.length > pageSize ? recent[0].id : null,
       workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all(),
@@ -35,7 +45,8 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
   })
 }
 
-export function sendMessage(db: Database, projectId: string, actor: string, requestId: string, text: string) {
+export function sendMessage(db: Database, projectId: string, actor: string, requestId: string,
+  text: string, engine?: Engine) {
   return db.transaction((tx) => {
     const prior = tx.select({ message: messages }).from(idempotencyKeys)
       .innerJoin(messages, eq(idempotencyKeys.messageId, messages.id))
@@ -47,6 +58,7 @@ export function sendMessage(db: Database, projectId: string, actor: string, requ
     tx.insert(idempotencyKeys).values({
       projectId, actor, operation: 'message', requestId, messageId: message.id,
     }).run()
+    if (engine) tx.insert(coordinatorTurns).values({ messageId: message.id, projectId, engine, status: 'queued' }).run()
     return { message, created: true }
   }, { behavior: 'immediate' })
 }

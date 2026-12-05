@@ -20,7 +20,8 @@ const descriptor = z.strictObject({
   })])).max(128),
 })
 
-type Request = { kind: 'describe' } | { kind: 'command'; id: string; input: unknown } |
+type FrameScope = Readonly<{ projectId: string; instance?: string }>
+type Request = { kind: 'describe' } | { kind: 'command'; id: string; input: unknown; scope?: FrameScope } |
   { kind: 'tool'; id: string; input: unknown; context: ToolContext }
 
 function run(bundle: string, request: Request): Promise<unknown> {
@@ -70,8 +71,8 @@ export async function buildCandidate(entry: string, files: Snapshot['files']) {
   const bundle = result.outputFiles[0].text
   if (Buffer.byteLength(bundle) > 4 * 1024 * 1024) throw new Error('Plugin bundle exceeds its size limit')
   const exported = descriptor.parse(await run(bundle, { kind: 'describe' }))
-  const commands = new Map(exported.commands.map(([id]) => [id, (input: unknown) =>
-    run(bundle, { kind: 'command', id, input })]))
+  const commands = new Map(exported.commands.map(([id]) => [id, (input: unknown, scope?: FrameScope) =>
+    run(bundle, { kind: 'command', id, input, scope })]))
   const tools = new Map<string, Tool>(exported.tools.map(([id, tool]) => [id, {
     ...tool, invoke: (input, context) => run(bundle, { kind: 'tool', id, input, context }),
   }]))

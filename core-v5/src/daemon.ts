@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
+import { CoordinatorTurns } from './coordinator/turns.ts'
 import { openDatabase, tryLockState } from './db/init.ts'
 import { projects } from './db/schema.ts'
 import type { Engine, EngineAdapter } from './engines/adapter.ts'
@@ -24,6 +25,7 @@ type Options = {
   engine?: EngineAdapter
   engines?: readonly EngineAdapter[]
   defaultEngine?: Engine
+  coordinatorEngine?: Engine
   cwd?: string
   access?: AccessVerifier
   pluginRoots?: PluginRoots
@@ -48,26 +50,34 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 }
 
 async function runDaemon(databasePath: string, socketPath: string,
-  { port, engine, engines = [], defaultEngine = engine?.engine, cwd, access, pluginRoots }: Omit<Options, 'stateDir'>) {
+  { port, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
+    pluginRoots }: Omit<Options, 'stateDir'>) {
   const database = openDatabase(databasePath)
   const changes = new Changes()
   const plugins = new PluginHost(() => changes.publish())
   const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
-  const workers = new WorkerManager(database.db, engineRegistry(engine ? [...engines, engine] : engines),
-    changes.publish, { cwd, defaultEngine, mcp })
+  const registry = engineRegistry(engine ? [...engines, engine] : engines)
+  const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp })
   const tools = builtinTools(workers)
-  const app = createApp(database.db, workers, changes, access, plugins)
-  function coordinatorMcp(projectId: string) {
-    return mcp.issue({ role: 'coordinator', projectId }, () =>
-      !closed && !!database.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get())
-  }
-  const servers: Awaited<ReturnType<typeof listen>>[] = []
   let closed: Promise<void> | undefined
+  function coordinatorMcp(projectId: string, live = () => true) {
+    return mcp.issue({ role: 'coordinator', projectId }, () =>
+      !closed && live() && !!database.db.select({ id: projects.id }).from(projects)
+        .where(eq(projects.id, projectId)).get())
+  }
+  const coordinator = coordinatorEngine && new CoordinatorTurns(database.db, registry, changes.publish, {
+    engine: coordinatorEngine, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
+    approve: (project, input) => workers.approve(project, input),
+  })
+  const app = createApp(database.db, workers, changes, access, plugins, coordinator)
+  const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
       mcp.close()
       try {
-        const results = await Promise.allSettled([...servers.map(closeListener), workers.close(), plugins.close()])
+        const results = await Promise.allSettled([
+          ...servers.map(closeListener), coordinator?.close(), workers.close(), plugins.close(),
+        ])
         const failure = results.find((result) => result.status === 'rejected')
         if (failure) throw failure.reason
       } finally {
@@ -99,6 +109,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     if (!toolsAddress || typeof toolsAddress === 'string') throw new Error('MCP listener unavailable')
     mcp.listen(toolsAddress.port)
     workers.recover()
+    coordinator?.recover()
     servers.push(await listen(app.fetch, { path: socketPath }))
     return { socketPath, port: productPort, plugins, coordinatorMcp, close }
   } catch (error) {
@@ -152,7 +163,13 @@ if (import.meta.main) {
         process.stdin.once('end', close)
         process.stdin.resume()
       }
-      daemon = await startDaemon({ stateDir, port, access, cwd: process.env.BOTLING_WORKSPACE,
+      const selected = process.env.BOTLING_COORDINATOR_ENGINE ?? 'mock'
+      if (desktop && selected !== 'mock' && selected !== 'codex' && selected !== 'claude' && selected !== 'agy') {
+        throw new Error('Unknown desktop coordinator engine')
+      }
+      const coordinatorEngine = desktop && (selected === 'mock' || selected === 'codex' ||
+        selected === 'claude' || selected === 'agy') ? selected : undefined
+      daemon = await startDaemon({ stateDir, port, access, coordinatorEngine, cwd: process.env.BOTLING_WORKSPACE,
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR } }).catch((error) => {
         close()
         throw error

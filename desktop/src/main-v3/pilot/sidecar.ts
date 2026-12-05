@@ -12,7 +12,10 @@ export function sidecarSpec(
   return {
     program, args: [script, "--desktop"],
     cwd: dirs.workspace,
-    env: { ...childEnv, BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace },
+    env: {
+      ...childEnv, BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace,
+      ...(env.BOTLING_CORE_V5_ENGINE && { BOTLING_COORDINATOR_ENGINE: env.BOTLING_CORE_V5_ENGINE }),
+    },
   };
 }
 

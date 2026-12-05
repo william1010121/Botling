@@ -1,13 +1,17 @@
 import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
+import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
+import { servePilotAsset } from "./frame-assets";
 import { pilotIpc } from "./ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
 import { sidecarSpec, startSidecar, stopSidecar } from "./sidecar";
 import { PilotSocket } from "./socket";
 
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const csp = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'", "form-action 'none'",
+  "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}:`,
+].join("; ");
 const assets = new Map([
   [pilotPage, ["index.html", "text/html"]],
   [pilotOrigin + "/index.js", ["index.js", "text/javascript"]],
@@ -17,13 +21,16 @@ const assets = new Map([
 export async function runPilot() {
   const dirs = pilotDirs(`/tmp/botling-pilot-${process.getuid?.()}`);
   if (!claimPilotProfile(app, dirs.profile)) { app.quit(); return; }
-  protocol.registerSchemesAsPrivileged([{ scheme: "botling-pilot", privileges: { standard: true, secure: true } }]);
+  protocol.registerSchemesAsPrivileged(["botling-pilot", pilotFrameScheme].map((scheme) => ({
+    scheme, privileges: { standard: true, secure: true },
+  })));
   await app.whenReady();
 
   const externalState = process.env.BOTLING_CORE_V5_EXTERNAL_STATE;
   let client: PilotSocket | undefined;
   try { client = new PilotSocket(pilotSocket(externalState ?? dirs.state)); }
   catch { client = undefined; }
+  protocol.handle(pilotFrameScheme, (request) => servePilotAsset(request, client));
   const out = resolve(__dirname, "..");
   protocol.handle("botling-pilot", async (request) => {
     const asset = request.method === "GET" ? assets.get(request.url) : undefined;
@@ -43,7 +50,7 @@ export async function runPilot() {
     },
   });
   const contents = window.webContents;
-  contents.on("will-navigate", (event) => event.preventDefault());
+  contents.on("will-frame-navigate", (event) => event.preventDefault());
   contents.on("will-redirect", (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

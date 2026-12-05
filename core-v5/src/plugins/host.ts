@@ -5,14 +5,17 @@ import { buildCandidate, watchDev } from './dev.ts'
 import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
 import { materialize, resolvePlugin, scan, type PluginRoots, type Snapshot } from './resolve.ts'
 
-type Command = (input: unknown) => unknown
+type Command = (input: unknown, scope?: Readonly<{ projectId: string; instance?: string }>) => unknown
+export type Slot = keyof Manifest['ui']
 type ActiveManifest = ReturnType<typeof freezeManifest>
 type Revision = {
   manifest: ActiveManifest
   commands: ReadonlyMap<string, Command>
   tools: ReadonlyMap<string, Tool>
+  assets?: ReadonlyMap<string, Buffer>
 }
 export class UnknownPluginCommand extends Error {}
+export class StalePluginRevision extends Error {}
 
 function entries(manifest: ActiveManifest) {
   return [
@@ -91,7 +94,7 @@ export class PluginHost {
     return { rejected }
   }
 
-  async #install({ manifest, revision, files }: Snapshot, staging: string) {
+  async #install({ manifest, revision, files, publicFiles }: Snapshot, staging: string) {
     const { entry, guides, skills, ...metadata } = manifest
     const handlers = entry ? await buildCandidate(entry, files) : { commands: new Map(), tools: new Map() }
     if (this.#closed) throw new Error('Plugin host closed')
@@ -105,7 +108,7 @@ export class PluginHost {
       const active = activeManifestSchema.parse({
         ...metadata, revision, guides: assets(guides), skills: assets(skills),
       })
-      this.#register(active, handlers.commands, handlers.tools)
+      this.#register(active, handlers.commands, handlers.tools, publicFiles)
     } catch (error) {
       if (dir) rmSync(dir, { recursive: true, force: true })
       throw error
@@ -118,12 +121,13 @@ export class PluginHost {
     return this.#register(manifest, handlers, tools)
   }
 
-  #register(input: Manifest, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool>) {
+  #register(input: Manifest, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool>,
+    assets?: ReadonlyMap<string, Buffer>) {
     const manifest = freezeManifest(input)
     const { pluginId, revision } = manifest
     const versions = this.#revisions.get(pluginId) ?? new Map<string, Revision>()
     if (versions.has(revision)) throw new Error('Plugin revision already registered')
-    const candidate: Revision = { manifest, commands: new Map(handlers), tools: new Map(tools) }
+    const candidate: Revision = { manifest, commands: new Map(handlers), tools: new Map(tools), assets }
     this.#commit(new Map(this.#active).set(pluginId, candidate))
     versions.set(revision, candidate)
     this.#revisions.set(pluginId, versions)
@@ -147,6 +151,21 @@ export class PluginHost {
       this.#active.get(pluginId)?.commands.get(commandId)
     if (this.#closed || !command) throw new UnknownPluginCommand('Unknown plugin command')
     return command(input)
+  }
+
+  asset(plugin: string, revision: string, path: string) {
+    const active = this.#active.get(plugin)
+    if (!this.#closed && active?.manifest.revision === revision) return active.assets?.get(path)
+  }
+
+  async dispatchFrame(plugin: string, revision: string, slot: Slot, contribution: string, commandId: string,
+    input: unknown, scope: NonNullable<Parameters<Command>[1]>) {
+    const active = this.#active.get(plugin)
+    if (this.#closed || !active || active.manifest.revision !== revision) throw new StalePluginRevision()
+    const view = active.manifest.ui[slot].find(({ id }) => id === contribution)
+    const command = active.commands.get(commandId)
+    if (!view?.entry || !view.commands?.includes(commandId) || !command) throw new UnknownPluginCommand()
+    return command(input, Object.freeze(scope))
   }
 
   #commit(active: Map<string, Revision>) {

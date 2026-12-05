@@ -1,6 +1,6 @@
 import {
   pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotEvent, type PilotInput,
-  type PilotMessage, type PilotResult, type PilotSnapshot,
+  type PilotFrameRecord, type PilotMessage, type PilotResult, type PilotSnapshot,
 } from "../../contract/pilot";
 import type { z } from "zod";
 
@@ -11,12 +11,13 @@ type View = {
   selected?: string;
   snapshot?: PilotSnapshot;
   history: PilotMessage[];
+  olderCards: PilotFrameRecord[];
   before: number | null;
   error?: number;
 };
 
 export class PilotModel {
-  #view: View = { online: false, bots: [], plugins: [], history: [], before: null };
+  #view: View = { online: false, bots: [], plugins: [], history: [], olderCards: [], before: null };
   #listeners = new Set<() => void>();
   #generation = 0;
   #revision = 0;
@@ -47,9 +48,10 @@ export class PilotModel {
   #onEvent = (event: PilotEvent) => {
     if (event.type === "offline") {
       this.#revision++;
-      this.#set({ online: false });
+      this.#set({ online: false, plugins: [] });
       return;
     }
+    if (event.type === "plugins") this.#set({ plugins: [] });
     if (event.type === "ready") this.#set({ online: true });
     this.refresh(event.type === "ready" || event.type === "refresh" || event.type === "plugins");
   };
@@ -57,7 +59,7 @@ export class PilotModel {
   select(id: string | undefined) {
     if (id === this.#view.selected) return;
     this.#generation++;
-    this.#set({ selected: id, snapshot: undefined, history: [], before: null });
+    this.#set({ selected: id, snapshot: undefined, history: [], olderCards: [], before: null });
     this.refresh();
   }
 
@@ -76,7 +78,10 @@ export class PilotModel {
       const result = await this.post({ type: "snapshot", id: selected, before });
       const page = result.ok ? pilotSnapshot.safeParse(result.value) : undefined;
       if (generation !== this.#generation || revision !== this.#revision) return;
-      if (page?.success) this.#set({ history: [...page.data.messages, ...this.#view.history], before: page.data.nextBefore });
+      if (page?.success) this.#set({
+        history: [...page.data.messages, ...this.#view.history],
+        olderCards: [...page.data.cards ?? [], ...this.#view.olderCards], before: page.data.nextBefore,
+      });
       else this.#set({ error: result.ok ? 502 : result.status });
     } finally {
       this.#historyBusy = false;
@@ -125,7 +130,9 @@ export class PilotModel {
         const history = [...this.#view.history, ...(previous?.messages ?? [])].filter(({ id }) => !newIds.has(id));
         const gap = previous?.messages.length && !previous.messages.some(({ id }) => newIds.has(id));
         const before = !previous || gap || !this.#view.history.length ? snapshot.data.nextBefore : this.#view.before;
-        this.#set({ snapshot: snapshot.data, history, before });
+        const olderCards = [...this.#view.olderCards, ...(previous?.cards ?? [])]
+          .filter(({ messageId }) => messageId !== null && !newIds.has(messageId));
+        this.#set({ snapshot: snapshot.data, history, olderCards, before });
       }
     } finally {
       this.#refreshing = false;

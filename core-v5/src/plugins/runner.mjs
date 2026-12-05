@@ -25,7 +25,7 @@ try {
     const entries = request.kind === 'command' ? plugin.commands : plugin.tools
     if (!entries || !Object.hasOwn(entries, request.id)) throw new Error('Missing handler')
     const handler = entries[request.id]
-    if (request.kind === 'command') return handler(request.input)
+    if (request.kind === 'command') return handler(request.input, request.scope && Object.freeze(request.scope))
     return handler.invoke(request.input, request.context)
   }
   runInContext(`

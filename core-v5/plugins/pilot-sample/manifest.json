@@ -1,0 +1,14 @@
+{
+  "pluginId": "pilot-sample",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "commands": [{ "id": "pilot-sample.inspect", "title": "Inspect pilot scope" }],
+  "ui": {
+    "tabs": [{ "id": "pilot-sample.tab", "title": "試用記錄", "entry": "frame.html", "assets": ["frame.js"],
+      "commands": ["pilot-sample.inspect"] }],
+    "chatCards": [{ "id": "pilot-sample.card", "title": "試用卡片", "entry": "frame.html", "assets": ["frame.js"],
+      "commands": ["pilot-sample.inspect"] }],
+    "pinItems": [{ "id": "pilot-sample.pin", "title": "試用釘選", "entry": "frame.html", "assets": ["frame.js"],
+      "commands": ["pilot-sample.inspect"] }]
+  }
+}

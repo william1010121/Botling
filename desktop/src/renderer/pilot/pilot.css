@@ -26,3 +26,11 @@ textarea { width: 100%; resize: vertical; }
 .work { max-height: 55%; overflow: auto; }
 .actions { display: flex; justify-content: flex-end; gap: 6px; }
 .error { color: var(--error); padding: 5px 0; }
+.messages { position: relative; overflow-anchor: none; }
+.messages .markdown { white-space: normal; }
+.messages small { display: inline-block; color: var(--muted); margin-inline: 8px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.tabs [aria-pressed="true"] { background: var(--user-bubble); }
+.pilot-frame { width: 100%; min-height: 110px; border: 1px solid var(--border); border-radius: 8px; }
+main > .plugin-frame { flex: 1; display: flex; flex-direction: column; }
+main > .plugin-frame .pilot-frame { flex: 1; }

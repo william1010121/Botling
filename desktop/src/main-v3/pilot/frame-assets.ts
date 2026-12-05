@@ -1,0 +1,37 @@
+import { pilotAssetPath, pilotPluginId, pilotRevision } from "../../contract/pilot";
+import { pilotFrameOrigin, pilotOrigin } from "../../contract/pilot-wire";
+import type { PilotSocket } from "./socket";
+
+const mime = new Map([
+  ["html", "text/html"], ["js", "text/javascript"], ["css", "text/css"],
+  ["png", "image/png"], ["jpg", "image/jpeg"], ["webp", "image/webp"],
+]);
+
+export function pilotAssetRequest(url: string) {
+  if (!url.startsWith(pilotFrameOrigin + "/")) return;
+  const match = /^([^/]+)\/([^/]+)\/(.+)$/.exec(url.slice(pilotFrameOrigin.length + 1));
+  if (!match) return;
+  const [, plugin, revision, file] = match;
+  if (!pilotPluginId.safeParse(plugin).success || !pilotRevision.safeParse(revision).success ||
+    !pilotAssetPath.safeParse(file).success) return;
+  const type = mime.get(file.split(".").at(-1) ?? "");
+  if (type) return { path: `/api/plugins/${plugin}/revisions/${revision}/assets/${file}`, type,
+    base: `${pilotFrameOrigin}/${plugin}/${revision}/` };
+}
+
+export async function servePilotAsset(request: Request, socket?: Pick<PilotSocket, "asset">) {
+  const asset = request.method === "GET" && pilotAssetRequest(request.url);
+  if (!asset) return new Response(null, { status: 404 });
+  const result = await socket?.asset(asset.path, asset.type);
+  if (!result?.ok) return new Response(null, { status: result?.status ?? 503 });
+  const csp = [
+    "sandbox allow-scripts", "default-src 'none'", "base-uri 'none'", "form-action 'none'",
+    `frame-ancestors ${pilotOrigin}`, `script-src ${asset.base}`, `style-src ${asset.base}`, `img-src ${asset.base}`,
+  ].join("; ");
+  return new Response(new Uint8Array(result.bytes), {
+    headers: {
+      "Content-Type": asset.type, "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    },
+  });
+}

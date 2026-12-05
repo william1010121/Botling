@@ -1,0 +1,173 @@
+import { addAbortListener } from 'node:events'
+import { and, desc, eq, isNotNull } from 'drizzle-orm'
+import type { Database } from '../db/init.ts'
+import { coordinatorTurns as turns, messages } from '../db/schema.ts'
+import type {
+  Engine, EngineAdapter, EngineEvent, EngineSession, SessionOptions, TurnResult,
+} from '../engines/adapter.ts'
+import { ExitUnconfirmed, within } from '../engines/process.ts'
+import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
+import type { BotlingMcp } from '../mcp/server.ts'
+
+type Turn = typeof turns.$inferSelect
+type Options = {
+  cwd: string
+  engine: Engine
+  approve: (project: string, input: Parameters<NonNullable<SessionOptions['approve']>>[0]) => Promise<'allow' | 'deny'>
+  grant: (project: string, live: () => boolean) => ReturnType<BotlingMcp['issue']>
+}
+
+type Job = {
+  id: number
+  controller: AbortController
+  text: string
+  tool?: string
+  done?: Promise<void>
+}
+const interrupted = { status: 'interrupted' } as const
+
+export class CoordinatorTurns {
+  readonly #jobs = new Map<string, Job>()
+  readonly #blocked = new Set<string>()
+  #closed = false
+  readonly #db: Database
+  readonly #engines: ReadonlyMap<Engine, EngineAdapter>
+  readonly #changed: (project: string) => void
+  readonly #options: Options
+
+  constructor(db: Database, engines: ReadonlyMap<Engine, EngineAdapter>,
+    changed: (project: string) => void, options: Options) {
+    this.#db = db
+    this.#engines = engines
+    this.#changed = changed
+    this.#options = options
+  }
+
+  get engine() { return this.#options.engine }
+
+  recover() {
+    for (const { projectId } of this.#db.select().from(turns).where(eq(turns.exitPending, true)).all()) {
+      this.#blocked.add(projectId)
+    }
+    // A crashed turn may already have performed effects. Only queued intent is replayable.
+    this.#db.update(turns).set({ status: 'interrupted' }).where(eq(turns.status, 'running')).run()
+    for (const { projectId } of this.#db.selectDistinct({ projectId: turns.projectId }).from(turns)
+      .where(eq(turns.status, 'queued')).all()) this.schedule(projectId)
+  }
+
+  view(projectId: string) {
+    const job = this.#jobs.get(projectId)
+    return {
+      halted: this.#blocked.has(projectId),
+      live: job && {
+        messageId: job.id, text: job.text, tool: job.tool, cancelling: job.controller.signal.aborted,
+      },
+      recent: this.#db.select({ messageId: turns.messageId, status: turns.status }).from(turns)
+        .where(eq(turns.projectId, projectId)).orderBy(desc(turns.messageId)).limit(100).all(),
+    }
+  }
+
+  cancel(projectId: string, messageId: number) {
+    const job = this.#jobs.get(projectId)
+    if (job?.id === messageId) {
+      job.controller.abort()
+      this.#changed(projectId)
+      return true
+    }
+    const scoped = and(eq(turns.projectId, projectId), eq(turns.messageId, messageId))
+    const cancelled = this.#db.update(turns).set({ status: 'interrupted' })
+      .where(and(scoped, eq(turns.status, 'queued'))).run()
+    if (cancelled.changes) this.#changed(projectId)
+    return !!cancelled.changes || !!this.#db.select().from(turns)
+      .where(and(scoped, eq(turns.status, 'interrupted'))).get()
+  }
+
+  async close() {
+    this.#closed = true
+    for (const job of this.#jobs.values()) job.controller.abort()
+    await Promise.all([...this.#jobs.values()].map((job) => job.done))
+  }
+
+  schedule(projectId: string) {
+    if (this.#closed || this.#jobs.has(projectId) || this.#blocked.has(projectId)) return
+    const next = this.#db.select().from(turns).where(and(eq(turns.projectId, projectId), eq(turns.status, 'queued')))
+      .orderBy(turns.messageId).get()
+    if (!next) return
+    const native = Object.hasOwn(ENGINE_CAPABILITIES, next.engine) &&
+      ENGINE_CAPABILITIES[next.engine].toolTransport !== null
+    this.#db.update(turns).set({ status: 'running', exitPending: native })
+      .where(eq(turns.messageId, next.messageId)).run()
+    const job: Job = { id: next.messageId, controller: new AbortController(), text: '' }
+    this.#jobs.set(projectId, job)
+    this.#changed(projectId)
+    job.done = this.#run(next, job, native).catch(() => {
+      this.#blocked.add(projectId)
+    }).finally(() => {
+      this.#jobs.delete(projectId)
+      this.#changed(projectId)
+      this.schedule(projectId)
+    })
+  }
+
+  async #run(turn: Turn, job: Job, native: boolean) {
+    const { projectId, messageId, engine } = turn
+    const signal = job.controller.signal
+    const scope = eq(turns.messageId, messageId)
+    const cancel = Promise.withResolvers<TurnResult>()
+    const off = addAbortListener(signal, () => cancel.resolve(interrupted))
+    let grant: ReturnType<Options['grant']> | undefined
+    let session: EngineSession | undefined
+    let safe = true
+    let result: TurnResult = { status: 'failed' }
+    let refresh: ReturnType<typeof setTimeout> | undefined
+    const emit = (event: EngineEvent) => {
+      if (signal.aborted) return
+      if (event.type === 'textDelta') job.text = (job.text + event.text).slice(-16_384)
+      if (event.type === 'toolCall') job.tool = event.phase === 'started' ? event.name.slice(0, 200) : undefined
+      if (!refresh && (event.type === 'toolCall' || event.type === 'textDelta')) {
+        refresh = setTimeout(() => {
+          refresh = undefined
+          this.#changed(projectId)
+        }, 100)
+      }
+    }
+    try {
+      const adapter = this.#engines.get(engine)
+      if (!adapter) throw new Error('Engine unavailable')
+      const prompt = this.#db.select({ text: messages.text }).from(messages).where(eq(messages.id, messageId)).get()
+      if (!prompt) throw new Error('Turn has no user message')
+      const previous = this.#db.select({ sessionId: turns.sessionId }).from(turns)
+        .where(and(eq(turns.projectId, projectId), eq(turns.engine, engine), eq(turns.status, 'completed'),
+          isNotNull(turns.sessionId))).orderBy(desc(turns.messageId)).get()
+      if (native) grant = this.#options.grant(projectId, () => !signal.aborted && this.#jobs.get(projectId) === job)
+      const options: SessionOptions = { projectId, role: 'coordinator', cwd: this.#options.cwd, mcp: grant?.connection,
+        approve: (input) =>
+          this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),
+      }
+      session = await (previous?.sessionId ? adapter.resume(previous.sessionId, options) : adapter.start(options))
+      this.#db.update(turns).set({ sessionId: session.id }).where(scope).run()
+      result = signal.aborted ? interrupted :
+        await Promise.race([session.turn(prompt.text, signal, emit), cancel.promise])
+    } catch (error) {
+      safe = !(error instanceof ExitUnconfirmed)
+    } finally {
+      clearTimeout(refresh)
+      off[Symbol.dispose]()
+      grant?.revoke()
+    }
+    if (session && signal.aborted) await within(session.interrupt(), 1_000).catch(() => {})
+    try {
+      if (session) await within(session.stop(), 6_000, new ExitUnconfirmed())
+    } catch {
+      safe = false
+    }
+    if (!safe) this.#blocked.add(projectId)
+    if (!safe) result = { status: 'failed' }
+    else if (signal.aborted) result = interrupted
+    this.#db.transaction((tx) => {
+      const reply = result.status === 'completed' ? tx.insert(messages)
+        .values({ projectId, role: 'worker', text: result.text }).returning({ id: messages.id }).get() : undefined
+      tx.update(turns).set({ status: result.status, exitPending: !safe, replyId: reply?.id }).where(scope).run()
+    }, { behavior: 'immediate' })
+  }
+}

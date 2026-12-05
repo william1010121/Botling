@@ -15,6 +15,11 @@ const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
 function route(input: PilotInput): [path: string, data?: object] {
   switch (input.type) {
+    case "cancel": return [`/api/bots/${input.id}/turns/cancel`, { messageId: input.messageId }];
+    case "frameCall": {
+      const { type: _type, ...call } = input;
+      return ["/api/plugins/frame-call", call];
+    }
     case "bots": return ["/api/bots"];
     case "plugins": return ["/api/plugins"];
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
@@ -26,7 +31,7 @@ function route(input: PilotInput): [path: string, data?: object] {
 }
 
 function readResult(input: PilotInput, result: PilotResult): PilotResult {
-  if (!result.ok) return result;
+  if (!result.ok || input.type === "frameCall") return result;
   if (input.type === "snapshot") {
     const parsed = pilotSnapshot.safeParse(result.value);
     if (!parsed.success || parsed.data.project.id !== input.id) return { ok: false, status: 502 };
@@ -58,8 +63,11 @@ export class PilotSocket {
   }
 
   async post(value: unknown): Promise<PilotResult> {
-    const input = pilotInput.safeParse(value);
-    if (!input.success) return { ok: false, status: 400 };
+    const input = (() => {
+      try { return pilotInput.safeParse(value); }
+      catch { return undefined; }
+    })();
+    if (!input?.success) return { ok: false, status: 400 };
     if (!this.#ready) return { ok: false, status: 503 };
     const [path, data] = route(input.data);
     const result = await this.#json(path, data);
@@ -117,7 +125,20 @@ export class PilotSocket {
     this.#ready = false;
   }
 
-  #json(path: string, data?: object): Promise<PilotResult> {
+  async #json(path: string, data?: object): Promise<PilotResult> {
+    const result = await this.#read(path, "application/json", responseLimit, data);
+    if (!result.ok) return result;
+    try { return { ok: true, value: JSON.parse(result.bytes.toString("utf8")) }; }
+    catch { return { ok: false, status: 502 }; }
+  }
+
+  async asset(path: string, mime: string) {
+    if (!this.#ready) return { ok: false, status: 503 } as const;
+    return this.#read(path, mime, 4 * 1024 * 1024);
+  }
+
+  #read(path: string, type: string, limit: number, data?: object):
+    Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> {
     if (!this.#isSocket()) return Promise.resolve({ ok: false, status: 503 });
     const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
     if (body && body.length > bodyLimit) return Promise.resolve({ ok: false, status: 413 });
@@ -126,31 +147,28 @@ export class PilotSocket {
       const req = request({
         socketPath: this.socketPath, path, method: body ? "POST" : "GET", agent: false,
         signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeout)]),
-        headers: { Host: "localhost", Accept: "application/json",
+        headers: { Host: "localhost", Accept: type,
           ...(body && { "Content-Type": "application/json", "Content-Length": body.length }) },
       }, (res) => {
         res.on("error", fail);
         res.once("aborted", fail);
         const status = res.statusCode ?? 502;
-        if (status < 200 || status >= 300 || res.headers["content-type"]?.split(";")[0] !== "application/json") {
-          res.destroy();
+        if (status < 200 || status >= 300 || res.headers["content-type"]?.split(";")[0] !== type) {
           resolve({ ok: false, status: status >= 400 && status < 600 ? status : 502 });
+          res.destroy();
           return;
         }
         const chunks: Buffer[] = [];
         let length = 0;
         res.on("data", (chunk: Buffer) => {
           length += chunk.length;
-          if (length <= responseLimit) chunks.push(chunk);
+          if (length <= limit) chunks.push(chunk);
           else {
             resolve({ ok: false, status: 502 });
             res.destroy();
           }
         });
-        res.on("end", () => {
-          try { resolve({ ok: true, value: JSON.parse(Buffer.concat(chunks).toString("utf8")) }); }
-          catch { resolve({ ok: false, status: 502 }); }
-        });
+        res.on("end", () => resolve({ ok: true, bytes: Buffer.concat(chunks) }));
       });
       req.on("error", fail);
       req.end(body);

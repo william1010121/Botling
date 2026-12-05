@@ -4,11 +4,13 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z, type ZodType } from 'zod'
+import type { CoordinatorTurns } from '../coordinator/turns.ts'
 import type { Database } from '../db/init.ts'
 import { approvals, projects } from '../db/schema.ts'
 import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
 import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
+import { dispatchFrame, frameAsset, frameCall, frameRecord, saveFrameRecord } from './frames.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
 import { canAct, canRead, type AccessVerifier, type Principal } from './remote/access.ts'
@@ -31,7 +33,7 @@ function local(c: ApiContext) {
 }
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
-  access?: AccessVerifier, plugins?: PluginHost) {
+  access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -73,7 +75,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
-    return c.json({ desktopProtocol: 1 })
+    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }) })
   })
 
   app.get('/api/bots', (c) => {
@@ -101,6 +103,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     }
     const principal = c.get('principal')
     return c.json({ ...snapshot(db, row, before), halted: workers.halted,
+      ...(coordinator && { coordinator: coordinator.view(row.id) }),
       permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
     })
   })
@@ -110,10 +113,19 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     const { id } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
-    const result = sendMessage(db, id, principal.actor, input.requestId, input.text)
+    const result = sendMessage(db, id, principal.actor, input.requestId, input.text, coordinator?.engine)
     if (!result) throw new HTTPException(409)
     if (result.created) changes.publish(id)
+    coordinator?.schedule(id)
     return c.json(result.message, result.created ? 201 : 200)
+  })
+
+  app.post('/api/bots/:id/turns/cancel', async (c) => {
+    const { messageId } = await body(c, z.strictObject({ messageId: z.int().positive() }))
+    const { id } = project(c)
+    if (!canAct(c.get('principal'), id, 'reply')) throw new HTTPException(403)
+    if (!coordinator?.cancel(id, messageId)) throw new HTTPException(404)
+    return c.json(null)
   })
 
   app.post('/api/bots/:id/workers', async (c) => {
@@ -154,6 +166,27 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   })
 
   if (plugins) {
+    const socketOnly = (c: ApiContext) => {
+      local(c)
+      if (c.env.transport !== 'socket') throw new HTTPException(404)
+    }
+    app.get('/api/plugins/:id/revisions/:rev/assets/*', (c) => {
+      socketOnly(c)
+      return frameAsset(c, plugins)
+    })
+    app.post('/api/bots/:id/frame-records', async (c) => {
+      socketOnly(c)
+      const input = await body(c, frameRecord)
+      socketOnly(c)
+      saveFrameRecord(db, project(c).id, input)
+      return c.json(null, 201)
+    })
+    app.post('/api/plugins/frame-call', async (c) => {
+      socketOnly(c)
+      const input = await body(c, frameCall)
+      socketOnly(c)
+      return c.json(await dispatchFrame(db, plugins, input) ?? null)
+    })
     app.get('/api/plugins', (c) => {
       local(c)
       return c.json(plugins.list())

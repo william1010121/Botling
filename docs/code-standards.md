@@ -316,7 +316,7 @@ never fails, so it is not counted as a check.
 - A test that needs seeded random numbers uses `test/helpers/prng.ts`, not its own generator. [aspiration]
 - A new dependency is added only in a lockfile window (card S1 or B12), never inside a feature card. [review]
 - A component's CSS lives next to the component. [aspiration]
-- Shell and chat page are split: the shell holds navigation, settings and dialogs; the chat page holds message rendering and the composer. A new interactive chat block is not hand-built DOM (DEC-15). [review]
+- DEC-15: The legacy shell owns navigation, settings and dialogs, and its chat page owns rendering and composition. The core-v5 pilot React root owns navigation, messages, history, composition, approvals and contribution slots. Plugins render in sandboxed frames. A new interactive chat block uses React. [review]
 - The plugin kernel's service layer is frozen: no new service, no new layer. [review]
 <!-- /rules -->
 

@@ -213,13 +213,15 @@ it("rejects a valid snapshot for a different project", async () => {
 it.each([
   [302, "application/json"],
   [200, "text/plain"],
+  [409, "application/json"],
+  [415, "text/plain"],
 ])("rejects a JSON reply with status %i and type %s", async (status, contentType) => {
   const { client, events } = await wireFixture({ reply(res) {
     res.writeHead(status, { "Content-Type": contentType });
     res.end(JSON.stringify([project]));
   } });
   await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
-  await expect(client.post({ type: "bots" })).resolves.toMatchObject({ ok: false });
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: status >= 400 ? status : 502 });
 });
 
 it.each([

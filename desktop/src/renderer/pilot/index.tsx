@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { pilotEngines, type PilotApproval, type PilotBridge, type PilotInput } from "../../contract/pilot";
+import { History, MessageText } from "./chat";
+import { frameKey, PilotFrame, PilotFrameRecordView, views } from "./frames";
 import { PilotModel, PilotWrites } from "./model";
 
 declare global {
@@ -9,6 +11,8 @@ declare global {
 
 const model = new PilotModel(window.pilot);
 const writes = new PilotWrites(model);
+const drafts = new Map<string, string>();
+const postFrame: PilotBridge["post"] = (input) => model.post(input);
 
 function failure(status: number) {
   if (status === 409) return "狀態已更新，請確認後重試。";
@@ -65,14 +69,21 @@ function CreateProject({ online }: { online: boolean }) {
 }
 
 function Composer({ id, online, dispatch = false }: { id: string; online: boolean; dispatch?: boolean }) {
-  const [text, setText] = useState("");
+  const draftKey = (dispatch ? "dispatch:" : "send:") + id;
+  const [text, updateText] = useState(() => drafts.get(draftKey) ?? "");
+  const [composing, setComposing] = useState(false);
+  function setText(value: string) {
+    if (value) drafts.set(draftKey, value);
+    else drafts.delete(draftKey);
+    updateText(value);
+  }
   const [engine, setEngine] = useState<(typeof pilotEngines)[number]>("mock");
   const write = useWrite((dispatch ? "dispatch:" : "send:") + id);
   const pending = write.pending;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!body.trim()) return;
+    if (composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
     if (await write.run(() => dispatch ? { ...input, type: "dispatch", task: body, engine }
       : { ...input, type: "send", text: body })) setText("");
@@ -80,6 +91,7 @@ function Composer({ id, online, dispatch = false }: { id: string; online: boolea
   const label = dispatch ? "派工" : "送出";
   return <form onSubmit={submit} className="composer">
     <textarea aria-label={dispatch ? "派工內容" : "訊息"} placeholder={dispatch ? "派工內容" : "純文字訊息"} rows={2}
+      onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
       required maxLength={8192} value={body} readOnly={write.busy || !!pending} onChange={(event) => setText(event.target.value)} />
     <div className="actions">
       {dispatch && <select aria-label="引擎" disabled={write.busy || !!pending}
@@ -89,7 +101,7 @@ function Composer({ id, online, dispatch = false }: { id: string; online: boolea
         }}>
         {pilotEngines.map((name) => <option key={name}>{name}</option>)}
       </select>}
-      <button disabled={!online || !body.trim() || write.busy}>{pending ? "重試" : label}</button>
+      <button disabled={!online || composing || !body.trim() || write.busy}>{pending ? "重試" : label}</button>
     </div>
     <ErrorText status={write.error} />
   </form>;
@@ -121,18 +133,33 @@ function Approval({ card, enabled }: { card: PilotApproval; enabled: boolean }) 
   </article>;
 }
 
+function StopTurn({ projectId, messageId, enabled }: { projectId: string; messageId: number; enabled: boolean }) {
+  const write = useWrite(`cancel:${projectId}:${messageId}`);
+  return <>
+    <button type="button" disabled={!enabled || write.busy} aria-label="取消回合" title="取消回合"
+      onClick={() => void write.run(() => ({ type: "cancel", id: projectId, messageId }))}>■</button>
+    <ErrorText status={write.error} />
+  </>;
+}
+
 function Pilot() {
+  const [tab, setTab] = useState<string>();
   useEffect(() => {
     document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     return model.connect();
   }, []);
-  const { online, selected, bots, history, snapshot, before, plugins, error } = useSyncExternalStore(model.listen, model.get);
+  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards } = useSyncExternalStore(model.listen, model.get);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
+  const tabs = views(plugins, "tabs");
+  const activeTab = tabs.find((view) => frameKey(view) === tab);
+  const cards = [...new Map([...olderCards, ...snapshot?.cards ?? []].map((card) => [card.id, card])).values()];
+  const turn = snapshot?.coordinator;
+  const live = turn?.live;
   return <>
     <aside>
       <div className="project-picker">
-        <select aria-label="專案" value={selected ?? ""} onChange={(event) => model.select(event.target.value)}>
+        <select aria-label="專案" value={selected ?? ""} onChange={(event) => { setTab(undefined); model.select(event.target.value); }}>
           {!bots.length && <option value="">專案</option>}
           {bots.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
@@ -149,10 +176,34 @@ function Pilot() {
       </header>
       <ErrorText status={error} />
       {snapshot && <>
-        <section className="messages" aria-label="訊息記錄">
+        {tabs.length > 0 && <nav className="tabs" aria-label="專案分頁">
+          <button aria-pressed={!activeTab} onClick={() => setTab(undefined)}>聊天</button>
+          {tabs.map((view) => <button key={frameKey(view)} aria-pressed={activeTab === view}
+            onClick={() => setTab(frameKey(view))}>{view.title}</button>)}
+        </nav>}
+        {activeTab ? <PilotFrame key={snapshot.project.id + ":" + frameKey(activeTab)}
+          view={activeTab} projectId={snapshot.project.id} post={postFrame} /> : <>
+        <History projectId={snapshot.project.id}>
           {before !== null && <button disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
-          {messages.map(({ id, text, role }) => <article className={role === "user" ? "user" : ""} key={id}>{text}</article>)}
-        </section>
+          {messages.map((row) => {
+            const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
+            return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
+              <MessageText row={row} />
+              {cards.filter(({ messageId }) => messageId === row.id).map((record) => <PilotFrameRecordView key={record.id}
+                record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
+              {status === "queued" && <><small>等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
+                enabled={online && snapshot.permissions.reply} /></>}
+              {status === "failed" && <small>回合失敗</small>}
+              {status === "interrupted" && <small>回合已取消</small>}
+            </article>;
+          })}
+          {live && <article aria-label="進行中的回合">
+            {live.text || (live.cancelling ? "正在取消…" : "回覆中…")}
+            {live.tool && <div>{live.tool}</div>}
+            <StopTurn projectId={snapshot.project.id} messageId={live.messageId}
+              enabled={online && snapshot.permissions.reply && !live.cancelling} />
+          </article>}
+        </History>
         <section key={snapshot.project.id} className="work" aria-label="派工及核准">
           {snapshot.halted && <p>工作佇列已暫停。</p>}
           {snapshot.workers.map((worker) => <article key={worker.id}>
@@ -161,8 +212,12 @@ function Pilot() {
           {snapshot.approvals.map((card) => <Approval key={card.id + ":" + card.version} card={card}
             enabled={online && (card.kind === "reply" ? snapshot.permissions.reply : snapshot.permissions.approve)} />)}
           <details><summary>派工</summary><Composer id={snapshot.project.id} online={online && !snapshot.halted} dispatch /></details>
+          {turn?.halted && <p role="alert">引擎退出尚未確認，回合佇列已暫停。</p>}
+          {snapshot.pins?.map((record) => <PilotFrameRecordView key={record.id} record={record}
+            plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
           {snapshot.permissions.reply && <Composer id={snapshot.project.id} online={online} />}
         </section>
+        </>}
       </>}
     </main>
   </>;

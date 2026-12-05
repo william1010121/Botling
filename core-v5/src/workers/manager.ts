@@ -65,6 +65,8 @@ export class WorkerManager {
   }
 
   recover() {
+    this.#db.update(approvals).set({ response: 'deny', version: 2, resolvedBy: 'engine' })
+      .where(and(eq(approvals.engineOwned, true), isNull(approvals.response))).run()
     this.#halted = !!this.#db.select({ id: workers.id }).from(workers).where(eq(workers.exitPending, true)).get()
     this.#db.update(workers).set({ status: 'failed' }).where(eq(workers.status, 'running')).run()
     this.#schedule()
@@ -97,12 +99,12 @@ export class WorkerManager {
     })
   }
 
-  async #approve(projectId: string, { signal, prompt }: Parameters<NonNullable<SessionOptions['approve']>>[0]) {
+  async approve(projectId: string, { signal, prompt }: Parameters<NonNullable<SessionOptions['approve']>>[0]) {
     if (signal.aborted || this.#shutdown.signal.aborted) return 'deny'
     const id = randomUUID()
     const choice = Promise.withResolvers<Decision>()
     const reject = addAbortListener(AbortSignal.any([signal, this.#shutdown.signal]), () => choice.resolve('deny'))
-    this.#db.insert(approvals).values({ id, projectId, kind: 'approve', prompt, version: 1 }).run()
+    this.#db.insert(approvals).values({ id, projectId, kind: 'approve', prompt, version: 1, engineOwned: true }).run()
     this.#approvals.set(id, choice.resolve)
     this.#changed(projectId)
     try {
@@ -136,7 +138,7 @@ export class WorkerManager {
       }
       if (caps.toolTransport) this.#db.update(workers).set({ exitPending: true }).where(running).run()
       session = await adapter.start({ ...context, cwd: this.#options.cwd, mcp: grant?.connection,
-        approve: (input) => this.#approve(worker.projectId, input) })
+        approve: (input) => this.approve(worker.projectId, input) })
       this.#db.update(workers).set({ sessionId: session.id }).where(running).run()
       result = signal.aborted ? interrupted :
         await Promise.race([session.turn(worker.task, signal, () => {}), shutdown.promise])

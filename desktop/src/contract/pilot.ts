@@ -11,8 +11,23 @@ const decision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("approve"), version, decision: z.enum(["allow", "deny"]) }),
 ]);
 
+export const pilotPluginId = z.string().max(128).regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/);
+export const pilotRevision = z.string().regex(/^[A-Za-z0-9.+-]{1,256}$/);
+export const pilotAssetPath = z.string().max(512).regex(/^(?:[\w.-]+\/)*[\w.-]+$/)
+  .refine((value) => value.split("/").every((part) => part !== "." && part !== ".."));
+const ref = {
+  pluginId: pilotPluginId, revision: pilotRevision, contribution: pilotPluginId,
+};
+const slot = z.enum(["tabs", "chatCards", "pinItems"]);
+export const pilotFrameCall = z.strictObject({
+  ...ref, slot, type: z.literal("frameCall"), projectId: id, instance: id.optional(), command: pilotPluginId, params: z.json(),
+});
+export type PilotFrameCall = z.infer<typeof pilotFrameCall>;
+
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
+  z.strictObject({ type: z.literal("cancel"), id, messageId: z.int().positive() }),
+  pilotFrameCall,
   z.strictObject({ type: z.literal("plugins") }),
   z.strictObject({ type: z.literal("snapshot"), id, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id, name: sqliteText(128) }),
@@ -25,16 +40,39 @@ export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
 const project = z.object({ id, name: z.string() });
-const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker"]), text: z.string() });
+const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string() });
 const approval = z.object({ id, kind: z.enum(["reply", "approve"]), version, prompt: z.string() });
 export const pilotBots = z.array(project);
-export const pilotPlugins = z.array(z.object({ pluginId: z.string(), revision: z.string(), version: z.string().optional() }));
+const contribution = z.object({
+  id: pilotPluginId, title: z.string().max(128).optional(), entry: pilotAssetPath.optional(),
+  commands: z.array(pilotPluginId).max(32).optional(),
+});
+const slots = z.array(contribution).max(128);
+export const pilotPlugins = z.array(z.object({
+  pluginId: pilotPluginId, revision: pilotRevision, version: z.string().optional(),
+  ui: z.object({ tabs: slots, chatCards: slots, pinItems: slots }).optional(),
+}));
+const frameRecord = z.object({
+  ...ref, slot: z.enum(["chatCards", "pinItems"]), id, messageId: z.int().positive().nullable(),
+  fallback: z.string(), data: z.json(),
+});
+export type PilotFrameRecord = z.infer<typeof frameRecord>;
+export type PilotPlugin = z.infer<typeof pilotPlugins>[number];
+const messageId = z.int().positive();
+const coordinator = z.object({
+  halted: z.boolean(),
+  live: z.object({ messageId, text: z.string(), tool: z.string().optional(), cancelling: z.boolean() }).optional(),
+  recent: z.array(z.object({ messageId, status: z.enum(["queued", "running", "completed", "failed", "interrupted"]) })),
+});
 export const pilotSnapshot = z.object({
   project,
   messages: z.array(message),
   nextBefore: z.number().int().positive().nullable(),
   workers: z.array(z.object({ id, task: z.string(), status: z.enum(["queued", "running"]) })),
   approvals: z.array(approval),
+  coordinator: coordinator.optional(),
+  cards: z.array(frameRecord).optional(),
+  pins: z.array(frameRecord).optional(),
   halted: z.boolean(),
   permissions: z.object({ reply: z.boolean(), approve: z.boolean() }),
 });

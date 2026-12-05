@@ -3,3 +3,5 @@ export const PILOT_CONNECT = "botling:pilot:connect";
 export const PILOT_EVENT = "botling:pilot:event";
 export const pilotOrigin = "botling-pilot://desktop";
 export const pilotPage = pilotOrigin + "/index.html";
+export const pilotFrameScheme = "botling-pilot-frame";
+export const pilotFrameOrigin = pilotFrameScheme + "://assets";

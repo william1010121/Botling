@@ -575,3 +575,132 @@ test('snapshot reports a halted queue and restart preserves the unconfirmed nati
     db.close()
   }
 })
+
+test('desktop coordinator dedupes sends and resumes a completed session after restart', async () => {
+  const adapter = new MockEngineAdapter((prompt) => 'Answer ' + prompt)
+  const startSession = vi.spyOn(adapter, 'start')
+  const resumeSession = vi.spyOn(adapter, 'resume')
+  const dir = stateDir()
+  const options = { stateDir: dir, coordinatorEngine: 'mock', engine: adapter } as const
+  const first = await start(options)
+  await http(first, '/api/bots', { id: 'demo', name: 'Demo' })
+  const events = await subscribe(first)
+  await events()
+  const payload = { requestId: 'one', text: 'first' }
+  const results = await Promise.all([socket(first, bot + '/messages', payload), socket(first, bot + '/messages', payload)])
+  expect(results.map(({ status }) => status).sort()).toEqual([200, 201])
+  expect(results[0].body).toEqual(results[1].body)
+  expect((await socket(first, bot + '/messages', { ...payload, text: 'different' })).status).toBe(409)
+  while (!(await readSnapshot(first)).messages.some(({ role }: { role: string }) => role === 'coordinator')) await events()
+  expect(startSession).toHaveBeenCalledTimes(1)
+  const session = (await startSession.mock.results[0].value).id
+  await first.close()
+  const second = await start(options)
+  const resumed = await subscribe(second)
+  await resumed()
+  expect((await socket(second, bot + '/messages', payload)).status).toBe(200)
+  await socket(second, bot + '/messages', { requestId: 'two', text: 'second' })
+  while ((await readSnapshot(second)).messages.length < 4) await resumed()
+  expect(resumeSession.mock.calls.map(([id]) => id)).toEqual([session, session])
+  expect(await readSnapshot(second)).toMatchObject({ messages: [
+    { role: 'user', text: 'first' }, { role: 'coordinator', text: 'Answer first' },
+    { role: 'user', text: 'second' }, { role: 'coordinator', text: 'Answer second' },
+  ] })
+})
+
+test('coordinator cancellation is project scoped and waits for group exit before starting the queue', async () => {
+  const stopped = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const prompts: string[] = []
+  const adapter = new MockEngineAdapter((prompt) => {
+    prompts.push(prompt)
+    return prompt === 'first' ? new Promise(() => {}) : prompt
+  })
+  const original = adapter.start.bind(adapter)
+  vi.spyOn(adapter, 'start').mockImplementation(async (options) => {
+    if (prompts.length) return original(options)
+    return {
+      id: 'first-session',
+      async turn(prompt, signal, emit) {
+        prompts.push(prompt)
+        emit({ type: 'textDelta', text: 'partial' })
+        emit({ type: 'toolCall', id: 'tool', name: 'example', phase: 'started' })
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+        return { status: 'interrupted' }
+      },
+      async interrupt() {},
+      async stop() { stopped.resolve(); await release.promise },
+    }
+  })
+  const daemon = await start({ coordinatorEngine: 'mock', engine: adapter })
+  cleanups.push(() => release.resolve())
+  await http(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  await http(daemon, '/api/bots', { id: 'other', name: 'Other' })
+  const events = await subscribe(daemon)
+  await events()
+  const send = await http(daemon, bot + '/messages', { requestId: 'one', text: 'first' })
+  const { id: messageId } = await send.json()
+  while ((await readSnapshot(daemon)).coordinator.live?.text !== 'partial') await events()
+  expect((await readSnapshot(daemon)).coordinator.live.tool).toBe('example')
+  await http(daemon, bot + '/messages', { requestId: 'two', text: 'second' })
+  expect((await http(daemon, '/api/bots/other/turns/cancel', { messageId })).status).toBe(404)
+  expect((await http(daemon, bot + '/turns/cancel', { messageId })).status).toBe(200)
+  await stopped.promise
+  expect(prompts).toEqual(['first'])
+  expect((await readSnapshot(daemon)).coordinator.recent).toMatchObject([
+    { status: 'queued' }, { status: 'running' },
+  ])
+  release.resolve()
+  while (!(await readSnapshot(daemon)).messages.some(({ role }: { role: string }) => role === 'coordinator')) {
+    await events()
+  }
+  expect(prompts).toEqual(['first', 'second'])
+  expect((await http(daemon, bot + '/turns/cancel', { messageId })).status).toBe(200)
+})
+
+test('frame asset and call routes bind exact active revision, slot, project and instance', async () => {
+  const daemon = await start()
+  await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  await socket(daemon, '/api/bots', { id: 'other', name: 'Other' })
+  const revision = daemon.plugins.list().find(({ pluginId }) => pluginId === 'pilot-sample')!.revision
+  const path = `/api/plugins/pilot-sample/revisions/${revision}/assets/`
+  function asset(file: string) {
+    return new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = request({ socketPath: daemon.socketPath, path: path + file, headers: { host: 'localhost' } }, async (res) => {
+        try {
+          let body = ''
+          for await (const chunk of res) body += chunk
+          resolve({ status: res.statusCode, body })
+        } catch (error) { reject(error) }
+      })
+      req.on('error', reject)
+      req.end()
+    })
+  }
+  expect(await asset('frame.html')).toMatchObject({ status: 200, body: expect.stringContaining('frame.js') })
+  expect(await asset('frame.js')).toMatchObject({ status: 200 })
+  for (const file of ['manifest.json', 'index.ts', '../frame.html', '%2e%2e/frame.html', 'missing.html']) {
+    expect(await asset(file)).toMatchObject({ status: 404 })
+  }
+  expect((await http(daemon, path + 'frame.html')).status).toBe(404)
+  const route = '/api/plugins/frame-call'
+  const call = {
+    pluginId: 'pilot-sample', revision, projectId: 'demo', slot: 'tabs',
+    contribution: 'pilot-sample.tab', command: 'pilot-sample.inspect', params: null,
+  }
+  expect(await socket(daemon, route, call)).toEqual({ status: 200, body: { projectId: 'demo', instance: null } })
+  expect((await http(daemon, route, call)).status).toBe(404)
+  expect((await socket(daemon, route, { ...call, revision: '1.0.0' })).status).toBe(409)
+  expect((await socket(daemon, route, { ...call, projectId: 'missing' })).status).toBe(404)
+  expect((await socket(daemon, route, { ...call, command: 'report.build' })).status).toBe(404)
+  expect((await socket(daemon, route, { ...call, params: { projectId: 'other' } })).status).toBe(422)
+  expect((await socket(daemon, route, { ...call, instance: 'fake' })).status).toBe(404)
+  const record = { slot: 'pinItems', contribution: 'pilot-sample.pin', id: 'pin', pluginId: call.pluginId,
+    revision, fallback: 'Saved pin', data: { text: 'Pin' } }
+  expect((await socket(daemon, bot + '/frame-records', record)).status).toBe(201)
+  expect((await socket(daemon, bot + '/frame-records', record)).status).toBe(409)
+  const pin = { ...call, slot: record.slot, contribution: record.contribution, instance: record.id }
+  expect(await socket(daemon, route, pin)).toEqual({ status: 200, body: { projectId: 'demo', instance: 'pin' } })
+  expect((await socket(daemon, route, { ...pin, projectId: 'other' })).status).toBe(404)
+  expect(await readSnapshot(daemon)).toMatchObject({ pins: [record] })
+})

@@ -104,10 +104,24 @@ export function resolvePlugin(id: string, { root, dir }: { root: string; dir: st
     throw new Error('Plugin manifest references a missing file')
   }
   if ((manifest.commands.length || manifest.mcp.tools.length) && !entry) throw new Error('Plugin entry is missing')
+  const publicFiles = new Map<string, Buffer>()
+  const privateFiles = new Set([...guides, ...skills, entry, 'manifest.json'])
+  const commands = new Set(manifest.commands.map(({ id }) => id))
+  for (const slot of [...manifest.ui.tabs, ...manifest.ui.chatCards, ...manifest.ui.pinItems]) {
+    if (!slot.entry && (slot.commands?.length || slot.assets?.length)) throw new Error('Missing UI entry')
+    if (slot.commands?.some((command) => !commands.has(command))) throw new Error('Unknown UI command')
+    for (const path of slot.entry ? [slot.entry, ...slot.assets ?? []] : []) {
+      const bytes = files.get(path)
+      if (!bytes || privateFiles.has(path) || !/\.(html|js|css|png|jpg|webp)$/.test(path)) {
+        throw new Error('Invalid UI asset')
+      }
+      publicFiles.set(path, bytes)
+    }
+  }
   const hash = createHash('sha256')
   for (const [key, bytes] of files) hash.update(JSON.stringify([key, bytes.length])).update(bytes)
   const revision = version.split('+')[0] + '+sha.' + hash.digest('hex')
-  return { manifest, revision, files }
+  return { manifest, revision, files, publicFiles }
 }
 
 export type Snapshot = ReturnType<typeof resolvePlugin>
