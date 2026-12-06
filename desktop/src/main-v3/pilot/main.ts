@@ -171,5 +171,5 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   }
   assets.watchBoot(reload);
   try { await window.loadURL(pilotPage); }
-  catch { if (!assets.bootFailed()) app.quit(); }
+  catch { assets.initialLoadFailed(() => app.quit()); }
 }

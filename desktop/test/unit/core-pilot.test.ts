@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -13,11 +13,17 @@ import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pil
 import { sidecarSpec } from "../../src/main-v3/pilot/sidecar";
 import { PilotSocket } from "../../src/main-v3/pilot/socket";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
-import { deferred } from "../kernel-driver";
+import { deferred, flush } from "../kernel-driver";
+
+vi.mock("node:http", async (load) => {
+  const http = await load<typeof import("node:http")>();
+  return { ...http, request: vi.fn(http.request) };
+});
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.mocked(request).mockClear();
 });
 
 function directory() {
@@ -213,6 +219,77 @@ async function wireFixture({
   client.subscribe((event) => events.push(event));
   return { client, events };
 }
+
+function pilotRequests(path: string) {
+  return vi.mocked(request).mock.results.flatMap((result) =>
+    result.type === "return" && result.value.path === path ? [result.value] : []);
+}
+
+it("keeps the replacement stream ready when the retired stream closes late", async () => {
+  const { client, events } = await wireFixture();
+  await vi.waitFor(() => expect(events).toEqual([{ type: "ready" }]));
+  const [retiring] = pilotRequests("/api/events");
+  const retired = deferred<void>();
+  const emit = retiring.emit;
+  const delayClose = vi.spyOn(retiring, "emit").mockImplementation((event, ...args) => {
+    if (event !== "close") return Reflect.apply(emit, retiring, [event, ...args]);
+    retired.resolve();
+    return true;
+  });
+  try {
+    const replacing = client.reconnect();
+    await retired.promise;
+    await expect(replacing).resolves.toBe(true);
+  } finally {
+    delayClose.mockRestore();
+  }
+  retiring.emit("close");
+
+  const subscribe = vi.fn();
+  client.subscribe(subscribe);
+  expect(subscribe).toHaveBeenCalledExactlyOnceWith({ type: "ready" });
+  expect(events).toEqual([{ type: "ready" }, { type: "offline" }, { type: "ready" }]);
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: true, value: [project] });
+  expect(pilotRequests("/api/events")).toHaveLength(2);
+});
+
+it("ignores the retired capabilities reply while the replacement probe is in flight", async () => {
+  const oldProbe = deferred<ServerResponse>();
+  const newProbe = deferred<ServerResponse>();
+  const path = pilotSocket(directory());
+  let probes = 0;
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") {
+      (++probes === 1 ? oldProbe : newProbe).resolve(res);
+      return;
+    }
+    if (req.url === "/api/events?surfaces=1") return readyStream(res);
+    json(res, null, 404);
+  });
+  const client = new PilotSocket(path);
+  cleanups.push(() => client.close());
+  const events: PilotEvent[] = [];
+  client.subscribe((event) => events.push(event));
+  const stale = await oldProbe.promise;
+  const [requestForStale] = pilotRequests("/api/capabilities");
+  const staleEnded = deferred<void>();
+  requestForStale.once("response", (res) => res.once("end", () => staleEnded.resolve()));
+
+  const replacing = client.reconnect();
+  const fresh = await newProbe.promise;
+  json(stale, { desktopProtocol: 1, surfaceDesktop: false });
+  await staleEnded.promise;
+  await flush();
+  expect(pilotRequests("/api/events")).toHaveLength(0);
+
+  const subscribe = vi.fn();
+  client.subscribe(subscribe);
+  json(fresh, { desktopProtocol: 1, surfaceDesktop: true });
+  await expect(replacing).resolves.toBe(true);
+  expect(events).toEqual([{ type: "offline" }, { type: "ready", surfaces: true }]);
+  expect(pilotRequests("/api/capabilities")).toHaveLength(2);
+  expect(pilotRequests("/api/events?surfaces=1")).toHaveLength(1);
+});
 
 it("waits for the replacement core's fresh SSE ready before resolving restart and accepting requests", async () => {
   const firstReady = deferred<void>();

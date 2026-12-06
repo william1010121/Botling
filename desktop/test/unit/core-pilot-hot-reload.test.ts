@@ -114,6 +114,47 @@ it("uses the bundled shell for absent, partial and failed overrides and reports 
   expect(await page()).toBe("bundled");
 });
 
+function bootFixture() {
+  const profile = fixture();
+  const bundled = join(profile, "bundled");
+  const override = join(profile, "pilot-overrides");
+  mkdirSync(bundled);
+  mkdirSync(override, { mode: 0o700 });
+  writeFileSync(join(bundled, "index.html"), "bundled");
+  for (const name of ["index.html", "pilot.js", "pilot.css"]) {
+    writeFileSync(join(override, name), "override", { mode: 0o600 });
+  }
+  return { assets: pilotShellAssets(bundled, override), bundled };
+}
+
+it("does not quit when the boot timeout reload aborts the initial navigation", async () => {
+  vi.useFakeTimers();
+  const { assets, bundled } = bootFixture();
+  const quit = vi.fn();
+  const initialLoad = deferred<void>();
+  const startup = initialLoad.promise.catch(() => assets.initialLoadFailed(quit));
+  assets.watchBoot(() => initialLoad.reject(new Error("ERR_ABORTED")));
+  await vi.runAllTimersAsync();
+  await startup;
+  expect(assets.shellNotice()).toBe("boot-failed");
+  expect(await (await assets.serve(new Request(pilotPage)))?.text()).toBe("bundled");
+  expect(quit).not.toHaveBeenCalled();
+
+  pilotShellAssets(bundled).initialLoadFailed(quit);
+  expect(quit).toHaveBeenCalledOnce();
+});
+
+it("ignores a boot failure signal after the override shell mounted", async () => {
+  const { assets } = bootFixture();
+  const reload = vi.fn();
+  assets.watchBoot(reload);
+  assets.shellMounted();
+  expect(assets.bootFailed()).toBe(false);
+  expect(reload).not.toHaveBeenCalled();
+  expect(assets.shellNotice()).toBeUndefined();
+  expect(await (await assets.serve(new Request(pilotPage)))?.text()).toBe("override");
+});
+
 it("chooses a validated local Core entry point and otherwise uses the packaged or development runtime", () => {
   const profile = fixture();
   const override = join(profile, "core-override");

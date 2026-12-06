@@ -104,6 +104,10 @@ export function pilotShellAssets(bundledDir: string, overrideDir?: string) {
   return {
     refresh, shellMounted, bootFailed,
     shellNotice: () => notice,
+    initialLoadFailed(quit: () => void) {
+      if (notice === "boot-failed") return; // The fallback reload can abort the initial navigation.
+      if (!bootFailed()) quit();
+    },
     watchBoot(reloadBundled: () => void) {
       shellMounted();
       if (!overrides) return;
