@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -841,4 +841,43 @@ test('validates Event Center targets and evidence at submission, resolution and 
   expect((await post('after-revoke', milestone)).status).toBe(403)
   expect((await api(center)).body).toMatchObject({ entries: [], pending: [] })
   expect((await api(path)).status).toBe(404)
+})
+
+test('toggles only the installed project Surface at the requested revision', async () => {
+  const builtin = temp()
+  const source = fileURLToPath(new URL('../plugins/botling.note/', import.meta.url))
+  cpSync(source, join(builtin, note), { recursive: true })
+  const manifestPath = join(builtin, note, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.capabilities.push('slots')
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const { api, daemon, stateDir } = await fixture(undefined, builtin)
+  const { body: catalog } = await api(base)
+  const { revision } = catalog.find(({ surfaceId }: { surfaceId: string }) => surfaceId === note)
+  const toggle = { pluginId: note, revision, surfaceGranted: true }
+  const database = openDatabase(join(stateDir, 'core.sqlite'))
+  try {
+    const find = () => database.db.select().from(pluginGrants).where(and(
+      eq(pluginGrants.projectId, 'alpha'), eq(pluginGrants.pluginId, note))).get()
+    expect((await api(root + '/plugin-grants', { pluginId: note, revision, capabilities: ['slots'] })).status).toBe(200)
+    expect((await api(root + '/plugin-grants', { ...toggle, revision: 'wrong' })).status).toBe(403)
+    expect((await api(root + '/plugin-grants', { ...toggle, capabilities: ['workers'] })).status).toBe(400)
+    const loopback = await fetch('http://127.0.0.1:' + daemon.port + root + '/plugin-grants', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(toggle),
+    })
+    expect(loopback.status).toBe(404)
+    expect((await api(root + '/plugin-grants', toggle)).status).toBe(200)
+    expect(find()?.capabilities).toEqual(['slots', 'surfaces'])
+    const epoch = find()?.epoch
+    expect((await api(root + '/plugin-grants', toggle)).status).toBe(200)
+    expect(find()?.epoch).toBe(epoch)
+    expect((await api(base)).body).toContainEqual(expect.objectContaining({ surfaceId: note, granted: true }))
+    expect((await api('/api/bots/beta/surfaces')).body)
+      .toContainEqual(expect.objectContaining({ surfaceId: note, granted: false }))
+    expect((await api(root + '/plugin-grants', { ...toggle, surfaceGranted: false })).status).toBe(200)
+    expect(find()?.capabilities).toEqual(['slots'])
+    expect((await api(base + '/open', { target: { surfaceId: note } })).status).toBe(403)
+  } finally {
+    database.close()
+  }
 })

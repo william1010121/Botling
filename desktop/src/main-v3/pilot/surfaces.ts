@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import type { PilotInput, PilotSurfaceInput, PilotResult, PilotTarget } from "../../contract/pilot";
 import {
   duelData, duelReceipt, duelSurface, eventCenter, researchSurface, routine, routineList, surfaceCatalog,
@@ -19,7 +19,7 @@ export function surfaceRequest(input: PilotInput): {
   path: string; data?: object; decode: Decoder; needsSurface?: true;
 } | undefined {
   switch (input.type) {
-    case "surfaceCatalog": case "surfaceOpen": case "surfaceView": case "surfaceThread": case "surfaceSend":
+    case "surfaceGrant": case "surfaceCatalog": case "surfaceOpen": case "surfaceView": case "surfaceThread": case "surfaceSend":
     case "duelCreate": case "duelConfirm": case "eventCenter": case "eventResolve":
       return { ...surfaceOperation(input), needsSurface: true };
     case "routines":
@@ -44,6 +44,10 @@ function surfaceOperation(input: Exclude<PilotSurfaceInput, { type: "routineCont
   const sameRoute = (target: PilotTarget, route: SurfaceRoute) =>
     route.projectId === id && route.surfaceId === target.surfaceId && route.entityId === target.entityId;
   switch (input.type) {
+    case "surfaceGrant": {
+      const { type: _type, id: _id, ...data } = input;
+      return { path: root + "/plugin-grants", data, decode: decode(z.null()) };
+    }
     case "surfaceCatalog":
       return { path: base, decode: decode(surfaceCatalog, (rows) =>
         new Set(rows.map((row) => row.surfaceId)).size === rows.length &&

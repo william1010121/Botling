@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { framePinTextFits } from "../../contract/pilot";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { framePinTextFits, pilotEngineModels, pilotEngines, type PilotEffort, type PilotEngineModel, type PilotSnapshot } from "../../contract/pilot";
 import { Icon, type IconName } from "../icons";
+import { usePilotActions } from "./actions";
 
 // The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
 // (--claude, --codex, --purple); the engine's name is the tooltip (UI-01: a logo, never "Cl / Cx / Ag").
@@ -31,6 +32,103 @@ export function UsageRing({ engine, used, size = 38 }: { engine: ComposerEngine;
     <EngineMark engine={engine} size={Math.round(size * .4)} />
     {percent !== undefined && <b>{percent}%</b>}
   </span>;
+}
+
+export type EngineSelection = { model?: PilotEngineModel; effort?: PilotEffort };
+
+function EngineOptions({ engine, choice, choose, online, id }: {
+  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void; online: boolean; id: string;
+}) {
+  const { post } = usePilotActions();
+  const [rows, setRows] = useState<PilotEngineModel[]>();
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    if (engine === "mock" || !online) return;
+    let active = true;
+    void post({ type: "engineModels", engine }).then((result) => {
+      if (!active) return;
+      const parsed = result.ok ? pilotEngineModels.safeParse(result.value) : undefined;
+      if (parsed?.success) setRows(parsed.data);
+      else setUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [engine, online, post]);
+
+  const selected = choice?.model;
+  const models = rows ?? [];
+  const options = selected && !models.some(({ id }) => id === selected.id) ? [selected, ...models] : models;
+  const levels = (models.find((model) => model.id === selected?.id) ?? selected)?.efforts ?? [];
+  return <div id={id} className="cx-menu cx-engine-menu" role="group" aria-label={engineNames[engine] + " 模型設定"}>
+    <div className="cx-menu-head"><EngineMark engine={engine} />{engineNames[engine]}</div>
+    <label className="cx-engine-option">
+      <span>模型</span>
+      <span className="select-compact">
+        <select aria-label="模型" value={selected?.id ?? ""} onChange={(event) =>
+          choose({ model: options.find(({ id }) => id === event.target.value) })}>
+          <option value="">預設模型</option>
+          {options.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select><Icon name="chevronDown" size={11} />
+      </span>
+    </label>
+    {levels.length > 0 && <label className="cx-engine-option">
+      <span>推理強度</span>
+      <span className="select-compact">
+        <select aria-label="推理強度" value={choice?.effort ?? ""} onChange={(event) =>
+          choose({ model: selected, effort: levels.find((level) => level === event.target.value) })}>
+          <option value="">預設</option>
+          {levels.map((level) => <option key={level} value={level}>{level}</option>)}
+        </select><Icon name="chevronDown" size={11} />
+      </span>
+    </label>}
+    {engine !== "mock" && (!online || unavailable || !rows?.length) && <p className="cx-menu-note" role="status">
+      {!online || unavailable || rows ? "無法取得可選模型。" : "正在載入模型…"}
+    </p>}
+  </div>;
+}
+
+export function EngineRings({ engine, picker, usage, choice, disabled, online, dispatch, open, close, choose }: {
+  engine?: ComposerEngine; picker?: ComposerEngine; usage?: PilotSnapshot["engineUsage"]; choice?: EngineSelection;
+  disabled: boolean; online: boolean; dispatch: boolean; open(engine: ComposerEngine): void; close(): void;
+  choose(engine: ComposerEngine, selection: EngineSelection): void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!picker) return;
+    const onOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      root.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
+    };
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [picker, close]);
+
+  return <div ref={root} className="cx-engines" role="group" aria-label="引擎">
+    {pilotEngines.map((name, index) => {
+      const used = usage?.[name];
+      const title = used === undefined ? "尚無用量資料" : "已用 " + Math.round(used * 100) + "%";
+      return <button type="button" key={name} className="cx-engine" data-engine={name} aria-pressed={engine === name}
+        aria-expanded={picker === name} aria-controls={picker === name ? id : undefined} disabled={disabled}
+        aria-label={engineNames[name]} title={`${engineNames[name]}：${title}${dispatch ? `（⌥${index + 1}）` : ""}`}
+        onClick={() => open(name)}><UsageRing engine={name} used={used} /></button>;
+    })}
+    {engine && <button type="button" className="cx-tool cx-engine-current" disabled={disabled} aria-expanded={picker === engine}
+      aria-controls={picker === engine ? id : undefined} onClick={() => open(engine)}>
+      <span>{choice?.model?.name ?? "預設模型"}</span><Icon name="chevronDown" size={11} />
+    </button>}
+    {picker && <EngineOptions key={picker} engine={picker} id={id} choice={choice} online={online}
+      choose={(value) => choose(picker, value)} />}
+  </div>;
 }
 
 export interface DockPin {

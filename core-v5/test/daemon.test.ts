@@ -1095,3 +1095,40 @@ test('recovery preserves queued intents, retires orphan approvals and blocks onl
   expect((await socket(daemon, bot + '/turns/cancel', { messageId: 2 })).status).toBe(200)
   expect((await readSnapshot(daemon)).coordinator.recent[0]).toEqual({ messageId: 2, status: 'interrupted' })
 })
+
+test.each([false, true])(
+  'discovers native models and applies engine, model and effort to chat and workers (ACP advertised catalog %s)',
+  async (advertiseModels) => {
+    const daemon = await start({
+      coordinatorEngine: 'mock',
+      engines: [new CodexAdapter(fixture('codex')), new AgyAdapter(advertiseModels ? [...fixture('agy'), '--advertise-models'] : fixture('agy'))],
+    })
+    await socket(daemon, '/api/bots', { id: 'demo', name: 'Pilot project' })
+    const codex = { id: 'gpt-example', name: 'GPT Example', efforts: ['high'] }
+    const agy = { id: 'gemini-example', name: 'Gemini Example', efforts: ['low', 'high'] }
+    expect(await socket(daemon, '/api/engines/codex/models')).toEqual({ status: 200, body: [codex] })
+    expect((await socket(daemon, '/api/engines/agy/models')).body).toContainEqual(agy)
+    expect((await socket(daemon, '/api/engines/unknown/models')).status).toBe(400)
+    expect((await http(daemon, '/api/engines/codex/models')).status).toBe(404)
+
+    const chat = { requestId: 'chat', text: 'show selection', engine: 'codex', model: codex.id, effort: 'high' }
+    const worker = { requestId: 'work', task: 'show selection', engine: 'agy', model: agy.id, effort: 'high' }
+    expect((await http(daemon, bot + '/messages', chat)).status).toBe(404)
+    expect((await http(daemon, bot + '/workers', worker)).status).toBe(400)
+    expect((await socket(daemon, bot + '/messages', { ...chat, engine: 'mock' })).status).toBe(400)
+    expect((await socket(daemon, bot + '/workers', { ...worker, effort: 'max' })).status).toBe(400)
+    expect((await socket(daemon, bot + '/workers', { ...worker, model: 'a'.repeat(201) })).status).toBe(400)
+    expect((await socket(daemon, bot + '/messages', chat)).status).toBe(201)
+    expect((await socket(daemon, bot + '/messages', chat)).status).toBe(200)
+    expect((await socket(daemon, bot + '/messages', { ...chat, model: 'different' })).status).toBe(409)
+    expect((await socket(daemon, bot + '/messages', { ...chat, engine: 'agy' })).status).toBe(409)
+    expect((await socket(daemon, bot + '/messages', { ...chat, effort: 'low' })).status).toBe(409)
+    expect((await socket(daemon, bot + '/workers', worker)).status).toBe(202)
+    expect((await socket(daemon, bot + '/workers', worker)).status).toBe(200)
+    expect((await socket(daemon, bot + '/workers', { ...worker, effort: 'low' })).status).toBe(409)
+    expect((await socket(daemon, bot + '/workers', { ...worker, model: 'different' })).status).toBe(409)
+    await vi.waitFor(async () => expect((await readSnapshot(daemon)).messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: 'codex:gpt-example:high' }),
+      expect.objectContaining({ text: 'agy:gemini-example:high' }),
+    ])))
+  })

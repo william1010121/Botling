@@ -167,9 +167,9 @@ function JobItem({ job, route, open, toggle, openTarget }: {
   </div>;
 }
 
-export function PilotRail({ bots, selected, workers, route, connection, surfaces, select, openTarget, footer }: {
+export function PilotRail({ bots, selected, workers, route, connection, surfaces, select, openTarget, footer, openSettings }: {
   bots: Bots; selected?: string; workers: Worker[]; route: SurfaceRoute; connection: SurfaceConnection; surfaces: boolean;
-  select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode;
+  select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode; openSettings?(): void;
 }) {
   const main = bots.filter(({ role }) => role === "main");
   const maintainers = bots.filter(({ role }) => role === "maintainer");
@@ -224,6 +224,9 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
         <p className="empty-note rail-empty">{connection.online ? "還沒有專案。" : "等待連線…"}</p>
       </>}
     </nav>
-    <div className="rail-foot">{footer}</div>
+    <div className="rail-foot">{footer}
+      {openSettings && <button type="button" className="bar-icon" aria-label="Pilot 設定" title="Pilot 設定"
+        aria-haspopup="dialog" onClick={openSettings}><Icon name="gear" size={15} /></button>}
+    </div>
   </>;
 }

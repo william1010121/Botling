@@ -3,7 +3,7 @@ import { alias } from 'drizzle-orm/sqlite-core'
 import { htmlRefs } from '../visuals/store.ts'
 import type { Database } from './init.ts'
 import { reservedBotId, systemBots } from './system-bots.ts'
-import type { Engine } from '../engines/adapter.ts'
+import type { Engine, EngineChoice } from '../engines/adapter.ts'
 import {
   approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects,
   pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workers,
@@ -110,24 +110,34 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
 }
 
 export function sendMessage(db: Database, projectId: string, actor: string, requestId: string,
-  text: string, engine?: Engine) {
+  text: string, engine?: Engine, { model, effort }: EngineChoice = {}, explicit = false) {
   return db.transaction((tx) => {
     if (tx.select({ requestId: slashReceipts.requestId }).from(slashReceipts).where(and(
       eq(slashReceipts.projectId, projectId), eq(slashReceipts.actor, actor), eq(slashReceipts.requestId, requestId),
     )).get()) return
     const prior = tx.select({ message: { id: messages.id, projectId: messages.projectId, role: messages.role,
-      text: messages.text, workerId: messages.workerId } }).from(idempotencyKeys)
+      text: messages.text, workerId: messages.workerId },
+      choice: { engine: coordinatorTurns.engine, model: coordinatorTurns.model, effort: coordinatorTurns.effort },
+    }).from(idempotencyKeys)
       .innerJoin(messages, eq(idempotencyKeys.messageId, messages.id))
+      .leftJoin(coordinatorTurns, eq(coordinatorTurns.messageId, messages.id))
       .where(and(eq(idempotencyKeys.projectId, projectId), eq(idempotencyKeys.actor, actor),
         eq(idempotencyKeys.operation, 'message'), eq(idempotencyKeys.requestId, requestId))).get()
-    if (prior) return prior.message.text === text ? { message: prior.message, created: false } : undefined
+    if (prior) {
+      const choice = prior.choice
+      const sameChoice = (!explicit || choice?.engine === engine) &&
+        (choice?.model ?? undefined) === model && (choice?.effort ?? undefined) === effort
+      return prior.message.text === text && sameChoice ? { message: prior.message, created: false } : undefined
+    }
 
     const { source: _source, ...message } = tx.insert(messages).values({ projectId, role: 'user', text })
       .returning().get()
     tx.insert(idempotencyKeys).values({
       projectId, actor, operation: 'message', requestId, messageId: message.id,
     }).run()
-    if (engine) tx.insert(coordinatorTurns).values({ messageId: message.id, projectId, engine, status: 'queued' }).run()
+    if (engine) tx.insert(coordinatorTurns).values({
+      messageId: message.id, projectId, engine, model, effort, status: 'queued',
+    }).run()
     return { message, created: true }
   }, { behavior: 'immediate' })
 }

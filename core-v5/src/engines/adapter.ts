@@ -2,7 +2,12 @@ export const engines = ['claude', 'codex', 'agy', 'mock'] as const
 export type Engine = typeof engines[number]
 export type Role = 'coordinator' | 'worker'
 
-export type SessionOptions = {
+export const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = typeof efforts[number]
+export type EngineChoice = { model?: string; effort?: Effort }
+export type EngineModel = { id: string; name: string; efforts: Effort[] }
+
+export type SessionOptions = EngineChoice & {
   projectId: string
   role: Role
   cwd?: string
@@ -31,6 +36,7 @@ export interface EngineSession {
 
 export interface EngineAdapter {
   readonly engine: Engine
+  models?(cwd?: string): Promise<EngineModel[]>
   start(options: SessionOptions): Promise<EngineSession>
   resume(id: string, options: SessionOptions): Promise<EngineSession>
 }

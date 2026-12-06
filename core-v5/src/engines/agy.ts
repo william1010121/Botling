@@ -1,10 +1,23 @@
-import { ClientApp, ndJsonStream, PROTOCOL_VERSION, type McpServer } from '@agentclientprotocol/sdk'
+import { ClientApp, ndJsonStream, PROTOCOL_VERSION, type McpServer,
+  type SessionConfigOption } from '@agentclientprotocol/sdk'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import type { EngineAdapter, EngineEvent, SessionOptions } from './adapter.ts'
+import { efforts, type EngineAdapter, type EngineEvent, type EngineModel, type SessionOptions } from './adapter.ts'
 import { openProcess, processGroup } from './process.ts'
 import { approved, session } from './session.ts'
+
+const modelOption = (option: SessionConfigOption) => option.category === 'model' || option.id === 'model'
+const effortOption = (option: SessionConfigOption) =>
+  option.category === 'thought_level' || ['thought_level', 'thinking_level'].includes(option.id)
+const selectValues = (option?: SessionConfigOption) => option?.type === 'select' ?
+  option.options.flatMap((item) => 'options' in item ? item.options : [item]) : []
+
+const advertisedModels = z.object({
+  models: z.object({ availableModels: z.array(z.object({
+    modelId: z.string().min(1), name: z.string().min(1).optional(), displayName: z.string().min(1).optional(),
+  })) }),
+})
 
 type Active = {
   emit: (event: EngineEvent) => void
@@ -26,7 +39,25 @@ export class AgyAdapter implements EngineAdapter {
   start(options: SessionOptions) { return this.#connect(options) }
   resume(id: string, options: SessionOptions) { return this.#connect(options, z.string().min(1).parse(id)) }
 
-  async #connect(options: SessionOptions, resume?: string) {
+  async models(cwd?: string) {
+    let models: EngineModel[] = []
+    const probe = await this.#connect({ cwd, projectId: '', role: 'worker' }, undefined, (config, advertised) => {
+      const levels = selectValues(config.find(effortOption))
+      const configured = selectValues(config.find(modelOption))
+      const choices = configured.length ? configured : advertised.map(({ modelId, name, displayName }) => ({
+        value: modelId, name: displayName ?? name ?? modelId,
+      }))
+      models = choices.slice(0, 200).map(({ value, name }) => ({
+        id: value, name,
+        efforts: efforts.filter((level) => level !== 'max' && levels.some((item) => item.value === level)),
+      }))
+    })
+    await probe.stop()
+    return models
+  }
+
+  async #connect(options: SessionOptions, resume?: string, discover?: (config: SessionConfigOption[],
+    advertised: z.infer<typeof advertisedModels>['models']['availableModels']) => void) {
     const cwd = options.cwd ?? process.cwd()
     const [command, ...args] = this.#cli
     const group = processGroup(command, args, { cwd }, this.#stopMs)
@@ -89,12 +120,28 @@ export class AgyAdapter implements EngineAdapter {
           { name: 'BOTLING_MCP_BEARER', value: options.mcp.token },
         ],
       }] : []
-      if (resume) {
-        await agent.request('session/load', { sessionId: resume, cwd, mcpServers })
-        id = resume
-      } else {
-        const result = await agent.request('session/new', { cwd, mcpServers })
-        id = z.string().min(1).parse(result.sessionId)
+      const result = resume ? await agent.request('session/load', { sessionId: resume, cwd, mcpServers })
+        : await agent.request('session/new', { cwd, mcpServers })
+      id = resume ?? z.string().min(1).parse('sessionId' in result ? result.sessionId : undefined)
+      let config = result.configOptions ?? []
+      const advertised = advertisedModels.safeParse(result).data?.models.availableModels ?? []
+      discover?.(config, advertised)
+      let model = options.model
+      if (model && !config.find(modelOption)) {
+        if (!advertised.some(({ modelId }) => modelId === model)) throw new Error('Requested ACP model unavailable')
+        await agent.request('session/set_model', { sessionId: id, modelId: model })
+        model = undefined
+      }
+      for (const [value, matches] of [[model, modelOption], [options.effort, effortOption]] as const) {
+        if (value === undefined) continue
+        const option = config.find(matches)
+        if (!selectValues(option).some((item) => item.value === value) || !option) {
+          throw new Error('Requested ACP setting unavailable')
+        }
+        if (option.currentValue === value) continue
+        const updated = await agent.request('session/set_config_option', { sessionId: id, configId: option.id, value })
+        config = updated.configOptions
+        if (config.find(matches)?.currentValue !== value) throw new Error('ACP did not apply the requested setting')
       }
       return id
     })

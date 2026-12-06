@@ -3,7 +3,9 @@ import { addAbortListener } from 'node:events'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Database } from '../db/init.ts'
 import { approvals, messages, workerCheckpoints, workers, pluginWorkers } from '../db/schema.ts'
-import type { Engine, EngineAdapter, EngineSession, SessionOptions, TurnResult } from '../engines/adapter.ts'
+import type {
+  Engine, EngineAdapter, EngineChoice, EngineModel, EngineSession, SessionOptions, TurnResult,
+} from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
 import type { Tool } from '../mcp/tools.ts'
@@ -29,6 +31,7 @@ export class WorkerManager {
   readonly #shutdown = new AbortController()
   readonly #options: Options
   readonly #approvals = new Map<string, (decision: Decision) => void>()
+  readonly #discovery = new Map<Engine, Promise<EngineModel[]>>()
   #job?: Promise<void>
   #halted = false
   #authority: (owner: Owner) => boolean = () => false
@@ -49,6 +52,16 @@ export class WorkerManager {
     return this.#engines.has(engine) ? engine : undefined
   }
 
+  models(engine: Engine) {
+    const current = this.#discovery.get(engine)
+    if (current) return current
+    const request = this.#engines.get(engine)?.models?.(this.#options.cwd)
+    if (!request) return Promise.resolve([])
+    const pending = request.finally(() => this.#discovery.delete(engine))
+    this.#discovery.set(engine, pending)
+    return pending
+  }
+
   setPluginAuthority(authority: (owner: Owner) => boolean) {
     this.#authority = authority
   }
@@ -64,14 +77,18 @@ export class WorkerManager {
 
   kick() { this.#schedule() }
 
-  dispatch(projectId: string, requestId: string, task: string, engine = this.#options.defaultEngine ?? 'mock') {
+  dispatch(projectId: string, requestId: string, task: string, engine = this.#options.defaultEngine ?? 'mock',
+    { model = null, effort = null }: EngineChoice = {}) {
     if (!this.#engines.has(engine)) return undefined
     const result = this.#db.transaction((tx) => {
       const prior = tx.select().from(workers).where(and(eq(workers.projectId, projectId),
         eq(workers.requestId, requestId))).get()
-      if (prior) return prior.task === task && prior.engine === engine ? { worker: prior, created: false } : undefined
+      if (prior) {
+        const sameChoice = prior.engine === engine && prior.model === model && prior.effort === effort
+        return prior.task === task && sameChoice ? { worker: prior, created: false } : undefined
+      }
       const worker = tx.insert(workers).values({
-        id: randomUUID(), projectId, requestId, task, engine, status: 'queued',
+        id: randomUUID(), projectId, requestId, task, engine, model, effort, status: 'queued',
       }).returning().get()
       return { worker, created: true }
     }, { behavior: 'immediate' })
@@ -191,7 +208,8 @@ export class WorkerManager {
           !!this.#db.select({ id: workers.id }).from(workers).where(running).get(), binding?.tools)
       }
       if (caps.toolTransport) this.#db.update(workers).set({ exitPending: true }).where(running).run()
-      session = await adapter.start({ ...context, cwd: binding?.cwd ?? this.#options.cwd, mcp: grant?.connection,
+      session = await adapter.start({ ...context, model: worker.model ?? undefined, effort: worker.effort ?? undefined,
+        cwd: binding?.cwd ?? this.#options.cwd, mcp: grant?.connection,
         approve: (input) => binding ? Promise.resolve('deny') : this.approve(worker.projectId, {
           ...input, signal: AbortSignal.any([signal, input.signal]),
         }),

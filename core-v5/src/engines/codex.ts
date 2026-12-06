@@ -1,10 +1,18 @@
 import { z } from 'zod'
-import type { EngineAdapter, EngineEvent, SessionOptions, TurnResult } from './adapter.ts'
+import { efforts, type EngineAdapter, type EngineEvent, type EngineModel, type SessionOptions,
+  type TurnResult } from './adapter.ts'
 import { jsonRpc } from './jsonrpc.ts'
 import { openProcess, processGroup } from './process.ts'
 import { approved, session } from './session.ts'
 
 const identity = z.string().min(1)
+const modelPage = z.object({
+  data: z.array(z.object({
+    model: identity, displayName: identity,
+    supportedReasoningEfforts: z.array(z.object({ reasoningEffort: z.string() })).default([]),
+  })),
+  nextCursor: identity.nullish(),
+})
 const threadResponse = z.object({ thread: z.object({ id: identity }) })
 const turnResponse = z.object({ turn: z.object({ id: identity }) })
 const correlated = z.object({ threadId: identity, turnId: identity }).passthrough()
@@ -44,6 +52,35 @@ export class CodexAdapter implements EngineAdapter {
 
   start(options: SessionOptions) { return this.#connect(options) }
   resume(id: string, options: SessionOptions) { return this.#connect(options, identity.parse(id)) }
+
+  async models(cwd?: string): Promise<EngineModel[]> {
+    const [command, ...args] = this.#cli
+    const group = processGroup(command, args, { cwd }, this.#stopMs)
+    const rpc = jsonRpc(group.child, () => {}, async () => { throw new Error('Unsupported discovery request') })
+    try {
+      return await openProcess(group, async () => {
+        await this.#initialize(rpc)
+        const models = new Map<string, EngineModel>()
+        let cursor: string | null | undefined
+        for (let page = 0; page < 10; page++) {
+          const result = modelPage.parse(await rpc.request('model/list', { limit: 100, includeHidden: false, cursor }))
+          for (const row of result.data) models.set(row.model, { id: row.model, name: row.displayName,
+            efforts: efforts.filter((level) => level !== 'max' &&
+              row.supportedReasoningEfforts.some(({ reasoningEffort }) => reasoningEffort === level)) })
+          cursor = result.nextCursor
+          if (!cursor || models.size >= 200) return [...models.values()].slice(0, 200)
+        }
+        throw new Error('Model catalog pagination exceeded its limit')
+      })
+    } finally {
+      await group.stop()
+    }
+  }
+
+  async #initialize(rpc: ReturnType<typeof jsonRpc>) {
+    await rpc.request('initialize', { clientInfo: { name: 'botling', version: '5' } })
+    rpc.notify('initialized')
+  }
 
   async #connect(options: SessionOptions, resume?: string) {
     const cwd = options.cwd ?? process.cwd()
@@ -104,9 +141,8 @@ export class CodexAdapter implements EngineAdapter {
     })
 
     const threadId = await openProcess(group, async () => {
-      await rpc.request('initialize', { clientInfo: { name: 'botling', version: '5' } })
-      rpc.notify('initialized')
-      const settings = { cwd, approvalPolicy: 'on-request', sandbox: 'read-only' }
+      await this.#initialize(rpc)
+      const settings = { cwd, approvalPolicy: 'on-request', sandbox: 'read-only', model: options.model }
       const response = await rpc.request(resume ? 'thread/resume' : 'thread/start',
         resume ? { ...settings, threadId: resume } : settings)
       const nativeId = threadResponse.parse(response).thread.id
@@ -121,7 +157,8 @@ export class CodexAdapter implements EngineAdapter {
       }
       active = turn
       try {
-        const response = await rpc.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }] })
+        const response = await rpc.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }],
+          model: options.model, effort: options.effort })
         const turnId = turnResponse.parse(response).turn.id
         if (turn.turnId && turn.turnId !== turnId) throw new Error('Wrong Codex turn')
         turn.turnId = turnId

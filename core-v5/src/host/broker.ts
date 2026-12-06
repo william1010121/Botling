@@ -23,7 +23,10 @@ type Invocation = Scope & {
   slash?: Slash
 }
 type Host = Readonly<Pick<WorkerManager, 'kick' | 'cancelScoped' | 'engineFor' | 'refreshPluginAuthority'>>
-type Catalog = (identity: Identity) => { readonly capabilities?: readonly string[] } | undefined
+type Catalog = (identity: Identity) => {
+  readonly capabilities?: readonly string[]
+  readonly surface?: unknown
+} | undefined
 const immediate = { behavior: 'immediate' } as const
 
 export class EffectBroker {
@@ -74,6 +77,14 @@ export class EffectBroker {
     }
     this.#workers.refreshPluginAuthority()
     this.#changes.publish(projectId, input.pluginId)
+  }
+
+  setSurfaceGrant(projectId: string, identity: Identity, granted: boolean) {
+    if (!this.#active(identity)?.surface) throw new EffectDenied()
+    const current = this.#grant({ projectId, ...identity })
+    const capabilities = (current?.capabilities ?? []).filter((capability) => capability !== 'surfaces')
+    if (granted) capabilities.push('surfaces')
+    this.authorize(projectId, { ...identity, capabilities, workerScopes: current?.workerScopes ?? [] })
   }
 
   surfaceEpoch(scope: Scope) {

@@ -1,5 +1,5 @@
 import { blob, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
-import { engines } from '../engines/adapter.ts'
+import { efforts, engines } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
@@ -15,6 +15,8 @@ export const workers = sqliteTable('workers', {
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
   engine: text({ enum: engines }).notNull().default('mock'),
+  model: text(),
+  effort: text({ enum: efforts }),
   exitPending: integer('exit_pending', { mode: 'boolean' }).notNull().default(false),
 }, (table) => [unique().on(table.projectId, table.requestId)])
 
@@ -56,6 +58,8 @@ export const coordinatorTurns = sqliteTable('coordinator_turns', {
   messageId: integer('message_id').primaryKey().notNull().references(() => messages.id),
   projectId: text('project_id').notNull().references(() => projects.id),
   engine: text({ enum: engines }).notNull(),
+  model: text(),
+  effort: text({ enum: efforts }),
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
   exitPending: integer('exit_pending', { mode: 'boolean' }).notNull().default(false),

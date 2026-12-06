@@ -8,11 +8,13 @@ import { History, MessageText } from "./chat";
 import { PilotFrameRecordView, frameKey, views } from "./frames";
 import { Icon, isIconName } from "../icons";
 import { PilotRail } from "./rail";
-import { ComposerShell, PinDock, SendButton, UsageRing, engineNames, noPinUi, type ComposerEngine, type DockPin, type PinKind, type PinUi } from "./composer";
+import { ComposerShell, EngineRings, PinDock, SendButton, noPinUi, type ComposerEngine, type DockPin,
+  type EngineSelection, type PinKind, type PinUi } from "./composer";
 import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
 import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
+import { PilotSettings, usePilotTheme } from "./settings";
 import { PilotUpdateControls } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
@@ -68,23 +70,30 @@ function Composer({ id, online, canSend, canDispatch, dock, usage }: {
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
   const [text, setText] = useDraft(draftKey);
   const [composing, setComposing] = useState(false);
-  const [engine, setEngine] = useState<ComposerEngine>("mock");
+  const [engine, setEngine] = useState<ComposerEngine>();
+  const [choices, setChoices] = useState(() => new Map<ComposerEngine, EngineSelection>());
+  const [picker, setPicker] = useState<ComposerEngine>();
   const write = useWrite(draftKey);
   const pending = write.pending;
   const locked = write.busy || !!pending;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
-  const shownEngine = pending?.type === "dispatch" ? pending.engine : engine;
+  const configured = engine ?? (dispatch ? "mock" : undefined);
+  const shownEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : configured;
+  const selection = shownEngine && choices.get(shownEngine);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!online || !allowed || composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
-    if ((await write.run(() => dispatch ? { ...input, type: "dispatch", task: body, engine }
-      : { ...input, type: "send", text: body }))?.ok) setText("");
+    const options = { model: selection ? selection.model?.id : undefined, effort: selection ? selection.effort : undefined };
+    setPicker(undefined);
+    if ((await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? "mock" }
+      : { ...input, ...options, type: "send", text: body, engine: configured }))?.ok) setText("");
   }
   function hotkey(event: KeyboardEvent<HTMLTextAreaElement>) {
     const slot = /^Digit([1-4])$/.exec(event.code)?.[1];
     if (!event.altKey || !slot || !dispatch || locked) return;
     event.preventDefault();
+    setPicker(undefined);
     setEngine(pilotEngines[Number(slot) - 1] ?? "mock");
   }
   const label = dispatch ? "派工" : "送出";
@@ -95,13 +104,10 @@ function Composer({ id, online, canSend, canDispatch, dock, usage }: {
         aria-label={dispatch ? "派工模式（點一下改回對話）" : "改為派工"} title={dispatch ? "派工模式（點一下改回對話）" : "改為派工"}
         onClick={() => setDispatch(!dispatch)}><Icon name="workflow" size={14} /></button>
       <span className="cx-div" />
-      <span className="cx-engines" role="group" aria-label="引擎" data-off={!dispatch}>
-        {pilotEngines.map((name, index) => <button type="button" key={name} className="cx-engine" data-engine={name}
-          aria-pressed={dispatch && shownEngine === name} disabled={!dispatch || locked}
-          aria-label={engineNames[name]} title={(usage?.[name] === undefined ? `${engineNames[name]}：尚無用量資料` : `${engineNames[name]}：已用 ${Math.round(usage[name]! * 100)}%`) +
-            (dispatch ? `（⌥${index + 1}）` : "（派工時才能選引擎）")}
-          onClick={() => setEngine(name)}><UsageRing engine={name} used={usage?.[name]} /></button>)}
-      </span>
+      <EngineRings engine={shownEngine} picker={locked ? undefined : picker} usage={usage}
+        choice={selection || undefined} disabled={locked} online={online} dispatch={dispatch}
+        open={(name) => { setEngine(name); setPicker(picker === name ? undefined : name); }}
+        close={() => setPicker(undefined)} choose={(name, choice) => setChoices((prior) => new Map(prior).set(name, choice))} />
     </>}
     hint={dispatch ? "⌥1–⌥4 切換引擎" : undefined}
     error={<ErrorText status={write.error} />}
@@ -171,8 +177,9 @@ function dockPins(snapshot: PilotSnapshot, plugins: readonly PilotPlugin[], post
   return pins;
 }
 
-function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane & {
+function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance, statusFor }: PilotPane & {
   inventory: PilotMachines; switchMachine: (id: string) => void;
+  appearance: ReturnType<typeof usePilotTheme>; statusFor(id: string): PilotModel;
 }) {
   const { machineId } = model;
   const [path, setPath] = useState<SurfaceRoute>();
@@ -185,6 +192,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
   }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pinError, setPinError] = useState<{ projectId: string; message: string }>();
   const [pinUis, setPinUis] = useState(() => new Map<string, PinUi>());
 
@@ -221,7 +229,6 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
     }
   }
   useEffect(() => {
-    document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     const fromLocation = () => {
       if (machineFromHash(inventory) !== machineId) return;
       const id = hashMachine();
@@ -285,6 +292,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
         connection={{ online, revision: surfaceRevision }} surfaces={surfaces}
         select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
         openTarget={(target) => { void openTarget(target); }}
+        openSettings={() => { setPluginsOpen(false); setSettingsOpen(true); }}
         footer={<>
           <CreateProject online={online} model={model} />
           <span className="grow" />
@@ -374,6 +382,9 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
         </SurfaceShell>
       </>}
     </main>
+    {settingsOpen && <PilotSettings {...appearance} close={() => setSettingsOpen(false)} projectId={selected}
+      connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
+      machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true} />}
   </PilotActions.Provider>;
 }
 
@@ -384,6 +395,7 @@ type PilotPane = {
 };
 
 export function MachinePool({ inventory }: { inventory: PilotMachines }) {
+  const appearance = usePilotTheme();
   const [selected, select] = useState(() => machineFromHash(inventory));
   const [panes] = useState(() => new Map(inventory.machines.map(({ id }) => {
     const model = new PilotModel(window.pilot, id);
@@ -415,7 +427,8 @@ export function MachinePool({ inventory }: { inventory: PilotMachines }) {
     select(id);
   }
 
-  return <Pilot key={selected} {...pane} inventory={inventory} switchMachine={switchMachine} />;
+  return <Pilot key={selected} {...pane} inventory={inventory} switchMachine={switchMachine}
+    appearance={appearance} statusFor={(id) => panes.get(id)!.model} />;
 }
 
 const container = document.getElementById("root");

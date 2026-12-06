@@ -141,7 +141,8 @@ export class CoordinatorTurns {
           isNotNull(turns.sessionId))).orderBy(desc(turns.messageId)).get()
       if (native) grant = this.#options.grant(projectId,
         () => !signal.aborted && this.#jobs.get(projectId) === job, messageId)
-      const options: SessionOptions = { projectId, role: 'coordinator', cwd: this.#options.cwd, mcp: grant?.connection,
+      const options: SessionOptions = { projectId, role: 'coordinator', cwd: this.#options.cwd,
+        mcp: grant?.connection, model: turn.model ?? undefined, effort: turn.effort ?? undefined,
         approve: (input) =>
           this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),
       }

@@ -1,7 +1,7 @@
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { EngineAdapter, EngineEvent, SessionOptions, TurnResult } from './adapter.ts'
+import type { EngineAdapter, EngineEvent, EngineModel, SessionOptions, TurnResult } from './adapter.ts'
 import { ExitUnconfirmed, openProcess, processGroup, within } from './process.ts'
 import { approved, session } from './session.ts'
 
@@ -60,7 +60,19 @@ export class ClaudeAdapter implements EngineAdapter {
   start(options: SessionOptions) { return this.#connect(options, randomUUID(), false) }
   resume(id: string, options: SessionOptions) { return this.#connect(options, z.uuid().parse(id), true) }
 
-  async #connect(options: SessionOptions, id: string, resume: boolean) {
+  async models(cwd?: string) {
+    let models: EngineModel[] = []
+    const probe = await this.#connect({ cwd, projectId: '', role: 'worker' }, randomUUID(), false, async (sdk) => {
+      models = (await sdk.supportedModels()).slice(0, 200).map((item) => ({
+        id: item.value, name: item.displayName, efforts: item.supportedEffortLevels ?? [],
+      }))
+    })
+    await probe.stop()
+    return models
+  }
+
+  async #connect(options: SessionOptions, id: string, resume: boolean,
+    discover?: (sdk: ReturnType<typeof query>) => Promise<void>) {
     let group: ReturnType<typeof processGroup> | undefined
     let active: Active | undefined
     let next = Promise.withResolvers<string | undefined>()
@@ -78,7 +90,10 @@ export class ClaudeAdapter implements EngineAdapter {
     try {
       const sdk = this.#query({ prompt: input(), options: {
         cwd: options.cwd,
-        ...(resume ? { resume: id } : { sessionId: id }),
+        model: options.model,
+        effort: options.effort,
+        ...(discover && { persistSession: false, tools: [], settings: { disableAllHooks: true } }),
+        ...(resume ? { resume: id } : discover ? {} : { sessionId: id }),
         includePartialMessages: true,
         permissionMode: 'default',
         settingSources: [],
@@ -103,7 +118,9 @@ export class ClaudeAdapter implements EngineAdapter {
       const reader = (async () => {
         try {
           for await (const message of sdk) {
-            if ('session_id' in message && message.session_id !== id) throw new Error('Wrong Claude session')
+            if (!discover && 'session_id' in message && message.session_id !== id) {
+              throw new Error('Wrong Claude session')
+            }
             if (active) translate(message, active)
           }
         } finally {
@@ -112,7 +129,10 @@ export class ClaudeAdapter implements EngineAdapter {
         }
       })()
       void reader.catch(() => {})
-      const initialize = () => sdk.initializationResult()
+      const initialize = async () => {
+        await sdk.initializationResult()
+        await discover?.(sdk)
+      }
       if (group) await openProcess(group, initialize)
       else await within(initialize(), 30_000)
       if (!group || disconnected) throw new Error('Claude did not launch a session')

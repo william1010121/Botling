@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { HTTPException } from 'hono/http-exception'
 import type { EffectBroker } from '../host/broker.ts'
 import { EffectConflict, EffectDenied, EffectLimit } from '../host/errors.ts'
@@ -14,12 +15,20 @@ export function pluginError(error: unknown): never {
   throw new HTTPException(422)
 }
 
+const surfaceGrant = z.strictObject({
+  pluginId: grantInput.shape.pluginId, revision: grantInput.shape.revision, surfaceGranted: z.boolean(),
+})
+
 export function mountPluginHost(app: Api, project: ProjectLookup, broker: EffectBroker, changes: Changes) {
   app.post('/api/bots/:id/plugin-grants', async (c) => {
     socketOnly(c)
-    const input = await body(c, grantInput)
+    const input = await body(c, z.union([grantInput, surfaceGrant]))
+    const { id } = project(c)
     try {
-      broker.authorize(project(c).id, input)
+      if ('surfaceGranted' in input) {
+        const { surfaceGranted, ...identity } = input
+        broker.setSurfaceGrant(id, identity, surfaceGranted)
+      } else broker.authorize(id, input)
     } catch (error) {
       if (error instanceof HTTPException) throw error
       pluginError(error)

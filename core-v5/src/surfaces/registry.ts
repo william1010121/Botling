@@ -42,7 +42,7 @@ export class SurfaceRegistry {
         if (!surface) return []
         const tab = manifest.ui.tabs.find(({ id }) => id === surface.viewContribution)
         const granted = !!this.active(projectId, surfaceId)
-        return [{ surfaceId, title: tab?.title ?? surfaceId, schemaVersion: surface.schemaVersion, granted,
+        return [{ surfaceId, revision, title: tab?.title ?? surfaceId, schemaVersion: surface.schemaVersion, granted,
           executionScopes: granted ? surface.executionScopes : [],
           tools: granted ? [...surface.allowedToolsByRole.worker, 'surface_open', 'surface_emit'] : [],
           view: tab && {

@@ -425,3 +425,147 @@ it("shows the Main bot confirmation before invoking app restart and allows a ret
     await act(async () => root.unmount());
   }
 });
+
+it("opens Pilot Settings, persists its theme and synchronizes project Surface grants with the top tabs", async () => {
+  let granted = false;
+  const revision = "1.0.0";
+  const inventory = { defaultMachine: "local", canRestartCore: true,
+    machines: [{ id: "local", label: "本機" }, { id: "lab", label: "實驗室" }] };
+  const project = { id: projectId, name: "Pilot project" };
+  const post = vi.fn(async (input: PilotInput) => {
+    switch (input.type) {
+      case "bots": return good([project]);
+      case "plugins": return good([]);
+      case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], messages: [],
+        approvals: [], permissions: { reply: true, approve: true } });
+      case "surfaceCatalog": return good([{ surfaceId, revision, schemaVersion: 1, granted, title: "Research OS" }]);
+      case "surfaceGrant": { granted = input.surfaceGranted; return good(null); }
+      default: return { ok: false, status: 404 } as const;
+    }
+  });
+  const { host, render } = mount(post);
+  let emit: (event: PilotMachineEvent) => void = () => {};
+  const bridge: PilotBridge = {
+    machines: async () => inventory, post, pilotReloadUi: vi.fn(), pilotRestartCore: vi.fn(), pilotRestartApp: vi.fn(),
+    async connect(machineId = "local") { emit({ type: "ready", machineId, surfaces: true }); },
+    subscribe(fn) { emit = fn; return () => {}; },
+  };
+  vi.stubGlobal("pilot", bridge);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  // jsdom does not implement the dialog top layer.
+  const proto = HTMLDialogElement.prototype;
+  const showModal = Object.getOwnPropertyDescriptor(proto, "showModal");
+  const close = Object.getOwnPropertyDescriptor(proto, "close");
+  Object.defineProperty(proto, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(proto, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
+  const stored = localStorage.getItem("pilot-theme");
+  const originalTheme = document.documentElement.dataset.theme;
+  const unmount = cleanup!;
+  cleanup = async () => {
+    await unmount();
+    if (showModal) Object.defineProperty(proto, "showModal", showModal);
+    else Reflect.deleteProperty(proto, "showModal");
+    if (close) Object.defineProperty(proto, "close", close);
+    else Reflect.deleteProperty(proto, "close");
+    if (stored === null) localStorage.removeItem("pilot-theme");
+    else localStorage.setItem("pilot-theme", stored);
+    if (originalTheme) document.documentElement.dataset.theme = originalTheme;
+    else delete document.documentElement.dataset.theme;
+  };
+  localStorage.removeItem("pilot-theme");
+  const tab = () => host.querySelector('.surface-switch button[aria-label="Research OS"]');
+  await render(createElement(MachinePool, { inventory }));
+  expect(tab()).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.rail-foot [aria-label="Pilot 設定"]')!.click());
+  const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
+  expect(dialog.textContent).toMatch(/本機已連線/);
+  expect(dialog.textContent).toMatch(/實驗室未連線/);
+  await act(async () => selectOption(dialog.querySelector<HTMLSelectElement>("#pilot-theme")!, "light"));
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(localStorage.getItem("pilot-theme")).toBe("light");
+  const toggle = dialog.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => { toggle.click(); toggle.click(); });
+  expect(post.mock.calls.filter(([input]) => input.type === "surfaceGrant")).toEqual([[
+    { type: "surfaceGrant", id: projectId, pluginId: surfaceId, revision, surfaceGranted: true }, "local",
+  ]]);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(tab()).toBeTruthy();
+  await act(async () => toggle.click());
+  expect(tab()).toBeNull();
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="重啟本機 Core"]')!.click());
+  expect(bridge.pilotRestartCore).toHaveBeenCalledOnce();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="重新載入畫面"]')!.click());
+  expect(bridge.pilotReloadUi).toHaveBeenCalledOnce();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉設定"]')!.click());
+  expect(host.querySelector("dialog")).toBeNull();
+});
+
+function selectOption(select: HTMLSelectElement, value: string) {
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+it("retains usage and engine selection while dismissing the picker, and sends the chosen model and effort", async () => {
+  const inventory = { defaultMachine: "local", machines: [{ id: "local", label: "本機" }] };
+  const project = { id: projectId, name: "Pilot project" };
+  const post = vi.fn(async (input: PilotInput) => {
+    switch (input.type) {
+      case "bots": return good([project]);
+      case "plugins": return good([]);
+      case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], messages: [],
+        approvals: [], permissions: { reply: true, approve: true }, engineUsage: { claude: 0.53 } });
+      case "engineModels": return good(input.engine === "codex" ?
+        [{ id: "gpt-example", name: "GPT Example", efforts: ["high"] }] :
+        [{ id: "sonnet", name: "Sonnet Example", efforts: ["medium", "high"] }]);
+      case "send": case "dispatch": return good(null);
+      default: return { ok: false, status: 404 } as const;
+    }
+  });
+  const { host, render } = mount(post);
+  let emit: (event: PilotMachineEvent) => void = () => {};
+  vi.stubGlobal("pilot", {
+    post, async connect(machineId = "local") { emit({ type: "ready", machineId }); },
+    subscribe(fn: typeof emit) { emit = fn; return () => {}; },
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  await render(createElement(MachinePool, { inventory }));
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const model = () => host.querySelector<HTMLSelectElement>('select[aria-label="模型"]');
+  const choose = (name: string, value: string) => selectOption(host.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!, value);
+  const submit = async (value: string, label: string) => {
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button(label).click());
+  };
+  expect(button("Claude").title).toContain("53%");
+  expect(button("Claude").querySelector(".arc")).toBeTruthy();
+  expect(button("Codex").querySelector('[data-known="false"]')).toBeTruthy();
+  await act(async () => button("Claude").click());
+  expect(button("Claude").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => choose("模型", "sonnet"));
+  await act(async () => choose("推理強度", "medium"));
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(model()).toBeNull();
+  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Sonnet Example");
+  await submit("Send this", "送出");
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({
+    type: "send", engine: "claude", model: "sonnet", effort: "medium", text: "Send this",
+  }), "local");
+  await act(async () => button("改為派工").click());
+  await act(async () => button("Codex").click());
+  expect(button("Claude").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Codex").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => choose("模型", "gpt-example"));
+  await act(async () => choose("推理強度", "high"));
+  await act(async () => host.querySelector("textarea")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  expect(model()).toBeNull();
+  await submit("Delegate this", "派工");
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({
+    type: "dispatch", engine: "codex", model: "gpt-example", effort: "high", task: "Delegate this",
+  }), "local");
+});

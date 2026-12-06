@@ -9,11 +9,7 @@ const errors: Record<UpdateAction, string> = {
   pilotRestartApp: "無法重啟 App。",
 };
 
-export function PilotUpdateControls({ bridge, canRestartCore, children }: {
-  bridge: Pick<PilotBridge, UpdateAction>; canRestartCore: boolean; children: ReactNode;
-}) {
-  const [menu, setMenu] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+export function usePilotUpdates(bridge: Pick<PilotBridge, UpdateAction>) {
   const [busy, setBusy] = useState<UpdateAction>();
   const [error, setError] = useState("");
   const pending = useRef(false);
@@ -21,7 +17,6 @@ export function PilotUpdateControls({ bridge, canRestartCore, children }: {
   async function run(action: UpdateAction) {
     if (pending.current) return;
     pending.current = true;
-    setMenu(false);
     setBusy(action);
     setError("");
     try {
@@ -32,6 +27,20 @@ export function PilotUpdateControls({ bridge, canRestartCore, children }: {
       pending.current = false;
       setBusy(undefined);
     }
+  }
+
+  return { busy, error, run, clearError: () => setError("") };
+}
+
+export function PilotUpdateControls({ bridge, canRestartCore, children }: {
+  bridge: Pick<PilotBridge, UpdateAction>; canRestartCore: boolean; children: ReactNode;
+}) {
+  const [menu, setMenu] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const { busy, error, run: update, clearError } = usePilotUpdates(bridge);
+  function run(action: UpdateAction) {
+    setMenu(false);
+    return update(action);
   }
 
   return <>
@@ -48,7 +57,7 @@ export function PilotUpdateControls({ bridge, canRestartCore, children }: {
             onClick={() => void run("pilotRestartCore")}>重啟本機 Core</button>}
           <button type="button" className="soft-button" onClick={() => {
             setMenu(false);
-            setError("");
+            clearError();
             setConfirm(true);
           }}>重啟 App…</button>
         </div>}
@@ -58,7 +67,7 @@ export function PilotUpdateControls({ bridge, canRestartCore, children }: {
       <span>主 Bot · 重啟 App 會中斷本機執行中的工作。</span>
       <button type="button" className="soft-button" disabled={!!busy} onClick={() => {
         setConfirm(false);
-        setError("");
+        clearError();
       }}>取消</button>
       <button type="button" className="primary-button" disabled={!!busy}
         onClick={() => void run("pilotRestartApp")}>{busy ? "正在重啟…" : "確認重啟"}</button>

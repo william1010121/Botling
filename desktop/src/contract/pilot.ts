@@ -11,6 +11,14 @@ export type PilotMachine = { id: string; label: string };
 export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string; canRestartCore?: boolean };
 
 export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
+const effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,199}$/);
+const engineOptions = { model: modelId.optional(), effort: effort.optional() };
+export const pilotEngineModels = z.array(z.object({
+  id: modelId, name: z.string().min(1).max(200), efforts: z.array(effort).max(5),
+})).max(200).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
+export type PilotEngineModel = z.infer<typeof pilotEngineModels>[number];
+export type PilotEffort = z.infer<typeof effort>;
 export const pilotEngines = ["mock", "claude", "codex", "agy"] as const;
 const decision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reply"), version: pilotVersion, text }),
@@ -35,6 +43,8 @@ export type PilotTarget = z.infer<typeof pilotTarget>;
 const duel = z.literal("design-duel-pilot");
 const surfaceInputs = [
   z.strictObject({ type: z.literal("surfaceCatalog"), id: pilotId }),
+  z.strictObject({ type: z.literal("surfaceGrant"), id: pilotId, pluginId: pilotPluginId,
+    revision: pilotRevision, surfaceGranted: z.boolean() }),
   z.strictObject({ type: z.literal("surfaceView"), id: pilotId, target: pilotTarget, before: pilotId.optional() }),
   z.strictObject({ type: z.literal("surfaceOpen"), id: pilotId, target: pilotTarget }),
   z.strictObject({ type: z.literal("surfaceThread"), id: pilotId, target: pilotTarget, before: z.int().positive().optional() }),
@@ -53,6 +63,10 @@ const surfaceInputs = [
 
 export type PilotSurfaceInput = z.infer<(typeof surfaceInputs)[number]>;
 
+const validEngineOptions = (input: { engine?: typeof pilotEngines[number]; model?: string; effort?: PilotEffort }) =>
+  (!input.model && !input.effort) || (!!input.engine && input.engine !== "mock" &&
+    (input.effort !== "max" || input.engine === "claude"));
+
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
   // The local operator pins a text note on a plugin's pin contribution, or takes one down (core frame-records).
@@ -69,8 +83,11 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reloadPlugins") }),
   z.strictObject({ type: z.literal("snapshot"), id: pilotId, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id: pilotId, name: sqliteText(128) }),
-  z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text }),
-  z.strictObject({ type: z.literal("dispatch"), id: pilotId, requestId: pilotId, task: text, engine: z.enum(pilotEngines) }),
+  z.strictObject({ type: z.literal("engineModels"), engine: z.enum(pilotEngines) }),
+  z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text,
+    engine: z.enum(pilotEngines).optional(), ...engineOptions }).refine(validEngineOptions),
+  z.strictObject({ type: z.literal("dispatch"), id: pilotId, requestId: pilotId, task: text,
+    engine: z.enum(pilotEngines), ...engineOptions }).refine(validEngineOptions),
   z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
 ]);
 

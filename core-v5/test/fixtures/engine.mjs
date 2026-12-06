@@ -7,10 +7,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 const [engine, ...args] = process.argv.slice(2)
 const acp = engine === 'agy'
+const advertiseModels = args.includes('--advertise-models')
 const sessionId = 'fixture-session'
 let counter = 0
 let active
 let transport
+const configOptions = [
+  { type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'default',
+    options: [{ value: 'default', name: 'Default' }, { value: 'gemini-example', name: 'Gemini Example' }] },
+  { type: 'select', id: 'thought_level', category: 'thought_level', name: 'Effort', currentValue: 'low',
+    options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+]
 
 function send(message) {
   process.stdout.write(JSON.stringify(acp ? { jsonrpc: '2.0', ...message } : message) + '\n')
@@ -60,6 +67,9 @@ async function frame(msg) {
   const reply = (value) => send({ id, result: value })
   if (method === 'initialize') {
     reply(acp ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } : { userAgent: 'fixture' })
+  } else if (method === 'model/list') {
+    reply({ data: [{ model: 'gpt-example', displayName: 'GPT Example',
+      supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }], nextCursor: null })
   } else if (method === 'thread/start' || method === 'thread/resume') {
     const field = args.find((arg) => arg.startsWith('mcp_servers.botling.url='))
     if (field) {
@@ -79,7 +89,22 @@ async function frame(msg) {
       env: Object.fromEntries(mcp.env.map(({ name, value }) => [name, value])),
     })
     if (method === 'session/load' && params.sessionId !== sessionId) throw new Error('wrong session to load')
-    reply(method === 'session/load' ? {} : { sessionId })
+    reply({ ...(method === 'session/new' && { sessionId }),
+      configOptions: advertiseModels ? configOptions.slice(1) : configOptions,
+      ...(advertiseModels && { models: { availableModels: [{ modelId: 'gemini-example', displayName: 'Gemini Example' }] } }),
+    })
+  } else if (method === 'session/set_model') {
+    if (!advertiseModels || params.sessionId !== sessionId || params.modelId !== 'gemini-example') {
+      throw new Error('unknown advertised model')
+    }
+    configOptions[0].currentValue = params.modelId
+    reply({})
+  } else if (method === 'session/set_config_option') {
+    if (params.sessionId !== sessionId) throw new Error('wrong session to configure')
+    const option = configOptions.find(({ id }) => params.configId === id)
+    if (!option?.options.some(({ value }) => value === params.value)) throw new Error('unknown option')
+    option.currentValue = params.value
+    reply({ configOptions })
   } else if (method === 'turn/start' || method === 'session/prompt') {
     const text = (params.input ?? params.prompt)[0].text
     active = { requestId: id, turnId: 'turn-' + ++counter }
@@ -89,7 +114,11 @@ async function frame(msg) {
       } })
       reply({ turn: { id: active.turnId } })
     }
-    if (text === 'hold') {
+    if (text === 'show selection') {
+      const [model, effort] = acp ? configOptions.map(({ currentValue }) => currentValue) : [params.model, params.effort]
+      chunk(engine + ':' + model + ':' + effort)
+      complete('completed')
+    } else if (text === 'hold') {
       chunk('waiting')
     } else if (acp && text === 'exit with stdout open') {
       // Let the test close inherited stdout independently of group shutdown.

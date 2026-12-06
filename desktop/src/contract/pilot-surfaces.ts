@@ -50,7 +50,7 @@ export const duelData = z.object({
   kind: z.literal("duel"), title: z.string(), brief: z.string(), status: z.enum(["plan", "confirmed"]),
 });
 export const surfaceCatalog = z.array(z.object({
-  surfaceId: pilotPluginId, title: z.string(), granted: z.boolean(), schemaVersion: pilotVersion,
+  surfaceId: pilotPluginId, title: z.string(), granted: z.boolean(), schemaVersion: pilotVersion, revision: pilotRevision.optional(),
   view: z.discriminatedUnion("kind", [z.object({ kind: z.literal("chat") }), z.object({
     kind: z.literal("frame"), pluginId: pilotPluginId, revision: pilotRevision, slot: z.literal("tabs"),
     contribution: pilotPluginId, entry: pilotAssetPath,

@@ -16,7 +16,10 @@ import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { dispatchFrame, frameAsset, frameCall, frameRecord, removeFrameRecord, saveFrameRecord } from './frames.ts'
 import { Changes } from './events.ts'
-import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
+import { engines } from '../engines/adapter.ts'
+import {
+  approvalInput, decisionInput, identifier, pilotMessageInput, pilotWorkerInput, projectInput, workerInput,
+} from './input.ts'
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
 import { downloadAttachment } from './rehearsal.ts'
 import { mountRemote } from './remote/assets.ts'
@@ -126,8 +129,20 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return downloadAttachment(db, project(c).id, ...parsed.data)
   })
 
+  app.get('/api/engines/:engine/models', async (c) => {
+    socketOnly(c)
+    const engine = z.enum(engines).safeParse(c.req.param('engine'))
+    if (!engine.success) throw new HTTPException(400)
+    try {
+      return c.json(await workers.models(engine.data))
+    } catch {
+      throw new HTTPException(503)
+    }
+  })
+
   const chatMessage = async (c: ApiContext) => {
-    const input = await body(c, messageInput)
+    const input = await body(c, pilotMessageInput)
+    if (input.engine !== undefined) socketOnly(c)
     const { id } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
@@ -144,7 +159,9 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
         return c.json(await plugins.dispatchSlash(name, id, principal.actor, input.requestId, input.text))
       } catch (error) { pluginError(error) }
     }
-    const result = sendMessage(db, id, principal.actor, input.requestId, input.text, coordinator?.engine)
+    if (input.engine && (!coordinator || !workers.engineFor(input.engine))) throw new HTTPException(409)
+    const result = sendMessage(db, id, principal.actor, input.requestId, input.text,
+      input.engine ?? coordinator?.engine, input, input.engine !== undefined)
     if (!result) throw new HTTPException(409)
     if (result.created) changes.publish(id)
     coordinator?.schedule(id)
@@ -166,10 +183,12 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.post('/api/bots/:id/workers', async (c) => {
     local(c)
-    const input = await body(c, workerInput)
-    const result = workers.dispatch(project(c).id, input.requestId, input.task, input.engine)
+    const input = c.env.transport === 'socket' ? await body(c, pilotWorkerInput) :
+      { ...await body(c, workerInput), model: undefined, effort: undefined }
+    const result = workers.dispatch(project(c).id, input.requestId, input.task, input.engine, input)
     if (!result) throw new HTTPException(409)
-    return c.json(result.worker, result.created ? 202 : 200)
+    const { model, effort, ...worker } = result.worker
+    return c.json({ ...worker, ...(model && { model }), ...(effort && { effort }) }, result.created ? 202 : 200)
   })
 
   app.post('/api/bots/:id/approvals', async (c) => {

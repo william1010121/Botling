@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { dirname } from "node:path";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { z } from "zod";
-import { pilotInput, pilotBots, pilotPlugins, pilotSnapshot, type PilotInput, type PilotEvent, type PilotResult } from "../../contract/pilot";
+import { pilotInput, pilotBots, pilotEngineModels, pilotPlugins, pilotSnapshot, type PilotInput, type PilotEvent, type PilotResult } from "../../contract/pilot";
 
 import { privateDirectory } from "./paths";
 import { surfaceRequest } from "./surfaces";
@@ -37,8 +37,11 @@ function route(input: PilotInput): [path: string, data?: object] | undefined {
     case "reloadPlugins": return ["/api/plugins/reload", {}];
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
     case "create": return ["/api/bots", { id: input.id, name: input.name }];
-    case "send": return [`/api/bots/${input.id}/messages`, { requestId: input.requestId, text: input.text }];
-    case "dispatch": return [`/api/bots/${input.id}/workers`, { requestId: input.requestId, task: input.task, engine: input.engine }];
+    case "engineModels": return [`/api/engines/${input.engine}/models`];
+    case "send": case "dispatch": {
+      const { id, type, ...payload } = input;
+      return [`/api/bots/${id}/${type === "send" ? "messages" : "workers"}`, payload];
+    }
     case "decide": return [`/api/approvals/${input.id}`, input.decision];
   }
 }
@@ -51,7 +54,7 @@ function readResult(input: PilotInput, result: PilotResult): PilotResult {
     return { ok: true, value: parsed.data };
   }
   const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins
-    : input.type === "reloadPlugins" ? reload : undefined;
+    : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels : undefined;
   if (!schema) return { ok: true, value: null };
   const parsed = schema.safeParse(result.value);
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
@@ -97,7 +100,7 @@ export class PilotSocket {
     const endpoint = route(input.data);
     if (!endpoint) return { ok: false, status: 400 };
     const [path, data] = endpoint;
-    const result = await this.#json(path, data);
+    const result = await this.#json(path, data, input.data.type === "engineModels" ? 40_000 : timeout);
     if (input.data.type === "create" && !result.ok && result.status === 409 && this.#ready) {
       const existing = await this.#json(`/api/bots/${input.data.id}/snapshot`);
       const snapshot = existing.ok ? pilotSnapshot.safeParse(existing.value) : undefined;
@@ -161,8 +164,8 @@ export class PilotSocket {
     this.#ready = false;
   }
 
-  async #json(path: string, data?: object): Promise<PilotResult> {
-    const result = await this.#read(path, "application/json", responseLimit, data);
+  async #json(path: string, data?: object, deadline = timeout): Promise<PilotResult> {
+    const result = await this.#read(path, "application/json", responseLimit, data, deadline);
     if (!result.ok) return result;
     try { return { ok: true, value: JSON.parse(result.bytes.toString("utf8")) }; }
     catch { return { ok: false, status: 502 }; }
@@ -183,7 +186,7 @@ export class PilotSocket {
     return this.#read(`/api/bots/${projectId}/attachments/${messageId}/${id}`, "application/octet-stream", 16 * 1024 * 1024);
   }
 
-  #read(path: string, type: string, limit: number, data?: object):
+  #read(path: string, type: string, limit: number, data?: object, deadline = timeout):
     Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> {
     if (!this.#isSocket()) return Promise.resolve({ ok: false, status: 503 });
     const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
@@ -192,7 +195,7 @@ export class PilotSocket {
       const fail = () => resolve({ ok: false, status: 503 });
       const req = request({
         socketPath: this.socketPath, path, method: body ? "POST" : "GET", agent: false,
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeout)]),
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(deadline)]),
         headers: { Host: "localhost", Accept: type,
           ...(body && { "Content-Type": "application/json", "Content-Length": body.length }) },
       }, (res) => {

@@ -285,9 +285,13 @@ main > .surface-scroll { flex: 1; border-top: 1px solid var(--line); }
 .cx-tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .cx-tool[aria-pressed="true"] { background: var(--accent-bg); color: var(--blue); }
 .cx-div { width: 1px; height: 16px; background: var(--border); margin: 0 2px; }
-.cx-engines { display: inline-flex; align-items: center; gap: 2px; }
-.cx-engines[data-off="true"] .cx-engine { cursor: default; }
-.cx-engine { width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: 50%; color: var(--muted); }
+.cx-engines { position: relative; display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.cx-engine-current { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 1; width: auto; padding: 0 6px; min-width: 0; font-size: 12px; }
+.cx-engine-current span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.cx-engine-option { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 8px; font-size: 12px; }
+.cx-engine-option .select-compact { max-width: 70%; min-width: 0; }
+.cx-engine-option select { width: 100%; }
+.cx-engine { flex: none; width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: 50%; color: var(--muted); }
 .cx-engine:hover:not(:disabled) { background: var(--hover); }
 .cx-engine[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--border); }
 .cx-engine .engine-mark.claude { color: var(--claude); }
@@ -477,3 +481,18 @@ main > .plugin-frame .pilot-frame { flex: 1; height: auto; min-height: 110px; }
 :root[data-theme="light"] .pilot-html-render { color-scheme: light; }
 
 .engine-request-prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Pilot settings uses the same compact popover controls and theme tokens as the rail. */
+.pilot-settings { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; color: var(--text); background: var(--popover); border: 1px solid var(--border); border-radius: 12px; }
+.pilot-settings::backdrop { background: rgb(0 0 0 / .36); }
+.pilot-settings-body { padding: 10px 14px 14px; }
+.pilot-settings header { display: flex; align-items: center; gap: 8px; }
+.pilot-settings h2 { font-size: 15px; }
+.pilot-settings section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.pilot-settings h3 { font-size: 12px; margin: 0 0 4px; color: var(--muted); }
+.pilot-settings ul { list-style: none; margin: 0; padding: 0; }
+.pilot-settings-row { display: flex; justify-content: space-between; align-items: center; min-height: 28px; gap: 8px; }
+.pilot-settings-shortcuts { display: inline-flex; gap: 3px; }
+.pilot-settings small { color: var(--muted); }
+.pilot-settings .pilot-grant { background: var(--chip); }
+.pilot-settings .pilot-grant[aria-checked="true"] { color: var(--link); background: var(--accent-bg); }
