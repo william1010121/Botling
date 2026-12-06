@@ -76,6 +76,8 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   const bounds = geometry?.restore(screen.getPrimaryDisplay().workArea, screen.getAllDisplays().map(({ workArea }) => workArea));
   const window = new BrowserWindow({
     show: !smoke, title: "Botling Core Pilot", ...bounds,
+    // Same as the v3 window (src/main/main.ts): the traffic lights sit inside the page's own top bar.
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
       preload: join(out, "preload", "pilot.cjs"), contextIsolation: true, sandbox: true,
       nodeIntegration: false, navigateOnDragDrop: false, spellcheck: false,

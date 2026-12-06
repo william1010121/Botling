@@ -33,6 +33,15 @@ const workerDefaults = {
 const workerDefaultsPatch = z.strictObject(workerDefaults)
   .refine((value) => Object.values(value).some((field) => field !== undefined));
 export type PilotWorkerDefaultsPatch = z.infer<typeof workerDefaultsPatch>;
+export const pilotPermissionModes = ["ask", "workspace-write", "full"] as const;
+export type PilotPermissionMode = typeof pilotPermissionModes[number];
+// The core canonicalizes and checks the folder; the pilot only lets an absolute POSIX path through.
+export const pilotProjectCwd = sqliteText(4096).refine((value) => value.startsWith("/"));
+const projectSettings = {
+  name: sqliteText(128).optional(), cwd: pilotProjectCwd.nullable().optional(),
+  permissionMode: z.enum(pilotPermissionModes).optional(),
+};
+export type PilotProjectSettingsPatch = z.infer<z.ZodObject<typeof projectSettings>>;
 const decision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reply"), version: pilotVersion, text }),
   z.strictObject({ kind: z.literal("approve"), version: pilotVersion, decision: z.enum(["allow", "deny"]) }),
@@ -97,6 +106,9 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("snapshot"), id: pilotId, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id: pilotId, name: sqliteText(128) }),
   z.strictObject({ type: z.literal("workerDefaults"), id: pilotId, patch: workerDefaultsPatch }),
+  // Socket-only PATCH /api/bots/:id; the core refuses main and maintainer bots (404) and checks cwd on disk.
+  z.strictObject({ type: z.literal("projectSettings"), id: pilotId, ...projectSettings })
+    .refine(({ name, cwd, permissionMode }) => [name, cwd, permissionMode].some((field) => field !== undefined)),
   z.strictObject({ type: z.literal("engineModels"), engine: z.enum(pilotEngines) }),
   z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text,
     engine: z.enum(pilotEngines).optional(), ...engineOptions }).refine(validEngineOptions),
@@ -111,7 +123,10 @@ export type PilotResult = { ok: true; value: unknown } | { ok: false; status: nu
 
 const project = z.object({
   id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(), ...workerDefaults,
+  permissionMode: z.enum(pilotPermissionModes).optional(), cwd: z.string().max(4096).nullable().optional(),
 });
+export const pilotProject = project;
+export type PilotProject = z.infer<typeof project>;
 const htmlRender = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), title: z.string().min(1).max(120) });
 export const pilotHtmlRenders = z.array(htmlRender).max(8).optional();
 export type PilotHtmlRender = z.infer<typeof htmlRender>;

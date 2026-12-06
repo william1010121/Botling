@@ -1,13 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-sqlite'
+import { migrate } from 'drizzle-orm/node-sqlite/migrator'
 import { expect, test } from 'vitest'
 import { CoordinatorTurns } from '../src/coordinator/turns.ts'
 import { openDatabase } from '../src/db/init.ts'
 import { executionSettings } from '../src/db/project-settings.ts'
+import { createProject, seedSystemBots } from '../src/db/store.ts'
 import { blobs, coordinatorTurns, projects, rehearsalProjects, workerMessages } from '../src/db/schema.ts'
 import { startDaemon } from '../src/daemon.ts'
 import type { Attachment, Engine, EngineAdapter, EngineSession, SessionOptions } from '../src/engines/adapter.ts'
@@ -24,6 +28,47 @@ function adapter(engine: Engine, run: (options: SessionOptions) => EngineSession
 function session(turn: EngineSession['turn'], stop: EngineSession['stop'] = async () => {}): EngineSession {
   return { id: randomUUID(), turn, stop, async interrupt() {} }
 }
+
+test('upgrades existing ask projects to workspace-write once and defaults new projects to workspace-write', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'wave0a-permission-'))
+  const path = join(temp, 'state.sqlite')
+  const earlier = join(temp, 'migrations')
+  const source = fileURLToPath(new URL('../src/db/migrations/', import.meta.url))
+  for (const name of readdirSync(source).filter((name) => name < '20261207000400')) {
+    cpSync(join(source, name), join(earlier, name), { recursive: true })
+  }
+  const modes = (db: ReturnType<typeof openDatabase>['db']) => Object.fromEntries(db.select({
+    id: projects.id, mode: projects.permissionMode }).from(projects).all().map(({ id, mode }) => [id, mode]))
+  const sqlite = new DatabaseSync(path)
+  migrate(drizzle({ client: sqlite }), { migrationsFolder: earlier })
+  sqlite.exec(`INSERT INTO projects (id, name, role) VALUES ('old', 'Old', 'project'), ('main', 'Main bot', 'main');
+    INSERT INTO projects (id, name, permission_mode) VALUES ('wide', 'Wide', 'full'), ('edit', 'Edit', 'workspace-write')`)
+  expect(sqlite.prepare("SELECT permission_mode AS mode FROM projects WHERE id = 'old'").get()).toEqual({ mode: 'ask' })
+  sqlite.close()
+  try {
+    const first = openDatabase(path)
+    try {
+      expect(modes(first.db)).toEqual({ old: 'workspace-write', main: 'workspace-write', wide: 'full', edit: 'workspace-write' })
+      seedSystemBots(first.db)
+      expect(createProject(first.db, { id: 'fresh', name: 'Fresh' })).toMatchObject({
+        status: 'created', project: { permissionMode: 'workspace-write' } })
+      expect(createProject(first.db, { id: 'strict', name: 'Strict', permissionMode: 'ask' })).toMatchObject({
+        status: 'created', project: { permissionMode: 'ask' } })
+      expect(modes(first.db)).toMatchObject({ maintainer: 'workspace-write' })
+      first.db.update(projects).set({ permissionMode: 'ask' }).where(eq(projects.id, 'old')).run()
+    } finally {
+      first.close()
+    }
+    const second = openDatabase(path)
+    try {
+      expect(modes(second.db)).toMatchObject({ old: 'ask', strict: 'ask', fresh: 'workspace-write', wide: 'full' })
+    } finally {
+      second.close()
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
 
 test('socket settings canonicalize directories, reject invalid paths, and take effect on the next turn', async () => {
   const database = openDatabase(':memory:')

@@ -5,7 +5,7 @@ export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
   name: text().notNull(),
   cwd: text(),
-  permissionMode: text('permission_mode', { enum: permissionModes }).notNull().default('ask'),
+  permissionMode: text('permission_mode', { enum: permissionModes }).notNull().default('workspace-write'),
   defaultWorkerEngine: text('default_worker_engine', { enum: engines }),
   defaultWorkerModel: text('default_worker_model'),
   defaultWorkerEffort: text('default_worker_effort', { enum: efforts }),
