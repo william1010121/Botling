@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { framePinTextFits } from "../../contract/pilot";
 import { Icon, type IconName } from "../icons";
 
 // The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
@@ -70,10 +71,13 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
   const [problem, setProblem] = useState<string>();
   const closeMenu = () => { setAdding(false); setKind(undefined); setDraft(""); setProblem(undefined); };
   const chosen = kinds.find((item) => item.id === kind);
+  const pinText = draft.trim();
+  const pinTooLarge = !framePinTextFits(pinText);
+  const menuProblem = chosen && pinTooLarge ? "釘選內容超過 2,048 位元組上限，請縮短文字。" : problem;
   async function save() {
-    if (!chosen || !draft.trim() || busy) return;
+    if (!chosen || !pinText || pinTooLarge || busy) return;
     setBusy(true);
-    const error = await chosen.create(draft.trim());
+    const error = await chosen.create(pinText);
     setBusy(false);
     if (error) setProblem(error);
     else closeMenu();
@@ -139,7 +143,8 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
               <button type="button" className="cx-menu-back" aria-label="返回" title="返回" onClick={() => { setKind(undefined); setProblem(undefined); }}>
                 <Icon name="chevronLeft" size={13} /></button>
               <span className="grow" />
-              <button type="button" className="cx-menu-save" disabled={!online || busy || !draft.trim()} aria-label="釘選" title="釘選（⌘↩）"
+              <button type="button" className="cx-menu-save" disabled={!online || busy || !pinText || pinTooLarge}
+                aria-label="釘選" title="釘選（⌘↩）"
                 onClick={() => void save()}><Icon name="pin" size={13} />釘選</button>
             </div>
           </> : <>
@@ -148,7 +153,7 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
               onClick={() => { setKind(item.id); setProblem(undefined); }}>{item.title}</button>)
               : <p className="cx-menu-note">還沒有外掛提供可釘選的卡片。</p>}
           </>}
-          {problem && <p className="cx-menu-note bad" role="alert">{problem}</p>}
+          {menuProblem && <p className="cx-menu-note bad" role="alert">{menuProblem}</p>}
         </div>}
       </span>
       {!adding && problem && <span className="cx-pin-problem" role="alert">{problem}</span>}

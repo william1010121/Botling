@@ -40,7 +40,8 @@ export function saveFrameRecord(db: Database, projectId: string, input: z.infer<
   }
 }
 
-/** The local operator takes a pin down: the row stays (its id cannot be reused) but is hidden from snapshots and calls. */
+/** The local operator takes a pin down: the row stays (its id cannot be reused)
+ * but is hidden from snapshots and calls. */
 export function removeFrameRecord(db: Database, projectId: string, id: string) {
   const removed = db.update(frameRefs).set({ removed: true, version: sql`${frameRefs.version} + 1` })
     .where(and(eq(frameRefs.projectId, projectId), eq(frameRefs.id, id), eq(frameRefs.slot, 'pinItems'),

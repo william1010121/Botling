@@ -4,6 +4,8 @@ import { z } from "zod";
 export const pilotId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const sqliteText = (max: number) => z.string().min(1).max(max).refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
 const text = sqliteText(8192);
+const frameDataFits = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 2048;
+export const framePinTextFits = (text: string) => frameDataFits({ text });
 export const pilotMachineRequest = z.strictObject({ machineId: pilotId.default("local") });
 export type PilotMachine = { id: string; label: string };
 export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string };
@@ -54,10 +56,11 @@ export type PilotSurfaceInput = z.infer<(typeof surfaceInputs)[number]>;
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
   // The local operator pins a text note on a plugin's pin contribution, or takes one down (core frame-records).
-  z.strictObject({ type: z.literal("framePin"), id: pilotId, ...ref, frameId: pilotId, text: sqliteText(1024) }),
+  z.strictObject({ type: z.literal("framePin"), id: pilotId, ...ref, frameId: pilotId,
+    text: sqliteText(1024).refine(framePinTextFits) }),
   // Pins an existing plugin card: same plugin and revision, its own data kept as is, on that plugin's pin contribution.
   z.strictObject({ type: z.literal("framePinCard"), id: pilotId, ...ref, frameId: pilotId, fallback: text,
-    data: z.json().refine((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 2048) }),
+    data: z.json().refine(frameDataFits) }),
   z.strictObject({ type: z.literal("frameUnpin"), id: pilotId, frameId: pilotId }),
   z.strictObject({ type: z.literal("cancel"), id: pilotId, messageId: z.int().positive() }),
   pilotFrameCall,

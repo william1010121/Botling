@@ -121,6 +121,33 @@ it("limits requests and subscriptions to the pilot window's current top frame", 
   expect(connect).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  { label: "rejects 1024 CJK characters before calling the socket", text: "界".repeat(1024), bytes: 3083, accepted: false },
+  {
+    label: "accepts exactly 2048 JSON bytes", text: "界".repeat(506) + "\n" + "a".repeat(517),
+    bytes: 2048, accepted: true,
+  },
+])("frame pin IPC $label", async ({ text, bytes, accepted }) => {
+  const frame = { url: pilotPage };
+  const sender = { id: 17, mainFrame: frame };
+  const post = vi.fn(async () => ({ ok: true as const, value: null }));
+  const ipc = pilotIpc(17, {
+    post, connect: vi.fn(), inventory: { machines: [{ id: "local", label: "Local" }], defaultMachine: "local" },
+  });
+  const input = { type: "framePin", id: "demo", pluginId: "botling.board", revision: "1.0.0+sha.abc",
+    contribution: "botling.board.pin", frameId: "pin_1", text };
+  expect(text).toHaveLength(1024);
+  expect(Buffer.byteLength(JSON.stringify({ text }), "utf8")).toBe(bytes);
+  const result = await ipc.post({ sender, senderFrame: frame }, { input });
+  if (accepted) {
+    expect(result).toEqual({ ok: true, value: null });
+    expect(post).toHaveBeenCalledExactlyOnceWith("local", input);
+  } else {
+    expect(result).toEqual({ ok: false, status: 400 });
+    expect(post).not.toHaveBeenCalled();
+  }
+});
+
 function json(response: ServerResponse, value: unknown, status = 200) {
   response.writeHead(status, { "Content-Type": "application/json" });
   response.end(JSON.stringify(value));
