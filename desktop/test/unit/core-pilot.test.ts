@@ -722,12 +722,15 @@ it("validates project settings, forwards them as one PATCH and returns the core'
   await expect(client.post({ type: "snapshot", id: project.id })).resolves.toMatchObject({
     ok: true, value: { project: { id: project.id, cwd: folder, permissionMode: "workspace-write" } },
   });
+  state.reply = [saved];
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: true, value: [saved] });
   const patch = (body: object) => ({ method: "PATCH", url: "/api/bots/test", body });
   expect(seen).toEqual([
     patch({ name: "Renamed", cwd: folder, permissionMode: "workspace-write" }), patch({ cwd: null, permissionMode: "full" }),
     patch({ name: "界".repeat(128), cwd: "/" + "a".repeat(4095), permissionMode: "workspace-write" }),
     ...Array(3).fill(patch({ permissionMode: "ask" })),
     { method: "GET", url: `/api/bots/${project.id}/snapshot`, body: undefined },
+    { method: "GET", url: "/api/bots", body: undefined },
   ]);
 });
 
@@ -746,8 +749,12 @@ it("keeps a remote core's project folder off the pilot and refuses folder change
   const view = await client.post({ type: "snapshot", id: project.id });
   expect(view).toMatchObject({ ok: true, value: { project: { ...remote, id: project.id } } });
   expect(view.ok && Object.hasOwn((view.value as { project: object }).project, "cwd")).toBe(false);
+  state.reply = [saved, { id: "other", name: "Other", cwd: null }];
+  const list = await client.post({ type: "bots" });
+  expect(list).toEqual({ ok: true, value: [remote, { id: "other", name: "Other" }] });
   expect(seen).toEqual([
     { method: "PATCH", url: "/api/bots/test", body: { permissionMode: "full" } },
     { method: "GET", url: `/api/bots/${project.id}/snapshot`, body: undefined },
+    { method: "GET", url: "/api/bots", body: undefined },
   ]);
 });

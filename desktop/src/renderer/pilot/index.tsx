@@ -4,12 +4,12 @@ import { z } from "zod";
 import { pilotComposerEngines, type PilotBridge, type PilotFrameRecord, type PilotMachines, type PilotPlugin, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { HtmlRenders } from "./html-render";
-import { ChatBoards, History, MessageText } from "./chat";
+import { ChatBoards, History, MessageActions, MessageText } from "./chat";
 import { PilotFrameRecordView, frameKey, views } from "./frames";
 import { Icon, isIconName } from "../icons";
 import { PilotRail } from "./rail";
 import { pilotAvatar } from "./avatars";
-import { ComposerShell, EngineRings, sendOnEnter, PinDock, SendButton, noPinUi, type ComposerEngine, type DockPin,
+import { ComposerShell, EnginePicker, sendOnEnter, PinAddTool, PinDock, SendButton, noPinUi, type ComposerEngine, type DockPin,
   type EngineSelection, type PinKind, type PinUi } from "./composer";
 import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
@@ -17,7 +17,7 @@ import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
 import { PilotSettings, usePilotTheme } from "./settings";
 import { readComposerDefaults, saveComposerDefaults, type ComposerDefaults } from "./preferences";
-import { PilotUpdateControls } from "./updates";
+import { PilotUpdateMenu, ShellNotice } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
 
@@ -65,9 +65,9 @@ function CreateProject({ online, model }: { online: boolean; model: PilotModel }
   </div>;
 }
 
-function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
-  id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; usage?: PilotSnapshot["engineUsage"];
-  defaults: ComposerDefaults;
+function Composer({ id, online, canSend, canDispatch, dock, pinTool, usage, defaults }: {
+  id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; pinTool: ReactNode;
+  usage?: PilotSnapshot["engineUsage"]; defaults: ComposerDefaults;
 }) {
   const [dispatch, setDispatch] = useState(false);
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
@@ -76,7 +76,7 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
   const [appliedDefaults, setAppliedDefaults] = useState(defaults);
   const [engine, setEngine] = useState<ComposerEngine>();
   const [choices, setChoices] = useState(() => new Map<ComposerEngine, EngineSelection>());
-  const [picker, setPicker] = useState<ComposerEngine>();
+  const [picker, setPicker] = useState(false);
   const write = useWrite(draftKey);
   const pending = write.pending;
   const locked = write.busy || !!pending;
@@ -84,7 +84,7 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
     setAppliedDefaults(defaults);
     setEngine(undefined);
     setChoices(new Map());
-    setPicker(undefined);
+    setPicker(false);
   }
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
   const configured = engine ?? defaults.engine ?? (dispatch ? "claude" : undefined);
@@ -96,7 +96,7 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
     if (!online || !allowed || composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
     const options = { model: selection?.model?.id, effort: selection?.effort };
-    setPicker(undefined);
+    setPicker(false);
     await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? "claude" }
       : { ...input, ...options, type: "send", text: body, engine: configured });
   }
@@ -105,27 +105,25 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
     const slot = /^Digit([1-3])$/.exec(event.code)?.[1];
     if (!event.altKey || !slot || !dispatch || locked) return;
     event.preventDefault();
-    setPicker(undefined);
     setEngine(pilotComposerEngines[Number(slot) - 1]);
   }
   const label = dispatch ? "派工" : "送出";
   const allowed = dispatch ? canDispatch : canSend;
-  return <ComposerShell onSubmit={submit} strip={dock}
+  return <ComposerShell onSubmit={submit} strip={dock} mode={dispatch ? "dispatch" : undefined}
     tools={<>
+      {pinTool}
       <button type="button" className="cx-tool" aria-pressed={dispatch} disabled={locked}
         aria-label={dispatch ? "派工模式（點一下改回對話）" : "改為派工"} title={dispatch ? "派工模式（點一下改回對話）" : "改為派工"}
         onClick={() => setDispatch(!dispatch)}><Icon name="workflow" size={14} /></button>
-      <span className="cx-div" />
-      <EngineRings engine={shownEngine} picker={locked ? undefined : picker} usage={usage}
+      <EnginePicker engine={shownEngine} open={!locked && picker} setOpen={setPicker} usage={usage}
         choice={selection || undefined} disabled={locked} online={online} dispatch={dispatch}
-        open={(name) => { setEngine(name); setPicker(picker === name ? undefined : name); }}
-        close={() => setPicker(undefined)} choose={(name, choice) => setChoices((prior) => new Map(prior).set(name, choice))} />
+        pick={setEngine} choose={(name, choice) => setChoices((prior) => new Map(prior).set(name, choice))} />
     </>}
     hint={dispatch ? "⌥1–⌥3 切換引擎" : undefined}
     error={<ErrorText status={write.error} />}
     send={<SendButton label={pending ? "重試" + label : label} icon={pending ? "refresh" : dispatch ? "workflow" : "arrowUp"}
       disabled={!online || !allowed || composing || !body.trim() || write.busy} />}>
-    <textarea aria-label={dispatch ? "派工內容" : "訊息"} placeholder={dispatch ? "派工內容" : "傳訊息給這個專案的主 Bot"} rows={2}
+    <textarea aria-label={dispatch ? "派工內容" : "訊息"} placeholder={dispatch ? "要交給 Worker 的工作" : "傳訊息給這個專案的主 Bot"} rows={1}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={hotkey}
       required maxLength={8192} value={body} readOnly={locked} onChange={(event) => setText(event.target.value)} />
   </ComposerShell>;
@@ -297,56 +295,93 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
     const result = await writes.run("pin:remove:" + pinProject + ":" + frameId, () => ({ type: "frameUnpin", id: pinProject!, frameId }));
     return result?.ok ? undefined : "無法取消釘選" + (result ? `（${result.status}）` : "");
   }
-  // One pin row for the whole page: the same chips and open cards on every Surface of this project, with or without cards.
+  const pinUi = pinProject ? pinUis.get(pinProject) ?? noPinUi : noPinUi;
+  const changePins = (next: PinUi) => { if (pinProject) setPinUis((all) => new Map(all).set(pinProject, next)); };
   const dock = pinProject && <PinDock pins={pins} kinds={kinds} online={online} remove={(pin) => unpin(pin.frameId!)}
-    ui={pinUis.get(pinProject) ?? noPinUi} change={(next) => setPinUis((all) => new Map(all).set(pinProject, next))} />;
+    ui={pinUi} change={changePins} />;
+  const pinTool = pinProject && <PinAddTool ui={pinUi} change={changePins} />;
+  /** Quote a reply into this project's message draft and put the cursor there. */
+  function quote(projectId: string, text: string) {
+    const key = "send:" + projectId;
+    const quoted = text.trim().split(/\r?\n/).map((line) => "> " + line).join("\n") + "\n\n";
+    const prior = writes.draft(key) ?? "";
+    writes.setDraft(key, prior.trim() ? prior.trimEnd() + "\n\n" + quoted : quoted, "");
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')?.focus();
+  }
+  const canRestartCore = inventory.canRestartCore === true && machineId === "local";
+  const updates = <PilotUpdateMenu bridge={window.pilot} canRestartCore={canRestartCore} />;
+  const project = snapshot?.project;
+  const workerFace = project && pilotAvatar("worker:" + project.id, undefined);
+  // The top bar's left: the face and name, and a state only when there is one (offline, a reply streaming), as the app's strip.
+  const lead = <span className="strip-lead">
+    {project && <img className="strip-avatar" src={pilotAvatar(project.id, project.role)} alt="" />}
+    <span className="strip-name">{project?.name ?? "Botling"}</span>
+    {!online ? <span role="status" className="strip-status" data-status="disconnected"><i />離線</span>
+      : live ? <span role="status" className="strip-status" data-status="working"><i />{live.cancelling ? "正在取消…" : "回覆中"}</span>
+      : null}
+  </span>;
+  const machinePicker = inventory.machines.length > 1 && <label className="rail-machine" title="切換機器">
+    <Icon name="chip" size={12} />
+    <span className="rail-machine-name">{inventory.machines.find(({ id }) => id === machineId)?.label ?? machineId}</span>
+    <Icon name="chevronDown" size={10} />
+    <select aria-label="機器" value={machineId} onChange={(event) => switchMachine(event.target.value)}>
+      {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select>
+  </label>;
   return <PilotActions.Provider value={{ writes, post: postFrame, machineId }}>
     <aside className="rail">
-      {inventory.machines.length > 1 && <label className="select-compact wide machine-picker" title="切換機器">
-        <select aria-label="機器" value={machineId} onChange={(event) => switchMachine(event.target.value)}>
-          {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        </select><Icon name="chevronDown" size={11} />
-      </label>}
       <PilotRail bots={bots} selected={selected} snapshot={snapshot} activityRevision={railRevision}
         route={path && path.projectId === selected ? path : { projectId: selected ?? "", surfaceId: chatSurface }}
-        connection={{ online, revision: surfaceRevision }} surfaces={surfaces}
+        connection={{ online, revision: surfaceRevision }} surfaces={surfaces} top={machinePicker}
         select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
         openTarget={(target) => { void openTarget(target); }}
         openSettings={() => setSettingsOpen(true)}
-        toggleTheme={() => appearance.changeTheme(appearance.theme === "dark" ? "light" : "dark")}
+        theme={{ value: appearance.theme, change: appearance.changeTheme }}
         footer={<CreateProject online={online} model={model} />} />
     </aside>
     <main>
-      <PilotUpdateControls bridge={window.pilot} shellNotice={inventory.shellNotice}
-        canRestartCore={inventory.canRestartCore === true && machineId === "local"}>
-        <span className="strip-name">{snapshot?.project.name ?? "Botling Core Pilot"}</span>
-        <span role="status" className="strip-status" data-online={online}><i />{online ? "已連線" : "離線"}</span>
-      </PilotUpdateControls>
+      {!snapshot && <header className="surface-bar">
+        <div className="surface-crumb">{lead}</div><span />
+        <div className="surface-bar-end">{updates}</div>
+      </header>}
+      <ShellNotice notice={inventory.shellNotice} />
       <ErrorText status={error} />
+      {!snapshot && <div className="pilot-empty" role="status">
+        <img src={pilotAvatar("botling", "main")} alt="" />
+        <strong>{bots.length ? "選一個專案開始" : online ? "還沒有專案" : "等待連線…"}</strong>
+        <span>{bots.length ? "從左側選擇專案，或用「新增」建立一個。" : online ? "用左下角的「新增」建立第一個專案。" : "連上 Core 後會列出專案。"}</span>
+      </div>}
       {snapshot && <>
         <SurfaceShell key={snapshot.project.id} route={path?.projectId === snapshot.project.id ? path :
           { projectId: snapshot.project.id, surfaceId: chatSurface }} navigate={(route) => {
             setDuelSource(undefined);
             navigate(route);
           }} connection={{ online, revision: surfaceRevision }} surfaces={surfaces} plugins={plugins}
-          approvals={snapshot.approvals} permissions={snapshot.permissions}
-          floor={dock ? <div className="cx cx-floor">{dock}</div> : null}>
+          approvals={snapshot.approvals} permissions={snapshot.permissions} lead={lead} trail={updates}
+          floor={dock || pinTool ? <div className="cx-floor">{dock}<span className="grow" />{pinTool}</div> : null}>
           {({ enabled, open }) => <>
         <History board projectId={snapshot.project.id} focusMessage={path?.projectId === snapshot.project.id ? path.entityId : undefined}>
           {before !== null && <button className="soft-button" disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
+          {!messages.length && !live && <div className="chat-empty">
+            <img src={pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
+            <strong>{snapshot.project.name}</strong>
+            <span>傳一則訊息給這個專案的主 Bot 開始對話。</span>
+          </div>}
           <ChatBoards rows={messages} renderMessage={(row) => {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
-            return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
+            const worker = row.role === "worker";
+            return <article className={row.role === "user" ? "user" : "note"} key={row.id} data-message={row.id}>
               {row.role !== "user" && <div className="chat-byline">
-                <img src={pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
-                {row.role === "worker" ? "Worker" : snapshot.project.name}
+                <img src={worker ? workerFace : pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
+                <span className="chat-byline-name">{worker ? "Worker" : snapshot.project.name}</span>
               </div>}
               <MessageText row={row} />
               <HtmlRenders machineId={machineId} projectId={snapshot.project.id} renders={row.htmlRenders} />
               {attachments.filter(({ messageId }) => messageId === row.id).map((file) => file.sha256
-                ? <a key={file.id} download={file.name}
-                  href={`${pilotOrigin}/attachments/${machineId}/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>
-                : <small key={file.id}>{file.name}（附件未匯入）</small>)}
+                ? <a key={file.id} className="file-chip" download={file.name}
+                  href={`${pilotOrigin}/attachments/${machineId}/${snapshot.project.id}/${file.messageId}/${file.id}`}>
+                  <Icon name="doc" size={13} /><span>{file.name}</span></a>
+                : <small key={file.id} className="file-chip missing">{file.name}（附件未匯入）</small>)}
               {cards.filter(({ messageId }) => messageId === row.id).map((record) => {
                 const view = cardPinView(record, plugins);
                 const pinned = cardPinned(record, snapshot.pins ?? []);
@@ -362,24 +397,31 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
                     }}><Icon name="pin" size={13} /></button>
                 </div>;
               })}
-              {enabled && row.role === "user" && <button className="chat-duel bar-icon" type="button" title="用這則訊息建立 Design Duel"
-                aria-label="用這則訊息建立 Design Duel" onClick={() => setDuelSource(duelSource === row.id ? undefined : row.id)}><Icon name="duel" size={13} /></button>}
+              <MessageActions text={row.text} quote={row.role === "user" ? undefined : () => quote(snapshot.project.id, row.text)}>
+                {enabled && row.role === "user" && <button className="chat-duel bar-icon" type="button" title="用這則訊息建立 Design Duel"
+                  aria-label="用這則訊息建立 Design Duel" onClick={() => setDuelSource(duelSource === row.id ? undefined : row.id)}><Icon name="duel" size={13} /></button>}
+              </MessageActions>
               {enabled && duelSource === row.id && <DuelCreate key={snapshot.project.id + ":" + row.id}
                 projectId={snapshot.project.id} enabled={enabled} chatMessageId={row.id} initialBrief={row.text} created={open} />}
-              {status === "queued" && <><small className="turn-status">等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
-                enabled={online && snapshot.permissions.reply} /></>}
+              {status === "queued" && <div className="turn-line"><small className="turn-status" data-status="queued">等待中</small>
+                <StopTurn projectId={snapshot.project.id} messageId={row.id} enabled={online && snapshot.permissions.reply} /></div>}
               {status === "failed" && <small className="turn-status" data-status="failed">回合失敗</small>}
               {status === "interrupted" && <small className="turn-status" data-status="interrupted">回合已取消</small>}
             </article>;
-          }} live={live && <article aria-label="進行中的回合">
+          }} live={live && <article className="note live" aria-label="進行中的回合" data-cancelling={live.cancelling || undefined}>
             <div className="chat-byline">
               <img src={pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
-              {snapshot.project.name}
+              <span className="chat-byline-name">{snapshot.project.name}</span>
             </div>
-            <MessageText row={{ id: live.messageId, role: "coordinator", text: live.text || (live.cancelling ? "正在取消…" : "回覆中…") }} />
-            {live.tool && <div>{live.tool}</div>}
-            <StopTurn projectId={snapshot.project.id} messageId={live.messageId}
-              enabled={online && snapshot.permissions.reply && !live.cancelling} />
+            {live.text ? <MessageText row={{ id: live.messageId, role: "coordinator", text: live.text }} />
+              : <span className="dots" role="status" aria-label={live.cancelling ? "正在取消…" : "回覆中…"}><i /><i /><i /></span>}
+            {live.tool && <div className="tool-step" role="status" title={live.tool}>
+              <i className="tool-spin" aria-hidden="true" /><Icon name="terminal" size={12} /><span>{live.tool}</span></div>}
+            {live.text && live.cancelling && <small className="turn-status">正在取消…</small>}
+            <div className="note-actions live-actions">
+              <StopTurn projectId={snapshot.project.id} messageId={live.messageId}
+                enabled={online && snapshot.permissions.reply && !live.cancelling} />
+            </div>
           </article>} />
         </History>
         {(snapshot.rehearsal || snapshot.halted || turn?.halted) && <section key={snapshot.project.id} className="work" aria-label="工作佇列">
@@ -390,7 +432,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         <div className="composer-dock">
           {pinError?.projectId === snapshot.project.id && <div className="error" role="alert">{pinError.message}</div>}
           <Composer key={snapshot.project.id} id={snapshot.project.id} online={online} canSend={snapshot.permissions.reply}
-            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} defaults={defaults} />
+            canDispatch={!snapshot.halted} dock={dock} pinTool={pinTool} usage={snapshot.engineUsage} defaults={defaults} />
         </div>
           </>}
         </SurfaceShell>
@@ -399,7 +441,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
     {settingsOpen && <PilotSettings key={selected} {...appearance} close={() => setSettingsOpen(false)} projectId={selected}
       projectName={bots.find(({ id }) => id === selected)?.name} online={online}
       connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
-      machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}
+      machineId={machineId} bridge={window.pilot} canRestartCore={canRestartCore}
       plugins={plugins} reload={{ run: reloadPlugins, busy: reloading, message: reloadState }}
       defaults={defaults} changeDefaults={changeDefaults} snapshot={snapshot} />}
   </PilotActions.Provider>;
@@ -447,6 +489,9 @@ export function MachinePool({ inventory }: { inventory: PilotMachines }) {
   return <Pilot key={selected} {...pane} inventory={inventory} switchMachine={switchMachine}
     appearance={appearance} statusFor={(id) => panes.get(id)!.model} />;
 }
+
+// macOS draws its window buttons over the rail's top row (hiddenInset); the rail's top keeps clear of them (08-traffic-lights.css).
+if (/Mac/.test(navigator.platform || navigator.userAgent)) document.documentElement.dataset.trafficLights = "";
 
 const container = document.getElementById("root");
 if (container) {

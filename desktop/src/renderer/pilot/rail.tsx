@@ -2,7 +2,7 @@
 // open one its workers (state mark, name over state) and its workflows as jobs (a dot per step, opened to list them).
 // The workflows are the Surface OS' own: Research OS workstreams and Design Duel sessions. A click on one opens
 // that Surface with the entity as the thread scope. Class names and sizes are the app's (styles/04, 07).
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { pilotSnapshot, type pilotBots, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import {
@@ -12,6 +12,7 @@ import { pilotAvatar } from "./avatars";
 import { readManuallyIdleProjects, readPinnedProjects, saveManuallyIdleProjects, savePinnedProjects } from "./preferences";
 import { Icon } from "../icons";
 import { usePilotActions } from "./actions";
+import { useDismiss } from "./composer";
 import { noCursor, useSurfacePages, type SurfaceConnection } from "./surface-data";
 
 type Worker = z.infer<typeof pilotSnapshot>["workers"][number];
@@ -182,14 +183,57 @@ function JobItem({ job, route, open, toggle, openTarget }: {
   </div>;
 }
 
+type Theme = "light" | "dark";
+const themeWords: Record<Theme, string> = { light: "淺色", dark: "深色" };
+
+/** The ☀ popover (07-compact-chrome.css .quick-settings): value + ▾ rows, and a way to every setting. */
+function QuickSettings({ theme, openSettings }: { theme: { value: Theme; change(value: Theme): void }; openSettings?(): void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, root, close);
+  return <div ref={root} className="rail-quick">
+    <button type="button" className="bar-icon" aria-label="快速設定" title="快速設定" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => setOpen(!open)}><Icon name="sun" size={15} /></button>
+    {open && <div className="quick-settings" role="dialog" aria-label="快速設定">
+      <label className="qs-row"><span className="qs-label">主題</span>
+        <span className="qs-value">{themeWords[theme.value]}<Icon name="chevronDown" size={11} />
+          <select aria-label="主題" value={theme.value}
+            onChange={(event) => theme.change(event.target.value === "light" ? "light" : "dark")}>
+            <option value="light">淺色</option><option value="dark">深色</option>
+          </select>
+        </span>
+      </label>
+      {openSettings && <div className="qs-foot">
+        <button type="button" className="all-settings" onClick={() => { setOpen(false); openSettings(); }}>所有設定</button>
+      </div>}
+    </div>}
+  </div>;
+}
+
 export function PilotRail({ bots, selected, snapshot, route, connection, activityRevision, surfaces, select, openTarget,
-  footer, openSettings, toggleTheme }: {
+  footer, top, openSettings, theme }: {
   bots: Bots; selected?: string; snapshot?: Activity; route: SurfaceRoute; connection: SurfaceConnection;
   activityRevision?: number; surfaces: boolean;
-  select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode; openSettings?(): void; toggleTheme?(): void;
+  select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode;
+  /** Beside the search in the rail's top row (the machine switch). */
+  top?: ReactNode;
+  openSettings?(): void; theme?: { value: Theme; change(value: Theme): void };
 }) {
   const { machineId } = usePilotActions();
   const [search, setSearch] = useState("");
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // ⌘K (Ctrl+K elsewhere) opens the search, as the app's rail does.
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchBox.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const query = search.trim().toLowerCase();
   const [pinned, setPinned] = useState(() => readPinnedProjects(machineId));
   const [pinError, setPinError] = useState(false);
@@ -264,14 +308,16 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     const eyes = asleep || (!pin && !isSelected && !count && !live && !unread && !approvals) ? "closed" : "open";
     const on = pinned.has(id);
     const pinLabel = on ? `取消釘選 ${name}` : `釘選 ${name}`;
+    // Two tiers, as the app's compact rail: a bot at work (workers, a live turn, unread replies, approvals) gets the taller row.
+    const busy = !asleep && (count > 0 || live || unread > 0 || approvals > 0);
     return <div className="bot-entry" key={id}>
       <div className="bot-row-wrap">
-        <button type="button" className={`bot-row${isSelected ? " selected" : ""}${asleep ? " asleep" : ""}`}
+        <button type="button" className={`bot-row${isSelected ? " selected" : ""}${asleep ? " asleep" : ""}${busy ? " busy" : ""}`}
           aria-current={isSelected ? "page" : undefined} onClick={() => selectProject(id, asleep)} title={name}>
           <img className="bot-avatar" src={pilotAvatar(id, role, eyes)} alt="" />
           <span className={`bot-name${role === "main" ? " main" : ""}`}>{name}</span>
-          {approvals > 0 && <span className="bot-approvals" title={`${approvals} 筆待確認`}>{approvals}</span>}
-          {unread > 0 && <span className="rail-wk-count bot-unread" title={`${unread} 則未讀回覆`}>{unread}</span>}
+          {approvals > 0 && <span className="badge waiting bot-approvals" title={`${approvals} 筆待確認`}>{approvals}</span>}
+          {unread > 0 && <span className="badge bot-unread" title={`${unread} 則未讀回覆`}>{unread}</span>}
         </button>
         {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}
           title={showList ? "收合 worker 與 workflow" : "展開 worker 與 workflow"}
@@ -284,7 +330,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           <span className="rail-wk-count">{count}</span>
           <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
         </button>}
-        {pin && !on && !asleep && approvals === 0 && <button type="button" className="rail-row-action" title="移到 Idle" aria-label="移到 Idle"
+        {pin && !on && !asleep && approvals === 0 && <button type="button" className="rail-row-action" title="移到閒置" aria-label="移到閒置"
           onClick={() => sendToIdle(id)}>
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeWidth={1.4} strokeLinejoin="round" aria-hidden="true">
@@ -303,25 +349,31 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     </div>;
   }
 
+  const searchOpen = !!search;
   return <>
-    <div className="rail-top-row"><span className="rail-mark" aria-hidden="true"><Icon name="sparkles" size={14} /></span><strong>Botling</strong></div>
-    <label className="rail-search"><Icon name="search" size={13} />
-      <input type="search" aria-label="搜尋專案" placeholder="搜尋專案" value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Escape") setSearch("");
-          const first = pinnedRows[0] ?? active[0] ?? idle[0];
-          if (event.key === "Enter" && query && first) { selectProject(first.id, first === idle[0]); setSearch(""); }
-        }} />
-    </label>
+    <div className="rail-top">
+      {top}
+      <label className={"rail-search" + (searchOpen ? " has-query" : "")} title="搜尋專案（⌘K）">
+        <Icon name="search" size={13} />
+        <input ref={searchBox} type="search" aria-label="搜尋專案" placeholder="搜尋專案" value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") { setSearch(""); event.currentTarget.blur(); }
+            const first = pinnedRows[0] ?? active[0] ?? idle[0];
+            if (event.key === "Enter" && query && first) { selectProject(first.id, first === idle[0]); setSearch(""); }
+          }} />
+        <kbd className="rail-search-key" aria-hidden="true">⌘K</kbd>
+      </label>
+    </div>
     <nav className="bots" aria-label="Bot 與專案">
       {system.map((bot) => row(bot))}
-      {pinnedRows.length > 0 && <section aria-label="Pinned">
-        <h4 className="rail-section">Pinned</h4>
+      {pinnedRows.length > 0 && <section aria-label="已釘選">
+        <h4 className="rail-section">已釘選</h4>
         {pinnedRows.map((bot) => row(bot))}
       </section>}
-      {active.length > 0 && <section className={pinnedRows.length ? "rail-rule" : undefined} aria-label="Active">
+      {active.length > 0 && <section aria-label="進行中">
+        {pinnedRows.length > 0 && <h4 className="rail-section">進行中</h4>}
         {active.map((bot) => row(bot))}
       </section>}
       {idle.length > 0 && <div className="rail-idle">
@@ -330,7 +382,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           else setIdleOpen(!idleOpen);
         }}>
           <span className={`rail-wk-chevron${expanded ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={11} /></span>
-          Idle <span className="rail-idle-count">{idle.length} {idle.length === 1 ? "bot" : "bots"}</span>
+          閒置 <span className="rail-idle-count">{idle.length} 個</span>
         </button>
         {expanded && idle.map((bot) => row(bot, true))}
       </div>}
@@ -339,14 +391,13 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
       </p>}
     </nav>
     {pinError && <small className="error" role="status">無法儲存釘選</small>}
-    {idleError && <small className="error" role="status">無法儲存 Idle 狀態</small>}
+    {idleError && <small className="error" role="status">無法儲存閒置狀態</small>}
     <div className="rail-foot">
       {footer}
       <div className="rail-foot-actions">
         {openSettings && <button type="button" className="bar-icon" aria-label="設定" title="設定"
           aria-haspopup="dialog" onClick={openSettings}><Icon name="cog" size={15} /></button>}
-        {toggleTheme && <button type="button" className="bar-icon" aria-label="切換主題" title="切換主題"
-          onClick={toggleTheme}><Icon name="sun" size={15} /></button>}
+        {theme && <QuickSettings theme={theme} openSettings={openSettings} />}
       </div>
     </div>
   </>;

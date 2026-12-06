@@ -9,14 +9,14 @@ import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute }
 import { avatarURL } from "../../src/renderer/avatars";
 import { PilotActions } from "../../src/renderer/pilot/actions";
 import { pilotAvatar } from "../../src/renderer/pilot/avatars";
-import { MessageText } from "../../src/renderer/pilot/chat";
+import { MessageActions, MessageText } from "../../src/renderer/pilot/chat";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
-import { PilotUpdateControls } from "../../src/renderer/pilot/updates";
+import { PilotUpdateMenu } from "../../src/renderer/pilot/updates";
 import { PilotRail } from "../../src/renderer/pilot/rail";
 import { SurfaceShell } from "../../src/renderer/pilot/shell";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
-import { eventBadge, readRoute, routeHash } from "../../src/renderer/pilot/surface-data";
+import { eventBadge, readRoute, routeHash, routinesSurface } from "../../src/renderer/pilot/surface-data";
 import { ThreadDrawer } from "../../src/renderer/pilot/thread";
 import { deferred } from "../kernel-driver";
 
@@ -211,9 +211,15 @@ it("uses the 8A machine selector, preserves one open pin across Surfaces and ren
   const turn = host.querySelector('.chat-turn:has([data-message="2"])')!;
   expect(turn.querySelector(":scope > .user")?.textContent).toContain("Show the results");
   expect([...turn.querySelectorAll(".chat-board > article")].map((note) => note.getAttribute("data-message"))).toEqual(["3", "4"]);
-  expect(button("Claude").textContent).toBe("50%");
+  expect(button("Claude")).toBeNull();
+  await click("引擎與模型");
+  expect(button("Claude").querySelector(".cx-engine-usage")?.textContent).toBe("50%");
   expect(button("Codex").querySelector("[data-known]")?.getAttribute("data-known")).toBe("false");
-  expect(button("AI Event Center").textContent).toContain("1");
+  await click("引擎與模型");
+  expect(host.querySelector(".cx-engine-menu")).toBeNull();
+  expect(button("事件中心").textContent).toContain("1");
+  expect(host.querySelector('.chat-board > [data-message="4"] .chat-byline img')?.getAttribute("src")).toBe(pilotAvatar("worker:" + projectId));
+  expect(button("引用回覆")).toBeTruthy();
   expect(host.querySelector(".cx-sheet")).toBeNull();
   expect(host.querySelector(".cx-pins")?.textContent).toBe("alphabeta");
   expect(button("釘選卡片")).toBeTruthy();
@@ -236,15 +242,15 @@ it("uses the 8A machine selector, preserves one open pin across Surfaces and ren
   expect(host.querySelector(".messages iframe")?.getAttribute("src")).toBe(visualURL(lab));
   expect(host.querySelector("a[download]")?.getAttribute("href")).toBe(`${pilotOrigin}/attachments/lab/${projectId}/1/0`);
   expect(host.querySelector(".cx-sheet")).toBeNull();
-  expect(button("AI Event Center").textContent).toContain("2");
+  expect(button("事件中心").textContent).toContain("2");
 
-  await click("AI Event Center");
+  await click("事件中心");
   expect(host.querySelector(".cx-pins")?.textContent).toBe("alphabeta");
   expect(host.textContent).toContain("Allow the lab job?");
   const allow = [...host.querySelectorAll("button")].find((item) => item.textContent === "允許")!;
   await act(async () => allow.click());
   expect(post).toHaveBeenCalledWith({ type: "decide", id: "approval", decision: { kind: "approve", decision: "allow", version: 1 } }, lab);
-  expect(button("AI Event Center").querySelector(".event-badge")?.textContent).toBe("1");
+  expect(button("事件中心").querySelector(".event-badge")?.textContent).toBe("1");
 
   await click("Research OS");
   await click("切換 Surface 對話");
@@ -323,11 +329,15 @@ it("shows only built-in tabs and granted project Surfaces, with a fallback for u
   const tabs = () => [...host.querySelectorAll(".surface-switch button")].map((button) => button.getAttribute("aria-label"));
   const chat = { projectId, surfaceId: "chat" };
   await render(view(chat, 1));
-  expect(tabs()).toEqual(["Chat", "AI Event Center", "Routines"]);
+  expect(tabs()).toEqual(["對話", "事件中心"]);
+  const routines = host.querySelector<HTMLButtonElement>('.surface-bar-end button[aria-label="排程"]')!;
+  expect(routines.getAttribute("aria-pressed")).toBe("false");
+  await act(async () => routines.click());
+  expect(navigate).toHaveBeenLastCalledWith({ projectId, surfaceId: routinesSurface });
 
   const deepLink = readRoute(routeHash({ projectId, surfaceId: notePlugin }))!;
   await render(view(deepLink, 1));
-  expect(tabs()).toEqual(["Chat", "AI Event Center", "Routines"]);
+  expect(tabs()).toEqual(["對話", "事件中心"]);
   expect(host.querySelector(".empty-note")?.textContent).toBe("這個專案尚未授權此 Surface。");
   expect(host.querySelector("iframe")).toBeNull();
   expect(post.mock.calls.map(([input]) => input.type)).toEqual(["surfaceCatalog", "eventCenter"]);
@@ -336,7 +346,7 @@ it("shows only built-in tabs and granted project Surfaces, with a fallback for u
     if (entry.surfaceId !== duelSurface) entry.granted = true;
   }
   await render(view(chat, 2));
-  expect(tabs()).toEqual(["Chat", "Research OS", "Note", "Other Surface", "AI Event Center", "Routines"]);
+  expect(tabs()).toEqual(["對話", "Research OS", "Note", "Other Surface", "事件中心"]);
   await act(async () => host.querySelector<HTMLButtonElement>('.surface-switch button[aria-label="Note"]')?.click());
   expect(navigate).toHaveBeenCalledWith({ projectId, surfaceId: notePlugin });
 });
@@ -438,9 +448,11 @@ it("shows system, pinned, active and idle bots and promotes unread background re
   expect(rows()[2].getAttribute("aria-current")).toBe("page");
   expect(host.querySelector('[title="Running task"]')?.textContent).toContain("執行中");
   expect(host.querySelector('[title="1 筆待確認"]')?.textContent).toBe("1");
-  await press(host.querySelector('[aria-label="Active"] .bot-entry:nth-child(2) .rail-wk-pill'));
+  // Two heights: a bot with work or approvals is the tall row, a quiet one the short line.
+  expect(rows().map((row) => row.classList.contains("busy"))).toEqual([false, false, true, true, true]);
+  await press(host.querySelector('[aria-label="進行中"] .bot-entry:nth-child(2) .rail-wk-pill'));
   expect(host.querySelector('[title="Background task"]')).toBeTruthy();
-  expect(drawer().textContent).toContain("1 bot");
+  expect(drawer().textContent).toContain("1 個");
   expect(drawer().getAttribute("aria-expanded")).toBe("false");
 
   const search = host.querySelector<HTMLInputElement>('input[aria-label="搜尋專案"]')!;
@@ -459,11 +471,11 @@ it("shows system, pinned, active and idle bots and promotes unread background re
   expect(host.querySelector('[aria-label="取消釘選 Existing project"]')?.getAttribute("aria-pressed")).toBe("true");
 
   await draw(0, projectId, "lab");
-  expect(host.querySelector('section[aria-label="Pinned"]')).toBeNull();
+  expect(host.querySelector('section[aria-label="已釘選"]')).toBeNull();
   await draw(0);
-  expect(host.querySelector('section[aria-label="Pinned"]')?.textContent).toContain("Existing project");
+  expect(host.querySelector('section[aria-label="已釘選"]')?.textContent).toContain("Existing project");
   await press(host.querySelector('[aria-label="取消釘選 Existing project"]'));
-  expect(host.querySelector('section[aria-label="Pinned"]')).toBeNull();
+  expect(host.querySelector('section[aria-label="已釘選"]')).toBeNull();
   expect(names()).not.toContain("Existing project");
 
   background = [...background, { id: 2, role: "user", text: "outbound" }, { id: 3, role: "coordinator", text: "unread" }];
@@ -502,15 +514,15 @@ function mountManualIdleRail() {
   };
 }
 
-const manualIdleButton = 'button[aria-label="移到 Idle"]';
-const activeProject = '[aria-label="Active"] button[title="Project bot"]';
+const manualIdleButton = 'button[aria-label="移到閒置"]';
+const activeProject = '[aria-label="進行中"] button[title="Project bot"]';
 const idleProject = '.rail-idle button[title="Project bot"]';
 
 it("moves the selected project into open Idle with closed eyes and wakes it on click", async () => {
   const { host, select, draw, press } = mountManualIdleRail();
   await draw();
   expect(host.querySelectorAll(manualIdleButton)).toHaveLength(1);
-  expect(host.querySelector(manualIdleButton)?.getAttribute("title")).toBe("移到 Idle");
+  expect(host.querySelector(manualIdleButton)?.getAttribute("title")).toBe("移到閒置");
   await press(manualIdleButton);
 
   expect(host.querySelector(activeProject)).toBeNull();
@@ -543,7 +555,7 @@ it("persists a recently opened project's manual Idle state per machine and clear
   expect(host.querySelector(".rail-idle-row")?.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector(idleProject)).toBeTruthy();
   await press('.rail-idle button[aria-label="釘選 Project bot"]');
-  const pinned = '[aria-label="Pinned"] button[title="Project bot"]';
+  const pinned = '[aria-label="已釘選"] button[title="Project bot"]';
   expect(host.querySelector(pinned + " img")?.getAttribute("src")).toBe(pilotAvatar(projectId, "project", "open"));
   expect(host.querySelector(manualIdleButton)).toBeNull();
   await press('button[aria-label="取消釘選 Project bot"]');
@@ -630,6 +642,73 @@ it("renders safe Markdown links and copies exact fenced code with feedback", asy
   expect(host.querySelector('[aria-live="polite"]')?.textContent).toBe("已複製");
 });
 
+it("shows a Markdown picture as a chip that opens outside, wraps tables, and copies or quotes a whole message", async () => {
+  const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
+  const openExternal = vi.fn(async (_href: string) => {});
+  const writeText = vi.fn(async (_text: string) => {});
+  const quote = vi.fn();
+  vi.stubGlobal("pilot", { openExternal });
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const text = ["![chart](https://example.com/chart.png) ![](https://example.com/a/plot.svg)", "", "| a | b |", "|---|---|", "| 1 | 2 |"].join("\n");
+  await render(createElement("div", null, createElement(MessageText, { row: { id: 1, role: "coordinator", text } }),
+    createElement(MessageActions, { text, quote })));
+  const chips = [...host.querySelectorAll<HTMLAnchorElement>("a.md-image")];
+  expect(chips.map((chip) => chip.textContent)).toEqual(["chart", "plot.svg"]);
+  expect(host.querySelector("img")).toBeNull();
+  await act(async () => chips[0].click());
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/chart.png");
+  expect(host.querySelector(".table-scroll > table td")?.textContent).toBe("1");
+  const toolbar = host.querySelector('[role="toolbar"][aria-label="訊息操作"]')!;
+  const copy = toolbar.querySelector<HTMLButtonElement>('[aria-label="複製訊息"]')!;
+  await act(async () => copy.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
+  expect(copy.hasAttribute("data-copied")).toBe(true);
+  expect(toolbar.querySelector('[aria-live="polite"]')?.textContent).toBe("已複製");
+  await act(async () => toolbar.querySelector<HTMLButtonElement>('[aria-label="引用回覆"]')!.click());
+  expect(quote).toHaveBeenCalledOnce();
+});
+
+it("shows a streaming turn as dots and a tool pill with its state in the top bar, and quotes a reply into the draft", async () => {
+  const inventory = { defaultMachine: "local", machines: [{ id: "local", label: "本機" }] };
+  const project = { id: projectId, name: "Live project" };
+  const post = vi.fn(async (input: PilotInput) => {
+    switch (input.type) {
+      case "bots": return good([project]);
+      case "plugins": return good([]);
+      case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], approvals: [],
+        permissions: { reply: true, approve: true },
+        messages: [{ id: 1, role: "user", text: "Run it" }, { id: 2, role: "coordinator", text: "First line\nSecond line" }],
+        coordinator: { halted: false, recent: [], live: { messageId: 3, text: "", tool: "Bash", cancelling: false } } });
+      default: return { ok: false, status: 404 } as const;
+    }
+  });
+  const { host, render } = mount(post);
+  let emit: (event: PilotMachineEvent) => void = () => {};
+  vi.stubGlobal("pilot", {
+    post, async connect(machineId = "local") { emit({ type: "ready", machineId }); },
+    subscribe(fn: typeof emit) { emit = fn; return () => {}; },
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const draftKey = "pilot:draft:local:send:" + projectId;
+  sessionStorage.removeItem(draftKey);
+  const restore = cleanup!;
+  cleanup = async () => { await restore(); sessionStorage.removeItem(draftKey); };
+  await render(createElement(MachinePool, { inventory }));
+  const live = host.querySelector('article.live[aria-label="進行中的回合"]')!;
+  expect(live.querySelector('.dots[role="status"]')?.getAttribute("aria-label")).toBe("回覆中…");
+  expect(live.querySelector(".tool-step")?.textContent).toBe("Bash");
+  expect(live.querySelector('.note-actions [aria-label="取消回合"]')).toBeTruthy();
+  expect(host.querySelector('.surface-bar .strip-status[data-status="working"]')?.textContent).toBe("回覆中");
+  expect(host.querySelector(".surface-bar .strip-name")?.textContent).toBe("Live project");
+  expect(host.querySelector(".chat-empty")).toBeNull();
+  const reply = host.querySelector('[data-message="2"]')!;
+  await act(async () => reply.querySelector<HTMLButtonElement>('[aria-label="引用回覆"]')!.click());
+  const textarea = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')!;
+  expect(textarea.value).toBe("> First line\n> Second line\n\n");
+  expect(document.activeElement).toBe(textarea);
+  expect(host.querySelector('[data-message="1"] [aria-label="引用回覆"]')).toBeNull();
+});
+
 it("shows the Main bot confirmation before invoking app restart and allows a retry after failure", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const attempted = deferred<void>();
@@ -646,7 +725,7 @@ it("shows the Main bot confirmation before invoking app restart and allows a ret
     button.click();
   });
   try {
-    await act(async () => root.render(createElement(PilotUpdateControls, { bridge, canRestartCore: false, children: null })));
+    await act(async () => root.render(createElement(PilotUpdateMenu, { bridge, canRestartCore: false })));
     await click("Pilot 更新");
     await click("重啟 App…");
     expect(bridge.pilotRestartApp).not.toHaveBeenCalled();
@@ -678,6 +757,8 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     defaultWorkerEngine: "claude", defaultWorkerModel: "sonnet", defaultWorkerEffort: "medium",
   };
   let rejectWorkerSave = false;
+  let permissionMode: "ask" | "workspace-write" | "full" = "workspace-write";
+  let rejectPermission = false;
   const post = vi.fn(async (input: PilotInput) => {
     switch (input.type) {
       case "bots": return good([project]);
@@ -690,7 +771,12 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
         workerDefaults = { ...workerDefaults, ...input.patch };
         return good(null);
       }
-      case "snapshot": return good({ project: { ...project, ...workerDefaults }, nextBefore: null, halted: false, workers: [], messages: [],
+      case "projectSettings": {
+        if (rejectPermission) return { ok: false, status: 503 } as const;
+        permissionMode = input.permissionMode ?? permissionMode;
+        return good({ ...project, ...workerDefaults, permissionMode });
+      }
+      case "snapshot": return good({ project: { ...project, ...workerDefaults, permissionMode }, nextBefore: null, halted: false, workers: [], messages: [],
         approvals: [], permissions: { reply: true, approve: true } });
       case "surfaceCatalog": return good([{ surfaceId, revision, schemaVersion: 1, granted, title: "Research OS" }]);
       case "surfaceGrant": { granted = input.surfaceGranted; return good(null); }
@@ -749,11 +835,15 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   const gear = footer.querySelector<HTMLButtonElement>('[title="設定"]')!;
   expect(footer.querySelector('[aria-label="外掛"]')).toBeNull();
   expect(footer.querySelector('[aria-label="新增專案"]')).not.toBeNull();
-  expect(footer.querySelector('[aria-label="切換主題"]')).not.toBeNull();
+  expect(footer.querySelector('[aria-label="快速設定"]')).not.toBeNull();
 
   const composerEngine = (name: string) => host.querySelector<HTMLButtonElement>(`.cx-engine[aria-label="${name}"]`)!;
+  const trigger = () => host.querySelector<HTMLButtonElement>('.cx-engine-trigger[aria-label="引擎與模型"]')!;
+  expect(trigger().textContent).toContain("預設引擎");
+  await act(async () => trigger().click());
   await act(async () => composerEngine("Claude").click());
   expect(composerEngine("Claude").getAttribute("aria-pressed")).toBe("true");
+  expect(trigger().title).toContain("Claude");
   await act(async () => gear.click());
   const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
   const nav = dialog.querySelector("nav")!;
@@ -766,31 +856,32 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     expect(button, name).toBeTruthy();
     button!.click();
   });
-  const search = dialog.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
+  const search = dialog.querySelector<HTMLInputElement>('input[aria-label="搜尋設定"]')!;
   const input = async (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
   expect([...nav.querySelectorAll('[role="group"]')].map((group) => group.getAttribute("aria-label")))
-    .toEqual(["App", "Bots", "Connect", "Advanced"]);
-  expect(sections()).toEqual(["General", "Appearance", "Models & workers", "Permissions", "Machines", "Plugins", "Updates & Developer"]);
-  expect(heading()).toBe("General");
-  expect(content.textContent).toContain("Done");
+    .toEqual(["應用程式", "Bot", "連線", "進階"]);
+  expect(sections()).toEqual(["一般", "外觀", "模型與 Worker", "權限", "機器", "外掛", "更新與開發者"]);
+  expect(heading()).toBe("一般");
+  expect(content.textContent).toContain("完成");
+  expect(content.querySelector('[aria-label="專案狀態"]')?.textContent).toContain("執行中的 Worker");
 
   await input(" INVENTORY-plugin ");
-  expect(sections()).toEqual(["Plugins"]);
-  expect(heading()).toBe("Plugins");
+  expect(sections()).toEqual(["外掛"]);
+  expect(heading()).toBe("外掛");
   expect(content.textContent).toContain("2.4.0");
   expect(content.textContent).not.toContain("other-plugin");
   await input("unmatched term");
   expect(sections()).toEqual([]);
-  expect(heading()).toBe("No match");
+  expect(heading()).toBe("沒有符合的設定");
   await input("");
-  expect(heading()).toBe("General");
+  expect(heading()).toBe("一般");
 
-  await click("Models & workers", nav);
-  const engine = content.querySelector<HTMLSelectElement>('select[aria-label="Default engine"]')!;
+  await click("模型與 Worker", nav);
+  const engine = content.querySelector<HTMLSelectElement>('select[aria-label="預設引擎"]')!;
   expect(engine.value).toBe("");
   await act(async () => selectOption(engine, "codex"));
   const details = content.querySelector<HTMLDetailsElement>("details")!;
@@ -799,46 +890,72 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     details.dispatchEvent(new Event("toggle"));
   });
   await click("Pilot model", content);
-  await click("High", content);
-  expect(content.querySelector("summary")?.textContent).toContain("Pilot model · High");
+  await act(async () => selectOption(content.querySelector<HTMLSelectElement>('select[aria-label="推理強度"]')!, "high"));
+  expect(content.querySelector("summary")?.textContent).toContain("Pilot model · 高");
   expect(content.textContent).not.toContain("pilot-model");
   expect(localStorage.getItem("pilot:defaults:local")).toContain('"effort":"high"');
-  expect(composerEngine("Codex").getAttribute("aria-pressed")).toBe("true");
-  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model · High");
+  // New defaults reset the composer's own choice and close its menu; the chip now shows the default.
+  expect(host.querySelector(".cx-engine-menu")).toBeNull();
+  expect(trigger().title).toContain("Codex");
+  expect(trigger().textContent).toContain("Pilot model · 高");
 
-  const workerSection = content.querySelector('[aria-label="Project workers"]')!;
+  const workerSection = content.querySelector('[aria-label="專案 Worker"]')!;
   const worker = (label: string) => workerSection.querySelector<HTMLSelectElement>(`select[aria-label="Worker ${label}"]`)!;
-  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["claude", "sonnet", "medium"]);
+  expect([worker("引擎").value, worker("模型").value, worker("推理強度").value]).toEqual(["claude", "sonnet", "medium"]);
   rejectWorkerSave = true;
-  await act(async () => selectOption(worker("engine"), "codex"));
-  expect(worker("engine").value).toBe("claude");
+  expect([...worker("推理強度").options].map((option) => option.textContent)).toContain("中");
+  await act(async () => selectOption(worker("引擎"), "codex"));
+  expect(worker("引擎").value).toBe("claude");
   expect(workerSection.querySelector('[role="alert"]')).toBeTruthy();
   rejectWorkerSave = false;
-  await click("Retry worker defaults", workerSection);
-  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["codex", "", ""]);
-  await act(async () => selectOption(worker("model"), "pilot-model"));
-  await act(async () => selectOption(worker("effort"), "high"));
-  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["codex", "pilot-model", "high"]);
+  await click("重試 Worker 預設值", workerSection);
+  expect([worker("引擎").value, worker("模型").value, worker("推理強度").value]).toEqual(["codex", "", ""]);
+  await act(async () => selectOption(worker("模型"), "pilot-model"));
+  await act(async () => selectOption(worker("推理強度"), "high"));
+  expect([worker("引擎").value, worker("模型").value, worker("推理強度").value]).toEqual(["codex", "pilot-model", "high"]);
   const enginePatch = { defaultWorkerEngine: "codex", defaultWorkerModel: null, defaultWorkerEffort: null };
   expect(post.mock.calls.filter(([request]) => request.type === "workerDefaults")).toEqual(
     [enginePatch, enginePatch, { defaultWorkerModel: "pilot-model" }, { defaultWorkerEffort: "high" }]
       .map((patch) => [{ type: "workerDefaults", id: projectId, patch }, "local"]),
   );
-  await click("Machines", nav);
+  await click("機器", nav);
   expect(content.textContent).toMatch(/本機已連線/);
   expect(content.textContent).toMatch(/實驗室未連線/);
-  await click("Appearance", nav);
-  await click("Light", content);
+  await click("外觀", nav);
+  await act(async () => selectOption(content.querySelector<HTMLSelectElement>('select[aria-label="色彩主題"]')!, "light"));
   expect(document.documentElement.dataset.theme).toBe("light");
   expect(localStorage.getItem("pilot-theme")).toBe("light");
 
-  await click("Plugins", nav);
+  await click("外掛", nav);
   expect(content.textContent).toContain("inventory-plugin");
   expect(content.textContent).toContain("other-plugin");
   const reload = content.querySelector<HTMLButtonElement>('[aria-label="重新載入外掛"]')!;
   await act(async () => { reload.click(); reload.click(); });
   expect(post.mock.calls.filter(([request]) => request.type === "reloadPlugins")).toEqual([[{ type: "reloadPlugins" }, "local"]]);
   expect(content.textContent).toContain("2.5.0");
+  // The grants live on one page only (權限), not repeated under 外掛.
+  expect(content.querySelector('button[role="switch"]')).toBeNull();
+  await click("權限", nav);
+  // The project's permission mode: the core's saved value, one PATCH per change, a retry of the same request after a failure.
+  const mode = () => content.querySelector<HTMLSelectElement>('select[aria-label="專案權限模式"]')!;
+  const modeCard = () => content.querySelector('[aria-label="專案權限模式"]')!;
+  expect(mode().value).toBe("workspace-write");
+  expect([...mode().options].map((item) => item.textContent)).toEqual(["每次詢問", "可寫入工作區", "完全存取"]);
+  rejectPermission = true;
+  await act(async () => selectOption(mode(), "full"));
+  expect(mode().value).toBe("workspace-write");
+  expect(mode().disabled).toBe(true);
+  expect(modeCard().querySelector('[role="alert"]')).toBeTruthy();
+  rejectPermission = false;
+  await click("重試權限模式", content);
+  expect(mode().value).toBe("full");
+  expect(mode().disabled).toBe(false);
+  expect(modeCard().querySelector(".permission-full")?.textContent).toContain("完全存取");
+  await act(async () => selectOption(mode(), "ask"));
+  expect(mode().value).toBe("ask");
+  const modePatch = (value: string) => [{ type: "projectSettings", id: projectId, permissionMode: value }, "local"];
+  expect(post.mock.calls.filter(([request]) => request.type === "projectSettings"))
+    .toEqual([modePatch("full"), modePatch("full"), modePatch("ask")]);
   const toggle = content.querySelector<HTMLButtonElement>('button[role="switch"]')!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async () => { toggle.click(); toggle.click(); });
@@ -847,35 +964,36 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   ]]);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(tab()).toBeTruthy();
-  await click("Permissions", nav);
-  const permission = content.querySelector<HTMLButtonElement>('button[role="switch"]')!;
-  expect(permission.getAttribute("aria-checked")).toBe("true");
-  await act(async () => permission.click());
+  await act(async () => toggle.click());
   expect(tab()).toBeNull();
-  expect(permission.getAttribute("aria-checked")).toBe("false");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
 
-  await click("Updates & Developer", nav);
-  await click("Restart Local Core", content);
+  await click("更新與開發者", nav);
+  await click("重啟本機 Core", content);
   expect(bridge.pilotRestartCore).toHaveBeenCalledOnce();
-  await click("Reload UI", content);
+  await click("重新載入畫面", content);
   expect(bridge.pilotReloadUi).toHaveBeenCalledOnce();
-  await click("Restart App", content);
+  await click("重啟 App", content);
   expect(bridge.pilotRestartApp).not.toHaveBeenCalled();
   await click("確認重啟", content);
   expect(bridge.pilotRestartApp).toHaveBeenCalledOnce();
-  await click("Done", content);
+  await click("完成", content);
   expect(host.querySelector("dialog")).toBeNull();
 
   await act(async () => gear.click());
   const reopenedSearch = host.querySelector<HTMLInputElement>('dialog input[type="search"]')!;
   await act(async () => reopenedSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(host.querySelector("dialog")).toBeNull();
-  await act(async () => footer.querySelector<HTMLButtonElement>('[aria-label="切換主題"]')!.click());
+  await act(async () => footer.querySelector<HTMLButtonElement>('[aria-label="快速設定"]')!.click());
+  await act(async () => selectOption(footer.querySelector<HTMLSelectElement>('.quick-settings select[aria-label="主題"]')!, "dark"));
   expect(localStorage.getItem("pilot-theme")).toBe("dark");
+  await act(async () => footer.querySelector<HTMLButtonElement>(".quick-settings .all-settings")!.click());
+  expect(host.querySelector("dialog[open]")).toBeTruthy();
+  await act(async () => host.querySelector<HTMLButtonElement>(".settings-done")!.click());
   await render(createElement(MachinePool, { inventory, key: "reloaded" }));
   expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')?.value).toBe("還沒送出的文字");
-  expect(host.querySelector('.cx-engine[aria-label="Codex"]')?.getAttribute("aria-pressed")).toBe("true");
-  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model");
+  expect(trigger().title).toContain("Codex");
+  expect(trigger().textContent).toContain("Pilot model");
 });
 
 function edit(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -928,6 +1046,13 @@ it("retains usage and engine selection while dismissing the picker, and sends th
     });
     await act(async () => button(label).click());
   };
+  // No pins and no pin kinds: no empty dock row, only the pin tool in the toolbar; an empty chat says how to start.
+  expect(host.querySelector(".cx-dock")).toBeNull();
+  expect(button("釘選卡片")).toBeTruthy();
+  expect(host.querySelector(".chat-empty")?.textContent).toContain("Pilot project");
+  expect(host.querySelector(".cx-send")?.hasAttribute("disabled")).toBe(true);
+  expect(host.querySelector(".cx-engine")).toBeNull();
+  await act(async () => button("引擎與模型").click());
   expect([...host.querySelectorAll(".cx-engine")].map((node) => node.getAttribute("aria-label")))
     .toEqual(["Claude", "Codex", "Antigravity"]);
   expect(button("Claude").title).toContain("53%");
@@ -940,10 +1065,12 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   await act(async () => option("Sonnet Example").click());
   expect(option("Sonnet Example").getAttribute("aria-checked")).toBe("true");
   expect(option("Sonnet Example").querySelector("svg")).toBeTruthy();
-  await act(async () => option("Medium").click());
+  const effort = () => host.querySelector<HTMLSelectElement>('select[aria-label="推理強度"]')!;
+  expect([...effort().options].map((item) => item.textContent)).toEqual(["預設", "中", "高"]);
+  await act(async () => selectOption(effort(), "medium"));
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(model()).toBeNull();
-  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Sonnet Example");
+  expect(host.querySelector(".cx-engine-trigger")?.textContent).toContain("Sonnet Example · 中");
   const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => edit(textarea, "Send this"));
   const enter = (options?: KeyboardEventInit) => new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
@@ -963,11 +1090,13 @@ it("retains usage and engine selection while dismissing the picker, and sends th
     type: "send", engine: "claude", model: "sonnet", effort: "medium", text: "Send this",
   }), "local");
   await act(async () => button("改為派工").click());
+  expect(host.querySelector("form.cx")?.classList.contains("dispatch")).toBe(true);
+  await act(async () => button("引擎與模型").click());
   await act(async () => button("Codex").click());
   expect(button("Claude").getAttribute("aria-pressed")).toBe("false");
   expect(button("Codex").getAttribute("aria-pressed")).toBe("true");
   await act(async () => option("GPT Example").click());
-  await act(async () => option("High").click());
+  await act(async () => selectOption(effort(), "high"));
   await act(async () => host.querySelector("textarea")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
   expect(model()).toBeNull();
   await submit("Delegate this", "派工");

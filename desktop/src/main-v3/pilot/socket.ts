@@ -73,7 +73,11 @@ function readResult(input: PilotInput, result: PilotResult, local: boolean): Pil
     if (!parsed.success || parsed.data.id !== input.id) return { ok: false, status: 502 };
     return { ok: true, value: localProject(parsed.data, local) };
   }
-  const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins
+  if (input.type === "bots") {
+    const parsed = pilotBots.safeParse(result.value);
+    return parsed.success ? { ok: true, value: parsed.data.map((bot) => localProject(bot, local)) } : { ok: false, status: 502 };
+  }
+  const schema = input.type === "plugins" ? pilotPlugins
     : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels : undefined;
   if (!schema) return { ok: true, value: null };
   const parsed = schema.safeParse(result.value);

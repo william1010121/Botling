@@ -3,8 +3,8 @@ import type { IconName } from "../icons";
 import { chatSurface, eventSurface, routinesSurface } from "./surface-data";
 
 export const surfaceTitles = new Map([
-  [chatSurface, "Chat"], [researchSurface, "Research OS"], [duelSurface, "Design Duel"],
-  [eventSurface, "AI Event Center"], [routinesSurface, "Routines"],
+  [chatSurface, "對話"], [researchSurface, "Research OS"], [duelSurface, "Design Duel"],
+  [eventSurface, "事件中心"], [routinesSurface, "排程"],
 ]);
 export const surfaceIcons = new Map<string, IconName>([
   [chatSurface, "bubble"], [researchSurface, "flask"], [duelSurface, "duel"],
