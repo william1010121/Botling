@@ -1,4 +1,3 @@
-import { placeholder as placeholderExtension } from "@codemirror/view";
 import { post } from "./bridge";
 import { composerHost, DeliveryUncertain, type DeliveryResult } from "./composer-host";
 import { answerPrefix, mentionsOf, slashItemsOf, type ChipHandle, type ComposerChip, type Mention } from "./composer";
@@ -28,7 +27,6 @@ export class ComposerSubmit {
   private setText(text: string): void { this.host.setText(text); }
   private get view() { return this.host.view; }
   private get root(): HTMLElement { return this.host.root; }
-  private get placeholder() { return this.host["placeholder"]; }
   private get replyBar(): HTMLElement { return this.host["replyBar"]; }
   private get filesRow(): HTMLElement { return this.host["filesRow"]; }
   private get chipRow(): HTMLElement { return this.host["chipRow"]; }
@@ -73,7 +71,8 @@ export class ComposerSubmit {
       this.slashItems = slashItems;
       this.refreshMentions();
     }
-    this.view.dispatch({ effects: this.placeholder.reconfigure(placeholderExtension(state.placeholder)) });
+    // Every chat state (a streamed reply, a worker's note) comes here: only a changed placeholder touches the editor.
+    this.host.setPlaceholder(state.placeholder);
     this.setAnswer(state.answerWith ?? null, state.botID);
     this.session.sync(state.botID, state.botName, !state.subagent);
     this.host.workflow.sync(state.workflowEnabled ? state.botID : null, state.workflowDefaultEngine, state.workflowEfforts, state.workflowForkContext);

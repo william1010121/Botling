@@ -118,6 +118,11 @@ export class Composer {
   private previewKey = "";
   private preview: FilePreview | null = null;
   private fileTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Editor changes that are not typing, held while an input method composes in the box (`afterComposition`), in order. */
+  private readonly heldChanges = new Map<string | symbol, () => void>();
+  private settleQueued = false;
+  /** The empty box's words as last set (`setPlaceholder`); null before the first chat state. */
+  private placeholderText: string | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -193,6 +198,8 @@ export class Composer {
             if (update.docChanged) this.refreshSend();
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) this.draftChanged();
             if (update.docChanged || update.selectionSet) this.refreshMentions();
+            // A composition that ended without a compositionend here (the box lost focus): what waited for it runs now.
+            if (this.heldChanges.size) this.settleSoon();
           }),
           // Ahead of every keymap: a key pressed while an input method is choosing (Zhuyin, Pinyin)
           // belongs to it, so Return commits the candidate instead of sending.
@@ -205,22 +212,65 @@ export class Composer {
             drop: (event) => (event.dataTransfer?.files.length ?? 0) > 0,
             paste: (event) => this.takeFiles(event.clipboardData) || this.onPaste(event),
             // Leaving the box (another bot clicked, the app closing) saves the draft now.
-            blur: () => { if (this.draftTimer !== null) this.saveDraft(); return false; },
+            blur: () => { if (this.draftTimer !== null) this.saveDraft(); this.settleSoon(); return false; },
+            // The candidate is committed: the changes held while it was being chosen go in now (after CodeMirror reads it).
+            compositionend: () => { this.settleSoon(); return false; },
           }),
           this.label.of(EditorView.contentAttributes.of({ "aria-label": "" })),
           EditorView.contentAttributes.of({ enterkeyhint: this.enterMode.hint() }),
         ],
       }),
     });
+    // One door for every caller (the app's and the shell's focus, plugins' `ccb.composer.view`): focusing the box again
+    // while an input method composes in it puts the DOM selection back, and Chromium then drops the half-typed candidate.
+    const focus = this.view.focus.bind(this.view);
+    this.view.focus = () => { if (!this.imeOpen) focus(); };
     this.setWords();
     this.refreshSend();
+  }
+
+  /** Whether an input method (Zhuyin, Pinyin…) is composing in the box right now. */
+  private get imeOpen(): boolean {
+    return this.view.compositionStarted && this.view.hasFocus;
+  }
+
+  /**
+   * Runs `change`, an editor transaction that is not the user's typing, now, or once the input method's composition in
+   * the box ends. A transaction mid-composition (a chat state, a plugin loading, the language changing) re-syncs the DOM
+   * and its selection, and Chromium then drops or commits the half-typed candidate: Chinese input "jumped" in the middle.
+   * A later change with the same `key` replaces a held one; held changes run in the order they first came.
+   */
+  private afterComposition(key: string | symbol, change: () => void): void {
+    if (!this.imeOpen && this.heldChanges.size === 0) { change(); return; }
+    this.heldChanges.set(key, change);
+    if (!this.imeOpen) this.settleSoon();
+  }
+
+  /** Runs the held changes on the next turn (after CodeMirror has read the committed text), unless a composition is open. */
+  private settleSoon(): void {
+    if (this.settleQueued || this.heldChanges.size === 0) return;
+    this.settleQueued = true;
+    setTimeout(() => {
+      this.settleQueued = false;
+      if (this.imeOpen) return;
+      const changes = [...this.heldChanges.values()];
+      this.heldChanges.clear();
+      for (const change of changes) change();
+    }, 0);
+  }
+
+  /** The empty box's words (from each chat state): the editor is reconfigured only when they change. */
+  setPlaceholder(text: string): void {
+    if (text === this.placeholderText) return;
+    this.placeholderText = text;
+    this.afterComposition("placeholder", () => this.view.dispatch({ effects: this.placeholder.reconfigure(placeholderExtension(text)) }));
   }
 
   /** Adds a CodeMirror extension (from a plugin); the returned function takes it out again. */
   addExtension(extension: Extension): () => void {
     const slot = new Compartment();
-    this.view.dispatch({ effects: StateEffect.appendConfig.of(slot.of(extension)) });
-    return () => this.view.dispatch({ effects: slot.reconfigure([]) });
+    this.afterComposition(Symbol("addExtension"), () => this.view.dispatch({ effects: StateEffect.appendConfig.of(slot.of(extension)) }));
+    return () => this.afterComposition(Symbol("removeExtension"), () => this.view.dispatch({ effects: slot.reconfigure([]) }));
   }
 
   /** A small floating box above the input box, at the caret (a formula preview, say). */
@@ -285,13 +335,22 @@ export class Composer {
     for (const [key, draft] of Object.entries(saved)) {
       if (this.drafts.has(key) || !draft?.text) continue;
       this.drafts.set(key, { text: draft.text, cursor: draft.cursor ?? draft.text.length });
-      if (key === this.draftKey && this.text === "") this.restoreDraft(key);
+      // Not over a candidate being chosen: what is being typed wins.
+      if (key === this.draftKey && this.text === "" && !this.view.compositionStarted) this.restoreDraft(key);
     }
   }
 
   /** Another chat now: this one's draft is kept (and saved at once), the other's put back. */
   private switchDraft(key: string): void {
     if (key === this.draftKey) return;
+    // The first chat: words typed before it (the window just opened) become its draft when it has none kept, and stay as
+    // they are, so an input method still composing them is not cut off by putting back an empty draft.
+    if (this.draftKey === null && this.text !== "" && !this.drafts.get(key)?.text) {
+      this.draftKey = key;
+      this.drawSubmissionStatus();
+      this.draftChanged();
+      return;
+    }
     if (this.draftKey !== null) this.saveDraft();
     this.draftKey = key;
     this.drawSubmissionStatus();
@@ -553,7 +612,8 @@ export class Composer {
     this.wordsIn = language();
     this.plus.setAttribute("aria-label", t("composer.addFiles"));
     this.sendButton.setAttribute("aria-label", t("composer.send"));
-    this.view.dispatch({ effects: this.label.reconfigure(EditorView.contentAttributes.of({ "aria-label": t("composer.message") })) });
+    const label = t("composer.message");
+    this.afterComposition("label", () => this.view.dispatch({ effects: this.label.reconfigure(EditorView.contentAttributes.of({ "aria-label": label })) }));
   }
 
   update(state: ChatState): void { this.submitPart.update(state); }
