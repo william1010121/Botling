@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { PilotShellNotice } from "../../contract/pilot";
 import { pilotFrameScheme, pilotHtmlScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
 
 const csp = [
@@ -58,7 +59,9 @@ function readOverrides(root: string) {
       const path = join(root, override);
       return [url, withOverrideFile(path, (fd) => {
         if (!sameFile(before, checkedDirectory(root, true))) throw new Error("Pilot override directory changed.");
-        return readFileSync(fd);
+        const body = readFileSync(fd);
+        if (body.length === 0) throw new Error("Pilot override file is empty.");
+        return body;
       })] as const;
     }));
     if (sameFile(before, checkedDirectory(root, true))) return overrides;
@@ -70,10 +73,43 @@ function readOverrides(root: string) {
 
 export function pilotShellAssets(bundledDir: string, overrideDir?: string) {
   let overrides: ReturnType<typeof readOverrides>;
-  const refresh = () => { overrides = overrideDir ? readOverrides(overrideDir) : undefined; };
+  let notice: PilotShellNotice | undefined;
+  let pendingBoot: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const shellMounted = () => {
+    clearTimeout(timer);
+    pendingBoot = undefined;
+  };
+  const refresh = () => {
+    shellMounted();
+    notice = undefined;
+    overrides = undefined;
+    if (!overrideDir) return;
+    try {
+      if (!lstatSync(overrideDir, { throwIfNoEntry: false })) return;
+      overrides = readOverrides(overrideDir);
+    } catch { notice = "incomplete"; }
+    if (!overrides) notice = "incomplete";
+  };
+  const bootFailed = () => {
+    const reload = pendingBoot;
+    if (!reload) return false;
+    shellMounted();
+    overrides = undefined;
+    notice = "boot-failed";
+    reload();
+    return true;
+  };
   refresh();
   return {
-    refresh,
+    refresh, shellMounted, bootFailed,
+    shellNotice: () => notice,
+    watchBoot(reloadBundled: () => void) {
+      shellMounted();
+      if (!overrides) return;
+      pendingBoot = reloadBundled;
+      timer = setTimeout(bootFailed, 8_000);
+    },
     async serve(request: Request): Promise<Response | undefined> {
       const asset = request.method === "GET" ? shell.get(request.url) : undefined;
       if (!asset) return;

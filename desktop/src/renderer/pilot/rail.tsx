@@ -171,9 +171,12 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
   bots: Bots; selected?: string; workers: Worker[]; route: SurfaceRoute; connection: SurfaceConnection; surfaces: boolean;
   select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode; openSettings?(): void; toggleTheme?(): void;
 }) {
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
   const main = bots.filter(({ role }) => role === "main");
   const maintainers = bots.filter(({ role }) => role === "maintainer");
   const projects = bots.filter(({ role }) => role === undefined || role === "project");
+  const matching = projects.filter(({ name }) => name.toLowerCase().includes(query));
   const systemCount = main.length + maintainers.length;
   const others = useOtherWorkers(bots, selected, connection);
   const jobs = useJobs(selected ?? "", { ...connection, online: connection.online && surfaces && !!selected });
@@ -182,8 +185,17 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
   const listOf = (id: string) => id === selected ? workers : others.get(id) ?? [];
   return <>
     <div className="rail-top-row"><span className="rail-mark" aria-hidden="true"><Icon name="sparkles" size={14} /></span><strong>Botling</strong></div>
+    <label className="rail-search"><Icon name="search" size={13} />
+      <input type="search" aria-label="搜尋專案" placeholder="搜尋專案" value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") setSearch("");
+          if (event.key === "Enter" && matching[0]) select(matching[0].id);
+        }} />
+    </label>
     <nav className="bots" aria-label="Bot 與專案">
-      {[...main, ...maintainers, ...projects].map(({ id, name, role }, index) => {
+      {[...main, ...maintainers, ...matching].map(({ id, name, role }, index) => {
         const isSelected = id === selected;
         const list = listOf(id);
         const running = list.filter((w) => w.status === "running").length;
@@ -219,9 +231,9 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
           </div>
         </Fragment>;
       })}
-      {!projects.length && <>
+      {!matching.length && <>
         <div className="rail-section">專案</div>
-        <p className="empty-note rail-empty">{connection.online ? "還沒有專案。" : "等待連線…"}</p>
+        <p className="empty-note rail-empty">{query && projects.length ? "找不到符合的專案。" : connection.online ? "還沒有專案。" : "等待連線…"}</p>
       </>}
     </nav>
     <div className="rail-foot">

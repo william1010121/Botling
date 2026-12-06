@@ -10,7 +10,7 @@ type Connection = {
 
 type Sidecar = { ready: Promise<boolean>; stop: () => Promise<void> };
 
-export function localPilotConnection(client: Connection["client"], start: () => Sidecar): Connection {
+export function localPilotConnection(client: Connection["client"] & Pick<PilotSocket, "reconnect">, start: () => Sidecar): Connection {
   let sidecar = start();
   let closing = false;
   let retiring: Promise<void> | undefined;
@@ -31,6 +31,7 @@ export function localPilotConnection(client: Connection["client"], start: () => 
       sidecar = start();
       retiring = undefined;
       if (!await sidecar.ready || closing) throw new Error("Pilot core could not restart.");
+      if (!await client.reconnect() || closing) throw new Error("Pilot core did not reconnect.");
     })().finally(() => { restarting = undefined; }),
   };
 }

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { executableEnvironment } from "../../core/process/executable";
 import { groupAlive, signalGroup } from "../../core/process/kill-tree";
 import { pilotCoreOverride } from "./overrides";
 
@@ -16,13 +17,13 @@ export function sidecarSpec(
   const program = bundledNode ?? (env.BOTLING_CORE_V5_NODE || "node");
   const entry = dirs.profile && pilotCoreOverride(dirs.profile);
   const script = entry || resolve(bundledNode ? coreRoot : (env.BOTLING_CORE_V5_ROOT || coreRoot), "src", "daemon.ts");
-  const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
-    !/^(BOTLING_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(name)));
+  const childEnv = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] =>
+    entry[1] !== undefined && !/^(BOTLING_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(entry[0])));
   return {
     program, args: [script, "--desktop"],
     cwd: dirs.workspace,
     env: {
-      ...childEnv, BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
+      ...executableEnvironment(childEnv), BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
       ...(env.BOTLING_HTML_CHROMIUM && { BOTLING_HTML_CHROMIUM: env.BOTLING_HTML_CHROMIUM }),
       ...(env.BOTLING_CORE_V5_ENGINE && { BOTLING_COORDINATOR_ENGINE: env.BOTLING_CORE_V5_ENGINE }),
     },

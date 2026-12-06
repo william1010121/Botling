@@ -28,7 +28,11 @@ svg { flex: none; }
 .rail-top-row { display: flex; align-items: center; gap: 8px; height: 40px; flex: none; padding: 8px 14px 0; font-size: 14px; }
 .rail-mark { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--accent-bg); border: 1px solid var(--accent-line); color: var(--link); }
 .rail-section { margin: 6px 8px 1px; padding-left: 8px; height: 16px; font-size: 11.5px; line-height: 16px; font-weight: 600; color: var(--faint); flex: none; }
-.bots { flex: 1; overflow-y: auto; padding: 2px 8px 8px; display: flex; flex-direction: column; scrollbar-width: none; }
+.rail-search { display: flex; align-items: center; gap: 6px; flex: none; margin: 0 8px 4px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--chip); color: var(--muted); }
+.rail-search:focus-within { border-color: var(--accent-line); }
+.rail-search input { width: 100%; min-width: 0; border: 0; padding: 4px 0; background: transparent; outline: none; font-size: 12px; }
+.bots { flex: 1; overflow-y: auto; padding: 2px 8px 8px; display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent; }
 .rail-empty { padding: 8px; }
 .bot-entry { display: flex; flex-direction: column; }
 .bot-row-wrap { position: relative; display: flex; flex-direction: column; }
@@ -283,9 +287,26 @@ main > .surface-scroll { flex: 1; border-top: 1px solid var(--line); }
 .cx-engines { position: relative; display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .cx-engine-current { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 1; width: auto; padding: 0 6px; min-width: 0; font-size: 12px; }
 .cx-engine-current span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.cx-engine-option { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 8px; font-size: 12px; }
-.cx-engine-option .select-compact { max-width: 70%; min-width: 0; }
-.cx-engine-option select { width: 100%; }
+.cx-engine-menu { width: 300px; max-width: calc(100vw - 325px); }
+.cx-engine-menu.inline { position: static; width: 100%; border: 0; box-shadow: none; }
+.cx-model-list { display: flex; flex-direction: column; max-height: min(220px, 36vh); overflow-y: auto; padding: 2px; }
+.cx-model-list button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cx-model-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-model-list button:hover, .cx-catalog-status button:hover { background: var(--hover); }
+.cx-model-list button[aria-checked="true"] { background: var(--selected); }
+.cx-catalog-status { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 0 4px 0 8px; color: var(--muted); font-size: 12px; }
+.cx-effort { border-top: 1px solid var(--line); padding: 3px 2px 2px; }
+.cx-effort .segmented { display: flex; flex-wrap: wrap; gap: 2px; border-radius: 8px; background: var(--chip); padding: 2px; margin-top: 3px; }
+.cx-effort .segmented button { flex: 1 0 auto; text-align: center; padding: 4px 6px; font-size: 11px; }
+.cx-effort .segmented button[aria-checked="true"] { background: var(--ground); box-shadow: 0 0 0 1px var(--border); }
+.pilot-default-engine { display: inline-flex; align-items: center; }
+.pilot-default-engine > .engine-mark { left: 7px; right: auto; }
+.pilot-default-engine:has(> .engine-mark) select { padding-left: 25px; }
+.pilot-default-model { min-width: 0; max-width: 300px; }
+.pilot-default-model summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer;
+  background: var(--chip); border: 1px solid var(--border); border-radius: 7px; padding: 4px 7px; }
+.pilot-default-model summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-engine { flex: none; width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: 50%; color: var(--muted); }
 .cx-engine:hover:not(:disabled) { background: var(--hover); }
 .cx-engine[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--border); }

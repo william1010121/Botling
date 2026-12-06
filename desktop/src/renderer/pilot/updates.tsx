@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import type { PilotBridge } from "../../contract/pilot";
+import type { PilotBridge, PilotShellNotice } from "../../contract/pilot";
 import { Icon } from "../icons";
 
 type UpdateAction = "pilotReloadUi" | "pilotRestartCore" | "pilotRestartApp";
@@ -32,8 +32,8 @@ export function usePilotUpdates(bridge: Pick<PilotBridge, UpdateAction>) {
   return { busy, error, run, clearError: () => setError("") };
 }
 
-export function PilotUpdateControls({ bridge, canRestartCore, children }: {
-  bridge: Pick<PilotBridge, UpdateAction>; canRestartCore: boolean; children: ReactNode;
+export function PilotUpdateControls({ bridge, canRestartCore, shellNotice, children }: {
+  bridge: Pick<PilotBridge, UpdateAction>; canRestartCore: boolean; shellNotice?: PilotShellNotice; children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -63,6 +63,9 @@ export function PilotUpdateControls({ bridge, canRestartCore, children }: {
         </div>}
       </div>
     </header>
+    {shellNotice && <p role="alert" className="notice warn">
+      {shellNotice === "incomplete" ? "畫面覆寫缺少必要檔案或無法讀取，已載入隨附畫面。" : "畫面覆寫啟動失敗，已載入隨附畫面。"}
+    </p>}
     {confirm && <section className="notice pilot-restart-card" aria-label="主 Bot 的 App 重啟確認">
       <span>主 Bot · 重啟 App 會中斷本機執行中的工作。</span>
       <button type="button" className="soft-button" disabled={!!busy} onClick={() => {

@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
-  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE,
+  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE, PILOT_SHELL_MOUNTED,
   isPilotPage, pilotFrameScheme, pilotHtmlScheme, pilotPage,
 } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
@@ -73,6 +73,9 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     },
   });
   const contents = window.webContents;
+  const reload = () => { if (!contents.isDestroyed()) contents.reloadIgnoringCache(); };
+  contents.on("render-process-gone", () => assets.bootFailed());
+  contents.once("destroyed", assets.shellMounted);
   contents.on("will-frame-navigate", (event) => {
     if (!allowPilotFrameNavigation(contents.mainFrame, event)) event.preventDefault();
   });
@@ -94,8 +97,11 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     updates: smoke ? undefined : {
       reloadUi() {
         assets.refresh();
-        contents.reloadIgnoringCache();
+        assets.watchBoot(reload);
+        reload();
       },
+      shellMounted: assets.shellMounted,
+      shellNotice: assets.shellNotice,
       restartCore: pool.restartLocalSidecar,
       close: pool.close,
       relaunch: () => app.relaunch(),
@@ -118,6 +124,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     [PILOT_POST]: ipc.post,
     [PILOT_CONNECT]: ipc.connect,
     [PILOT_MACHINES]: ipc.machines,
+    [PILOT_SHELL_MOUNTED]: ipc.shellMounted,
     [PILOT_RELOAD_UI]: ipc.reloadUi,
     [PILOT_RESTART_CORE]: ipc.restartCore,
     [PILOT_RESTART_APP]: ipc.restartApp,
@@ -162,6 +169,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     smokeTimer = setTimeout(() => app.quit(), 20_000);
     contents.once("render-process-gone", () => app.quit());
   }
+  assets.watchBoot(reload);
   try { await window.loadURL(pilotPage); }
-  catch { app.quit(); }
+  catch { if (!assets.bootFailed()) app.quit(); }
 }

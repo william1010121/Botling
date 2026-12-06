@@ -1,5 +1,5 @@
 import {
-  pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotMachineEvent, type PilotInput,
+  pilotBots, pilotInput, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotMachineEvent, type PilotInput,
   type PilotAttachment, type PilotFrameRecord, type PilotMessage, type PilotResult, type PilotSnapshot,
 } from "../../contract/pilot";
 import type { z } from "zod";
@@ -153,7 +153,7 @@ export class PilotModel {
 }
 
 export class PilotWrites {
-  #drafts = new Map<string, string>();
+  #drafts = new Map<string, string | undefined>();
   #pending = new Map<string, PilotInput>();
   #busy = new Set<string>();
   #listeners = new Set<() => void>();
@@ -170,29 +170,69 @@ export class PilotWrites {
     for (const listener of this.#listeners) listener();
   }
 
-  draft(key: string) { return this.#drafts.get(key); }
+  #storageKey(key: string) { return "pilot:draft:" + this.machineId + ":" + key; }
+
+  #read(key: string) {
+    try { return this.storage?.().getItem(this.#storageKey(key)) ?? undefined; }
+    catch { return undefined; }
+  }
+
+  #save(key: string, value?: string) {
+    try {
+      const storage = this.storage?.();
+      if (value === undefined) storage?.removeItem(this.#storageKey(key));
+      else storage?.setItem(this.#storageKey(key), value);
+    } catch { return; /* Keep editing and retrying in memory if session storage is unavailable. */ }
+  }
+
+  draft(key: string) { return this.#drafts.has(key) ? this.#drafts.get(key) : this.#read(key); }
 
   setDraft(key: string, value: string, fallback: string) {
-    if (value === fallback) this.#drafts.delete(key);
-    else this.#drafts.set(key, value);
+    const draft = value === fallback ? undefined : value;
+    this.#drafts.set(key, draft);
+    this.#save(key, draft);
     this.#notify();
   }
 
   busy(key: string) { return this.#busy.has(key); }
 
-  constructor(private readonly model: Pick<PilotModel, "post" | "refresh"> & Partial<Pick<PilotModel, "refreshSurfaces">>) {}
+  constructor(
+    private readonly model: Pick<PilotModel, "post" | "refresh"> & Partial<Pick<PilotModel, "refreshSurfaces">>,
+    private readonly machineId = "local",
+    private readonly storage?: () => Pick<Storage, "getItem" | "setItem" | "removeItem">,
+  ) {}
 
-  pending(key: string) { return this.#pending.get(key); }
+  pending(key: string) {
+    const inMemory = this.#pending.get(key);
+    if (inMemory) return inMemory;
+    if (!/^(send|dispatch):/.test(key)) return;
+    const saved = this.#read("pending:" + key);
+    if (!saved) return;
+    try {
+      const parsed = pilotInput.safeParse(JSON.parse(saved));
+      if (!parsed.success) return;
+      const input = parsed.data;
+      if ((input.type === "send" || input.type === "dispatch") && key === input.type + ":" + input.id) return input;
+    } catch { return undefined; }
+  }
 
   async run(key: string, input: () => PilotInput): Promise<PilotResult | undefined> {
     if (this.#busy.has(key)) return;
-    const command = this.#pending.get(key) ?? input();
+    const command = this.pending(key) ?? input();
+    const composer = (command.type === "send" || command.type === "dispatch") && key === command.type + ":" + command.id;
+    if (composer) this.#save("pending:" + key, JSON.stringify(command));
     this.#pending.set(key, command);
     this.#busy.add(key);
     this.#notify();
     try {
       const result = await this.model.post(command);
-      if (result.ok || (result.status >= 400 && result.status < 500)) this.#pending.delete(key);
+      if (result.ok || (result.status >= 400 && result.status < 500)) {
+        this.#pending.delete(key);
+        if (composer) {
+          this.#save("pending:" + key);
+          if (result.ok) this.setDraft(key, "", "");
+        }
+      }
       if (result.ok || result.status === 409) {
         this.model.refreshSurfaces?.();
         this.model.refresh();

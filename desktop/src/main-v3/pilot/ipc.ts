@@ -1,6 +1,6 @@
 import { createAppFrameGuard, type AppFrameEvent } from "../../main/commands/origin";
 import { pilotOrigin, isPilotPage } from "../../contract/pilot-wire";
-import { pilotMachineRequest, pilotPostRequest, type PilotInput, type PilotMachines, type PilotResult } from "../../contract/pilot";
+import { pilotMachineRequest, pilotPostRequest, type PilotInput, type PilotMachines, type PilotResult, type PilotShellNotice } from "../../contract/pilot";
 
 export function pilotIpc(contentsId: number, host: {
   post(machineId: string, input: PilotInput): Promise<PilotResult>;
@@ -8,6 +8,8 @@ export function pilotIpc(contentsId: number, host: {
   inventory: PilotMachines;
   updates?: {
     reloadUi(): void;
+    shellMounted?(): void;
+    shellNotice?(): PilotShellNotice | undefined;
     restartCore(authorized: () => boolean): Promise<void>;
     close(): Promise<void>;
     relaunch(): void;
@@ -62,9 +64,14 @@ export function pilotIpc(contentsId: number, host: {
       if (!request.success || !known(request.data.machineId)) throw new Error("Invalid Pilot machine.");
       host.connect(request.data.machineId);
     },
+    shellMounted(event: AppFrameEvent): void {
+      if (!allowed(event)) throw new Error("Pilot renderer is unavailable.");
+      updates?.shellMounted?.();
+    },
     machines(event: AppFrameEvent): PilotMachines {
       if (!allowed(event)) throw new Error("Pilot renderer is unavailable.");
-      return host.inventory;
+      const shellNotice = updates?.shellNotice?.();
+      return shellNotice ? { ...host.inventory, shellNotice } : host.inventory;
     },
   };
 }

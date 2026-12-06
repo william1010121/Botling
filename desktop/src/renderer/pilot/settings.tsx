@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { PilotBridge, PilotEffort, PilotInput, PilotMachine, PilotPlugin, PilotSnapshot } from "../../contract/pilot";
+import { pilotComposerEngines, type PilotBridge, type PilotInput, type PilotMachine, type PilotPlugin, type PilotSnapshot } from "../../contract/pilot";
 import { surfaceCatalog, type SurfaceCatalog } from "../../contract/pilot-surfaces";
 import { failure, useWrite } from "./actions";
 import type { PilotModel } from "./model";
 import { Icon, type IconName } from "../icons";
-import { Group, Row, Segmented } from "../settings-controls";
-import { EngineMark, engineNames, type ComposerEngine } from "./composer";
+import { EFFORTS, Group, Row, Segmented, SelectSetting } from "../settings-controls";
+import { EngineMark, EngineOptions, engineNames } from "./composer";
 import { chatSurface, eventSurface, noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
+import type { ComposerDefaults } from "./preferences";
 import { usePilotUpdates } from "./updates";
 
 type Theme = "light" | "dark";
@@ -96,15 +97,31 @@ function MachineRow({ machine, status, current }: { machine: PilotMachine; statu
   </Row>;
 }
 
-export type ComposerSummary = { engine?: ComposerEngine; model?: string; effort?: PilotEffort };
+const engines = pilotComposerEngines.map((id) => ({ id, label: engineNames[id] }));
+
+function DefaultModel({ defaults, change, online }: {
+  defaults: ComposerDefaults; change(value: ComposerDefaults): void; online: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const { engine, model, effort } = defaults;
+  const label = EFFORTS.find(({ id }) => id === effort)?.label;
+  if (!engine) return <span className="settings-hint">Core default</span>;
+  return <details className="pilot-default-model" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary aria-label="Default model and effort">
+      <span>{model?.name ?? "Default model"}{label && " · " + label}</span><Icon name="chevronDown" size={11} />
+    </summary>
+    {open && <EngineOptions key={engine} engine={engine} choice={defaults} online={online} inline
+      choose={(choice) => change({ engine, ...choice })} />}
+  </details>;
+}
 
 export function PilotSettings({ close, theme, changeTheme, projectId, projectName, online, connection, machines, statusFor, machineId,
-  bridge, canRestartCore, plugins, reload, composer, workers }: ReturnType<typeof usePilotTheme> & {
+  bridge, canRestartCore, plugins, reload, defaults, changeDefaults, workers }: ReturnType<typeof usePilotTheme> & {
   close(): void; projectId?: string; projectName?: string; online: boolean; connection: SurfaceConnection;
   machines: readonly PilotMachine[]; statusFor(id: string): MachineStatus; machineId: string;
   bridge: Pick<PilotBridge, "pilotReloadUi" | "pilotRestartCore" | "pilotRestartApp">; canRestartCore: boolean;
   plugins: readonly PilotPlugin[]; reload: { run(): Promise<void>; busy: boolean; message: string };
-  composer?: ComposerSummary; workers?: PilotSnapshot["workers"];
+  defaults: ComposerDefaults; changeDefaults(value: ComposerDefaults): void; workers?: PilotSnapshot["workers"];
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [section, setSection] = useState("General");
@@ -112,6 +129,15 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
   const [confirmRestart, setConfirmRestart] = useState(false);
   const { run, busy, error, clearError } = usePilotUpdates(bridge);
   const grants = useGrantCard(projectId, connection);
+  const [defaultsError, setDefaultsError] = useState(false);
+  function saveDefaults(value: ComposerDefaults) {
+    try {
+      changeDefaults(value);
+      setDefaultsError(false);
+    } catch {
+      setDefaultsError(true);
+    }
+  }
   useEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
@@ -119,10 +145,6 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
   }, []);
 
   const machineLabel = machines.find(({ id }) => id === machineId)?.label ?? machineId;
-  const engine = composer?.engine;
-  const engineName = engine ? engineNames[engine] : "Core default";
-  const model = composer?.model ?? "Default";
-  const effort = composer?.effort ?? "Default";
   const groups: { title: string; pages: SettingsPage[] }[] = [
     { title: "App", pages: [
       { title: "General", cards: [{ title: "Pilot", rows: [
@@ -135,11 +157,15 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
     ] },
     { title: "Bots", pages: [
       { title: "Models & workers", cards: [
-        { title: "Composer selection", rows: [
-          settingRow("Engine", engine ? <span title={engineName} role="img" aria-label={engineName}><EngineMark engine={engine} /></span> : engineName, engineName),
-          settingRow("Model", model, model),
-          settingRow("Effort", effort, effort),
-        ] },
+        { title: "Composer defaults", rows: [
+          settingRow("Engine", <span className="select-compact pilot-default-engine">
+            {defaults.engine && <EngineMark engine={defaults.engine} />}
+            <SelectSetting label="Default engine" options={engines} value={defaults.engine ?? null} blank="Core default"
+              onChange={(id) => saveDefaults({ engine: pilotComposerEngines.find((engine) => engine === id) })} />
+            <Icon name="chevronDown" size={11} />
+          </span>, engines.map(({ label }) => label).join(" ")),
+          settingRow("Model & effort", <DefaultModel defaults={defaults} online={online} change={saveDefaults} />, defaults.model?.name),
+        ], note: defaultsError && <span role="alert">無法儲存預設模型設定。</span> },
         { title: "Project workers", rows: [
           settingRow("Running workers", workers?.filter(({ status }) => status === "running").length ?? "—"),
           settingRow("Queued workers", workers?.filter(({ status }) => status === "queued").length ?? "—"),

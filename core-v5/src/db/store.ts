@@ -51,7 +51,7 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
     role: projects.role,
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
-  }).from(projects).where(readableIds && inArray(projects.id, readableIds)).orderBy(projects.name, projects.id).all()
+  }).from(projects).where(readableIds && inArray(projects.id, readableIds)).orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
 }
 
 const pageSize = 100

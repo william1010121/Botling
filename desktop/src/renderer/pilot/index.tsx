@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { pilotEngines, type PilotBridge, type PilotFrameRecord, type PilotMachines, type PilotPlugin, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
+import { pilotComposerEngines, type PilotBridge, type PilotFrameRecord, type PilotMachines, type PilotPlugin, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { HtmlRenders } from "./html-render";
 import { History, MessageText } from "./chat";
@@ -14,7 +14,8 @@ import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
 import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
-import { PilotSettings, usePilotTheme, type ComposerSummary } from "./settings";
+import { PilotSettings, usePilotTheme } from "./settings";
+import { readComposerDefaults, saveComposerDefaults, type ComposerDefaults } from "./preferences";
 import { PilotUpdateControls } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
@@ -63,9 +64,9 @@ function CreateProject({ online, model }: { online: boolean; model: PilotModel }
   </div>;
 }
 
-function Composer({ id, online, canSend, canDispatch, dock, usage, reportSelection }: {
+function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
   id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; usage?: PilotSnapshot["engineUsage"];
-  reportSelection(selection: ComposerSummary | undefined): void;
+  defaults: ComposerDefaults;
 }) {
   const [dispatch, setDispatch] = useState(false);
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
@@ -78,28 +79,25 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, reportSelecti
   const pending = write.pending;
   const locked = write.busy || !!pending;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
-  const configured = engine ?? (dispatch ? "mock" : undefined);
-  const shownEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : configured;
-  const selection = shownEngine && choices.get(shownEngine);
-  const model = pending?.type === "dispatch" || pending?.type === "send" ? pending.model : selection?.model?.id;
-  const effort = pending?.type === "dispatch" || pending?.type === "send" ? pending.effort : selection?.effort;
-  useEffect(() => { reportSelection({ engine: shownEngine, model, effort }); }, [reportSelection, shownEngine, model, effort]);
-  useEffect(() => () => reportSelection(undefined), [reportSelection]);
+  const configured = engine ?? defaults.engine ?? (dispatch ? "claude" : undefined);
+  const pendingEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : undefined;
+  const shownEngine = pending ? pilotComposerEngines.find((name) => name === pendingEngine) : configured;
+  const selection = shownEngine ? choices.get(shownEngine) ?? (defaults.engine === shownEngine ? defaults : undefined) : undefined;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!online || !allowed || composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
-    const options = { model: selection ? selection.model?.id : undefined, effort: selection ? selection.effort : undefined };
+    const options = { model: selection?.model?.id, effort: selection?.effort };
     setPicker(undefined);
-    if ((await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? "mock" }
-      : { ...input, ...options, type: "send", text: body, engine: configured }))?.ok) setText("");
+    await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? "claude" }
+      : { ...input, ...options, type: "send", text: body, engine: configured });
   }
   function hotkey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    const slot = /^Digit([1-4])$/.exec(event.code)?.[1];
+    const slot = /^Digit([1-3])$/.exec(event.code)?.[1];
     if (!event.altKey || !slot || !dispatch || locked) return;
     event.preventDefault();
     setPicker(undefined);
-    setEngine(pilotEngines[Number(slot) - 1] ?? "mock");
+    setEngine(pilotComposerEngines[Number(slot) - 1]);
   }
   const label = dispatch ? "派工" : "送出";
   const allowed = dispatch ? canDispatch : canSend;
@@ -114,7 +112,7 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, reportSelecti
         open={(name) => { setEngine(name); setPicker(picker === name ? undefined : name); }}
         close={() => setPicker(undefined)} choose={(name, choice) => setChoices((prior) => new Map(prior).set(name, choice))} />
     </>}
-    hint={dispatch ? "⌥1–⌥4 切換引擎" : undefined}
+    hint={dispatch ? "⌥1–⌥3 切換引擎" : undefined}
     error={<ErrorText status={write.error} />}
     send={<SendButton label={pending ? "重試" + label : label} icon={pending ? "refresh" : dispatch ? "workflow" : "arrowUp"}
       disabled={!online || !allowed || composing || !body.trim() || write.busy} />}>
@@ -197,7 +195,11 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
   }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [composerSelection, setComposerSelection] = useState<ComposerSummary>();
+  const [defaults, setDefaults] = useState(() => readComposerDefaults(machineId));
+  function changeDefaults(value: ComposerDefaults) {
+    saveComposerDefaults(machineId, value);
+    setDefaults(value);
+  }
   const [pinError, setPinError] = useState<{ projectId: string; message: string }>();
   const [pinUis, setPinUis] = useState(() => new Map<string, PinUi>());
 
@@ -306,7 +308,8 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         footer={<CreateProject online={online} model={model} />} />
     </aside>
     <main>
-      <PilotUpdateControls bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}>
+      <PilotUpdateControls bridge={window.pilot} shellNotice={inventory.shellNotice}
+        canRestartCore={inventory.canRestartCore === true && machineId === "local"}>
         <span className="strip-name">{snapshot?.project.name ?? "Botling Core Pilot"}</span>
         <span role="status" className="strip-status" data-online={online}><i />{online ? "已連線" : "離線"}</span>
       </PilotUpdateControls>
@@ -371,7 +374,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         <div className="composer-dock">
           {pinError?.projectId === snapshot.project.id && <div className="error" role="alert">{pinError.message}</div>}
           <Composer key={snapshot.project.id} id={snapshot.project.id} online={online} canSend={snapshot.permissions.reply}
-            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} reportSelection={setComposerSelection} />
+            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} defaults={defaults} />
         </div>
           </>}
         </SurfaceShell>
@@ -382,7 +385,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
       connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
       machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}
       plugins={plugins} reload={{ run: reloadPlugins, busy: reloading, message: reloadState }}
-      composer={composerSelection} workers={snapshot?.workers} />}
+      defaults={defaults} changeDefaults={changeDefaults} workers={snapshot?.workers} />}
   </PilotActions.Provider>;
 }
 
@@ -397,7 +400,7 @@ export function MachinePool({ inventory }: { inventory: PilotMachines }) {
   const [selected, select] = useState(() => machineFromHash(inventory));
   const [panes] = useState(() => new Map(inventory.machines.map(({ id }) => {
     const model = new PilotModel(window.pilot, id);
-    const pane: PilotPane = { model, writes: new PilotWrites(model), postFrame: (input) => model.post(input) };
+    const pane: PilotPane = { model, writes: new PilotWrites(model, id, () => window.sessionStorage), postFrame: (input) => model.post(input) };
     return [id, pane];
   })));
   const subscriptions = useRef(new Map<string, () => void>());

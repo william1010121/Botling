@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE } from "../contract/pilot-wire";
+import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE,
+  PILOT_SHELL_MOUNTED } from "../contract/pilot-wire";
 import type { PilotBridge } from "../contract/pilot";
 
 if (process.isMainFrame) {
@@ -17,4 +18,17 @@ if (process.isMainFrame) {
     },
   };
   contextBridge.exposeInMainWorld("pilot", bridge);
+  // Both existing and current override shells mount the rail and title strip after reading inventory.
+  window.addEventListener("DOMContentLoaded", () => {
+    const root = document.getElementById("root");
+    if (!root) return;
+    const observer = new MutationObserver(check);
+    function check() {
+      if (!root?.querySelector(".rail") || !root.querySelector("main .title-strip")) return;
+      observer.disconnect();
+      void ipcRenderer.invoke(PILOT_SHELL_MOUNTED).catch(() => {});
+    }
+    observer.observe(root, { childList: true, subtree: true });
+    check();
+  }, { once: true });
 }

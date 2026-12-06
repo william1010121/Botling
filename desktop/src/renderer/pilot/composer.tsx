@@ -1,14 +1,16 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { framePinTextFits, pilotEngineModels, pilotEngines, type PilotEffort, type PilotEngineModel, type PilotSnapshot } from "../../contract/pilot";
+import { framePinTextFits, pilotEngineModels, pilotComposerEngines, type pilotEngines, type PilotEffort, type PilotEngineModel, type PilotSnapshot } from "../../contract/pilot";
 import { Icon, type IconName } from "../icons";
+import { EFFORTS, Segmented } from "../settings-controls";
 import { usePilotActions } from "./actions";
 
 // The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
 // (--claude, --codex, --purple); the engine's name is the tooltip (UI-01: a logo, never "Cl / Cx / Ag").
-export type ComposerEngine = "mock" | "claude" | "codex" | "agy";
-export const engineNames: Record<ComposerEngine, string> = { mock: "測試引擎", claude: "Claude", codex: "Codex", agy: "Antigravity" };
+export type ComposerEngine = typeof pilotComposerEngines[number];
+type Engine = typeof pilotEngines[number];
+export const engineNames: Record<ComposerEngine, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
 
-export function EngineMark({ engine, size = 14 }: { engine: ComposerEngine; size?: number }) {
+export function EngineMark({ engine, size = 14 }: { engine: Engine; size?: number }) {
   if (engine === "mock") return <Icon name="flask" size={size} />;
   const common = { width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": true as const, className: "engine-mark " + engine };
   if (engine === "claude") return <svg {...common} fill="currentColor">
@@ -21,7 +23,7 @@ export function EngineMark({ engine, size = 14 }: { engine: ComposerEngine; size
 }
 
 /** An engine's mark in a ring that fills with how much of its limit is used (the real app's usage ring); a dashed ring: no reading yet. */
-export function UsageRing({ engine, used, size = 38 }: { engine: ComposerEngine; used?: number; size?: number }) {
+export function UsageRing({ engine, used, size = 38 }: { engine: Engine; used?: number; size?: number }) {
   const r = 17, c = 2 * Math.PI * r;
   const percent = used === undefined ? undefined : Math.round(used * 100);
   return <span className="usage-ring" data-engine={engine} data-known={used !== undefined} style={{ width: size, height: size }}>
@@ -36,53 +38,57 @@ export function UsageRing({ engine, used, size = 38 }: { engine: ComposerEngine;
 
 export type EngineSelection = { model?: PilotEngineModel; effort?: PilotEffort };
 
-function EngineOptions({ engine, choice, choose, online, id }: {
-  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void; online: boolean; id: string;
+export function EngineOptions({ engine, choice, choose, online, id, inline = false }: {
+  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void;
+  online: boolean; id?: string; inline?: boolean;
 }) {
   const { post } = usePilotActions();
   const [rows, setRows] = useState<PilotEngineModel[]>();
   const [unavailable, setUnavailable] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (engine === "mock" || !online) return;
+    if (!online) return;
     let active = true;
+    setUnavailable(false);
+    setRows(undefined);
     void post({ type: "engineModels", engine }).then((result) => {
       if (!active) return;
       const parsed = result.ok ? pilotEngineModels.safeParse(result.value) : undefined;
       if (parsed?.success) setRows(parsed.data);
       else setUnavailable(true);
-    });
+    }, () => { if (active) setUnavailable(true); });
     return () => { active = false; };
-  }, [engine, online, post]);
+  }, [engine, online, post, attempt]);
 
-  const selected = choice?.model;
+  const selected = rows?.find(({ id }) => id === choice?.model?.id) ?? choice?.model;
   const models = rows ?? [];
   const options = selected && !models.some(({ id }) => id === selected.id) ? [selected, ...models] : models;
-  const levels = (models.find((model) => model.id === selected?.id) ?? selected)?.efforts ?? [];
-  return <div id={id} className="cx-menu cx-engine-menu" role="group" aria-label={engineNames[engine] + " 模型設定"}>
-    <div className="cx-menu-head"><EngineMark engine={engine} />{engineNames[engine]}</div>
-    <label className="cx-engine-option">
-      <span>模型</span>
-      <span className="select-compact">
-        <select aria-label="模型" value={selected?.id ?? ""} onChange={(event) =>
-          choose({ model: options.find(({ id }) => id === event.target.value) })}>
-          <option value="">預設模型</option>
-          {options.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select><Icon name="chevronDown" size={11} />
-      </span>
-    </label>
-    {levels.length > 0 && <label className="cx-engine-option">
-      <span>推理強度</span>
-      <span className="select-compact">
-        <select aria-label="推理強度" value={choice?.effort ?? ""} onChange={(event) =>
-          choose({ model: selected, effort: levels.find((level) => level === event.target.value) })}>
-          <option value="">預設</option>
-          {levels.map((level) => <option key={level} value={level}>{level}</option>)}
-        </select><Icon name="chevronDown" size={11} />
-      </span>
-    </label>}
-    {engine !== "mock" && (!online || unavailable || !rows?.length) && <p className="cx-menu-note" role="status">
-      {!online || unavailable || rows ? "無法取得可選模型。" : "正在載入模型…"}
-    </p>}
+  const levels = EFFORTS.filter(({ id }) => selected?.efforts.includes(id) && (id !== "max" || engine === "claude"));
+  function modelButton(label: string, model?: PilotEngineModel) {
+    const checked = model?.id === selected?.id;
+    const effort = checked && levels.some(({ id }) => id === choice?.effort) ? choice?.effort : undefined;
+    return <button key={model?.id ?? ""} type="button" role="radio" aria-checked={checked}
+      onClick={() => choose({ model, effort })}>
+      <span title={label}>{label}</span>{checked && <Icon name="check" size={13} />}
+    </button>;
+  }
+  return <div id={id} className={"cx-menu cx-engine-menu" + (inline ? " inline" : "")} role="group" aria-label={engineNames[engine] + " 模型設定"}>
+    {!inline && <div className="cx-menu-head"><EngineMark engine={engine} />{engineNames[engine]}</div>}
+    <div className="cx-model-list" role="radiogroup" aria-label="模型">
+      {modelButton("預設模型")}
+      {options.map((model) => modelButton(model.name, model))}
+    </div>
+    {(!online || unavailable || !rows?.length) && <div className="cx-catalog-status">
+      <span role="status">{!online ? "離線" : unavailable ? "無法取得可選模型。" : rows ? "沒有可選模型。" : "正在載入模型…"}</span>
+      {online && (unavailable || rows?.length === 0) && <button type="button" aria-label="重試載入模型"
+        title="重試載入模型" onClick={() => retry(attempt + 1)}><Icon name="refresh" size={13} /></button>}
+    </div>}
+    {levels.length > 0 && <div className="cx-effort">
+      <div className="cx-menu-head">推理強度</div>
+      <Segmented<PilotEffort | ""> label="推理強度" options={[{ id: "", label: "預設" }, ...levels]}
+        value={levels.some(({ id }) => id === choice?.effort) ? choice?.effort ?? "" : ""}
+        onChange={(id) => choose({ model: selected, effort: id || undefined })} />
+    </div>}
   </div>;
 }
 
@@ -114,7 +120,7 @@ export function EngineRings({ engine, picker, usage, choice, disabled, online, d
   }, [picker, close]);
 
   return <div ref={root} className="cx-engines" role="group" aria-label="引擎">
-    {pilotEngines.map((name, index) => {
+    {pilotComposerEngines.map((name, index) => {
       const used = usage?.[name];
       const title = used === undefined ? "尚無用量資料" : "已用 " + Math.round(used * 100) + "%";
       return <button type="button" key={name} className="cx-engine" data-engine={name} aria-pressed={engine === name}

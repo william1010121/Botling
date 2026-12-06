@@ -387,6 +387,15 @@ it("pins the system bots above projects and renders Botling faces for projects a
   expect(worker.textContent).toContain("執行中");
   await act(async () => { rows[1].click(); rows[2].click(); worker.click(); });
   expect(select.mock.calls).toEqual([["maintainer"], ["legacy"], [projectId]]);
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="搜尋專案"]')!;
+  await act(async () => edit(search, " eXIstING "));
+  expect([...host.querySelectorAll(".bot-row")].map((row) => row.textContent)).toEqual(["Main bot", "Maintainer", "Existing project"]);
+  await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(select).toHaveBeenLastCalledWith("legacy");
+  await act(async () => edit(search, "no match"));
+  expect(host.querySelector(".rail-empty")?.textContent).toContain("找不到符合");
+  await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(host.querySelectorAll(".bot-row")).toHaveLength(4);
 });
 
 it("shows the Main bot confirmation before invoking app restart and allows a retry after failure", async () => {
@@ -430,7 +439,7 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   let granted = false;
   let pluginVersion = "2.4.0";
   const revision = "1.0.0";
-  const inventory = { defaultMachine: "local", canRestartCore: true,
+  const inventory = { defaultMachine: "local", canRestartCore: true, shellNotice: "boot-failed" as const,
     machines: [{ id: "local", label: "本機" }, { id: "lab", label: "實驗室" }] };
   const project = { id: projectId, name: "Pilot project" };
   const post = vi.fn(async (input: PilotInput) => {
@@ -476,20 +485,31 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     if (originalTheme) document.documentElement.dataset.theme = originalTheme;
     else delete document.documentElement.dataset.theme;
   };
+  const storedDefaults = localStorage.getItem("pilot:defaults:local");
+  const draftStorageKey = "pilot:draft:local:send:" + projectId;
+  const storedDraft = sessionStorage.getItem(draftStorageKey);
+  const restore = cleanup;
+  cleanup = async () => {
+    await restore?.();
+    if (storedDefaults === null) localStorage.removeItem("pilot:defaults:local");
+    else localStorage.setItem("pilot:defaults:local", storedDefaults);
+    if (storedDraft === null) sessionStorage.removeItem(draftStorageKey);
+    else sessionStorage.setItem(draftStorageKey, storedDraft);
+  };
+  localStorage.removeItem("pilot:defaults:local");
+  sessionStorage.removeItem(draftStorageKey);
   localStorage.removeItem("pilot-theme");
   const tab = () => host.querySelector('.surface-switch button[aria-label="Research OS"]');
   await render(createElement(MachinePool, { inventory }));
   expect(tab()).toBeNull();
+  expect(host.querySelector(".notice.warn")?.textContent).toContain("已載入隨附畫面");
+  await act(async () => edit(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')!, "還沒送出的文字"));
   const footer = host.querySelector(".rail-foot")!;
   const gear = footer.querySelector<HTMLButtonElement>('[title="設定"]')!;
   expect(footer.querySelector('[aria-label="外掛"]')).toBeNull();
   expect(footer.querySelector('[aria-label="新增專案"]')).not.toBeNull();
   expect(footer.querySelector('[aria-label="切換主題"]')).not.toBeNull();
 
-  await act(async () => host.querySelector<HTMLButtonElement>('.cx-engine[aria-label="Codex"]')!.click());
-  await act(async () => selectOption(host.querySelector<HTMLSelectElement>('.cx-menu [aria-label="模型"]')!, "pilot-model"));
-  await act(async () => selectOption(host.querySelector<HTMLSelectElement>('.cx-menu [aria-label="推理強度"]')!, "high"));
-  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   await act(async () => gear.click());
   const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
   const nav = dialog.querySelector("nav")!;
@@ -526,9 +546,20 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   expect(heading()).toBe("General");
 
   await click("Models & workers", nav);
-  expect(content.querySelector('[role="img"][aria-label="Codex"]')).toBeTruthy();
-  expect(content.textContent).toContain("pilot-model");
-  expect(content.textContent).toContain("high");
+  const engine = content.querySelector<HTMLSelectElement>('select[aria-label="Default engine"]')!;
+  expect(engine.value).toBe("");
+  await act(async () => selectOption(engine, "codex"));
+  const details = content.querySelector<HTMLDetailsElement>("details")!;
+  await act(async () => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  await click("Pilot model", content);
+  await click("High", content);
+  expect(content.querySelector("summary")?.textContent).toContain("Pilot model · High");
+  expect(content.textContent).not.toContain("pilot-model");
+  expect(localStorage.getItem("pilot:defaults:local")).toContain('"effort":"high"');
+  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model");
   await click("Machines", nav);
   expect(content.textContent).toMatch(/本機已連線/);
   expect(content.textContent).toMatch(/實驗室未連線/);
@@ -577,7 +608,16 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   expect(host.querySelector("dialog")).toBeNull();
   await act(async () => footer.querySelector<HTMLButtonElement>('[aria-label="切換主題"]')!.click());
   expect(localStorage.getItem("pilot-theme")).toBe("dark");
+  await render(createElement(MachinePool, { inventory, key: "reloaded" }));
+  expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')?.value).toBe("還沒送出的文字");
+  expect(host.querySelector('.cx-engine[aria-label="Codex"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model");
 });
+
+function edit(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
 
 function selectOption(select: HTMLSelectElement, value: string) {
   select.value = value;
@@ -586,6 +626,7 @@ function selectOption(select: HTMLSelectElement, value: string) {
 
 it("retains usage and engine selection while dismissing the picker, and sends the chosen model and effort", async () => {
   const inventory = { defaultMachine: "local", machines: [{ id: "local", label: "本機" }] };
+  let catalogRequests = 0;
   const project = { id: projectId, name: "Pilot project" };
   const post = vi.fn(async (input: PilotInput) => {
     switch (input.type) {
@@ -593,9 +634,12 @@ it("retains usage and engine selection while dismissing the picker, and sends th
       case "plugins": return good([]);
       case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], messages: [],
         approvals: [], permissions: { reply: true, approve: true }, engineUsage: { claude: 0.53 } });
-      case "engineModels": return good(input.engine === "codex" ?
-        [{ id: "gpt-example", name: "GPT Example", efforts: ["high"] }] :
-        [{ id: "sonnet", name: "Sonnet Example", efforts: ["medium", "high"] }]);
+      case "engineModels": {
+        if (++catalogRequests === 1) return { ok: false, status: 503 } as const;
+        return good(input.engine === "codex" ?
+          [{ id: "gpt-example", name: "GPT Example", efforts: ["high"] }] :
+          [{ id: "sonnet", name: "Sonnet Example", efforts: ["medium", "high"] }]);
+      }
       case "send": case "dispatch": return good(null);
       default: return { ok: false, status: 404 } as const;
     }
@@ -609,8 +653,9 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   await render(createElement(MachinePool, { inventory }));
   const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  const model = () => host.querySelector<HTMLSelectElement>('select[aria-label="模型"]');
-  const choose = (name: string, value: string) => selectOption(host.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!, value);
+  const model = () => host.querySelector('[role="radiogroup"][aria-label="模型"]');
+  const option = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+    .find((candidate) => candidate.textContent === name)!;
   const submit = async (value: string, label: string) => {
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
     await act(async () => {
@@ -619,13 +664,19 @@ it("retains usage and engine selection while dismissing the picker, and sends th
     });
     await act(async () => button(label).click());
   };
+  expect([...host.querySelectorAll(".cx-engine")].map((node) => node.getAttribute("aria-label")))
+    .toEqual(["Claude", "Codex", "Antigravity"]);
   expect(button("Claude").title).toContain("53%");
   expect(button("Claude").querySelector(".arc")).toBeTruthy();
   expect(button("Codex").querySelector('[data-known="false"]')).toBeTruthy();
   await act(async () => button("Claude").click());
   expect(button("Claude").getAttribute("aria-pressed")).toBe("true");
-  await act(async () => choose("模型", "sonnet"));
-  await act(async () => choose("推理強度", "medium"));
+  expect(host.textContent).toContain("無法取得可選模型");
+  await act(async () => button("重試載入模型").click());
+  await act(async () => option("Sonnet Example").click());
+  expect(option("Sonnet Example").getAttribute("aria-checked")).toBe("true");
+  expect(option("Sonnet Example").querySelector("svg")).toBeTruthy();
+  await act(async () => option("Medium").click());
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(model()).toBeNull();
   expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Sonnet Example");
@@ -637,12 +688,44 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   await act(async () => button("Codex").click());
   expect(button("Claude").getAttribute("aria-pressed")).toBe("false");
   expect(button("Codex").getAttribute("aria-pressed")).toBe("true");
-  await act(async () => choose("模型", "gpt-example"));
-  await act(async () => choose("推理強度", "high"));
+  await act(async () => option("GPT Example").click());
+  await act(async () => option("High").click());
   await act(async () => host.querySelector("textarea")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
   expect(model()).toBeNull();
   await submit("Delegate this", "派工");
   expect(post).toHaveBeenCalledWith(expect.objectContaining({
     type: "dispatch", engine: "codex", model: "gpt-example", effort: "high", task: "Delegate this",
   }), "local");
+});
+
+it("restores drafts across a UI reload per machine, project and composer surface, with the original retry request", async () => {
+  const store = new Map<string, string>();
+  const storage = () => ({
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  });
+  const post = vi.fn<PilotBridge["post"]>()
+    .mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce(good(null));
+  const model = { post, refresh: vi.fn() };
+  const before = new PilotWrites(model, "local", storage);
+  const alternate = new PilotWrites(model, "lab", storage);
+  before.setDraft("send:project", "draft", "");
+  before.setDraft("dispatch:project", "task draft", "");
+  before.setDraft("send:another", "other project draft", "");
+  alternate.setDraft("send:project", "remote draft", "");
+  const send = { type: "send", id: "project", text: "draft", requestId: "original" } as const;
+  await before.run("send:project", () => send);
+  const after = new PilotWrites(model, "local", storage);
+  expect(after.draft("send:project")).toBe("draft");
+  expect(after.draft("dispatch:project")).toBe("task draft");
+  expect(after.draft("send:another")).toBe("other project draft");
+  expect(alternate.draft("send:project")).toBe("remote draft");
+  expect(after.pending("send:project")).toEqual(send);
+  await after.run("send:project", () => { throw new Error("Reuse the original request"); });
+  expect(post.mock.calls).toEqual([[send], [send]]);
+  const again = new PilotWrites(model, "local", storage);
+  expect(again.draft("send:project")).toBeUndefined();
+  expect(again.pending("send:project")).toBeUndefined();
+  expect(again.draft("dispatch:project")).toBe("task draft");
 });

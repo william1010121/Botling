@@ -78,6 +78,42 @@ it("loads only a complete private shell override behind the exact bundled CSP", 
   expect(await (await response(pilotPage))?.text()).toBe("bundle index.html");
 });
 
+it("uses the bundled shell for absent, partial and failed overrides and reports failures once", async () => {
+  vi.useFakeTimers();
+  const profile = fixture();
+  const bundled = join(profile, "bundled");
+  const override = join(profile, "pilot-overrides");
+  mkdirSync(bundled);
+  writeFileSync(join(bundled, "index.html"), "bundled");
+  const assets = pilotShellAssets(bundled, override);
+  const page = async () => (await assets.serve(new Request(pilotPage)))?.text();
+  expect(assets.shellNotice()).toBeUndefined();
+  expect(await page()).toBe("bundled");
+
+  mkdirSync(override, { mode: 0o700 });
+  writeFileSync(join(override, "index.html"), "override", { mode: 0o600 });
+  writeFileSync(join(override, "pilot.js"), "", { mode: 0o600 });
+  writeFileSync(join(override, "pilot.css"), "style", { mode: 0o600 });
+  assets.refresh();
+  expect(assets.shellNotice()).toBe("incomplete");
+  expect(await page()).toBe("bundled");
+  writeFileSync(join(override, "pilot.js"), "script");
+  assets.refresh();
+  const reload = vi.fn();
+  assets.watchBoot(reload);
+  assets.shellMounted();
+  await vi.runAllTimersAsync();
+  expect(reload).not.toHaveBeenCalled();
+  expect(await page()).toBe("override");
+
+  assets.watchBoot(reload);
+  await vi.runAllTimersAsync();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(assets.bootFailed()).toBe(false);
+  expect(assets.shellNotice()).toBe("boot-failed");
+  expect(await page()).toBe("bundled");
+});
+
 it("chooses a validated local Core entry point and otherwise uses the packaged or development runtime", () => {
   const profile = fixture();
   const override = join(profile, "core-override");
@@ -113,7 +149,7 @@ it("chooses a validated local Core entry point and otherwise uses the packaged o
 
 function socket() {
   return {
-    post: vi.fn(), asset: vi.fn(), html: vi.fn(), attachment: vi.fn(), close: vi.fn(), subscribe: vi.fn(),
+    post: vi.fn(), asset: vi.fn(), html: vi.fn(), attachment: vi.fn(), close: vi.fn(), subscribe: vi.fn(), reconnect: vi.fn(async () => true),
   };
 }
 
@@ -160,6 +196,19 @@ it("reloads only the owner UI and leaves the same sidecar and socket subscribed"
   expect(client.subscribe).toHaveBeenCalledOnce();
   expect(pool.get("local")).toBe(client);
   await pool.close();
+});
+
+it("only accepts a boot signal from the current Pilot page and returns the fallback notice in inventory", () => {
+  const shellMounted = vi.fn();
+  const ipc = pilotIpc(1, { connect: vi.fn(), post: vi.fn(), inventory, updates: {
+    reloadUi: vi.fn(), restartCore: vi.fn(), close: vi.fn(), relaunch: vi.fn(), exit: vi.fn(),
+    shellMounted, shellNotice: () => "incomplete",
+  } });
+  expect(() => ipc.shellMounted({ ...owner, senderFrame: { ...frame } })).toThrow();
+  expect(shellMounted).not.toHaveBeenCalled();
+  ipc.shellMounted(owner);
+  expect(shellMounted).toHaveBeenCalledOnce();
+  expect(ipc.machines(owner)).toEqual({ ...inventory, shellNotice: "incomplete" });
 });
 
 it("coalesces core restarts until both the old leader and its process group are gone", async () => {

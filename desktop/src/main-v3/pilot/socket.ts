@@ -66,6 +66,9 @@ export class PilotSocket {
   #surfaceDesktop = false;
   #stream?: ClientRequest;
   #retry?: ReturnType<typeof setTimeout>;
+  #subscription = new AbortController();
+  #emit?: (event: PilotEvent) => void;
+  #finishReconnect?: (ready: boolean) => void;
 
   constructor(private readonly socketPath: string, private readonly retryMs = 500,
     private readonly forwarded?: { available(): boolean }) {}
@@ -117,9 +120,12 @@ export class PilotSocket {
 
   subscribe(emit: (event: PilotEvent) => void): void {
     if (this.#ready) { emit(this.#readyEvent()); return; }
+    this.#emit = emit;
     if (this.#stream || this.#retry || this.#lifetime.signal.aborted) return;
+    const signal = this.#subscription.signal;
     // Reserve the connection slot while the protocol probe is in flight.
     const reconnect = () => {
+      if (signal.aborted) return;
       this.#ready = false;
       this.#surfaceDesktop = false;
       this.#stream = undefined;
@@ -129,15 +135,15 @@ export class PilotSocket {
     };
     const connect = async () => {
       const result = await this.#json("/api/capabilities");
+      if (signal.aborted) return;
       this.#retry = undefined;
-      if (this.#lifetime.signal.aborted) return;
       const protocol = result.ok && capabilities.safeParse(result.value);
       if (!protocol || !protocol.success || (this.forwarded && protocol.data.sshUnix !== true) ||
           !this.#isSocket()) return reconnect();
       this.#surfaceDesktop = !this.forwarded && protocol.data.surfaceDesktop === true;
       const stream = this.#stream = request({
         socketPath: this.socketPath, path: this.#surfaceDesktop ? "/api/events?surfaces=1" : "/api/events",
-        signal: this.#lifetime.signal,
+        signal,
         agent: false, headers: { Host: "localhost", Accept: "text/event-stream" },
       }, (res) => {
         if (res.statusCode !== 200 || res.headers["content-type"]?.split(";")[0] !== "text/event-stream") {
@@ -146,8 +152,10 @@ export class PilotSocket {
         }
         stream.setTimeout(35_000, () => stream.destroy());
         readEvents(res, (event) => {
+          if (signal.aborted) return;
           if (event.type === "ready") this.#ready = true;
           if (this.#ready) emit(event.type === "ready" ? this.#readyEvent() : event);
+          if (event.type === "ready") this.#finishReconnect?.(true);
         });
       });
       stream.setTimeout(timeout, () => stream.destroy());
@@ -158,10 +166,36 @@ export class PilotSocket {
     this.#retry = setTimeout(connect, 0);
   }
 
-  close(): void {
+  async reconnect(): Promise<boolean> {
+    const emit = this.#emit;
+    if (!emit || this.#lifetime.signal.aborted) return false;
+    this.#stopSubscription();
+    this.#subscription = new AbortController();
+    emit({ type: "offline" });
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.#finishReconnect?.(false), timeout);
+      this.#finishReconnect = (ready) => {
+        clearTimeout(timer);
+        this.#finishReconnect = undefined;
+        resolve(ready);
+      };
+      this.subscribe(emit);
+    });
+  }
+
+  #stopSubscription() {
+    this.#subscription.abort();
     clearTimeout(this.#retry);
-    this.#lifetime.abort();
+    this.#retry = undefined;
+    this.#stream = undefined;
     this.#ready = false;
+    this.#surfaceDesktop = false;
+    this.#finishReconnect?.(false);
+  }
+
+  close(): void {
+    this.#lifetime.abort();
+    this.#stopSubscription();
   }
 
   async #json(path: string, data?: object, deadline = timeout): Promise<PilotResult> {

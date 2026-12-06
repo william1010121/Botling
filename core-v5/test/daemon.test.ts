@@ -54,6 +54,17 @@ function http(daemon: Daemon, path: string, input?: unknown, token?: string) {
   })
 }
 
+test('lists projects case-insensitively and breaks equal names by id', async () => {
+  const daemon = await start()
+  for (const [id, name] of [['z-botling', 'Botling'], ['zebra', 'Zebra'], ['alpha', 'ALPHA'], ['a-botling', 'botling']]) {
+    expect((await socket(daemon, '/api/bots', { id, name })).status).toBe(201)
+  }
+  const bots = await socket(daemon, '/api/bots')
+  const rows = z.array(z.object({ id: z.string(), name: z.string() })).parse(bots.body)
+  const ids = ['alpha', 'a-botling', 'z-botling', 'zebra']
+  expect(rows.filter(({ id }) => ids.includes(id)).map(({ id }) => id)).toEqual(ids)
+})
+
 function socket(daemon: Pick<Daemon, 'socketPath'>, path: string, input?: unknown, host = 'localhost') {
   return new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
     const payload = JSON.stringify(input)

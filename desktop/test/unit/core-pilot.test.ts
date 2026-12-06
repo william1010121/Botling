@@ -2,11 +2,12 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotPage } from "../../src/contract/pilot-wire";
 import type { PilotBridge, PilotEvent, PilotInput } from "../../src/contract/pilot";
 import { runMainV3 } from "../../src/main-v3/main";
+import { localPilotConnection, pilotConnections } from "../../src/main-v3/pilot/connections";
 import { pilotIpc } from "../../src/main-v3/pilot/ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pilot/paths";
 import { sidecarSpec } from "../../src/main-v3/pilot/sidecar";
@@ -73,17 +74,29 @@ it("isolates bundle, profile, singleton, socket, workspace and sidecar environme
   const socket = pilotSocket(dirs.state);
   expect(Buffer.byteLength(socket)).toBeLessThan(104);
   expect(socket).not.toBe(join(dailyProfile, "botling.sock"));
-  expect(sidecarSpec({
+  const spec = sidecarSpec({
     BOTLING_DATA_DIR: dailyProfile, BOTLING_SERVER_SOCKET: join(dailyProfile, "botling.sock"),
     BOTLING_PLUGIN_DEV_DIR: dailyProfile, BOTLING_ACCESS_JSON: "ignored",
     BOTLING_HTML_CHROMIUM: "/some/chromium",
     BOTLING_CORE_V5_NODE: "/some/node", NODE_OPTIONS: "--require=file", ELECTRON_RUN_AS_NODE: "1", PATH: "/bin",
-  }, "/checkout/core-v5", dirs)).toEqual({
+  }, "/checkout/core-v5", dirs);
+  expect(spec).toEqual({
     program: "/some/node", args: ["/checkout/core-v5/src/daemon.ts", "--desktop"], cwd: dirs.workspace,
-    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
+    env: { PATH: expect.any(String), BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
       BOTLING_HTML_CHROMIUM: "/some/chromium" },
   });
   expect(readFileSync(serverDb, "utf8")).toBe("sentinel");
+});
+
+it("adds GUI executable paths while preserving absolute PATH order and removing duplicates", () => {
+  const spec = sidecarSpec({ HOME: "/Users/pilot", PATH: ["/usr/bin", "relative", "/opt/homebrew/bin", "/usr/bin", ""].join(delimiter) },
+    "/checkout/core-v5", { state: "/state", workspace: "/workspace" });
+  const env: NodeJS.ProcessEnv = spec.env;
+  const paths = env.PATH?.split(delimiter) ?? [];
+  expect(paths.slice(0, 2)).toEqual(["/usr/bin", "/opt/homebrew/bin"]);
+  expect(paths).toEqual(expect.arrayContaining(["/Users/pilot/.local/bin", "/usr/local/bin", "/bin"]));
+  expect(paths.every((path) => path.startsWith("/"))).toBe(true);
+  expect(new Set(paths).size).toBe(paths.length);
 });
 
 it("rejects aliased, shared, relative and UTF-8 overlong state paths", () => {
@@ -200,6 +213,42 @@ async function wireFixture({
   client.subscribe((event) => events.push(event));
   return { client, events };
 }
+
+it("waits for the replacement core's fresh SSE ready before resolving restart and accepting requests", async () => {
+  const firstReady = deferred<void>();
+  const newDaemon = deferred<void>();
+  const newStream = deferred<ServerResponse>();
+  let generation = 0;
+  const path = pilotSocket(directory());
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1 });
+    if (req.url === "/api/events") {
+      if (generation === 1) return readyStream(res);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.flushHeaders();
+      newStream.resolve(res);
+      return;
+    }
+    json(res, [project]);
+  });
+  const client = new PilotSocket(path);
+  const pool = pilotConnections(() => localPilotConnection(client, () => ({
+    ready: ++generation === 1 ? Promise.resolve(true) : newDaemon.promise.then(() => true),
+    stop: async () => {},
+  })), (event) => { if (event.type === "ready") firstReady.resolve(); });
+  cleanups.push(pool.close);
+  pool.connect("local");
+  await firstReady.promise;
+  const restarted = vi.fn();
+  const restarting = pool.restartLocalSidecar(() => true).then(restarted);
+  newDaemon.resolve();
+  const res = await Promise.race([newStream.promise, restarting.then(() => { throw new Error("Core restart resolved before SSE"); })]);
+  expect(restarted).not.toHaveBeenCalled();
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
+  res.write("event: ready\ndata: {}\n\n");
+  await restarting;
+  await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: true, value: [project] });
+});
 
 it("refuses requests when a connected pilot's state directory becomes shared", async () => {
   const path = pilotSocket(directory());

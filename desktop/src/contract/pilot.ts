@@ -8,18 +8,23 @@ const frameDataFits = (value: unknown) => new TextEncoder().encode(JSON.stringif
 export const framePinTextFits = (text: string) => frameDataFits({ text });
 export const pilotMachineRequest = z.strictObject({ machineId: pilotId.default("local") });
 export type PilotMachine = { id: string; label: string };
-export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string; canRestartCore?: boolean };
+export type PilotShellNotice = "incomplete" | "boot-failed";
+export type PilotMachines = {
+  machines: PilotMachine[]; defaultMachine: string; canRestartCore?: boolean; shellNotice?: PilotShellNotice;
+};
 
 export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
-const effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export const pilotEfforts = z.enum(["low", "medium", "high", "xhigh", "max"]);
 const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,199}$/);
-const engineOptions = { model: modelId.optional(), effort: effort.optional() };
-export const pilotEngineModels = z.array(z.object({
-  id: modelId, name: z.string().min(1).max(200), efforts: z.array(effort).max(5),
-})).max(200).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
-export type PilotEngineModel = z.infer<typeof pilotEngineModels>[number];
-export type PilotEffort = z.infer<typeof effort>;
-export const pilotEngines = ["mock", "claude", "codex", "agy"] as const;
+const engineOptions = { model: modelId.optional(), effort: pilotEfforts.optional() };
+export const pilotEngineModel = z.object({
+  id: modelId, name: z.string().min(1).max(200), efforts: z.array(pilotEfforts).max(5),
+});
+export const pilotEngineModels = z.array(pilotEngineModel).max(200).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
+export type PilotEngineModel = z.infer<typeof pilotEngineModel>;
+export type PilotEffort = z.infer<typeof pilotEfforts>;
+export const pilotComposerEngines = ["claude", "codex", "agy"] as const;
+export const pilotEngines = ["mock", ...pilotComposerEngines] as const;
 const decision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reply"), version: pilotVersion, text }),
   z.strictObject({ kind: z.literal("approve"), version: pilotVersion, decision: z.enum(["allow", "deny"]) }),
