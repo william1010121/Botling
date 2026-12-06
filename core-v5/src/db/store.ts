@@ -6,7 +6,7 @@ import type { Database } from './init.ts'
 import { reservedBotId, systemBots } from './system-bots.ts'
 import type { Engine, EngineChoice } from '../engines/adapter.ts'
 import {
-  approvals, coordinatorTurns, frameRefs, idempotencyKeys, messageAttachments, messages, projects,
+  approvals, coordinatorTurns, engineUsage, frameRefs, idempotencyKeys, messageAttachments, messages, projects,
   pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workerMessages, workers,
 } from './schema.ts'
 
@@ -55,6 +55,17 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
     .orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
 }
 
+export function recordEngineUsage(db: Database,
+  { projectId, engine, model, role, timestamp, inputTokens, outputTokens,
+    cacheReadTokens, cacheWriteTokens, contextUsed, contextLimit }: typeof engineUsage.$inferSelect['data'] &
+    { projectId: string; engine: Engine }) {
+  const data = { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, contextUsed, contextLimit,
+    model, role, timestamp }
+  db.insert(engineUsage).values({ projectId, engine, data }).onConflictDoUpdate({
+    target: [engineUsage.projectId, engineUsage.engine], set: { data },
+  }).run()
+}
+
 const pageSize = 100
 const submitted = alias(coordinatorTurns, 'submitted')
 
@@ -100,7 +111,16 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       .where(eq(pluginTabs.projectId, project.id))
       .orderBy(pluginTabs.pluginId, pluginTabs.contribution).limit(128).all()
       .map((record) => ({ ...record, data: JSON.parse(record.data) })) : []
+    const telemetry = before === undefined
+      ? tx.select().from(engineUsage).where(eq(engineUsage.projectId, project.id)).all() : []
+    const ratios = telemetry.flatMap(({ engine, data: { contextUsed, contextLimit } }) =>
+      contextUsed !== undefined && contextUsed >= 0 && contextLimit && contextLimit > 0
+        ? [[engine, Math.min(1, contextUsed / contextLimit)] as const] : [])
     return {
+      ...telemetry.length && {
+        usageTelemetry: Object.fromEntries(telemetry.map(({ engine, data }) => [engine, data])),
+      },
+      ...ratios.length && { engineUsage: Object.fromEntries(ratios) },
       project: includeLocal ? project : { id: project.id, name: project.name, role: project.role },
       ...workerNotes.length && { workerNotes },
       ...tabs.length && { tabs },

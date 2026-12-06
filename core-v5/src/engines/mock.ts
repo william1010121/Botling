@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { EngineAdapter, EngineSession, SessionOptions, TurnResult } from './adapter.ts'
 
+import { withSystemContext } from './session.ts'
+
 type Execute = (prompt: string, signal: AbortSignal) => string | Promise<string>
 
 export class MockEngineAdapter implements EngineAdapter {
@@ -15,7 +17,8 @@ export class MockEngineAdapter implements EngineAdapter {
     return this.resume(randomUUID(), options)
   }
 
-  async resume(id: string, _options: SessionOptions): Promise<EngineSession> {
+  async resume(id: string, options: SessionOptions): Promise<EngineSession> {
+    const withContext = withSystemContext(options)
     let stopped = false
     let active: { controller: AbortController; done: Promise<TurnResult> } | undefined
     return {
@@ -27,7 +30,7 @@ export class MockEngineAdapter implements EngineAdapter {
         const done = Promise.resolve().then(async (): Promise<TurnResult> => {
           let result: TurnResult
           try {
-            const text = combined.aborted ? '' : await this.#execute(prompt, combined)
+            const text = combined.aborted ? '' : await this.#execute(withContext(prompt), combined)
             result = combined.aborted ? { status: 'interrupted' } : { status: 'completed', text }
           } catch {
             result = { status: combined.aborted ? 'interrupted' : 'failed' }

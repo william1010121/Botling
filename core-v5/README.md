@@ -232,8 +232,8 @@ preserves uncertain claims. Start only one scheduler against the imported worklo
 
 ### Scoped plugin host effects
 
-A plugin declares the capabilities it needs in its manifest, using `records`,
-`workers`, `events`, and `slots`. The local socket operator grants a subset to one
+A plugin declares the capabilities it needs in its manifest, such as `records`,
+`workers`, `events`, `slots`, `hooks`, and `workspace-fs`. The local socket operator grants a subset to one
 project and one active revision through POST `/api/bots/:id/plugin-grants`, with
 `{pluginId, revision, capabilities, workerScopes?}`. For `workers`, name the
 allowed execution scopes in `workerScopes`. Use an empty capability array to revoke.
@@ -268,6 +268,48 @@ returns and before its effects run.
   host-provided `projectId` and `requestId`. Receipts and effects commit together;
   replaying the request returns the previous result. Unregistered text uses the
   ordinary chat path.
+
+### Turn hooks and workspace files
+
+Declare `capabilities: ["hooks"]` and `hooks: [{"id":"beforeTurn"}]` in a
+manifest and export `hooks.beforeTurn` from the plugin entry. Each project
+grants hook access to the exact revision. The same grant enables a summary of
+the manifest's staged `guides` and `skills` paths. The coordinator and public
+workers dispatch hooks at their turn or job boundary. Plugin-owned worker
+transcripts stay in their original execution scope.
+
+- `beforeTurn({projectId, role, messageId?, workerId?, text})` may return
+  `promptPrefix`, `systemAppend` (or `systemPrompt`), and `hostEffects`.
+  Additions have a 16 KiB escaped UTF-8 budget per plugin and 32 KiB per turn.
+  Claude receives the addition as a plain SDK system prompt. Codex and ACP
+  sessions receive a separate context block in the first turn input.
+- `afterTurn({projectId, role, messageId?, workerId?, status, replyText?})` runs
+  after the result is saved. The reply is capped at 16 KiB.
+- `onUsage({projectId, role, engine, model?, timestamp, ...tokens})` runs on
+  each received usage event. Possible readings are `inputTokens`,
+  `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `contextUsed`, and
+  `contextLimit`. Agy's ACP `usage_update` supplies context readings.
+  The latest snapshot includes `usageTelemetry` per engine and calculates
+  Pilot's `engineUsage` fraction when the event includes a context limit.
+  `/api/events` signals the snapshot change through the existing project
+  invalidation. Hooks run with bounded execution time, and failures are isolated.
+
+For workspace file effects, declare and grant `workspace-fs`. Use an explicit
+project `cwd` and a project-relative path under the existing
+`.bot/plugins/<pluginId>/` directory for the calling plugin. The host
+refuses symlinks, hard links and non-regular files.
+
+- `{op: "fs.read", path, maxBytes?}` returns `{content, sha256}` for UTF-8
+  text or `null` for a missing file.
+- `{op: "fs.write", path, content, expectedSha256?}` returns `{sha256}`.
+  Pass the previously read hash for an optimistic update or `null` to require
+  a missing file. The host writes by same-directory atomic replacement.
+- Each read or write is limited to 64 KiB and runs as the sole effect in its
+  invocation. Use a frame command, MCP tool, or hook. A workspace effect is
+  refused inside a durable slash transaction.
+- A `beforeTurn` hook can return a single `fs.read` effect and then receive
+  its result array as the second argument on a continuation call. Return
+  the prompt additions from that call.
 
 ### Tier 1 pilot plugins
 

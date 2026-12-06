@@ -11,6 +11,7 @@ import { seedSystemBots } from './db/store.ts'
 import { engines as engineNames, type Engine, type EngineAdapter } from './engines/adapter.ts'
 import { engineRegistry } from './engines/registry.ts'
 import { EffectBroker } from './host/broker.ts'
+import { TurnHooks } from './host/hooks.ts'
 import { createApp } from './http/app.ts'
 import { Changes } from './http/events.ts'
 import { identifier } from './http/input.ts'
@@ -86,12 +87,14 @@ async function runDaemon(databasePath: string, socketPath: string,
   const surfaceAdapter = pilot && pilot !== true ? pilot.verifiedAdapter : undefined
   const workers = new WorkerManager(database.db, registry, changes.publish, {
     ...workerConcurrency, cwd, defaultEngine: defaultEngine ?? coordinatorEngine, mcp, ownerEngine: coordinatorEngine,
+    hooks: () => hooks,
     wakeOwner: (projectId) => coordinator && coordinator.schedule(projectId),
     surface: (owner) => surfaces && bindSurfaceWorker(surfaces, owner, (thread) =>
       visualTools(database.db, preview, changes.publishSurface, thread)), surfaceAdapter,
     surfaceChanged: changes.publishSurface })
   const broker = new EffectBroker(database.db, workers, changes, (identity) => plugins.current(identity))
   plugins.setBroker(broker)
+  const hooks = new TurnHooks(plugins, broker, database.db, changes.publish)
   const surfaces = pilot && new SurfaceRuntime(database.db, new SurfaceRegistry(database.db, plugins, broker),
     changes, workers, { engine: scopedEngine })
   workers.setPluginAuthority((owner) => owner.executionScope === surfaceWorkerScope
@@ -111,7 +114,7 @@ async function runDaemon(databasePath: string, socketPath: string,
       () => !closed && live() && botRole(projectId) === role, scopedTools && (() => scopedTools))
   }
   const coordinator = coordinatorEngine && new CoordinatorTurns(database.db, registry, changes.publish, {
-    engine: coordinatorEngine, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
+    engine: coordinatorEngine, hooks, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
     approve: (project, input) => workers.approve(project, input),
   })
   const routines = new Routines(database.db, changes.publish, {
@@ -128,8 +131,10 @@ async function runDaemon(databasePath: string, socketPath: string,
       try {
         const results = await Promise.allSettled([
           ...servers.map(closeListener), coordinator?.close(), workers.close(),
-          plugins.close(), routines.close(), preview.close(),
+          routines.close(), preview.close(),
         ])
+        await hooks.close()
+        await plugins.close()
         const failure = results.find((result) => result.status === 'rejected')
         if (failure) throw failure.reason
       } finally {

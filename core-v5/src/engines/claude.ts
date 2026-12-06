@@ -54,7 +54,9 @@ function translate(message: SDKMessage, turn: Active) {
       }
     }
   } else if (message.type === 'result') {
-    emit({ type: 'usage', inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens })
+    emit({ type: 'usage', inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens,
+      cacheReadTokens: message.usage.cache_read_input_tokens ?? undefined,
+      cacheWriteTokens: message.usage.cache_creation_input_tokens ?? undefined })
     if (message.subtype !== 'success' || message.is_error) {
       turn.result.resolve({ status: 'failed' })
     } else {
@@ -116,6 +118,7 @@ export class ClaudeAdapter implements EngineAdapter {
           options.permissionMode === 'workspace-write' ? 'acceptEdits' : 'default',
         allowDangerouslySkipPermissions: options.permissionMode === 'full',
         settingSources: [],
+        systemPrompt: options.systemAppend,
         disallowedTools: ['Agent', 'Task'],
         strictMcpConfig: true,
         mcpServers: options.mcp ? { botling: {

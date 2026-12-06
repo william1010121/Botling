@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { identifier, workerInput } from '../http/input.ts'
 import { capabilities, pluginId } from '../plugins/manifest.ts'
+import { workspaceFileLimit } from './workspace-fs.ts'
 
 const key = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 const version = z.int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
@@ -11,7 +12,17 @@ const frame = { ...slot, slot: z.enum(['chatCards', 'pinItems']), id: identifier
 export const byteBudget = (value: unknown, limit: number) => Buffer.byteLength(JSON.stringify(value)) <= limit
 const data = z.json().refine((value) => byteBudget(value, 2048))
 const value = z.json().refine((value) => byteBudget(value, 8192))
+const path = z.string().min(1).max(512)
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
+export const fsRead = z.strictObject({
+  op: z.literal('fs.read'), path, maxBytes: z.int().min(1).max(workspaceFileLimit).optional(),
+})
+const fsWrite = z.strictObject({
+  op: z.literal('fs.write'), path, content: z.string().max(workspaceFileLimit),
+  expectedSha256: sha256.nullable().optional(),
+})
 const effect = z.discriminatedUnion('op', [
+  fsRead, fsWrite,
   z.strictObject({ op: z.literal('records.get'), key }),
   z.strictObject({ op: z.literal('records.list'), before: key.optional() }),
   z.strictObject({ op: z.literal('records.put'), ...record, value }),

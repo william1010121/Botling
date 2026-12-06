@@ -108,7 +108,9 @@ export function resolvePlugin(id: string, { root, dir }: { root: string; dir: st
   if ([...guides, ...skills, ...(entry ? [entry] : [])].some((file) => !files.has(file))) {
     throw new Error('Plugin manifest references a missing file')
   }
-  if ((manifest.commands.length || manifest.mcp.tools.length) && !entry) throw new Error('Plugin entry is missing')
+  if ((manifest.commands.length || manifest.mcp.tools.length || manifest.hooks.length) && !entry) {
+    throw new Error('Plugin entry is missing')
+  }
   const publicFiles = new Map<string, Buffer>()
   const privateFiles = new Set([...guides, ...skills, entry, 'manifest.json'])
   const commands = new Set(manifest.commands.map(({ id }) => id))

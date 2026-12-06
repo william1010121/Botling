@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { efforts, type EngineAdapter, type EngineEvent, type EngineModel, type SessionOptions } from './adapter.ts'
 import { openProcess, processGroup } from './process.ts'
-import { approved, session } from './session.ts'
+import { approved, session, withSystemContext } from './session.ts'
 
 const modelOption = (option: SessionConfigOption) => option.category === 'model' || option.id === 'model'
 const effortOption = (option: SessionConfigOption) =>
@@ -115,6 +115,8 @@ export class AgyAdapter implements EngineAdapter {
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
           turn.text += update.content.text
           turn.emit({ type: 'textDelta', text: update.content.text })
+        } else if (update.sessionUpdate === 'usage_update') {
+          turn.emit({ type: 'usage', contextUsed: update.used, contextLimit: update.size })
         } else if (update.sessionUpdate === 'tool_call') {
           turn.tools.set(update.toolCallId, update.title)
           turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'started' })
@@ -171,10 +173,12 @@ export class AgyAdapter implements EngineAdapter {
       return id
     })
 
+    const withContext = withSystemContext(options)
     return session(sessionId, async (prompt, emit, signal, attachments) => {
       const turn: Active = { emit, signal, tools: new Map(), text: '' }
       active = turn
       try {
+        prompt = withContext(prompt)
         const blocks: ContentBlock[] = prompt ? [{ type: 'text', text: prompt }] : []
         for (const [index, file] of attachments.entries()) {
           const mime = imageMime(file.mimeType)

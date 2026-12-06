@@ -6,12 +6,13 @@ import { build, type Loader } from 'esbuild'
 import { z } from 'zod'
 import { EffectDenied } from '../host/errors.ts'
 import type { Tool, ToolContext } from '../mcp/tools.ts'
-import { pluginId } from './manifest.ts'
+import { hookEvent, pluginId, type HookEvent } from './manifest.ts'
 import type { Snapshot } from './resolve.ts'
 
 const runner = fileURLToPath(new URL('./runner.mjs', import.meta.url))
 const loaders = new Map<string, Loader>([['.ts', 'ts'], ['.js', 'js'], ['.mjs', 'js'], ['.json', 'json']])
 const descriptor = z.strictObject({
+  hooks: z.array(z.tuple([hookEvent, z.literal(true)])).max(3),
   commands: z.array(z.tuple([pluginId, z.literal(true)])).max(128),
   tools: z.array(z.tuple([pluginId, z.strictObject({
     description: z.string().min(1).max(1024),
@@ -25,13 +26,15 @@ export type FrameScope = Readonly<{
   projectId: string; requestId?: string; instance?: string; data?: unknown
 }>
 type Request = { kind: 'describe' } | { kind: 'command'; id: string; input: unknown; scope?: FrameScope } |
-  { kind: 'tool'; id: string; input: unknown; context: ToolContext }
+  { kind: 'tool'; id: string; input: unknown; context: ToolContext } |
+  { kind: 'hook'; id: HookEvent; input: unknown; effects?: readonly unknown[] }
 
 function run(bundle: string, request: Request): Promise<unknown> {
   const payload = JSON.stringify({ bundle, request })
   return new Promise((resolve, reject) => {
     const child = execFile(process.execPath, ['--permission', '--allow-fs-read=' + runner, runner],
-      { env: {}, timeout: 4_000, killSignal: 'SIGKILL', maxBuffer: 512 * 1024 }, (error, stdout) => {
+      { env: {}, timeout: request.kind === 'hook' ? 1_500 : 4_000, killSignal: 'SIGKILL', maxBuffer: 512 * 1024 },
+      (error, stdout) => {
         try {
           if (error) throw error
           resolve(JSON.parse(stdout).value)
@@ -80,7 +83,9 @@ export async function buildCandidate(entry: string, files: Snapshot['files'], li
   const tools = new Map<string, Tool>(exported.tools.map(([id, tool]) => [id, {
     ...tool, invoke: (input, context) => run(bundle, { kind: 'tool', id, input, context }),
   }]))
-  return { commands, tools }
+  const hooks = new Map(exported.hooks.map(([id]) => [id, (input: unknown, effects?: readonly unknown[]) =>
+    run(bundle, { kind: 'hook', id, input, effects })]))
+  return { commands, tools, hooks }
 }
 
 export function watchDev(path: string, reload: () => void, onFailure: () => void) {

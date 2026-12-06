@@ -10,6 +10,7 @@ import { EffectConflict, EffectDenied, EffectLimit } from './errors.ts'
 import { byteBudget, envelope, type Effect, type grantInput } from './input.ts'
 import { records } from './records.ts'
 import { slots } from './slots.ts'
+import { workspaceFile } from './workspace-fs.ts'
 
 type Grant = typeof pluginGrants.$inferSelect
 type UI = Parameters<typeof slots>[2]
@@ -100,6 +101,12 @@ export class EffectBroker {
       grant.capabilities.includes('workers') && !!this.#active(owner)?.capabilities?.includes('workers')
   }
 
+  hookAuthority(scope: Scope) {
+    const grant = this.#grant(scope)
+    if (!grant?.capabilities.includes('hooks') || !this.#active(scope)?.capabilities?.includes('hooks')) return
+    return () => !!this.#active(scope)?.capabilities?.includes('hooks') && this.#grant(scope)?.epoch === grant.epoch
+  }
+
   subscription(scope: Scope) {
     const grant = this.#grant(scope)
     if (!grant?.capabilities.includes('events') || !this.#active(scope)?.capabilities?.includes('events')) {
@@ -129,6 +136,9 @@ export class EffectBroker {
     const prior = slash && this.replay(projectId, slash)
     if (prior) return prior.result
     const grant = declares.length ? this.#grant(invocation) : undefined
+    const projectRow = () => this.#db.select({ cwd: projects.cwd }).from(projects)
+      .where(eq(projects.id, projectId)).get()
+    const workspace = declares.includes('workspace-fs') ? projectRow()?.cwd : undefined
     const key = JSON.stringify([projectId, pluginId])
     if (declares.length || slash) this.#take(key)
     let output: unknown
@@ -137,7 +147,8 @@ export class EffectBroker {
     } finally {
       if (declares.length || slash) this.#running--
     }
-    if (!live() || !this.#db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get()) {
+    const project = projectRow()
+    if (!live() || !project) {
       throw new EffectDenied()
     }
     const hasEffects = !!output && typeof output === 'object' && Object.hasOwn(output, 'hostEffects')
@@ -147,13 +158,28 @@ export class EffectBroker {
 
     const request = hasEffects ? envelope.safeParse(output) : undefined
     if (request && (!grant || grant.epoch !== this.#grant(invocation)?.epoch)) throw new EffectDenied()
-    if (request && (!request.success || !byteBudget(request.data, 32 * 1024))) throw new EffectLimit()
+    if (request && !request.success) throw new EffectLimit()
     const effects = request?.data?.hostEffects ?? []
     for (const effect of effects) {
-      const capability = effect.op.split('.')[0]
-      if (!declares.includes(capability) || !grant?.capabilities.includes(capability)) throw new EffectDenied()
-      if ('scope' in effect && !grant.workerScopes.includes(effect.scope)) throw new EffectDenied()
+      const capability = effect.op.startsWith('fs.') ? 'workspace-fs' : effect.op.split('.')[0]
+      if (!declares.includes(capability) || !grant?.capabilities.includes(capability) ||
+          !this.#active(invocation)?.capabilities?.includes(capability)) throw new EffectDenied()
+      if ('scope' in effect && !grant?.workerScopes.includes(effect.scope)) throw new EffectDenied()
     }
+    if (effects.some((effect) => effect.op.startsWith('fs.'))) {
+      const [effect] = effects
+      // Files cannot take part in a SQLite transaction or a durable slash receipt.
+      if (slash || effects.length !== 1 || (effect.op !== 'fs.read' && effect.op !== 'fs.write')) {
+        throw new EffectDenied()
+      }
+      const value = request?.data?.value ?? null
+      if (!byteBudget(value, 8 * 1024)) throw new EffectLimit()
+      if (!workspace || workspace !== project.cwd) throw new EffectDenied()
+      const response = workspaceFile(workspace, pluginId, effect)
+      if (effect.op === 'fs.write') this.#changes.publish(projectId, pluginId)
+      return { value, effects: [response] }
+    }
+    if (request && !byteBudget(request.data, 32 * 1024)) throw new EffectLimit()
 
     const cancel: string[] = []
     const result = this.#db.transaction((tx) => {
@@ -179,6 +205,7 @@ export class EffectBroker {
 
   #execute(tx: Transaction, scope: Invocation, grant: Grant, effect: Effect, cancel: string[]): unknown {
     switch (effect.op) {
+      case 'fs.read': case 'fs.write': throw new EffectDenied()
       case 'records.get': case 'records.list': case 'records.put': case 'records.remove':
         return records(tx, { projectId: scope.projectId, pluginId: scope.pluginId }, effect)
       case 'slots.getTab': case 'slots.setTab': case 'slots.putFrame': case 'slots.removeFrame': case 'slots.getFrame':
