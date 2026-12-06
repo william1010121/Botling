@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { z } from 'zod'
+import { reservedBotId } from '../../db/system-bots.ts'
 import { identifier } from '../input.ts'
 
 export const accessConfig = z.strictObject({
@@ -42,7 +43,7 @@ export function cloudflareAccess(input: AccessConfig, keys?: JWTVerifyGetKey): A
 
 export function canRead(principal: Principal, projectId: string) {
   return principal.kind === 'local' ||
-    (Date.now() < principal.expiresAt && principal.grant.projectIds.includes(projectId))
+    (!reservedBotId(projectId) && Date.now() < principal.expiresAt && principal.grant.projectIds.includes(projectId))
 }
 
 export function canAct(principal: Principal, projectId: string, permission: 'reply' | 'approve') {

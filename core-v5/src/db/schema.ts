@@ -4,6 +4,7 @@ import { engines } from '../engines/adapter.ts'
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
   name: text().notNull(),
+  role: text({ enum: ['main', 'maintainer', 'project'] }).notNull().default('project'),
 })
 
 export const workers = sqliteTable('workers', {

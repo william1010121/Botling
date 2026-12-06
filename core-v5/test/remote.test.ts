@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/db/init.ts'
 import { approvals, messages, projects, workers as workerRows } from '../src/db/schema.ts'
+import { seedSystemBots } from '../src/db/store.ts'
 import { engineRegistry } from '../src/engines/registry.ts'
 import { createApp } from '../src/http/app.ts'
 import { Changes } from '../src/http/events.ts'
@@ -23,7 +24,7 @@ function fixture() {
   cleanups.push(() => workers.close())
   const permissions = new Map<string, ('reply' | 'approve')[]>([
     ['reader', []], ['phone', ['reply', 'approve']], ['other', ['reply', 'approve']],
-    ['empty', ['reply', 'approve']], ['reply-only', ['reply']], ['approve-only', ['approve']],
+    ['empty', ['reply', 'approve']], ['reserved', ['reply', 'approve']], ['reply-only', ['reply']], ['approve-only', ['approve']],
   ])
   let authenticated = true
   const access: AccessVerifier = async (token) => {
@@ -32,7 +33,8 @@ function fixture() {
     const subject = token
     return { kind: 'remote', actor: 'access:' + subject, expiresAt: Date.now() + 60_000, grant: {
       subject,
-      projectIds: subject === 'other' ? ['other'] : subject === 'empty' ? ['missing'] : ['demo', 'extra'],
+      projectIds: subject === 'reserved' ? ['main', 'maintainer'] : subject === 'other' ? ['other'] :
+        subject === 'empty' ? ['missing'] : ['demo', 'extra'],
       permissions: granted,
     } }
   }
@@ -72,15 +74,33 @@ test('bot list returns only granted projects and computes their own summaries an
   expect((await list('invalid')).status).toBe(401)
   const reader = await list('reader')
   expect(reader.headers.get('cache-control')).toBe('no-store')
-  const demo = { id: 'demo', name: 'Demo', latestMessage: '字'.repeat(160), activeWorkers: 2, pendingApprovals: 1 }
-  const extra = { id: 'extra', name: 'Extra', latestMessage: null, activeWorkers: 0, pendingApprovals: 0 }
+  const demo = {
+    id: 'demo', name: 'Demo', role: 'project', latestMessage: '字'.repeat(160), activeWorkers: 2, pendingApprovals: 1,
+  }
+  const extra = { id: 'extra', name: 'Extra', role: 'project', latestMessage: null, activeWorkers: 0, pendingApprovals: 0 }
   const other = {
-    id: 'other', name: 'Private', latestMessage: 'private message', activeWorkers: 1, pendingApprovals: 1,
+    id: 'other', name: 'Private', role: 'project', latestMessage: 'private message', activeWorkers: 1, pendingApprovals: 1,
   }
   expect(await reader.json()).toEqual([demo, extra])
   expect(await (await list('other')).json()).toEqual([other])
   expect(await (await list('empty')).json()).toEqual([])
   expect(await (await request('/api/bots', undefined, undefined, 'socket')).json()).toEqual([demo, extra, other])
+})
+
+test('remote project grants cannot expose or send messages to system bots', async () => {
+  const { db, request } = fixture()
+  seedSystemBots(db)
+  expect(await (await request('/api/bots', 'reserved')).json()).toEqual([])
+  for (const id of ['main', 'maintainer']) {
+    const snapshot = '/api/bots/' + id + '/snapshot'
+    expect((await request(snapshot, undefined, undefined, 'socket')).status).toBe(200)
+    expect((await request(snapshot, 'reserved')).status).toBe(404)
+    const message = await request('/api/bots/' + id + '/messages', 'reserved', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'remote', text: 'Send' }),
+    })
+    expect(message.status).toBe(404)
+  }
 })
 
 test('snapshot paginates the authorized project by an exclusive message id', async () => {

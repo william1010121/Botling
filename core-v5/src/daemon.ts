@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { CoordinatorTurns } from './coordinator/turns.ts'
 import { openDatabase, tryLockState } from './db/init.ts'
 import { projects } from './db/schema.ts'
+import { seedSystemBots } from './db/store.ts'
 import { engines as engineNames, type Engine, type EngineAdapter } from './engines/adapter.ts'
 import { engineRegistry } from './engines/registry.ts'
 import { EffectBroker } from './host/broker.ts'
@@ -17,6 +18,7 @@ import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUs
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
 import { builtinTools } from './mcp/builtin.ts'
 import { BotlingMcp } from './mcp/server.ts'
+import { systemTools } from './mcp/system.ts'
 import { pluginCli } from './plugins/cli.ts'
 import { PluginHost } from './plugins/host.ts'
 import type { PluginRoots } from './plugins/resolve.ts'
@@ -94,10 +96,16 @@ async function runDaemon(databasePath: string, socketPath: string,
   const tools = new Map([...builtinTools(workers), ...visualTools(database.db, preview, changes.publish)])
   if (surfaces) for (const [id, tool] of chatSurfaceTools(surfaces)) tools.set(id, tool)
   let closed: Promise<void> | undefined
+  const system = systemTools(database.db, plugins, changes.publish)
+  const botRole = (id: string) => database.db.select({ role: projects.role }).from(projects)
+    .where(eq(projects.id, id)).get()?.role
   function coordinatorMcp(projectId: string, live = () => true, messageId?: number) {
-    return mcp.issue({ role: 'coordinator', projectId, messageId }, () =>
-      !closed && live() && !!database.db.select({ id: projects.id }).from(projects)
-        .where(eq(projects.id, projectId)).get())
+    const role = botRole(projectId)
+    if (role !== 'project' && role !== 'main' && role !== 'maintainer') throw new Error('MCP scope unavailable')
+    const scopedTools = role === 'main' ? system.main : role === 'maintainer' ? system.maintainer : undefined
+    if (scopedTools && projectId !== role) throw new Error('MCP scope unavailable')
+    return mcp.issue({ role: 'coordinator', projectId, messageId },
+      () => !closed && live() && botRole(projectId) === role, scopedTools && (() => scopedTools))
   }
   const coordinator = coordinatorEngine && new CoordinatorTurns(database.db, registry, changes.publish, {
     engine: coordinatorEngine, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
@@ -127,6 +135,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     })()
   }
   try {
+    seedSystemBots(database.db)
     const stateDir = dirname(databasePath)
     const warn = () => console.error('Plugin reload rejected one or more candidates')
     const { rejected } = await plugins.start({

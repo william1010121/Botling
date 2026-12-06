@@ -11,7 +11,7 @@ import type { Database } from '../db/init.ts'
 import type { EffectBroker } from '../host/broker.ts'
 import type { Routines } from '../routines/service.ts'
 import { approvals, projects } from '../db/schema.ts'
-import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
+import { createProject, listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
 import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { dispatchFrame, frameAsset, frameCall, frameRecord, removeFrameRecord, saveFrameRecord } from './frames.ts'
@@ -83,10 +83,11 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   app.post('/api/bots', async (c) => {
     local(c)
     const input = await body(c, projectInput)
-    const row = db.insert(projects).values(input).onConflictDoNothing().returning().get()
-    if (!row) throw new HTTPException(409)
-    changes.publish(row.id)
-    return c.json(row, 201)
+    const result = createProject(db, input)
+    if (result.status === 'reserved') return c.json({ error: 'reserved_bot_id' }, 409)
+    if (result.status === 'conflict') throw new HTTPException(409)
+    changes.publish(result.project.id)
+    return c.json(result.project, 201)
   })
 
   app.get('/api/bots/:id/snapshot', (c) => {

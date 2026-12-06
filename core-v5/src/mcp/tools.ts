@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { Role } from '../engines/adapter.ts'
 
+export const pluginAdminTools = { status: 'plugins_status', reload: 'plugins_reload' } as const
+
 export type ToolContext = Readonly<{ projectId: string; role: Role; workerId?: string; messageId?: number }>
 
 export type Tool = Readonly<{

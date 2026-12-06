@@ -2,7 +2,7 @@
 // open one its workers (state mark, name over state) and its workflows as jobs (a dot per step, opened to list them).
 // The workflows are the Surface OS' own: Research OS workstreams, Design Duel sessions, Routines. A click on one opens
 // that Surface with the entity as the thread scope. Class names and sizes are the app's (styles/04, 07).
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { pilotSnapshot, type pilotBots, type PilotTarget } from "../../contract/pilot";
 import {
@@ -168,6 +168,10 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
   bots: Bots; selected?: string; workers: Worker[]; route: SurfaceRoute; connection: SurfaceConnection; surfaces: boolean;
   select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode;
 }) {
+  const main = bots.filter(({ role }) => role === "main");
+  const maintainers = bots.filter(({ role }) => role === "maintainer");
+  const projects = bots.filter(({ role }) => role === undefined || role === "project");
+  const systemCount = main.length + maintainers.length;
   const others = useOtherWorkers(bots, selected, connection);
   const jobs = useJobs(selected ?? "", { ...connection, online: connection.online && surfaces && !!selected });
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -175,42 +179,49 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
   const listOf = (id: string) => id === selected ? workers : others.get(id) ?? [];
   return <>
     <div className="rail-top-row"><span className="rail-mark" aria-hidden="true"><Icon name="sparkles" size={14} /></span><strong>Botling</strong></div>
-    <div className="rail-section">專案</div>
-    <nav className="bots" aria-label="專案">
-      {!bots.length && <p className="empty-note rail-empty">{connection.online ? "還沒有專案。" : "等待連線…"}</p>}
-      {bots.map(({ id, name }) => {
+    <nav className="bots" aria-label="Bot 與專案">
+      {[...main, ...maintainers, ...projects].map(({ id, name, role }, index) => {
+        const icon = role === "main" ? "sparkles" : role === "maintainer" ? "gear" : undefined;
         const isSelected = id === selected;
         const list = listOf(id);
         const running = list.filter((w) => w.status === "running").length;
         const count = list.length + (isSelected ? jobs.reduce((n, job) => n + job.members.filter((m) => m.mark === "running").length, 0) : 0);
         const showList = isSelected ? !folded.has(id) : folded.has("+" + id);
-        return <div className="bot-entry" key={id}>
-          <div className={`bot-row-wrap${count ? " has-workers" : ""}`}>
-            <button type="button" className={`bot-row${isSelected ? " selected" : ""}${running ? " busy" : ""}`} aria-current={isSelected ? "page" : undefined}
-              onClick={() => select(id)} title={name}>
-              <img className="bot-avatar" src={faceOf(id)} alt="" />
-              <span className="bot-name main">{name}</span>
-            </button>
-            {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}
-              title={showList ? "收合 worker 與 workflow" : "展開 worker 與 workflow"}
-              onClick={() => setFolded((prior) => {
-                const next = new Set(prior);
-                const key = isSelected ? id : "+" + id;
-                if (next.has(key)) next.delete(key); else next.add(key);
-                return next;
-              })}>
-              <Icon name="workflow" size={11} /><span className="rail-wk-count">{count}</span>
-              <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
-            </button>}
+        return <Fragment key={id}>
+          {index === systemCount && <div className="rail-section">專案</div>}
+          <div className="bot-entry">
+            <div className={`bot-row-wrap${count ? " has-workers" : ""}`}>
+              <button type="button" className={`bot-row${isSelected ? " selected" : ""}${running ? " busy" : ""}`} aria-current={isSelected ? "page" : undefined}
+                onClick={() => select(id)} title={name}>
+                {icon ? <span className="rail-mark bot-avatar" aria-hidden="true"><Icon name={icon} size={12} /></span>
+                  : <img className="bot-avatar" src={faceOf(id)} alt="" />}
+                <span className="bot-name main">{name}</span>
+              </button>
+              {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}
+                title={showList ? "收合 worker 與 workflow" : "展開 worker 與 workflow"}
+                onClick={() => setFolded((prior) => {
+                  const next = new Set(prior);
+                  const key = isSelected ? id : "+" + id;
+                  if (next.has(key)) next.delete(key); else next.add(key);
+                  return next;
+                })}>
+                <Icon name="workflow" size={11} /><span className="rail-wk-count">{count}</span>
+                <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
+              </button>}
+            </div>
+            {showList && <div className="rail-wk" data-bot={id}>
+              {list.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => select(id)} />)}
+              {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
+                open={jobOpen[job.key] ?? route.surfaceId === job.surfaceId}
+                toggle={() => setJobOpen({ ...jobOpen, [job.key]: !(jobOpen[job.key] ?? route.surfaceId === job.surfaceId) })} />)}
+            </div>}
           </div>
-          {showList && <div className="rail-wk" data-bot={id}>
-            {list.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => select(id)} />)}
-            {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
-              open={jobOpen[job.key] ?? route.surfaceId === job.surfaceId}
-              toggle={() => setJobOpen({ ...jobOpen, [job.key]: !(jobOpen[job.key] ?? route.surfaceId === job.surfaceId) })} />)}
-          </div>}
-        </div>;
+        </Fragment>;
       })}
+      {!projects.length && <>
+        <div className="rail-section">專案</div>
+        <p className="empty-note rail-empty">{connection.online ? "還沒有專案。" : "等待連線…"}</p>
+      </>}
     </nav>
     <div className="rail-foot">{footer}</div>
   </>;

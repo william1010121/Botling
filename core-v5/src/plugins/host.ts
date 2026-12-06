@@ -2,7 +2,7 @@ import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { EffectDenied } from '../host/errors.ts'
 import type { EffectBroker, Identity } from '../host/broker.ts'
-import type { Tool } from '../mcp/tools.ts'
+import { pluginAdminTools, type Tool } from '../mcp/tools.ts'
 import { validateSurface } from '../surfaces/declaration.ts'
 import { buildCandidate, watchDev, type FrameScope } from './dev.ts'
 import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
@@ -68,13 +68,14 @@ export class PluginHost {
     if (this.#staging) rmSync(this.#staging, { recursive: true, force: true })
   }
 
-  reload() {
-    const pending = this.#queue.then(() => this.#reload())
+  reload(live = () => true) {
+    const pending = this.#queue.then(() => this.#reload(live))
     this.#queue = pending.catch(() => {})
     return pending
   }
 
-  async #reload() {
+  async #reload(live: () => boolean) {
+    if (!live()) throw new EffectDenied()
     if (this.#closed || !this.#staging) throw new Error('Plugin discovery unavailable')
     const candidates = scan(this.#roots)
     const remaining = new Map(this.#active)
@@ -85,24 +86,27 @@ export class PluginHost {
     const rejected: string[] = []
     for (const [id, path] of candidates) {
       if (this.#closed) break
+      if (!live()) throw new EffectDenied()
       try {
         if (this.#revisions.has(id) && !this.#disk.has(id)) throw new Error('Plugin ID already registered')
         const snapshot = resolvePlugin(id, path)
         if (this.#active.get(id)?.manifest.revision === snapshot.revision) continue
         const previous = this.#revisions.get(id)?.get(snapshot.revision)
         if (previous) this.activate(id, snapshot.revision)
-        else await this.#install(snapshot, this.#staging)
+        else await this.#install(snapshot, this.#staging, live)
         this.#disk.add(id)
-      } catch {
+      } catch (error) {
+        if (error instanceof EffectDenied) throw error
         rejected.push(id)
       }
     }
     return { rejected }
   }
 
-  async #install({ manifest, revision, files, publicFiles }: Snapshot, staging: string) {
+  async #install({ manifest, revision, files, publicFiles }: Snapshot, staging: string, live: () => boolean) {
     const { entry, guides, skills, ...metadata } = manifest
-    const handlers = entry ? await buildCandidate(entry, files) : { commands: new Map(), tools: new Map() }
+    const handlers = entry ? await buildCandidate(entry, files, live) : { commands: new Map(), tools: new Map() }
+    if (!live()) throw new EffectDenied()
     if (this.#closed) throw new Error('Plugin host closed')
     if (this.#revisions.has(manifest.pluginId) && !this.#disk.has(manifest.pluginId)) {
       throw new Error('Plugin ID already registered')
@@ -228,7 +232,8 @@ export class PluginHost {
           registered.add(key)
           if (slot === 'mcp.tools') {
             const handler = toolHandlers.get(id)
-            if (id.startsWith('app_') || id === 'html_preview' || id === 'html_render' || !handler) {
+            if (id.startsWith('app_') || id === 'html_preview' || id === 'html_render' ||
+                id === pluginAdminTools.status || id === pluginAdminTools.reload || !handler) {
               throw new Error('Invalid plugin tool registration')
             }
             if (manifest.surface?.allowedToolsByRole.worker.includes(id)) {

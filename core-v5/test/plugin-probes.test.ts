@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
+import { EffectDenied } from '../src/host/errors.ts'
 import { buildCandidate } from '../src/plugins/dev.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 
@@ -151,7 +152,7 @@ test('accepts 512 KiB of runner stdout and rejects one byte more', async () => {
 test('accepts a 4 MiB bundle and rejects one byte more', async () => {
   const entry = 'index.js'
   const files = (length: number) => new Map([[entry, Buffer.from('export const padding = "' + 'x'.repeat(length) + '"')]])
-  await buildCandidate(entry, files(1))
+  await buildCandidate(entry, files(1), () => true)
   // Measure the compiler's wrapper with the same source shape, so its formatting can vary.
   const measureBundle = async () => {
     const call = buildCalls.mock.results.at(-1)
@@ -162,10 +163,23 @@ test('accepts a 4 MiB bundle and rejects one byte more', async () => {
   }
   const length = sourceLimit - (await measureBundle() - 1)
 
-  await buildCandidate(entry, files(length))
+  await buildCandidate(entry, files(length), () => true)
   expect(await measureBundle()).toBe(sourceLimit)
-  await expect(buildCandidate(entry, files(length + 1))).rejects.toThrow('Plugin bundle exceeds its size limit')
+  await expect(buildCandidate(entry, files(length + 1), () => true)).rejects.toThrow('Plugin bundle exceeds its size limit')
   expect(await measureBundle()).toBe(sourceLimit + 1)
+})
+
+test('refuses to run a compiled plugin descriptor after reload authority expires', async () => {
+  let live = true
+  const actual = await vi.importActual<typeof import('esbuild')>('esbuild')
+  buildCalls.mockImplementationOnce(async (options) => {
+    const output = await actual.build(options)
+    live = false
+    return output
+  })
+  const entry = 'index.js'
+  const files = new Map([[entry, Buffer.from('export const commands = {}')]])
+  await expect(buildCandidate(entry, files, () => live)).rejects.toBeInstanceOf(EffectDenied)
 })
 
 test('rejects 1025 watch directories including the dev root', async () => {

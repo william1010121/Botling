@@ -4,6 +4,7 @@ import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Loader } from 'esbuild'
 import { z } from 'zod'
+import { EffectDenied } from '../host/errors.ts'
 import type { Tool, ToolContext } from '../mcp/tools.ts'
 import { pluginId } from './manifest.ts'
 import type { Snapshot } from './resolve.ts'
@@ -43,7 +44,7 @@ function run(bundle: string, request: Request): Promise<unknown> {
   })
 }
 
-export async function buildCandidate(entry: string, files: Snapshot['files']) {
+export async function buildCandidate(entry: string, files: Snapshot['files'], live: () => boolean) {
   const result = await build({
     entryPoints: [entry], bundle: true, write: false, logLevel: 'silent', tsconfigRaw: {},
     format: 'iife', globalName: 'botlingPlugin', platform: 'neutral', target: 'es2024',
@@ -72,6 +73,7 @@ export async function buildCandidate(entry: string, files: Snapshot['files']) {
   })
   const bundle = result.outputFiles[0].text
   if (Buffer.byteLength(bundle) > 4 * 1024 * 1024) throw new Error('Plugin bundle exceeds its size limit')
+  if (!live()) throw new EffectDenied()
   const exported = descriptor.parse(await run(bundle, { kind: 'describe' }))
   const commands = new Map(exported.commands.map(([id]) => [id, (input: unknown, scope?: FrameScope) =>
     run(bundle, { kind: 'command', id, input, scope })]))

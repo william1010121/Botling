@@ -2,12 +2,14 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PilotBridge, PilotApproval, PilotEvent, PilotInput, PilotMachineEvent, PilotResult } from "../../src/contract/pilot";
+import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
+  type PilotInput, type PilotMachineEvent, type PilotResult } from "../../src/contract/pilot";
 import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
 import type { SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { PilotActions } from "../../src/renderer/pilot/actions";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
+import { PilotRail } from "../../src/renderer/pilot/rail";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
 import { eventBadge, readRoute, routeHash } from "../../src/renderer/pilot/surface-data";
 import { ThreadDrawer } from "../../src/renderer/pilot/thread";
@@ -269,4 +271,29 @@ it("preserves engine reply drafts and retries the same denied choice with Surfac
   expect(host.querySelector("textarea")?.value).toBe("Continue");
   await act(async () => button("回覆").click());
   expect(commands.at(-1)).toEqual({ type: "decide", id: "reply", decision: { kind: "reply", version: 2, text: "Continue" } });
+});
+
+
+it("pins the system bots above project rows with distinct icons and keeps older roleless rows selectable", async () => {
+  const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
+  const select = vi.fn();
+  const bots = pilotBots.parse([
+    { id: "legacy", name: "Existing project" },
+    { id: "maintainer", name: "Maintainer", role: "maintainer" },
+    { id: "project", name: "Another project", role: "project" },
+    { id: "main", name: "Main bot", role: "main" },
+  ]);
+  await render(createElement(PilotRail, {
+    bots, selected: "main", workers: [], route: { projectId: "main", surfaceId: "chat" },
+    connection: { online: false, revision: 0 }, surfaces: false, select, openTarget: vi.fn(), footer: null,
+  }));
+  const rows = [...host.querySelectorAll<HTMLButtonElement>(".bot-row")];
+  expect(rows.map((row) => row.textContent)).toEqual(["Main bot", "Maintainer", "Existing project", "Another project"]);
+  const icons = rows.slice(0, 2).map((row) => row.querySelector(".bot-avatar svg path")?.getAttribute("d"));
+  expect(icons.every(Boolean)).toBe(true);
+  expect(icons[0]).not.toBe(icons[1]);
+  expect(rows[0].getAttribute("aria-current")).toBe("page");
+  expect(rows[2].querySelector("img")).toBeTruthy();
+  await act(async () => { rows[1].click(); rows[2].click(); });
+  expect(select.mock.calls).toEqual([["maintainer"], ["legacy"]]);
 });

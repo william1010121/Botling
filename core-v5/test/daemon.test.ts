@@ -241,7 +241,9 @@ test('serves desktop capabilities and persistent writes on the Unix socket with 
   expect(await socket(desktop, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1 } })
   expect((await http(daily, '/api/capabilities')).status).toBe(404)
   expect(await socket(desktop, '/api/bots', { id: 'demo', name: 'Pilot' })).toMatchObject({ status: 201 })
-  expect(await socket(daily, '/api/bots')).toEqual({ status: 200, body: [] })
+  expect(await socket(daily, '/api/bots')).toMatchObject({
+    status: 200, body: [{ id: 'main' }, { id: 'maintainer' }],
+  })
   const input = { requestId: '__proto__', text: '\u0001'.repeat(8192) }
   const original = await socket(desktop, bot + '/messages', input)
   expect(original.status).toBe(201)
@@ -318,7 +320,9 @@ test('refuses an existing shared socket without probing or replacing it', async 
   chmodSync(daemon.socketPath, 0o666)
   await expect(start({ stateDir: dirname(daemon.socketPath) })).rejects.toThrow('State socket must be private')
   expect(lstatSync(daemon.socketPath).ino).toBe(before.ino)
-  expect(await socket(daemon, '/api/bots')).toEqual({ status: 200, body: [] })
+  expect(await socket(daemon, '/api/bots')).toMatchObject({
+    status: 200, body: [{ id: 'main' }, { id: 'maintainer' }],
+  })
 })
 
 test('refuses an existing socket owned by a different uid and leaves it intact', async () => {

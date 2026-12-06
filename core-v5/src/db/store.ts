@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import { htmlRefs } from '../visuals/store.ts'
 import type { Database } from './init.ts'
+import { reservedBotId, systemBots } from './system-bots.ts'
 import type { Engine } from '../engines/adapter.ts'
 import {
   approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects,
@@ -12,15 +13,44 @@ const active = and(inArray(workers.status, ['queued', 'running']),
   sql`NOT EXISTS (SELECT 1 FROM ${pluginWorkers} WHERE ${pluginWorkers.workerId} = ${workers.id})`)
 const pending = isNull(approvals.response)
 
+export function seedSystemBots(db: Database) {
+  db.transaction((tx) => {
+    for (const bot of systemBots) {
+      const existing = tx.select({ role: projects.role }).from(projects).where(eq(projects.id, bot.id)).get()
+      if (!existing) tx.insert(projects).values(bot).run()
+      else if (existing.role !== bot.role) throw new Error('Existing project uses reserved bot ID: ' + bot.id)
+    }
+  }, { behavior: 'immediate' })
+}
+
+export function createProject(db: Database, { id, name }: { id: string; name: string }) {
+  if (reservedBotId(id)) return { status: 'reserved' as const }
+  const project = db.insert(projects).values({ id, name }).onConflictDoNothing()
+    .returning({ id: projects.id, name: projects.name }).get()
+  return project ? { status: 'created' as const, project } : { status: 'conflict' as const }
+}
+
+const projectStatus = {
+  id: projects.id,
+  name: projects.name,
+  activeWorkers: sql`(SELECT count(*) FROM workers WHERE project_id = projects.id AND ${active})`.mapWith(Number),
+  pendingApprovals: sql`(SELECT count(*) FROM approvals
+    WHERE project_id = projects.id AND ${pending})`.mapWith(Number),
+}
+
+export function projectOverview(db: Database, after?: string) {
+  const rows = db.select(projectStatus).from(projects)
+    .where(and(eq(projects.role, 'project'), after === undefined ? undefined : gt(projects.id, after)))
+    .orderBy(projects.id).limit(101).all()
+  return { projects: rows.slice(0, 100), nextAfter: rows.length > 100 ? rows[99].id : null }
+}
+
 export function listProjects(db: Database, readableIds?: readonly string[]) {
   return db.select({
-    id: projects.id,
-    name: projects.name,
+    ...projectStatus,
+    role: projects.role,
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
-    activeWorkers: sql`(SELECT count(*) FROM workers WHERE project_id = projects.id AND ${active})`.mapWith(Number),
-    pendingApprovals: sql`(SELECT count(*) FROM approvals
-      WHERE project_id = projects.id AND ${pending})`.mapWith(Number),
   }).from(projects).where(readableIds && inArray(projects.id, readableIds)).orderBy(projects.name, projects.id).all()
 }
 

@@ -78,7 +78,9 @@ export const pilotPostRequest = pilotMachineRequest.extend({ input: pilotInput }
 export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
-const project = z.object({ id: pilotId, name: z.string() });
+const project = z.object({
+  id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(),
+});
 const htmlRender = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), title: z.string().min(1).max(120) });
 export const pilotHtmlRenders = z.array(htmlRender).max(8).optional();
 export type PilotHtmlRender = z.infer<typeof htmlRender>;
