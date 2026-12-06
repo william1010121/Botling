@@ -59,11 +59,15 @@ Example configuration with placeholder issuer, audience, and JWT subjects:
 
 | Method and path | JSON body or response |
 | --- | --- |
-| POST `/api/bots` | `{id, name}` (local only) |
+| POST `/api/bots` | `{id, name}` (local only). The Unix socket also accepts the project settings below. |
+| PATCH `/api/bots/:id` | Update `name`, `cwd`, `permissionMode`, `defaultWorkerEngine`, `defaultWorkerModel`, or `defaultWorkerEffort` (Unix socket only). |
 | GET `/api/bots` | Readable projects with `id`, `name`, `latestMessage` (up to 160 characters or null), `activeWorkers` (queued + running), and `pendingApprovals` |
 | GET `/api/bots/:id/snapshot` | Project, up to 100 messages, active workers, pending approvals, queue `halted`, and action permissions. Pass `?before=<nextBefore>` for older messages when `nextBefore` is present and non-null. |
-| POST `/api/bots/:id/messages` | `{requestId, text}` (requires reply grant) |
-| POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only) |
+| POST `/api/bots/:id/messages` | `{requestId, text}` (requires reply grant). The Unix socket also accepts `attachmentIds`. |
+| POST `/api/bots/:id/attachments` | Upload one file (Unix socket only). Returns 201 with `{id, sha256, name, mimeType, size}`. |
+| GET `/api/bots/:id/attachments/:message/:attachment` | Download an attachment by its message ID and attachment index from the snapshot (Unix socket only). |
+| POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only). The Unix socket also accepts `model` and `effort`. |
+| POST `/api/bots/:id/workers/:workerId/cancel` | Request cancellation of a queued or running worker (Unix socket only). |
 | POST `/api/bots/:id/approvals` | `{kind, prompt}` (local only) |
 | POST `/api/approvals/:id` | `{kind:"reply", version, text}` or `{kind:"approve", version, decision:"allow"\|"deny"}` |
 | GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. On `plugins`, local clients can refresh the plugin inventory. |
@@ -75,6 +79,24 @@ A repeated message or dispatch with the same request ID and payload returns the 
 record. Reusing that request ID with a different payload returns 409. Approval rights follow
 the stored card kind. Repeating the same version and decision as the original actor returns
 the recorded result.
+
+`cwd` accepts an existing absolute directory or `null` to use the imported project
+folder or daemon workspace. A project uses `ask` by default and can also select
+`workspace-write` or `full`. Settings apply to newly started sessions. Worker engine,
+model and effort defaults can be cleared with `null`. The coordinator's engine is
+independent. `app_handoff` accepts per-dispatch overrides.
+
+The ordinary worker pool allows four simultaneous sessions globally and three
+per project. The project coordinator can inspect `app_workers_list`, enqueue
+a message with `app_send_message`, or request `app_cancel_task` for one worker.
+Workers use `app_notify_owner` to send up to eight reports or questions per run.
+Notes wake the configured coordinator immediately. Reports from completed rounds
+stay visible after a failed follow-up and wake the coordinator after a clean stop.
+
+Upload a multipart `file` or send an `application/octet-stream` body with
+`X-Filename` and `X-Mime-Type` headers. Accepted formats are PNG, JPEG, GIF, WebP,
+PDF and UTF-8 text. Send up to 16 attachments and 16 MiB of decoded file bytes
+per message. Upload IDs are scoped to their project.
 
 ## Plugins
 

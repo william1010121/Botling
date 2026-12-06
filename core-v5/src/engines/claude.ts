@@ -1,9 +1,26 @@
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { EngineAdapter, EngineEvent, EngineModel, SessionOptions, TurnResult } from './adapter.ts'
+import { attachmentText, imageMime } from './prompt-files.ts'
+import type { Attachment, EngineAdapter, EngineEvent, EngineModel, SessionOptions, TurnResult } from './adapter.ts'
 import { ExitUnconfirmed, openProcess, processGroup, within } from './process.ts'
 import { approved, session } from './session.ts'
+
+type Content = SDKUserMessage['message']['content']
+
+function userContent(text: string, attachments: readonly Attachment[]): Content {
+  if (!attachments.length) return text
+  const content: Exclude<Content, string> = text ? [{ type: 'text', text }] : []
+  for (const file of attachments) {
+    const image = imageMime(file.mimeType)
+    if (image) content.push({ type: 'image',
+      source: { type: 'base64', media_type: image, data: file.bytes.toString('base64') } })
+    else if (file.mimeType === 'application/pdf') content.push({ type: 'document', title: file.name,
+      source: { type: 'base64', media_type: 'application/pdf', data: file.bytes.toString('base64') } })
+    else content.push({ type: 'text', text: attachmentText(file) })
+  }
+  return content
+}
 
 type Active = {
   emit: (event: EngineEvent) => void
@@ -75,7 +92,7 @@ export class ClaudeAdapter implements EngineAdapter {
     discover?: (sdk: ReturnType<typeof query>) => Promise<void>) {
     let group: ReturnType<typeof processGroup> | undefined
     let active: Active | undefined
-    let next = Promise.withResolvers<string | undefined>()
+    let next = Promise.withResolvers<Content | undefined>()
     let closing = false
     let disconnected = false
     async function* input(): AsyncGenerator<SDKUserMessage> {
@@ -95,7 +112,9 @@ export class ClaudeAdapter implements EngineAdapter {
         ...(discover && { persistSession: false, tools: [], settings: { disableAllHooks: true } }),
         ...(resume ? { resume: id } : discover ? {} : { sessionId: id }),
         includePartialMessages: true,
-        permissionMode: 'default',
+        permissionMode: options.permissionMode === 'full' ? 'bypassPermissions' :
+          options.permissionMode === 'workspace-write' ? 'acceptEdits' : 'default',
+        allowDangerouslySkipPermissions: options.permissionMode === 'full',
         settingSources: [],
         disallowedTools: ['Agent', 'Task'],
         strictMcpConfig: true,
@@ -137,11 +156,11 @@ export class ClaudeAdapter implements EngineAdapter {
       else await within(initialize(), 30_000)
       if (!group || disconnected) throw new Error('Claude did not launch a session')
       const managed = group
-      return session(id, async (prompt, emit, signal) => {
+      return session(id, async (prompt, emit, signal, attachments) => {
         if (disconnected) throw new Error('Claude disconnected')
         const turn: Active = { emit, signal, tools: new Map(), result: Promise.withResolvers(), streamed: false }
         active = turn
-        next.resolve(prompt)
+        next.resolve(userContent(prompt, attachments))
         try {
           return await Promise.race([turn.result.promise, managed.exit.then(() => {
             throw new Error('Claude process exited during turn')

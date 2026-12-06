@@ -51,13 +51,14 @@ function stage(dir: string, id: string, capabilities = full) {
   return folder
 }
 
-async function open(engine?: EngineAdapter) {
+async function open(engine?: EngineAdapter,
+  workerConcurrency?: Parameters<typeof startDaemon>[0]['workerConcurrency']) {
   const stateDir = mkdtempSync(join(tmpdir(), 'bl-eff-'))
   cleanups.push(() => rmSync(stateDir, { recursive: true, force: true }))
   const installed = join(stateDir, 'plugins')
   const a = stage(installed, 'plug')
   stage(installed, 'peer', ['records', 'workers'])
-  let daemon = await startDaemon({ stateDir, port: 0, engine })
+  let daemon = await startDaemon({ stateDir, port: 0, engine, workerConcurrency })
   cleanups.push(() => daemon.close())
   const api = (path: string, body?: unknown) => socketJson(daemon.socketPath, path, body)
   for (const id of ['alpha', 'beta']) expect((await api('/api/bots', { id, name: id })).status).toBe(201)
@@ -75,7 +76,7 @@ async function open(engine?: EngineAdapter) {
   const call = (effect: unknown, id = 'plug', project = 'alpha') => effects(id, project, [effect])
   const restart = async () => {
     await daemon.close()
-    daemon = await startDaemon({ stateDir, port: 0, engine })
+    daemon = await startDaemon({ stateDir, port: 0, engine, workerConcurrency })
   }
   return { api, grant, a, call, effects, revision, get daemon() { return daemon }, restart }
 }
@@ -335,7 +336,7 @@ test('worker scopes authorize handoff and queries; cancellation waits for old ex
     },
     resume: async () => { throw new Error('unexpected resume') },
   }
-  const { grant, call, api } = await open(engine)
+  const { grant, call, api } = await open(engine, { maxConcurrency: 1 })
   // Release the fixture before attempting daemon cleanup on failure.
   cleanups.push(() => { groupExited.resolve() })
   await grant('plug', ['workers'])
@@ -385,7 +386,7 @@ test('queued scoped workers recheck permissions after a running worker releases 
     },
     resume: async () => { throw new Error('unexpected resume') },
   }
-  const { api, grant, call } = await open(engine)
+  const { api, grant, call } = await open(engine, { maxConcurrency: 1 })
   await grant('plug', ['workers'])
   await api('/api/bots/alpha/workers', { requestId: 'busy', task: 'Keep the slot occupied' })
   await entered.promise
@@ -429,7 +430,7 @@ test('probe H12: a revoke and re-grant before the slot frees still interrupts ol
     },
     resume: async () => { throw new Error('unexpected resume') },
   }
-  const { api, grant, call } = await open(engine)
+  const { api, grant, call } = await open(engine, { maxConcurrency: 1 })
   cleanups.push(() => finish.resolve({ status: 'completed', text: 'First completed' }))
   await grant('plug', ['workers'])
   await api('/api/bots/alpha/workers', { requestId: 'busy', task: 'Keep the slot occupied' })

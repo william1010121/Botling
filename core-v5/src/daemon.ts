@@ -40,6 +40,7 @@ type Options = {
   engines?: readonly EngineAdapter[]
   defaultEngine?: Engine
   coordinatorEngine?: Engine
+  workerConcurrency?: { maxConcurrency?: number; perProjectConcurrency?: number }
   cwd?: string
   access?: AccessVerifier
   watchEnabled?: boolean
@@ -68,7 +69,7 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 
 async function runDaemon(databasePath: string, socketPath: string,
   { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
-    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot }: Omit<Options, 'stateDir'>) {
+    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot, workerConcurrency }: Omit<Options, 'stateDir'>) {
   const pilot = sshUnix ? undefined : surfacePilot
   const scopedEngine = pilotEngine(pilot, cwd ?? process.cwd(), dirname(databasePath))
   const database = openDatabase(databasePath)
@@ -83,7 +84,9 @@ async function runDaemon(databasePath: string, socketPath: string,
   const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
   const registry = engineRegistry([...engines, ...(engine ? [engine] : [])])
   const surfaceAdapter = pilot && pilot !== true ? pilot.verifiedAdapter : undefined
-  const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp,
+  const workers = new WorkerManager(database.db, registry, changes.publish, {
+    ...workerConcurrency, cwd, defaultEngine: defaultEngine ?? coordinatorEngine, mcp, ownerEngine: coordinatorEngine,
+    wakeOwner: (projectId) => coordinator && coordinator.schedule(projectId),
     surface: (owner) => surfaces && bindSurfaceWorker(surfaces, owner, (thread) =>
       visualTools(database.db, preview, changes.publishSurface, thread)), surfaceAdapter,
     surfaceChanged: changes.publishSurface })
@@ -161,8 +164,8 @@ async function runDaemon(databasePath: string, socketPath: string,
     if (!toolsAddress || typeof toolsAddress === 'string') throw new Error('MCP listener unavailable')
     mcp.listen(toolsAddress.port)
     surfaces?.start()
-    workers.recover()
     coordinator?.recover()
+    workers.recover()
     servers.push(await listen(app.fetch, { path: socketPath }))
     routines.start()
     return { socketPath, port: productPort, plugins, coordinatorMcp, close }

@@ -245,6 +245,43 @@ test('creates a project on Unix socket, dedupes concurrent loopback sends, strea
   expect(await replay.json()).toMatchObject({ id: worker.id, status: 'completed' })
 })
 
+test('refuses project settings updates over loopback TCP without changing the project', async () => {
+  const dir = stateDir()
+  const daemon = await start({ stateDir: dir })
+  expect(await socket(daemon, '/api/bots', { id: 'demo', name: 'Original', permissionMode: 'ask' }))
+    .toMatchObject({ status: 201 })
+  const database = openDatabase(join(dir, 'core.sqlite'))
+  try {
+    const read = () => database.db.select().from(projects).where(eq(projects.id, 'demo')).get()
+    const before = read()
+    expect(before).toMatchObject({ name: 'Original', permissionMode: 'ask', cwd: null })
+    const response = await fetch(`http://127.0.0.1:${daemon.port}${bot}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Changed', permissionMode: 'full', cwd: dir }),
+    })
+    expect(response.status).toBe(404)
+    expect(read()).toEqual(before)
+  } finally { database.close() }
+})
+
+test('refuses worker cancellation over loopback TCP without changing the worker', async () => {
+  const dir = stateDir()
+  const daemon = await start({ stateDir: dir })
+  expect(await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })).toMatchObject({ status: 201 })
+  const database = openDatabase(join(dir, 'core.sqlite'))
+  try {
+    const before = database.db.insert(workers).values({
+      id: 'queued-worker', projectId: 'demo', requestId: 'queued', status: 'queued', task: 'Stay queued',
+    }).returning().get()
+    const read = () => database.db.select().from(workers).where(eq(workers.id, before.id)).get()
+    const path = bot + '/workers/' + before.id + '/cancel'
+    expect((await http(daemon, path, {})).status).toBe(404)
+    expect(read()).toEqual(before)
+    expect(await socket(daemon, path, {})).toMatchObject({ status: 200 })
+    expect(read()).toMatchObject({ status: 'interrupted' })
+  } finally { database.close() }
+})
+
 test('serves desktop capabilities and persistent writes on the Unix socket with product HTTP disabled', async () => {
   const dir = stateDir()
   const desktop = await start({ stateDir: dir, port: null })
@@ -552,7 +589,10 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
       mcp: { tools: [{ id }] } }, new Map(), new Map([[id, read]]))).toThrow()
   }
   const list = await client.listTools()
-  expect(list.tools.map(({ name }) => name)).toEqual(['app_handoff', 'html_preview', 'html_render', 'app_routines', 'fixture.note'])
+  expect(list.tools.map(({ name }) => name)).toEqual([
+    'app_handoff', 'app_send_message', 'app_cancel_task', 'app_workers_list',
+    'html_preview', 'html_render', 'app_routines', 'fixture.note',
+  ])
   expect(list.tools.find(({ name }) => name === 'fixture.note')?.inputSchema).toMatchObject({
     type: 'object', required: ['text'], additionalProperties: false, properties: { text: { maxLength: 16 } },
   })

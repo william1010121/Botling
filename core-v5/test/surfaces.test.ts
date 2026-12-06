@@ -48,11 +48,12 @@ function adapter(execute: (input: Turn) => Promise<string>, stop = async () => {
   return { engine: 'codex', start, resume } satisfies EngineAdapter
 }
 
-async function fixture(engine?: EngineAdapter, builtin?: string) {
+async function fixture(engine?: EngineAdapter, builtin?: string, maxConcurrency?: number) {
   const stateDir = temp()
   const cwd = temp()
   const workspace = temp()
   const options = { stateDir, port: 0, cwd, engine, pluginRoots: builtin ? { builtin } : undefined,
+    workerConcurrency: { maxConcurrency },
     surfacePilot: engine ? { verifiedAdapter: engine, workspaces: new Map([['alpha', workspace]]) } : true as const }
   async function launch(overrides: Partial<Parameters<typeof startDaemon>[0]> = {}) {
     const daemon = await startDaemon({ ...options, ...overrides })
@@ -639,7 +640,7 @@ test.each(['grant epoch', 'plugin revision'] as const)('never starts a queued jo
     }
     return 'started'
   })
-  const { api, daemon, stateDir } = await fixture(engine, temp())
+  const { api, daemon, stateDir } = await fixture(engine, temp(), 1)
   const manifest = { pluginId: note, revision: '1.0.0', capabilities: ['surfaces'],
     surface: { schemaVersion: 1, executionScopes: ['thread'], allowedToolsByRole: { worker: [] },
       acceptedCommands: ['open'], acceptsFrom: ['chat'] } }

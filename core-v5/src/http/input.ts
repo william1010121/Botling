@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { efforts, engines } from '../engines/adapter.ts'
+import { efforts, engines, permissionModes } from '../engines/adapter.ts'
 
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 const text = z.string().min(1).max(8_192)
@@ -16,8 +16,22 @@ const selection = {
 const validChoice = ({ engine, model, effort }: z.infer<z.ZodObject<typeof selection>>) =>
   (!model && !effort) || (!!engine && engine !== 'mock' && (engine === 'claude' || effort !== 'max'))
 
-export const pilotMessageInput = messageInput.extend(selection).refine(validChoice)
-export const pilotWorkerInput = workerInput.extend(selection).refine(validChoice)
+const projectFields = {
+  cwd: z.string().min(1).max(4096).nullable().optional(),
+  permissionMode: z.enum(permissionModes).optional(),
+  defaultWorkerEngine: selection.engine.nullable(),
+  defaultWorkerModel: selection.model.nullable(),
+  defaultWorkerEffort: selection.effort.nullable(),
+}
+export const projectSettingsInput = projectInput.extend(projectFields)
+export const projectPatchInput = z.strictObject({ name: projectInput.shape.name.optional(), ...projectFields })
+  .refine((input) => Object.keys(input).length > 0)
+
+export const pilotMessageInput = messageInput.extend({
+  ...selection, text: z.string().max(8_192), attachmentIds: z.array(z.uuid()).max(16).optional(),
+}).refine(validChoice).refine(({ text, attachmentIds = [] }) =>
+  (text.length > 0 || attachmentIds.length > 0) && new Set(attachmentIds).size === attachmentIds.length)
+export const pilotWorkerInput = workerInput.extend(selection).refine((input) => !input.engine || validChoice(input))
 export const approvalInput = z.strictObject({ kind: z.enum(['reply', 'approve']), prompt: text })
 const version = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1)
 export const decisionInput = z.discriminatedUnion('kind', [

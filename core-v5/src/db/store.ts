@@ -1,12 +1,13 @@
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
+import { attachmentRows, canAttach } from './attachments.ts'
 import { htmlRefs } from '../visuals/store.ts'
 import type { Database } from './init.ts'
 import { reservedBotId, systemBots } from './system-bots.ts'
 import type { Engine, EngineChoice } from '../engines/adapter.ts'
 import {
-  approvals, coordinatorTurns, frameRefs, idempotencyKeys, messages, projects,
-  pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workers,
+  approvals, coordinatorTurns, frameRefs, idempotencyKeys, messageAttachments, messages, projects,
+  pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workerMessages, workers,
 } from './schema.ts'
 
 const active = and(inArray(workers.status, ['queued', 'running']),
@@ -23,10 +24,9 @@ export function seedSystemBots(db: Database) {
   }, { behavior: 'immediate' })
 }
 
-export function createProject(db: Database, { id, name }: { id: string; name: string }) {
-  if (reservedBotId(id)) return { status: 'reserved' as const }
-  const project = db.insert(projects).values({ id, name }).onConflictDoNothing()
-    .returning({ id: projects.id, name: projects.name }).get()
+export function createProject(db: Database, input: Omit<typeof projects.$inferInsert, 'role'>) {
+  if (reservedBotId(input.id)) return { status: 'reserved' as const }
+  const project = db.insert(projects).values({ ...input, role: 'project' }).onConflictDoNothing().returning().get()
   return project ? { status: 'created' as const, project } : { status: 'conflict' as const }
 }
 
@@ -51,7 +51,8 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
     role: projects.role,
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
-  }).from(projects).where(readableIds && inArray(projects.id, readableIds)).orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
+  }).from(projects).where(readableIds && inArray(projects.id, readableIds))
+    .orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
 }
 
 const pageSize = 100
@@ -82,11 +83,16 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       .map(({ removed: _removed, ...record }) => ({ ...record, data: JSON.parse(record.data) }))
     const ids = recent.map(({ id }) => id)
     const cards = includeLocal ? refs(inArray(frameRefs.messageId, ids)) : []
-    const attachments = includeLocal ? tx.select({
+    const imported = includeLocal ? tx.select({
       id: rehearsalAttachments.id, messageId: rehearsalAttachments.messageId,
       name: rehearsalAttachments.name, sha256: rehearsalAttachments.sha256,
     }).from(rehearsalAttachments).where(and(eq(rehearsalAttachments.projectId, project.id),
       inArray(rehearsalAttachments.messageId, ids))).orderBy(rehearsalAttachments.id).all() : []
+    const attachments = includeLocal ? [...imported, ...attachmentRows(tx, project.id, ids)
+      .orderBy(messageAttachments.position).all()] : []
+    const workerNotes = includeLocal && before === undefined ? tx.select().from(workerMessages)
+      .where(and(eq(workerMessages.projectId, project.id), sql`${workerMessages.kind} <> 'steer'`))
+      .orderBy(desc(workerMessages.id)).limit(100).all() : []
     const rehearsal = includeLocal && tx.select({ waitingCount: rehearsalProjects.waitingCount })
       .from(rehearsalProjects).where(eq(rehearsalProjects.projectId, project.id)).get()
     const pins = includeLocal && before === undefined ? refs(eq(frameRefs.slot, 'pinItems')) : []
@@ -95,7 +101,8 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       .orderBy(pluginTabs.pluginId, pluginTabs.contribution).limit(128).all()
       .map((record) => ({ ...record, data: JSON.parse(record.data) })) : []
     return {
-      project,
+      project: includeLocal ? project : { id: project.id, name: project.name, role: project.role },
+      ...workerNotes.length && { workerNotes },
       ...tabs.length && { tabs },
       ...cards.length && { cards },
       ...pins.length && { pins },
@@ -103,14 +110,15 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       ...rehearsal && { rehearsal },
       messages: recent,
       nextBefore: page.length > pageSize ? recent[0].id : null,
-      workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all(),
+      workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all()
+        .map(({ requestedChoice: _requestedChoice, ...worker }) => worker),
       approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id), pending)).all(),
     }
   })
 }
 
 export function sendMessage(db: Database, projectId: string, actor: string, requestId: string,
-  text: string, engine?: Engine, { model, effort }: EngineChoice = {}, explicit = false) {
+  text: string, engine?: Engine, { model, effort }: EngineChoice = {}, explicit = false, attachmentIds: string[] = []) {
   return db.transaction((tx) => {
     if (tx.select({ requestId: slashReceipts.requestId }).from(slashReceipts).where(and(
       eq(slashReceipts.projectId, projectId), eq(slashReceipts.actor, actor), eq(slashReceipts.requestId, requestId),
@@ -127,14 +135,24 @@ export function sendMessage(db: Database, projectId: string, actor: string, requ
       const choice = prior.choice
       const sameChoice = (!explicit || choice?.engine === engine) &&
         (choice?.model ?? undefined) === model && (choice?.effort ?? undefined) === effort
-      return prior.message.text === text && sameChoice ? { message: prior.message, created: false } : undefined
+      const refs = tx.select({ id: messageAttachments.attachmentId }).from(messageAttachments)
+        .where(eq(messageAttachments.messageId, prior.message.id)).orderBy(messageAttachments.position).all()
+      const sameFiles = refs.length === attachmentIds.length &&
+        refs.every(({ id }, index) => id === attachmentIds[index])
+      if (prior.message.text === text && sameChoice && sameFiles) {
+        return { message: prior.message, created: false }
+      }
+      return
     }
 
+    if (attachmentIds.length && !canAttach(tx, projectId, attachmentIds)) return
     const { source: _source, ...message } = tx.insert(messages).values({ projectId, role: 'user', text })
       .returning().get()
     tx.insert(idempotencyKeys).values({
       projectId, actor, operation: 'message', requestId, messageId: message.id,
     }).run()
+    if (attachmentIds.length) tx.insert(messageAttachments).values(attachmentIds.map((attachmentId, position) =>
+      ({ messageId: message.id, position, attachmentId }))).run()
     if (engine) tx.insert(coordinatorTurns).values({
       messageId: message.id, projectId, engine, model, effort, status: 'queued',
     }).run()

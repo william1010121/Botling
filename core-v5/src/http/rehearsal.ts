@@ -9,7 +9,11 @@ export function downloadAttachment(db: Database, projectId: string, messageId: n
     .where(and(eq(rehearsalAttachments.projectId, projectId),
       eq(rehearsalAttachments.messageId, messageId), eq(rehearsalAttachments.id, id))).get()
   if (!row) throw new HTTPException(404)
-  return new Response(new Uint8Array(row.bytes), {
+  return attachmentDownload(row.bytes)
+}
+
+export function attachmentDownload(bytes: Buffer) {
+  return new Response(new Uint8Array(bytes), {
     headers: {
       'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment',
       'Content-Security-Policy': "sandbox; default-src 'none'",
