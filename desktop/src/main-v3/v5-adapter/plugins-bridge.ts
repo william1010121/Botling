@@ -8,7 +8,8 @@
 // manifest that cannot be read is a `broken` row with why, so a built-in never goes missing without a word.
 // `pluginsView` is pure; `PluginsBridge` reads `GET /api/plugins` / `POST /api/plugins/reload` through a narrow host and
 // tells the window `plugins.updated` when the view changes. Core v5's frames (`ui.tabs/chatCards/pinItems`) are not
-// served to the v3 window yet (Phase 3.2), so they are named in the row's `skipped`, not offered as tabs.
+// served to the v3 window yet (Phase 3.2), so they are named in the row's `skipped`, not offered as tabs. The window's own
+// rows (Core v5's Event Center, surfaces, hot update and machines, `v5-exclusives.ts`) are added last through `extend`.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -290,6 +291,8 @@ export interface PluginsBridgeHost {
   post(input: PilotInput): Promise<PilotResult>;
   builtins(): BuiltinScan;
   emit(event: Extract<Event, { type: "plugins.updated" }>): void;
+  /** Adds the window's own rows (the Core v5 virtual plugins, `v5-exclusives.ts`) to every view; absent: none. */
+  extend?(view: PluginsView): PluginsView;
 }
 
 const ReloadAnswer = z.object({ rejected: z.array(z.string()) });
@@ -297,10 +300,13 @@ const ReloadAnswer = z.object({ rejected: z.array(z.string()) });
 /** Reads Core v5's plugins, keeps the last view, and tells the window when it changes. */
 export class PluginsBridge {
   private last: PluginsView;
+  /** The last view before the window's own rows were added (`extended` adds them again when they change). */
+  private base: PluginsView;
   private rejected: readonly string[] = [];
 
   constructor(private readonly host: PluginsBridgeHost) {
-    this.last = pluginsView({ builtins: host.builtins(), core: { ok: false, problem: "not read yet" } });
+    this.base = pluginsView({ builtins: host.builtins(), core: { ok: false, problem: "not read yet" } });
+    this.last = host.extend ? host.extend(this.base) : this.base;
   }
 
   /** The last view (before the first read: every v3 built-in, each saying Core v5 was not read yet). */
@@ -331,7 +337,14 @@ export class PluginsBridge {
     return this.list();
   }
 
-  private keep(view: PluginsView): PluginsView {
+  /** The window's own rows changed (a surface granted, another machine): the last view with them again, told when it differs. */
+  extended(): PluginsView {
+    return this.keep(this.base);
+  }
+
+  private keep(base: PluginsView): PluginsView {
+    this.base = base;
+    const view = this.host.extend ? this.host.extend(base) : base;
     const same = JSON.stringify(view) === JSON.stringify(this.last);
     this.last = view;
     if (!same) this.host.emit({ type: "plugins.updated", plugins: view });

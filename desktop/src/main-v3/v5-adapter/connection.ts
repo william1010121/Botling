@@ -4,16 +4,22 @@
 // when the window closes), or an outside Core v5 when `BOTLING_CORE_V5_EXTERNAL_STATE` names its state folder. Files the
 // chat shows are kept in `<dataDir>/v5-adapter/files`, named by their SHA-256 (`fileCache`). The build's v3 built-in plugins
 // (`<out>/builtin-plugins`, a packaged app's `<resources>/builtin-plugins`) are read once for the plugin list, and v3's own
-// `DoctorModel` and `SkillsService` answer Settings → Doctor and Skills over the window's settings file.
+// `DoctorModel` and `SkillsService` answer Settings → Doctor and Skills over the window's settings file. The machines of
+// `machines.json` (SSH, through `startSshForward`) can be put on screen one at a time (Phase 3.4), the app-managed sidecar
+// restarted in place (`restartLocalSidecar`), and the window's page reloaded (Reload UI, as View → Force Reload does).
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { EventEnvelope } from "../../contract";
-import type { PilotEvent, PilotLiveFrame, PilotMachineEvent } from "../../contract/pilot";
+import { z } from "zod";
+import { pilotId, type PilotEvent, type PilotLiveFrame, type PilotMachineEvent } from "../../contract/pilot";
 import { localPilotConnection, pilotConnections } from "../pilot/connections";
+import { loadPilotMachines } from "../pilot/machines";
 import { pilotDirs, pilotSocket, privateDirectory } from "../pilot/paths";
 import { pilotRuntime, sidecarSpec, startSidecar } from "../pilot/sidecar";
 import { PilotSocket } from "../pilot/socket";
+import { startSshForward, validateSshTarget } from "../pilot/ssh";
+import { stateFile } from "../../core/state-file";
 import { agyRuntimeStatus } from "../../core/agy-runtime-settings";
 import { Doctor, DoctorModel } from "../../core/doctor";
 import { errorText } from "../../core/error-text";
@@ -22,6 +28,7 @@ import { SkillsService } from "../../core/skills-service";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
 import { LocalStore, localStoreFiles } from "./local-store";
 import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
+import { Refused, type MachineInput } from "./v5-exclusives";
 
 const MACHINE = "local";
 
@@ -39,43 +46,143 @@ export interface SidecarOptions {
 export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Event) => void) => V5Connection {
   return (emit) => {
     const external = options.env.BOTLING_CORE_V5_EXTERNAL_STATE;
-    // The socket this window opened (one local machine); the pool still says whether it is connected.
+    // The socket this window opened on the local machine; the pool still says whether it is connected.
     let socket: PilotSocket | undefined;
-    const live = { onLive: (frame: PilotLiveFrame) => emit({ type: "live", frame }) };
-    const pool = pilotConnections(() => {
+    // The machine on screen: only its events reach the client; the others' connections stay open, unheard, until close.
+    let active = MACHINE;
+    let closed = false;
+    const online = new Map<string, boolean>();
+    const live = { onLive: (frame: PilotLiveFrame) => { if (active === MACHINE) emit({ type: "live", frame }); } };
+    let dirs: ReturnType<typeof pilotDirs> | undefined;
+    const coreDirs = () => {
+      if (dirs) return dirs;
+      const root = resolve(options.env.BOTLING_CORE_V5_DATA_DIR || join(options.dataDir, "core-v5"));
+      if (!isAbsolute(root)) throw new Error("The Core v5 data folder must be absolute.");
+      mkdirSync(dirname(root), { recursive: true });
+      return (dirs = pilotDirs(root));
+    };
+    // machines.json beside Core v5's profile (the Pilot window's own file): read on first use and after each change here.
+    let registry: Map<string, PilotMachineEntry> | null = null;
+    const machines = () => {
+      if (registry) return registry;
+      try { registry = loadPilotMachines(coreDirs().profile, options.env).registry; } catch (error) {
+        options.audit(`Core v5 machines not read, the local machine only: ${errorText(error)}`);
+        registry = new Map([[MACHINE, { id: MACHINE, label: LOCAL_LABEL }]]);
+      }
+      return registry;
+    };
+    const file = () => machinesFile(coreDirs().profile);
+    const pool = pilotConnections((machineId) => {
       try {
+        if (machineId !== MACHINE) {
+          const target = machines().get(machineId)?.target;
+          if (!target) return undefined;
+          const forward = startSshForward(coreDirs().runtime, target);
+          return { client: new PilotSocket(forward.socketPath, undefined, forward), stop: forward.close };
+        }
         if (external !== undefined) {
           if (!isAbsolute(external)) throw new Error("BOTLING_CORE_V5_EXTERNAL_STATE must be absolute.");
           socket = new PilotSocket(pilotSocket(external), 500, undefined, live);
           return { client: socket };
         }
-        const root = resolve(options.env.BOTLING_CORE_V5_DATA_DIR || join(options.dataDir, "core-v5"));
-        if (!isAbsolute(root)) throw new Error("The Core v5 data folder must be absolute.");
-        mkdirSync(dirname(root), { recursive: true });
-        const dirs = pilotDirs(root);
+        const local = coreDirs();
         const runtime = pilotRuntime(options.out, options.resources);
-        const client = socket = new PilotSocket(pilotSocket(dirs.state), 500, undefined, live);
+        const client = socket = new PilotSocket(pilotSocket(local.state), 500, undefined, live);
         return localPilotConnection(client, () => startSidecar(sidecarSpec(options.env, runtime.root, {
-          state: dirs.state, workspace: dirs.workspace, profile: dirs.profile,
+          state: local.state, workspace: local.workspace, profile: local.profile,
         }, runtime.node)));
       } catch (error) {
-        options.audit(`Core v5 could not be opened: ${errorText(error)}`);
+        options.audit(`Core v5 on ${JSON.stringify(machineId)} could not be opened: ${errorText(error)}`);
         return undefined;
       }
-    }, (event) => emit(localEvent(event)));
+    }, (event) => {
+      if (event.type === "ready" || event.type === "offline") online.set(event.machineId, event.type === "ready");
+      if (event.machineId === active) emit(machineEvent(event));
+    });
     return {
-      connect: () => pool.connect(MACHINE),
+      connect: () => pool.connect(active),
       post: async (input) => {
-        const client = pool.get(MACHINE);
+        const client = pool.get(active);
         return client ? client.post(input) : { ok: false, status: 503 };
       },
-      upload: async (projectId, file) => (pool.get(MACHINE) && socket ? socket.upload(projectId, file) : { ok: false, status: 503 }),
+      upload: async (projectId, file) => (active === MACHINE && pool.get(MACHINE) && socket ? socket.upload(projectId, file) : { ok: false, status: 503 }),
       download: async (projectId, messageId, position) => {
-        const client = pool.get(MACHINE);
+        const client = pool.get(active);
         return client ? client.attachment(projectId, String(messageId), String(position)) : { ok: false, status: 503 };
       },
-      close: () => pool.close(),
+      machines: () => {
+        let listed = new Set<string>();
+        try { listed = new Set(file().rows().map((row) => row.id)); } catch (error) {
+          options.audit(`machines.json not read: ${errorText(error)}`);
+        }
+        return {
+          machines: [...machines().values()].map((one) => ({ id: one.id, label: one.label, online: online.get(one.id) ?? false, removable: listed.has(one.id) })),
+          active,
+        };
+      },
+      use: (machineId) => {
+        if (!machines().has(machineId)) throw new Refused("not_found", `No machine ${JSON.stringify(machineId)}.`);
+        active = machineId;
+        pool.connect(machineId);
+      },
+      addMachine: (input) => {
+        if (machines().has(input.id)) throw new Refused("conflict", `A machine ${JSON.stringify(input.id)} is listed already.`);
+        file().add(input);
+        registry = null;
+        if (!machines().has(input.id)) throw new Refused("bad_request", "machines.json was written but its machines could not be read back.");
+      },
+      removeMachine: (machineId) => {
+        if (machineId === active) throw new Refused("conflict", "This machine is on screen; switch to another one first.");
+        file().remove(machineId);
+        registry = null;
+      },
+      restartCore: () => {
+        if (external !== undefined) return "Core v5 runs outside this app (BOTLING_CORE_V5_EXTERNAL_STATE); restart it there.";
+        if (active !== MACHINE) return "Another machine is on screen; only the local Core v5 restarts from here.";
+        return () => pool.restartLocalSidecar(() => !closed);
+      },
+      close: () => { closed = true; return pool.close(); },
     };
+  };
+}
+
+type PilotMachineEntry = ReturnType<typeof loadPilotMachines>["registry"] extends Map<string, infer T> ? T : never;
+const LOCAL_LABEL = "本機";
+/** The ids the machine loader keeps for itself (the local machine, the SSH machine of the launch environment). */
+const RESERVED_MACHINES = new Set([MACHINE, "ssh-env"]);
+const MACHINE_LABEL = /^[^\u0000-\u001f\u007f]+$/u;
+/** A machines.json row as the loader reads it (pilot/machines.ts), before its SSH target is checked. */
+const MachineFileRow = z.strictObject({
+  id: pilotId, label: z.string().min(1).max(80).regex(MACHINE_LABEL), host: z.string(), port: z.union([z.string(), z.int()]).optional(), socket: z.string(),
+});
+const MachineFile = z.array(MachineFileRow).max(32);
+export type MachineFileRow = z.infer<typeof MachineFileRow>;
+
+/**
+ * The machines.json in `profile` that the Pilot window's `loadPilotMachines` reads: its rows, and adding or removing one. A new
+ * row passes the loader's own checks first (`validateSshTarget`: a plain host, a port, an absolute socket path ending in
+ * `/botling.sock`), so one bad row never makes the loader drop the whole file. Writes are `stateFile`'s (atomic, symlink-checked).
+ */
+export function machinesFile(profile: string) {
+  const store = stateFile({ path: join(profile, "machines.json"), schema: MachineFile, fallback: () => [], onCorrupt: "fallback" });
+  return {
+    rows: (): MachineFileRow[] => store.read(),
+    add(input: MachineInput): void {
+      if (RESERVED_MACHINES.has(input.id) || !pilotId.safeParse(input.id).success) throw new Refused("bad_request", "Not a machine id this window can use.");
+      const label = input.label.trim();
+      if (!label || label.length > 80 || !MACHINE_LABEL.test(label)) throw new Refused("bad_request", "A machine's name is one line of at most 80 characters.");
+      const target = validateSshTarget(input.host.trim(), input.socket.trim(), input.port.trim());
+      if (!target) throw new Refused("bad_request", "Not an SSH machine this window can use (user@host, a port, and an absolute socket path ending in /botling.sock).");
+      const rows = store.read();
+      if (rows.some((row) => row.id === input.id)) throw new Refused("conflict", `A machine ${JSON.stringify(input.id)} is listed already.`);
+      if (rows.length >= 32) throw new Refused("bad_request", "machines.json holds at most 32 machines.");
+      store.write([...rows, { id: input.id, label, host: target.host, port: target.port, socket: target.socket }]);
+    },
+    remove(id: string): void {
+      const rows = store.read();
+      if (!rows.some((row) => row.id === id)) throw new Refused("not_found", "Only a machine added in machines.json can be removed.");
+      store.write(rows.filter((row) => row.id !== id));
+    },
   };
 }
 
@@ -129,8 +236,8 @@ export function fileCache(dir: string): FileCache {
   };
 }
 
-/** One machine here: its events without the machine id. */
-function localEvent(event: PilotMachineEvent): PilotEvent {
+/** The machine on screen's events, without its id (surfaces only ever on the local machine: SSH refuses them). */
+function machineEvent(event: PilotMachineEvent): PilotEvent {
   if (event.type === "changed") return { type: "changed", projectIds: event.projectIds };
   if (event.type === "ready") return event.surfaces ? { type: "ready", surfaces: true } : { type: "ready" };
   return { type: event.type };
@@ -138,6 +245,16 @@ function localEvent(event: PilotMachineEvent): PilotEvent {
 
 export interface CreateV5Options extends SidecarOptions {
   onEvent: (envelope: EventEnvelope) => void;
+  /** Reloads the window's page (Reload UI); absent: every window's page, ignoring the cache, as View → Force Reload does. */
+  reloadUi?: () => Promise<boolean>;
+}
+
+/** Every window's page again, ignoring the cache, a moment after the frame that asked has had its answer. */
+async function reloadWindows(): Promise<boolean> {
+  const { BrowserWindow } = await import("electron");
+  const windows = BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed());
+  setTimeout(() => { for (const window of windows) if (!window.isDestroyed()) window.webContents.reloadIgnoringCache(); }, 150);
+  return windows.length > 0;
 }
 
 /** The folder of the build's v3 built-in plugins: `BOTLING_BUILTIN_PLUGINS` when absolute (as botlingd takes it), else the build's. */
@@ -165,7 +282,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
   }
   const settingsFile = join(options.dataDir, "v5-adapter", "settings.json");
   return new V5CoreClient({
-    onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store,
+    onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
     builtins: builtinsOnce(builtinPluginsDir(options)),
     doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),
