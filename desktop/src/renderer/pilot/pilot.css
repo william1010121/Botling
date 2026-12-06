@@ -87,19 +87,14 @@ svg { flex: none; }
 .rail-wk-more .rail-wk-chevron { transform: rotate(270deg); }
 .rail-wk-more .rail-wk-chevron.open { transform: rotate(90deg); }
 .subagent-arrow { color: var(--faint); display: inline-flex; flex-shrink: 0; }
-.rail-foot { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--line); position: relative; }
+.rail-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 8px 8px; border-top: 1px solid var(--line); position: relative; }
+.rail-foot-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .rail-new { position: relative; flex-shrink: 0; }
 .rail-new-button { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 8px; color: var(--muted); font-size: 13px; }
 .rail-new-button:hover, .rail-new-button.on { background: var(--hover); color: var(--text); }
 .rail-new-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 50; min-width: 220px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
   background: var(--popover); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.4 * var(--shade, 1))); }
 .rail-new-menu.right { left: auto; right: 0; padding: 6px 4px; gap: 2px; }
-.plugins-head { display: flex; align-items: center; padding: 0 6px 0 8px; font-size: 12.5px; }
-.rail-foot .plugins-button { width: auto; padding: 0 7px; gap: 5px; display: inline-flex; align-items: center; height: 28px; }
-.plugins-button .count { margin: 0; }
-.plugin-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.plugin-row small { color: var(--faint); }
-
 /* ---- Shared small controls ------------------------------------------------------------------------------------------------------- */
 .select-compact { position: relative; display: inline-flex; align-items: center; color: var(--muted); }
 .select-compact select { appearance: none; height: 26px; padding: 0 22px 0 9px; border-radius: 7px; font-size: 12.5px; color: var(--text); cursor: pointer; }
@@ -482,17 +477,76 @@ main > .plugin-frame .pilot-frame { flex: 1; height: auto; min-height: 110px; }
 
 .engine-request-prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Pilot settings uses the same compact popover controls and theme tokens as the rail. */
-.pilot-settings { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; color: var(--text); background: var(--popover); border: 1px solid var(--border); border-radius: 12px; }
-.pilot-settings::backdrop { background: rgb(0 0 0 / .36); }
-.pilot-settings-body { padding: 10px 14px 14px; }
-.pilot-settings header { display: flex; align-items: center; gap: 8px; }
-.pilot-settings h2 { font-size: 15px; }
-.pilot-settings section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
-.pilot-settings h3 { font-size: 12px; margin: 0 0 4px; color: var(--muted); }
-.pilot-settings ul { list-style: none; margin: 0; padding: 0; }
-.pilot-settings-row { display: flex; justify-content: space-between; align-items: center; min-height: 28px; gap: 8px; }
-.pilot-settings-shortcuts { display: inline-flex; gap: 3px; }
-.pilot-settings small { color: var(--muted); }
-.pilot-settings .pilot-grant { background: var(--chip); }
-.pilot-settings .pilot-grant[aria-checked="true"] { color: var(--link); background: var(--accent-bg); }
+/* The Pilot sheet uses the desktop Settings layout (styles/01-app-chrome-and-settings.css). */
+.pilot-settings {
+  width: min(980px, calc(100vw - 32px)); height: min(700px, calc(100vh - 32px));
+  max-width: none; max-height: none; padding: 0; color: var(--text); background: var(--ground);
+  border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 16px 48px rgb(0 0 0 / calc(.55 * var(--shade)));
+}
+.pilot-settings::backdrop { background: rgb(0 0 0 / calc(.5 * var(--shade))); }
+.pilot-settings-layout { display: flex; height: 100%; }
+.pilot-settings .settings-side {
+  width: min(220px, 38%); flex-shrink: 0; background: var(--side); border-right: 1px solid var(--line);
+  padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto;
+}
+.pilot-settings .settings-search {
+  flex: none; margin-bottom: 10px; background: var(--ground); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-size: 13px;
+}
+.pilot-settings .settings-search:focus { border-color: var(--accent-line); }
+.pilot-settings .settings-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.pilot-settings .settings-nav-title { font-size: 11px; font-weight: 600; color: var(--faint); padding: 10px 10px 4px; }
+.pilot-settings .settings-nav-group:first-of-type .settings-nav-title { padding-top: 2px; }
+.pilot-settings .settings-tab {
+  display: flex; align-items: center; gap: 8px; border-radius: 8px; padding: 6px 10px;
+  font-size: 13px; color: var(--muted); text-align: left;
+}
+.pilot-settings .settings-tab:hover { background: var(--hover); color: var(--text); }
+.pilot-settings .settings-tab[aria-current="page"] { background: var(--selected); color: var(--text); }
+.pilot-settings .settings-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.pilot-settings .settings-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px 20px 8px; border-bottom: 1px solid var(--line);
+}
+.pilot-settings .settings-header h2 { font-size: 16px; margin: 0; }
+.pilot-settings .settings-done { background: var(--blue); color: white; border-radius: 8px; padding: 3px 14px; font-size: 13px; }
+.pilot-settings .settings-body { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
+.pilot-settings .settings-group { margin-top: 14px; }
+.pilot-settings .settings-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 6px;
+}
+.pilot-settings .settings-group h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0; }
+.pilot-settings .settings-card { background: var(--side); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }
+.pilot-settings .settings-note { color: var(--faint); font-size: 12px; margin: 4px 4px 0; overflow-wrap: anywhere; }
+.pilot-settings .settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.pilot-settings .settings-row:last-child { border-bottom: 0; }
+.pilot-settings .settings-label { min-width: 0; overflow-wrap: anywhere; }
+.pilot-settings .settings-hint { color: var(--faint); font-size: 11.5px; margin-top: 2px; }
+.pilot-settings .settings-control { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.pilot-settings .settings-control button:not(.bar-icon, .pilot-grant, [role="radio"]) {
+  background: var(--chip); border-radius: 8px; padding: 3px 10px; font-size: 12px;
+}
+.pilot-settings .settings-control .strip-status { white-space: nowrap; }
+.pilot-settings .settings-body [role="alert"] { color: var(--error); }
+.pilot-settings .pilot-setting-version { color: var(--faint); font-size: 12px; text-align: right; }
+.pilot-settings .segmented {
+  display: inline-flex; background: var(--ground); border: 1px solid var(--line);
+  border-radius: 8px; padding: 2px; gap: 2px; flex-wrap: wrap;
+}
+.pilot-settings .segmented button { border-radius: 6px; padding: 2px 9px; font-size: 12px; color: var(--muted); }
+.pilot-settings .segmented button.on { background: var(--selected); color: var(--text); }
+.pilot-settings .pilot-grant {
+  position: relative; flex: none; width: 28px; height: 16px; display: grid; place-items: center;
+  border: 1px solid var(--muted); border-radius: 20px; background: var(--chip);
+}
+.pilot-settings .pilot-grant::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--muted); transition: transform .15s;
+}
+.pilot-settings .pilot-grant[aria-checked="true"] { background: var(--blue); border-color: var(--blue); }
+.pilot-settings .pilot-grant[aria-checked="true"]::before { transform: translateX(12px); background: white; }
+.pilot-settings .pilot-grant:has(svg)::before { display: none; }

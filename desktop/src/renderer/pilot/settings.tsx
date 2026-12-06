@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { PilotBridge, PilotInput, PilotMachine } from "../../contract/pilot";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { PilotBridge, PilotEffort, PilotInput, PilotMachine, PilotPlugin, PilotSnapshot } from "../../contract/pilot";
 import { surfaceCatalog, type SurfaceCatalog } from "../../contract/pilot-surfaces";
-import { ErrorText, useWrite } from "./actions";
+import { failure, useWrite } from "./actions";
 import type { PilotModel } from "./model";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
+import { Group, Row, Segmented } from "../settings-controls";
+import { EngineMark, engineNames, type ComposerEngine } from "./composer";
 import { chatSurface, eventSurface, noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
 import { usePilotUpdates } from "./updates";
 
@@ -24,109 +26,211 @@ export function usePilotTheme() {
   return { theme, changeTheme };
 }
 
+const themeOptions = [{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }] as const;
+const updateActions = [
+  { id: "pilotReloadUi", label: "Reload UI", icon: "refresh" },
+  { id: "pilotRestartCore", label: "Restart Local Core", icon: "uturn" },
+  { id: "pilotRestartApp", label: "Restart App", icon: "stop" },
+] as const;
+
+type SearchRow = { id: string; terms: string; content: ReactNode };
+type SettingsCard = { title: string; rows: SearchRow[]; action?: ReactNode; note?: ReactNode };
+type SettingsPage = { title: string; cards: SettingsCard[] };
+
+function settingRow(label: string, value: ReactNode, searchable = ""): SearchRow {
+  return { id: label, terms: label + " " + searchable, content: <Row label={label}>{value}</Row> };
+}
+
 function SurfaceGrant({ projectId, row, enabled }: {
   projectId: string; row: SurfaceCatalog[number]; enabled: boolean;
 }) {
   const { revision, surfaceId: pluginId, granted, title } = row;
   const write = useWrite(`surface-grant:${projectId}:${pluginId}:${revision}`);
-  const pending = write.pending?.type === "surfaceGrant" ? write.pending : undefined;
-  const label = pending ? `重試 ${title} 的授權變更` : `${granted ? "撤銷" : "授予"} ${title} 的 Surface 授權`;
-  return <li>
-    <div className="pilot-settings-row">
-      <span>{title}</span>
-      <button type="button" className="bar-icon pilot-grant" role="switch" aria-checked={granted}
-        aria-label={title + " 的 Surface 授權"} title={label} disabled={!enabled || !revision || write.busy}
-        onClick={() => {
-          if (revision) void write.run(() => ({ type: "surfaceGrant", id: projectId, pluginId,
-            revision, surfaceGranted: !granted }));
-        }}>
-        <Icon name={pending && !write.busy ? "refresh" : granted ? "check" : "plus"} size={14} />
-      </button>
-    </div>
-    <ErrorText status={write.error} />
-  </li>;
+  const retry = write.pending?.type === "surfaceGrant" && !write.busy;
+  const label = retry ? `重試 ${title} 的授權變更` : `${granted ? "撤銷" : "授予"} ${title} 的 Surface 授權`;
+  return <Row label={title} hint={write.error && <span role="alert">{failure(write.error)}</span>}>
+    <button type="button" className="pilot-grant" role="switch" aria-checked={granted}
+      aria-label={title + " 的 Surface 授權"} title={label} disabled={!enabled || !revision || write.busy}
+      onClick={() => {
+        if (revision) void write.run(() => ({ type: "surfaceGrant", id: projectId, pluginId,
+          revision, surfaceGranted: !granted }));
+      }}>
+      {retry && <Icon name="refresh" size={10} />}
+    </button>
+  </Row>;
 }
 
-function SurfaceGrants({ projectId, connection }: { projectId: string; connection: SurfaceConnection }) {
-  const request = useCallback(() => ({ type: "surfaceCatalog", id: projectId }) satisfies PilotInput, [projectId]);
-  const catalog = useSurfacePages(surfaceCatalog, request, noCursor, connection);
+function useGrantCard(projectId: string | undefined, connection: SurfaceConnection): SettingsCard {
+  const enabled = !!projectId && connection.online;
+  const request = useCallback(() => ({ type: "surfaceCatalog", id: projectId ?? "" }) satisfies PilotInput, [projectId]);
+  const catalog = useSurfacePages(surfaceCatalog, request, noCursor, { ...connection, online: enabled });
   const rows = (catalog.pages[0] ?? []).filter(({ surfaceId }) =>
     ![chatSurface, eventSurface, routinesSurface].includes(surfaceId));
-  return <>
-    {!connection.online && <small>Surface 授權需要本機 Core 連線。</small>}
-    {catalog.error && <div className="pilot-settings-row">
-      <ErrorText status={catalog.error} />
-      <button type="button" className="bar-icon" aria-label="重新載入 Surface 授權" title="重新載入 Surface 授權"
-        disabled={!connection.online || catalog.loading} onClick={catalog.retry}><Icon name="refresh" size={14} /></button>
-    </div>}
-    {rows.length ? <ul>{rows.map((row) => <SurfaceGrant key={row.surfaceId} projectId={projectId}
-      row={row} enabled={connection.online && !catalog.loading && !catalog.error} />)}</ul>
-      : connection.online && !catalog.error && <small>{catalog.pages.length ? "沒有可授權的 Surface。" : "載入 Surface…"}</small>}
-  </>;
+  return {
+    title: "Project Surface grants",
+    rows: projectId ? rows.map((row) => ({
+      id: row.surfaceId,
+      terms: row.title + " " + row.surfaceId,
+      content: <SurfaceGrant key={projectId} projectId={projectId} row={row} enabled={enabled && !catalog.loading && !catalog.error} />,
+    })) : [],
+    action: catalog.error && <SettingsAction label="重新載入 Surface 授權" icon="refresh"
+      disabled={!enabled || catalog.loading} onClick={catalog.retry} />,
+    note: !projectId ? "請先選取專案。" : !enabled ? "Surface 授權需要可用的 Core 連線。"
+      : catalog.error ? <span role="alert">{failure(catalog.error)}</span>
+      : !rows.length ? (catalog.pages.length ? "沒有可授權的 Surface。" : "載入 Surface…") : undefined,
+  };
+}
+
+function SettingsAction({ label, icon, disabled, onClick }: {
+  label: string; icon: IconName; disabled?: boolean; onClick(): void;
+}) {
+  return <button type="button" className="bar-icon" aria-label={label} title={label} disabled={disabled}
+    onClick={onClick}><Icon name={icon} size={14} /></button>;
 }
 
 type MachineStatus = Readonly<Pick<PilotModel, "get" | "listen">>;
 function MachineRow({ machine, status, current }: { machine: PilotMachine; status: MachineStatus; current: boolean }) {
   const { online } = useSyncExternalStore(status.listen, status.get);
-  return <li className="pilot-settings-row" aria-current={current ? "true" : undefined}>
-    <span>{machine.label}</span>
+  return <Row label={<span aria-current={current ? "true" : undefined}>{machine.label}</span>}>
     <span className="strip-status" data-online={online}><i />{online ? "已連線" : "未連線"}</span>
-  </li>;
+  </Row>;
 }
 
-export function PilotSettings({ close, theme, changeTheme, projectId, connection, machines, statusFor, machineId,
-  bridge, canRestartCore }: ReturnType<typeof usePilotTheme> & {
-  close(): void; projectId?: string; connection: SurfaceConnection;
+export type ComposerSummary = { engine?: ComposerEngine; model?: string; effort?: PilotEffort };
+
+export function PilotSettings({ close, theme, changeTheme, projectId, projectName, online, connection, machines, statusFor, machineId,
+  bridge, canRestartCore, plugins, reload, composer, workers }: ReturnType<typeof usePilotTheme> & {
+  close(): void; projectId?: string; projectName?: string; online: boolean; connection: SurfaceConnection;
   machines: readonly PilotMachine[]; statusFor(id: string): MachineStatus; machineId: string;
   bridge: Pick<PilotBridge, "pilotReloadUi" | "pilotRestartCore" | "pilotRestartApp">; canRestartCore: boolean;
+  plugins: readonly PilotPlugin[]; reload: { run(): Promise<void>; busy: boolean; message: string };
+  composer?: ComposerSummary; workers?: PilotSnapshot["workers"];
 }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const { run, busy, error } = usePilotUpdates(bridge);
+  const [section, setSection] = useState("General");
+  const [search, setSearch] = useState("");
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const { run, busy, error, clearError } = usePilotUpdates(bridge);
+  const grants = useGrantCard(projectId, connection);
   useEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
 
-  return <dialog ref={modal} className="pilot-settings" aria-labelledby="pilot-settings-title"
+  const machineLabel = machines.find(({ id }) => id === machineId)?.label ?? machineId;
+  const engine = composer?.engine;
+  const engineName = engine ? engineNames[engine] : "Core default";
+  const model = composer?.model ?? "Default";
+  const effort = composer?.effort ?? "Default";
+  const groups: { title: string; pages: SettingsPage[] }[] = [
+    { title: "App", pages: [
+      { title: "General", cards: [{ title: "Pilot", rows: [
+        settingRow("Current project", projectName ?? "—", projectName),
+        settingRow("Current machine", machineLabel, machineLabel),
+      ] }] },
+      { title: "Appearance", cards: [{ title: "Theme", rows: [
+        settingRow("Color theme", <Segmented label="Color theme" options={themeOptions} value={theme} onChange={changeTheme} />, "Light Dark 主題"),
+      ] }] },
+    ] },
+    { title: "Bots", pages: [
+      { title: "Models & workers", cards: [
+        { title: "Composer selection", rows: [
+          settingRow("Engine", engine ? <span title={engineName} role="img" aria-label={engineName}><EngineMark engine={engine} /></span> : engineName, engineName),
+          settingRow("Model", model, model),
+          settingRow("Effort", effort, effort),
+        ] },
+        { title: "Project workers", rows: [
+          settingRow("Running workers", workers?.filter(({ status }) => status === "running").length ?? "—"),
+          settingRow("Queued workers", workers?.filter(({ status }) => status === "queued").length ?? "—"),
+        ] },
+      ] },
+      { title: "Permissions", cards: [grants] },
+    ] },
+    { title: "Connect", pages: [
+      { title: "Machines", cards: [{ title: "Configured machines", rows: machines.map((machine) => ({
+        id: machine.id, terms: machine.label + " " + machine.id,
+        content: <MachineRow machine={machine} status={statusFor(machine.id)} current={machine.id === machineId} />,
+      })) }] },
+      { title: "Plugins", cards: [{
+        title: "Installed plugins",
+        action: <SettingsAction label="重新載入外掛" icon="refresh" disabled={!online || reload.busy}
+          onClick={() => void reload.run()} />,
+        note: reload.message ? <span role="status">{reload.message}</span>
+          : !online ? "外掛清單需要 Core 連線。" : !plugins.length ? "沒有已載入的外掛。" : undefined,
+        rows: plugins.map(({ pluginId, revision, version }) => ({
+          id: pluginId, terms: [pluginId, version, revision].join(" "),
+          content: <Row label={pluginId}><span className="pilot-setting-version">{version ?? revision}</span></Row>,
+        })),
+      }, grants] },
+    ] },
+    { title: "Advanced", pages: [
+      { title: "Updates & Developer", cards: [{
+        title: "Pilot updates",
+        rows: updateActions.filter(({ id }) => id !== "pilotRestartCore" || canRestartCore).map(({ id, label, icon }) =>
+          settingRow(label, <SettingsAction label={label} icon={icon} disabled={!!busy || confirmRestart} onClick={() => {
+            if (id === "pilotRestartApp") { clearError(); setConfirmRestart(true); }
+            else void run(id);
+          }} />)),
+        note: busy === "pilotRestartCore" ? <span role="status">正在重啟本機 Core…</span> : undefined,
+      }] },
+    ] },
+  ];
+
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (text: string) => words.every((word) => text.toLowerCase().includes(word));
+  const visible = groups.map(({ title, pages }) => ({
+    title, pages: pages.map((page) => ({
+      ...page,
+      cards: page.cards.map((card) => {
+        const prefix = [title, page.title, card.title].join(" ");
+        return { ...card, matches: matches(prefix), rows: card.rows.filter(({ terms }) => matches(prefix + " " + terms)) };
+      }).filter((card) => card.matches || card.rows.length > 0),
+    })).filter((page) => page.cards.length > 0),
+  })).filter((group) => group.pages.length > 0);
+  const pages = visible.flatMap((group) => group.pages);
+  const current = pages.find((page) => page.title === section) ?? pages[0];
+
+  return <dialog ref={modal} className="pilot-settings" aria-label="Settings"
     onCancel={(event) => { event.preventDefault(); close(); }}
+    onKeyDown={(event) => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
+    }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div className="pilot-settings-body">
-      <header><Icon name="gear" size={16} /><h2 id="pilot-settings-title">Pilot 設定</h2><span className="grow" />
-        <button type="button" className="bar-icon" aria-label="關閉設定" title="關閉設定" onClick={close}>
-          <Icon name="xmark" size={15} /></button>
-      </header>
-      <section aria-labelledby="pilot-appearance">
-        <h3 id="pilot-appearance">外觀</h3>
-        <div className="pilot-settings-row">
-          <label htmlFor="pilot-theme">主題</label>
-          <span className="select-compact">
-            <select id="pilot-theme" value={theme} onChange={(event) =>
-              changeTheme(event.target.value === "light" ? "light" : "dark")}>
-              <option value="light">淺色</option><option value="dark">深色</option>
-            </select><Icon name="chevronDown" size={11} />
-          </span>
+    <div className="pilot-settings-layout">
+      <nav className="settings-side" aria-label="Settings sections">
+        <input className="settings-search" type="search" autoFocus placeholder="Search settings" aria-label="Search settings"
+          value={search} onChange={(event) => setSearch(event.target.value)} />
+        {visible.map((group) => <div key={group.title} className="settings-nav-group" role="group" aria-label={group.title}>
+          <div className="settings-nav-title">{group.title}</div>
+          {group.pages.map((page) => <button key={page.title} type="button" className="settings-tab"
+            aria-current={current?.title === page.title ? "page" : undefined}
+            onClick={() => setSection(page.title)}>{page.title}</button>)}
+        </div>)}
+      </nav>
+      <section className="settings-main" aria-labelledby="pilot-settings-title">
+        <header className="settings-header">
+          <h2 id="pilot-settings-title">{current?.title ?? "No match"}</h2>
+          <button type="button" className="settings-done" onClick={close}>Done</button>
+        </header>
+        <div className="settings-body" key={current?.title}>
+          {current?.cards.map((card) => card.rows.length
+            ? <Group key={card.title} title={card.title} action={card.action} note={card.note}>
+              {card.rows.map(({ id, content }) => <Fragment key={id}>{content}</Fragment>)}
+            </Group>
+            : <Group key={card.title} title={card.title} action={card.action}>
+              <Row label={card.note} />
+            </Group>)}
+          {current?.title === "Updates & Developer" && confirmRestart && <Group title="Restart App">
+            <Row label="重啟 App 會中斷本機執行中的工作。">
+              <button type="button" disabled={!!busy} onClick={() => { setConfirmRestart(false); clearError(); }}>取消</button>
+              <button type="button" disabled={!!busy} onClick={() => void run("pilotRestartApp")}>
+                {busy ? "正在重啟…" : "確認重啟"}
+              </button>
+            </Row>
+          </Group>}
+          {current?.title === "Updates & Developer" && error && <p className="error" role="alert">{error}</p>}
         </div>
-      </section>
-      <section aria-labelledby="pilot-grants">
-        <h3 id="pilot-grants">本專案外掛與 Surface 授權</h3>
-        {projectId ? <SurfaceGrants key={projectId} projectId={projectId} connection={connection} /> : <small>請先選取專案。</small>}
-      </section>
-      <section aria-labelledby="pilot-machines">
-        <h3 id="pilot-machines">連線與多機器</h3>
-        <ul>{machines.map((machine) => <MachineRow key={machine.id} machine={machine}
-          status={statusFor(machine.id)} current={machine.id === machineId} />)}</ul>
-        <div className="pilot-settings-row">
-          <span>本機熱更新</span>
-          <span className="pilot-settings-shortcuts">
-            <button type="button" className="bar-icon" aria-label="重新載入畫面" title="重新載入畫面"
-              disabled={!!busy} onClick={() => void run("pilotReloadUi")}><Icon name="refresh" size={14} /></button>
-            {canRestartCore && <button type="button" className="bar-icon" aria-label="重啟本機 Core" title="重啟本機 Core"
-              disabled={!!busy} onClick={() => void run("pilotRestartCore")}><Icon name="uturn" size={14} /></button>}
-          </span>
-        </div>
-        {busy === "pilotRestartCore" && <small role="status">正在重啟本機 Core…</small>}
-        {error && <p className="error" role="alert">{error}</p>}
       </section>
     </div>
   </dialog>;

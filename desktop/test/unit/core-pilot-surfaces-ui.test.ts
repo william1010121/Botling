@@ -426,8 +426,9 @@ it("shows the Main bot confirmation before invoking app restart and allows a ret
   }
 });
 
-it("opens Pilot Settings, persists its theme and synchronizes project Surface grants with the top tabs", async () => {
+it("opens the two-column Settings sheet, searches settings, and updates the top Surface tabs", async () => {
   let granted = false;
+  let pluginVersion = "2.4.0";
   const revision = "1.0.0";
   const inventory = { defaultMachine: "local", canRestartCore: true,
     machines: [{ id: "local", label: "本機" }, { id: "lab", label: "實驗室" }] };
@@ -435,7 +436,10 @@ it("opens Pilot Settings, persists its theme and synchronizes project Surface gr
   const post = vi.fn(async (input: PilotInput) => {
     switch (input.type) {
       case "bots": return good([project]);
-      case "plugins": return good([]);
+      case "plugins": return good([{ pluginId: "inventory-plugin", revision, version: pluginVersion },
+        { pluginId: "other-plugin", revision }]);
+      case "reloadPlugins": { pluginVersion = "2.5.0"; return good({ rejected: [] }); }
+      case "engineModels": return good([{ id: "pilot-model", name: "Pilot model", efforts: ["high"] }]);
       case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], messages: [],
         approvals: [], permissions: { reply: true, approve: true } });
       case "surfaceCatalog": return good([{ surfaceId, revision, schemaVersion: 1, granted, title: "Research OS" }]);
@@ -476,30 +480,103 @@ it("opens Pilot Settings, persists its theme and synchronizes project Surface gr
   const tab = () => host.querySelector('.surface-switch button[aria-label="Research OS"]');
   await render(createElement(MachinePool, { inventory }));
   expect(tab()).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>('.rail-foot [aria-label="Pilot 設定"]')!.click());
+  const footer = host.querySelector(".rail-foot")!;
+  const gear = footer.querySelector<HTMLButtonElement>('[title="設定"]')!;
+  expect(footer.querySelector('[aria-label="外掛"]')).toBeNull();
+  expect(footer.querySelector('[aria-label="新增專案"]')).not.toBeNull();
+  expect(footer.querySelector('[aria-label="切換主題"]')).not.toBeNull();
+
+  await act(async () => host.querySelector<HTMLButtonElement>('.cx-engine[aria-label="Codex"]')!.click());
+  await act(async () => selectOption(host.querySelector<HTMLSelectElement>('.cx-menu [aria-label="模型"]')!, "pilot-model"));
+  await act(async () => selectOption(host.querySelector<HTMLSelectElement>('.cx-menu [aria-label="推理強度"]')!, "high"));
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  await act(async () => gear.click());
   const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
-  expect(dialog.textContent).toMatch(/本機已連線/);
-  expect(dialog.textContent).toMatch(/實驗室未連線/);
-  await act(async () => selectOption(dialog.querySelector<HTMLSelectElement>("#pilot-theme")!, "light"));
+  const nav = dialog.querySelector("nav")!;
+  const content = dialog.querySelector(".settings-main")!;
+  const heading = () => content.querySelector("h2")?.textContent;
+  const sections = () => [...nav.querySelectorAll("button")].map((button) => button.textContent);
+  const click = async (name: string, within: Element = dialog) => act(async () => {
+    const button = Array.from(within.querySelectorAll("button"))
+      .find((node) => node.getAttribute("aria-label") === name || node.textContent === name);
+    expect(button, name).toBeTruthy();
+    button!.click();
+  });
+  const search = dialog.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
+  const input = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  expect([...nav.querySelectorAll('[role="group"]')].map((group) => group.getAttribute("aria-label")))
+    .toEqual(["App", "Bots", "Connect", "Advanced"]);
+  expect(sections()).toEqual(["General", "Appearance", "Models & workers", "Permissions", "Machines", "Plugins", "Updates & Developer"]);
+  expect(heading()).toBe("General");
+  expect(content.textContent).toContain("Done");
+
+  await input(" INVENTORY-plugin ");
+  expect(sections()).toEqual(["Plugins"]);
+  expect(heading()).toBe("Plugins");
+  expect(content.textContent).toContain("2.4.0");
+  expect(content.textContent).not.toContain("other-plugin");
+  await input("unmatched term");
+  expect(sections()).toEqual([]);
+  expect(heading()).toBe("No match");
+  await input("");
+  expect(heading()).toBe("General");
+
+  await click("Models & workers", nav);
+  expect(content.querySelector('[role="img"][aria-label="Codex"]')).toBeTruthy();
+  expect(content.textContent).toContain("pilot-model");
+  expect(content.textContent).toContain("high");
+  await click("Machines", nav);
+  expect(content.textContent).toMatch(/本機已連線/);
+  expect(content.textContent).toMatch(/實驗室未連線/);
+  await click("Appearance", nav);
+  await click("Light", content);
   expect(document.documentElement.dataset.theme).toBe("light");
   expect(localStorage.getItem("pilot-theme")).toBe("light");
-  const toggle = dialog.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+
+  await click("Plugins", nav);
+  expect(content.textContent).toContain("inventory-plugin");
+  expect(content.textContent).toContain("other-plugin");
+  const reload = content.querySelector<HTMLButtonElement>('[aria-label="重新載入外掛"]')!;
+  await act(async () => { reload.click(); reload.click(); });
+  expect(post.mock.calls.filter(([request]) => request.type === "reloadPlugins")).toEqual([[{ type: "reloadPlugins" }, "local"]]);
+  expect(content.textContent).toContain("2.5.0");
+  const toggle = content.querySelector<HTMLButtonElement>('button[role="switch"]')!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async () => { toggle.click(); toggle.click(); });
-  expect(post.mock.calls.filter(([input]) => input.type === "surfaceGrant")).toEqual([[
+  expect(post.mock.calls.filter(([request]) => request.type === "surfaceGrant")).toEqual([[
     { type: "surfaceGrant", id: projectId, pluginId: surfaceId, revision, surfaceGranted: true }, "local",
   ]]);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(tab()).toBeTruthy();
-  await act(async () => toggle.click());
+  await click("Permissions", nav);
+  const permission = content.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+  expect(permission.getAttribute("aria-checked")).toBe("true");
+  await act(async () => permission.click());
   expect(tab()).toBeNull();
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="重啟本機 Core"]')!.click());
+  expect(permission.getAttribute("aria-checked")).toBe("false");
+
+  await click("Updates & Developer", nav);
+  await click("Restart Local Core", content);
   expect(bridge.pilotRestartCore).toHaveBeenCalledOnce();
-  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="重新載入畫面"]')!.click());
+  await click("Reload UI", content);
   expect(bridge.pilotReloadUi).toHaveBeenCalledOnce();
-  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉設定"]')!.click());
+  await click("Restart App", content);
+  expect(bridge.pilotRestartApp).not.toHaveBeenCalled();
+  await click("確認重啟", content);
+  expect(bridge.pilotRestartApp).toHaveBeenCalledOnce();
+  await click("Done", content);
   expect(host.querySelector("dialog")).toBeNull();
+
+  await act(async () => gear.click());
+  const reopenedSearch = host.querySelector<HTMLInputElement>('dialog input[type="search"]')!;
+  await act(async () => reopenedSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(host.querySelector("dialog")).toBeNull();
+  await act(async () => footer.querySelector<HTMLButtonElement>('[aria-label="切換主題"]')!.click());
+  expect(localStorage.getItem("pilot-theme")).toBe("dark");
 });
 
 function selectOption(select: HTMLSelectElement, value: string) {

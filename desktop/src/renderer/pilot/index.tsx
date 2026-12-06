@@ -14,7 +14,7 @@ import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
 import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
-import { PilotSettings, usePilotTheme } from "./settings";
+import { PilotSettings, usePilotTheme, type ComposerSummary } from "./settings";
 import { PilotUpdateControls } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
@@ -63,8 +63,9 @@ function CreateProject({ online, model }: { online: boolean; model: PilotModel }
   </div>;
 }
 
-function Composer({ id, online, canSend, canDispatch, dock, usage }: {
+function Composer({ id, online, canSend, canDispatch, dock, usage, reportSelection }: {
   id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; usage?: PilotSnapshot["engineUsage"];
+  reportSelection(selection: ComposerSummary | undefined): void;
 }) {
   const [dispatch, setDispatch] = useState(false);
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
@@ -80,6 +81,10 @@ function Composer({ id, online, canSend, canDispatch, dock, usage }: {
   const configured = engine ?? (dispatch ? "mock" : undefined);
   const shownEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : configured;
   const selection = shownEngine && choices.get(shownEngine);
+  const model = pending?.type === "dispatch" || pending?.type === "send" ? pending.model : selection?.model?.id;
+  const effort = pending?.type === "dispatch" || pending?.type === "send" ? pending.effort : selection?.effort;
+  useEffect(() => { reportSelection({ engine: shownEngine, model, effort }); }, [reportSelection, shownEngine, model, effort]);
+  useEffect(() => () => reportSelection(undefined), [reportSelection]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!online || !allowed || composing || !body.trim()) return;
@@ -191,8 +196,8 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
     model.select(route.projectId);
   }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
-  const [pluginsOpen, setPluginsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [composerSelection, setComposerSelection] = useState<ComposerSummary>();
   const [pinError, setPinError] = useState<{ projectId: string; message: string }>();
   const [pinUis, setPinUis] = useState(() => new Map<string, PinUi>());
 
@@ -210,7 +215,10 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
 
   const [reloadState, setReloadState] = useState("");
   const [reloading, setReloading] = useState(false);
+  const reloadPending = useRef(false);
   async function reloadPlugins() {
+    if (reloadPending.current || !model.get().online) return;
+    reloadPending.current = true;
     setReloading(true);
     setReloadState("");
     try {
@@ -225,6 +233,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
       }
       model.refresh(true);
     } finally {
+      reloadPending.current = false;
       setReloading(false);
     }
   }
@@ -292,23 +301,9 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         connection={{ online, revision: surfaceRevision }} surfaces={surfaces}
         select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
         openTarget={(target) => { void openTarget(target); }}
-        openSettings={() => { setPluginsOpen(false); setSettingsOpen(true); }}
-        footer={<>
-          <CreateProject online={online} model={model} />
-          <span className="grow" />
-          <div className="rail-new">
-            <button type="button" className={"bar-icon plugins-button" + (pluginsOpen ? " on" : "")} aria-label="外掛" title="外掛"
-              aria-expanded={pluginsOpen} onClick={() => setPluginsOpen(!pluginsOpen)}>
-              <Icon name="grid" size={15} /><span className="count">{plugins.length}</span></button>
-            {pluginsOpen && <div className="rail-new-menu plugins-menu right">
-              <div className="plugins-head"><strong>外掛</strong><span className="grow" />
-                <button type="button" className="bar-icon" aria-label="重新載入外掛" title="重新載入外掛" disabled={!online || reloading}
-                  onClick={() => void reloadPlugins()}><Icon name="refresh" size={13} /></button></div>
-              {reloadState && <p role="status" className="empty-note">{reloadState}</p>}
-              {plugins.map(({ pluginId, revision, version }) => <div className="plugin-row" key={pluginId}><span>{pluginId}</span><small>{version ?? revision}</small></div>)}
-            </div>}
-          </div>
-        </>} />
+        openSettings={() => setSettingsOpen(true)}
+        toggleTheme={() => appearance.changeTheme(appearance.theme === "dark" ? "light" : "dark")}
+        footer={<CreateProject online={online} model={model} />} />
     </aside>
     <main>
       <PilotUpdateControls bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}>
@@ -376,15 +371,18 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         <div className="composer-dock">
           {pinError?.projectId === snapshot.project.id && <div className="error" role="alert">{pinError.message}</div>}
           <Composer key={snapshot.project.id} id={snapshot.project.id} online={online} canSend={snapshot.permissions.reply}
-            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} />
+            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} reportSelection={setComposerSelection} />
         </div>
           </>}
         </SurfaceShell>
       </>}
     </main>
-    {settingsOpen && <PilotSettings {...appearance} close={() => setSettingsOpen(false)} projectId={selected}
+    {settingsOpen && <PilotSettings key={selected} {...appearance} close={() => setSettingsOpen(false)} projectId={selected}
+      projectName={bots.find(({ id }) => id === selected)?.name} online={online}
       connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
-      machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true} />}
+      machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}
+      plugins={plugins} reload={{ run: reloadPlugins, busy: reloading, message: reloadState }}
+      composer={composerSelection} workers={snapshot?.workers} />}
   </PilotActions.Provider>;
 }
 
