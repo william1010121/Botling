@@ -9,7 +9,7 @@ import {
   duelData, duelSurface, researchSurface, routineList, surfaceView, workstreamData, type SurfaceRoute,
 } from "../../contract/pilot-surfaces";
 import { pilotAvatar } from "./avatars";
-import { readPinnedProjects, savePinnedProjects } from "./preferences";
+import { readManuallyIdleProjects, readPinnedProjects, saveManuallyIdleProjects, savePinnedProjects } from "./preferences";
 import { Icon } from "../icons";
 import { usePilotActions } from "./actions";
 import { noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
@@ -23,6 +23,8 @@ type Job = { key: string; title: string; icon: "flask" | "duel" | "clock"; surfa
 const markWords: Record<Mark, string> = { running: "執行中", done: "已完成", failed: "失敗", waiting: "待決策", idle: "等待中" };
 const shown = 5;
 const canPin = ({ role }: Bots[number]) => role === undefined || role === "project";
+const rememberRecent = (previous: string[], id: string) =>
+  previous[0] === id ? previous : [id, ...previous.filter((recentId) => recentId !== id)].slice(0, shown);
 
 function Mark({ mark }: { mark: Mark }) {
   if (mark === "running") return <span className="rail-wk-mark running" aria-hidden="true" />;
@@ -202,12 +204,14 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
   const query = search.trim().toLowerCase();
   const [pinned, setPinned] = useState(() => readPinnedProjects(machineId));
   const [pinError, setPinError] = useState(false);
+  const [manuallyIdle, setManuallyIdle] = useState(() => readManuallyIdleProjects(machineId));
+  const [idleError, setIdleError] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   useEffect(() => {
-    if (selected && bots.some((bot) => bot.id === selected && canPin(bot))) {
-      setRecent((previous) => previous[0] === selected ? previous : [selected, ...previous.filter((id) => id !== selected)].slice(0, shown));
+    if (selected && !manuallyIdle.has(selected) && bots.some((bot) => bot.id === selected && canPin(bot))) {
+      setRecent((previous) => rememberRecent(previous, selected));
     }
-  }, [bots, selected]);
+  }, [bots, manuallyIdle, selected]);
   const [idleOpen, setIdleOpen] = useState(false);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [jobOpen, setJobOpen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -224,13 +228,43 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     if (pinned.has(bot.id)) continue;
     const state = activity.get(bot.id)!;
     const awake = bot.id === selected || recent.includes(bot.id) || state.workers.length || state.approvals || state.unread || state.live;
-    (awake ? active : idle).push(bot);
+    (awake && !manuallyIdle.has(bot.id) ? active : idle).push(bot);
   }
   const expanded = idleOpen || !!query;
 
+  function storeManualIdle(next: ReadonlySet<string>) {
+    setManuallyIdle(next);
+    setIdleError(!saveManuallyIdleProjects(machineId, next));
+  }
+
+  function wakeProjects(...ids: string[]) {
+    const next = new Set(manuallyIdle);
+    for (const id of ids) next.delete(id);
+    if (next.size !== manuallyIdle.size) storeManualIdle(next);
+  }
+
+  function sendToIdle(id: string) {
+    if (!manuallyIdle.has(id)) storeManualIdle(new Set(manuallyIdle).add(id));
+    setRecent((previous) => previous.filter((recentId) => recentId !== id));
+    setIdleOpen(true);
+  }
+
+  function selectProject(id: string) {
+    if (selected && selected !== id && manuallyIdle.has(selected)) {
+      wakeProjects(selected, id);
+      setRecent((previous) => rememberRecent(previous, selected));
+    } else {
+      wakeProjects(id);
+    }
+    select(id);
+  }
+
   function togglePin(id: string) {
     const next = new Set(pinned);
-    if (!next.delete(id)) next.add(id);
+    if (!next.delete(id)) {
+      next.add(id);
+      wakeProjects(id);
+    }
     setPinned(next);
     setPinError(!savePinnedProjects(machineId, next));
   }
@@ -247,7 +281,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     return <div className="bot-entry" key={id}>
       <div className="bot-row-wrap">
         <button type="button" className={`bot-row${isSelected ? " selected" : ""}${asleep ? " asleep" : ""}`}
-          aria-current={isSelected ? "page" : undefined} onClick={() => select(id)} title={name}>
+          aria-current={isSelected ? "page" : undefined} onClick={() => selectProject(id)} title={name}>
           <img className="bot-avatar" src={pilotAvatar(id, role, eyes)} alt="" />
           <span className={`bot-name${role === "main" ? " main" : ""}`}>{name}</span>
           {approvals > 0 && <span className="bot-approvals" title={`${approvals} 筆待確認`}>{approvals}</span>}
@@ -264,11 +298,18 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           <span className="rail-wk-count">{count}</span>
           <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
         </button>}
-        {pin && <button type="button" className="rail-pin" title={pinLabel} aria-label={pinLabel} aria-pressed={on}
+        {pin && !on && !asleep && <button type="button" className="rail-row-action" title="移到 Idle" aria-label="移到 Idle"
+          onClick={() => sendToIdle(id)}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            strokeWidth={1.4} strokeLinejoin="round" aria-hidden="true">
+            <path d="M13.5 9.2a5.5 5.5 0 0 1-6.7-6.7 5.6 5.6 0 1 0 6.7 6.7Z" />
+          </svg>
+        </button>}
+        {pin && <button type="button" className="rail-row-action rail-pin" title={pinLabel} aria-label={pinLabel} aria-pressed={on}
           onClick={() => togglePin(id)}><Icon name={on ? "pinSlash" : "pin"} size={13} /></button>}
       </div>
       {showList && <div className="rail-wk" data-bot={id}>
-        {workers.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => select(id)} />)}
+        {workers.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => selectProject(id)} />)}
         {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
           open={jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId}
           toggle={() => setJobOpen(new Map(jobOpen).set(job.key, !(jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId)))} />)}
@@ -285,7 +326,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") setSearch("");
           const first = pinnedRows[0] ?? active[0] ?? idle[0];
-          if (event.key === "Enter" && query && first) { select(first.id); setSearch(""); }
+          if (event.key === "Enter" && query && first) { selectProject(first.id); setSearch(""); }
         }} />
     </label>
     <nav className="bots" aria-label="Bot 與專案">
@@ -312,6 +353,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
       </p>}
     </nav>
     {pinError && <small className="error" role="status">無法儲存釘選</small>}
+    {idleError && <small className="error" role="status">無法儲存 Idle 狀態</small>}
     <div className="rail-foot">
       {footer}
       <div className="rail-foot-actions">

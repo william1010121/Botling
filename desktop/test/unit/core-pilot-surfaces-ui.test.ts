@@ -8,6 +8,7 @@ import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contra
 import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { avatarURL } from "../../src/renderer/avatars";
 import { PilotActions } from "../../src/renderer/pilot/actions";
+import { pilotAvatar } from "../../src/renderer/pilot/avatars";
 import { MessageText } from "../../src/renderer/pilot/chat";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
@@ -47,6 +48,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   localStorage.removeItem("pilot:pinned:local");
   localStorage.removeItem("pilot:pinned:lab");
+  localStorage.removeItem("pilot:idle:local");
+  localStorage.removeItem("pilot:idle:lab");
 });
 
 function threadPage(entityId: string, execution = "available") {
@@ -447,6 +450,99 @@ it("shows system, pinned, active and idle bots and promotes unread background re
   expect(host.querySelector(".bot-unread")).toBeNull();
   await act(async () => edit(host.querySelector<HTMLInputElement>('input[aria-label="搜尋專案"]')!, "no match"));
   expect(host.querySelector(".rail-empty")?.textContent).toContain("找不到符合");
+});
+
+function mountManualIdleRail() {
+  const bots = pilotBots.parse([
+    { id: "main", name: "Main bot", role: "main" },
+    { id: projectId, name: "Project bot", role: "project" },
+  ]);
+  const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
+  const select = vi.fn();
+  return {
+    host, select,
+    draw: (selected = projectId, machineId = "local") => render(createElement(PilotRail, {
+      key: machineId, bots, selected, route: { projectId: selected, surfaceId: "chat" },
+      connection: { online: false, revision: 0 }, surfaces: false, select, openTarget: vi.fn(), footer: null,
+    }), machineId),
+    press: async (selector: string) => {
+      const button = host.querySelector<HTMLButtonElement>(selector);
+      if (!button) throw new Error("Missing sidebar button " + selector);
+      await act(async () => button.click());
+    },
+  };
+}
+
+const manualIdleButton = 'button[aria-label="移到 Idle"]';
+const activeProject = '[aria-label="Active"] button[title="Project bot"]';
+const idleProject = '.rail-idle button[title="Project bot"]';
+
+it("moves the selected project into open Idle with closed eyes and wakes it on click", async () => {
+  const { host, select, draw, press } = mountManualIdleRail();
+  await draw();
+  expect(host.querySelectorAll(manualIdleButton)).toHaveLength(1);
+  expect(host.querySelector(manualIdleButton)?.getAttribute("title")).toBe("移到 Idle");
+  await press(manualIdleButton);
+
+  expect(host.querySelector(activeProject)).toBeNull();
+  expect(host.querySelector(idleProject)?.getAttribute("aria-current")).toBe("page");
+  expect(host.querySelector(idleProject + " img")?.getAttribute("src")).toBe(pilotAvatar(projectId, "project", "closed"));
+  expect(host.querySelector(manualIdleButton)).toBeNull();
+  expect(select).not.toHaveBeenCalled();
+
+  await press(idleProject);
+  expect(select).toHaveBeenCalledExactlyOnceWith(projectId);
+  expect(host.querySelector(activeProject + " img")?.getAttribute("src")).toBe(pilotAvatar(projectId, "project", "open"));
+  expect(host.querySelector(idleProject)).toBeNull();
+  await draw(projectId, "lab");
+  await draw();
+  expect(host.querySelector(activeProject)).toBeTruthy();
+});
+
+it("persists a recently opened project's manual Idle state per machine and clears it when pinned", async () => {
+  const { host, draw, press } = mountManualIdleRail();
+  await draw();
+  await draw("main");
+  expect(host.querySelector(activeProject)).toBeTruthy();
+  await press(manualIdleButton);
+  expect(host.querySelector(idleProject)).toBeTruthy();
+
+  await draw(projectId, "lab");
+  expect(host.querySelector(activeProject)).toBeTruthy();
+  await draw();
+  expect(host.querySelector(activeProject)).toBeNull();
+  await press(".rail-idle-row");
+  expect(host.querySelector(idleProject)).toBeTruthy();
+  await press('.rail-idle button[aria-label="釘選 Project bot"]');
+  const pinned = '[aria-label="Pinned"] button[title="Project bot"]';
+  expect(host.querySelector(pinned + " img")?.getAttribute("src")).toBe(pilotAvatar(projectId, "project", "open"));
+  expect(host.querySelector(manualIdleButton)).toBeNull();
+  await press('button[aria-label="取消釘選 Project bot"]');
+  expect(host.querySelector(activeProject)).toBeTruthy();
+
+  await draw(projectId, "lab");
+  await draw();
+  expect(host.querySelector(activeProject)).toBeTruthy();
+});
+
+it("wakes the selected Idle project when switching to another bot", async () => {
+  const { host, select, draw, press } = mountManualIdleRail();
+  await draw();
+  await press(manualIdleButton);
+  expect(host.querySelector(idleProject)).toBeTruthy();
+
+  await press('button[title="Main bot"]');
+  expect(select).toHaveBeenCalledExactlyOnceWith("main");
+  await draw("main");
+  expect(host.querySelector(activeProject)).toBeTruthy();
+  expect(host.querySelector(idleProject)).toBeNull();
+});
+
+it.each(['["project",42]', "{"])("ignores invalid saved Idle preferences (%s)", async (invalid) => {
+  localStorage.setItem("pilot:idle:local", invalid);
+  const { host, draw } = mountManualIdleRail();
+  await draw();
+  expect(host.querySelector(activeProject)).toBeTruthy();
 });
 
 it("renders safe Markdown links and copies exact fenced code with feedback", async () => {

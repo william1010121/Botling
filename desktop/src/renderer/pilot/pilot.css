@@ -43,11 +43,12 @@ svg { flex: none; }
 .bot-avatar, .rail-wk-avatar { width: 21px; height: 21px; flex: none; }
 .bot-name { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-name.main { font-weight: 600; }
-.rail-pin { width: 23px; height: 24px; margin-right: 3px; border-radius: 6px; display: grid; place-items: center; color: var(--muted);
+.rail-row-action { width: 23px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--muted);
   flex: none; opacity: 0; }
-.bot-row-wrap:hover .rail-pin, .bot-row-wrap:focus-within .rail-pin { opacity: 1; }
-.rail-pin:hover { background: var(--chip); color: var(--text); }
-@media (hover: none) { .rail-pin { opacity: 1; } }
+.rail-pin { margin-right: 3px; }
+.bot-row-wrap:hover .rail-row-action, .bot-row-wrap:focus-within .rail-row-action, .rail-row-action:focus-visible { opacity: 1; }
+.rail-row-action:hover { background: var(--chip); color: var(--text); }
+@media (hover: none) { .rail-row-action { opacity: 1; } }
 .rail-rule { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 4px; }
 .rail-idle { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 6px; }
 .rail-idle-row { width: 100%; display: flex; align-items: center; gap: 7px; padding: 0 8px; min-height: 30px;

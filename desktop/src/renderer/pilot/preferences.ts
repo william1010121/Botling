@@ -29,22 +29,28 @@ export function saveComposerDefaults(machineId: string, value: ComposerDefaults)
 }
 
 const pinnedKey = (machineId: string) => "pilot:pinned:" + machineId;
-const pinnedProjects = z.array(pilotId);
+const idleKey = (machineId: string) => "pilot:idle:" + machineId;
+const projectIds = z.array(pilotId);
 
-export function readPinnedProjects(machineId: string): ReadonlySet<string> {
+function readProjectIds(storageKey: string): ReadonlySet<string> {
   try {
-    const parsed = pinnedProjects.safeParse(JSON.parse(localStorage.getItem(pinnedKey(machineId)) ?? "[]"));
+    const parsed = projectIds.safeParse(JSON.parse(localStorage.getItem(storageKey) ?? "[]"));
     return new Set(parsed.success ? parsed.data : []);
   } catch {
     return new Set();
   }
 }
 
-export function savePinnedProjects(machineId: string, pins: ReadonlySet<string>) {
+function saveProjectIds(storageKey: string, ids: ReadonlySet<string>) {
   try {
-    localStorage.setItem(pinnedKey(machineId), JSON.stringify([...pins]));
+    localStorage.setItem(storageKey, JSON.stringify([...ids]));
     return true;
   } catch {
     return false;
   }
 }
+
+export const readPinnedProjects = (machineId: string) => readProjectIds(pinnedKey(machineId));
+export const savePinnedProjects = (machineId: string, ids: ReadonlySet<string>) => saveProjectIds(pinnedKey(machineId), ids);
+export const readManuallyIdleProjects = (machineId: string) => readProjectIds(idleKey(machineId));
+export const saveManuallyIdleProjects = (machineId: string, ids: ReadonlySet<string>) => saveProjectIds(idleKey(machineId), ids);
