@@ -76,7 +76,7 @@ Three kinds of mistakes, one category per evidence line:
   let a bot redirect the requester's writes outside `<dest>`, copy outside files into the trusted `imported/` area,
   and reach `server.db`.
 - Tags: fs, import
-- Status: open · days 5 by date (2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07); the same mistake (a check on the path, then an operation on the path, not on the opened and verified file) is seen on 4 of them (2026-11-15, 2026-11-30, 2026-12-06, 2026-12-07; 2026-11-16 F1b, a stale cached check, is a different mistake); proposed → CS-17 on 2026-12-07 (waiting for second-worker review)
+- Status: proposed → CS-17 (days 5 by date: 2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07); the same mistake (a check on the path, then an operation on the path, not on the opened and verified file) is seen on 4 of them (2026-11-15, 2026-11-30, 2026-12-06, 2026-12-07; 2026-11-16 F1b, a stale cached check, is a different mistake); proposed 2026-12-07, waiting for a second worker's review
 - Evidence:
   - 2026-11-15 | rework | `M5-07a-review.md` M5 (dev:ino anchor taken without checking the opened file is at the checked path), L1 (symlink loop, unbounded recursion) | fix `86f6347f`
   - 2026-11-15 | rework | `M5-07b-review.md` R1a R1b (a symlinked staging folder or `<dest>/sub` sends writes outside `<dest>`) | fix `3ed7e622`
