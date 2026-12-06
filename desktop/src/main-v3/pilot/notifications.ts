@@ -37,15 +37,17 @@ export function pilotNotifications(host: NotificationsHost) {
     if (label !== badge) host.setBadge(badge = label);
   }
 
-  function notify(notice: Notice, ids: Set<string>, prior?: Set<string>) {
+  function notify(shown: Set<Notice>, notice: Notice, ids: Set<string>, prior?: Set<string>) {
     // Startup seeds the badge without replaying historical notifications.
-    if (!prior || host.isFocused()) return;
+    if (!prior || shown.has(notice) || host.isFocused()) return;
     for (const id of ids) if (!prior.has(id)) {
+      shown.add(notice);
       host.show(notice, () => { if (!closed) host.activate(); });
+      return;
     }
   }
 
-  async function refreshProject(id: string, current: () => boolean) {
+  async function refreshProject(id: string, current: () => boolean, shown: Set<Notice>) {
     const [snapshot, center] = await Promise.all([
       host.post({ type: "snapshot", id }),
       surfaces ? host.post({ type: "eventCenter", id }) : undefined,
@@ -61,18 +63,18 @@ export function pilotNotifications(host: NotificationsHost) {
     const activity = snapshot.ok && pilotSnapshot.safeParse(snapshot.value);
     if (activity && activity.success && activity.data.project.id === id) {
       row.approvals = new Set(activity.data.approvals.map(({ id }) => id));
-      notify("approval", row.approvals, previous.approvals);
+      notify(shown, "approval", row.approvals, previous.approvals);
     }
     const centerPage = center?.ok && eventCenter.safeParse(center.value);
     if (centerPage && centerPage.success && centerPage.data.projectId === id) {
       const { pending, entries, cursor } = centerPage.data;
       row.decisions = new Set(pending.map(({ id }) => id));
-      notify("decision", row.decisions, previous.decisions);
+      notify(shown, "decision", row.decisions, previous.decisions);
       const since = previous.cursor;
       const incidents = entries.filter((entry) => entry.priority === 0);
       const recent = new Set(incidents.filter(({ seq }) => since === undefined || seq > since)
         .map(({ deliveryId }) => deliveryId));
-      notify("incident", recent, cursor >= (since ?? 0) ? previous.deliveries : undefined);
+      notify(shown, "incident", recent, cursor >= (since ?? 0) ? previous.deliveries : undefined);
       row.deliveries = new Set(cursor >= (since ?? 0) ? previous.deliveries : undefined);
       for (const { deliveryId } of incidents) row.deliveries.add(deliveryId);
       row.cursor = cursor;
@@ -113,9 +115,10 @@ export function pilotNotifications(host: NotificationsHost) {
         for (const id of projects.keys()) if (!known.has(id)) projects.delete(id);
       }
     }
+    const shown = new Set<Notice>();
     for (const id of ids) {
       if (!current()) break;
-      await refreshProject(id, current);
+      await refreshProject(id, current, shown);
     }
     if (current()) {
       initialized ||= listed;

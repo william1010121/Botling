@@ -69,10 +69,11 @@ it("uses defaults for malformed bounds and refuses a symlinked state file", () =
 
 const ok = (value: unknown): PilotResult => ({ ok: true, value });
 const bot = { id: "project", name: "Project" };
-const snapshot = (...keys: string[]) => ok({
-  project: bot, messages: [], nextBefore: null, workers: [], halted: false, permissions: { reply: true, approve: true },
+const snapshotFor = (id: string, ...keys: string[]) => ok({
+  project: { ...bot, id }, messages: [], nextBefore: null, workers: [], halted: false, permissions: { reply: true, approve: true },
   approvals: keys.map((id) => ({ id, version: 1, kind: "approve", prompt: "Private request" })),
 });
+const snapshot = (...keys: string[]) => snapshotFor(bot.id, ...keys);
 const target = { projectId: bot.id, surfaceId: "research-os", entityId: "work" };
 const decision = {
   ...target, id: "decision", gate: "review", version: 1, requestedAt: 1, dueAt: null, status: "pending",
@@ -90,11 +91,11 @@ function noticeHarness() {
   const activate = vi.fn();
   const isFocused = vi.fn(() => false);
   const list = vi.fn(async () => ok([bot]));
-  const activity = vi.fn(async () => snapshot());
+  const activity = vi.fn<(id: string) => Promise<PilotResult>>(async (id) => snapshotFor(id));
   const center = vi.fn(async () => ok({ projectId: bot.id, cursor: 0, nextBefore: null, entries: [], pending: [] }));
   const post = vi.fn((input: PilotInput) => {
     if (input.type === "bots") return list();
-    if (input.type === "snapshot") return activity();
+    if (input.type === "snapshot") return activity(input.id);
     if (input.type === "eventCenter") return center();
     throw new Error("Unexpected Pilot request");
   });
@@ -112,17 +113,20 @@ it("seeds the pending badge, announces new local background work once, and clear
   expect(desk.setBadge).toHaveBeenLastCalledWith("1");
   expect(desk.show).not.toHaveBeenCalled();
 
-  desk.activity.mockResolvedValue(snapshot("existing", "new"));
-  desk.center.mockResolvedValue(center(4, [decision], [delivery(4, "urgent"), delivery(3, "p2", 2)]));
+  const pending = [decision, { ...decision, id: "another-decision" }];
+  desk.activity.mockResolvedValue(snapshot("existing", "new", "another"));
+  desk.center.mockResolvedValue(center(4, pending, [
+    delivery(4, "urgent"), delivery(3, "another-incident"), delivery(2, "p2", 2),
+  ]));
   await desk.event({ ...changed, machineId: "remote" });
   expect(desk.activity).toHaveBeenCalledOnce();
   await desk.event(changed);
-  expect(desk.setBadge).toHaveBeenLastCalledWith("3");
+  expect(desk.setBadge).toHaveBeenLastCalledWith("5");
   expect(desk.show.mock.calls.map(([type]) => type)).toEqual(["approval", "decision", "incident"]);
   desk.show.mock.calls[0][1]();
   expect(desk.activate).toHaveBeenCalledOnce();
 
-  desk.center.mockResolvedValue(center(5, [decision], [delivery(5, "urgent")]));
+  desk.center.mockResolvedValue(center(5, pending, [delivery(5, "urgent")]));
   await desk.event(ready);
   expect(desk.show).toHaveBeenCalledTimes(3);
   desk.isFocused.mockReturnValue(true);
@@ -134,6 +138,23 @@ it("seeds the pending badge, announces new local background work once, and clear
   desk.activity.mockResolvedValue(snapshot());
   await desk.event(changed);
   expect(desk.setBadge).toHaveBeenLastCalledWith("");
+});
+
+it("coalesces approval banners across projects and alerts again on a later refresh", async () => {
+  const desk = noticeHarness();
+  const second = { id: "second", name: "Second" };
+  desk.list.mockResolvedValue(ok([bot, second]));
+  await desk.event({ type: "ready", machineId: "local" });
+
+  desk.activity.mockImplementation(async (id) => snapshotFor(id, id));
+  await desk.event({ ...changed, projectIds: [bot.id, second.id] });
+  expect(desk.show).toHaveBeenCalledExactlyOnceWith("approval", expect.any(Function));
+  expect(desk.setBadge).toHaveBeenLastCalledWith("2");
+
+  desk.activity.mockResolvedValue(snapshot(bot.id, "later"));
+  await desk.event(changed);
+  expect(desk.show).toHaveBeenCalledTimes(2);
+  expect(desk.setBadge).toHaveBeenLastCalledWith("3");
 });
 
 it("re-reads changes queued during a refresh and discards a read from before an offline event", async () => {

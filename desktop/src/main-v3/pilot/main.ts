@@ -91,6 +91,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     if (!window.isVisible()) window.show();
     window.focus();
   };
+  const activeBanners = new Set<Notification>();
   const notifications = !smoke && process.platform === "darwin" ? pilotNotifications({
     post: (input) => pool.get("local")?.post(input) ?? Promise.resolve({ ok: false, status: 503 }),
     setBadge: (label) => app.dock?.setBadge(label),
@@ -98,11 +99,20 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     show: (notice, onClick) => {
       if (!Notification.isSupported()) return;
       const banner = new Notification({ title: "Botling Core Pilot", body: pilotNotificationBody[notice] });
-      banner.once("click", onClick);
+      activeBanners.add(banner);
+      const release = () => activeBanners.delete(banner);
+      banner.once("click", () => { if (release()) onClick(); });
+      banner.once("close", release);
+      banner.once("failed", release);
       banner.show();
     },
     activate,
   }) : undefined;
+  const closeNotifications = () => {
+    notifications?.close();
+    for (const banner of activeBanners) banner.close();
+    activeBanners.clear();
+  };
   const contents = window.webContents;
   const reload = () => { if (!contents.isDestroyed()) contents.reloadIgnoringCache(); };
   const reloadUi = () => {
@@ -143,7 +153,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       relaunch: () => app.relaunch(),
       exit: (code) => {
         saveBounds();
-        notifications?.close();
+        closeNotifications();
         app.exit(code);
       },
     },
@@ -184,7 +194,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     event.preventDefault();
     if (stopping) return;
     stopping = true;
-    notifications?.close();
+    closeNotifications();
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     clearTimeout(smokeTimer);
     void (async () => {
@@ -208,7 +218,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     smokeTimer = setTimeout(() => app.quit(), 20_000);
     contents.once("render-process-gone", () => app.quit());
   }
-  if (notifications) pool.connect("local");
+  if (notifications && defaultMachine === "local") pool.connect("local");
   assets.watchBoot(reload);
   try { await window.loadURL(pilotPage); }
   catch { assets.initialLoadFailed(() => app.quit()); }
