@@ -3,7 +3,7 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
-  type PilotInput, type PilotMachineEvent, type PilotMessage, type PilotResult, type PilotWorkerDefaultsPatch } from "../../src/contract/pilot";
+  type PilotEngineModel, type PilotInput, type PilotMachineEvent, type PilotMessage, type PilotResult, type PilotWorkerDefaultsPatch } from "../../src/contract/pilot";
 import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
 import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { avatarURL } from "../../src/renderer/avatars";
@@ -16,6 +16,7 @@ import { PilotUpdateMenu } from "../../src/renderer/pilot/updates";
 import { PilotRail } from "../../src/renderer/pilot/rail";
 import { SurfaceShell } from "../../src/renderer/pilot/shell";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
+import { defaultBotEngines, readBotEngines, saveBotEngines } from "../../src/renderer/pilot/preferences";
 import { eventBadge, readRoute, routeHash, routinesSurface } from "../../src/renderer/pilot/surface-data";
 import { ThreadDrawer } from "../../src/renderer/pilot/thread";
 import { deferred } from "../kernel-driver";
@@ -50,6 +51,9 @@ afterEach(async () => {
   localStorage.removeItem("pilot:pinned:lab");
   localStorage.removeItem("pilot:idle:local");
   localStorage.removeItem("pilot:idle:lab");
+  for (const key of ["pilot:engines:local:project", "pilot:engines:lab:project", "pilot:engines:local:other", "pilot:defaults:local"]) {
+    localStorage.removeItem(key);
+  }
 });
 
 function threadPage(entityId: string, execution = "available") {
@@ -813,6 +817,7 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     else delete document.documentElement.dataset.theme;
   };
   const storedDefaults = localStorage.getItem("pilot:defaults:local");
+  const enginesKey = "pilot:engines:local:" + projectId;
   const draftStorageKey = "pilot:draft:local:send:" + projectId;
   const storedDraft = sessionStorage.getItem(draftStorageKey);
   const restore = cleanup;
@@ -824,6 +829,7 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     else sessionStorage.setItem(draftStorageKey, storedDraft);
   };
   localStorage.removeItem("pilot:defaults:local");
+  localStorage.removeItem(enginesKey);
   sessionStorage.removeItem(draftStorageKey);
   localStorage.removeItem("pilot-theme");
   const tab = () => host.querySelector('.surface-switch button[aria-label="Research OS"]');
@@ -880,26 +886,44 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   await input("");
   expect(heading()).toBe("一般");
 
+  await input("antigravity");
+  expect(sections()).toEqual(["模型與 Worker"]);
+  expect(content.querySelector(".mw-explain")).toBeNull();
+  await input("");
   await click("模型與 Worker", nav);
-  const engine = content.querySelector<HTMLSelectElement>('select[aria-label="預設引擎"]')!;
+  // v3 Models & workers: the two role cards, then one row per engine with its mark, model, level and switch, all on by default.
+  expect([...content.querySelectorAll(".mw-explain-card strong")].map((node) => node.textContent)).toEqual(["主 Bot", "Worker"]);
+  const enginesCard = content.querySelector('[aria-label="這個 Bot 的引擎"]')!;
+  const engineSwitch = (name: string) => enginesCard.querySelector<HTMLInputElement>(`input[role="switch"][aria-label="在這個 Bot 啟用 ${name}"]`)!;
+  expect([...enginesCard.querySelectorAll(".mw-engine-name")].map((node) => [node.textContent, !!node.querySelector("svg.engine-mark")]))
+    .toEqual([["Claude", true], ["Codex", true], ["Antigravity", true]]);
+  expect(["Claude", "Codex", "Antigravity"].map((name) => engineSwitch(name).checked)).toEqual([true, true, true]);
+  const engine = enginesCard.querySelector<HTMLSelectElement>('select[aria-label="主要引擎"]')!;
   expect(engine.value).toBe("");
   await act(async () => selectOption(engine, "codex"));
-  const details = content.querySelector<HTMLDetailsElement>("details")!;
-  await act(async () => {
-    details.open = true;
-    details.dispatchEvent(new Event("toggle"));
-  });
-  await click("Pilot model", content);
-  await act(async () => selectOption(content.querySelector<HTMLSelectElement>('select[aria-label="推理強度"]')!, "high"));
-  expect(content.querySelector("summary")?.textContent).toContain("Pilot model · 高");
-  expect(content.textContent).not.toContain("pilot-model");
-  expect(localStorage.getItem("pilot:defaults:local")).toContain('"effort":"high"');
-  // New defaults reset the composer's own choice and close its menu; the chip now shows the default.
+  expect(enginesCard.querySelector('.mw-engine-name[data-on="true"] .settings-tag')?.closest(".mw-engine-name")?.textContent).toBe("Codex主要");
+  const codexEffort = () => enginesCard.querySelector<HTMLSelectElement>('select[aria-label="Codex 推理強度"]')!;
+  expect(codexEffort().disabled).toBe(true);
+  await act(async () => selectOption(enginesCard.querySelector<HTMLSelectElement>('select[aria-label="Codex 模型"]')!, "pilot-model"));
+  expect([...codexEffort().options].map((item) => item.textContent)).toEqual(["預設", "高"]);
+  await act(async () => selectOption(codexEffort(), "high"));
+  expect(JSON.parse(localStorage.getItem(enginesKey)!)).toEqual({ enabled: ["claude", "codex", "agy"], primary: "codex",
+    choices: { codex: { model: { id: "pilot-model", name: "Pilot model", efforts: ["high"] }, effort: "high" } } });
+  // A new primary engine resets the composer's own choice and closes its menu; the chip now shows that engine's model.
   expect(host.querySelector(".cx-engine-menu")).toBeNull();
   expect(trigger().title).toContain("Codex");
   expect(trigger().textContent).toContain("Pilot model · 高");
+  // Turning engines off: the last one stays on, and the primary goes back to Core when its engine is turned off.
+  await act(async () => engineSwitch("Antigravity").click());
+  await act(async () => engineSwitch("Claude").click());
+  expect(engineSwitch("Codex").disabled).toBe(true);
+  expect(enginesCard.querySelector<HTMLSelectElement>('select[aria-label="Antigravity 模型"]')!.disabled).toBe(true);
+  expect([...engine.options].map((item) => item.value)).toEqual(["", "codex"]);
+  await act(async () => engineSwitch("Claude").click());
+  expect(engineSwitch("Codex").disabled).toBe(false);
+  expect(JSON.parse(localStorage.getItem(enginesKey)!)).toMatchObject({ enabled: ["claude", "codex"], primary: "codex" });
 
-  const workerSection = content.querySelector('[aria-label="專案 Worker"]')!;
+  const workerSection = content.querySelector('[aria-label="Worker 預設值"]')!;
   const worker = (label: string) => workerSection.querySelector<HTMLSelectElement>(`select[aria-label="Worker ${label}"]`)!;
   expect([worker("引擎").value, worker("模型").value, worker("推理強度").value]).toEqual(["claude", "sonnet", "medium"]);
   rejectWorkerSave = true;
@@ -994,6 +1018,13 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="訊息"]')?.value).toBe("還沒送出的文字");
   expect(trigger().title).toContain("Codex");
   expect(trigger().textContent).toContain("Pilot model");
+  // The composer offers only this bot's enabled engines; its gear opens Settings on 模型與 Worker.
+  await act(async () => trigger().click());
+  expect([...host.querySelectorAll(".cx-engine")].map((node) => node.getAttribute("aria-label"))).toEqual(["Claude", "Codex"]);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="管理這個 Bot 的引擎"]')!.click());
+  expect(host.querySelector(".cx-engine-menu")).toBeNull();
+  expect(host.querySelector("dialog[open] h2")?.textContent).toBe("模型與 Worker");
+  expect(host.querySelector<HTMLInputElement>('dialog [aria-label="在這個 Bot 啟用 Antigravity"]')?.checked).toBe(false);
 });
 
 function edit(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -1089,10 +1120,18 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   expect(post).toHaveBeenCalledWith(expect.objectContaining({
     type: "send", engine: "claude", model: "sonnet", effort: "medium", text: "Send this",
   }), "local");
-  await act(async () => button("改為派工").click());
-  expect(host.querySelector("form.cx")?.classList.contains("dispatch")).toBe(true);
+  expect(JSON.parse(localStorage.getItem("pilot:engines:local:" + projectId)!).choices).toEqual({
+    claude: { model: { id: "sonnet", name: "Sonnet Example", efforts: ["medium", "high"] }, effort: "medium" } });
+  // Quick dispatch: one press on an engine's side icon hands the next task to a worker on that engine.
   await act(async () => button("引擎與模型").click());
-  await act(async () => button("Codex").click());
+  expect(button("改用 Claude 派工")).toBeTruthy();
+  await act(async () => button("改用 Codex 派工").click());
+  expect(host.querySelector("form.cx")?.classList.contains("dispatch")).toBe(true);
+  expect(host.querySelector(".cx-engine-menu")).toBeNull();
+  expect(host.querySelector(".cx-engine-trigger")?.getAttribute("title")).toContain("Codex");
+  expect(host.querySelector(".cx-hint")?.textContent).toBe("⌥1–⌥3 切換引擎");
+  await act(async () => button("引擎與模型").click());
+  expect(host.querySelector('[aria-label="改用 Claude 派工"]')).toBeNull();
   expect(button("Claude").getAttribute("aria-pressed")).toBe("false");
   expect(button("Codex").getAttribute("aria-pressed")).toBe("true");
   await act(async () => option("GPT Example").click());
@@ -1103,6 +1142,56 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   expect(post).toHaveBeenCalledWith(expect.objectContaining({
     type: "dispatch", engine: "codex", model: "gpt-example", effort: "high", task: "Delegate this",
   }), "local");
+  // Each engine keeps its own model and level: ⌥1 back to Claude brings Sonnet · 中 again, ⌥2 Codex's GPT · 高.
+  const alt = (code: string) => act(async () => host.querySelector("textarea")!.dispatchEvent(
+    new KeyboardEvent("keydown", { code, altKey: true, bubbles: true, cancelable: true })));
+  await alt("Digit1");
+  expect(host.querySelector(".cx-engine-trigger")?.textContent).toContain("Sonnet Example · 中");
+  await alt("Digit2");
+  expect(host.querySelector(".cx-engine-trigger")?.textContent).toContain("GPT Example · 高");
+  await render(createElement(MachinePool, { inventory, key: "reloaded" }));
+  await act(async () => button("引擎與模型").click());
+  await act(async () => button("Codex").click());
+  expect(host.querySelector(".cx-engine-trigger")?.textContent).toContain("GPT Example · 高");
+});
+
+it("keeps each bot's engines per machine, validates every stored field and seeds from the old machine default", () => {
+  const model: PilotEngineModel = { id: "gpt-example", name: "GPT Example", efforts: ["high", "max"] };
+  expect(readBotEngines("local", "project")).toBe(defaultBotEngines);
+  expect(defaultBotEngines.enabled).toEqual(["claude", "codex", "agy"]);
+  // A bot without its own settings starts from the first builds' machine-wide composer default.
+  localStorage.setItem("pilot:defaults:local", JSON.stringify({ engine: "codex", model: { ...model, efforts: ["high"] }, effort: "high" }));
+  expect(readBotEngines("local", "project")).toEqual({ enabled: ["claude", "codex", "agy"], primary: "codex",
+    choices: { codex: { model: { ...model, efforts: ["high"] }, effort: "high" } } });
+  localStorage.removeItem("pilot:defaults:local");
+  // One bad field never takes the others with it: Codex has no "max", duplicates and an empty list fall back to all three.
+  localStorage.setItem("pilot:engines:local:project", JSON.stringify({ enabled: ["agy", "claude"], primary: "codex",
+    choices: { claude: { model: { ...model, id: "sonnet" }, effort: "max" }, codex: { model, effort: "max" }, constructor: { model } } }));
+  const parsed = readBotEngines("local", "project");
+  expect(parsed).toEqual({ enabled: ["claude", "agy"],
+    choices: { claude: { model: { ...model, id: "sonnet" }, effort: "max" } } });
+  expect(readBotEngines("local", "project")).toBe(parsed);
+  for (const enabled of [[], ["claude", "claude"], ["mock"]]) {
+    localStorage.setItem("pilot:engines:local:project", JSON.stringify({ enabled, choices: {} }));
+    expect(readBotEngines("local", "project").enabled).toEqual(["claude", "codex", "agy"]);
+  }
+  localStorage.setItem("pilot:engines:local:project", "{not json");
+  expect(readBotEngines("local", "project")).toBe(defaultBotEngines);
+  // Keyed by machine and bot.
+  expect(saveBotEngines("local", "project", { enabled: ["codex"], primary: "codex", choices: { codex: { model, effort: "high" } } })).toBe(true);
+  expect(readBotEngines("local", "other")).toBe(defaultBotEngines);
+  expect(readBotEngines("lab", "project").enabled).toEqual(["claude", "codex", "agy"]);
+  expect(readBotEngines("local", "project")).toEqual({ enabled: ["codex"], primary: "codex", choices: { codex: { model, effort: "high" } } });
+  // A refused write answers false, and the page keeps the choice until the stored value changes.
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+  try {
+    expect(saveBotEngines("local", "project", { enabled: ["claude", "agy"], choices: {} })).toBe(false);
+    expect(readBotEngines("local", "project")).toEqual({ enabled: ["claude", "agy"], choices: {} });
+  } finally {
+    setItem.mockRestore();
+  }
+  localStorage.removeItem("pilot:engines:local:project");
+  expect(readBotEngines("local", "project")).toBe(defaultBotEngines);
 });
 
 it("restores drafts across a UI reload per machine, project and composer surface, with the original retry request", async () => {

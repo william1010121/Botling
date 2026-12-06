@@ -16,7 +16,7 @@ import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions"
 import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
 import { PilotSettings, usePilotTheme } from "./settings";
-import { readComposerDefaults, saveComposerDefaults, type ComposerDefaults } from "./preferences";
+import { defaultBotEngines, readBotEngines, saveBotEngines, subscribeBotEngines, withChoice, type BotEngines } from "./preferences";
 import { PilotUpdateMenu, ShellNotice } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
@@ -65,47 +65,60 @@ function CreateProject({ online, model }: { online: boolean; model: PilotModel }
   </div>;
 }
 
-function Composer({ id, online, canSend, canDispatch, dock, pinTool, usage, defaults }: {
+/** A bot's engines on this machine (all three until changed), following saves from the composer and Settings alike. */
+function useBotEngines(machineId: string, botId: string | undefined) {
+  const engines = useSyncExternalStore(subscribeBotEngines,
+    () => botId ? readBotEngines(machineId, botId) : defaultBotEngines);
+  const change = useCallback((next: BotEngines) => !botId || saveBotEngines(machineId, botId, next), [machineId, botId]);
+  return { engines, change };
+}
+
+function Composer({ id, online, canSend, canDispatch, dock, pinTool, usage, engines, remember, manage }: {
   id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; pinTool: ReactNode;
-  usage?: PilotSnapshot["engineUsage"]; defaults: ComposerDefaults;
+  usage?: PilotSnapshot["engineUsage"]; engines: BotEngines;
+  /** Keep this engine's model and level for the bot (the next switch back to it brings them again). */
+  remember(engine: ComposerEngine, choice: EngineSelection): void;
+  manage(): void;
 }) {
   const [dispatch, setDispatch] = useState(false);
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
   const [text, setText] = useDraft(draftKey);
   const [composing, setComposing] = useState(false);
-  const [appliedDefaults, setAppliedDefaults] = useState(defaults);
+  const [appliedPrimary, setAppliedPrimary] = useState(engines.primary);
   const [engine, setEngine] = useState<ComposerEngine>();
-  const [choices, setChoices] = useState(() => new Map<ComposerEngine, EngineSelection>());
   const [picker, setPicker] = useState(false);
   const write = useWrite(draftKey);
   const pending = write.pending;
   const locked = write.busy || !!pending;
-  if (!locked && appliedDefaults !== defaults) {
-    setAppliedDefaults(defaults);
+  if (!locked && appliedPrimary !== engines.primary) {
+    // A new primary engine from Settings: the composer follows it and drops its own pick.
+    setAppliedPrimary(engines.primary);
     setEngine(undefined);
-    setChoices(new Map());
     setPicker(false);
   }
+  const { enabled } = engines;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
-  const configured = engine ?? defaults.engine ?? (dispatch ? "claude" : undefined);
+  const picked = engine && enabled.includes(engine) ? engine : undefined;
+  const configured = picked ?? engines.primary ?? (dispatch ? enabled[0] : undefined);
   const pendingEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : undefined;
   const shownEngine = pending ? pilotComposerEngines.find((name) => name === pendingEngine) : configured;
-  const selection = shownEngine ? choices.get(shownEngine) ?? (defaults.engine === shownEngine ? defaults : undefined) : undefined;
+  const selection = shownEngine ? engines.choices[shownEngine] : undefined;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!online || !allowed || composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
     const options = { model: selection?.model?.id, effort: selection?.effort };
     setPicker(false);
-    await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? "claude" }
+    await write.run(() => dispatch ? { ...input, ...options, type: "dispatch", task: body, engine: configured ?? enabled[0] ?? "claude" }
       : { ...input, ...options, type: "send", text: body, engine: configured });
   }
   function hotkey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (sendOnEnter(event, composing)) return;
     const slot = /^Digit([1-3])$/.exec(event.code)?.[1];
-    if (!event.altKey || !slot || !dispatch || locked) return;
+    const next = slot ? enabled[Number(slot) - 1] : undefined;
+    if (!event.altKey || !next || !dispatch || locked) return;
     event.preventDefault();
-    setEngine(pilotComposerEngines[Number(slot) - 1]);
+    setEngine(next);
   }
   const label = dispatch ? "派工" : "送出";
   const allowed = dispatch ? canDispatch : canSend;
@@ -115,11 +128,11 @@ function Composer({ id, online, canSend, canDispatch, dock, pinTool, usage, defa
       <button type="button" className="cx-tool" aria-pressed={dispatch} disabled={locked}
         aria-label={dispatch ? "派工模式（點一下改回對話）" : "改為派工"} title={dispatch ? "派工模式（點一下改回對話）" : "改為派工"}
         onClick={() => setDispatch(!dispatch)}><Icon name="workflow" size={14} /></button>
-      <EnginePicker engine={shownEngine} open={!locked && picker} setOpen={setPicker} usage={usage}
-        choice={selection || undefined} disabled={locked} online={online} dispatch={dispatch}
-        pick={setEngine} choose={(name, choice) => setChoices((prior) => new Map(prior).set(name, choice))} />
+      <EnginePicker engine={shownEngine} engines={enabled} open={!locked && picker} setOpen={setPicker} usage={usage}
+        choice={selection} disabled={locked} online={online} dispatch={dispatch} pick={setEngine} choose={remember}
+        dispatchTo={canDispatch ? (name) => { setEngine(name); setDispatch(true); setPicker(false); } : undefined} manage={manage} />
     </>}
-    hint={dispatch ? "⌥1–⌥3 切換引擎" : undefined}
+    hint={dispatch && enabled.length > 1 ? `⌥1–⌥${enabled.length} 切換引擎` : undefined}
     error={<ErrorText status={write.error} />}
     send={<SendButton label={pending ? "重試" + label : label} icon={pending ? "refresh" : dispatch ? "workflow" : "arrowUp"}
       disabled={!online || !allowed || composing || !body.trim() || write.busy} />}>
@@ -201,12 +214,8 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
     model.select(route.projectId);
   }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [defaults, setDefaults] = useState(() => readComposerDefaults(machineId));
-  function changeDefaults(value: ComposerDefaults) {
-    saveComposerDefaults(machineId, value);
-    setDefaults(value);
-  }
+  // The open Settings page (none: closed); the composer's gear opens it on 模型與 Worker.
+  const [settingsPage, setSettingsPage] = useState<string>();
   const [pinError, setPinError] = useState<{ projectId: string; message: string }>();
   const [pinUis, setPinUis] = useState(() => new Map<string, PinUi>());
 
@@ -261,6 +270,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
     };
   }, [inventory, machineId, model]);
   const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments, surfaces, surfaceRevision, railRevision } = useSyncExternalStore(model.listen, model.get);
+  const botEngines = useBotEngines(machineId, selected);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
 
@@ -335,7 +345,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         connection={{ online, revision: surfaceRevision }} surfaces={surfaces} top={machinePicker}
         select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
         openTarget={(target) => { void openTarget(target); }}
-        openSettings={() => setSettingsOpen(true)}
+        openSettings={() => setSettingsPage("一般")}
         theme={{ value: appearance.theme, change: appearance.changeTheme }}
         footer={<CreateProject online={online} model={model} />} />
     </aside>
@@ -432,18 +442,20 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
         <div className="composer-dock">
           {pinError?.projectId === snapshot.project.id && <div className="error" role="alert">{pinError.message}</div>}
           <Composer key={snapshot.project.id} id={snapshot.project.id} online={online} canSend={snapshot.permissions.reply}
-            canDispatch={!snapshot.halted} dock={dock} pinTool={pinTool} usage={snapshot.engineUsage} defaults={defaults} />
+            canDispatch={!snapshot.halted} dock={dock} pinTool={pinTool} usage={snapshot.engineUsage}
+            engines={botEngines.engines} manage={() => setSettingsPage("模型與 Worker")}
+            remember={(engine, choice) => botEngines.change(withChoice(botEngines.engines, engine, choice))} />
         </div>
           </>}
         </SurfaceShell>
       </>}
     </main>
-    {settingsOpen && <PilotSettings key={selected} {...appearance} close={() => setSettingsOpen(false)} projectId={selected}
+    {settingsPage && <PilotSettings key={selected} {...appearance} close={() => setSettingsPage(undefined)} page={settingsPage} projectId={selected}
       projectName={bots.find(({ id }) => id === selected)?.name} online={online}
       connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
       machineId={machineId} bridge={window.pilot} canRestartCore={canRestartCore}
       plugins={plugins} reload={{ run: reloadPlugins, busy: reloading, message: reloadState }}
-      defaults={defaults} changeDefaults={changeDefaults} snapshot={snapshot} />}
+      engines={botEngines.engines} changeEngines={botEngines.change} snapshot={snapshot} />}
   </PilotActions.Provider>;
 }
 

@@ -444,6 +444,14 @@ main > .surface-scroll { flex: 1; }
 .cx-menu-note { margin: 0; padding: 4px 8px 6px; font-size: 11.5px; line-height: 1.5; color: var(--faint); }
 .cx-menu-note.bad, .cx-pin-problem { color: var(--error); }
 .cx-engine-list { display: flex; flex-direction: column; gap: 1px; }
+/* An engine row: the engine (switch to it) and, while chatting, a small icon that hands the draft to a worker on it instead. */
+.cx-engine-row { display: flex; align-items: center; gap: 2px; }
+.cx-engine-row > .cx-engine { flex: 1; min-width: 0; }
+.cx-menu .cx-engine-dispatch, .cx-menu .cx-menu-manage { flex: none; width: 26px; height: 26px; padding: 0; display: inline-grid; place-items: center;
+  color: var(--faint); }
+.cx-menu .cx-engine-dispatch:hover, .cx-menu .cx-menu-manage:hover { color: var(--text); }
+.cx-menu .cx-menu-manage { width: 22px; height: 22px; margin-left: auto; }
+.cx-menu-hint + .cx-menu-manage { margin-left: 4px; }
 .cx-menu .cx-engine { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 32px; padding: 0 8px; color: var(--text); }
 .cx-menu .cx-engine[aria-pressed="true"] { background: var(--selected); }
 .cx-engine:disabled { opacity: 1; }
@@ -493,22 +501,12 @@ main > .surface-scroll { flex: 1; }
 .cx-sheet-body .plugin-frame { min-height: 0; }
 /* In a pinned card the sheet is the frame: no second border, and only as tall as a card's first lines need. */
 .cx-sheet-body .pilot-frame { height: 84px; border: 0; border-radius: 0; }
-:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine) .engine-mark.claude { color: var(--claude); }
-:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine) .engine-mark.codex { color: var(--codex); }
-:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine) .engine-mark.agy { color: var(--purple); }
+:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine, .mw-engine-name) .engine-mark.claude { color: var(--claude); }
+:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine, .mw-engine-name) .engine-mark.codex { color: var(--codex); }
+:is(.cx-engine, .cx-engine-trigger, .pilot-default-engine, .mw-engine-name) .engine-mark.agy { color: var(--purple); }
 .pilot-default-engine { display: inline-flex; align-items: center; }
 .pilot-default-engine > .engine-mark { position: absolute; left: 7px; right: auto; pointer-events: none; }
 .pilot-default-engine:has(> .engine-mark) select { padding-left: 25px; }
-.pilot-default-model { position: relative; min-width: 0; max-width: 300px; }
-.pilot-default-model summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 26px; cursor: pointer; list-style: none;
-  background: var(--chip); border: 1px solid var(--border); border-radius: 7px; padding: 0 8px; font-size: 12.5px; }
-.pilot-default-model summary::-webkit-details-marker { display: none; }
-.pilot-default-model summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pilot-default-model .cx-engine-options { width: 280px; margin-top: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--popover); }
-.pilot-default-model .cx-model-list button, .pilot-default-model .cx-catalog-status button { text-align: left; padding: 6px 8px; border-radius: 7px; font-size: 13px;
-  background: none; }
-.pilot-default-model .cx-model-list button:hover { background: var(--hover); }
-.pilot-default-model .cx-model-list button[aria-checked="true"] { background: var(--selected); }
 .pilot-frame { display: block; width: 100%; height: 96px; border: 1px solid var(--border); border-radius: 10px; }
 main > .plugin-frame { flex: 1; display: flex; flex-direction: column; }
 main > .plugin-frame .pilot-frame { flex: 1; height: auto; min-height: 110px; }
@@ -755,3 +753,29 @@ main > .plugin-frame .pilot-frame { flex: 1; height: auto; min-height: 110px; }
 .pilot-settings .pilot-grant[aria-checked="true"] { background: var(--blue); border-color: var(--blue); }
 .pilot-settings .pilot-grant[aria-checked="true"]::before { transform: translateX(12px); background: white; }
 .pilot-settings .pilot-grant:has(svg)::before { display: none; }
+.pilot-settings .settings-tag { font-size: 11px; font-weight: 400; color: var(--muted); background: var(--chip); border-radius: 6px; padding: 0 6px; }
+/* A switch (settings-controls Toggle's checkbox), drawn as the grant switch above. */
+.pilot-settings input[type="checkbox"][role="switch"] {
+  appearance: none; position: relative; flex: none; width: 28px; height: 16px; margin: 0; padding: 0; cursor: pointer;
+  border: 1px solid var(--muted); border-radius: 20px; background: var(--chip);
+}
+.pilot-settings input[type="checkbox"][role="switch"]::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--muted); transition: transform .15s;
+}
+.pilot-settings input[type="checkbox"][role="switch"]:checked { background: var(--blue); border-color: var(--blue); }
+.pilot-settings input[type="checkbox"][role="switch"]:checked::before { transform: translateX(12px); background: white; }
+.pilot-settings input[type="checkbox"][role="switch"]:disabled { opacity: .5; cursor: default; }
+/* Settings → 模型與 Worker, as v3 Models & workers (styles/01 .mw-*): the two role cards, then one row per engine. */
+.pilot-settings .mw-explain { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 14px; }
+.pilot-settings .mw-explain-card { display: flex; gap: 10px; align-items: flex-start; background: var(--bubble); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+.pilot-settings .mw-explain-card svg { flex-shrink: 0; }
+.pilot-settings .mw-explain-card p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.pilot-settings .mw-icon-head { color: var(--blue); }
+.pilot-settings .mw-icon-workers { color: var(--green); }
+.pilot-settings .mw-engine-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.pilot-settings .mw-engine-name[data-on="false"] { color: var(--muted); }
+.pilot-settings .mw-engine-name[data-on="false"] .engine-mark { opacity: .5; }
+.pilot-settings .mw-engine .select-compact select { max-width: 180px; }
+.pilot-settings .select-compact select:disabled { opacity: .5; cursor: default; }

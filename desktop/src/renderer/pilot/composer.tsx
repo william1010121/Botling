@@ -134,13 +134,20 @@ export function useDismiss(open: boolean, root: RefObject<HTMLElement | null>, c
 }
 
 /**
- * One 32 px button for the engine that answers (its mark in its usage ring, the model and level), opening one menu: the three
- * engines with their usage, then the chosen engine's models and level. Every engine stays one click away (UI-04).
+ * One 32 px button for the engine that answers (its mark in its usage ring, the model and level), opening one menu: the bot's
+ * enabled engines with their usage (a click switches and brings back that engine's remembered model and level; the side icon
+ * hands the draft to a worker on that engine), then the chosen engine's models and level. Every engine stays one click away
+ * (UI-04): the gear opens Settings → 模型與 Worker, where the bot's engines are turned on and off.
  */
-export function EnginePicker({ engine, usage, choice, disabled, online, dispatch, open, setOpen, pick, choose }: {
-  engine?: ComposerEngine; usage?: PilotSnapshot["engineUsage"]; choice?: EngineSelection;
+export function EnginePicker({ engine, engines = pilotComposerEngines, usage, choice, disabled, online, dispatch, open, setOpen, pick, choose,
+  dispatchTo, manage }: {
+  engine?: ComposerEngine; engines?: readonly ComposerEngine[]; usage?: PilotSnapshot["engineUsage"]; choice?: EngineSelection;
   disabled: boolean; online: boolean; dispatch: boolean; open: boolean; setOpen(open: boolean): void;
   pick(engine: ComposerEngine): void; choose(engine: ComposerEngine, selection: EngineSelection): void;
+  /** Switch to dispatch with this engine (shown while the composer sends to the main bot). */
+  dispatchTo?(engine: ComposerEngine): void;
+  /** Open the settings page where the bot's engines are turned on and off. */
+  manage?(): void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -149,6 +156,7 @@ export function EnginePicker({ engine, usage, choice, disabled, online, dispatch
   const level = effortLabel(choice?.effort);
   const used = engine && usage?.[engine];
   const summary = engine ? `${engineNames[engine]}：${used === undefined ? "尚無用量資料" : "已用 " + Math.round(used * 100) + "%"}` : "Core 預設引擎";
+  const shown = pilotComposerEngines.filter((name) => engines.includes(name));
   return <div ref={root} className="cx-engines">
     <button type="button" className="cx-engine-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? id : undefined} aria-label="引擎與模型" title={summary} onClick={() => setOpen(!open)}>
@@ -157,18 +165,26 @@ export function EnginePicker({ engine, usage, choice, disabled, online, dispatch
       <Icon name="chevronDown" size={11} />
     </button>
     {open && <div id={id} className="cx-menu cx-engine-menu" role="dialog" aria-label="引擎與模型">
-      <div className="cx-menu-head">引擎{dispatch && <span className="cx-menu-hint">⌥1–⌥3</span>}</div>
+      <div className="cx-menu-head">引擎
+        {dispatch && shown.length > 1 && <span className="cx-menu-hint">⌥1–⌥{shown.length}</span>}
+        {manage && <button type="button" className="cx-menu-manage" aria-label="管理這個 Bot 的引擎" title="管理這個 Bot 的引擎"
+          onClick={() => { setOpen(false); manage(); }}><Icon name="gear" size={12} /></button>}
+      </div>
       <div className="cx-engine-list" role="group" aria-label="引擎">
-        {pilotComposerEngines.map((name, index) => {
+        {shown.map((name, index) => {
           const value = usage?.[name];
           const words = value === undefined ? "尚無用量資料" : "已用 " + Math.round(value * 100) + "%";
-          return <button type="button" key={name} className="cx-engine" data-engine={name} aria-pressed={engine === name}
-            aria-label={engineNames[name]} title={`${engineNames[name]}：${words}${dispatch ? `（⌥${index + 1}）` : ""}`}
-            onClick={() => pick(name)}>
-            <UsageRing engine={name} used={value} />
-            <span className="cx-engine-name">{engineNames[name]}</span>
-            <span className="cx-engine-usage">{value === undefined ? "—" : Math.round(value * 100) + "%"}</span>
-          </button>;
+          return <div key={name} className="cx-engine-row">
+            <button type="button" className="cx-engine" data-engine={name} aria-pressed={engine === name}
+              aria-label={engineNames[name]} title={`${engineNames[name]}：${words}${dispatch ? `（⌥${index + 1}）` : ""}`}
+              onClick={() => pick(name)}>
+              <UsageRing engine={name} used={value} />
+              <span className="cx-engine-name">{engineNames[name]}</span>
+              <span className="cx-engine-usage">{value === undefined ? "—" : Math.round(value * 100) + "%"}</span>
+            </button>
+            {!dispatch && dispatchTo && <button type="button" className="cx-engine-dispatch" aria-label={`改用 ${engineNames[name]} 派工`}
+              title={`改用 ${engineNames[name]} 派工`} onClick={() => dispatchTo(name)}><Icon name="workflow" size={13} /></button>}
+          </div>;
         })}
       </div>
       {engine ? <EngineOptions key={engine} engine={engine} choice={choice} online={online}

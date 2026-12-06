@@ -8,9 +8,9 @@ import { failure, useWrite } from "./actions";
 import type { PilotModel } from "./model";
 import { Icon, type IconName } from "../icons";
 import { EFFORTS, effortOptions, Group, Row, SelectSetting } from "../settings-controls";
-import { EngineMark, EngineOptions, effortLabel, engineNames, localEfforts, useEngineModels } from "./composer";
+import { EngineMark, engineNames, localEfforts, useEngineModels, type ComposerEngine } from "./composer";
 import { chatSurface, eventSurface, noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
-import type { ComposerDefaults } from "./preferences";
+import { withChoice, type BotEngines, type EngineChoice } from "./preferences";
 import { usePilotUpdates } from "./updates";
 
 type Theme = "light" | "dark";
@@ -40,7 +40,8 @@ const updateActions = [
 
 type SearchRow = { id: string; terms: string; content: ReactNode };
 type SettingsCard = { title: string; rows: SearchRow[]; action?: ReactNode; note?: ReactNode };
-type SettingsPage = { title: string; cards: SettingsCard[] };
+/** `lead`: what the page explains above its cards (hidden while searching). */
+type SettingsPage = { title: string; cards: SettingsCard[]; lead?: ReactNode };
 
 function settingRow(label: string, value: ReactNode, searchable = ""): SearchRow {
   return { id: label, terms: label + " " + searchable, content: <Row label={label}>{value}</Row> };
@@ -104,22 +105,96 @@ function MachineRow({ machine, status, current }: { machine: PilotMachine; statu
 const updatesPage = "更新與開發者";
 const machineHere = (machines: readonly PilotMachine[], id: string) => machines.find((machine) => machine.id === id)?.label ?? id;
 
-const engines = pilotComposerEngines.map((id) => ({ id, label: engineNames[id] }));
+const allEngines = pilotComposerEngines.map((id) => ({ id, label: engineNames[id] }));
 
-function DefaultModel({ defaults, change, online }: {
-  defaults: ComposerDefaults; change(value: ComposerDefaults): void; online: boolean;
+const modelsPage = "模型與 Worker";
+const chevron = <Icon name="chevronDown" size={11} />;
+
+/** v3 Models & workers' two explain cards: who talks with you, and who does the handed-off work. */
+const roleCards = <div className="mw-explain">
+  <div className="mw-explain-card">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true" className="mw-icon-head"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z" /></svg>
+    <div><strong>主 Bot</strong><p>在對話裡回覆你、規劃工作，並把工作交給 Worker。</p></div>
+  </div>
+  <div className="mw-explain-card">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true" className="mw-icon-workers"><rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+    <div><strong>Worker</strong><p>在背景執行交辦的工作，可同時進行好幾個。</p></div>
+  </div>
+</div>;
+
+/**
+ * One engine of this bot: its mark and name, the model and reasoning level it remembers (the composer brings them back when
+ * it switches to the engine), and the switch that offers it in this bot's composer. The last enabled engine cannot be turned off.
+ */
+function EngineRow({ engine, engines, change, online, visible }: {
+  engine: ComposerEngine; engines: BotEngines; change(next: BotEngines): void; online: boolean; visible: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const { engine, model, effort } = defaults;
-  const label = effortLabel(effort);
-  if (!engine) return <span className="settings-hint">由 Core 決定</span>;
-  return <details className="pilot-default-model" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary aria-label="預設模型與推理強度">
-      <span>{model?.name ?? "預設模型"}{label && " · " + label}</span><Icon name="chevronDown" size={11} />
-    </summary>
-    {open && <EngineOptions key={engine} engine={engine} choice={defaults} online={online}
-      choose={(choice) => change({ engine, ...choice })} />}
-  </details>;
+  const name = engineNames[engine];
+  const on = engines.enabled.includes(engine);
+  const choice = engines.choices[engine];
+  const { rows, unavailable, retry } = useEngineModels(engine, online && visible && on);
+  const saved = choice?.model;
+  const models = rows ?? [];
+  const options = saved && !models.some(({ id }) => id === saved.id) ? [saved, ...models] : models;
+  const selected = options.find(({ id }) => id === saved?.id);
+  const levels = EFFORTS.filter(({ id }) => selected?.efforts.includes(id) && (id !== "max" || engine === "claude"));
+  const choose = (next: EngineChoice) => change(withChoice(engines, engine, next));
+  const last = on && engines.enabled.length === 1;
+  return <Row className="mw-engine" label={<span className="mw-engine-name" data-on={on}>
+    <EngineMark engine={engine} size={16} /><span>{name}</span>
+    {engines.primary === engine && <span className="settings-tag">主要</span>}
+  </span>} hint={!on ? "已停用：這個 Bot 的對話框不會提供。" : last ? "至少要保留一個引擎。" : undefined}>
+    {on && unavailable && <SettingsAction label={`重試載入 ${name} 模型`} icon="refresh" onClick={retry} />}
+    <span className="select-compact">
+      <SelectSetting label={name + " 模型"} blank="預設模型" disabled={!on} value={saved?.id ?? null}
+        options={options.map(({ id, name: label }) => ({ id, label }))} onChange={(id) => {
+          const model = options.find((row) => row.id === id);
+          const effort = model && choice?.effort && model.efforts.includes(choice.effort) ? choice.effort : undefined;
+          choose(model ? { model, effort } : {});
+        }} />{chevron}
+    </span>
+    <span className="select-compact">
+      <SelectSetting label={name + " 推理強度"} blank="預設" disabled={!on || !levels.length} options={localEfforts(levels)}
+        value={levels.some(({ id }) => id === choice?.effort) ? choice?.effort ?? null : null}
+        onChange={(id) => choose({ model: selected, effort: levels.find((level) => level.id === id)?.id })} />{chevron}
+    </span>
+    <input type="checkbox" role="switch" aria-label={`在這個 Bot 啟用 ${name}`} title={last ? "至少要保留一個引擎" : undefined}
+      checked={on} disabled={last} onChange={(event) => change({ ...engines,
+        enabled: event.target.checked ? [...engines.enabled, engine] : engines.enabled.filter((id) => id !== engine) })} />
+  </Row>;
+}
+
+/** This bot's engines, saved in this browser per machine and bot (`preferences.ts`); the composer follows every change. */
+function useEnginesCard(projectId: string | undefined, engines: BotEngines, changeEngines: (next: BotEngines) => boolean,
+  online: boolean, visible: boolean): SettingsCard {
+  const [failed, setFailed] = useState(false);
+  const change = (next: BotEngines) => setFailed(!changeEngines(next));
+  const enabled = engines.enabled.map((id) => ({ id, label: engineNames[id] }));
+  const rows: SearchRow[] = projectId ? [
+    ...pilotComposerEngines.map((engine) => ({
+      id: engine,
+      terms: [engineNames[engine], engines.choices[engine]?.model?.name, "模型 推理強度 啟用 停用 engine model effort"].join(" "),
+      content: <EngineRow engine={engine} engines={engines} change={change} online={online} visible={visible} />,
+    })),
+    { id: "primary", terms: "主要引擎 預設引擎 primary " + enabled.map(({ label }) => label).join(" "),
+      content: <Row label="主要引擎" hint="訊息預設交給這個引擎；對話框裡可隨時切換。">
+        <span className="select-compact pilot-default-engine">
+          {engines.primary && <EngineMark engine={engines.primary} />}
+          <SelectSetting label="主要引擎" options={enabled} value={engines.primary ?? null} blank="由 Core 決定"
+            onChange={(id) => change({ ...engines, primary: engines.enabled.find((engine) => engine === id) })} />{chevron}
+        </span>
+      </Row> },
+  ] : [];
+  return {
+    title: "這個 Bot 的引擎",
+    rows,
+    note: failed ? <span role="alert">無法儲存這個 Bot 的引擎設定。</span>
+      : !projectId ? "請先選取專案。"
+      : "推理強度越高想得越久：難題表現更好，但較慢，也用掉較多額度。只列出所選模型支援的等級。",
+  };
 }
 
 const permissionWords = { ask: "每次詢問", "workspace-write": "可寫入工作區", full: "完全存取" } as const;
@@ -179,58 +254,53 @@ function useWorkerDefaultsCard(snapshot: PilotSnapshot | undefined, online: bool
   if (engine !== undefined && project?.role === "project") rows.push(
     settingRow("Worker 引擎", <span className="select-compact pilot-default-engine">
       {engine && <EngineMark engine={engine} />}
-      <SelectSetting label="Worker 引擎" options={engines} value={engine} blank="由 Core 決定" disabled={disabled}
+      <SelectSetting label="Worker 引擎" options={allEngines} value={engine} blank="由 Core 決定" disabled={disabled}
         onChange={(id) => save({ defaultWorkerEngine: pilotComposerEngines.find((value) => value === id) ?? null,
-          defaultWorkerModel: null, defaultWorkerEffort: null })} />
-      <Icon name="chevronDown" size={11} />
-    </span>),
-    settingRow("Worker 模型", <SelectSetting label="Worker 模型" value={model ?? null} blank="引擎預設"
+          defaultWorkerModel: null, defaultWorkerEffort: null })} />{chevron}
+    </span>, "worker engine " + allEngines.map(({ label }) => label).join(" ")),
+    settingRow("Worker 模型", <span className="select-compact"><SelectSetting label="Worker 模型" value={model ?? null} blank="引擎預設"
       disabled={disabled || engine === "mock"} custom={customWorkerModel}
       options={(models ?? []).map(({ id, name }) => ({ id, label: name }))}
       onChange={(id) => {
         const next = models?.find((row) => row.id === id);
         save({ defaultWorkerModel: id,
           ...(effort && next && !next.efforts.includes(effort) && { defaultWorkerEffort: null }) });
-      }} />, selectedModel?.name ?? model ?? undefined),
-    settingRow("Worker 推理強度", <SelectSetting label="Worker 推理強度" options={localEfforts(supportedEfforts)}
-      value={effort ?? null} blank="引擎預設" disabled={disabled || engine === "mock"}
-      onChange={(value) => save({ defaultWorkerEffort: value === null ? null : pilotEfforts.parse(value) })} />),
+      }} />{chevron}</span>, "worker model " + (selectedModel?.name ?? model ?? "")),
+    settingRow("Worker 推理強度", <span className="select-compact"><SelectSetting label="Worker 推理強度"
+      options={localEfforts(supportedEfforts)} value={effort ?? null} blank="引擎預設" disabled={disabled || engine === "mock"}
+      onChange={(value) => save({ defaultWorkerEffort: value === null ? null : pilotEfforts.parse(value) })} />{chevron}</span>,
+      "worker effort"),
   );
   return {
-    title: "專案 Worker",
+    title: "Worker 預設值",
     rows,
     action: pending && !write.busy && <SettingsAction label="重試 Worker 預設值" icon="refresh"
       disabled={!enabled} onClick={() => void write.run(() => pending)} />,
     note: write.error ? <span role="alert">{failure(write.error)}</span>
-      : !rows.length ? (project ? "這個 Bot 沒有 Worker 預設值。" : "請先選取專案。") : undefined,
+      : !rows.length ? (project ? "這個 Bot 沒有 Worker 預設值。" : "請先選取專案。")
+      : "主 Bot 派工時，Worker 預設使用的引擎、模型與推理強度（存在 Core，跨引擎派工也適用）。",
   };
 }
 
-export function PilotSettings({ close, theme, changeTheme, projectId, projectName, online, connection, machines, statusFor, machineId,
-  bridge, canRestartCore, plugins, reload, defaults, changeDefaults, snapshot }: ReturnType<typeof usePilotTheme> & {
-  close(): void; projectId?: string; projectName?: string; online: boolean; connection: SurfaceConnection;
+export function PilotSettings({ close, page = "一般", theme, changeTheme, projectId, projectName, online, connection, machines, statusFor, machineId,
+  bridge, canRestartCore, plugins, reload, engines, changeEngines, snapshot }: ReturnType<typeof usePilotTheme> & {
+  close(): void; /** The page it opens on. */ page?: string; projectId?: string; projectName?: string; online: boolean; connection: SurfaceConnection;
   machines: readonly PilotMachine[]; statusFor(id: string): MachineStatus; machineId: string;
   bridge: Pick<PilotBridge, "pilotReloadUi" | "pilotRestartCore" | "pilotRestartApp">; canRestartCore: boolean;
   plugins: readonly PilotPlugin[]; reload: { run(): Promise<void>; busy: boolean; message: string };
-  defaults: ComposerDefaults; changeDefaults(value: ComposerDefaults): void; snapshot?: PilotSnapshot;
+  /** This bot's engines; `changeEngines` answers false when the browser storage refused the save. */
+  engines: BotEngines; changeEngines(next: BotEngines): boolean; snapshot?: PilotSnapshot;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const [section, setSection] = useState("一般");
+  const [section, setSection] = useState(page);
   const [search, setSearch] = useState("");
   const [confirmRestart, setConfirmRestart] = useState(false);
   const { run, busy, error, clearError } = usePilotUpdates(bridge);
   const grants = useGrantCard(projectId, connection);
   const permission = usePermissionCard(snapshot, online);
-  const projectWorkers = useWorkerDefaultsCard(snapshot, online, section === "模型與 Worker" || !!search.trim());
-  const [defaultsError, setDefaultsError] = useState(false);
-  function saveDefaults(value: ComposerDefaults) {
-    try {
-      changeDefaults(value);
-      setDefaultsError(false);
-    } catch {
-      setDefaultsError(true);
-    }
-  }
+  const modelsVisible = section === modelsPage || !!search.trim();
+  const projectWorkers = useWorkerDefaultsCard(snapshot, online, modelsVisible);
+  const projectEngines = useEnginesCard(projectId, engines, changeEngines, online, modelsVisible);
   useEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
@@ -256,18 +326,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
       ] }] },
     ] },
     { title: "Bot", pages: [
-      { title: "模型與 Worker", cards: [
-        { title: "對話框預設", rows: [
-          settingRow("引擎", <span className="select-compact pilot-default-engine">
-            {defaults.engine && <EngineMark engine={defaults.engine} />}
-            <SelectSetting label="預設引擎" options={engines} value={defaults.engine ?? null} blank="由 Core 決定"
-              onChange={(id) => saveDefaults({ engine: pilotComposerEngines.find((engine) => engine === id) })} />
-            <Icon name="chevronDown" size={11} />
-          </span>, engines.map(({ label }) => label).join(" ")),
-          settingRow("模型與推理強度", <DefaultModel defaults={defaults} online={online} change={saveDefaults} />, defaults.model?.name),
-        ], note: defaultsError && <span role="alert">無法儲存預設模型設定。</span> },
-        projectWorkers,
-      ] },
+      { title: modelsPage, lead: roleCards, cards: [projectEngines, projectWorkers] },
       { title: "權限", cards: [permission, grants] },
     ] },
     { title: "連線", pages: [
@@ -337,6 +396,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
           <button type="button" className="settings-done" onClick={close}>完成</button>
         </header>
         <div className="settings-body" key={current?.title}>
+          {!words.length && current?.lead}
           {current?.cards.map((card) => card.rows.length
             ? <Group key={card.title} title={card.title} action={card.action} note={card.note}>
               {card.rows.map(({ id, content }) => <Fragment key={id}>{content}</Fragment>)}
