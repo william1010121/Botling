@@ -32,7 +32,7 @@ test('a queued worker starts only after the previous session stops', async () =>
   }
   const manager = new WorkerManager(database.db, engineRegistry([engine]), () => {
     if (database.db.select().from(messages).all().some(({ text }) => text === '2')) secondReport.resolve()
-  })
+  }, { perProjectConcurrency: 1 })
   try {
     manager.dispatch('demo', 'a', 'first')
     manager.dispatch('demo', 'b', 'second')
@@ -71,7 +71,7 @@ test('M20 keeps the next worker queued if stopping the previous session rejects'
     async resume() { throw new Error('Unexpected resume') },
   }]), () => {
     if (database.db.select().from(workers).all().some((worker) => worker.status === 'failed')) failed.resolve()
-  })
+  }, { perProjectConcurrency: 1 })
 
   try {
     manager.dispatch('demo', 'a', 'first')
@@ -108,7 +108,7 @@ test('a hanging adapter stop times out and retains the guard against replacement
     engine: 'codex',
     start,
     async resume() { throw new Error('Unexpected resume') },
-  }]), () => { if (manager.halted) failed.resolve() }, { stopMs: 30 })
+  }]), () => { if (manager.halted) failed.resolve() }, { stopMs: 30, perProjectConcurrency: 1 })
 
   try {
     manager.dispatch('demo', 'a', 'first', 'codex')
@@ -121,6 +121,55 @@ test('a hanging adapter stop times out and retains the guard against replacement
   } finally {
     exit.resolve()
     await manager.close()
+    database.close()
+  }
+})
+
+test('a project stalled on unconfirmed exit does not halt another project, including after recovery', async () => {
+  const database = openDatabase(':memory:')
+  database.db.insert(projects).values([{ id: 'demo', name: 'Demo' }, { id: 'other', name: 'Other' }]).run()
+  const failed = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<void>()
+  const starts: string[] = []
+  const engine: EngineAdapter = {
+    engine: 'codex',
+    async start({ projectId }) {
+      starts.push(projectId)
+      return {
+        id: projectId,
+        async turn() { return { status: 'completed', text: projectId } },
+        async interrupt() {},
+        async stop() {
+          if (projectId === 'demo') throw new Error('Unconfirmed exit')
+        },
+      }
+    },
+    async resume() { throw new Error('Unexpected resume') },
+  }
+  const registry = engineRegistry([engine])
+  const manager = new WorkerManager(database.db, registry, () => {
+    if (manager.isHalted('demo')) failed.resolve()
+  }, { perProjectConcurrency: 1, defaultEngine: 'codex' })
+  const recovered = new WorkerManager(database.db, registry, () => {
+    if (database.db.select().from(messages).all().some(({ text }) => text === 'other')) finished.resolve()
+  }, { defaultEngine: 'codex' })
+  try {
+    manager.dispatch('demo', 'first', 'First')
+    manager.dispatch('demo', 'next', 'Still queued')
+    await failed.promise
+    await manager.close()
+    recovered.recover()
+    recovered.dispatch('other', 'first', 'Unrelated')
+    await finished.promise
+    expect(starts).toEqual(['demo', 'other'])
+    expect(recovered.isHalted('demo')).toBe(true)
+    expect(recovered.isHalted('other')).toBe(false)
+    expect(recovered.list('demo')).toEqual([
+      expect.objectContaining({ status: 'queued' }),
+      expect.objectContaining({ status: 'failed', exitPending: true }),
+    ])
+  } finally {
+    await Promise.all([manager.close(), recovered.close()])
     database.close()
   }
 })

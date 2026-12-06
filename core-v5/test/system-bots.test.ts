@@ -47,7 +47,8 @@ test('reserves IDs before seeding and rolls back a seed that would promote a pre
   db.insert(projects).values({ id: 'maintainer', name: 'Existing private project' }).run()
   expect(() => seedSystemBots(db)).toThrow('Existing project uses reserved bot ID: maintainer')
   expect(db.select().from(projects).all()).toEqual([
-    { id: 'maintainer', name: 'Existing private project', role: 'project' },
+    { id: 'maintainer', name: 'Existing private project', role: 'project', cwd: null, permissionMode: 'ask',
+      defaultWorkerEngine: null, defaultWorkerModel: null, defaultWorkerEffort: null },
   ])
 })
 
@@ -133,7 +134,8 @@ test('keeps system capabilities disjoint from project tools and shares pending s
   expect(await toolNames(main)).toEqual(['app_projects_overview', 'app_pending_overview', 'app_create_project'])
   expect(await toolNames(maintainer)).toEqual(['plugins_status', 'plugins_reload'])
   expect(await toolNames(project)).toEqual([
-    'app_handoff', 'html_preview', 'html_render', 'surface_open', 'surface_emit', 'app_routines', 'read_thread',
+    'app_handoff', 'app_send_message', 'app_cancel_task', 'app_workers_list',
+    'html_preview', 'html_render', 'surface_open', 'surface_emit', 'app_routines', 'read_thread',
   ])
   for (const [connection, names] of [
     [project, ['plugins_status', 'plugins_reload', 'app_projects_overview', 'app_pending_overview', 'app_create_project']],

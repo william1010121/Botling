@@ -1,4 +1,4 @@
-import type { EngineEvent, EngineSession, SessionOptions, TurnResult } from './adapter.ts'
+import type { Attachment, EngineEvent, EngineSession, SessionOptions, TurnResult } from './adapter.ts'
 import { within } from './process.ts'
 
 type Emit = (event: EngineEvent) => void
@@ -8,7 +8,8 @@ type Active = {
   done: Promise<TurnResult>
   cancel?: Promise<void>
 }
-type Turn = (prompt: string, emit: Emit, signal: AbortSignal) => Promise<TurnResult>
+type Turn = (prompt: string, emit: Emit, signal: AbortSignal, attachments: readonly Attachment[]) =>
+  Promise<TurnResult>
 
 export function session(id: string, run: Turn, cancel: () => Promise<void>, stop: () => Promise<void>): EngineSession {
   let stopped = false
@@ -35,7 +36,7 @@ export function session(id: string, run: Turn, cancel: () => Promise<void>, stop
       active?.controller.abort()
       await stop()
     },
-    async turn(prompt, signal, emit) {
+    async turn(prompt, signal, emit, attachments = []) {
       if (stopped || unusable || active) throw new Error('Engine session unavailable')
       if (signal.aborted) {
         const result = { status: 'interrupted' } as const
@@ -52,7 +53,7 @@ export function session(id: string, run: Turn, cancel: () => Promise<void>, stop
             result = { status: 'interrupted' }
           } else {
             turn.begun = true
-            result = await run(prompt, emit, controller.signal)
+            result = await run(prompt, emit, controller.signal, attachments)
             if (controller.signal.aborted) result = { status: 'interrupted' }
           }
         } catch {

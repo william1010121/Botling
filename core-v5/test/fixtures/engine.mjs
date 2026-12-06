@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -12,6 +13,7 @@ const sessionId = 'fixture-session'
 let counter = 0
 let active
 let transport
+let settings
 const configOptions = [
   { type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'default',
     options: [{ value: 'default', name: 'Default' }, { value: 'gemini-example', name: 'Gemini Example' }] },
@@ -71,6 +73,7 @@ async function frame(msg) {
     reply({ data: [{ model: 'gpt-example', displayName: 'GPT Example',
       supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }], nextCursor: null })
   } else if (method === 'thread/start' || method === 'thread/resume') {
+    settings = params
     const field = args.find((arg) => arg.startsWith('mcp_servers.botling.url='))
     if (field) {
       const tokenEnv = args.find((arg) => arg.startsWith('mcp_servers.botling.bearer_token_env_var='))
@@ -114,7 +117,21 @@ async function frame(msg) {
       } })
       reply({ turn: { id: active.turnId } })
     }
-    if (text === 'show selection') {
+    if (text === 'show permissions') {
+      chunk(acp ? args.includes('--sandbox') ? 'sandbox' : 'unrestricted'
+        : settings.sandbox + ':' + settings.approvalPolicy)
+      complete('completed')
+    } else if (text === 'show attachments') {
+      const blocks = params.input ?? params.prompt
+      const image = blocks[1]
+      const pdf = blocks[2]
+      const imageBytes = acp ? Buffer.from(image.data, 'base64') : readFileSync(image.path)
+      const pdfBytes = acp ? Buffer.from(pdf.resource.blob, 'base64') : readFileSync(JSON.parse(
+        pdf.text.slice(pdf.text.lastIndexOf(' at ') + 4),
+      ))
+      chunk(JSON.stringify([image.type, imageBytes.toString(), pdfBytes.toString(), image.path]))
+      complete('completed')
+    } else if (text === 'show selection') {
       const [model, effort] = acp ? configOptions.map(({ currentValue }) => currentValue) : [params.model, params.effort]
       chunk(engine + ':' + model + ':' + effort)
       complete('completed')
@@ -135,7 +152,9 @@ async function frame(msg) {
     } else if (acp) {
       update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Run command', status: 'pending' })
       send({ id: 'permission', method: 'session/request_permission', params: {
-        sessionId, toolCall: { toolCallId: 'tool', title: 'Run command' },
+        sessionId, toolCall: text.startsWith('edit:') ?
+          { toolCallId: 'tool', title: 'Edit file', kind: 'edit', locations: [{ path: text.slice(5) }] } :
+          { toolCallId: 'tool', title: 'Run command' },
         options: [
           { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
           { optionId: 'deny', name: 'Reject once', kind: 'reject_once' },

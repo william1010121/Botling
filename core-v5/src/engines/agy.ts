@@ -1,5 +1,8 @@
-import { ClientApp, ndJsonStream, PROTOCOL_VERSION, type McpServer,
+import { ClientApp, ndJsonStream, PROTOCOL_VERSION, type ContentBlock, type McpServer,
   type SessionConfigOption } from '@agentclientprotocol/sdk'
+import { lstatSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { attachmentText, imageMime } from './prompt-files.ts'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
@@ -19,6 +22,23 @@ const advertisedModels = z.object({
   })) }),
 })
 
+function inWorkspace(cwd: string, path: string) {
+  if (!isAbsolute(path) || path.split(sep).includes('..')) return false
+  try {
+    const root = realpathSync.native(cwd)
+    let existing = resolve(path)
+    for (;;) {
+      const inside = relative(root, existing)
+      if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) return false
+      if (lstatSync(existing, { throwIfNoEntry: false })) {
+        const real = relative(root, realpathSync.native(existing))
+        return real !== '..' && !real.startsWith('..' + sep) && !isAbsolute(real)
+      }
+      existing = dirname(existing)
+    }
+  } catch { return false }
+}
+
 type Active = {
   emit: (event: EngineEvent) => void
   signal: AbortSignal
@@ -31,7 +51,7 @@ export class AgyAdapter implements EngineAdapter {
   readonly #cli: readonly [string, ...string[]]
   readonly #stopMs?: number
 
-  constructor(cli: readonly [string, ...string[]] = ['agy', 'acp', '--sandbox'], stopMs?: number) {
+  constructor(cli: readonly [string, ...string[]] = ['agy', 'acp'], stopMs?: number) {
     this.#cli = cli
     this.#stopMs = stopMs
   }
@@ -60,7 +80,9 @@ export class AgyAdapter implements EngineAdapter {
     advertised: z.infer<typeof advertisedModels>['models']['availableModels']) => void) {
     const cwd = options.cwd ?? process.cwd()
     const [command, ...args] = this.#cli
-    const group = processGroup(command, args, { cwd }, this.#stopMs)
+    const flags = args.filter((arg) => arg !== '--sandbox' && arg !== '--dangerously-skip-permissions')
+    if (options.permissionMode !== 'full') flags.push('--sandbox')
+    const group = processGroup(command, flags, { cwd }, this.#stopMs)
     let id: string | undefined
     let active: Active | undefined
     const output = group.child.stdout.iterator()
@@ -80,8 +102,11 @@ export class AgyAdapter implements EngineAdapter {
         const rejectOnce = choices.find((choice) => choice.kind === 'reject_once' && choice.optionId)
         if (!turn || !id || sessionId !== id) return { outcome: { outcome: 'cancelled' } }
         const scope = AbortSignal.any([turn.signal, signal])
-        const allow = allowOnce && await approved(options, toolCall.toolCallId, toolCall.title ?? '', scope)
-        const selected = allow && active === turn ? allowOnce : rejectOnce
+        const workspaceEdit = options.permissionMode === 'workspace-write' && toolCall.kind === 'edit' &&
+          !!toolCall.locations?.length && toolCall.locations.every(({ path }) => inWorkspace(cwd, path))
+        const allow = allowOnce && (options.permissionMode === 'full' || workspaceEdit ||
+          await approved(options, toolCall.toolCallId, toolCall.title ?? '', scope))
+        const selected = allow && !scope.aborted && active === turn ? allowOnce : rejectOnce
         return { outcome: selected ? { outcome: 'selected', optionId: selected.optionId } : { outcome: 'cancelled' } }
       })
       .onNotification('session/update', ({ params: { sessionId, update } }) => {
@@ -146,12 +171,22 @@ export class AgyAdapter implements EngineAdapter {
       return id
     })
 
-    return session(sessionId, async (prompt, emit, signal) => {
+    return session(sessionId, async (prompt, emit, signal, attachments) => {
       const turn: Active = { emit, signal, tools: new Map(), text: '' }
       active = turn
       try {
+        const blocks: ContentBlock[] = prompt ? [{ type: 'text', text: prompt }] : []
+        for (const [index, file] of attachments.entries()) {
+          const mime = imageMime(file.mimeType)
+          if (mime) blocks.push({ type: 'image', mimeType: mime, data: file.bytes.toString('base64') })
+          else if (file.mimeType === 'application/pdf') blocks.push({ type: 'resource', resource: {
+            uri: 'botling-attachment://' + index + '/' + encodeURIComponent(file.name),
+            blob: file.bytes.toString('base64'), mimeType: file.mimeType,
+          } })
+          else blocks.push({ type: 'text', text: attachmentText(file) })
+        }
         const response = await Promise.race([
-          agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }),
+          agent.request('session/prompt', { sessionId, prompt: blocks }),
           group.exit.then(() => { throw new Error('ACP process exited during turn') }),
         ])
         if (response.stopReason === 'cancelled') return { status: 'interrupted' }

@@ -1,5 +1,7 @@
 import { addAbortListener } from 'node:events'
 import { and, desc, eq, isNotNull } from 'drizzle-orm'
+import { messageFiles } from '../db/attachments.ts'
+import { executionSettings } from '../db/project-settings.ts'
 import type { Database } from '../db/init.ts'
 import { coordinatorTurns as turns, messages } from '../db/schema.ts'
 import type {
@@ -134,22 +136,31 @@ export class CoordinatorTurns {
     try {
       const adapter = this.#engines.get(engine)
       if (!adapter) throw new Error('Engine unavailable')
-      const prompt = this.#db.select({ text: messages.text }).from(messages).where(eq(messages.id, messageId)).get()
+      const prompt = this.#db.select({ text: messages.text, workerId: messages.workerId }).from(messages)
+        .where(eq(messages.id, messageId)).get()
       if (!prompt) throw new Error('Turn has no user message')
-      const previous = this.#db.select({ sessionId: turns.sessionId }).from(turns)
+      const settings = executionSettings(this.#db, projectId, this.#options.cwd)
+      const previous = this.#db.select({ sessionId: turns.sessionId, cwd: turns.sessionCwd,
+        permissionMode: turns.sessionPermissionMode }).from(turns)
         .where(and(eq(turns.projectId, projectId), eq(turns.engine, engine), eq(turns.status, 'completed'),
           isNotNull(turns.sessionId))).orderBy(desc(turns.messageId)).get()
+      const resumeId = previous?.cwd === settings.cwd && previous.permissionMode === settings.permissionMode
+        ? previous.sessionId : null
       if (native) grant = this.#options.grant(projectId,
         () => !signal.aborted && this.#jobs.get(projectId) === job, messageId)
-      const options: SessionOptions = { projectId, role: 'coordinator', cwd: this.#options.cwd,
+      const options: SessionOptions = { projectId, role: 'coordinator', ...settings,
         mcp: grant?.connection, model: turn.model ?? undefined, effort: turn.effort ?? undefined,
         approve: (input) =>
           this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),
       }
-      session = await (previous?.sessionId ? adapter.resume(previous.sessionId, options) : adapter.start(options))
-      this.#db.update(turns).set({ sessionId: session.id }).where(scope).run()
+      session = await (resumeId ? adapter.resume(resumeId, options) : adapter.start(options))
+      this.#db.update(turns).set({ sessionId: session.id, sessionCwd: settings.cwd,
+        sessionPermissionMode: settings.permissionMode }).where(scope).run()
+      const files = messageFiles(this.#db, projectId, messageId)
+      const text = prompt.workerId ? '[Worker ' + prompt.workerId + ' completed]\n' + JSON.stringify(prompt.text)
+        : prompt.text
       result = signal.aborted ? interrupted :
-        await Promise.race([session.turn(prompt.text, signal, emit), cancel.promise])
+        await Promise.race([session.turn(text, signal, emit, files), cancel.promise])
     } catch (error) {
       safe = !(error instanceof ExitUnconfirmed)
     } finally {

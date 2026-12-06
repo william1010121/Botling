@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { fixture } from './fixtures/cli.ts'
 import { expect, test, vi } from 'vitest'
@@ -12,9 +15,12 @@ const signal = () => new AbortController().signal
 
 function mockClaude() {
   let cancel: (() => void) | undefined
+  const sessionModes: Array<[string | undefined, boolean | undefined]> = []
+  const inputs: SDKUserMessage['message']['content'][] = []
   const calls: { sessionId?: string; resume?: string }[] = []
   const mock: typeof query = ({ prompt, options: config }) => {
     const id = config?.sessionId ?? config?.resume
+    sessionModes.push([config?.permissionMode, config?.allowDangerouslySkipPermissions])
     calls.push({ sessionId: config?.sessionId, resume: config?.resume })
     const child = config?.spawnClaudeCodeProcess?.({
       command: process.execPath,
@@ -27,6 +33,7 @@ function mockClaude() {
     const messages = (async function* () {
       for await (const request of stream) {
         const text = request.message.content
+        inputs.push(text)
         if (text === 'hold') {
           const gate = Promise.withResolvers<void>()
           cancel = gate.resolve
@@ -49,7 +56,7 @@ function mockClaude() {
       close: () => { cancel?.(); child.stdin.end() },
     }) as ReturnType<typeof query>
   }
-  return { adapter: new ClaudeAdapter(mock), calls }
+  return { adapter: new ClaudeAdapter(mock), calls, sessionModes, inputs }
 }
 
 const variants = ['claude', 'agy', 'codex'] as const
@@ -118,4 +125,75 @@ test.each(variants)('%s starts, streams, interrupts, stops, and resumes native s
   } finally {
     await resumed.stop()
   }
+})
+
+test.each([
+  ['ask', 'default', false, 'read-only:on-request', 'sandbox'],
+  ['workspace-write', 'acceptEdits', false, 'workspace-write:on-request', 'sandbox'],
+  ['full', 'bypassPermissions', true, 'danger-full-access:never', 'unrestricted'],
+] as const)('%s maps to the expected policies in all three adapter protocols',
+  async (permissionMode, sdkMode, sdkBypass, codexPolicy, agyPolicy) => {
+    const claude = mockClaude()
+    const opts = { ...options, permissionMode }
+    const claudeSession = await claude.adapter.start(opts)
+    try {
+      expect(claude.sessionModes).toEqual([[sdkMode, sdkBypass]])
+    } finally { await claudeSession.stop() }
+    for (const [kind, expected] of [['codex', codexPolicy], ['agy', agyPolicy]] as const) {
+      const adapter = kind === 'codex' ? new CodexAdapter(fixture(kind)) : new AgyAdapter(fixture(kind))
+      const started = await adapter.start(opts)
+      try {
+        expect(await started.turn('show permissions', signal(), () => {}))
+          .toEqual({ status: 'completed', text: expected })
+      } finally { await started.stop() }
+    }
+  })
+
+test.each(variants)('%s sends images and PDF bytes via its adapter', async (engine) => {
+  const claude = mockClaude()
+  const adapter = engine === 'claude' ? claude.adapter : engine === 'codex' ?
+    new CodexAdapter(fixture(engine)) : new AgyAdapter(fixture(engine))
+  const started = await adapter.start(options)
+  const image = Buffer.from('image bytes')
+  const pdf = Buffer.from('%PDF-example bytes')
+  try {
+    const completed = await started.turn('show attachments', signal(), () => {}, [
+      { bytes: image, name: 'photo.png', mimeType: 'image/png' },
+      { bytes: pdf, name: 'paper.pdf', mimeType: 'application/pdf' },
+    ])
+    expect(completed.status).toBe('completed')
+    if (engine === 'claude') {
+      expect(claude.inputs).toEqual([[
+        { type: 'text', text: 'show attachments' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.toString('base64') } },
+        { type: 'document', title: 'paper.pdf',
+          source: { type: 'base64', media_type: 'application/pdf', data: pdf.toString('base64') } },
+      ]])
+    } else if (completed.status === 'completed') {
+      const [type, imageBytes, pdfBytes, path] = JSON.parse(completed.text)
+      expect(type).toBe(engine === 'codex' ? 'localImage' : 'image')
+      expect([imageBytes, pdfBytes]).toEqual([image.toString(), pdf.toString()])
+      if (engine === 'codex') expect(existsSync(path)).toBe(false)
+    }
+  } finally { await started.stop() }
+})
+
+test('ACP auto-accepts workspace edits but asks about symlink escapes and commands', async () => {
+  const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'agy-permissions-')))
+  const cwd = join(temp, 'workspace')
+  mkdirSync(cwd)
+  symlinkSync(temp, join(cwd, 'out'))
+  const approve = vi.fn<NonNullable<SessionOptions['approve']>>(async () => 'deny')
+  const adapter = new AgyAdapter(fixture('agy'))
+  try {
+    const started = await adapter.start({ ...options, cwd, permissionMode: 'workspace-write', approve })
+    try {
+      const turn = (text: string) => started.turn(text, signal(), () => {})
+      expect(await turn('edit:' + join(cwd, 'new', 'file.txt'))).toEqual({ status: 'completed', text: 'approved' })
+      expect(approve).not.toHaveBeenCalled()
+      expect(await turn('edit:' + join(cwd, 'out', 'file.txt'))).toEqual({ status: 'completed', text: 'denied' })
+      expect(await turn('run a command')).toEqual({ status: 'completed', text: 'denied' })
+      expect(approve).toHaveBeenCalledTimes(2)
+    } finally { await started.stop() }
+  } finally { rmSync(temp, { force: true, recursive: true }) }
 })

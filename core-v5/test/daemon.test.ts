@@ -552,7 +552,10 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
       mcp: { tools: [{ id }] } }, new Map(), new Map([[id, read]]))).toThrow()
   }
   const list = await client.listTools()
-  expect(list.tools.map(({ name }) => name)).toEqual(['app_handoff', 'html_preview', 'html_render', 'app_routines', 'fixture.note'])
+  expect(list.tools.map(({ name }) => name)).toEqual([
+    'app_handoff', 'app_send_message', 'app_cancel_task', 'app_workers_list',
+    'html_preview', 'html_render', 'app_routines', 'fixture.note',
+  ])
   expect(list.tools.find(({ name }) => name === 'fixture.note')?.inputSchema).toMatchObject({
     type: 'object', required: ['text'], additionalProperties: false, properties: { text: { maxLength: 16 } },
   })

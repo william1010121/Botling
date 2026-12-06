@@ -1,9 +1,14 @@
 import { blob, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
-import { efforts, engines } from '../engines/adapter.ts'
+import { efforts, engines, permissionModes } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
   name: text().notNull(),
+  cwd: text(),
+  permissionMode: text('permission_mode', { enum: permissionModes }).notNull().default('ask'),
+  defaultWorkerEngine: text('default_worker_engine', { enum: engines }),
+  defaultWorkerModel: text('default_worker_model'),
+  defaultWorkerEffort: text('default_worker_effort', { enum: efforts }),
   role: text({ enum: ['main', 'maintainer', 'project'] }).notNull().default('project'),
 })
 
@@ -11,6 +16,7 @@ export const workers = sqliteTable('workers', {
   id: text().primaryKey().notNull(),
   projectId: text('project_id').notNull().references(() => projects.id),
   requestId: text('request_id').notNull(),
+  requestedChoice: text('requested_choice'),
   task: text().notNull(),
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
@@ -25,6 +31,17 @@ export const workerCheckpoints = sqliteTable('worker_checkpoints', {
   requestId: text('request_id').notNull(),
   text: text().notNull(),
 }, (table) => [primaryKey({ columns: [table.workerId, table.requestId] })])
+
+export const workerMessages = sqliteTable('worker_messages', {
+  id: integer().primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id),
+  workerId: text('worker_id').notNull().references(() => workers.id),
+  kind: text({ enum: ['steer', 'report', 'question'] }).notNull(),
+  text: text().notNull(),
+  files: text({ mode: 'json' }).$type<string[]>(),
+  createdAt: integer('created_at').notNull(),
+  deliveredAt: integer('delivered_at'),
+})
 
 export const messages = sqliteTable('messages', {
   id: integer().primaryKey(),
@@ -63,6 +80,8 @@ export const coordinatorTurns = sqliteTable('coordinator_turns', {
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),
   sessionId: text('session_id'),
   exitPending: integer('exit_pending', { mode: 'boolean' }).notNull().default(false),
+  sessionCwd: text('session_cwd'),
+  sessionPermissionMode: text('session_permission_mode', { enum: permissionModes }),
   replyId: integer('reply_id').unique().references(() => messages.id),
 })
 
@@ -94,6 +113,26 @@ export const rehearsalMessages = sqliteTable('rehearsal_messages', {
   sourceOrder: integer('source_order').notNull(),
   archived: text({ mode: 'json' }).notNull(),
 }, (table) => [unique().on(table.projectId, table.legacyId)])
+
+export const blobs = sqliteTable('blobs', {
+  sha256: text().primaryKey().notNull(),
+  bytes: blob({ mode: 'buffer' }).notNull(),
+})
+
+export const attachments = sqliteTable('attachments', {
+  id: text().primaryKey().notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id),
+  sha256: text().notNull().references(() => blobs.sha256),
+  name: text().notNull(),
+  mimeType: text('mime_type').notNull(),
+  size: integer().notNull(),
+})
+
+export const messageAttachments = sqliteTable('message_attachments', {
+  messageId: integer('message_id').notNull().references(() => messages.id),
+  position: integer().notNull(),
+  attachmentId: text('attachment_id').notNull().references(() => attachments.id),
+}, (table) => [primaryKey({ columns: [table.messageId, table.position] })])
 
 export const rehearsalBlobs = sqliteTable('rehearsal_blobs', {
   sha256: text().primaryKey().notNull(),

@@ -1,5 +1,9 @@
 export const engines = ['claude', 'codex', 'agy', 'mock'] as const
 export type Engine = typeof engines[number]
+export const permissionModes = ['ask', 'workspace-write', 'full'] as const
+export type PermissionMode = typeof permissionModes[number]
+export type Attachment = { name: string; mimeType: string; bytes: Buffer }
+
 export type Role = 'coordinator' | 'worker'
 
 export const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -11,6 +15,7 @@ export type SessionOptions = EngineChoice & {
   projectId: string
   role: Role
   cwd?: string
+  permissionMode?: PermissionMode
   mcp?: { url: URL; token: string }
   approve?: (input: { id: string; prompt: string; signal: AbortSignal }) => Promise<'allow' | 'deny'>
 }
@@ -28,7 +33,8 @@ export type EngineEvent =
 
 export interface EngineSession {
   readonly id: string
-  turn(prompt: string, signal: AbortSignal, emit: (event: EngineEvent) => void): Promise<TurnResult>
+  turn(prompt: string, signal: AbortSignal, emit: (event: EngineEvent) => void,
+    attachments?: readonly Attachment[]): Promise<TurnResult>
   interrupt(): Promise<void>
   /** Resolves after the session and its child processes have exited. */
   stop(): Promise<void>

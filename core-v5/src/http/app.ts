@@ -1,3 +1,5 @@
+import { canonicalDirectory } from '../db/project-settings.ts'
+import { mountAttachments } from './attachments.ts'
 import { readHtml } from '../visuals/store.ts'
 import { randomUUID } from 'node:crypto'
 import type { SurfaceRuntime } from '../surfaces/runtime.ts'
@@ -18,10 +20,10 @@ import { dispatchFrame, frameAsset, frameCall, frameRecord, removeFrameRecord, s
 import { Changes } from './events.ts'
 import { engines } from '../engines/adapter.ts'
 import {
-  approvalInput, decisionInput, identifier, pilotMessageInput, pilotWorkerInput, projectInput, workerInput,
+  approvalInput, decisionInput, identifier, pilotMessageInput, pilotWorkerInput,
+  projectInput, projectPatchInput, projectSettingsInput, workerInput,
 } from './input.ts'
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
-import { downloadAttachment } from './rehearsal.ts'
 import { mountRemote } from './remote/assets.ts'
 import { body, local, socketOnly, type ApiContext, type Env } from './request.ts'
 import { mountRoutines } from './routines.ts'
@@ -59,7 +61,6 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     }
     await next()
   })
-  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 413 }, 413) }))
 
   const project = (c: ApiContext) => {
     const id = identifier.safeParse(c.req.param('id'))
@@ -69,6 +70,9 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     if (!row) throw new HTTPException(404)
     return row
   }
+
+  mountAttachments(app, db, project)
+  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }))
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
@@ -85,12 +89,27 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.post('/api/bots', async (c) => {
     local(c)
-    const input = await body(c, projectInput)
-    const result = createProject(db, input)
+    const input = await body(c, projectSettingsInput)
+    const hasSettings = Object.keys(input).some((key) => !Object.hasOwn(projectInput.shape, key))
+    if (hasSettings) socketOnly(c)
+    validateWorkerDefaults(input, workers)
+    const result = createProject(db, validateProjectSettings(input))
     if (result.status === 'reserved') return c.json({ error: 'reserved_bot_id' }, 409)
     if (result.status === 'conflict') throw new HTTPException(409)
     changes.publish(result.project.id)
-    return c.json(result.project, 201)
+    return c.json(hasSettings ? result.project : { id: result.project.id, name: result.project.name }, 201)
+  })
+
+  app.patch('/api/bots/:id', async (c) => {
+    socketOnly(c)
+    const input = await body(c, projectPatchInput)
+    const row = project(c)
+    if (row.role !== 'project') throw new HTTPException(404)
+    const patch = validateProjectSettings(input)
+    validateWorkerDefaults({ ...row, ...patch }, workers)
+    const updated = db.update(projects).set(patch).where(eq(projects.id, row.id)).returning().get()
+    changes.publish(row.id)
+    return c.json(updated)
   })
 
   app.get('/api/bots/:id/snapshot', (c) => {
@@ -101,7 +120,9 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
       throw new HTTPException(400)
     }
     const principal = c.get('principal')
-    return c.json({ ...snapshot(db, row, before, c.env.transport === 'socket'), halted: workers.halted,
+    const workerLive = c.env.transport === 'socket' ? workers.live(row.id) : []
+    return c.json({ ...snapshot(db, row, before, c.env.transport === 'socket'), halted: workers.isHalted(row.id),
+      ...(workerLive.length && { workerLive }),
       ...(coordinator && { coordinator: coordinator.view(row.id) }),
       permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
     })
@@ -120,15 +141,6 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     })
   })
 
-  app.get('/api/bots/:id/attachments/:message/:attachment', (c) => {
-    if (c.env.transport !== 'socket') throw new HTTPException(404)
-    const message = c.req.param('message')
-    const attachment = c.req.param('attachment')
-    const parsed = z.tuple([z.int().positive(), z.int().nonnegative()]).safeParse([Number(message), Number(attachment)])
-    if (!/^\d+$/.test(message) || !/^\d+$/.test(attachment) || !parsed.success) throw new HTTPException(400)
-    return downloadAttachment(db, project(c).id, ...parsed.data)
-  })
-
   app.get('/api/engines/:engine/models', async (c) => {
     socketOnly(c)
     const engine = z.enum(engines).safeParse(c.req.param('engine'))
@@ -142,18 +154,19 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   const chatMessage = async (c: ApiContext) => {
     const input = await body(c, pilotMessageInput)
-    if (input.engine !== undefined) socketOnly(c)
+    if (input.engine !== undefined || input.attachmentIds?.length) socketOnly(c)
     const { id } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
-    if (plugins && broker && principal.kind === 'local' && c.env.transport === 'socket') {
+    if (!input.attachmentIds?.length && plugins && broker &&
+      principal.kind === 'local' && c.env.transport === 'socket') {
       try {
         const replay = broker.replay(id, { ...input, actor: principal.actor })
         if (replay) return c.json(replay.result)
       } catch (error) { pluginError(error) }
     }
     const name = plugins?.slashName(input.text)
-    if (name && plugins?.hasSlash(name) && broker) {
+    if (!input.attachmentIds?.length && name && plugins?.hasSlash(name) && broker) {
       socketOnly(c)
       try {
         return c.json(await plugins.dispatchSlash(name, id, principal.actor, input.requestId, input.text))
@@ -161,7 +174,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     }
     if (input.engine && (!coordinator || !workers.engineFor(input.engine))) throw new HTTPException(409)
     const result = sendMessage(db, id, principal.actor, input.requestId, input.text,
-      input.engine ?? coordinator?.engine, input, input.engine !== undefined)
+      input.engine ?? coordinator?.engine, input, input.engine !== undefined, input.attachmentIds)
     if (!result) throw new HTTPException(409)
     if (result.created) changes.publish(id)
     coordinator?.schedule(id)
@@ -187,8 +200,16 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
       { ...await body(c, workerInput), model: undefined, effort: undefined }
     const result = workers.dispatch(project(c).id, input.requestId, input.task, input.engine, input)
     if (!result) throw new HTTPException(409)
-    const { model, effort, ...worker } = result.worker
+    const { model, effort, requestedChoice: _requestedChoice, ...worker } = result.worker
     return c.json({ ...worker, ...(model && { model }), ...(effort && { effort }) }, result.created ? 202 : 200)
+  })
+
+  app.post('/api/bots/:id/workers/:workerId/cancel', (c) => {
+    socketOnly(c)
+    const workerId = identifier.safeParse(c.req.param('workerId'))
+    if (!workerId.success) throw new HTTPException(400)
+    if (!workers.cancel(project(c).id, workerId.data)) throw new HTTPException(404)
+    return c.json(null)
   })
 
   app.post('/api/bots/:id/approvals', async (c) => {
@@ -285,4 +306,20 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return changes.stream(c, c.get('principal'), undefined, includeSurfaces)
   })
   return app
+}
+
+function validateWorkerDefaults(input: z.infer<typeof projectPatchInput>, workers: WorkerManager) {
+  if (!input.defaultWorkerEngine && !input.defaultWorkerModel && !input.defaultWorkerEffort) return
+  const engine = workers.engineFor(input.defaultWorkerEngine ?? undefined)
+  if (!engine || (engine === 'mock' && (input.defaultWorkerModel || input.defaultWorkerEffort)) ||
+    (engine !== 'claude' && input.defaultWorkerEffort === 'max')) throw new HTTPException(400)
+}
+
+function validateProjectSettings<T extends z.infer<typeof projectPatchInput>>(input: T) {
+  if (typeof input.cwd !== 'string') return input
+  try {
+    return { ...input, cwd: canonicalDirectory(input.cwd) }
+  } catch {
+    throw new HTTPException(400)
+  }
 }

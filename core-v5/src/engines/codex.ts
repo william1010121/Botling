@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { imageMime } from './prompt-files.ts'
 import { z } from 'zod'
 import { efforts, type EngineAdapter, type EngineEvent, type EngineModel, type SessionOptions,
   type TurnResult } from './adapter.ts'
@@ -142,7 +146,10 @@ export class CodexAdapter implements EngineAdapter {
 
     const threadId = await openProcess(group, async () => {
       await this.#initialize(rpc)
-      const settings = { cwd, approvalPolicy: 'on-request', sandbox: 'read-only', model: options.model }
+      const sandbox = options.permissionMode === 'full' ? 'danger-full-access' :
+        options.permissionMode === 'workspace-write' ? 'workspace-write' : 'read-only'
+      const settings = { cwd, approvalPolicy: options.permissionMode === 'full' ? 'never' : 'on-request',
+        sandbox, model: options.model }
       const response = await rpc.request(resume ? 'thread/resume' : 'thread/start',
         resume ? { ...settings, threadId: resume } : settings)
       const nativeId = threadResponse.parse(response).thread.id
@@ -151,13 +158,26 @@ export class CodexAdapter implements EngineAdapter {
       return nativeId
     })
 
-    return session(threadId, async (prompt, emit, signal) => {
+    return session(threadId, async (prompt, emit, signal, attachments) => {
       const turn: Active = {
         id: Promise.withResolvers(), result: Promise.withResolvers(), signal, emit, text: '',
       }
       active = turn
+      let directory: string | undefined
       try {
-        const response = await rpc.request('turn/start', { threadId, input: [{ type: 'text', text: prompt }],
+        const input: Array<{ type: 'text'; text: string } | { type: 'localImage'; path: string }> =
+          prompt ? [{ type: 'text', text: prompt }] : []
+        if (attachments.length) directory = mkdtempSync(join(tmpdir(), 'botling-input-'))
+        for (const [index, attachment] of attachments.entries()) {
+          const image = imageMime(attachment.mimeType)
+          const extension = image?.split('/')[1] ?? (attachment.mimeType === 'application/pdf' ? 'pdf' : 'txt')
+          const path = join(directory!, index + '.' + extension)
+          writeFileSync(path, attachment.bytes, { mode: 0o600, flag: 'wx' })
+          if (image) input.push({ type: 'localImage', path })
+          else input.push({ type: 'text', text: 'Attached file ' + JSON.stringify(attachment.name) + ' at ' +
+            JSON.stringify(path) })
+        }
+        const response = await rpc.request('turn/start', { threadId, input,
           model: options.model, effort: options.effort })
         const turnId = turnResponse.parse(response).turn.id
         if (turn.turnId && turn.turnId !== turnId) throw new Error('Wrong Codex turn')
@@ -169,6 +189,7 @@ export class CodexAdapter implements EngineAdapter {
       } finally {
         turn.id.resolve(undefined)
         active = undefined
+        if (directory) rmSync(directory, { recursive: true, force: true })
       }
     }, async () => {
       const turnId = await active?.id.promise

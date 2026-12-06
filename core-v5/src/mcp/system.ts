@@ -46,7 +46,7 @@ export function systemTools(db: Database, plugins: Plugins, changed: (projectId:
       const result = createProject(db, input)
       if (result.status !== 'created') return result
       changed(result.project.id)
-      return result
+      return { status: result.status, project: { id: result.project.id, name: result.project.name } }
     })],
   ])
   const maintainer = new Map([
