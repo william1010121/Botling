@@ -42,6 +42,8 @@ import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
+import { frontendCore, frontendDataFolder, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
+import { createV5CoreClient } from "../main-v3/v5-adapter/connection";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation } from "./card-page";
@@ -86,7 +88,8 @@ if (inspectAt >= 0) {
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);
 const dataDir = shotMode ? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "botling-shot-"))
-  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
+  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), frontendDataFolder(frontendCore(process.env), true))
+    : join(root, frontendDataFolder(frontendCore(process.env), false))));
 const installedApp = dirname(dirname(dirname(process.execPath)));
 const renderer = rendererFiles(root, app.isPackaged, process.argv);
 /** Where the shell and chat page come from (a developer build can name its own folder). */
@@ -193,15 +196,20 @@ function applyMenu(overrides: unknown) {
   menuSignature = signature;
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, { reloadChat: reloadNativeEditor }, bindings, menuSuspended)));
 }
-const core: CoreClient = new CoreClient({
+/** Which core the window runs on: botlingd (default), or Core v5 behind `BOTLING_FRONTEND_CORE=v5` (its own data folder and Electron profile, plan §3.2). */
+const onCoreV5 = frontendCore(process.env) === "v5";
+function onCoreEvent(event: EventEnvelope): void {
+  if (event.event.type === 'settings.updated') { applyMenu(event.event.settings.shortcuts); reportTheme = event.event.settings.reportTheme; applyAppTheme(event.event.settings.appTheme); }
+  broadcast(event);
+}
+const core: CoreClientLike = onCoreV5
+  ? createV5CoreClient({ env: process.env, dataDir, out: join(root, "out"), resources: app.isPackaged ? process.resourcesPath : undefined, onEvent: onCoreEvent, audit: note })
+  : new CoreClient({
   script: join(root, "out", "core", "main.cjs"),
   hostScript: join(root, "out", "host", "host-utility.mjs"),
   ledgerFile: join(dataDir, "core", "children.json"),
   env: coreEnvironment(),
-  onEvent: (event) => {
-    if (event.event.type === 'settings.updated') { applyMenu(event.event.settings.shortcuts); reportTheme = event.event.settings.reportTheme; applyAppTheme(event.event.settings.appTheme); }
-    broadcast(event);
-  },
+  onEvent: onCoreEvent,
   audit: note,
   milestone: (name) => startup.mark(name),
   // Another Botling owns this data folder (its core holds core/core.lock): this app is the extra one.
