@@ -118,8 +118,7 @@ export class ClaudeAdapter implements EngineAdapter {
           options.permissionMode === 'workspace-write' ? 'acceptEdits' : 'default',
         allowDangerouslySkipPermissions: options.permissionMode === 'full',
         settingSources: [],
-        systemPrompt: options.systemAppend
-          ? { type: 'preset', preset: 'claude_code', append: options.systemAppend } : undefined,
+        systemPrompt: options.systemAppend,
         disallowedTools: ['Agent', 'Task'],
         strictMcpConfig: true,
         mcpServers: options.mcp ? { botling: {

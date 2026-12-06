@@ -80,7 +80,7 @@ test('dispatches granted hot-reload hooks and publishes coordinator and worker u
     export const hooks = {
       beforeTurn(input, effects) {
         return effects ? { promptPrefix: effects[0].content, systemAppend: 'system ' + input.role }
-          : { hostEffects: [{ op: 'fs.read', path: '.bot/memory.md' }] }
+          : { hostEffects: [{ op: 'fs.read', path: '.bot/plugins/observer/memory.md' }] }
       },
       afterTurn(input) { return save('after:' + (input.messageId ?? input.workerId), input) },
       onUsage(input) { return save('usage:' + (input.messageId ?? input.workerId) + ':' + input.inputTokens, input) },
@@ -122,7 +122,8 @@ test('dispatches granted hot-reload hooks and publishes coordinator and worker u
     return { engine, start: openSession, resume: (id, options) => openSession(options, id) }
   }
   const { api, daemon, grant, effects, workspace } = await open(root, [engine('mock'), engine('agy')])
-  writeFileSync(join(workspace, '.bot/memory.md'), 'project memory')
+  mkdirSync(join(workspace, '.bot/plugins/observer'), { recursive: true })
+  writeFileSync(join(workspace, '.bot/plugins/observer/memory.md'), 'project memory')
   const alpha = '/api/bots/alpha'
   const send = (id: string, text: string) => api(id + '/messages', { requestId: randomUUID(), text })
   const snapshot = (id = alpha) => api(id + '/snapshot')
@@ -247,14 +248,16 @@ test('confines filesystem effects to the granted project and enforces limits and
   const write = (path: string, content: string | number, expectedSha256?: string | null) =>
     ({ op: 'fs.write', path, content, expectedSha256 })
 
-  const file = '.bot/memory.md'
+  const scope = '.bot/plugins/files/'
+  const file = scope + 'memory.md'
+  mkdirSync(join(workspace, scope), { recursive: true })
   const outside = join(root, 'outside.md')
   writeFileSync(outside, 'outside secret')
-  symlinkSync(outside, join(workspace, '.bot/leaf'))
-  symlinkSync(root, join(workspace, '.bot/folder'))
-  symlinkSync(outside + '.missing', join(workspace, '.bot/dangling'))
-  linkSync(outside, join(workspace, '.bot/hardlink'))
-  mkdirSync(join(workspace, '.bot/directory'))
+  symlinkSync(outside, join(workspace, scope + 'leaf'))
+  symlinkSync(root, join(workspace, scope + 'folder'))
+  symlinkSync(outside + '.missing', join(workspace, scope + 'dangling'))
+  linkSync(outside, join(workspace, scope + 'hardlink'))
+  mkdirSync(join(workspace, scope + 'directory'))
   expect((await call(read(file))).status).toBe(403)
   expect((await grant('files', ['workspace-fs', 'records'])).status).toBe(200)
   expect((await grant('files', ['workspace-fs'], 'beta')).status).toBe(200)
@@ -273,19 +276,19 @@ test('confines filesystem effects to the granted project and enforces limits and
     .status).toBe(403)
   expect(readFileSync(join(workspace, file), 'utf8')).toBe('second')
 
-  for (const path of ['.bot/../outside.md', outside, 'outside.md', '.bot/folder/outside.md', '.bot/leaf',
-    '.bot/hardlink', '.bot/.git/config']) {
+  for (const path of ['.bot/../outside.md', outside, 'outside.md', scope + 'folder/outside.md', scope + 'leaf',
+    scope + 'hardlink', scope + '.git/config']) {
     expect((await call(read(path))).status, path).toBe(403)
     expect((await call(write(path, 'escaped'))).status, path).toBe(403)
   }
-  expect((await call(read('.bot/directory'))).status).toBe(403)
-  expect((await call(write('.bot/dangling', 'escaped'))).status).toBe(403)
-  expect((await call(write('.bot/folder/new.md', 'escaped'))).status).toBe(403)
+  expect((await call(read(scope + 'directory'))).status).toBe(403)
+  expect((await call(write(scope + 'dangling', 'escaped'))).status).toBe(403)
+  expect((await call(write(scope + 'folder/new.md', 'escaped'))).status).toBe(403)
   expect(readFileSync(outside, 'utf8')).toBe('outside secret')
 
-  expect((await call(write('.bot/max.md', 1))).status).toBe(200)
-  expect((await call(read('.bot/max.md'))).body.effects[0].content).toHaveLength(workspaceFileLimit)
-  expect((await call(write('.bot/max.md', 2))).status).toBe(429)
+  expect((await call(write(scope + 'max.md', 1))).status).toBe(200)
+  expect((await call(read(scope + 'max.md'))).body.effects[0].content).toHaveLength(workspaceFileLimit)
+  expect((await call(write(scope + 'max.md', 2))).status).toBe(429)
   expect((await grant('files', ['records'])).status).toBe(200)
   expect((await call(read(file))).status).toBe(403)
   expect((await call(write(file, 'revoked'))).status).toBe(403)
@@ -293,12 +296,38 @@ test('confines filesystem effects to the granted project and enforces limits and
 }, 20_000)
 
 
+test('refuses app-owned workspace files and sibling plugin namespaces through the broker', async () => {
+  const root = temporary()
+  plugin(root, 'files', { ...frame, capabilities: ['workspace-fs'] },
+    'export const commands = { storage: (input) => input }')
+  const { grant, effects, workspace } = await open(root)
+  const files = [
+    '.bot/routines.cron',
+    '.bot/sub-bots/nested/settings.json',
+    '.bot/plugins/files-sibling/note.md',
+  ]
+  mkdirSync(join(workspace, '.bot/plugins/files'), { recursive: true })
+  mkdirSync(join(workspace, '.bot/plugins/files-sibling'), { recursive: true })
+  mkdirSync(join(workspace, '.bot/sub-bots/nested'), { recursive: true })
+  for (const path of files) writeFileSync(join(workspace, path), 'unchanged')
+  expect((await grant('files', ['workspace-fs'])).status).toBe(200)
+
+  for (const path of [...files, '.bot/plugins/files/../files-sibling/note.md']) {
+    expect((await effects('files', [{ op: 'fs.read', path }])).status, path).toBe(403)
+    expect((await effects('files', [{ op: 'fs.write', path, content: 'blocked' }])).status, path).toBe(403)
+  }
+  for (const path of files) expect(readFileSync(join(workspace, path), 'utf8')).toBe('unchanged')
+  const allowed = '.bot/plugins/files/note.md'
+  expect((await effects('files', [{ op: 'fs.write', path: allowed, content: 'allowed' }])).status).toBe(200)
+  expect((await effects('files', [{ op: 'fs.read', path: allowed }])).body.effects[0].content).toBe('allowed')
+})
+
 test('an anchored filesystem helper refuses a replacement directory or an authorized inode moved away', () => {
   const root = temporary()
-  const parent = join(root, '.bot')
+  const parent = join(root, '.bot/plugins/files')
   const moved = join(root, 'moved')
   const outside = join(root, 'outside')
-  mkdirSync(parent)
+  mkdirSync(parent, { recursive: true })
   mkdirSync(outside)
   writeFileSync(join(outside, 'note.md'), 'outside')
   writeFileSync(join(parent, 'note.md'), 'original')
@@ -324,7 +353,7 @@ test('refuses a pending filesystem effect when the project changes workspace', a
   const root = temporary()
   const previous = join(root, 'previous')
   const current = join(root, 'current')
-  for (const path of [previous, current]) mkdirSync(join(path, '.bot'), { recursive: true })
+  for (const path of [previous, current]) mkdirSync(join(path, '.bot/plugins/files'), { recursive: true })
   const database = openDatabase(':memory:')
   cleanups.push(database.close)
   const { db } = database
@@ -340,7 +369,7 @@ test('refuses a pending filesystem effect when the project changes workspace', a
     new Map([['storage', async () => {
       started.resolve()
       await proceed.promise
-      return { hostEffects: [{ op: 'fs.write', path: '.bot/file.md', content: 'old invocation' }] }
+      return { hostEffects: [{ op: 'fs.write', path: '.bot/plugins/files/file.md', content: 'old invocation' }] }
     }]]))
   broker.authorize('alpha', { pluginId: 'files', revision: '1.0.0', capabilities: ['workspace-fs'], workerScopes: [] })
   const pending = host.dispatchFrame('files', '1.0.0', 'tabs', 'storage', 'storage', null, { projectId: 'alpha' })

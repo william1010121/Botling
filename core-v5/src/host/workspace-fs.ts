@@ -100,20 +100,22 @@ function access(target: Target): FileResult {
   }
 }
 
-export function workspaceFile(cwd: string | null | undefined, effect: FileEffect): FileResult {
+export function workspaceFile(cwd: string | null | undefined, pluginId: string, effect: FileEffect): FileResult {
   try {
     const parts = effect.path.split('/')
-    if (!cwd || !isAbsolute(cwd) || parts.shift() !== '.bot' || !parts.length || parts.some((part) =>
+    const scope = ['.bot', 'plugins', pluginId]
+    const scoped = (segments: string[]) => scope.every((part, index) => segments[index] === part)
+    if (!cwd || !isAbsolute(cwd) || parts.length <= scope.length || !scoped(parts) || parts.some((part) =>
       !part || part === '.' || part === '..' || part.toLowerCase() === '.git' || /[\\:\x00-\x1f\x7f]/.test(part))) {
       throw new EffectDenied()
     }
     const root = realpathSync.native(cwd)
     if (root !== cwd) throw new EffectDenied()
-    const path = join(root, '.bot', ...parts)
+    const path = join(root, ...parts)
     const parent = dirname(path)
     const canonical = realpathSync.native(parent)
     const stat = lstatSync(canonical)
-    if (canonical !== parent || relative(root, canonical).split(sep)[0] !== '.bot' || !stat.isDirectory()) {
+    if (canonical !== parent || !scoped(relative(root, canonical).split(sep)) || !stat.isDirectory()) {
       throw new EffectDenied()
     }
     if (effect.op === 'fs.write' && Buffer.byteLength(effect.content) > workspaceFileLimit) throw new EffectLimit()

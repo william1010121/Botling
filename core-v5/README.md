@@ -281,8 +281,8 @@ transcripts stay in their original execution scope.
 - `beforeTurn({projectId, role, messageId?, workerId?, text})` may return
   `promptPrefix`, `systemAppend` (or `systemPrompt`), and `hostEffects`.
   Additions have a 16 KiB escaped UTF-8 budget per plugin and 32 KiB per turn.
-  Claude receives an SDK system append. Codex and ACP sessions receive a
-  separate context block in the first turn input.
+  Claude receives the addition as a plain SDK system prompt. Codex and ACP
+  sessions receive a separate context block in the first turn input.
 - `afterTurn({projectId, role, messageId?, workerId?, status, replyText?})` runs
   after the result is saved. The reply is capped at 16 KiB.
 - `onUsage({projectId, role, engine, model?, timestamp, ...tokens})` runs on
@@ -295,8 +295,9 @@ transcripts stay in their original execution scope.
   invalidation. Hooks run with bounded execution time, and failures are isolated.
 
 For workspace file effects, declare and grant `workspace-fs`. Use an explicit
-project `cwd` and a relative path under its existing `.bot/` directory.
-The host refuses symlinks, hard links and non-regular files.
+project `cwd` and a project-relative path under the existing
+`.bot/plugins/<pluginId>/` directory for the calling plugin. The host
+refuses symlinks, hard links and non-regular files.
 
 - `{op: "fs.read", path, maxBytes?}` returns `{content, sha256}` for UTF-8
   text or `null` for a missing file.

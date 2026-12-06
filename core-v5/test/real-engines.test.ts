@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { Options, query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { fixture } from './fixtures/cli.ts'
 import { expect, test, vi } from 'vitest'
 import type { EngineEvent, SessionOptions } from '../src/engines/adapter.ts'
@@ -15,11 +15,13 @@ const signal = () => new AbortController().signal
 
 function mockClaude() {
   let cancel: (() => void) | undefined
+  const systemPrompts: Options['systemPrompt'][] = []
   const sessionModes: Array<[string | undefined, boolean | undefined]> = []
   const inputs: SDKUserMessage['message']['content'][] = []
   const calls: { sessionId?: string; resume?: string }[] = []
   const mock: typeof query = ({ prompt, options: config }) => {
     const id = config?.sessionId ?? config?.resume
+    systemPrompts.push(config?.systemPrompt)
     sessionModes.push([config?.permissionMode, config?.allowDangerouslySkipPermissions])
     calls.push({ sessionId: config?.sessionId, resume: config?.resume })
     const child = config?.spawnClaudeCodeProcess?.({
@@ -56,7 +58,7 @@ function mockClaude() {
       close: () => { cancel?.(); child.stdin.end() },
     }) as ReturnType<typeof query>
   }
-  return { adapter: new ClaudeAdapter(mock), calls, sessionModes, inputs }
+  return { adapter: new ClaudeAdapter(mock), calls, sessionModes, inputs, systemPrompts }
 }
 
 const variants = ['claude', 'agy', 'codex'] as const
@@ -127,6 +129,18 @@ test.each(variants)('%s starts, streams, interrupts, stops, and resumes native s
     expect(resumed.id).toBe(id)
     expect(await resumed.turn('next', signal(), () => {})).toEqual({ status: 'completed', text: 'denied' })
     if (engine === 'claude') expect(claude.calls).toEqual([{ sessionId: id }, { resume: id }])
+  } finally {
+    await resumed.stop()
+  }
+})
+
+test('Claude passes hook instructions as a plain SDK system prompt and leaves the default empty', async () => {
+  const { adapter, systemPrompts } = mockClaude()
+  const started = await adapter.start(options)
+  await started.stop()
+  const resumed = await adapter.resume(started.id, { ...options, systemAppend: 'Plugin instructions' })
+  try {
+    expect(systemPrompts).toEqual([undefined, 'Plugin instructions'])
   } finally {
     await resumed.stop()
   }

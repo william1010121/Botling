@@ -175,7 +175,7 @@ export class EffectBroker {
       const value = request?.data?.value ?? null
       if (!byteBudget(value, 8 * 1024)) throw new EffectLimit()
       if (!workspace || workspace !== project.cwd) throw new EffectDenied()
-      const response = workspaceFile(workspace, effect)
+      const response = workspaceFile(workspace, pluginId, effect)
       if (effect.op === 'fs.write') this.#changes.publish(projectId, pluginId)
       return { value, effects: [response] }
     }
