@@ -228,7 +228,9 @@ export class PluginHost {
           registered.add(key)
           if (slot === 'mcp.tools') {
             const handler = toolHandlers.get(id)
-            if (id.startsWith('app_') || !handler) throw new Error('Invalid plugin tool registration')
+            if (id.startsWith('app_') || id === 'html_preview' || id === 'html_render' || !handler) {
+              throw new Error('Invalid plugin tool registration')
+            }
             if (manifest.surface?.allowedToolsByRole.worker.includes(id)) {
               if (manifest.surface.sharedReadTools.includes(id)) tools.set(id, handler)
               continue

@@ -22,6 +22,8 @@ import { PluginHost } from './plugins/host.ts'
 import type { PluginRoots } from './plugins/resolve.ts'
 import { routineTool } from './mcp/routines.ts'
 import { Routines } from './routines/service.ts'
+import { HtmlPreview } from './visuals/preview.ts'
+import { visualTools } from './visuals/tools.ts'
 import { WorkerManager } from './workers/manager.ts'
 import { pilotEngine, type SurfacePilot } from './surfaces/engine.ts'
 import { surfaceWorkerScope, SurfaceRegistry } from './surfaces/registry.ts'
@@ -69,6 +71,7 @@ async function runDaemon(databasePath: string, socketPath: string,
   const scopedEngine = pilotEngine(pilot, cwd ?? process.cwd(), dirname(databasePath))
   const database = openDatabase(databasePath)
   const changes = new Changes()
+  const preview = new HtmlPreview()
   let pluginsReady = false
   const plugins = new PluginHost(() => {
     if (pluginsReady) broker.discardInactiveGrants()
@@ -79,7 +82,8 @@ async function runDaemon(databasePath: string, socketPath: string,
   const registry = engineRegistry([...engines, ...(engine ? [engine] : [])])
   const surfaceAdapter = pilot && pilot !== true ? pilot.verifiedAdapter : undefined
   const workers = new WorkerManager(database.db, registry, changes.publish, { cwd, defaultEngine, mcp,
-    surface: (owner) => surfaces && bindSurfaceWorker(surfaces, owner), surfaceAdapter,
+    surface: (owner) => surfaces && bindSurfaceWorker(surfaces, owner, (thread) =>
+      visualTools(database.db, preview, changes.publishSurface, thread)), surfaceAdapter,
     surfaceChanged: changes.publishSurface })
   const broker = new EffectBroker(database.db, workers, changes, (identity) => plugins.current(identity))
   plugins.setBroker(broker)
@@ -87,11 +91,11 @@ async function runDaemon(databasePath: string, socketPath: string,
     changes, workers, { engine: scopedEngine })
   workers.setPluginAuthority((owner) => owner.executionScope === surfaceWorkerScope
     ? !!surfaces?.workerBinding(owner) : broker.workerAllowed(owner))
-  const tools = builtinTools(workers)
+  const tools = new Map([...builtinTools(workers), ...visualTools(database.db, preview, changes.publish)])
   if (surfaces) for (const [id, tool] of chatSurfaceTools(surfaces)) tools.set(id, tool)
   let closed: Promise<void> | undefined
-  function coordinatorMcp(projectId: string, live = () => true) {
-    return mcp.issue({ role: 'coordinator', projectId }, () =>
+  function coordinatorMcp(projectId: string, live = () => true, messageId?: number) {
+    return mcp.issue({ role: 'coordinator', projectId, messageId }, () =>
       !closed && live() && !!database.db.select({ id: projects.id }).from(projects)
         .where(eq(projects.id, projectId)).get())
   }
@@ -112,7 +116,8 @@ async function runDaemon(databasePath: string, socketPath: string,
       surfaces?.close()
       try {
         const results = await Promise.allSettled([
-          ...servers.map(closeListener), coordinator?.close(), workers.close(), plugins.close(), routines.close(),
+          ...servers.map(closeListener), coordinator?.close(), workers.close(),
+          plugins.close(), routines.close(), preview.close(),
         ])
         const failure = results.find((result) => result.status === 'rejected')
         if (failure) throw failure.reason

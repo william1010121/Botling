@@ -1,0 +1,15 @@
+{
+  "id": "a016",
+  "title": "移動平均圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a016.sourceInput",
+  "note": "原序列和移動平均同軸",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

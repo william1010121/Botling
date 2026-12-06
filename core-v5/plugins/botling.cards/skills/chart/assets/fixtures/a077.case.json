@@ -1,0 +1,23 @@
+{
+  "id": "a077",
+  "title": "系統架構圖",
+  "kind": "block",
+  "counts": {
+    "edges": 3,
+    "regions": 2
+  },
+  "texts": [
+    "Client",
+    "Gateway",
+    "API",
+    "Database",
+    "Public",
+    "Private"
+  ],
+  "source": "explicit synthetic example",
+  "note": "系統邊界、元件與連線協定",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

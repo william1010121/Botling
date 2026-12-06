@@ -1,0 +1,15 @@
+{
+  "id": "a065",
+  "title": "累積流程圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 4
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a065.sourceInput",
+  "note": "各工作狀態的件數帶",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

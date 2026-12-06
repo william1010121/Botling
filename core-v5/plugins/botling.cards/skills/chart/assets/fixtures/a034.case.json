@@ -1,0 +1,15 @@
+{
+  "id": "a034",
+  "title": "條帶圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 244
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a034.sourceInput",
+  "note": "保留樣本位置及類別",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

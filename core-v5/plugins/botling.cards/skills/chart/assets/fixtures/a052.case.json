@@ -1,0 +1,19 @@
+{
+  "id": "a052",
+  "title": "精確率召回率曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 4
+  },
+  "texts": [
+    "Recall",
+    "Precision"
+  ],
+  "source": "explicit synthetic example",
+  "note": "正類比例基線 0.33，座標順序為 recall、precision",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

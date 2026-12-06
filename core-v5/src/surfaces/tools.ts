@@ -4,6 +4,7 @@ import { byteBudget } from '../host/input.ts'
 import { defineTool, type Tool } from '../mcp/tools.ts'
 import { commandInput, observeEffect, openInput, refsInput, targetInput } from './input.ts'
 import { chat, type Actor } from './registry.ts'
+import type { RenderScope } from '../visuals/store.ts'
 import type { Owner } from '../workers/scoped.ts'
 import type { SurfaceRuntime } from './runtime.ts'
 
@@ -31,13 +32,18 @@ function bus(runtime: SurfaceRuntime, source: string, entityId?: string) {
 
 export function chatSurfaceTools(runtime: SurfaceRuntime) { return bus(runtime, chat) }
 
-export function bindSurfaceWorker(runtime: SurfaceRuntime, owner: Owner) {
+export function bindSurfaceWorker(runtime: SurfaceRuntime, owner: Owner,
+  visualTools?: (scope: Extract<RenderScope, { kind: 'thread' }>) => ReadonlyMap<string, Tool>) {
   const binding = runtime.workerBinding(owner)
   if (!binding) return
   const { job, active, cwd, engine } = binding
   const source = job.surfaceId
   const entityId = job.entityId ?? undefined
   const tools = bus(runtime, source, entityId)
+  if (job.kind === 'thread' && visualTools) {
+    const scope = { kind: 'thread', surfaceId: source, workerId: owner.workerId } as const
+    for (const [id, tool] of visualTools(scope)) tools.set(id, tool)
+  }
   for (const id of active.declaration.allowedToolsByRole.worker) {
     const handler = runtime.registry.tool(source, id)
     if (!handler?.roles.includes('worker')) return

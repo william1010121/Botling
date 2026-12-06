@@ -1,0 +1,15 @@
+{
+  "id": "a050",
+  "title": "PCA 投影圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 90
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a050.sourceInput",
+  "note": "已投影到 PC1／PC2 的資料",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

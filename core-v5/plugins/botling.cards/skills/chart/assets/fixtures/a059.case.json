@@ -1,0 +1,19 @@
+{
+  "id": "a059",
+  "title": "布蘭德奧特曼圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 4,
+    "shapes": 3
+  },
+  "texts": [
+    "Pair mean",
+    "Difference"
+  ],
+  "source": "explicit synthetic example",
+  "note": "成對平均／差值，平均差 0.1，虛線界限採 1.96×樣本 SD",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

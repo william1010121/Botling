@@ -2,9 +2,10 @@ import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, isPilotPage, pilotFrameScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
+import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, isPilotPage, pilotFrameScheme, pilotHtmlScheme, pilotOrigin, pilotPage } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
 import { allowPilotFrameNavigation, servePilotAsset } from "./frame-assets";
+import { allowPilotResource, servePilotHtml } from "./html-render";
 import { pilotIpc } from "./ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
 import { pilotRuntime, sidecarSpec, startSidecar, stopSidecar } from "./sidecar";
@@ -13,7 +14,7 @@ import { sshPilotTarget, startSshForward } from "./ssh";
 
 const csp = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'", "form-action 'none'",
-  "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}:`,
+  "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}: ${pilotHtmlScheme}:`,
 ].join("; ");
 const assets = new Map([
   [pilotPage, ["index.html", "text/html"]],
@@ -30,14 +31,16 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   if (!isAbsolute(dataRoot)) throw new Error("Core pilot data directory must be absolute.");
   const dirs = pilotDirs(smokeRoot ?? dataRoot);
   if (!claimPilotProfile(app, dirs.profile)) { app.quit(); return; }
-  protocol.registerSchemesAsPrivileged(["botling-pilot", pilotFrameScheme].map((scheme) => ({
+  protocol.registerSchemesAsPrivileged(["botling-pilot", pilotFrameScheme, pilotHtmlScheme].map((scheme) => ({
     scheme, privileges: { standard: true, secure: true },
   })));
+  app.commandLine.appendSwitch("force-webrtc-ip-handling-policy", "disable_non_proxied_udp");
   await app.whenReady();
 
   const externalState = env.BOTLING_CORE_V5_EXTERNAL_STATE;
   let client: PilotSocket | undefined;
   protocol.handle(pilotFrameScheme, (request) => servePilotAsset(request, client));
+  protocol.handle(pilotHtmlScheme, (request) => servePilotHtml(request, client));
   const out = resolve(__dirname, "..");
   protocol.handle("botling-pilot", async (request) => {
     const asset = request.method === "GET" ? assets.get(request.url) : undefined;
@@ -62,6 +65,9 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   });
   contents.on("will-redirect", (event) => event.preventDefault());
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.session.webRequest.onBeforeRequest(({ url }, callback) => {
+    callback({ cancel: !allowPilotResource(url) });
+  });
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   contents.session.setPermissionCheckHandler(() => false);
 

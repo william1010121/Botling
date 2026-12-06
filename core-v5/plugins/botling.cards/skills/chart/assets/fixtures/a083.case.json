@@ -1,0 +1,23 @@
+{
+  "id": "a083",
+  "title": "製程能力圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 7,
+    "shapes": 3,
+    "annotations": 3
+  },
+  "texts": [
+    "LSL 2.5",
+    "Center 5",
+    "USL 7.5",
+    "Diameter",
+    "Count"
+  ],
+  "source": "explicit synthetic example",
+  "note": "固定規格 LSL=2.5、USL=7.5；已分箱資料集中在目標 5",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

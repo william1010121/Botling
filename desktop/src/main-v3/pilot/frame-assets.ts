@@ -1,5 +1,6 @@
 import { pilotAssetPath, pilotPluginId, pilotRevision } from "../../contract/pilot";
 import { pilotFrameOrigin, pilotOrigin } from "../../contract/pilot-wire";
+import { pilotHtmlRequest } from "./html-render";
 import type { PilotSocket } from "./socket";
 
 const mime = new Map([
@@ -26,8 +27,7 @@ export function allowPilotFrameNavigation(
   event: { isMainFrame: boolean; url: string; frame: PilotNavigationFrame | null; initiator?: PilotNavigationFrame | null },
 ) {
   if (event.isMainFrame || event.frame?.parent !== main) return false;
-  const asset = pilotAssetRequest(event.url);
-  if (asset?.type !== "text/html") return false;
+  if (!pilotHtmlRequest(event.url) && pilotAssetRequest(event.url)?.type !== "text/html") return false;
   return event.initiator === main || (!event.initiator && (!event.frame.url || event.frame.url === "about:blank"));
 }
 

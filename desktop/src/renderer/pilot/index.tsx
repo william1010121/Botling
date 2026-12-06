@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { createRoot } from "react-dom/client";
 import { pilotEngines, type PilotApproval, type PilotBridge } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
+import { HtmlRenders } from "./html-render";
 import { History, MessageText } from "./chat";
 import { PilotFrameRecordView } from "./frames";
 import { PilotModel, PilotWrites } from "./model";
@@ -208,6 +209,7 @@ function Pilot() {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
             return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
               <MessageText row={row} />
+              <HtmlRenders projectId={snapshot.project.id} renders={row.htmlRenders} />
               {attachments.filter(({ messageId }) => messageId === row.id).map((file) => file.sha256
                 ? <a key={file.id} download={file.name}
                   href={`${pilotOrigin}/attachments/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>

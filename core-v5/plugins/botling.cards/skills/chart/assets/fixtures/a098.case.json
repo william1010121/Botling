@@ -1,0 +1,21 @@
+{
+  "id": "a098",
+  "title": "成本數量利潤圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 6,
+    "annotations": 1
+  },
+  "texts": [
+    "Break-even 100",
+    "Units",
+    "Amount"
+  ],
+  "source": "explicit synthetic example",
+  "note": "收入 10q 與成本 500+5q 在 q=100 時相等",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

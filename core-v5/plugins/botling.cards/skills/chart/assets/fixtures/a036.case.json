@@ -1,0 +1,16 @@
+{
+  "id": "a036",
+  "title": "分位數比較圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "marks": 200
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a036.sourceInput",
+  "note": "理論與樣本分位及對角參考線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

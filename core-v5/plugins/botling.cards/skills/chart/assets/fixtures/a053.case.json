@@ -1,0 +1,31 @@
+{
+  "id": "a053",
+  "title": "混淆矩陣",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 4,
+    "annotations": 8
+  },
+  "texts": [
+    "Pred +",
+    "Pred −",
+    "Actual +",
+    "Actual −",
+    "3",
+    "19",
+    "4",
+    "25"
+  ],
+  "source": "explicit synthetic example",
+  "note": "件數；列是真實，欄是預測，總數 51",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#184b9e",
+    "#bdd0ef",
+    "#c4d6f3",
+    "#4771b5"
+  ]
+}

@@ -1,0 +1,1 @@
+{"data":[{"type":"scatter","x":[0,1,2,3],"y":[100,78,65,51],"name":"Jan","mode":"lines+markers"},{"type":"scatter","x":[0,1,2,3],"y":[100,80,62,55],"name":"Feb","mode":"lines+markers"}],"layout":{"width":640,"height":370,"margin":{"l":65,"r":24,"t":42,"b":63},"xaxis":{"title":{"text":"Week"}},"yaxis":{"title":{"text":"Retention (%)"}},"showlegend":true}}

@@ -1,0 +1,15 @@
+{
+  "id": "a085",
+  "title": "交互作用圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a085.sourceInput",
+  "note": "不同組的效果斜率",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

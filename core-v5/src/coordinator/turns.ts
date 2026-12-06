@@ -14,7 +14,7 @@ type Options = {
   cwd: string
   engine: Engine
   approve: (project: string, input: Parameters<NonNullable<SessionOptions['approve']>>[0]) => Promise<'allow' | 'deny'>
-  grant: (project: string, live: () => boolean) => ReturnType<BotlingMcp['issue']>
+  grant: (project: string, live: () => boolean, messageId: number) => ReturnType<BotlingMcp['issue']>
 }
 
 type Job = {
@@ -139,7 +139,8 @@ export class CoordinatorTurns {
       const previous = this.#db.select({ sessionId: turns.sessionId }).from(turns)
         .where(and(eq(turns.projectId, projectId), eq(turns.engine, engine), eq(turns.status, 'completed'),
           isNotNull(turns.sessionId))).orderBy(desc(turns.messageId)).get()
-      if (native) grant = this.#options.grant(projectId, () => !signal.aborted && this.#jobs.get(projectId) === job)
+      if (native) grant = this.#options.grant(projectId,
+        () => !signal.aborted && this.#jobs.get(projectId) === job, messageId)
       const options: SessionOptions = { projectId, role: 'coordinator', cwd: this.#options.cwd, mcp: grant?.connection,
         approve: (input) =>
           this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),

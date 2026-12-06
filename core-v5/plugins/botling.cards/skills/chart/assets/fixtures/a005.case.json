@@ -1,0 +1,16 @@
+{
+  "id": "a005",
+  "title": "發散長條圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 6,
+    "shapes": 1
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a005.sourceInput",
+  "note": "正負差值與共同零線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

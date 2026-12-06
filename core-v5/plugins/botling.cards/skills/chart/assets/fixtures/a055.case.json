@@ -1,0 +1,15 @@
+{
+  "id": "a055",
+  "title": "學習曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/figs/learning.json",
+  "note": null,
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

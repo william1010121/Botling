@@ -3,7 +3,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { SessionOptions } from '../engines/adapter.ts'
-import type { Tool, ToolContext } from './tools.ts'
+import { ToolImage, type Tool, type ToolContext } from './tools.ts'
 
 type Grant = { context: ToolContext; live: () => boolean; tools: () => ReadonlyMap<string, Tool> }
 
@@ -58,6 +58,10 @@ export class BotlingMcp {
         // Resolve the current plugin revision and validate against it at invocation.
         const result = await tool.invoke(params.arguments ?? {}, grant.context, authorized)
         if (!authorized()) return fail('Tool scope expired')
+        if (result instanceof ToolImage) return { content: [
+          { type: 'text' as const, text: JSON.stringify(result.details) },
+          { type: 'image' as const, data: result.png.toString('base64'), mimeType: 'image/png' },
+        ] }
         return { content: [{ type: 'text' as const, text: JSON.stringify(result ?? null) }] }
       } catch {
         return fail('Tool call rejected')

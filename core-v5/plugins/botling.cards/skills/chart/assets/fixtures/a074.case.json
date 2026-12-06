@@ -1,0 +1,25 @@
+{
+  "id": "a074",
+  "title": "桑基圖",
+  "kind": "plotly",
+  "counts": {
+    "sankey": 10
+  },
+  "texts": [
+    "電子郵件  260",
+    "網頁表單  520",
+    "電話  220",
+    "第一線  840",
+    "技術支援  300",
+    "當日結案  520",
+    "隔日結案  350",
+    "轉研發  130"
+  ],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/sankey.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a074-chat-compact.json"
+}

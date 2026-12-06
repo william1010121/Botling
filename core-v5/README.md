@@ -324,3 +324,24 @@ verified adapter supplied by a trusted embedder using
 `startDaemon({…,surfacePilot:{verifiedAdapter,workspaces}})`. Each enabled project uses its
 own canonical workspace and bound MCP grant. An unavailable execution profile appears as
 `verified-engine-required`.
+
+### Pilot HTML visuals
+
+The bundled chart skill is available through `node src/daemon.ts plugin skill botling.cards skills/chart/SKILL.md`.
+Its relative recipes and data fixtures are materialized alongside it. HTML/SVG previews and attachments also
+work for visuals that do not use a chart recipe.
+
+- `html_preview({ html, width?, theme? })` returns a PNG and JSON diagnostics with the measured CSS height,
+  screenshot height, console output, page errors and blocked request count. Preview uses sandboxed Chromium
+  via Playwright, with an isolated offline context and a bounded render deadline. It uses installed Chrome
+  at the standard macOS path, Playwright's Chromium, or an executable configured on the daemon with
+  `BOTLING_HTML_CHROMIUM`. On a host without Chromium, install it with
+  `npx playwright-core install chromium` or configure a sandbox-capable executable.
+- `html_render({ html, title, requestId })` attaches a self-contained visual to the live Chat or Surface Thread
+  turn. Core returns its reference. Retrying the same request ID and content returns the same reference.
+  Visual inputs have a 48 KiB JSON-encoded HTML field budget. Each turn may have up to eight attachments.
+  Serve images as data URLs and keep script, markup and styles inline.
+
+Pilot loads references from the local socket through its dedicated iframe protocol. The document has an
+opaque origin and offline CSP. It reports its height to the parent and can use `prefers-color-scheme` to
+follow the Pilot theme.

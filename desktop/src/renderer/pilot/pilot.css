@@ -76,3 +76,6 @@ main > .plugin-frame .pilot-frame { flex: 1; }
 .dependency-timeline small { color: var(--muted); border-bottom: 1px solid var(--accent-line); padding-bottom: 4px; }
 .dependency-timeline button { text-align: left; }
 .dependency-timeline [data-selected="true"] { background: var(--accent-bg); border-color: var(--accent-line); }
+
+.pilot-html-render { display: block; width: 100%; border: 0; color-scheme: dark; }
+:root[data-theme="light"] .pilot-html-render { color-scheme: light; }

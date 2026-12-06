@@ -1,0 +1,22 @@
+{
+  "id": "a038",
+  "title": "森林圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 3,
+    "errors": 3,
+    "shapes": 1
+  },
+  "texts": [
+    "North",
+    "South",
+    "East",
+    "Risk ratio"
+  ],
+  "source": "explicit synthetic example",
+  "note": "森林圖效果以 1 為無差異，區間半寬 0.2/0.4/0.3",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

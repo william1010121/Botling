@@ -1,0 +1,17 @@
+{
+  "id": "a031",
+  "title": "小提琴圖",
+  "kind": "plotly",
+  "counts": {
+    "violin": 1
+  },
+  "texts": [
+    "Batch"
+  ],
+  "source": "explicit synthetic example",
+  "note": "同批十筆值；頻寬 0.3，顯示內盒",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

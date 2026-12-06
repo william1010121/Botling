@@ -1,0 +1,36 @@
+{
+  "id": "a075",
+  "title": "鄰接矩陣",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 9,
+    "annotations": 15
+  },
+  "texts": [
+    "To A",
+    "To B",
+    "To C",
+    "From A",
+    "From B",
+    "From C",
+    "1",
+    "0"
+  ],
+  "source": "explicit synthetic example",
+  "note": "有向鄰接；A→B、A→C、B→C",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#dce9ff",
+    "#184b9e",
+    "#184b9e",
+    "#dce9ff",
+    "#dce9ff",
+    "#184b9e",
+    "#dce9ff",
+    "#dce9ff",
+    "#dce9ff"
+  ]
+}

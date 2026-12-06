@@ -1,0 +1,22 @@
+{
+  "id": "a069",
+  "title": "狀態機圖",
+  "kind": "block",
+  "counts": {
+    "edges": 3
+  },
+  "texts": [
+    "Idle",
+    "Active",
+    "Closed",
+    "Open",
+    "Close",
+    "Cancel"
+  ],
+  "source": "explicit synthetic example",
+  "note": "三狀態與事件驅動轉移，Active 可取消回 Idle",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

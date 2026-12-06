@@ -1,0 +1,18 @@
+{
+  "id": "a042",
+  "title": "氣泡圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 3
+  },
+  "texts": [
+    "Time",
+    "Cost"
+  ],
+  "source": "explicit synthetic example",
+  "note": "圓面積依第三量 16/40/24",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

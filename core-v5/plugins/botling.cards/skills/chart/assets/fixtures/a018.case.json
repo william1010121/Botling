@@ -1,0 +1,20 @@
+{
+  "id": "a018",
+  "title": "趨勢圖（連檢圖）",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "marks": 5,
+    "shapes": 1
+  },
+  "texts": [
+    "Day",
+    "Cycle time"
+  ],
+  "source": "explicit synthetic example",
+  "note": "時間順序 4→9，參考中位數 6",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

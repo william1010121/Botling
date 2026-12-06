@@ -1,0 +1,16 @@
+{
+  "id": "a014",
+  "title": "面積圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "fills": 1
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a014.sourceInput",
+  "note": "對零線填色",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

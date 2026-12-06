@@ -1,0 +1,23 @@
+{
+  "id": "a022-kit",
+  "title": "小倍數圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 16
+  },
+  "texts": [
+    "84",
+    "103",
+    "76",
+    "50"
+  ],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/facets.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "expectedFailure": {
+    "chat": "card-budget: original exceeds 12 traces"
+  }
+}

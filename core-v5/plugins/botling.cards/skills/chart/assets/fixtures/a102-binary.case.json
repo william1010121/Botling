@@ -1,0 +1,23 @@
+{
+  "id": "a102-binary",
+  "title": "華夫格圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 100
+  },
+  "texts": [],
+  "source": "desktop/test/unit/inline-chart-labels.test.ts (97/3 compatibility contract)",
+  "note": null,
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "expectedFailure": {
+    "report": "trace allowlist: report does not normalize saved Waffle"
+  },
+  "colorCounts": [
+    3,
+    97
+  ],
+  "squareGrid": 10
+}

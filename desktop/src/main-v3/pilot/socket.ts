@@ -164,6 +164,11 @@ export class PilotSocket {
     return this.#read(path, mime, 4 * 1024 * 1024);
   }
 
+  async html(path: string) {
+    if (!this.#ready) return { ok: false, status: 503 } as const;
+    return this.#read(path, "application/octet-stream", 256 * 1024);
+  }
+
   async attachment(projectId: string, messageId: string, id: string) {
     if (!this.#ready) return { ok: false, status: 503 } as const;
     return this.#read(`/api/bots/${projectId}/attachments/${messageId}/${id}`, "application/octet-stream", 16 * 1024 * 1024);

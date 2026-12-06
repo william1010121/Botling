@@ -1,0 +1,1 @@
+{"nodes":[{"id":"n0","label":"Start"},{"id":"n1","label":"A 3 d"},{"id":"n2","label":"B 2 d"},{"id":"n3","label":"C 4 d"},{"id":"n4","label":"Finish 7 d"}],"edges":[{"from":"n0","to":"n1","label":"Critical"},{"from":"n0","to":"n2","label":"Float 1 d"},{"from":"n1","to":"n3","label":"Critical"},{"from":"n2","to":"n3"},{"from":"n3","to":"n4","label":"Critical"}],"dir":"LR"}

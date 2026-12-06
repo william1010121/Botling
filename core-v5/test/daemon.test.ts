@@ -530,8 +530,12 @@ test.each(['codex', 'agy'] as const)('dispatches %s through the daemon and scope
   daemon.plugins.load(plugin('1.0.0'), new Map(), new Map([['fixture.note', read]]))
   expect(() => daemon.plugins.load({ pluginId: 'reserved', revision: '1.0.0',
     mcp: { tools: [{ id: 'app_handoff' }] } }, new Map(), new Map([['app_handoff', read]]))).toThrow()
+  for (const id of ['html_preview', 'html_render']) {
+    expect(() => daemon.plugins.load({ pluginId: 'reserved', revision: '1.0.0',
+      mcp: { tools: [{ id }] } }, new Map(), new Map([[id, read]]))).toThrow()
+  }
   const list = await client.listTools()
-  expect(list.tools.map(({ name }) => name)).toEqual(['app_handoff', 'app_routines', 'fixture.note'])
+  expect(list.tools.map(({ name }) => name)).toEqual(['app_handoff', 'html_preview', 'html_render', 'app_routines', 'fixture.note'])
   expect(list.tools.find(({ name }) => name === 'fixture.note')?.inputSchema).toMatchObject({
     type: 'object', required: ['text'], additionalProperties: false, properties: { text: { maxLength: 16 } },
   })

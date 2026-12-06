@@ -1,0 +1,21 @@
+{
+  "id": "a100",
+  "title": "波德圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 6
+  },
+  "texts": [
+    "Magnitude",
+    "Phase",
+    "Frequency"
+  ],
+  "source": "explicit synthetic example",
+  "note": "同一對數頻率軸，10 Hz 的增益 −3 dB、相位 −45°",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "chatSample": "a100-chat-compact.json"
+}

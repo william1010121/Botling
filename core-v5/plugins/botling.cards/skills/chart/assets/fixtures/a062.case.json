@@ -1,0 +1,25 @@
+{
+  "id": "a062",
+  "title": "關鍵路徑圖",
+  "kind": "block",
+  "counts": {
+    "edges": 5
+  },
+  "texts": [
+    "Start",
+    "A 3 d",
+    "B 2 d",
+    "C 4 d",
+    "Finish 7 d",
+    "Critical",
+    "Float 1 d",
+    "Critical",
+    "Critical"
+  ],
+  "source": "explicit synthetic example",
+  "note": "A→C = 7 天，B→C = 6 天；由標籤區分零浮時主鏈",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

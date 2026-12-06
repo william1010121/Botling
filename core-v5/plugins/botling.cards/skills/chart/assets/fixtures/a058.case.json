@@ -1,0 +1,35 @@
+{
+  "id": "a058",
+  "title": "注意力熱力圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 6,
+    "annotations": 11
+  },
+  "texts": [
+    "K1",
+    "K2",
+    "K3",
+    "Q1",
+    "Q2",
+    "0",
+    "0.2",
+    "0.3",
+    "0.5",
+    "0.7"
+  ],
+  "source": "explicit synthetic example",
+  "note": "Head 1；列為 query，欄為 key，各列總權重 1",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#537abb",
+    "#a1bae2",
+    "#dce9ff",
+    "#b5c9ec",
+    "#7a9ace",
+    "#a1bae2"
+  ]
+}

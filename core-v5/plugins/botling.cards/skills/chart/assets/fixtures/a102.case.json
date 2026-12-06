@@ -1,0 +1,28 @@
+{
+  "id": "a102",
+  "title": "華夫格圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 100
+  },
+  "texts": [
+    "價格 42%",
+    "品質 31%",
+    "服務 18%",
+    "其他 9%"
+  ],
+  "source": ".bot/artifacts/chart-atlas-board/figs/waffle.json",
+  "note": "保留原始四組資料與方點。圖例移到下方，窄卡仍有 10×10 格間距。",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "colorCounts": [
+    9,
+    18,
+    31,
+    42
+  ],
+  "squareGrid": 10,
+  "waffleGaps": true
+}

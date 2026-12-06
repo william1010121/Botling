@@ -1,0 +1,15 @@
+{
+  "id": "a007",
+  "title": "斜率圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 5
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a007.sourceInput",
+  "note": "共同尺度上的配對升降",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Role } from '../engines/adapter.ts'
 
-export type ToolContext = Readonly<{ projectId: string; role: Role; workerId?: string }>
+export type ToolContext = Readonly<{ projectId: string; role: Role; workerId?: string; messageId?: number }>
 
 export type Tool = Readonly<{
   description: string
@@ -18,4 +18,14 @@ export function defineTool<S extends z.ZodObject>(description: string, roles: re
     inputSchema: z.toJSONSchema(schema, { io: 'input' }),
     invoke: (input: unknown, context: ToolContext, live) => handler(schema.parse(input), context, live),
   })
+}
+
+export class ToolImage {
+  readonly png: Buffer
+  readonly details: unknown
+
+  constructor(png: Buffer, details: unknown) {
+    this.png = png
+    this.details = details
+  }
 }

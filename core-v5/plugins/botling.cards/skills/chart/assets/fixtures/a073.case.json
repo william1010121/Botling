@@ -1,0 +1,24 @@
+{
+  "id": "a073",
+  "title": "樹狀聚類圖",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 9,
+    "annotations": 7
+  },
+  "texts": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "1",
+    "2",
+    "4"
+  ],
+  "source": "explicit synthetic example",
+  "note": "A/B 合併高度 1、C/D 高度 2、根高度 4，縱向 join 位置編碼距離",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

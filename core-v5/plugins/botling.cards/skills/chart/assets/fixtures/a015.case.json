@@ -1,0 +1,15 @@
+{
+  "id": "a015",
+  "title": "階梯圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a015.sourceInput",
+  "note": "以水平段保留生效狀態",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

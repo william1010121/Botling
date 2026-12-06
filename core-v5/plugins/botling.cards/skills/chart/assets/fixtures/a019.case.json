@@ -1,0 +1,15 @@
+{
+  "id": "a019",
+  "title": "季節性圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 3
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a019.sourceInput",
+  "note": "週期相位對齊",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

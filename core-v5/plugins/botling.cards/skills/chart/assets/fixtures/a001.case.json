@@ -1,0 +1,23 @@
+{
+  "id": "a001",
+  "title": "長條圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 5
+  },
+  "texts": [],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/bars.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "barRatios": [
+    8,
+    12,
+    19,
+    27,
+    42
+  ],
+  "barDirection": "horizontal"
+}

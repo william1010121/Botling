@@ -1,0 +1,19 @@
+{
+  "id": "a084",
+  "title": "主效應圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1,
+    "marks": 2,
+    "shapes": 1
+  },
+  "texts": [
+    "Response mean"
+  ],
+  "source": "explicit synthetic example",
+  "note": "因子各水準的邊際平均 3/6，虛線為全體均值 4.5",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,0 +1,1 @@
+{"data":[{"type":"bar","x":["北區","中區","南區","東區","海外"],"y":[420,310,280,120,200],"name":"去年","orientation":"v"},{"type":"bar","x":["北區","中區","南區","東區","海外"],"y":[480,350,330,110,270],"name":"今年","orientation":"v"}],"layout":{"width":640,"height":370,"margin":{"l":65,"r":24,"t":42,"b":63},"showlegend":true,"yaxis":{},"xaxis":{},"barmode":"group"}}

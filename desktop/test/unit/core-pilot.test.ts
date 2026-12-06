@@ -76,10 +76,12 @@ it("isolates bundle, profile, singleton, socket, workspace and sidecar environme
   expect(sidecarSpec({
     BOTLING_DATA_DIR: dailyProfile, BOTLING_SERVER_SOCKET: join(dailyProfile, "botling.sock"),
     BOTLING_PLUGIN_DEV_DIR: dailyProfile, BOTLING_ACCESS_JSON: "ignored",
+    BOTLING_HTML_CHROMIUM: "/some/chromium",
     BOTLING_CORE_V5_NODE: "/some/node", NODE_OPTIONS: "--require=file", ELECTRON_RUN_AS_NODE: "1", PATH: "/bin",
   }, "/checkout/core-v5", dirs)).toEqual({
     program: "/some/node", args: ["/checkout/core-v5/src/daemon.ts", "--desktop"], cwd: dirs.workspace,
-    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1" },
+    env: { PATH: "/bin", BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
+      BOTLING_HTML_CHROMIUM: "/some/chromium" },
   });
   expect(readFileSync(serverDb, "utf8")).toBe("sentinel");
 });

@@ -1,0 +1,15 @@
+{
+  "id": "a025",
+  "title": "100% 堆疊長條圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 12
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a025.sourceInput",
+  "note": "每組分項之和 100%",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

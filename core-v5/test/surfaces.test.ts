@@ -168,7 +168,7 @@ test('binds fresh jobs, thread history and MCP to the selected Surface and entit
   expect(first.options.cwd).toBe(realpathSync.native(workspace))
   expect(first.prompt).not.toContain('CHAT-SECRET')
   const conn = first.options.mcp!
-  expect(await listTools(conn)).toEqual(['research.observe', 'surface_emit', 'surface_open'])
+  expect(await listTools(conn)).toEqual(['html_preview', 'html_render', 'research.observe', 'surface_emit', 'surface_open'])
   expect(await mcpCall(conn, 'app_task_checkpoint', {})).toMatchObject({ isError: true })
   expect(await mcpCall(conn, 'note.outline', { markdown: 'hello' })).toMatchObject({ isError: true })
   expect(await mcpCall(conn, 'surface_open', { target: { surfaceId: research } })).toMatchObject({ isError: true })
@@ -200,12 +200,15 @@ test('binds fresh jobs, thread history and MCP to the selected Surface and entit
   expect(await mcpCall(conn, 'research.observe', observation)).toMatchObject({ entityVersion: 2 })
   expect(await mcpCall(conn, 'research.observe', observation)).toMatchObject({ entityVersion: 2 })
   expect((await api(base + '/chat/view')).body.links).toHaveLength(1)
+  const visual = await mcpCall(conn, 'html_render', { requestId: 'visual', title: 'Research plot',
+    html: '<svg viewBox="0 0 100 50"><text y="20">Research plot</text></svg>' })
+  expect(visual).toEqual({ id: expect.stringMatching(/^[a-f0-9]{64}$/), title: 'Research plot' })
   holds[0].resolve('RESEARCH-REPLY')
 
   expect((await api(base + '/' + note + '/messages', { requestId: 'same-id', text: 'NOTE-ONE' })).status).toBe(200)
   const second = await next[1].promise
   expect(second.prompt).not.toMatch(/RESEARCH|CHAT-SECRET/)
-  expect(await listTools(second.options.mcp!)).toEqual(['note.outline', 'surface_emit', 'surface_open'])
+  expect(await listTools(second.options.mcp!)).toEqual(['html_preview', 'html_render', 'note.outline', 'surface_emit', 'surface_open'])
   expect(await mcpCall(second.options.mcp!, 'note.outline', { markdown: '<!-- cell: a -->\nhello' }))
     .toEqual([expect.objectContaining({ kind: 'text', id: 'a', text: 'hello' })])
   holds[1].resolve('NOTE-REPLY')
@@ -222,7 +225,7 @@ test('binds fresh jobs, thread history and MCP to the selected Surface and entit
   expect(engine.resume).not.toHaveBeenCalled()
 
   expect((await api(base + '/' + research + '/thread')).body.messages).toEqual([
-    expect.objectContaining({ text: 'RESEARCH-ONE', reply: 'RESEARCH-REPLY' }),
+    expect.objectContaining({ text: 'RESEARCH-ONE', reply: 'RESEARCH-REPLY', htmlRenders: [visual] }),
     expect.objectContaining({ text: 'RESEARCH-ONE' }),
   ])
   expect((await api(base + '/' + note + '/thread')).body.messages)

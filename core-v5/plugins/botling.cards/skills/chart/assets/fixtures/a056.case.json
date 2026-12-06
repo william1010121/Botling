@@ -1,0 +1,21 @@
+{
+  "id": "a056",
+  "title": "訓練損失曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2,
+    "marks": 10
+  },
+  "texts": [
+    "Training",
+    "Validation",
+    "Epoch",
+    "Loss"
+  ],
+  "source": "explicit synthetic example",
+  "note": "同 epochs，驗證損失在第 3 epoch 最低 0.64",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

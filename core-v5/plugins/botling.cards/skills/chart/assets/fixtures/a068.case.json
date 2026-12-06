@@ -1,0 +1,23 @@
+{
+  "id": "a068",
+  "title": "資料流程圖",
+  "kind": "block",
+  "counts": {
+    "edges": 3
+  },
+  "texts": [
+    "Customer",
+    "Validate order",
+    "Order store",
+    "Fulfillment",
+    "Order JSON",
+    "Verified record",
+    "Open orders"
+  ],
+  "source": "explicit synthetic example",
+  "note": "命名各條流動資料，外部客戶、轉換處理與資料存放角色可辨",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "a044",
+  "title": "等高線圖",
+  "kind": "plotly",
+  "counts": {},
+  "texts": [
+    "1",
+    "2",
+    "3"
+  ],
+  "source": "explicit synthetic example",
+  "note": "等高線值 1/2/3，3×3 等距格點",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

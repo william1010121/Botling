@@ -1,3 +1,4 @@
+import { htmlRefs } from '../visuals/store.ts'
 import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, isNull, lt, sql } from 'drizzle-orm'
 import type { z } from 'zod'
@@ -87,8 +88,12 @@ export class SurfaceRuntime {
     const engine = this.#engine(projectId)
     const execution = !active.declaration.executionScopes.includes('thread') ? 'thread-unavailable' :
       !engine ? 'verified-engine-required' : 'available'
-    return { route, messages: page.slice(0, 100).reverse(), nextBefore: page.length > 100 ? page[99].sequence : null,
-      execution }
+    const rows = page.slice(0, 100).reverse()
+    const renders = htmlRefs(this.#db, projectId, 'thread', rows.map(({ workerId }) => workerId))
+    return { route, messages: rows.map((row) => {
+      const visual = renders.get(row.workerId)
+      return visual ? { ...row, htmlRenders: visual } : row
+    }), nextBefore: page.length > 100 ? page[99].sequence : null, execution }
   }
 
   #threadPage(projectId: string, surfaceId: string, limit: number, before?: number, entityId?: string | null) {

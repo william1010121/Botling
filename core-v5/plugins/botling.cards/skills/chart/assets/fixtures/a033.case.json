@@ -1,0 +1,18 @@
+{
+  "id": "a033",
+  "title": "蜂群圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 10
+  },
+  "texts": [
+    "A",
+    "B"
+  ],
+  "source": "explicit synthetic example",
+  "note": "等值點只在類別方向錯開；量測值在縱軸完整保留",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

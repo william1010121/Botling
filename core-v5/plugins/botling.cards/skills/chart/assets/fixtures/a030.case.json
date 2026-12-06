@@ -1,0 +1,17 @@
+{
+  "id": "a030",
+  "title": "箱型圖",
+  "kind": "plotly",
+  "counts": {
+    "boxes": 1
+  },
+  "texts": [
+    "Batch"
+  ],
+  "source": "explicit synthetic example",
+  "note": "以五數摘要固定鬚 1/9 與箱 3/5/7",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -25,6 +25,7 @@
     ]
   },
   "skills": [
-    "skills/cards/SKILL.md"
+    "skills/cards/SKILL.md",
+    "skills/chart/SKILL.md"
   ]
 }

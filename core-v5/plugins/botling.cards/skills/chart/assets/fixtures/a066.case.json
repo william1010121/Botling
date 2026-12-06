@@ -1,0 +1,22 @@
+{
+  "id": "a066",
+  "title": "流程圖",
+  "kind": "block",
+  "counts": {
+    "edges": 6
+  },
+  "texts": [
+    "開始",
+    "接收訂單",
+    "庫存足夠？",
+    "出貨",
+    "結束",
+    "通知採購補貨"
+  ],
+  "source": ".bot/artifacts/chart-atlas-board/figs/flow.json",
+  "note": null,
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

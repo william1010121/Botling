@@ -1,0 +1,16 @@
+{
+  "id": "a024",
+  "title": "矩形樹圖",
+  "kind": "plotly",
+  "counts": {},
+  "texts": [
+    "GPU 執行個體",
+    "分散式儲存"
+  ],
+  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/treemap.json",
+  "note": "原生 kit JSON，原樣雙路 replay",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

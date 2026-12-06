@@ -1,3 +1,4 @@
+import { readHtml } from '../visuals/store.ts'
 import { randomUUID } from 'node:crypto'
 import type { SurfaceRuntime } from '../surfaces/runtime.ts'
 import { eq } from 'drizzle-orm'
@@ -99,6 +100,19 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return c.json({ ...snapshot(db, row, before, c.env.transport === 'socket'), halted: workers.halted,
       ...(coordinator && { coordinator: coordinator.view(row.id) }),
       permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
+    })
+  })
+
+  app.get('/api/bots/:id/html-renders/:render', (c) => {
+    socketOnly(c)
+    const { id } = project(c)
+    const ref = c.req.param('render')
+    if (!/^[a-f0-9]{64}$/.test(ref)) throw new HTTPException(404)
+    const html = readHtml(db, id, ref)
+    if (html === undefined) throw new HTTPException(404)
+    return c.body(html, 200, {
+      'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment',
+      'Content-Security-Policy': "sandbox; default-src 'none'", 'X-Content-Type-Options': 'nosniff',
     })
   })
 

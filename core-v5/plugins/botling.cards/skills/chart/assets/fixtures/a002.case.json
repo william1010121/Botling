@@ -1,0 +1,15 @@
+{
+  "id": "a002",
+  "title": "群組長條圖",
+  "kind": "plotly",
+  "counts": {
+    "bars": 10
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a002.sourceInput",
+  "note": "同一地區的去年／今年相鄰柱",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

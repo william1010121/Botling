@@ -1,4 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
+import { htmlRefs } from '../visuals/store.ts'
 import type { Database } from './init.ts'
 import type { Engine } from '../engines/adapter.ts'
 import {
@@ -23,17 +25,27 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
 }
 
 const pageSize = 100
+const submitted = alias(coordinatorTurns, 'submitted')
 
 export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number, includeLocal = false) {
   return db.transaction((tx) => {
-    const page = tx.select({ message: messages, coordinator: coordinatorTurns.replyId }).from(messages)
+    const page = tx.select({
+      message: messages, coordinator: coordinatorTurns.messageId, replyId: submitted.replyId,
+    }).from(messages)
       .leftJoin(coordinatorTurns, eq(coordinatorTurns.replyId, messages.id))
+      .leftJoin(submitted, eq(submitted.messageId, messages.id))
       .where(and(eq(messages.projectId, project.id),
       before === undefined ? undefined : lt(messages.id, before)))
       .orderBy(desc(messages.id)).limit(pageSize + 1).all()
-    const recent = page.slice(0, pageSize).reverse().map(({ message: { source, ...message }, coordinator }) => ({
-      ...message, ...(source && { source }), ...((source || coordinator !== null) && { role: 'coordinator' as const }),
-    }))
+    const rows = page.slice(0, pageSize).reverse()
+    const renders = includeLocal ? htmlRefs(tx, project.id, 'chat',
+      rows.map(({ message, coordinator }) => String(coordinator ?? message.id))) : undefined
+    const recent = rows.map(({ message: { source, ...message }, coordinator, replyId }) => {
+      const visual = renders?.get(String(coordinator ?? message.id))
+      return { ...message, ...(source && { source }),
+        ...((source || coordinator !== null) && { role: 'coordinator' as const }),
+        ...(visual && replyId === null && { htmlRenders: visual }) }
+    })
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
       .where(and(eq(frameRefs.projectId, project.id), eq(frameRefs.removed, false), clause))
       .orderBy(frameRefs.id).limit(100).all()

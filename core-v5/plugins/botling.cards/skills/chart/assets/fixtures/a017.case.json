@@ -1,0 +1,20 @@
+{
+  "id": "a017",
+  "title": "預測區間圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 3,
+    "marks": 4,
+    "fills": 1
+  },
+  "texts": [
+    "Day",
+    "Prediction"
+  ],
+  "source": "explicit synthetic example",
+  "note": "中央預測 10→13，上下界各相差 2，色帶蓋在兩界之間",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

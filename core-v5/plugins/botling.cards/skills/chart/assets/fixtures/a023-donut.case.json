@@ -1,0 +1,23 @@
+{
+  "id": "a023-donut",
+  "title": "圓餅圖",
+  "kind": "plotly",
+  "counts": {
+    "slices": 3
+  },
+  "texts": [
+    "Alpha",
+    "Beta",
+    "Gamma",
+    "42",
+    "31",
+    "27"
+  ],
+  "source": "explicit synthetic example",
+  "note": "明確圓環孔與各片數值",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "donut": true
+}

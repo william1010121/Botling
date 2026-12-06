@@ -1,6 +1,7 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { surfaceThread, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { ErrorText, useWrite } from "./actions";
+import { HtmlRenders } from "./html-render";
 import { History, MessageText } from "./chat";
 import { pageCursor, routeHash, useSurfacePages, type SurfaceConnection } from "./surface-data";
 
@@ -52,7 +53,10 @@ export function ThreadDrawer({ route, title, connection, close }: {
       {current && !messages.length && <p>這個範圍還沒有訊息。</p>}
       {messages.map((row) => <div className="thread-turn" key={row.sequence} data-message={row.sequence}>
         <article className="user">{row.text}</article>
-        {row.reply && <article><MessageText row={{ id: row.sequence, text: row.reply, role: "coordinator" }} /></article>}
+        {(row.reply || !!row.htmlRenders?.length) && <article>
+          {row.reply && <MessageText row={{ id: row.sequence, text: row.reply, role: "coordinator" }} />}
+          <HtmlRenders projectId={projectId} renders={row.htmlRenders} />
+        </article>}
         {(row.status !== "completed" || !row.reply) &&
           <small>{row.exitPending ? "等待引擎退出" : jobLabel[row.status]}</small>}
       </div>)}

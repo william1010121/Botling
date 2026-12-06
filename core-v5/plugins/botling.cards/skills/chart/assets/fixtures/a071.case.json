@@ -1,0 +1,21 @@
+{
+  "id": "a071",
+  "title": "樹狀圖",
+  "kind": "block",
+  "counts": {
+    "edges": 4
+  },
+  "texts": [
+    "All users",
+    "Paid",
+    "Free",
+    "Monthly",
+    "Annual"
+  ],
+  "source": "explicit synthetic example",
+  "note": "每個非根節點恰有一個父節點",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

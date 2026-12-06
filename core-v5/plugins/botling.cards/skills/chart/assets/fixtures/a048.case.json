@@ -1,0 +1,16 @@
+{
+  "id": "a048",
+  "title": "迴歸圖",
+  "kind": "plotly",
+  "counts": {
+    "marks": 45,
+    "lines": 1
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a048.sourceInput",
+  "note": "觀測點與擬合線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pilotAssetPath, pilotId, pilotPluginId, pilotRevision, pilotTarget, pilotVersion } from "./pilot";
+import { pilotAssetPath, pilotHtmlRenders, pilotId, pilotPluginId, pilotRevision, pilotTarget, pilotVersion } from "./pilot";
 
 export const noteContribution = "botling.note.tab";
 export const researchSurface = "research-os";
@@ -65,7 +65,7 @@ export const surfaceThread = z.object({
   route: surfaceRoute, nextBefore: seq.nullable(),
   execution: z.enum(["available", "thread-unavailable", "verified-engine-required"]),
   messages: z.array(job.extend({ sequence: seq, text: z.string(), reply: z.string().nullable(),
-    entityId: pilotId.nullable() })).max(100),
+    entityId: pilotId.nullable(), htmlRenders: pilotHtmlRenders })).max(100),
 });
 export const surfaceDecision = z.object({
   ...subject, entityId: pilotId, id: pilotId, gate: pilotId, version: pilotVersion,

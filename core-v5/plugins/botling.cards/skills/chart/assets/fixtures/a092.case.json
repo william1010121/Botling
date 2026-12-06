@@ -1,0 +1,26 @@
+{
+  "id": "a092",
+  "title": "責任分配矩陣",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 6,
+    "annotations": 11
+  },
+  "texts": [
+    "Ops",
+    "Design",
+    "Finance",
+    "Spec",
+    "Ship",
+    "R",
+    "A",
+    "C",
+    "I"
+  ],
+  "source": "explicit synthetic example",
+  "note": "矩陣保留每個任務的 R/A/C/I 角色，且每列唯一 A；R 執行、A 負責、C 諮詢、I 告知",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

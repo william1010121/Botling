@@ -20,6 +20,7 @@ export function sidecarSpec(
     cwd: dirs.workspace,
     env: {
       ...childEnv, BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
+      ...(env.BOTLING_HTML_CHROMIUM && { BOTLING_HTML_CHROMIUM: env.BOTLING_HTML_CHROMIUM }),
       ...(env.BOTLING_CORE_V5_ENGINE && { BOTLING_COORDINATOR_ENGINE: env.BOTLING_CORE_V5_ENGINE }),
     },
   };

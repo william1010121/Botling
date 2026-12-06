@@ -65,7 +65,10 @@ export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
 const project = z.object({ id: pilotId, name: z.string() });
-const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string() });
+const htmlRender = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), title: z.string().min(1).max(120) });
+export const pilotHtmlRenders = z.array(htmlRender).max(8).optional();
+export type PilotHtmlRender = z.infer<typeof htmlRender>;
+const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string(), htmlRenders: pilotHtmlRenders });
 const approval = z.object({ id: pilotId, kind: z.enum(["reply", "approve"]), version: pilotVersion, prompt: z.string() });
 export const pilotBots = z.array(project);
 const contribution = z.object({

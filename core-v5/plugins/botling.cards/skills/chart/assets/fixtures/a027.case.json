@@ -1,0 +1,15 @@
+{
+  "id": "a027",
+  "title": "堆疊面積圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 4
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a027.sourceInput",
+  "note": "各分項厚度和堆疊頂線",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

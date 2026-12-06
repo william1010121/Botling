@@ -1,0 +1,18 @@
+{
+  "id": "a032",
+  "title": "核密度圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 1
+  },
+  "texts": [
+    "Value",
+    "Density"
+  ],
+  "source": "explicit synthetic example",
+  "note": "示例為三角核密度格點，積分面積 1，主峰為 2",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "a046",
+  "title": "相關矩陣",
+  "kind": "plotly",
+  "counts": {
+    "shapes": 9,
+    "annotations": 15
+  },
+  "texts": [
+    "A",
+    "B",
+    "C",
+    "A",
+    "B",
+    "C",
+    "-0.3",
+    "1",
+    "0",
+    "0.7"
+  ],
+  "source": "explicit synthetic example",
+  "note": "Pearson r；對稱且對角線皆為 1",
+  "routes": [
+    "report",
+    "chat"
+  ],
+  "shapeColors": [
+    "#2857a8",
+    "#6082bc",
+    "#d6afb1",
+    "#6082bc",
+    "#2857a8",
+    "#e2e6ec",
+    "#d6afb1",
+    "#e2e6ec",
+    "#2857a8"
+  ]
+}

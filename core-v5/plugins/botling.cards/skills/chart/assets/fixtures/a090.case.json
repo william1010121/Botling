@@ -1,0 +1,23 @@
+{
+  "id": "a090",
+  "title": "影響力努力矩陣",
+  "kind": "plotly",
+  "counts": {
+    "marks": 4,
+    "shapes": 2
+  },
+  "texts": [
+    "Quick wins",
+    "Major bets",
+    "Avoid",
+    "Fill-ins",
+    "Effort",
+    "Impact"
+  ],
+  "source": "explicit synthetic example",
+  "note": "等分門檻 2.5，左上低投入高影響",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

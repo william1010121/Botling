@@ -1,0 +1,15 @@
+{
+  "id": "a020",
+  "title": "累積曲線",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a020.sourceInput",
+  "note": "累積總量隨時間維持非減",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}

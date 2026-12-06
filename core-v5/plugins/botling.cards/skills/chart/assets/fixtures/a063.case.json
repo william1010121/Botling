@@ -1,0 +1,15 @@
+{
+  "id": "a063",
+  "title": "燃盡圖",
+  "kind": "plotly",
+  "counts": {
+    "lines": 2
+  },
+  "texts": [],
+  "source": ".bot/artifacts/chart-atlas-board/capture-data.json#a063.sourceInput",
+  "note": "剩餘量和理想進度",
+  "routes": [
+    "report",
+    "chat"
+  ]
+}
