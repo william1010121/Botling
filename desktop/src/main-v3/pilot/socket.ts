@@ -3,8 +3,9 @@ import { dirname } from "node:path";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { z } from "zod";
 import {
-  pilotInput, pilotBots, pilotEngineModels, pilotPlugins, pilotProject, pilotSnapshot,
-  type PilotInput, type PilotEvent, type PilotProject, type PilotResult,
+  pilotInput, pilotBots, pilotEngineModels, pilotLiveFrame, pilotPlugins, pilotProject, pilotRoutineRow, pilotRoutineRows, pilotRoutineRuns,
+  pilotSnapshot, pilotUpload,
+  type PilotInput, type PilotEvent, type PilotLiveFrame, type PilotProject, type PilotResult,
 } from "../../contract/pilot";
 
 import { privateDirectory } from "./paths";
@@ -14,8 +15,23 @@ const timeout = 10_000;
 const bodyLimit = 64 * 1024;
 const responseLimit = 8 * 1024 * 1024;
 const eventLimit = 64 * 1024;
+/** A live frame carries a turn's text since the frame before and its changed steps: it can be larger than a notice. */
+const liveEventLimit = 1024 * 1024;
+const uploadLimit = 16 * 1024 * 1024;
 
-const capabilities = z.object({ desktopProtocol: z.literal(1), sshUnix: z.boolean().optional(), surfaceDesktop: z.boolean().optional() });
+const capabilities = z.object({
+  desktopProtocol: z.literal(1), sshUnix: z.boolean().optional(), surfaceDesktop: z.boolean().optional(), liveSteps: z.boolean().optional(),
+});
+const sentMessage = z.object({ id: z.int().positive() });
+const metaVersion = z.object({ version: z.int().nonnegative() });
+
+/** Options of a socket: `onLive` asks Core v5 for its live turn frames (`/api/events?live=1`, local socket only). */
+export interface PilotSocketOptions { onLive?: (frame: PilotLiveFrame) => void }
+
+/** These reach Core v5 only over the local socket, never through an SSH forward. */
+const LOCAL_ONLY: ReadonlySet<PilotInput["type"]> = new Set([
+  "messageMeta", "workerCancel", "routineList", "routineCreate", "routineHistory",
+]);
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
@@ -51,6 +67,14 @@ function route(input: PilotInput): [path: string, data?: object, method?: "PATCH
       return [`/api/bots/${id}/${type === "send" ? "messages" : "workers"}`, payload];
     }
     case "decide": return [`/api/approvals/${input.id}`, input.decision];
+    case "messageMeta": return [`/api/bots/${input.id}/messages/${input.messageId}/meta`, input.meta];
+    case "workerCancel": return [`/api/bots/${input.id}/workers/${input.workerId}/cancel`, {}];
+    case "routineList": return [`/api/bots/${input.id}/routines${input.before ? `?before=${input.before}` : ""}`];
+    case "routineCreate": {
+      const { requestId, ...schedule } = input.schedule;
+      return [`/api/bots/${input.id}/routines`, { ...schedule, request_id: requestId }];
+    }
+    case "routineHistory": return [`/api/bots/${input.id}/routines/${input.routineId}/history`];
   }
 }
 
@@ -77,8 +101,19 @@ function readResult(input: PilotInput, result: PilotResult, local: boolean): Pil
     const parsed = pilotBots.safeParse(result.value);
     return parsed.success ? { ok: true, value: parsed.data.map((bot) => localProject(bot, local)) } : { ok: false, status: 502 };
   }
+  if (input.type === "send") {
+    // The stored row's id (a plugin's slash command answers with something else: then nothing).
+    const parsed = sentMessage.safeParse(result.value);
+    return { ok: true, value: parsed.success ? { id: parsed.data.id } : null };
+  }
+  if (input.type === "routineCreate") {
+    const parsed = pilotRoutineRow.safeParse(result.value);
+    return parsed.success && parsed.data.task === input.schedule.task.trim() ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
+  }
   const schema = input.type === "plugins" ? pilotPlugins
-    : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels : undefined;
+    : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels
+      : input.type === "messageMeta" ? metaVersion : input.type === "routineHistory" ? pilotRoutineRuns
+        : input.type === "routineList" ? pilotRoutineRows : undefined;
   if (!schema) return { ok: true, value: null };
   const parsed = schema.safeParse(result.value);
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
@@ -95,7 +130,7 @@ export class PilotSocket {
   #finishReconnect?: (ready: boolean) => void;
 
   constructor(private readonly socketPath: string, private readonly retryMs = 500,
-    private readonly forwarded?: { available(): boolean }) {}
+    private readonly forwarded?: { available(): boolean }, private readonly options: PilotSocketOptions = {}) {}
 
   #isSocket(): boolean {
     try {
@@ -127,6 +162,7 @@ export class PilotSocket {
     if (this.forwarded && input.data.type === "projectSettings" && input.data.cwd !== undefined) {
       return { ok: false, status: 403 };
     }
+    if (this.forwarded && LOCAL_ONLY.has(input.data.type)) return { ok: false, status: 403 };
     const endpoint = route(input.data);
     if (!endpoint) return { ok: false, status: 400 };
     const [path, data, method] = endpoint;
@@ -168,8 +204,12 @@ export class PilotSocket {
       if (!protocol || !protocol.success || (this.forwarded && protocol.data.sshUnix !== true) ||
           !this.#isSocket()) return reconnect();
       this.#surfaceDesktop = !this.forwarded && protocol.data.surfaceDesktop === true;
+      const onLive = !this.forwarded && protocol.data.liveSteps === true ? this.options.onLive : undefined;
+      const query = new URLSearchParams();
+      if (this.#surfaceDesktop) query.set("surfaces", "1");
+      if (onLive) query.set("live", "1");
       const stream = this.#stream = request({
-        socketPath: this.socketPath, path: this.#surfaceDesktop ? "/api/events?surfaces=1" : "/api/events",
+        socketPath: this.socketPath, path: query.size ? `/api/events?${query}` : "/api/events",
         signal,
         agent: false, headers: { Host: "localhost", Accept: "text/event-stream" },
       }, (res) => {
@@ -183,7 +223,7 @@ export class PilotSocket {
           if (event.type === "ready") this.#ready = true;
           if (this.#ready) emit(event.type === "ready" ? this.#readyEvent() : event);
           if (event.type === "ready") this.#finishReconnect?.(true);
-        });
+        }, onLive && ((frame) => { if (!signal.aborted && this.#ready) onLive(frame); }));
       });
       stream.setTimeout(timeout, () => stream.destroy());
       stream.on("error", () => {});
@@ -242,23 +282,51 @@ export class PilotSocket {
     return this.#read(path, "application/octet-stream", 256 * 1024);
   }
 
+  /**
+   * Uploads one file for a later message (POST /api/bots/:id/attachments, multipart). Core v5 checks the type and size
+   * again; the name here is already one clean line (no slash, backslash, quote or control character).
+   */
+  async upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult> {
+    if (!this.#ready) return { ok: false, status: 503 };
+    if (this.forwarded) return { ok: false, status: 403 };
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) return { ok: false, status: 400 };
+    if (!file.bytes.length || file.bytes.length > uploadLimit) return { ok: false, status: 413 };
+    // eslint-disable-next-line no-control-regex
+    if (!/^[^/\\"\u0000-\u001f\u007f]{1,255}$/u.test(file.name) || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(file.mimeType)) {
+      return { ok: false, status: 400 };
+    }
+    const boundary = `----botling${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`;
+    const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n`
+      + `Content-Type: ${file.mimeType}\r\n\r\n`);
+    const body = Buffer.concat([head, file.bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    const result = await this.#read(`/api/bots/${projectId}/attachments`, "application/json", responseLimit, undefined, 60_000, undefined,
+      { bytes: body, type: `multipart/form-data; boundary=${boundary}` });
+    if (!result.ok) return result;
+    try {
+      const parsed = pilotUpload.safeParse(JSON.parse(result.bytes.toString("utf8")));
+      return parsed.success ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
+    } catch { return { ok: false, status: 502 }; }
+  }
+
   async attachment(projectId: string, messageId: string, id: string) {
     if (!this.#ready) return { ok: false, status: 503 } as const;
     return this.#read(`/api/bots/${projectId}/attachments/${messageId}/${id}`, "application/octet-stream", 16 * 1024 * 1024);
   }
 
-  #read(path: string, type: string, limit: number, data?: object, deadline = timeout, method?: "PATCH"):
+  #read(path: string, type: string, limit: number, data?: object, deadline = timeout, method?: "PATCH",
+    raw?: { bytes: Buffer; type: string }):
     Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> {
     if (!this.#isSocket()) return Promise.resolve({ ok: false, status: 503 });
-    const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
-    if (body && body.length > bodyLimit) return Promise.resolve({ ok: false, status: 413 });
+    const body = raw ? raw.bytes : data === undefined ? undefined : Buffer.from(JSON.stringify(data));
+    if (body && !raw && body.length > bodyLimit) return Promise.resolve({ ok: false, status: 413 });
+    const contentType = raw ? raw.type : "application/json";
     return new Promise((resolve) => {
       const fail = () => resolve({ ok: false, status: 503 });
       const req = request({
         socketPath: this.socketPath, path, method: method ?? (body ? "POST" : "GET"), agent: false,
         signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(deadline)]),
         headers: { Host: "localhost", Accept: type,
-          ...(body && { "Content-Type": "application/json", "Content-Length": body.length }) },
+          ...(body && { "Content-Type": contentType, "Content-Length": body.length }) },
       }, (res) => {
         res.on("error", fail);
         res.once("aborted", fail);
@@ -286,8 +354,9 @@ export class PilotSocket {
   }
 }
 
-function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void) {
+function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void, onLive?: (frame: PilotLiveFrame) => void) {
   res.setEncoding("utf8");
+  const limit = onLive ? liveEventLimit : eventLimit;
   let pending = "";
   res.on("error", () => {});
   res.on("data", (chunk: string) => {
@@ -295,11 +364,17 @@ function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void) {
     while (true) {
       const boundary = /\r?\n\r?\n/.exec(pending);
       if (!boundary) break;
-      if (boundary.index > eventLimit) { res.destroy(); return; }
+      if (boundary.index > limit) { res.destroy(); return; }
       const frame = pending.slice(0, boundary.index);
       pending = pending.slice(boundary.index + boundary[0].length);
       const event = /^event: ?(\w+)$/m.exec(frame)?.[1];
       if (event === "ready" || event === "refresh" || event === "plugins") emit({ type: event });
+      if (event === "live" && onLive) {
+        try {
+          const live = pilotLiveFrame.safeParse(JSON.parse(/^data: ?(.*)$/m.exec(frame)?.[1] ?? ""));
+          if (live.success) onLive(live.data);
+        } catch { continue; }
+      }
       if (event === "changed") {
         try {
           const payload = changed.safeParse(JSON.parse(/^data: ?(.*)$/m.exec(frame)?.[1] ?? ""));
@@ -307,6 +382,6 @@ function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void) {
         } catch { continue; }
       }
     }
-    if (pending.length > eventLimit) res.destroy();
+    if (pending.length > limit) res.destroy();
   });
 }

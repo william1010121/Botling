@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventEnvelope, ResponseEnvelope, type Command, type Event, type MessageView } from "../../src/contract";
-import type { PilotEvent, PilotInput, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
+import { attachmentURL } from "../../src/contract/attachment-url";
+import type { PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot, PilotStep } from "../../src/contract/pilot";
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
-import { V5CoreClient } from "../../src/main-v3/v5-adapter/client";
+import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
 import { canonicalPath, frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 
@@ -57,7 +58,10 @@ const P2: PilotProject = { id: "p2", name: "Beta", role: "project", cwd: "/work/
 class FakeCore {
   readonly snapshots = new Map<string, Snapshot>();
   readonly posts: PilotInput[] = [];
-  emit: (event: PilotEvent) => void = () => undefined;
+  emit: (event: V5Event) => void = () => undefined;
+  readonly uploads: { projectId: string; name: string; mimeType: string; text: string }[] = [];
+  readonly downloads: string[] = [];
+  readonly kept: { type: string; text: string }[] = [];
   answers: Partial<Record<PilotInput["type"], (input: PilotInput) => PilotResult | undefined>> = {};
   /** Posts of this type wait for the promise before they are answered (an HTTP answer that comes late). */
   hold: Partial<Record<PilotInput["type"], Promise<void>>> = {};
@@ -106,9 +110,19 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: Setup
           if (wait) await wait;
           return core.answer(input);
         },
+        upload: async (projectId, file) => {
+          core.uploads.push({ projectId, name: file.name, mimeType: file.mimeType, text: file.bytes.toString("utf8") });
+          const id = `00000000-0000-4000-8000-${String(core.uploads.length).padStart(12, "0")}`;
+          return { ok: true, value: { id, sha256: "a".repeat(64), name: file.name, mimeType: file.mimeType, size: file.bytes.length } };
+        },
+        download: async (projectId, messageId, position) => {
+          core.downloads.push(`${projectId}:${messageId}/${position}`);
+          return { ok: true, bytes: Buffer.from("PNGDATA") };
+        },
         close: async () => { core.closed = true; },
       };
     },
+    files: { keep: (bytes, type) => { core.kept.push({ type, text: bytes.toString("utf8") }); return `/cache/${core.kept.length}`; } },
     store: options.store ?? new LocalStore(null, "en"),
     ...(options.startLimit !== undefined ? { startLimit: options.startLimit } : {}),
     clock,
@@ -419,7 +433,7 @@ describe("V5CoreClient", () => {
 
   it("refuses what is not wired yet, plugin commands (via), and requests after stop", async () => {
     const t = await started();
-    expect(await t.ask({ type: "routines.list", botId: "p1" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(await t.ask({ type: "task.output", botId: "p1", messageId: "1", taskId: "x" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
     const via = await t.ask({ type: "chat.read", botId: "p1" }, { plugin: "example.plugin" });
     expect(via).toMatchObject({ ok: false, error: { code: "forbidden" } });
     await t.client.stop();
@@ -627,6 +641,251 @@ describe("V5CoreClient", () => {
     const card = messagesOf(await t.ask({ type: "chat.snapshot", botId: "p1" })).find((message) => message.id === "ap.a1");
     expect(card).toMatchObject({ answer: "Answered elsewhere" });
     expect(card?.chosen).toBeUndefined();
+    await t.client.stop();
+  });
+
+  it("live frames carry text and steps between snapshots; a gap reads the snapshot again, an older snapshot changes nothing", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    const at = 1_700_000_000_000;
+    const running = (seq: number, text: string, steps: PilotStep[]) => ({
+      halted: false, live: { messageId: 5, text, cancelling: false, seq, steps }, recent: [{ messageId: 5, status: "running" as const }],
+    });
+    t.core.set("p1", { messages: [{ id: 5, role: "user", text: "go", createdAt: at }], coordinator: running(1, "", []) });
+    await t.changed("p1");
+    expect(ofType(t.events(), "message.added")[0]?.message).toMatchObject({ id: "5", time: new Date(at).toISOString() });
+    const live = (frame: Omit<PilotLiveFrame, "projectId" | "lane" | "id">) => t.core.emit({ type: "live", frame: { projectId: "p1", lane: "coordinator", id: 5, ...frame } });
+    let from = t.client.seq;
+    live({ seq: 2, textDelta: "Hi", steps: [{ id: "s1", name: "Bash", detail: "ls", status: "running" }] });
+    await settle();
+    let after = t.envelopes.filter((envelope) => envelope.seq > from).map((envelope) => envelope.event);
+    expect(after.map((event) => event.type)).toEqual(["turn.delta", "turn.steps"]);
+    expect(ofType(after, "turn.delta")[0]).toMatchObject({ messageId: "r.5", text: "Hi" });
+    expect(ofType(after, "turn.steps")[0]?.steps).toMatchObject([{ id: "s1", tool: "Bash", detail: "ls", done: false }]);
+    // A stale or repeated frame is dropped; a gap (4 after 2) is kept and the snapshot is read again.
+    from = t.client.seq;
+    live({ seq: 2, textDelta: "Hi" });
+    live({ seq: 4, textDelta: "!", steps: [{ id: "s2", name: "Read", status: "running" }], removed: ["s1"] });
+    t.core.set("p1", { coordinator: running(3, "Hi there", [{ id: "s1", name: "Bash", detail: "ls", status: "done" }]) });
+    t.clock.advance(50);
+    await settle();
+    after = t.envelopes.filter((envelope) => envelope.seq > from).map((envelope) => envelope.event);
+    expect(after.filter((event) => event.type === "turn.delta").map((event) => event.type === "turn.delta" && event.text)).toEqual([" there", "!"]);
+    expect(ofType(after, "turn.steps").at(-1)?.steps.map((step) => [step.id, step.done])).toEqual([["s2", false]]);
+    // The snapshot Core v5 answers next can be behind the frames: the live line does not go back.
+    from = t.client.seq;
+    await t.changed("p1");
+    expect(t.envelopes.filter((envelope) => envelope.seq > from)).toEqual([]);
+    // The reply row lands with the steps Core v5 kept and its own time.
+    t.core.set("p1", {
+      messages: [{ id: 5, role: "user", text: "go", createdAt: at }, { id: 6, role: "coordinator", text: "Hi there!", createdAt: at + 5_000,
+        steps: [{ id: "s1", name: "Bash", status: "done" }, { id: "s2", name: "Read", status: "failed" }] }],
+      coordinator: { halted: false, recent: [{ messageId: 5, status: "completed" }] },
+    });
+    await t.changed("p1");
+    const landed = ofType(t.events(), "message.updated").at(-1)!.message;
+    expect(landed).toMatchObject({ id: "r.5", text: "Hi there!", state: "done", time: new Date(at + 5_000).toISOString() });
+    expect(landed.steps?.map((step) => [step.id, step.done, step.failed])).toEqual([["s1", true, false], ["s2", true, true]]);
+    // A frame of the finished turn changes nothing.
+    from = t.client.seq;
+    live({ seq: 9, textDelta: "late" });
+    await settle();
+    expect(t.envelopes.filter((envelope) => envelope.seq > from)).toEqual([]);
+    expectWellFormed(t.envelopes, 0);
+    await t.client.stop();
+  });
+
+  it("shows message metadata (reply, reactions, question buttons) and reacts by compare-and-set, once more after a conflict", async () => {
+    const t = setup();
+    t.core.set("p1", { messages: [
+      { id: 1, role: "user", text: "first" },
+      { id: 2, role: "coordinator", text: "pick one", meta: {
+        replyTo: { value: 1, version: 1 }, reactions: { value: [{ emoji: "👍", actor: "user" }], version: 2 },
+        choices: { value: { options: [{ label: "Yes" }, { label: "No", detail: "not now" }] }, version: 1 },
+      } },
+    ] });
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    const line = messagesOf(await t.ask({ type: "chat.snapshot", botId: "p1" })).find((message) => message.id === "2")!;
+    expect(line).toMatchObject({ replyTo: "1", replyPreview: "first", reactions: [{ emoji: "👍", actor: "user" }], chosen: null });
+    expect(line.choices?.map((choice) => [choice.label, choice.detail])).toEqual([["Yes", null], ["No", "not now"]]);
+    // Someone else reacted first (409): the snapshot is read again and the write is built on what won.
+    let metaCalls = 0;
+    t.core.answers.messageMeta = (input) => {
+      if (input.type !== "messageMeta" || input.meta.key !== "reactions" || ++metaCalls > 1) return { ok: true, value: { version: 4 } };
+      t.core.set("p1", { messages: [t.core.snapshots.get("p1")!.messages[0]!, { ...t.core.snapshots.get("p1")!.messages[1]!, meta: {
+        ...t.core.snapshots.get("p1")!.messages[1]!.meta, reactions: { value: [{ emoji: "👍", actor: "user" }, { emoji: "❤️", actor: "bot" }], version: 3 },
+      } }] });
+      return { ok: false, status: 409 };
+    };
+    expect(await t.ask({ type: "chat.react", botId: "p1", messageId: "2", emoji: "🎉", present: true })).toMatchObject({ ok: true, result: { changed: true } });
+    const writes = t.core.posts.filter((post) => post.type === "messageMeta");
+    expect(writes.map((post) => post.type === "messageMeta" && post.meta)).toEqual([
+      { key: "reactions", version: 2, value: [{ emoji: "👍", actor: "user" }, { emoji: "🎉", actor: "user" }] },
+      { key: "reactions", version: 3, value: [{ emoji: "👍", actor: "user" }, { emoji: "❤️", actor: "bot" }, { emoji: "🎉", actor: "user" }] },
+    ]);
+    expect(ofType(t.events(), "message.updated").at(-1)?.message.reactions).toEqual([{ emoji: "👍", actor: "user" }, { emoji: "❤️", actor: "bot" }]);
+    // Already there: nothing is written.
+    expect(await t.ask({ type: "chat.react", botId: "p1", messageId: "2", emoji: "👍", present: true })).toMatchObject({ ok: true, result: { changed: false } });
+    expect(t.core.posts.filter((post) => post.type === "messageMeta")).toHaveLength(2);
+    expect(await t.ask({ type: "chat.react", botId: "p1", messageId: "r.9", emoji: "👍", present: true })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expectWellFormed(t.envelopes, 0);
+    await t.client.stop();
+  });
+
+  it("a question's button is kept on the line once (double tap) and sent with a request id of its own; a reply links its line", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", { messages: [{ id: 2, role: "coordinator", text: "Ship it?", meta: {
+      choices: { value: { options: [{ label: "Yes" }, { label: "No" }] }, version: 1 },
+    } }] });
+    await t.changed("p1");
+    t.core.answers.messageMeta = () => ({ ok: true, value: { version: 2 } });
+    const [first, second] = await Promise.all([
+      t.ask({ type: "chat.choose", botId: "p1", messageId: "2", index: 1 }),
+      t.ask({ type: "chat.choose", botId: "p1", messageId: "2", index: 1 }),
+    ]);
+    expect([first, second].map((response) => response.ok && (response.result as { accepted: boolean }).accepted).sort()).toEqual([false, true]);
+    expect(t.core.posts.filter((post) => post.type === "messageMeta").map((post) => post.type === "messageMeta" && post.meta)).toEqual([
+      { key: "choices", version: 1, value: { options: [{ label: "Yes" }, { label: "No" }], chosen: 1 } },
+    ]);
+    expect(t.core.posts.filter((post) => post.type === "send")).toEqual([{ type: "send", id: "p1", requestId: "v5q-2-1", text: "No" }]);
+    expect(await t.ask({ type: "chat.choose", botId: "p1", messageId: "7", index: 0 })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    // A reply: the pending line shows the line it answers; once sent, the stored row is linked (version 0: created).
+    t.core.answers.send = () => ({ ok: true, value: { id: 9 } });
+    const from = t.client.seq;
+    expect(await t.ask({ type: "chat.send", botId: "p1", text: "why?", replyTo: "2" })).toMatchObject({ ok: true });
+    expect(ofType(t.envelopes.filter((envelope) => envelope.seq > from).map((envelope) => envelope.event), "message.added")[0]?.message)
+      .toMatchObject({ role: "user", text: "why?", replyTo: "2", replyPreview: "Ship it?" });
+    expect(t.core.posts.filter((post) => post.type === "messageMeta").at(-1)).toEqual({
+      type: "messageMeta", id: "p1", messageId: 9, meta: { key: "replyTo", version: 0, value: 2 },
+    });
+    // A line not stored yet cannot be answered: nothing is sent.
+    const sends = t.core.posts.filter((post) => post.type === "send").length;
+    expect(await t.ask({ type: "chat.send", botId: "p1", text: "and?", replyTo: "r.5" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(t.core.posts.filter((post) => post.type === "send")).toHaveLength(sends);
+    await t.client.stop();
+  });
+
+  it("workers: listed ones run (rows, live card), agent.stop cancels once, a report completes one, an unknown end is dropped", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    const from = t.client.seq;
+    t.core.set("p1", {
+      workers: [
+        { id: "w1", task: "Fix the tests\nall of them", status: "running", engine: "codex", model: "gpt-5" },
+        { id: "w2", task: "Write the notes", status: "running" },
+        { id: "w3", task: "Vanish", status: "queued" },
+      ],
+      workerLive: [{ workerId: "w1", tool: "Bash", text: "running the tests" }],
+    });
+    await t.changed("p1");
+    expect(ofType(t.events(), "subagent.updated").map((event) => [event.subagent.id, event.subagent.status])).toEqual([["w1", "running"], ["w2", "running"], ["w3", "running"]]);
+    const row = ofType(t.events(), "bot.updated").at(-1)!.bot;
+    expect(row.subagents).toBe(3);
+    expect(row.subagentRows?.map((r) => [r.id, r.title, r.status, r.head])).toEqual([
+      ["w1", "Fix the tests", "running", "codex"], ["w2", "Write the notes", "running", null], ["w3", "Vanish", "running", null],
+    ]);
+    const card = await t.ask({ type: "subagent.view", botId: "p1", subagentId: "w1" });
+    expect(card).toMatchObject({ ok: true, result: { subagent: { id: "w1", status: "running", engine: "codex", model: "gpt-5", result: "running the tests" } } });
+    if (card.ok) expect((card.result as { subagent: { steps: { tool: string; done: boolean }[] } }).subagent.steps).toMatchObject([{ tool: "Bash", done: false }]);
+    expect(await t.ask({ type: "subagent.view", botId: "p1", subagentId: "constructor" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await t.ask({ type: "agent.stop", botId: "p1", subagentId: "__proto__" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    // Stop w1 (a double tap posts once); w2's report row comes; w3 leaves without one.
+    t.core.answers.workerCancel = () => {
+      t.core.set("p1", { workers: [], workerLive: [], messages: [{ id: 7, role: "worker", text: "Notes written.", workerId: "w2" }] });
+      return undefined;
+    };
+    const [stop1, stop2] = await Promise.all([
+      t.ask({ type: "agent.stop", botId: "p1", subagentId: "w1" }),
+      t.ask({ type: "agent.stop", botId: "p1", subagentId: "w1" }),
+    ]);
+    expect([stop1, stop2].map((response) => response.ok && (response.result as { stopped: boolean }).stopped).sort()).toEqual([false, true]);
+    expect(t.core.posts.filter((post) => post.type === "workerCancel")).toEqual([{ type: "workerCancel", id: "p1", workerId: "w1" }]);
+    const ended = ofType(t.events(), "subagent.updated").slice(3).map((event) => [event.subagent.id, event.subagent.status, event.subagent.result]);
+    expect(ended).toEqual([["w1", "stopped", "running the tests"], ["w2", "completed", "Notes written."]]);
+    expect(ofType(t.events(), "bot.updated").at(-1)!.bot.subagentRows?.map((r) => [r.id, r.status])).toEqual([["w1", "stopped"], ["w2", "completed"]]);
+    expect(await t.ask({ type: "agent.stop", botId: "p1", subagentId: "w1" })).toMatchObject({ ok: true, result: { stopped: false } });
+    expect(t.core.posts.filter((post) => post.type === "workerCancel")).toHaveLength(1);
+    expectWellFormed(t.envelopes, from);
+    await t.client.stop();
+  });
+
+  it("routines: lists Core v5's (a watch with its last run), creates, pauses, and tells a change seen in a later snapshot", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    const daily = { id: "r1", task: "Daily digest", kind: "recurring" as const, status: "active" as const, at: null, cron: "0 9 * * *", timezone: "UTC", lastDue: 1_700_000_000_000 };
+    const watch = { id: "r2", task: "Check build", kind: "watch" as const, status: "paused" as const, at: null, cron: "*/5 * * * *", timezone: "UTC", command: "npm test" };
+    let rows: (typeof daily | typeof watch)[] = [daily, watch];
+    t.core.answers.routineList = () => ({ ok: true, value: { routines: rows, nextBefore: null } });
+    t.core.answers.routineHistory = () => ({ ok: true, value: { runs: [{ dueAt: 1_700_000_100_000, state: "quiet", outcome: "failed" }] } });
+    const listed = await t.ask({ type: "routines.list", botId: "p1" });
+    expect(listed.ok).toBe(true);
+    const list = (listed.ok ? listed.result : null) as { routines: { id: string; kind: string; status: string; next: string | null; lastRun: string | null; lastResult: string | null; watch?: { command: string; state: string } }[]; error: null };
+    expect(list.error).toBeNull();
+    expect(list.routines.map((r) => [r.id, r.kind, r.status, r.lastResult])).toEqual([["r1", "recurring", "pending", "sent"], ["r2", "recurring", "paused", "failed"]]);
+    expect(list.routines[0]!.next).not.toBeNull();
+    expect(list.routines[0]!.lastRun).toBe(new Date(1_700_000_000_000).toISOString());
+    expect(list.routines[1]).toMatchObject({ next: null, watch: { command: "npm test", state: "failing" } });
+    expect(t.core.posts.filter((post) => post.type === "routineHistory")).toEqual([{ type: "routineHistory", id: "p1", routineId: "r2" }]);
+    // Create: the time goes as ISO with its offset; the list is read again and told.
+    const created = await t.ask({ type: "routines.change", botId: "p1", operation: "create", task: "Remind me", at: "2030-01-01T09:00:00+08:00" });
+    expect(created.ok).toBe(true);
+    const create = t.core.posts.find((post) => post.type === "routineCreate");
+    expect(create).toMatchObject({ type: "routineCreate", id: "p1", schedule: { kind: "once", task: "Remind me", at: "2030-01-01T01:00:00.000Z" } });
+    expect(ofType(t.events(), "routines.updated")).toHaveLength(1);
+    expect(await t.ask({ type: "routines.change", botId: "p1", operation: "create", kind: "watch", task: "x", cron: "* * * * *" }))
+      .toMatchObject({ ok: false, error: { code: "bad_request" } });
+    t.core.answers.routineControl = () => ({ ok: false, status: 409 });
+    expect(await t.ask({ type: "routines.change", botId: "p1", operation: "pause", id: "r1" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(t.core.posts.filter((post) => post.type === "routineControl")).toEqual([{ type: "routineControl", id: "p1", routineId: "r1", operation: "pause" }]);
+    // Paused elsewhere: the next snapshot of the bot reads the list again and tells it.
+    rows = [{ ...daily, status: "paused" as never }, watch];
+    await t.changed("p1");
+    await settle();
+    const told = ofType(t.events(), "routines.updated").at(-1)!;
+    expect(ofType(t.events(), "routines.updated")).toHaveLength(2);
+    expect(told.routines.map((r) => [r.id, r.status])).toEqual([["r1", "paused"], ["r2", "paused"]]);
+    expectWellFormed(t.envelopes, 0);
+    await t.client.stop();
+  });
+
+  it("files: uploaded when added, sent by id (even with no words), and a line's file is read only when it is this chat's", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", {
+      messages: [{ id: 3, role: "coordinator", text: "the chart" }],
+      attachments: [{ id: 0, messageId: 3, name: "chart.png", sha256: null, mimeType: "image/png" }],
+    });
+    await t.changed("p1");
+    const line = messagesOf(await t.ask({ type: "chat.snapshot", botId: "p1" }))[0]!;
+    expect(line.attachments).toEqual([{ name: "chart.png", kind: "image", url: attachmentURL("p1", "v5:3/0") }]);
+    const added = await t.ask({ type: "files.data", botId: "p1", name: "notes.txt", base64: Buffer.from("hello").toString("base64") });
+    expect(added).toMatchObject({ ok: true, result: { files: [{ name: "notes.txt", kind: "file" }] } });
+    expect(t.core.uploads).toEqual([{ projectId: "p1", name: "notes.txt", mimeType: "text/plain", text: "hello" }]);
+    expect(ofType(t.events(), "files.updated").at(-1)?.files.map((file) => file.name)).toEqual(["notes.txt"]);
+    const binary = await t.ask({ type: "files.data", botId: "p1", name: "blob.bin", base64: Buffer.from([0, 255, 1]).toString("base64") });
+    expect(binary).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(t.core.uploads).toHaveLength(1);
+    const pendingId = added.ok ? (added.result as { files: { id: string }[] }).files[0]!.id : "";
+    expect(await t.ask({ type: "attachment.file", botId: "p1", ref: `pending:${pendingId}` })).toMatchObject({ ok: true, result: { path: "/cache/1", type: "text/plain" } });
+    expect(await t.ask({ type: "chat.send", botId: "p1", text: "" })).toMatchObject({ ok: true });
+    expect(t.core.posts.find((post) => post.type === "send")).toMatchObject({ text: "", attachmentIds: ["00000000-0000-4000-8000-000000000001"] });
+    expect(ofType(t.events(), "message.added").at(-1)?.message.attachments).toMatchObject([{ name: "notes.txt", kind: "file" }]);
+    expect(ofType(t.events(), "files.updated").at(-1)?.files).toEqual([]);
+    expect(await t.ask({ type: "chat.send", botId: "p1", text: "  " })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    // A line's file: read from Core v5 once asked; refs that are not this chat's never are.
+    expect(await t.ask({ type: "attachment.file", botId: "p1", ref: "v5:3/0" })).toMatchObject({ ok: true, result: { path: "/cache/2", type: "image/png" } });
+    expect(t.core.downloads).toEqual(["p1:3/0"]);
+    for (const ref of ["v5:3/1", "v5:99/0", "constructor", "__proto__", "/etc/passwd", "pending:nope"]) {
+      expect(await t.ask({ type: "attachment.file", botId: "p1", ref })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    }
+    expect(t.core.downloads).toHaveLength(1);
+    const removed = await t.ask({ type: "files.data", botId: "p1", name: "a.txt", base64: Buffer.from("a").toString("base64") });
+    const id = removed.ok ? (removed.result as { files: { id: string }[] }).files[0]!.id : "";
+    expect(await t.ask({ type: "files.remove", botId: "p1", id })).toMatchObject({ ok: true, result: { files: [] } });
+    expectWellFormed(t.envelopes, 0);
     await t.client.stop();
   });
 });

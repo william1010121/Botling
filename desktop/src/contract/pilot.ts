@@ -89,6 +89,66 @@ const validEngineOptions = (input: { engine?: typeof pilotEngines[number]; model
   (!input.model && !input.effort) || (!!input.engine && input.engine !== "mock" &&
     (input.effort !== "max" || input.engine === "claude"));
 
+const sendText = z.string().max(8192).refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
+
+/** Message metadata as Core v5 keeps it (core-v5 http/input.ts `messageMetaInput`): one JSON value per key, each versioned. */
+const reaction = z.strictObject({ emoji: z.string().min(1).max(16), actor: z.string().min(1).max(200) });
+const metaChoices = z.strictObject({
+  options: z.array(z.strictObject({ label: z.string().min(1).max(400), detail: z.string().max(400).optional() })).min(1).max(20),
+  chosen: z.int().nonnegative().max(19).nullable().optional(),
+  answer: z.string().max(4_000).nullable().optional(),
+}).refine(({ options, chosen }) => chosen == null || chosen < options.length);
+const metaVersion = z.int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
+export const pilotMetaWrite = z.discriminatedUnion("key", [
+  z.strictObject({ key: z.literal("replyTo"), version: metaVersion, value: z.int().positive().nullable() }),
+  z.strictObject({ key: z.literal("reactions"), version: metaVersion, value: z.array(reaction).max(60) }),
+  z.strictObject({ key: z.literal("choices"), version: metaVersion, value: metaChoices.nullable() }),
+]).refine(({ value }) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 16_384);
+export type PilotMetaWrite = z.infer<typeof pilotMetaWrite>;
+const stored = <T extends z.ZodType>(value: T) => z.object({ value, version: pilotVersion });
+/** Only the keys this window reads; any other key Core v5 keeps is dropped here (never looked up by name: CS-01). */
+export const pilotMessageMeta = z.object({
+  // A value this window cannot read is left out rather than failing the whole snapshot.
+  replyTo: stored(z.int().positive().nullable()).optional().catch(undefined),
+  reactions: stored(z.array(reaction).max(60)).optional().catch(undefined),
+  choices: stored(metaChoices.nullable()).optional().catch(undefined),
+});
+export type PilotMessageMeta = z.infer<typeof pilotMessageMeta>;
+
+/** A routine as Core v5 creates it (core-v5 routines/input.ts `schedule`). */
+const routineTask = sqliteText(8192);
+const routineBase = { requestId: pilotId, task: routineTask, timezone: z.string().min(1).max(80).optional() };
+export const pilotRoutineSchedule = z.discriminatedUnion("kind", [
+  z.strictObject({ ...routineBase, kind: z.literal("once"), at: z.iso.datetime({ offset: true }) }),
+  z.strictObject({ ...routineBase, kind: z.literal("recurring"), cron: z.string().min(1).max(128) }),
+  z.strictObject({ ...routineBase, kind: z.literal("watch"), cron: z.string().min(1).max(128),
+    command: z.string().min(1).max(8192).regex(/^[^\r\n\u0000\uD800-\uDFFF]+$/u) }),
+]);
+export type PilotRoutineSchedule = z.infer<typeof pilotRoutineSchedule>;
+/** A routine as Core v5 lists it to the local socket (core-v5 routines/service.ts `view`, with its command). */
+export const pilotRoutineRow = z.object({
+  id: pilotId, task: z.string(), kind: z.enum(["once", "recurring", "watch"]),
+  status: z.enum(["active", "paused", "cancelled", "pending_delivery", "fired", "delivery_uncertain"]),
+  at: z.string().nullable(), cron: z.string().nullable(), timezone: z.string(), command: z.string().optional(),
+  /** The last occurrence it claimed (ms since 1970). */
+  lastDue: z.number().nullable().optional(),
+});
+export type PilotRoutineRow = z.infer<typeof pilotRoutineRow>;
+export const pilotRoutineRows = z.object({ routines: z.array(pilotRoutineRow).max(50), nextBefore: pilotId.nullable() });
+export type PilotRoutineRows = z.infer<typeof pilotRoutineRows>;
+export const pilotRoutineRuns = z.object({
+  runs: z.array(z.object({
+    dueAt: z.number(), state: z.enum(["running", "pending", "queued", "quiet", "delivery_uncertain"]),
+    outcome: z.string().nullable().optional(), reason: z.string().nullable().optional(),
+  })).max(50),
+});
+export type PilotRoutineRuns = z.infer<typeof pilotRoutineRuns>;
+/** What POST /api/bots/:id/attachments answers. */
+export const pilotUpload = z.object({
+  id: z.uuid(), sha256: z.string().regex(/^[a-f0-9]{64}$/), name: z.string(), mimeType: z.string(), size: z.int().nonnegative(),
+});
+export type PilotUpload = z.infer<typeof pilotUpload>;
+
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
   // The local operator pins a text note on a plugin's pin contribution, or takes one down (core frame-records).
@@ -110,11 +170,21 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("projectSettings"), id: pilotId, ...projectSettings })
     .refine(({ name, cwd, permissionMode }) => [name, cwd, permissionMode].some((field) => field !== undefined)),
   z.strictObject({ type: z.literal("engineModels"), engine: z.enum(pilotEngines) }),
-  z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text,
-    engine: z.enum(pilotEngines).optional(), ...engineOptions }).refine(validEngineOptions),
+  // `text` may be empty when files go with it (Core v5 takes text, files or both).
+  z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text: sendText,
+    engine: z.enum(pilotEngines).optional(), ...engineOptions,
+    attachmentIds: z.array(z.uuid()).min(1).max(16).optional() })
+    .refine(validEngineOptions)
+    .refine(({ text, attachmentIds = [] }) => (text.length > 0 || attachmentIds.length > 0) && new Set(attachmentIds).size === attachmentIds.length),
   z.strictObject({ type: z.literal("dispatch"), id: pilotId, requestId: pilotId, task: text,
     engine: z.enum(pilotEngines), ...engineOptions }).refine(validEngineOptions),
   z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
+  // Socket-only POST /api/bots/:id/messages/:messageId/meta: compare-and-set one key of a message's metadata.
+  z.strictObject({ type: z.literal("messageMeta"), id: pilotId, messageId: z.int().positive(), meta: pilotMetaWrite }),
+  z.strictObject({ type: z.literal("workerCancel"), id: pilotId, workerId: pilotId }),
+  z.strictObject({ type: z.literal("routineList"), id: pilotId, before: pilotId.optional() }),
+  z.strictObject({ type: z.literal("routineCreate"), id: pilotId, schedule: pilotRoutineSchedule }),
+  z.strictObject({ type: z.literal("routineHistory"), id: pilotId, routineId: pilotId }),
 ]);
 
 export const pilotPostRequest = pilotMachineRequest.extend({ input: pilotInput });
@@ -124,13 +194,30 @@ export type PilotResult = { ok: true; value: unknown } | { ok: false; status: nu
 const project = z.object({
   id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(), ...workerDefaults,
   permissionMode: z.enum(pilotPermissionModes).optional(), cwd: z.string().max(4096).nullable().optional(),
+  /** When its newest message was written (ms since 1970); null or absent from a core without message times. */
+  latestAt: z.number().nullable().optional(),
 });
 export const pilotProject = project;
 export type PilotProject = z.infer<typeof project>;
 const htmlRender = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), title: z.string().min(1).max(120) });
 export const pilotHtmlRenders = z.array(htmlRender).max(8).optional();
 export type PilotHtmlRender = z.infer<typeof htmlRender>;
-const message = z.object({ id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string(), htmlRenders: pilotHtmlRenders });
+/** One tool call of a turn, as Core v5 tells it (core-v5 engines/adapter.ts `Step`). */
+export const pilotStep = z.object({
+  id: z.string().min(1).max(200), name: z.string().max(200), detail: z.string().max(10_000).optional(),
+  status: z.enum(["running", "done", "failed"]),
+});
+export type PilotStep = z.infer<typeof pilotStep>;
+const message = z.object({
+  id: z.number().int().positive(), role: z.enum(["user", "worker", "coordinator"]), text: z.string(), htmlRenders: pilotHtmlRenders,
+  /** When it was written (ms since 1970); null for rows from before Core v5 kept times. */
+  createdAt: z.number().nullable().optional(),
+  /** A worker's report row: the worker it came from. */
+  workerId: z.string().max(64).nullable().optional(),
+  /** A reply's tool calls (local socket only). */
+  steps: z.array(pilotStep).max(500).nullable().optional(),
+  meta: pilotMessageMeta.optional(),
+});
 const approval = z.object({ id: pilotId, kind: z.enum(["reply", "approve"]), version: pilotVersion, prompt: z.string() });
 export const pilotBots = z.array(project);
 const contribution = z.object({
@@ -151,18 +238,34 @@ export type PilotPlugin = z.infer<typeof pilotPlugins>[number];
 const messageId = z.int().positive();
 const attachment = z.object({
   id: z.int().nonnegative(), messageId, name: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  mimeType: z.string().max(200).optional(),
 });
 export type PilotAttachment = z.infer<typeof attachment>;
 const coordinator = z.object({
   halted: z.boolean(),
-  live: z.object({ messageId, text: z.string(), tool: z.string().optional(), cancelling: z.boolean() }).optional(),
+  live: z.object({
+    messageId, text: z.string(), tool: z.string().optional(), cancelling: z.boolean(),
+    /** The live frame this view holds up to, and the turn's steps (local socket, Core v5 with `liveSteps`). */
+    seq: z.int().nonnegative().optional(), steps: z.array(pilotStep).max(500).optional(),
+  }).optional(),
   recent: z.array(z.object({ messageId, status: z.enum(["queued", "running", "completed", "failed", "interrupted"]) })),
 });
 export const pilotSnapshot = z.object({
   project,
   messages: z.array(message),
   nextBefore: z.number().int().positive().nullable(),
-  workers: z.array(z.object({ id: pilotId, task: z.string(), status: z.enum(["queued", "running"]) })),
+  workers: z.array(z.object({
+    id: pilotId, task: z.string(), status: z.enum(["queued", "running"]),
+    engine: z.enum(pilotEngines).optional(), model: z.string().max(200).nullable().optional(),
+  })),
+  /** What each running worker does now (local socket). */
+  workerLive: z.array(z.object({
+    workerId: pilotId, tool: z.string().optional(), text: z.string().optional(), cancelling: z.boolean().optional(),
+  })).optional(),
+  /** Workers' reports and questions to their owner, newest first (local socket). */
+  workerNotes: z.array(z.object({
+    id: z.int().positive(), workerId: pilotId, kind: z.enum(["report", "question"]), text: z.string(), createdAt: z.number(),
+  })).max(100).optional(),
   approvals: z.array(approval),
   coordinator: coordinator.optional(),
   cards: z.array(frameRecord).optional(),
@@ -177,6 +280,13 @@ export const pilotSnapshot = z.object({
 export type PilotMessage = z.infer<typeof message>;
 export type PilotApproval = z.infer<typeof approval>;
 export type PilotSnapshot = z.infer<typeof pilotSnapshot>;
+/** One `live` SSE frame of a running turn (Core v5 `/api/events?live=1`, local socket only). */
+export const pilotLiveFrame = z.object({
+  projectId: pilotId, lane: z.literal("coordinator"), id: messageId, seq: z.int().positive(),
+  textDelta: z.string().optional(), steps: z.array(pilotStep).max(500).optional(), removed: z.array(z.string().max(200)).max(500).optional(),
+});
+export type PilotLiveFrame = z.infer<typeof pilotLiveFrame>;
+
 export type PilotEvent =
   | { type: "ready"; surfaces?: true }
   | { type: "offline" | "refresh" | "plugins" }
