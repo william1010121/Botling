@@ -42,7 +42,7 @@ import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
-import { frontendCore, frontendDataDir, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
+import { frontendCore, frontendCoreDefault, frontendDataDir, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
 import { createV5CoreClient } from "../main-v3/v5-adapter/connection";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
@@ -87,8 +87,14 @@ if (inspectAt >= 0) {
 }
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);
+/**
+ * Which core the window runs on, decided once: `--core-v3` / `BOTLING_FRONTEND_CORE=v3` (instant rollback) over
+ * `--core-v5-frontend` / `BOTLING_FRONTEND_CORE=v5` over the packaged `botlingFrontendCoreDefault`; else botlingd. Core v5
+ * gets its own data folder and Electron profile (plan §3.2, §8 Phase 4).
+ */
+const onCoreV5 = frontendCore(process.env, process.argv, frontendCoreDefault(root, (entry) => console.warn(`[core] ${entry}`))) === "v5";
 const dataDir = shotMode ? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "botling-shot-"))
-  : frontendDataDir({ env: process.env, packaged: app.isPackaged, appData: () => app.getPath("appData"), root });
+  : frontendDataDir({ env: process.env, packaged: app.isPackaged, appData: () => app.getPath("appData"), root, core: onCoreV5 ? "v5" : "v3" });
 const installedApp = dirname(dirname(dirname(process.execPath)));
 const renderer = rendererFiles(root, app.isPackaged, process.argv);
 /** Where the shell and chat page come from (a developer build can name its own folder). */
@@ -195,8 +201,6 @@ function applyMenu(overrides: unknown) {
   menuSignature = signature;
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, { reloadChat: reloadNativeEditor }, bindings, menuSuspended)));
 }
-/** Which core the window runs on: botlingd (default), or Core v5 behind `BOTLING_FRONTEND_CORE=v5` (its own data folder and Electron profile, plan §3.2). */
-const onCoreV5 = frontendCore(process.env) === "v5";
 function onCoreEvent(event: EventEnvelope): void {
   if (event.event.type === 'settings.updated') { applyMenu(event.event.settings.shortcuts); reportTheme = event.event.settings.reportTheme; applyAppTheme(event.event.settings.appTheme); }
   broadcast(event);

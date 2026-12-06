@@ -3,7 +3,7 @@
 // (uploaded at once, sent by id), a line's files, reactions, replies and question buttons (message metadata, compare-and-set),
 // workers (stop, view, settle), routines (`routines.ts`), the plugin list (`plugins-bridge.ts`) and the project and local
 // settings commands (`settings-bridge.ts`), and the virtual plugins' panels, calls and commands (`v5-exclusives.ts`; any other
-// plugin's stay unwired). `chat.snapshot` is the client's (it reads the mirror). A command not listed
+// plugin's stay unwired), and the v3 built-ins' web parts with their host-only requests (`plugin-compat.ts`). `chat.snapshot` is the client's (it reads the mirror). A command not listed
 // answers `forbidden` naming the phase that wires it, so nothing pretends to work.
 import {
   type BotSettingsView, type Command, type CommandType, type MessageView, type PendingFileView,
@@ -19,6 +19,7 @@ import { filePath } from "../../core/page-preview";
 import { errorText } from "../../core/error-text";
 import { SQLITE_UNSAFE, fail, isAnswer, ok, statusError, trackOr, type Answer } from "./answer";
 import type { LocalStore, BotChoices } from "./local-store";
+import { answerCompatCommand, type CompatHost } from "./plugin-compat";
 import type { PluginsBridge } from "./plugins-bridge";
 import { changeRoutine, listRoutines } from "./routines";
 import { answerSettingsCommand, configureWorkers, hasWorkerChoices, workerChoicesView, type SettingsBridgeHost } from "./settings-bridge";
@@ -63,6 +64,8 @@ export interface CommandHost {
   readonly plugins: Readonly<Pick<PluginsBridge, "list">>;
   /** Core v5's own features as virtual plugins: their web parts, frame calls and palette commands. */
   readonly exclusives: Readonly<Pick<V5Exclusives, "panel" | "call" | "command">>;
+  /** The v3 built-ins' web parts (`plugin-compat.ts`); absent: none are served. */
+  readonly compat?: CompatHost;
 }
 
 /** Core v5 takes at most this much text in one message until C2 raises it to v3's 100,000. */
@@ -96,6 +99,11 @@ const STATIC: Partial<Record<CommandType, () => unknown>> = {
 };
 
 export async function answerCommand(cmd: Command, host: CommandHost): Promise<Answer> {
+  // A v3 built-in's frame call the adapter answers itself (`plugin-compat.ts` `route`), wrapped as `plugins.call`'s result.
+  const routed = host.compat?.route(cmd) ?? null;
+  if (routed) return isAnswer(routed) ? routed : answerCommand(routed, host).then((one) => (one.ok ? ok({ result: one.result }) : one));
+  const compat = host.compat ? answerCompatCommand(cmd, host.compat) : null;
+  if (compat) return compat;
   const fixed = Object.hasOwn(STATIC, cmd.type) ? STATIC[cmd.type] : undefined;
   if (fixed) return ok(fixed());
   const settings = answerSettingsCommand(cmd, host.settings);

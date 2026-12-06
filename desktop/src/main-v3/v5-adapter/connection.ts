@@ -27,6 +27,7 @@ import { readSettings } from "../../core/settings";
 import { SkillsService } from "../../core/skills-service";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
 import { LocalStore, localStoreFiles } from "./local-store";
+import { PluginCompat } from "./plugin-compat";
 import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
 import { Refused, type MachineInput } from "./v5-exclusives";
 
@@ -286,10 +287,14 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
     store = new LocalStore(null);
   }
   const settingsFile = join(options.dataDir, "v5-adapter", "settings.json");
+  const pluginsDir = builtinPluginsDir(options);
+  const builtins = builtinsOnce(pluginsDir);
   return new V5CoreClient({
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
-    builtins: builtinsOnce(builtinPluginsDir(options)),
+    builtins,
+    // The v3 built-ins' web parts (their chat page parts, views and stylesheets), read from the same folder (Phase 4).
+    compat: (changed) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed }),
     doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),
     // Core v5's plugins bring no skill folders to this window yet: only the user's, the common and the special skills show.
     skills: (bots) => new SkillsService({ dataDir: options.dataDir, settingsFile, bots, pluginRoots: () => [], log: options.audit }),

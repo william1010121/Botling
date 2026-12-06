@@ -10,6 +10,8 @@
 // tells the window `plugins.updated` when the view changes. Core v5's frames (`ui.tabs/chatCards/pinItems`) are not
 // served to the v3 window yet (Phase 3.2), so they are named in the row's `skipped`, not offered as tabs. The window's own
 // rows (Core v5's Event Center, surfaces, hot update and machines, `v5-exclusives.ts`) are added last through `extend`.
+// With `compat` (`plugin-compat.ts`, Phase 4) the v3 built-ins' web parts are served: a web-only plugin runs with no failure,
+// one with a program part says its host-only calls answer an error, and their views go into v3's slots.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -17,6 +19,7 @@ import type { Event, PluginsView, PluginView } from "../../contract";
 import { PluginName } from "../../contract/views-settings";
 import { pilotPlugins, type PilotInput, type PilotPlugin, type PilotResult } from "../../contract/pilot";
 import { errorText } from "../../core/error-text";
+import { HOST_CALLS_NOTE, HOST_ONLY_FAILURE, type CompatOverlay, type CompatRow } from "./plugin-compat";
 
 export type PluginPart = PluginView["parts"][number];
 type BrokenRow = PluginsView["broken"][number];
@@ -42,6 +45,8 @@ export interface PluginsViewInput {
   core: CorePlugins;
   /** The ids Core v5 refused on its last reload. */
   rejected?: readonly string[];
+  /** The v3 built-ins' web parts this window serves (`PluginCompat.overlay`); absent: none are. */
+  compat?: CompatOverlay;
 }
 
 const PLUGINS_MAX = 200;
@@ -104,11 +109,30 @@ function row(info: BuiltinPluginInfo, failure: string | null, extra: Partial<Plu
   };
 }
 
-/** Why a v3 built-in with no Core v5 counterpart cannot run here (its parts decide which piece is missing). */
-function unbridgedReason(info: BuiltinPluginInfo, tried: readonly string[]): string {
+/** Why a v3 built-in with no Core v5 counterpart cannot run here (its parts decide which piece is missing); null: it runs. */
+function unbridgedReason(info: BuiltinPluginInfo, tried: readonly string[], web: CompatRow | undefined): string | null {
+  if (web && info.parts.includes("web")) return web.problem ?? (web.hasHost && !web.routed ? HOST_ONLY_FAILURE : null);
   if (info.parts.includes("host")) return NEEDS_HOST;
   if (info.parts.includes("web")) return NEEDS_WEB;
   return NOT_LOADED(tried);
+}
+
+/** A served web part's panels and commands on its row (and, when its program part's calls are answered here, that note). */
+function webExtras(web: CompatRow | undefined): Partial<PluginView> {
+  if (!web?.served) return {};
+  return { panels: web.panels.slice(0, 20), commands: web.commands.slice(0, 100), ...(web.routed ? { skipped: [clip(web.routed, 2_000)] } : {}) };
+}
+
+/** The slots of the served web parts whose plugin has a row (each list at the contract's cap). */
+function compatSurfaces(compat: CompatOverlay | undefined, shown: ReadonlySet<string>): Partial<PluginsView> {
+  const out: Partial<PluginsView> = {};
+  if (!compat) return out;
+  for (const [key, list] of Object.entries(compat.surfaces)) {
+    if (!Array.isArray(list)) continue;
+    const kept = (list as readonly { plugin: string }[]).filter((entry) => shown.has(entry.plugin));
+    if (kept.length) Object.assign(out, { [key]: kept });
+  }
+  return out;
 }
 
 /**
@@ -134,6 +158,7 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
       continue;
     }
     const ids = bridgeIds(info.name);
+    const web = input.compat?.rows.get(info.name);
     if (!input.core.ok) {
       plugins.push(row(info, UNREACHABLE(input.core.problem)));
       continue;
@@ -142,17 +167,20 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
     if (id !== undefined) {
       const plugin = loaded.get(id)!;
       claimed.add(id);
-      // Core v5's plugin runs the engine side; the v3 web part (its tab, panels, chat bars) is not served yet: said, not hidden.
-      const notes = [...(info.parts.includes("web") ? [WEB_PART_NOTE] : []), ...frameNotes(plugin)].slice(0, 50);
+      // Core v5's plugin runs the engine side; the v3 web part (its tab, panels, chat bars) is served or why not is said, never hidden.
+      const webNote = !info.parts.includes("web") ? [] : !web ? [WEB_PART_NOTE] : web.problem ? [clip(`v3 web part not served: ${web.problem}`, 2_000)]
+        : web.routed ? [clip(web.routed, 2_000)] : web.hasHost ? [HOST_CALLS_NOTE] : [];
+      const notes = [...webNote, ...frameNotes(plugin)].slice(0, 50);
       plugins.push(row(info, null, {
         installedFrom: clip(`core-v5:${id}@${plugin.revision}`, 2_000),
+        ...webExtras(web),
         ...(notes.length ? { skipped: notes } : {}),
       }));
       continue;
     }
     for (const one of ids) claimed.add(one);
     const refused = ids.find((one) => rejected.has(one));
-    plugins.push(row(info, refused !== undefined ? REFUSED(refused) : unbridgedReason(info, ids)));
+    plugins.push(row(info, refused !== undefined ? REFUSED(refused) : unbridgedReason(info, ids, web), webExtras(web)));
   }
 
   if (input.core.ok) {
@@ -176,8 +204,10 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
   }
 
   for (const dropped of plugins.slice(PLUGINS_MAX)) broken.push(brokenRow(dropped.name, "More plugins than the window lists (200)."));
+  const shown = plugins.slice(0, PLUGINS_MAX);
   return {
-    plugins: plugins.slice(0, PLUGINS_MAX),
+    ...(input.core.ok ? compatSurfaces(input.compat, new Set(shown.map((one) => one.name))) : {}),
+    plugins: shown,
     broken: broken.slice(0, BROKEN_MAX),
     host: input.core.ok ? { running: true, problem: null } : { running: false, problem: clip(UNREACHABLE(input.core.problem), 2_000) },
     secretsProblem: null,
@@ -293,6 +323,8 @@ export interface PluginsBridgeHost {
   emit(event: Extract<Event, { type: "plugins.updated" }>): void;
   /** Adds the window's own rows (the Core v5 virtual plugins, `v5-exclusives.ts`) to every view; absent: none. */
   extend?(view: PluginsView): PluginsView;
+  /** The v3 built-ins' web parts this window serves (`plugin-compat.ts`); absent: none. */
+  compat?(): CompatOverlay;
 }
 
 const ReloadAnswer = z.object({ rejected: z.array(z.string()) });
@@ -305,7 +337,7 @@ export class PluginsBridge {
   private rejected: readonly string[] = [];
 
   constructor(private readonly host: PluginsBridgeHost) {
-    this.base = pluginsView({ builtins: host.builtins(), core: { ok: false, problem: "not read yet" } });
+    this.base = pluginsView({ builtins: host.builtins(), core: { ok: false, problem: "not read yet" }, ...this.compat() });
     this.last = host.extend ? host.extend(this.base) : this.base;
   }
 
@@ -320,7 +352,11 @@ export class PluginsBridge {
     const parsed = result.ok ? pilotPlugins.safeParse(result.value) : null;
     const core: CorePlugins = parsed?.success ? { ok: true, plugins: parsed.data }
       : { ok: false, problem: result.ok ? "an answer this window cannot read" : `Core v5 answered ${result.status}` };
-    return this.keep(pluginsView({ builtins: this.host.builtins(), core, rejected: this.rejected }));
+    return this.keep(pluginsView({ builtins: this.host.builtins(), core, rejected: this.rejected, ...this.compat() }));
+  }
+
+  private compat(): { compat?: CompatOverlay } {
+    return this.host.compat ? { compat: this.host.compat() } : {};
   }
 
   /** `POST /api/plugins/reload`, then a fresh list; Core v5's refused ids stay on the view until the next reload. */
