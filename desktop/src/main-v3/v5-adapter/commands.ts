@@ -1,28 +1,33 @@
-// The v3 contract's commands → Core v5 (plan §4, Phases 1 and 2A): chat history, send / stop / await, approvals, models,
-// a bot's engine choices, app settings and the permission mode (`PATCH /api/bots/:id`), link checks; input-box files
+// The v3 contract's commands → Core v5 (plan §4, Phases 1, 2A and 2C): chat history, send / stop / await, approvals, models,
+// a bot's engine and worker choices, app settings and the permission mode (`PATCH /api/bots/:id`), link checks; input-box files
 // (uploaded at once, sent by id), a line's files, reactions, replies and question buttons (message metadata, compare-and-set),
-// workers (stop, view, settle) and routines. `chat.snapshot` is the client's (it reads the mirror). A command not listed
+// workers (stop, view, settle), routines (`routines.ts`), the plugin list (`plugins-bridge.ts`) and the project and local
+// settings commands (`settings-bridge.ts`). `chat.snapshot` is the client's (it reads the mirror). A command not listed
 // answers `forbidden` naming the phase that wires it, so nothing pretends to work.
 import {
-  type BotSettingsView, type Command, type CommandType, type MessageView, type PendingFileView, type PluginsView,
-  type ResultOf, type RoutineView, type SettingsChange, type SettingsView, type WireError,
+  type BotSettingsView, type Command, type CommandType, type MessageView, type PendingFileView,
+  type ResultOf, type SettingsChange, type SettingsView,
 } from "../../contract";
 import { attachmentURL } from "../../contract/attachment-url";
 import type { DiscoveredModel, ModelDiscovery } from "../../contract/model-discovery";
 import {
-  pilotEngineModels, pilotId, pilotModelId, type PilotEffort, type PilotInput, type PilotMessageMeta, type PilotMetaWrite, type PilotProject, type PilotResult,
-  type PilotRoutineRows, type PilotRoutineRuns, type PilotRoutineSchedule, type PilotSnapshot, type PilotUpload,
+  pilotEngineModels, pilotModelId, type PilotEffort, type PilotInput, type PilotMessageMeta, type PilotMetaWrite, type PilotProject, type PilotResult,
+  type PilotSnapshot, type PilotUpload,
 } from "../../contract/pilot";
 import { filePath } from "../../core/page-preview";
 import { errorText } from "../../core/error-text";
+import { SQLITE_UNSAFE, fail, isAnswer, ok, statusError, trackOr, type Answer } from "./answer";
 import type { LocalStore, BotChoices } from "./local-store";
+import type { PluginsBridge } from "./plugins-bridge";
+import { changeRoutine, listRoutines } from "./routines";
+import { answerSettingsCommand, configureWorkers, hasWorkerChoices, workerChoicesView, type SettingsBridgeHost } from "./settings-bridge";
 import type { BotTrack, PendingFile, SyncHost } from "./sync";
 import {
-  ALLOW_INDEX, DENY_INDEX, approvalIdOf, approvalView, approvalViewId, cleanFileName, type AttachmentView, fileKind, fileRefOf, numericIdOf, routineTime,
-  routineView, turnMessageOf, typeByName, uploadType, workerView, type HeadEngine, type WatchRun,
+  ALLOW_INDEX, DENY_INDEX, approvalIdOf, approvalView, approvalViewId, cleanFileName, type AttachmentView, fileKind, fileRefOf, numericIdOf,
+  turnMessageOf, typeByName, uploadType, workerView, type HeadEngine,
 } from "./views";
 
-export type Answer = { ok: true; result: unknown } | { ok: false; error: WireError };
+export type { Answer } from "./answer";
 
 export interface CommandHost {
   post(input: PilotInput): Promise<PilotResult>;
@@ -50,6 +55,10 @@ export interface CommandHost {
   readFile(path: string, limit: number): { name: string; bytes: Buffer };
   /** The bot's routines were listed in this window (as `view`): they are read again (`routines.updated`) when the bot changes. */
   watchRoutines(botId: string, view: ResultOf<"routines.list">): void;
+  /** The settings bridge's host: the same object for every command (a double tap's creations are matched on it, CS-11). */
+  readonly settings: SettingsBridgeHost;
+  /** Core v5's plugins as the window lists them. */
+  readonly plugins: Readonly<Pick<PluginsBridge, "list">>;
 }
 
 /** Core v5 takes at most this much text in one message until C2 raises it to v3's 100,000. */
@@ -58,25 +67,12 @@ export const CORE_TEXT_LIMIT = 8_192;
 export const FILE_BYTES_LIMIT = 16 * 1024 * 1024;
 export const FILES_PER_MESSAGE = 16;
 const HISTORY_PAGES = 20;
-const SQLITE_UNSAFE = /[\u0000\uD800-\uDFFF]/u;
 
-export const EMPTY_PLUGINS: PluginsView = {
-  plugins: [], broken: [], host: { running: false, problem: "Plugins are not wired to Core v5 yet (Phase 1.6 / 2)." }, secretsProblem: null,
-};
 export const EMPTY_WAITING = { items: [], doing: {} };
-
-const ok = (result: unknown): Answer => ({ ok: true, result });
-const fail = (code: WireError["code"], message: string): Answer => ({ ok: false, error: { code, message: message.slice(0, 2_000) } });
-
-function statusError(status: number, what: string): Answer {
-  const code = status === 400 || status === 413 ? "bad_request" : status === 403 ? "forbidden" : status === 404 ? "not_found"
-    : status === 409 ? "conflict" : status === 503 ? "core_unavailable" : "internal";
-  return fail(code, `${what}: Core v5 answered ${status}.`);
-}
 
 /** Commands this adapter does not answer yet, and the plan phase that wires them. */
 function phaseOf(type: CommandType): string {
-  if (type === "bots.create" || type === "bots.remove" || type === "projects.add" || type === "heads.set" || type === "heads.answerWith") return "1.5";
+  if (type === "bots.remove" || type === "heads.set" || type === "heads.answerWith") return "1.5";
   if (type.startsWith("plugins.") || type === "plugin.grant") return "1.6 / 2";
   if (type.startsWith("workflow.") || type.startsWith("subbot.") || type === "handoff.stop" || type === "rounds.stop") return "2b";
   return "2";
@@ -88,7 +84,6 @@ export function unwired(type: CommandType): Answer {
 
 const STATIC: Partial<Record<CommandType, () => unknown>> = {
   "boot.commit": () => ({}),
-  "plugins.list": () => EMPTY_PLUGINS,
   "plugins.web": () => ({ specs: [] }),
   "plugins.loaded": () => ({}),
   "plugins.failed": () => ({}),
@@ -99,7 +94,10 @@ const STATIC: Partial<Record<CommandType, () => unknown>> = {
 export async function answerCommand(cmd: Command, host: CommandHost): Promise<Answer> {
   const fixed = Object.hasOwn(STATIC, cmd.type) ? STATIC[cmd.type] : undefined;
   if (fixed) return ok(fixed());
+  const settings = answerSettingsCommand(cmd, host.settings);
+  if (settings) return settings;
   switch (cmd.type) {
+    case "plugins.list": return ok(await host.plugins.list());
     case "chat.history": return history(cmd, host);
     case "chat.send": return send(cmd, host);
     case "chat.read": return read(cmd.botId, host);
@@ -130,11 +128,6 @@ export async function answerCommand(cmd: Command, host: CommandHost): Promise<An
 }
 
 type Of<T extends CommandType> = Extract<Command, { type: T }>;
-
-function trackOr(botId: string, host: CommandHost): BotTrack | Answer {
-  return host.track(botId) ?? fail("not_found", `No bot ${JSON.stringify(botId)} on Core v5.`);
-}
-const isAnswer = (value: unknown): value is Answer => typeof value === "object" && value !== null && "ok" in value;
 
 /** The v5 message a view id stands for: a plain id, or an alias (a pending line's echo, a landed reply). */
 function v5IdOf(track: BotTrack, viewId: string): number | null {
@@ -357,7 +350,8 @@ async function models(engine: HeadEngine, host: CommandHost): Promise<ModelDisco
   return { status: "ready", models: list, source: "core-v5", message: "" };
 }
 
-function choicesView(botId: string, host: CommandHost): BotSettingsView {
+/** A bot's choices as the window shows them: its engine choices (kept here) and its workers' (Core v5's worker default). */
+function choicesView(botId: string, host: CommandHost, project: PilotProject): BotSettingsView {
   const choices = host.store.choicesOf(botId);
   const primary = host.store.primaryOf(botId);
   const effort = choices.effort ?? null;
@@ -371,25 +365,26 @@ function choicesView(botId: string, host: CommandHost): BotSettingsView {
     efforts: {
       claude: choices.efforts?.claude ?? effort, codex: choices.efforts?.codex ?? effort, agy: choices.efforts?.agy ?? effort,
     },
-    // Workers' defaults are Phase 2 (2.1): shown as "the default" until then.
-    subagentModel: null,
     codexModel: choices.codexModel ?? null,
     agyModel: choices.agyModel ?? null,
+    ...workerChoicesView(project),
   };
 }
 
 function botSettings(botId: string, host: CommandHost): Answer {
   const track = trackOr(botId, host);
   if (isAnswer(track)) return track;
-  return ok(choicesView(botId, host));
+  return ok(choicesView(botId, host, track.project));
 }
 
-function configure(cmd: Of<"bot.configure">, host: CommandHost): Answer {
+/**
+ * `bot.configure`: the engine choices are kept here (they ride on each message until C5), the worker choices go to Core v5
+ * (`configureWorkers`). Both are checked before either changes, and a worker change Core v5 refuses leaves the engine choices
+ * as they were; the answer carries the workers' fields as Core v5 now has them.
+ */
+async function configure(cmd: Of<"bot.configure">, host: CommandHost): Promise<Answer> {
   const track = trackOr(cmd.botId, host);
   if (isAnswer(track)) return track;
-  const unsupported = (["codexWorkerFast", "subagentModel", "subagentEffort", "agyWorkerModel", "agyWorkerEffort", "codexWorkers"] as const)
-    .filter((key) => cmd[key] !== undefined);
-  if (unsupported.length) return fail("forbidden", `Worker choices (${unsupported.join(", ")}) are not wired to Core v5 yet (Phase 2).`);
   const current = host.store.choicesOf(cmd.botId);
   const next: BotChoices = { ...current };
   if (cmd.primary !== undefined) next.primary = cmd.primary;
@@ -402,10 +397,18 @@ function configure(cmd: Of<"bot.configure">, host: CommandHost): Answer {
     const value = next[key];
     if (value && !pilotModelId.safeParse(value).success) return fail("bad_request", `Core v5 cannot use the model ${JSON.stringify(value)}.`);
   }
+  let workers: Partial<BotSettingsView> = {};
+  if (hasWorkerChoices(cmd)) {
+    const answered = await configureWorkers(cmd, host.settings);
+    if (!answered.ok) return answered;
+    workers = answered.result as Partial<BotSettingsView>;
+    // The bot may have gone while Core v5 answered (CS-02): nothing more is kept for it.
+    if (host.track(cmd.botId) !== track) return fail("not_found", `No bot ${JSON.stringify(cmd.botId)} on Core v5.`);
+  }
   host.store.setChoices(cmd.botId, next);
   track.heads = [host.store.primaryOf(cmd.botId).engine];
   host.tellRow(cmd.botId);
-  return ok(choicesView(cmd.botId, host));
+  return ok({ ...choicesView(cmd.botId, host, track.project), ...workers });
 }
 
 const BYPASS_KEYS: ReadonlySet<string> = new Set(["claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions"]);
@@ -728,72 +731,4 @@ function settleWorker(cmd: Of<"subagent.settle">, host: CommandHost): Answer {
 function workerCwd(cmd: Of<"worker.cwd">, host: CommandHost): Answer {
   const found = workerOr(cmd, host);
   return isAnswer(found) ? found : ok({ cwd: found.track.project.cwd ?? null } satisfies ResultOf<"worker.cwd">);
-}
-
-// -------------------------------------------------------------------------------------------
-// Routines (GET/POST /api/bots/:id/routines, /control, /:routine/history)
-
-/** The bot's routines as v3 lists them; a watch's last run comes from its history. */
-export async function readRoutines(botId: string, host: Pick<CommandHost, "post" | "sync">): Promise<ResultOf<"routines.list">> {
-  const result = await host.post({ type: "routineList", id: botId });
-  if (!result.ok) return { routines: [], error: `Core v5 did not list the routines (${result.status}).` };
-  const rows = (result.value as PilotRoutineRows).routines;
-  const runs = new Map<string, WatchRun | null>();
-  await Promise.all(rows.filter((row) => row.kind === "watch").map(async (row) => {
-    const history = await host.post({ type: "routineHistory", id: botId, routineId: row.id });
-    const last = history.ok ? (history.value as PilotRoutineRuns).runs[0] : undefined;
-    runs.set(row.id, last ? { at: last.dueAt, passed: last.outcome === "passed" ? true : last.outcome === "failed" ? false : null } : null);
-  }));
-  const now = host.sync.nowMs();
-  const routines: RoutineView[] = rows.map((row) => routineView(row, now, runs.get(row.id)));
-  return { routines, error: null };
-}
-
-async function listRoutines(botId: string, host: CommandHost): Promise<Answer> {
-  const track = trackOr(botId, host);
-  if (isAnswer(track)) return track;
-  const view = await readRoutines(botId, host);
-  if (view.error === null) host.watchRoutines(botId, view);
-  return ok(view);
-}
-
-function scheduleOf(cmd: Of<"routines.change">, host: CommandHost): PilotRoutineSchedule | Answer {
-  const task = cmd.task?.trim();
-  if (!task || SQLITE_UNSAFE.test(task)) return fail("bad_request", "A routine needs a task.");
-  const base = { requestId: cmd.requestId && pilotId.safeParse(cmd.requestId).success ? cmd.requestId : `v5r-${host.newId()}`, task,
-    ...(cmd.timezone ? { timezone: cmd.timezone } : {}) };
-  const kind = cmd.kind ?? (cmd.at !== undefined ? "once" : "recurring");
-  if (kind === "once") {
-    const at = routineTime(cmd.at);
-    return at ? { ...base, kind, at } : fail("bad_request", "A one-time routine needs its time.");
-  }
-  const cron = cmd.cron?.trim();
-  if (!cron) return fail("bad_request", "A recurring routine needs its schedule.");
-  if (kind === "recurring") return { ...base, kind, cron };
-  const command = cmd.command?.trim();
-  return command ? { ...base, kind, cron, command } : fail("bad_request", "A watch needs its command.");
-}
-
-async function changeRoutine(cmd: Of<"routines.change">, host: CommandHost): Promise<Answer> {
-  const track = trackOr(cmd.botId, host);
-  if (isAnswer(track)) return track;
-  let input: PilotInput;
-  if (cmd.operation === "create") {
-    const schedule = scheduleOf(cmd, host);
-    if (isAnswer(schedule)) return schedule;
-    input = { type: "routineCreate", id: cmd.botId, schedule };
-  } else {
-    if (!cmd.id || !pilotId.safeParse(cmd.id).success) return fail("not_found", "Core v5 has no such routine.");
-    input = { type: "routineControl", id: cmd.botId, routineId: cmd.id, operation: cmd.operation };
-  }
-  const result = await host.post(input);
-  if (!result.ok) {
-    if (result.status === 409) return fail("conflict", "Core v5 refused the change: a time already past, too many routines, or one that has already ended.");
-    if (result.status === 403) return fail("forbidden", "Core v5 does not run watch commands for this bot.");
-    return statusError(result.status, "The routine was not changed");
-  }
-  const view = await readRoutines(cmd.botId, host);
-  if (view.error === null) host.watchRoutines(cmd.botId, view);
-  host.sync.emit({ type: "routines.updated", botId: cmd.botId, ...view });
-  return ok(view satisfies ResultOf<"routines.change">);
 }

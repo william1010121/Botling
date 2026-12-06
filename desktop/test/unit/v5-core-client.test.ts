@@ -2,19 +2,22 @@
 // notices) and a hand-driven clock; every envelope that leaves is checked with the renderer's own `EventEnvelope`, and
 // the seq must have no gap.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EventEnvelope, ResponseEnvelope, type Command, type Event, type MessageView } from "../../src/contract";
+import {
+  BotSettingsView, DoctorView, EventEnvelope, PluginsView, ResponseEnvelope, SkillsView, type Command, type Event, type MessageView,
+} from "../../src/contract";
 import { attachmentURL } from "../../src/contract/attachment-url";
 import type { PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot, PilotStep } from "../../src/contract/pilot";
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
-import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
-import { fileCache } from "../../src/main-v3/v5-adapter/connection";
+import { V5CoreClient, type V5CoreClientOptions, type V5Event } from "../../src/main-v3/v5-adapter/client";
+import { builtinPluginsDir, builtinsOnce, fileCache } from "../../src/main-v3/v5-adapter/connection";
 import { canonicalPath, frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
-import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
+import { LocalStore, localStoreFiles } from "../../src/main-v3/v5-adapter/local-store";
+import type { BuiltinScan } from "../../src/main-v3/v5-adapter/plugins-bridge";
 
 type Snapshot = PilotSnapshot;
 
@@ -93,7 +96,11 @@ class FakeCore {
   }
 }
 
-interface SetupOptions { newId?: () => string; store?: LocalStore; startLimit?: number }
+interface SetupOptions {
+  newId?: () => string; store?: LocalStore; startLimit?: number;
+  /** The bridges' collaborators (built-in plugins, Doctor, Skills). */
+  bridges?: Pick<V5CoreClientOptions, "builtins" | "doctor" | "skills">;
+}
 
 function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: SetupOptions = {}) {
   const core = new FakeCore(projects);
@@ -130,6 +137,7 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: Setup
     files: { keep: (bytes, type) => { core.kept.push({ type, text: bytes.toString("utf8") }); return `/cache/${core.kept.length}`; } },
     store: options.store ?? new LocalStore(null, "en"),
     ...(options.startLimit !== undefined ? { startLimit: options.startLimit } : {}),
+    ...options.bridges,
     clock,
     newEpoch: () => "epoch-1",
     newId: options.newId ?? (() => `id${++ids}`),
@@ -914,6 +922,216 @@ describe("V5CoreClient", () => {
     expect(t.core.downloads).toEqual(["p1:3/0"]);
     expect(t.core.kept).toEqual([]);
     await t.client.stop();
+  });
+});
+
+/** Core v5 makes a project on `create` and takes its folder on `projectSettings {cwd}` (as its HTTP API does). */
+function making(core: FakeCore): void {
+  core.answers.create = (input) => {
+    if (input.type !== "create") return undefined;
+    core.snapshots.set(input.id, snapshotOf({ id: input.id, name: input.name, role: "project" }));
+    return { ok: true, value: null };
+  };
+  core.answers.projectSettings = (input) => {
+    if (input.type !== "projectSettings" || input.cwd === undefined) return undefined;
+    core.set(input.id, { project: { ...core.snapshots.get(input.id)!.project, cwd: input.cwd } });
+    return { ok: true, value: null };
+  };
+}
+
+const BUILTINS: BuiltinScan = {
+  plugins: [
+    { name: "botling.report", title: "Report", version: "1.0.0", description: null, parts: ["claude"], permissions: [] },
+    { name: "botling.catchup", title: "Catch-up", version: "1.0.0", description: null, parts: ["host"], permissions: [] },
+  ],
+  broken: [{ folder: "botling.bad", problems: ["Its package.json is not JSON."] }],
+};
+
+const EMPTY_SKILLS: SkillsView = { skills: [], bots: [], common: [], pending: { add: [], remove: [], whenIdle: false }, running: [], max: 12, lastApplied: null };
+
+describe("V5CoreClient: plugins and settings bridges (Phase 2C)", () => {
+  it("bots.create makes one Core v5 project for a double tap, keeps its job on disk, and tells the new row", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "v5-jobs-"));
+    try {
+      const store = new LocalStore(localStoreFiles(dir), "en");
+      const t = await started(undefined, { store });
+      making(t.core);
+      await t.ask({ type: "chat.snapshot" });
+      const from = t.client.seq;
+      const [first, second] = await Promise.all([
+        t.ask({ type: "bots.create", name: "Writer", job: "Write the docs" }),
+        t.ask({ type: "bots.create", name: "writer", job: "Write the docs" }),
+      ]);
+      if (!first.ok || !second.ok) throw new Error("bots.create failed");
+      expect(second.result).toEqual(first.result);
+      const { botId } = first.result as { botId: string; created: boolean };
+      expect(first.result).toEqual({ botId, created: true });
+      expect(botId).toMatch(/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/);
+      expect(t.core.posts.filter((post) => post.type === "create")).toEqual([{ type: "create", id: botId, name: "Writer" }]);
+      expect(store.jobOf(botId)).toBe("Write the docs");
+      expect(new LocalStore(localStoreFiles(dir), "en").jobOf(botId)).toBe("Write the docs");
+      expect(ofType(t.events(), "bot.updated").filter((event) => event.bot.id === botId).at(-1)?.bot.name).toBe("Writer");
+      expectWellFormed(t.envelopes.slice(from), from);
+      // The same name later is that bot: nothing more is made.
+      expect(await t.ask({ type: "bots.create", name: "WRITER", job: "Another job" })).toMatchObject({ ok: true, result: { botId, created: false } });
+      expect(t.core.posts.filter((post) => post.type === "create")).toHaveLength(1);
+      await t.client.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("projects.add makes a project on a folder once; the same folder spelled another way is that project; a relative path makes none", async () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "v5-project-")));
+    try {
+      const folder = join(base, "Site");
+      mkdirSync(folder);
+      const t = await started();
+      making(t.core);
+      await t.ask({ type: "chat.snapshot" });
+      const added = await t.ask({ type: "projects.add", folder });
+      if (!added.ok) throw new Error(added.error.message);
+      const { botId } = added.result as { botId: string; added: boolean };
+      expect(added.result).toEqual({ botId, added: true });
+      expect(t.core.posts.filter((post) => post.type === "create" || post.type === "projectSettings")).toEqual([
+        { type: "create", id: botId, name: "Site" }, { type: "projectSettings", id: botId, cwd: folder },
+      ]);
+      expect(ofType(t.events(), "bot.updated").filter((event) => event.bot.id === botId).at(-1)?.bot.folder).toBe(folder);
+      expect(await t.ask({ type: "projects.add", folder: join(base, "Site", "..", "Site") })).toMatchObject({ ok: true, result: { botId, added: false } });
+      expect(await t.ask({ type: "projects.add", folder: "relative/Site" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+      expect(t.core.posts.filter((post) => post.type === "create")).toHaveLength(1);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("plugins: the snapshot carries the list read at start, plugins.list reads it again, Core v5's notice tells a change once", async () => {
+    const t = setup(undefined, { bridges: { builtins: () => BUILTINS } });
+    let loaded: unknown = [{ pluginId: "report", revision: "r1" }, { pluginId: "memory", revision: "r2", version: "0.1.0" }];
+    t.core.answers.plugins = () => ({ ok: true, value: loaded });
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    const snapshot = await t.ask({ type: "chat.snapshot" });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    const view = PluginsView.parse((snapshot.result as { plugins: unknown }).plugins);
+    expect(view.plugins.map((plugin) => [plugin.name, plugin.failure === null, plugin.hostState])).toEqual([
+      ["botling.report", true, "none"], ["botling.catchup", false, "failed"], ["memory", true, "none"],
+    ]);
+    expect(view.broken).toEqual(BUILTINS.broken);
+    expect(view.host).toEqual({ running: true, problem: null });
+    // Nothing is told before the first snapshot, and a list that did not change is not told either.
+    expect(t.envelopes).toEqual([]);
+    const listed = await t.ask({ type: "plugins.list" });
+    if (!listed.ok) throw new Error(listed.error.message);
+    expect(listed.result).toEqual(view);
+    expect(t.envelopes).toEqual([]);
+
+    loaded = [{ pluginId: "memory", revision: "r3" }];
+    t.core.emit({ type: "plugins" });
+    await settle();
+    t.core.emit({ type: "plugins" });
+    await settle();
+    const told = ofType(t.events(), "plugins.updated");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.plugins.plugins.find((plugin) => plugin.name === "botling.report")?.failure).toMatch(/has not loaded/);
+    expectWellFormed(t.envelopes, 0);
+    const again = await t.ask({ type: "chat.snapshot" });
+    expect(again.ok && (again.result as { plugins: unknown }).plugins).toEqual(told[0]!.plugins);
+  });
+
+  it("a plugin list Core v5 does not give keeps every built-in, each saying why it cannot run", async () => {
+    const t = setup(undefined, { bridges: { builtins: () => BUILTINS } });
+    t.core.answers.plugins = () => ({ ok: false, status: 503 });
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    const snapshot = await t.ask({ type: "chat.snapshot" });
+    const view = PluginsView.parse(snapshot.ok && (snapshot.result as { plugins: unknown }).plugins);
+    expect(view.plugins.map((plugin) => plugin.name)).toEqual(["botling.report", "botling.catchup"]);
+    expect(view.plugins.every((plugin) => plugin.failure?.includes("Core v5 answered 503"))).toBe(true);
+    expect(view.host.running).toBe(false);
+  });
+
+  it("finds the build's built-in plugins (BOTLING_BUILTIN_PLUGINS when absolute) and reads them once", () => {
+    expect(builtinPluginsDir({ env: {}, out: "/app/out" })).toBe("/app/out/builtin-plugins");
+    expect(builtinPluginsDir({ env: {}, out: "/app/out", resources: "/App/Resources" })).toBe("/App/Resources/builtin-plugins");
+    expect(builtinPluginsDir({ env: { BOTLING_BUILTIN_PLUGINS: "/x/plugins" }, out: "/app/out" })).toBe("/x/plugins");
+    expect(builtinPluginsDir({ env: { BOTLING_BUILTIN_PLUGINS: "relative" }, out: "/app/out" })).toBe("/app/out/builtin-plugins");
+    let reads = 0;
+    const once = builtinsOnce("/x", (dir) => { reads += 1; return { plugins: [], broken: [{ folder: dir, problems: ["unreadable"] }] }; });
+    expect(once()).toBe(once());
+    expect(reads).toBe(1);
+  });
+
+  it("bot.configure: worker choices go to Core v5's worker default, engine choices stay here, and the answer merges both", async () => {
+    const t = await started();
+    t.core.answers.workerDefaults = (input) => {
+      if (input.type !== "workerDefaults") return undefined;
+      t.core.set(input.id, { project: { ...t.core.snapshots.get(input.id)!.project, ...input.patch } });
+      return { ok: true, value: null };
+    };
+    const response = await t.ask({ type: "bot.configure", botId: "p1", model: "claude-opus-4-1", subagentModel: "claude-sonnet-4-5", subagentEffort: "high" });
+    if (!response.ok) throw new Error(response.error.message);
+    expect(BotSettingsView.parse(response.result)).toMatchObject({
+      botId: "p1", model: "claude-opus-4-1", subagentModel: "claude-sonnet-4-5", subagentEffort: "high", codexWorkers: null, agyWorkerModel: null,
+    });
+    expect(t.core.posts.filter((post) => post.type === "workerDefaults")).toEqual([
+      { type: "workerDefaults", id: "p1", patch: { defaultWorkerEngine: "claude", defaultWorkerModel: "claude-sonnet-4-5", defaultWorkerEffort: "high" } },
+    ]);
+    expect(await t.ask({ type: "bot.settings", botId: "p1" })).toMatchObject({
+      ok: true, result: { model: "claude-opus-4-1", subagentModel: "claude-sonnet-4-5", subagentEffort: "high" },
+    });
+
+    // Two engines' workers at once: refused before anything is sent, and the engine choice is not kept either.
+    expect(await t.ask({ type: "bot.configure", botId: "p1", model: "claude-haiku-4-5", subagentModel: "claude-sonnet-4-5", agyWorkerModel: "gemini-3-pro" }))
+      .toMatchObject({ ok: false, error: { code: "bad_request" } });
+    // Core v5 refuses the change: the engine choice stays as it was.
+    t.core.answers.workerDefaults = () => ({ ok: false, status: 409 });
+    expect(await t.ask({ type: "bot.configure", botId: "p1", model: "claude-haiku-4-5", subagentEffort: "low" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(t.core.posts.filter((post) => post.type === "workerDefaults")).toHaveLength(2);
+    expect(await t.ask({ type: "bot.settings", botId: "p1" })).toMatchObject({ ok: true, result: { model: "claude-opus-4-1", subagentEffort: "high" } });
+  });
+
+  it("engineDefaults.applyAll writes the app's defaults into every bot's choices; a row whose heads change is told", async () => {
+    const store = new LocalStore(null, "en");
+    store.set({ key: "defaultEngines", value: ["claude", "codex"] });
+    store.set({ key: "defaultPrimaryEngine", value: "codex" });
+    store.set({ key: "defaultEngineModel", value: { engine: "codex", model: "gpt-5" } });
+    store.setChoices("p1", { primary: "claude", model: "claude-opus-4-1" });
+    const t = await started(undefined, { store });
+    await t.ask({ type: "chat.snapshot" });
+    const from = t.client.seq;
+    expect(await t.ask({ type: "engineDefaults.applyAll", confirmed: true })).toMatchObject({ ok: true, result: { applied: 4, failed: [] } });
+    expect(store.choicesOf("p1")).toMatchObject({ primary: "codex", codexModel: "gpt-5", model: null });
+    expect(store.choicesOf("main")).toMatchObject({ primary: "codex", codexModel: "gpt-5" });
+    const rows = ofType(t.events(), "bot.updated");
+    expect(rows.map((event) => [event.bot.id, event.bot.heads])).toEqual([["p1", ["codex"]]]);
+    expectWellFormed(t.envelopes.slice(from), from);
+  });
+
+  it("skills.view and doctor answer from the services the window gave; doctor.run tells doctor.updated", async () => {
+    const idle: DoctorView = { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false };
+    let seen: string[] = [];
+    const t = await started(undefined, { bridges: {
+      doctor: (changed) => ({
+        view: () => idle,
+        run: async (includeLatest) => { const next = { ...idle, checkedAt: 5, includedLatest: includeLatest }; changed(next); return next; },
+      }),
+      skills: (bots) => ({ readView: async () => { seen = bots().map((bot) => `${bot.id}:${bot.role}:${bot.folder}`); return EMPTY_SKILLS; } }),
+    } });
+    await t.ask({ type: "chat.snapshot" });
+    const skills = await t.ask({ type: "skills.view" });
+    expect(skills.ok && SkillsView.parse(skills.result)).toEqual(EMPTY_SKILLS);
+    expect(seen).toEqual(["main:main:", "maintainer:manager:", "p1:manager:/work/alpha", "p2:manager:/work/beta"]);
+    expect(await t.ask({ type: "doctor.view" })).toMatchObject({ ok: true, result: idle });
+    const ran = await t.ask({ type: "doctor.run", includeLatest: true });
+    expect(ran.ok && DoctorView.parse(ran.result).includedLatest).toBe(true);
+    expect(ofType(t.events(), "doctor.updated").map((event) => event.doctor.checkedAt)).toEqual([5]);
+
+    // A window given no Skills service says so instead of an empty list.
+    const bare = await started();
+    expect(await bare.ask({ type: "skills.view" })).toMatchObject({ ok: false, error: { code: "internal", message: expect.stringContaining("not set up") } });
   });
 });
 

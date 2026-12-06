@@ -3,13 +3,15 @@
 // Core v5 HTTP calls over its Unix socket (`PilotSocket`, through `pilotConnections`), and Core v5's change notices become
 // contract events: each `changed{projectIds}` (merged for 50 ms) re-reads those projects' snapshots and `sync.ts` turns
 // the differences into events, numbered under one epoch and checked by `mirror.ts`. Live frames (`/api/events?live=1`)
-// stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`).
+// stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`). The plugin list (`PluginsBridge`,
+// read at start, on Core v5's `plugins` notice and for `plugins.list`) and the project and local settings commands
+// (`SettingsBridgeHost`, one per client) are wired here too.
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import {
   errorResponse, okResponse,
-  type Command, type CommandType, type EventEnvelope, type ResponseEnvelope, type ResultOf, type WireError,
+  type Command, type CommandType, type DoctorView, type Event, type EventEnvelope, type ResponseEnvelope, type ResultOf, type WireError,
 } from "../../contract";
 import type { PilotEvent, PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
 import type { ChatSnapshot } from "../../contract/results";
@@ -19,10 +21,15 @@ import { initialConn } from "../../fe-link/connection-state";
 import { systemClock, type Clock } from "../../fe-link/link-types";
 import { NOTICE_ID, noticeText } from "../adapter-types";
 import { errorText } from "../../core/error-text";
-import { EMPTY_PLUGINS, EMPTY_WAITING, answerCommand, readRoutines, type Answer, type CommandHost } from "./commands";
+import { Doctor, DoctorModel } from "../../core/doctor";
+import type { SkillsBotRow, SkillsService } from "../../core/skills-service";
+import { EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./commands";
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
+import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
+import { readRoutines } from "./routines";
+import type { SettingsBridgeHost } from "./settings-bridge";
 import { BotTrack, type SyncHost } from "./sync";
 
 /** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
@@ -59,7 +66,15 @@ export interface V5CoreClientOptions {
   noticeDelayMs?: number;
   /** Most projects whose snapshots are read at start (default 64; the rest when they change). */
   startLimit?: number;
+  /** The build's v3 built-in plugins (`readBuiltinPlugins`); absent: none. */
+  builtins?: () => BuiltinScan;
+  /** v3's machine check (Settings → Doctor), told `changed` as it runs; absent: v3's own `DoctorModel`. */
+  doctor?: (changed: (view: DoctorView) => void) => Readonly<Pick<DoctorModel, "view" | "run">>;
+  /** v3's Settings → Skills over these bots; absent: `skills.view` says it is not set up. */
+  skills?: (bots: () => readonly SkillsBotRow[]) => Readonly<Pick<SkillsService, "readView">>;
 }
+
+const NO_BUILTINS: BuiltinScan = { plugins: [], broken: [] };
 
 const TERMINAL = new Set(["completed", "failed", "interrupted"]);
 const TURN_WAIT_MS = 10 * 60_000;
@@ -93,6 +108,9 @@ export class V5CoreClient implements CoreClientLike {
   private readonly sync: SyncHost;
   /** Bots whose routines were listed here: read again after each change, `routines.updated` when they differ. */
   private readonly routineBots = new Map<string, { told: string; running: boolean; again: boolean }>();
+  private readonly plugins: PluginsBridge;
+  /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
+  private readonly settingsHost: SettingsBridgeHost;
 
   constructor(private readonly options: V5CoreClientOptions) {
     this.clock = options.clock ?? systemClock;
@@ -104,6 +122,31 @@ export class V5CoreClient implements CoreClientLike {
       shown: () => this.shown,
       now: () => new Date(this.clock.now()).toISOString(),
       nowMs: () => this.clock.now(),
+    };
+    // Before the first snapshot the window holds no epoch: the snapshot carries the view, so nothing is told until then.
+    const tell = (event: Event) => { if (this.mirror.served) this.mirror.emit(event); };
+    const doctorChanged = (doctor: DoctorView) => tell({ type: "doctor.updated", doctor });
+    this.plugins = new PluginsBridge({ post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell });
+    const store = options.store;
+    this.settingsHost = {
+      post: (input) => this.post(input),
+      store,
+      projects: () => [...this.tracks.values()].map((track) => ({ project: track.project, working: track.working })),
+      refresh: () => this.refreshList(),
+      // Its engine choices changed here (`engineDefaults.applyAll`): its heads follow them, then its row is told.
+      tellRow: (botId) => {
+        const track = this.tracks.get(botId);
+        if (!track) return;
+        track.heads = [store.primaryOf(botId).engine];
+        track.tellRow(this.sync);
+      },
+      keepJob: (botId, job) => {
+        try { store.keepJob(botId, job); } catch (error) {
+          options.audit(`v5 adapter kept the job of ${JSON.stringify(botId)} only until the window closes: ${errorText(error)}`);
+        }
+      },
+      doctor: options.doctor?.(doctorChanged) ?? new DoctorModel(new Doctor(), doctorChanged),
+      skills: options.skills?.(() => this.skillBots()) ?? { readView: () => Promise.reject(new Error("Skills are not set up in this window.")) },
     };
   }
 
@@ -161,6 +204,14 @@ export class V5CoreClient implements CoreClientLike {
     this.options.audit("release announcement not passed on (Core v5 adapter)");
   }
 
+  /** The bots as Settings → Skills knows them (their rows: role, folder, parent). */
+  private skillBots(): SkillsBotRow[] {
+    return [...this.tracks.values()].map((track) => {
+      const row = track.view();
+      return { id: row.id, name: row.name, folder: row.folder, parent: row.parent ?? null, role: row.role, working: track.working };
+    });
+  }
+
   /** For tests and diagnostics. */
   get epoch(): string { return this.mirror.epoch; }
   get seq(): number { return this.mirror.seq; }
@@ -210,6 +261,8 @@ export class V5CoreClient implements CoreClientLike {
         if (state) state.told = JSON.stringify(view);
         else this.routineBots.set(botId, { told: JSON.stringify(view), running: false, again: false });
       },
+      settings: this.settingsHost,
+      plugins: this.plugins,
     };
     return answerCommand(cmd, host);
   }
@@ -231,7 +284,7 @@ export class V5CoreClient implements CoreClientLike {
     const chat = id !== undefined ? this.mirror.chats.get(id) : undefined;
     const result: ResultOf<"chat.snapshot"> = {
       epoch: this.mirror.epoch, seq: this.mirror.seq, bots: this.mirror.bots, imported: null,
-      chat: chat ? chatSnapshot(chat) : null, components: {}, plugins: EMPTY_PLUGINS, settings: this.options.store.settings(), waiting: EMPTY_WAITING,
+      chat: chat ? chatSnapshot(chat) : null, components: {}, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
     };
     return { ok: true, result };
   }
@@ -300,8 +353,9 @@ export class V5CoreClient implements CoreClientLike {
       for (const done of [...this.readyWaiters]) done(true);
       if (!this.everReady) {
         this.everReady = true;
-        this.loading = this.loadAll().finally(() => { this.loading = null; });
+        this.loading = Promise.all([this.loadAll(), this.readPlugins()]).then(() => undefined).finally(() => { this.loading = null; });
       } else {
+        void this.readPlugins();
         // Back after a loss: everything may have moved meanwhile; the snapshots tell what (events, same epoch).
         this.listDirty = true;
         for (const id of this.tracks.keys()) this.dirty.add(id);
@@ -326,8 +380,14 @@ export class V5CoreClient implements CoreClientLike {
       this.listDirty = true;
       for (const id of this.tracks.keys()) this.dirty.add(id);
       this.scheduleMerge();
+      return;
     }
-    // `plugins`: the plugin list is Phase 1.6.
+    if (event.type === "plugins") void this.readPlugins();
+  }
+
+  /** Core v5's plugins again (`plugins.updated` when the view changed); a failed read is only logged. */
+  private async readPlugins(): Promise<void> {
+    try { await this.plugins.changed(); } catch (error) { this.options.audit(`Core v5 plugins not read: ${errorText(error)}`); }
   }
 
   private scheduleMerge(): void {
