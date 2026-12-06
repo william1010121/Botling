@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
+  type RefObject } from "react";
 import { framePinTextFits, pilotEngineModels, pilotComposerEngines, type pilotEngines, type PilotEffort, type PilotEngineModel, type PilotSnapshot } from "../../contract/pilot";
 import { Icon, type IconName } from "../icons";
-import { EFFORTS, Segmented } from "../settings-controls";
+import { EFFORTS } from "../settings-controls";
 import { usePilotActions } from "./actions";
 
 // The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
@@ -23,7 +24,9 @@ export function EngineMark({ engine, size = 14 }: { engine: Engine; size?: numbe
 }
 
 /** An engine's mark in a ring that fills with how much of its limit is used (the real app's usage ring); a dashed ring: no reading yet. */
-export function UsageRing({ engine, used, size = 38 }: { engine: Engine; used?: number; size?: number }) {
+export function UsageRing({ engine, used, size = 22, percent: showPercent = false }: {
+  engine: Engine; used?: number; size?: number; percent?: boolean;
+}) {
   const r = 17, c = 2 * Math.PI * r;
   const percent = used === undefined ? undefined : Math.round(used * 100);
   return <span className="usage-ring" data-engine={engine} data-known={used !== undefined} style={{ width: size, height: size }}>
@@ -31,12 +34,18 @@ export function UsageRing({ engine, used, size = 38 }: { engine: Engine; used?: 
       <circle className="track" cx="20" cy="20" r={r} />
       {used !== undefined && <circle className="arc" cx="20" cy="20" r={r} strokeDasharray={`${c * used} ${c}`} />}
     </svg>
-    <EngineMark engine={engine} size={Math.round(size * .4)} />
-    {percent !== undefined && <b>{percent}%</b>}
+    <EngineMark engine={engine} size={Math.max(9, Math.round(size * .5))} />
+    {showPercent && percent !== undefined && <b>{percent}%</b>}
   </span>;
 }
 
 export type EngineSelection = { model?: PilotEngineModel; effort?: PilotEffort };
+
+/** The reasoning levels in the page's language (the shared EFFORTS keep the English labels for the v3 settings). */
+const effortWords: Record<PilotEffort, string> = { low: "低", medium: "中", high: "高", xhigh: "極高", max: "最高" };
+export const effortLabel = (effort?: PilotEffort | null) => effort ? effortWords[effort] : undefined;
+export const localEfforts = <T extends { id: PilotEffort }>(levels: readonly T[]) =>
+  levels.map(({ id }) => ({ id, label: effortWords[id] }));
 
 export function useEngineModels(engine: ComposerEngine | undefined, online: boolean) {
   const { post } = usePilotActions();
@@ -60,25 +69,25 @@ export function useEngineModels(engine: ComposerEngine | undefined, online: bool
   return { rows: catalog?.engine === engine ? catalog?.rows : undefined, unavailable, retry: () => retry(attempt + 1) };
 }
 
-export function EngineOptions({ engine, choice, choose, online, id, inline = false }: {
-  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void;
-  online: boolean; id?: string; inline?: boolean;
+/** An engine's models as a list and its reasoning level as a dropdown (UI-03: the current value and ▾). */
+export function EngineOptions({ engine, choice, choose, online }: {
+  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void; online: boolean;
 }) {
   const { rows, unavailable, retry } = useEngineModels(engine, online);
   const selected = rows?.find(({ id }) => id === choice?.model?.id) ?? choice?.model;
   const models = rows ?? [];
   const options = selected && !models.some(({ id }) => id === selected.id) ? [selected, ...models] : models;
   const levels = EFFORTS.filter(({ id }) => selected?.efforts.includes(id) && (id !== "max" || engine === "claude"));
+  const effort = levels.some(({ id }) => id === choice?.effort) ? choice?.effort : undefined;
   function modelButton(label: string, model?: PilotEngineModel) {
     const checked = model?.id === selected?.id;
-    const effort = checked && levels.some(({ id }) => id === choice?.effort) ? choice?.effort : undefined;
+    const kept = checked ? effort : undefined;
     return <button key={model?.id ?? ""} type="button" role="radio" aria-checked={checked}
-      onClick={() => choose({ model, effort })}>
+      onClick={() => choose({ model, effort: kept })}>
       <span title={label}>{label}</span>{checked && <Icon name="check" size={13} />}
     </button>;
   }
-  return <div id={id} className={"cx-menu cx-engine-menu" + (inline ? " inline" : "")} role="group" aria-label={engineNames[engine] + " 模型設定"}>
-    {!inline && <div className="cx-menu-head"><EngineMark engine={engine} />{engineNames[engine]}</div>}
+  return <div className="cx-engine-options" role="group" aria-label={engineNames[engine] + " 模型設定"}>
     <div className="cx-model-list" role="radiogroup" aria-label="模型">
       {modelButton("預設模型")}
       {options.map((model) => modelButton(model.name, model))}
@@ -88,24 +97,23 @@ export function EngineOptions({ engine, choice, choose, online, id, inline = fal
       {online && (unavailable || rows?.length === 0) && <button type="button" aria-label="重試載入模型"
         title="重試載入模型" onClick={retry}><Icon name="refresh" size={13} /></button>}
     </div>}
-    {levels.length > 0 && <div className="cx-effort">
-      <div className="cx-menu-head">推理強度</div>
-      <Segmented<PilotEffort | ""> label="推理強度" options={[{ id: "", label: "預設" }, ...levels]}
-        value={levels.some(({ id }) => id === choice?.effort) ? choice?.effort ?? "" : ""}
-        onChange={(id) => choose({ model: selected, effort: id || undefined })} />
-    </div>}
+    {levels.length > 0 && <label className="cx-effort">
+      <span>推理強度</span>
+      <span className="select-compact">
+        <select aria-label="推理強度" value={effort ?? ""}
+          onChange={(event) => choose({ model: selected, effort: levels.find(({ id }) => id === event.target.value)?.id })}>
+          <option value="">預設</option>
+          {localEfforts(levels).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select><Icon name="chevronDown" size={11} />
+      </span>
+    </label>}
   </div>;
 }
 
-export function EngineRings({ engine, picker, usage, choice, disabled, online, dispatch, open, close, choose }: {
-  engine?: ComposerEngine; picker?: ComposerEngine; usage?: PilotSnapshot["engineUsage"]; choice?: EngineSelection;
-  disabled: boolean; online: boolean; dispatch: boolean; open(engine: ComposerEngine): void; close(): void;
-  choose(engine: ComposerEngine, selection: EngineSelection): void;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const id = useId();
+/** Close a popover on a press outside `root` or on Escape (which then returns focus to the popover's trigger). */
+export function useDismiss(open: boolean, root: RefObject<HTMLElement | null>, close: () => void) {
   useEffect(() => {
-    if (!picker) return;
+    if (!open) return;
     const onOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) close();
     };
@@ -122,24 +130,51 @@ export function EngineRings({ engine, picker, usage, choice, disabled, online, d
       document.removeEventListener("pointerdown", onOutside);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [picker, close]);
+  }, [open, root, close]);
+}
 
-  const effort = EFFORTS.find(({ id }) => id === choice?.effort)?.label;
-  return <div ref={root} className="cx-engines" role="group" aria-label="引擎">
-    {pilotComposerEngines.map((name, index) => {
-      const used = usage?.[name];
-      const title = used === undefined ? "尚無用量資料" : "已用 " + Math.round(used * 100) + "%";
-      return <button type="button" key={name} className="cx-engine" data-engine={name} aria-pressed={engine === name}
-        aria-expanded={picker === name} aria-controls={picker === name ? id : undefined} disabled={disabled}
-        aria-label={engineNames[name]} title={`${engineNames[name]}：${title}${dispatch ? `（⌥${index + 1}）` : ""}`}
-        onClick={() => open(name)}><UsageRing engine={name} used={used} /></button>;
-    })}
-    {engine && <button type="button" className="cx-tool cx-engine-current" disabled={disabled} aria-expanded={picker === engine}
-      aria-controls={picker === engine ? id : undefined} onClick={() => open(engine)}>
-      <span>{choice?.model?.name ?? "預設模型"}{effort && " · " + effort}</span><Icon name="chevronDown" size={11} />
-    </button>}
-    {picker && <EngineOptions key={picker} engine={picker} id={id} choice={choice} online={online}
-      choose={(value) => choose(picker, value)} />}
+/**
+ * One 32 px button for the engine that answers (its mark in its usage ring, the model and level), opening one menu: the three
+ * engines with their usage, then the chosen engine's models and level. Every engine stays one click away (UI-04).
+ */
+export function EnginePicker({ engine, usage, choice, disabled, online, dispatch, open, setOpen, pick, choose }: {
+  engine?: ComposerEngine; usage?: PilotSnapshot["engineUsage"]; choice?: EngineSelection;
+  disabled: boolean; online: boolean; dispatch: boolean; open: boolean; setOpen(open: boolean): void;
+  pick(engine: ComposerEngine): void; choose(engine: ComposerEngine, selection: EngineSelection): void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  useDismiss(open, root, close);
+  const level = effortLabel(choice?.effort);
+  const used = engine && usage?.[engine];
+  const summary = engine ? `${engineNames[engine]}：${used === undefined ? "尚無用量資料" : "已用 " + Math.round(used * 100) + "%"}` : "Core 預設引擎";
+  return <div ref={root} className="cx-engines">
+    <button type="button" className="cx-engine-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
+      aria-controls={open ? id : undefined} aria-label="引擎與模型" title={summary} onClick={() => setOpen(!open)}>
+      {engine ? <UsageRing engine={engine} used={used} /> : <span className="cx-engine-auto"><Icon name="sparkles" size={13} /></span>}
+      <span className="cx-engine-label">{engine ? choice?.model?.name ?? "預設模型" : "預設引擎"}{level && " · " + level}</span>
+      <Icon name="chevronDown" size={11} />
+    </button>
+    {open && <div id={id} className="cx-menu cx-engine-menu" role="dialog" aria-label="引擎與模型">
+      <div className="cx-menu-head">引擎{dispatch && <span className="cx-menu-hint">⌥1–⌥3</span>}</div>
+      <div className="cx-engine-list" role="group" aria-label="引擎">
+        {pilotComposerEngines.map((name, index) => {
+          const value = usage?.[name];
+          const words = value === undefined ? "尚無用量資料" : "已用 " + Math.round(value * 100) + "%";
+          return <button type="button" key={name} className="cx-engine" data-engine={name} aria-pressed={engine === name}
+            aria-label={engineNames[name]} title={`${engineNames[name]}：${words}${dispatch ? `（⌥${index + 1}）` : ""}`}
+            onClick={() => pick(name)}>
+            <UsageRing engine={name} used={value} />
+            <span className="cx-engine-name">{engineNames[name]}</span>
+            <span className="cx-engine-usage">{value === undefined ? "—" : Math.round(value * 100) + "%"}</span>
+          </button>;
+        })}
+      </div>
+      {engine ? <EngineOptions key={engine} engine={engine} choice={choice} online={online}
+        choose={(value) => choose(engine, value)} />
+        : <p className="cx-menu-note">選一個引擎即可指定模型與推理強度；不選時由 Core 決定。</p>}
+    </div>}
   </div>;
 }
 
@@ -152,7 +187,7 @@ export interface DockPin {
 /** A pin contribution a plugin offers: `create` saves a text pin and answers an error message, or nothing when it worked. */
 export interface PinKind { id: string; title: string; create(text: string): Promise<string | undefined> }
 
-export interface PinUi { open: readonly string[]; folded: readonly string[] }
+export interface PinUi { open: readonly string[]; folded: readonly string[]; /** The "pin a card" menu is open. */ adding?: boolean }
 export const noPinUi: PinUi = { open: [], folded: [] };
 /** One card floats open at a time: opening another closes the one before. */
 export const maxOpenPins = 1;
@@ -167,19 +202,16 @@ export function closePin(ui: PinUi, key: string): PinUi {
 export function foldPin(ui: PinUi, key: string): PinUi {
   return { ...ui, folded: ui.folded.includes(key) ? ui.folded.filter((item) => item !== key) : [...ui.folded, key] };
 }
+/** Open or close the "pin a card" menu; opening it puts the open card away (both float in the same place). */
+export function addingPin(ui: PinUi, adding: boolean): PinUi {
+  return adding ? { ...ui, open: [], adding } : { open: ui.open, folded: ui.folded };
+}
 
-/** Click a chip to open one card above the row. The page holds the open card across Surfaces. */
-export function PinDock({ pins, kinds, ui, change, remove, online }: {
-  pins: readonly DockPin[]; kinds: readonly PinKind[]; ui: PinUi; change: (next: PinUi) => void;
-  /** Takes a plugin pin down; answers an error message, or nothing when it worked. */
-  remove(pin: DockPin): Promise<string | undefined>; online: boolean;
-}) {
-  const [adding, setAdding] = useState(false);
+function PinAddMenu({ kinds, online, close }: { kinds: readonly PinKind[]; online: boolean; close(): void }) {
   const [kind, setKind] = useState<string>();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const closeMenu = () => { setAdding(false); setKind(undefined); setDraft(""); setProblem(undefined); };
   const chosen = kinds.find((item) => item.id === kind);
   const pinText = draft.trim();
   const pinTooLarge = !framePinTextFits(pinText);
@@ -190,8 +222,49 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
     const error = await chosen.create(pinText);
     setBusy(false);
     if (error) setProblem(error);
-    else closeMenu();
+    else close();
   }
+  return <div className="cx-menu cx-pin-menu" role="menu" aria-label="釘選卡片">
+    {chosen ? <>
+      <div className="cx-menu-head"><Icon name="pin" size={13} />{chosen.title}</div>
+      <textarea autoFocus rows={3} maxLength={1024} value={draft} placeholder="要釘選的內容" aria-label="要釘選的內容"
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }} />
+      <div className="cx-menu-row">
+        <button type="button" className="cx-menu-back" aria-label="返回" title="返回" onClick={() => { setKind(undefined); setProblem(undefined); }}>
+          <Icon name="chevronLeft" size={13} /></button>
+        <span className="grow" />
+        <button type="button" className="cx-menu-save" disabled={!online || busy || !pinText || pinTooLarge}
+          aria-label="釘選" title="釘選（⌘↩）"
+          onClick={() => void save()}><Icon name="pin" size={13} />釘選</button>
+      </div>
+    </> : <>
+      <div className="cx-menu-head">可釘選的卡片</div>
+      {kinds.length ? kinds.map((item) => <button type="button" role="menuitem" key={item.id} disabled={!online}
+        onClick={() => { setKind(item.id); setProblem(undefined); }}>{item.title}</button>)
+        : <p className="cx-menu-note">還沒有外掛提供可釘選的卡片。</p>}
+    </>}
+    {menuProblem && <p className="cx-menu-note bad" role="alert">{menuProblem}</p>}
+  </div>;
+}
+
+/** The icon on the composer's toolbar (and the floor row) that opens the "pin a card" menu. */
+export function PinAddTool({ ui, change }: { ui: PinUi; change: (next: PinUi) => void }) {
+  return <button type="button" className={"cx-tool" + (ui.adding ? " on" : "")} aria-expanded={!!ui.adding}
+    aria-label="釘選卡片" title="釘選卡片" onClick={() => change(addingPin(ui, !ui.adding))}><Icon name="pin" size={14} /></button>;
+}
+
+/**
+ * The pinned cards: a row of chips inside the composer's card (none, no row: it takes no room), the one open card floating
+ * above the composer, and the "pin a card" menu `PinAddTool` opens. The page holds the open card across Surfaces.
+ */
+export function PinDock({ pins, kinds, ui, change, remove, online }: {
+  pins: readonly DockPin[]; kinds: readonly PinKind[]; ui: PinUi; change: (next: PinUi) => void;
+  /** Takes a plugin pin down; answers an error message, or nothing when it worked. */
+  remove(pin: DockPin): Promise<string | undefined>; online: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
   async function unpin(pin: DockPin) {
     if (busy) return;
     setBusy(true);
@@ -202,10 +275,10 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
   }
   const shown = ui.open.flatMap((key) => pins.find((pin) => pin.key === key) ?? []);
   useEffect(() => {
-    if (!shown.length && !adding) return;
+    if (!shown.length && !ui.adding) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (adding) closeMenu();
+      if (ui.adding) change(addingPin(ui, false));
       else change(closePin(ui, shown.at(-1)!.key));
     };
     document.addEventListener("keydown", onKey);
@@ -215,9 +288,10 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
   const rest = pins.filter((pin) => !pin.key.startsWith("sys:"));
   const chip = (pin: DockPin) => <button type="button" key={pin.key} className={"cx-chip" + (ui.open.includes(pin.key) ? " on" : "")}
     data-tone={pin.tone} aria-expanded={ui.open.includes(pin.key)} title={pin.title + "：" + pin.label} aria-label={pin.title + "：" + pin.label}
-    onClick={() => { closeMenu(); change(togglePin(ui, pin.key)); }}>
-    {pin.spin ? <i className="cx-spin" /> : <span className="cx-chip-icon"><Icon name={pin.icon} size={14} />{pin.tone && <i className="cx-chip-dot" />}</span>}
+    onClick={() => change(togglePin(ui, pin.key))}>
+    {pin.spin ? <i className="cx-spin" /> : <span className="cx-chip-icon"><Icon name={pin.icon} size={13} />{pin.tone && <i className="cx-chip-dot" />}</span>}
     <span className="cx-chip-text">{pin.label}</span></button>;
+  if (!pins.length && !ui.adding && !problem) return null;
   return <div className="cx-dock">
     {shown.length > 0 && <div className="cx-sheets">
       {shown.map((pin) => {
@@ -235,43 +309,18 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
         </section>;
       })}
     </div>}
-    <div className="cx-pins" role="toolbar" aria-label="釘選的卡片">
-      {lead.map(chip)}
-      {lead.length > 0 && rest.length > 0 && <span className="cx-div" />}
-      {rest.map(chip)}
-      <span className="cx-add">
-        <button type="button" className={"cx-chip add" + (adding ? " on" : "")} aria-expanded={adding}
-          aria-label="釘選卡片" title="釘選卡片" onClick={() => adding ? closeMenu() : setAdding(true)}>
-          <Icon name="plus" size={14} />{pins.length === 0 && <span className="cx-chip-text">釘選卡片</span>}</button>
-        {adding && <div className="cx-menu" role="menu">
-          {chosen ? <>
-            <div className="cx-menu-head"><Icon name="pin" size={13} />{chosen.title}</div>
-            <textarea autoFocus rows={3} maxLength={1024} value={draft} placeholder="要釘選的內容" aria-label="要釘選的內容"
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }} />
-            <div className="cx-menu-row">
-              <button type="button" className="cx-menu-back" aria-label="返回" title="返回" onClick={() => { setKind(undefined); setProblem(undefined); }}>
-                <Icon name="chevronLeft" size={13} /></button>
-              <span className="grow" />
-              <button type="button" className="cx-menu-save" disabled={!online || busy || !pinText || pinTooLarge}
-                aria-label="釘選" title="釘選（⌘↩）"
-                onClick={() => void save()}><Icon name="pin" size={13} />釘選</button>
-            </div>
-          </> : <>
-            <div className="cx-menu-head">可釘選的卡片</div>
-            {kinds.length ? kinds.map((item) => <button type="button" role="menuitem" key={item.id} disabled={!online}
-              onClick={() => { setKind(item.id); setProblem(undefined); }}>{item.title}</button>)
-              : <p className="cx-menu-note">還沒有外掛提供可釘選的卡片。</p>}
-          </>}
-          {menuProblem && <p className="cx-menu-note bad" role="alert">{menuProblem}</p>}
-        </div>}
-      </span>
-      {!adding && problem && <span className="cx-pin-problem" role="alert">{problem}</span>}
-    </div>
+    {ui.adding && <PinAddMenu kinds={kinds} online={online} close={() => change(addingPin(ui, false))} />}
+    {(pins.length > 0 || problem) && <div className="cx-pins-row">
+      {pins.length > 0 && <div className="cx-pins" role="toolbar" aria-label="釘選的卡片">
+        {lead.map(chip)}
+        {lead.length > 0 && rest.length > 0 && <span className="cx-div" />}
+        {rest.map(chip)}
+      </div>}
+      {problem && <span className="cx-pin-problem" role="alert">{problem}</span>}
+    </div>}
   </div>;
 }
 
-/** The reference composer: a light tray holding the status strip and a white input card with its toolbar. */
 /** Request the same form submit the send button uses, once IME selection has finished. */
 export function sendOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>, composing: boolean) {
   if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
@@ -281,25 +330,27 @@ export function sendOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>, comp
   return true;
 }
 
-export function ComposerShell({ strip, onSubmit, children, tools, hint, error, send }: {
+/**
+ * The input box, one layer as the real app's `.composer` (Web/src/chat/02-composer-and-work.css): the pinned chips on top, the
+ * text, then the toolbar with the send button. What floats above it (an open pin, a menu) is placed against this box.
+ */
+export function ComposerShell({ strip, onSubmit, children, tools, hint, error, send, mode }: {
   strip?: ReactNode; onSubmit: (event: FormEvent) => void; children: ReactNode; tools?: ReactNode; hint?: ReactNode;
-  error?: ReactNode; send: ReactNode;
+  error?: ReactNode; send: ReactNode; mode?: "dispatch";
 }) {
-  return <form className="cx" onSubmit={onSubmit}>
+  return <form className={"cx" + (mode ? " " + mode : "")} onSubmit={onSubmit}>
     {strip}
-    <div className="cx-card">
-      {children}
-      <div className="cx-bar">
-        {tools}
-        <span className="grow" />
-        {error}
-        {hint && <span className="cx-hint">{hint}</span>}
-        {send}
-      </div>
+    <div className="cx-input">{children}</div>
+    <div className="cx-bar">
+      {tools}
+      <span className="grow" />
+      {error}
+      {hint && <span className="cx-hint">{hint}</span>}
+      {send}
     </div>
   </form>;
 }
 
 export function SendButton({ label, icon, disabled }: { label: string; icon: "arrowUp" | "refresh" | "workflow"; disabled: boolean }) {
-  return <button className="cx-send" aria-label={label} title={label} disabled={disabled}><Icon name={icon} size={15} /></button>;
+  return <button className="cx-send" aria-label={label} title={label} disabled={disabled}><Icon name={icon} size={16} /></button>;
 }

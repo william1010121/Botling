@@ -75,12 +75,14 @@ function SurfaceContent({ entry, route, connection, plugins, open, thread, setTh
   </>;
 }
 
-export function SurfaceShell({ route, connection, surfaces, plugins, navigate, floor, approvals, permissions, children }: {
+export function SurfaceShell({ route, connection, surfaces, plugins, navigate, floor, approvals, permissions, lead, trail, children }: {
   route: SurfaceRoute; connection: SurfaceConnection; surfaces: boolean; plugins: PilotPlugin[];
   navigate(route: SurfaceRoute): void;
   approvals: PilotSnapshot["approvals"]; permissions: PilotSnapshot["permissions"];
   /** Shown under every page except Chat (whose composer carries it): the project's pin row. */
   floor?: ReactNode;
+  /** The top bar's left (the project's face and name) and right end (the page's own icons, after this shell's). */
+  lead?: ReactNode; trail?: ReactNode;
   children(duel: { enabled: boolean; open(target: PilotTarget): void }): ReactNode;
 }) {
   const { post } = usePilotActions();
@@ -140,15 +142,19 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
 
   function tabButton(id: string, title = surfaceTitles.get(id) ?? id, icon = surfaceIcons.get(id) ?? (id === noteSurface ? "doc" : "grid")) {
     return <button key={id} type="button" aria-pressed={id === surfaceId} title={title} aria-label={title}
-      onClick={() => switchTab(id)}><Icon name={icon} size={15} /><span className="tab-label">{title}</span></button>;
+      onClick={() => switchTab(id)}><Icon name={icon} size={14} /><span className="tab-label">{title}</span></button>;
   }
 
   const crumbIcon = surfaceIcons.get(surfaceId);
+  const eventTitle = surfaceTitles.get(eventSurface)!;
+  const routinesTitle = surfaceTitles.get(routinesSurface)!;
   return <>
     <div className="surface-bar">
       <div className="surface-crumb">
+        {lead}
         {!inChat && <>
-          {crumbIcon && <Icon name={crumbIcon} size={14} />}
+          <span className="crumb-sep" aria-hidden="true">›</span>
+          {crumbIcon && <Icon name={crumbIcon} size={13} />}
           <span className="crumb-title">{surfaceTitles.get(surfaceId) ?? entry?.title ?? surfaceId}</span>
           {route.entityId && <button type="button" className="scope-chip" title="回到整個 Surface" aria-label="回到整個 Surface"
             onClick={() => void open({ surfaceId })}>
@@ -161,17 +167,18 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
         {!surfaces && noteFrame && tabButton(noteSurface, "Note", "doc")}
         {granted.map(({ surfaceId, title }) => tabButton(surfaceId,
           surfaceId === noteSurface ? "Note" : surfaceTitles.get(surfaceId) ?? title))}
-        <button type="button" aria-label="AI Event Center" title={badge > 0 ? `AI Event Center · P0 ${p0} · P1 ${p1} · P2 ${p2}` : "AI Event Center"}
+        <button type="button" aria-label={eventTitle} title={badge > 0 ? `${eventTitle} · P0 ${p0} · P1 ${p1} · P2 ${p2}` : eventTitle}
           aria-pressed={surfaceId === eventSurface} onClick={() => switchTab(eventSurface)}>
-          <Icon name="bell" size={15} /><span className="tab-label">AI Event Center</span>
+          <Icon name="bell" size={14} /><span className="tab-label">{eventTitle}</span>
           {badge > 0 && <span className="event-badge" data-level={level} aria-label={badge + " 筆待處理"}>{badge}</span>}
         </button>
-        <button type="button" aria-label="Routines" title="Routines" aria-pressed={surfaceId === routinesSurface}
-          onClick={() => switchTab(routinesSurface)}><Icon name="clock" size={15} /><span className="tab-label">Routines</span></button>
       </nav>
       <div className="surface-bar-end">
         {drawerAvailable && <button type="button" className="bar-icon" aria-label="切換 Surface 對話" title="切換 Surface 主 Bot 對話"
-          aria-expanded={thread} aria-pressed={thread} onClick={() => setThread(!thread)}><Icon name="sidebarRight" size={16} /></button>}
+          aria-expanded={thread} aria-pressed={thread} onClick={() => setThread(!thread)}><Icon name="sidebarRight" size={15} /></button>}
+        <button type="button" className="bar-icon" aria-label={routinesTitle} title={routinesTitle}
+          aria-pressed={surfaceId === routinesSurface} onClick={() => switchTab(routinesSurface)}><Icon name="clock" size={15} /></button>
+        {trail}
       </div>
     </div>
     <ErrorText status={error} />

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import MarkdownIt from "markdown-it/index.mjs";
 import type { PilotMessage } from "../../contract/pilot";
 import { parsePilotLink } from "../../contract/pilot-wire";
+import { Icon } from "../icons";
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
 markdown.validateLink = (href) => !!parsePilotLink(href);
@@ -9,7 +10,18 @@ markdown.renderer.rules.link_open = (tokens, index) => {
   const href = markdown.utils.escapeHtml(tokens[index].attrGet("href") ?? "");
   return `<a role="link" tabindex="0" data-href="${href}" title="${href}">`;
 };
-markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+// A picture is never loaded from the reply (no remote fetch from the page): it shows as a chip that opens the link outside.
+markdown.renderer.rules.image = (tokens, index) => {
+  const token = tokens[index];
+  const href = markdown.utils.escapeHtml(token.attrGet("src") ?? "");
+  const name = markdown.utils.escapeHtml(token.content || href.split(/[/?#]/).filter(Boolean).at(-1) || "圖片");
+  const icon = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+    '<path d="M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.2h.01" /></svg>';
+  return `<a role="link" tabindex="0" class="md-image" data-href="${href}" title="${href}">${icon}<span>${name}</span></a>`;
+};
+// A wide table scrolls inside its own block, never the page sideways (the real app's .table-scroll).
+markdown.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n';
+markdown.renderer.rules.table_close = () => '</table></div>\n';
 
 const fence = markdown.renderer.rules.fence!;
 markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
@@ -22,7 +34,7 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
     ${fence(tokens, index, options, env, self)}</div>\n`;
 };
 
-async function copyCode(text: string) {
+export async function copyCode(text: string) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -106,6 +118,46 @@ export function MessageText({ row }: { row: PilotMessage }) {
   </>;
 }
 
+/** The code block's copy mark (two sheets), as an element. */
+const CopyGlyph = () => <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+  strokeLinejoin="round" aria-hidden="true"><path d="M6 6h7v7H6zM10 3H3v7" /></svg>;
+
+/** The hover bar over a note's top-right corner (Web/src/chat/07-notes-board.css .message-actions): copy the whole message, quote it. */
+export function MessageActions({ text, quote, children }: { text: string; quote?(): void; children?: ReactNode }) {
+  const [copied, setCopied] = useState<boolean>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  async function copy() {
+    const ok = await copyCode(text);
+    clearTimeout(timer.current);
+    setCopied(ok);
+    timer.current = setTimeout(() => setCopied(undefined), 1600);
+  }
+  const copyLabel = copied === undefined ? "複製訊息" : copied ? "已複製" : "無法複製";
+  return <div className="note-actions" role="toolbar" aria-label="訊息操作">
+    {children}
+    {quote && <button type="button" className="bar-icon" aria-label="引用回覆" title="引用回覆" onClick={quote}>
+      <Icon name="uturn" size={13} /></button>}
+    <button type="button" className="bar-icon" aria-label="複製訊息" title={copyLabel} data-copied={copied || undefined}
+      onClick={() => void copy()}>{copied ? <Icon name="check" size={13} /> : <CopyGlyph />}</button>
+    {copied !== undefined && <span className="copy-buffer" aria-live="polite">{copyLabel}</span>}
+  </div>;
+}
+
+/** A board while its turn streams stays on its newest line, unless the reader scrolled up inside it (board-follow.ts). */
+function Board({ children, follow }: { children: ReactNode; follow: boolean }) {
+  const node = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  useLayoutEffect(() => {
+    const board = node.current;
+    if (follow && board && stuck.current) board.scrollTop = board.scrollHeight;
+  });
+  return <div ref={node} className="chat-board" onScroll={(event) => {
+    const board = event.currentTarget;
+    stuck.current = board.scrollHeight - board.clientHeight - board.scrollTop < 24;
+  }}>{children}</div>;
+}
+
 /** Group contiguous bot notes on the board beneath each user message. */
 export function ChatBoards({ rows, renderMessage, live }: {
   rows: PilotMessage[]; renderMessage(row: PilotMessage): ReactNode; live?: ReactNode;
@@ -120,10 +172,10 @@ export function ChatBoards({ rows, renderMessage, live }: {
     if (!prompt && !replies.length && !current) return null;
     return <div className="chat-turn" key={prompt?.id ?? "opening"}>
       {prompt && renderMessage(prompt)}
-      {(replies.length > 0 || current) && <div className="chat-board">
+      {(replies.length > 0 || current) && <Board follow={!!current}>
         {replies.map(renderMessage)}
         {current}
-      </div>}
+      </Board>}
     </div>;
   });
 }
