@@ -16,6 +16,7 @@ import { openDatabase } from '../src/db/init.ts'
 import { approvals, coordinatorTurns, frameRefs, messages, projects, workerCheckpoints, workers } from '../src/db/schema.ts'
 import type { EngineAdapter, SessionOptions } from '../src/engines/adapter.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
+import * as registry from '../src/engines/registry.ts'
 import { cloudflareAccess } from '../src/http/remote/access.ts'
 
 import { AgyAdapter } from '../src/engines/agy.ts'
@@ -1099,6 +1100,10 @@ test('recovery preserves queued intents, retires orphan approvals and blocks onl
 test.each([false, true])(
   'discovers native models and applies engine, model and effort to chat and workers (ACP advertised catalog %s)',
   async (advertiseModels) => {
+    // The default registry includes Claude. Restrict this daemon to the supplied fixtures.
+    using engineRegistry = vi.spyOn(registry, 'engineRegistry').mockImplementationOnce(
+      (adapters = []) => new Map(adapters.map((adapter) => [adapter.engine, adapter])),
+    )
     const daemon = await start({
       coordinatorEngine: 'mock',
       engines: [new CodexAdapter(fixture('codex')), new AgyAdapter(advertiseModels ? [...fixture('agy'), '--advertise-models'] : fixture('agy'))],
@@ -1116,6 +1121,9 @@ test.each([false, true])(
     expect((await http(daemon, bot + '/messages', chat)).status).toBe(404)
     expect((await http(daemon, bot + '/workers', worker)).status).toBe(400)
     expect((await socket(daemon, bot + '/messages', { ...chat, engine: 'mock' })).status).toBe(400)
+    expect((await socket(daemon, bot + '/messages', {
+      requestId: 'unregistered-engine', text: 'show selection', engine: 'claude',
+    })).status).toBe(409)
     expect((await socket(daemon, bot + '/workers', { ...worker, effort: 'max' })).status).toBe(400)
     expect((await socket(daemon, bot + '/workers', { ...worker, model: 'a'.repeat(201) })).status).toBe(400)
     expect((await socket(daemon, bot + '/messages', chat)).status).toBe(201)

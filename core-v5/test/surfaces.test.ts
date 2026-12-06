@@ -849,7 +849,7 @@ test('toggles only the installed project Surface at the requested revision', asy
   cpSync(source, join(builtin, note), { recursive: true })
   const manifestPath = join(builtin, note, 'manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.capabilities.push('slots')
+  manifest.capabilities.push('slots', 'workers')
   writeFileSync(manifestPath, JSON.stringify(manifest))
   const { api, daemon, stateDir } = await fixture(undefined, builtin)
   const { body: catalog } = await api(base)
@@ -859,7 +859,9 @@ test('toggles only the installed project Surface at the requested revision', asy
   try {
     const find = () => database.db.select().from(pluginGrants).where(and(
       eq(pluginGrants.projectId, 'alpha'), eq(pluginGrants.pluginId, note))).get()
-    expect((await api(root + '/plugin-grants', { pluginId: note, revision, capabilities: ['slots'] })).status).toBe(200)
+    expect((await api(root + '/plugin-grants', {
+      pluginId: note, revision, capabilities: ['slots', 'workers'], workerScopes: ['scope-a'],
+    })).status).toBe(200)
     expect((await api(root + '/plugin-grants', { ...toggle, revision: 'wrong' })).status).toBe(403)
     expect((await api(root + '/plugin-grants', { ...toggle, capabilities: ['workers'] })).status).toBe(400)
     const loopback = await fetch('http://127.0.0.1:' + daemon.port + root + '/plugin-grants', {
@@ -867,7 +869,7 @@ test('toggles only the installed project Surface at the requested revision', asy
     })
     expect(loopback.status).toBe(404)
     expect((await api(root + '/plugin-grants', toggle)).status).toBe(200)
-    expect(find()?.capabilities).toEqual(['slots', 'surfaces'])
+    expect(find()).toMatchObject({ capabilities: ['slots', 'workers', 'surfaces'], workerScopes: ['scope-a'] })
     const epoch = find()?.epoch
     expect((await api(root + '/plugin-grants', toggle)).status).toBe(200)
     expect(find()?.epoch).toBe(epoch)
@@ -875,7 +877,7 @@ test('toggles only the installed project Surface at the requested revision', asy
     expect((await api('/api/bots/beta/surfaces')).body)
       .toContainEqual(expect.objectContaining({ surfaceId: note, granted: false }))
     expect((await api(root + '/plugin-grants', { ...toggle, surfaceGranted: false })).status).toBe(200)
-    expect(find()?.capabilities).toEqual(['slots'])
+    expect(find()).toMatchObject({ capabilities: ['slots', 'workers'], workerScopes: ['scope-a'] })
     expect((await api(base + '/open', { target: { surfaceId: note } })).status).toBe(403)
   } finally {
     database.close()
