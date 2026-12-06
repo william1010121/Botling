@@ -42,7 +42,7 @@ import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
-import { frontendCore, frontendDataFolder, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
+import { frontendCore, frontendDataDir, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
 import { createV5CoreClient } from "../main-v3/v5-adapter/connection";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
@@ -88,8 +88,7 @@ if (inspectAt >= 0) {
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);
 const dataDir = shotMode ? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "botling-shot-"))
-  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), frontendDataFolder(frontendCore(process.env), true))
-    : join(root, frontendDataFolder(frontendCore(process.env), false))));
+  : frontendDataDir({ env: process.env, packaged: app.isPackaged, appData: () => app.getPath("appData"), root });
 const installedApp = dirname(dirname(dirname(process.execPath)));
 const renderer = rendererFiles(root, app.isPackaged, process.argv);
 /** Where the shell and chat page come from (a developer build can name its own folder). */

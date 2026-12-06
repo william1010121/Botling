@@ -3,12 +3,15 @@
 // `chat.snapshot` is the client's (it reads the mirror). A command not listed answers `forbidden` naming the phase that
 // wires it, so nothing pretends to work.
 import {
-  resultLinks,
   type BotSettingsView, type Command, type CommandType, type MessageView, type PluginsView, type ResultOf,
-  type SettingsChange, type WireError,
+  type SettingsChange, type SettingsView, type WireError,
 } from "../../contract";
 import type { DiscoveredModel, ModelDiscovery } from "../../contract/model-discovery";
-import { pilotEngineModels, pilotModelId, type PilotEffort, type PilotInput, type PilotResult, type PilotSnapshot } from "../../contract/pilot";
+import {
+  pilotEngineModels, pilotModelId, type PilotEffort, type PilotInput, type PilotProject, type PilotResult, type PilotSnapshot,
+} from "../../contract/pilot";
+import { filePath } from "../../core/page-preview";
+import { errorText } from "../../core/error-text";
 import type { LocalStore, BotChoices } from "./local-store";
 import type { BotTrack, SyncHost } from "./sync";
 import {
@@ -31,6 +34,8 @@ export interface CommandHost {
   tellRow(botId: string): void;
   /** Approvals being answered now (`<bot>\u0000<approval>`), so a double tap sends one decision (CS-11). */
   readonly answering: Set<string>;
+  /** Runs `work` after every earlier one given here has settled (settings changes, one at a time). */
+  serial<T>(work: () => Promise<T>): Promise<T>;
 }
 
 /** Core v5 takes at most this much text in one message until C2 raises it to v3's 100,000. */
@@ -152,7 +157,10 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   if (cmd.to === "both") return fail("forbidden", "Answering with both heads is not wired to Core v5 yet (Phase 2b, C12).");
   if (cmd.replyTo !== undefined) return fail("forbidden", "Replying to a line is not wired to Core v5 yet (Phase 2, C9).");
   if (!cmd.text.trim()) return fail("bad_request", "Nothing to send (files are not wired to Core v5 yet, Phase 2).");
-  if (cmd.text.length > CORE_TEXT_LIMIT) return fail("bad_request", `Core v5 takes at most ${CORE_TEXT_LIMIT.toLocaleString("en")} characters in one message for now (this one has ${cmd.text.length.toLocaleString("en")}).`);
+  if (cmd.text.length > CORE_TEXT_LIMIT) {
+    const limit = CORE_TEXT_LIMIT.toLocaleString("en");
+    return fail("bad_request", `Core v5 takes at most ${limit} characters in one message for now (this one has ${cmd.text.length.toLocaleString("en")}).`);
+  }
   if (SQLITE_UNSAFE.test(cmd.text)) return fail("bad_request", "The message has a character Core v5 cannot keep (a NUL or a lone surrogate).");
   const primary = host.store.primaryOf(cmd.botId);
   const engine = cmd.to ?? (primary.chosen ? primary.engine : undefined);
@@ -225,13 +233,22 @@ async function decide(
   const key = `${botId}\u0000${approvalId}`;
   if (host.answering.has(key)) return ok({ accepted: false });
   host.answering.add(key);
+  // Kept before the decision goes out: a change notice can bring the closed card back before the answer to this POST,
+  // and the card must then show this choice, not "Answered elsewhere".
+  const outcome = built.outcome;
+  track.answered.set(approvalId, outcome);
   try {
     const result = await host.post(built.input);
-    // A stale version (someone answered first) or a second decision: Core v5 refuses it (409), so it happens at most once.
-    if (!result.ok) return result.status === 409 || result.status === 404 ? ok({ accepted: false }) : statusError(result.status, "Not answered");
-    track.answered.set(approvalId, built.outcome);
+    if (!result.ok) {
+      if (track.answered.get(approvalId) === outcome) track.answered.delete(approvalId);
+      // A stale version (someone answered first) or a second decision: Core v5 refuses it (409), so it happens at most once.
+      return result.status === 409 || result.status === 404 ? ok({ accepted: false }) : statusError(result.status, "Not answered");
+    }
     await host.refresh(botId);
     return ok({ accepted: true });
+  } catch (error) {
+    if (track.answered.get(approvalId) === outcome) track.answered.delete(approvalId);
+    throw error;
   } finally {
     host.answering.delete(key);
   }
@@ -325,48 +342,101 @@ function configure(cmd: Of<"bot.configure">, host: CommandHost): Answer {
 
 const BYPASS_KEYS: ReadonlySet<string> = new Set(["claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions"]);
 
+type Mode = NonNullable<PilotProject["permissionMode"]>;
+interface ProjectMode { id: string; name: string; before: Mode }
+
+/** One change at a time: two quick taps on a permission switch never interleave their project changes. */
+function setSetting(change: SettingsChange, host: CommandHost): Promise<Answer> {
+  return host.serial(() => changeSetting(change, host));
+}
+
 /**
  * v3's permission switches are global (each engine skips its asks, or not); Core v5 keeps one mode per project. Any
- * switch on means "full" for every project bot; all off means "ask". Each project is changed first, and the setting is
- * kept only when every change went through, so the window never shows a mode Core v5 does not have.
+ * switch on means "full" for every project bot; all off means "ask". Every project's mode is read first, then each is
+ * changed; when one change or the saving of the setting fails, the
+ * projects already changed are put back, so the switch never shows a mode Core v5 does not have.
  */
-async function setSetting(change: SettingsChange, host: CommandHost): Promise<Answer> {
+async function changeSetting(change: SettingsChange, host: CommandHost): Promise<Answer> {
+  const patched: ProjectMode[] = [];
   if (BYPASS_KEYS.has(change.key)) {
     const next = host.store.preview(change);
-    const mode = next.claudeBypassPermissions || next.codexBypassPermissions || next.agyBypassPermissions ? "full" as const : "ask" as const;
-    const failed: string[] = [];
-    const changed: { id: string; before: NonNullable<BotTrack["project"]["permissionMode"]> }[] = [];
-    for (const track of [...host.tracks()]) {
-      if (track.project.role !== "project" && track.project.role !== undefined) continue;
-      if (track.project.permissionMode === mode) continue;
-      const before = track.project.permissionMode;
-      const result = await host.post({ type: "projectSettings", id: track.botId, permissionMode: mode });
-      if (!result.ok) { failed.push(`${track.project.name} (${result.status})`); break; }
-      if (before !== undefined) changed.push({ id: track.botId, before });
-    }
-    if (failed.length) {
-      // Put back the projects already changed, so Core v5 and the switch agree again (what cannot be put back is named).
-      const stuck: string[] = [];
-      for (const { id, before } of changed) {
-        const undo = await host.post({ type: "projectSettings", id, permissionMode: before });
-        if (!undo.ok) stuck.push(id);
+    const mode: Mode = next.claudeBypassPermissions || next.codexBypassPermissions || next.agyBypassPermissions ? "full" : "ask";
+    const projects = await projectModes(host);
+    if (isAnswer(projects)) return projects;
+    for (const project of projects) {
+      if (project.before === mode) continue;
+      const result = await host.post({ type: "projectSettings", id: project.id, permissionMode: mode });
+      if (!result.ok) {
+        const left = await putBack(patched, host);
+        return fail("core_unavailable", `The permission mode was not changed on Core v5 for ${project.name} (${result.status}); the setting stays as it was.${left}`);
       }
-      for (const { id } of changed) void host.refresh(id);
-      const left = stuck.length ? ` These kept the new mode: ${stuck.join(", ")}.` : "";
-      return fail("core_unavailable", `The permission mode was not changed on Core v5 for ${failed.join(", ")}; the setting stays as it was.${left}`);
+      patched.push(project);
     }
-    for (const track of host.tracks()) void host.refresh(track.botId);
   }
-  const settings = host.store.set(change);
+  let settings: SettingsView;
+  try {
+    settings = host.store.set(change);
+  } catch (error) {
+    const left = await putBack(patched, host);
+    return fail("internal", `The setting could not be saved (${errorText(error)}); it stays as it was.${left}`);
+  }
+  for (const { id } of patched) void host.refresh(id);
   host.sync.emit({ type: "settings.updated", settings });
   return ok(settings);
 }
 
-/** v3's rule: `linked` when the URL is in a line of this chat, `result` when it is one of the chat's result links. */
+/**
+ * Each project bot's permission mode now, read from Core v5 (a track's copy can be a refresh behind, and a project past
+ * the start-up reads has none): nothing is changed when one cannot be read.
+ */
+async function projectModes(host: CommandHost): Promise<ProjectMode[] | Answer> {
+  const projects: ProjectMode[] = [];
+  for (const track of [...host.tracks()]) {
+    if (track.project.role !== "project" && track.project.role !== undefined) continue;
+    const result = await host.post({ type: "snapshot", id: track.botId });
+    const mode = result.ok ? (result.value as PilotSnapshot).project.permissionMode : undefined;
+    if (mode === undefined) {
+      const why = result.ok ? "" : ` (${result.status})`;
+      return fail("core_unavailable", `Core v5 did not give ${track.project.name}'s permission mode${why}; nothing was changed.`);
+    }
+    projects.push({ id: track.botId, name: track.project.name, before: mode });
+  }
+  return projects;
+}
+
+/** Puts changed projects back to their modes; says which could not be put back. */
+async function putBack(patched: ProjectMode[], host: CommandHost): Promise<string> {
+  const stuck: string[] = [];
+  for (const { id, name, before } of patched) {
+    const undo = await host.post({ type: "projectSettings", id, permissionMode: before });
+    if (!undo.ok) stuck.push(name);
+    void host.refresh(id);
+  }
+  return stuck.length ? ` These kept the new mode: ${stuck.join(", ")}.` : "";
+}
+
+const MARKDOWN_LINK = /\[[^\]\n]+\]\(([^)\s]+)\)/g;
+
+/**
+ * v3 core's rule (core/server/commands.ts "link.authorize"), for what Core v5 has: a link counts only when a Markdown
+ * link `[..](url)` in a bot line names it (or the same file); `result` when a bot line does; `linked` for the user's own
+ * click (bot lines and notices) or a bot line. `messageId` must name one of this chat's bot lines. Pins and card
+ * pictures do not exist on Core v5 yet, so a request naming one is refused.
+ */
 function authorize(cmd: Of<"link.authorize">, host: CommandHost): Answer {
+  const no = ok({ result: false, linked: false } satisfies ResultOf<"link.authorize">);
   const chat = host.sync.chat(cmd.botId);
-  if (!chat) return ok({ result: false, linked: false } satisfies ResultOf<"link.authorize">);
-  const linked = chat.messages.some((message) => message.text.includes(cmd.url));
-  const result = resultLinks(chat.messages).some((link) => link.url === cmd.url);
+  if (!chat || cmd.pinId !== undefined || cmd.cardImage !== undefined) return no;
+  if (cmd.messageId !== undefined && !chat.messages.some((line) => line.id === cmd.messageId && line.role === "bot")) return no;
+  const target = filePath(cmd.url);
+  const same = (url: string) => url === cmd.url || (target !== null && filePath(url) === target);
+  let result = false;
+  let linked = false;
+  for (const line of chat.messages) {
+    if (line.role !== "bot" && !(cmd.source === "user" && line.role === "notice")) continue;
+    if (![...line.text.matchAll(MARKDOWN_LINK)].some((match) => same(match[1]!))) continue;
+    if (line.role === "bot") { result = true; linked = true; }
+    else linked = true;
+  }
   return ok({ result, linked } satisfies ResultOf<"link.authorize">);
 }

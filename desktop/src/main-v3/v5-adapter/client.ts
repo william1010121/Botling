@@ -15,6 +15,7 @@ import type { RequestVia } from "../../contract/request-via";
 import { initialConn } from "../../fe-link/connection-state";
 import { systemClock, type Clock } from "../../fe-link/link-types";
 import { NOTICE_ID, noticeText } from "../adapter-types";
+import { errorText } from "../../core/error-text";
 import { EMPTY_PLUGINS, EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./commands";
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
@@ -74,6 +75,8 @@ export class V5CoreClient implements CoreClientLike {
   private noticeTimer: unknown;
   private counter = 0;
   private readonly answering = new Set<string>();
+  /** The last settings change queued (`CommandHost.serial`). */
+  private settingsQueue: Promise<unknown> = Promise.resolve();
   private readonly sync: SyncHost;
 
   constructor(private readonly options: V5CoreClientOptions) {
@@ -107,7 +110,7 @@ export class V5CoreClient implements CoreClientLike {
     if (this.noticeTimer !== undefined) this.clock.clearTimeout(this.noticeTimer);
     const connection = this.connection;
     this.connection = null;
-    try { await connection?.close(); } catch (error) { this.options.audit(`Core v5 connection did not close cleanly: ${String((error as Error)?.message ?? error)}`); }
+    try { await connection?.close(); } catch (error) { this.options.audit(`Core v5 connection did not close cleanly: ${errorText(error)}`); }
   }
 
   /** Sends a command; resolves with the response (never rejects), as `ServerClient` does. */
@@ -120,7 +123,7 @@ export class V5CoreClient implements CoreClientLike {
       answer = cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd);
     } catch (error) {
       const wire = (error as { wire?: WireError }).wire;
-      answer = { ok: false, error: wire ?? { code: "core_unavailable", message: String((error as Error)?.message ?? error).slice(0, 2_000) } };
+      answer = { ok: false, error: wire ?? { code: "core_unavailable", message: errorText(error).slice(0, 2_000) } };
     }
     return answer.ok ? okResponse(id, answer.result) : errorResponse(id, answer.error);
   }
@@ -170,6 +173,11 @@ export class V5CoreClient implements CoreClientLike {
       newId: () => (this.options.newId ?? (() => randomBytes(8).toString("hex")))(),
       tellRow: (botId) => this.tracks.get(botId)?.tellRow(this.sync),
       answering: this.answering,
+      serial: (work) => {
+        const run = this.settingsQueue.then(work, work);
+        this.settingsQueue = run.catch(() => undefined);
+        return run;
+      },
     };
     return answerCommand(cmd, host);
   }
@@ -182,6 +190,8 @@ export class V5CoreClient implements CoreClientLike {
     if (this.stopped) return { ok: false, error: { code: "core_unavailable", message: "The window is closing." } };
     const id = botId ?? [...this.tracks.values()].find((track) => track.project.role === "main")?.botId ?? this.tracks.keys().next().value;
     if (id !== undefined && !this.tracks.has(id) && this.online) await this.refreshList();
+    // A listed project whose chat was not read at start (past `startLimit`, or its first read failed): read it now.
+    if (id !== undefined && this.tracks.has(id) && !this.mirror.chats.has(id) && this.online) await this.refreshBot(id);
     if (!this.mirror.served) {
       this.mirror.served = true;
       this.mirror.setBots([...this.tracks.values()].map((track) => { track.markTold(); return track.view(); }));
@@ -358,7 +368,7 @@ export class V5CoreClient implements CoreClientLike {
       track.applySnapshot(result.value as PilotSnapshot, this.sync);
       for (const wake of [...this.turnWaiters]) wake();
     });
-    const settled = next.catch((error: unknown) => this.options.audit(`Core v5 snapshot failed: ${String((error as Error)?.message ?? error)}`));
+    const settled = next.catch((error: unknown) => this.options.audit(`Core v5 snapshot failed: ${errorText(error)}`));
     this.chains.set(botId, settled);
     void settled.finally(() => { if (this.chains.get(botId) === settled) this.chains.delete(botId); });
     return settled;

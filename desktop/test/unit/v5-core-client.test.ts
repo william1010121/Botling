@@ -7,7 +7,7 @@ import type { PilotEvent, PilotInput, PilotProject, PilotResult, PilotSnapshot }
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
 import { V5CoreClient } from "../../src/main-v3/v5-adapter/client";
-import { frontendCore, frontendDataFolder } from "../../src/main-v3/v5-adapter/core-client-like";
+import { frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 
 type Snapshot = PilotSnapshot;
@@ -56,6 +56,8 @@ class FakeCore {
   readonly posts: PilotInput[] = [];
   emit: (event: PilotEvent) => void = () => undefined;
   answers: Partial<Record<PilotInput["type"], (input: PilotInput) => PilotResult | undefined>> = {};
+  /** Posts of this type wait for the promise before they are answered (an HTTP answer that comes late). */
+  hold: Partial<Record<PilotInput["type"], Promise<void>>> = {};
   closed = false;
 
   constructor(projects: PilotProject[]) {
@@ -80,7 +82,9 @@ class FakeCore {
   }
 }
 
-function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: { newId?: () => string } = {}) {
+interface SetupOptions { newId?: () => string; store?: LocalStore; startLimit?: number }
+
+function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: SetupOptions = {}) {
   const core = new FakeCore(projects);
   const clock = new FakeClock();
   const envelopes: EventEnvelope[] = [];
@@ -93,11 +97,17 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: { new
       core.emit = emit;
       return {
         connect: () => undefined,
-        post: async (input) => { core.posts.push(input); return core.answer(input); },
+        post: async (input) => {
+          core.posts.push(input);
+          const wait = core.hold[input.type];
+          if (wait) await wait;
+          return core.answer(input);
+        },
         close: async () => { core.closed = true; },
       };
     },
-    store: new LocalStore(null, "en"),
+    store: options.store ?? new LocalStore(null, "en"),
+    ...(options.startLimit !== undefined ? { startLimit: options.startLimit } : {}),
     clock,
     newEpoch: () => "epoch-1",
     newId: options.newId ?? (() => `id${++ids}`),
@@ -117,7 +127,7 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: { new
   return { core, clock, client, envelopes, audits, events, ask, changed };
 }
 
-async function started(projects?: PilotProject[], options?: { newId?: () => string }) {
+async function started(projects?: PilotProject[], options?: SetupOptions) {
   const t = setup(projects, options);
   t.client.start();
   t.core.emit({ type: "ready" });
@@ -144,14 +154,24 @@ function ofType<T extends Event["type"]>(events: Event[], type: T): Extract<Even
 }
 
 describe("frontend core flag", () => {
-  it("picks Core v5 only for BOTLING_FRONTEND_CORE=v5, with its own data folder", () => {
+  const dir = (env: Record<string, string>, packaged = false) => frontendDataDir({ env, packaged, appData: () => "/Users/u/Library/Application Support", root: "/repo/desktop" });
+
+  it("picks Core v5 only for BOTLING_FRONTEND_CORE=v5", () => {
     expect(frontendCore({})).toBe("v3");
     expect(frontendCore({ BOTLING_FRONTEND_CORE: "V5" })).toBe("v3");
     expect(frontendCore({ BOTLING_FRONTEND_CORE: "v5" })).toBe("v5");
-    expect(frontendDataFolder("v3", true)).toBe("Botling 3");
-    expect(frontendDataFolder("v3", false)).toBe(".data-v3");
-    expect(frontendDataFolder("v5", true)).not.toBe("Botling 3");
-    expect(frontendDataFolder("v5", false)).not.toBe(".data-v3");
+  });
+
+  it("never gives the Core v5 window botlingd's data folder (its Electron profile and lock), even with BOTLING_DATA_DIR", () => {
+    const v5 = { BOTLING_FRONTEND_CORE: "v5" };
+    expect(dir({})).toBe("/repo/desktop/.data-v3");
+    expect(dir({}, true)).toBe("/Users/u/Library/Application Support/Botling 3");
+    expect(dir({ BOTLING_DATA_DIR: "/data/b3" })).toBe("/data/b3");
+    expect(dir(v5)).toBe("/repo/desktop/.data-v3-core-v5");
+    expect(dir(v5, true)).toBe("/Users/u/Library/Application Support/Botling 3 (Core v5)");
+    expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3" })).toBe("/data/b3-core-v5");
+    expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3/" })).toBe("/data/b3-core-v5");
+    expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3", BOTLING_FRONTEND_V5_DATA_DIR: "/data/v5" })).toBe("/data/v5");
   });
 });
 
@@ -419,5 +439,131 @@ describe("V5CoreClient", () => {
     if (response.ok) expect((response.result as { bots: { id: string }[] }).bots.map((bot) => bot.id).sort()).toEqual(["main", "p2"]);
     expectWellFormed(t.envelopes, 0);
     await t.client.stop();
+  });
+
+  it("reads a listed project's chat on demand when it was not read at start", async () => {
+    const t = await started([MAIN, P1], { startLimit: 1 });
+    t.core.set("p1", { messages: [{ id: 4, role: "user", text: "later" }] });
+    expect(t.core.posts.filter((post) => post.type === "snapshot").map((post) => post.type === "snapshot" && post.id)).toEqual(["main"]);
+    const response = await t.ask({ type: "chat.snapshot", botId: "p1" });
+    expect(messagesOf(response).map((message) => message.text)).toEqual(["later"]);
+    await t.client.stop();
+  });
+
+  it("keeps this window's choice on a card that closes before Core v5 answers the decision", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", { approvals: [{ id: "a1", kind: "approve", version: 1, prompt: "Deploy?" }] });
+    await t.changed("p1");
+    let release = () => undefined as void;
+    t.core.hold.decide = new Promise<void>((done) => { release = done; });
+    const choosing = t.ask({ type: "chat.choose", botId: "p1", messageId: "ap.a1", index: 1 });
+    await settle();
+    // The change notice (the card closed) comes before the answer to the POST.
+    t.core.set("p1", { approvals: [] });
+    await t.changed("p1");
+    expect(ofType(t.events(), "message.updated").at(-1)?.message).toMatchObject({ id: "ap.a1", chosen: 1 });
+    expect(ofType(t.events(), "message.updated").some((event) => event.message.answer === "Answered elsewhere")).toBe(false);
+    release();
+    expect(await choosing).toMatchObject({ ok: true, result: { accepted: true } });
+    await t.client.stop();
+  });
+
+  it("a refused decision leaves no choice behind (the card stays open)", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", { approvals: [{ id: "a1", kind: "approve", version: 1, prompt: "Deploy?" }] });
+    await t.changed("p1");
+    t.core.answers.decide = () => ({ ok: false, status: 409 });
+    expect(await t.ask({ type: "chat.choose", botId: "p1", messageId: "ap.a1", index: 0 })).toMatchObject({ ok: true, result: { accepted: false } });
+    // Someone else answered: the card closes as answered elsewhere, not with this window's refused choice.
+    t.core.set("p1", { approvals: [] });
+    await t.changed("p1");
+    expect(ofType(t.events(), "message.updated").at(-1)?.message).toMatchObject({ id: "ap.a1", answer: "Answered elsewhere" });
+    await t.client.stop();
+  });
+
+  it("reads the permission mode of a project not loaded yet before changing any", async () => {
+    const t = await started([MAIN, P1, P2], { startLimit: 1 });
+    await t.ask({ type: "chat.snapshot" });
+    t.core.set("p2", { project: { ...P2, permissionMode: "full" } });
+    expect(await t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value: true } })).toMatchObject({ ok: true });
+    // p2 is already "full" (read from its snapshot): only p1 is changed.
+    expect(t.core.posts.filter((post) => post.type === "projectSettings")).toEqual([{ type: "projectSettings", id: "p1", permissionMode: "full" }]);
+    await t.client.stop();
+  });
+
+  it("changes no project when one project's mode cannot be read", async () => {
+    const t = await started([MAIN, P1, P2], { startLimit: 1 });
+    await t.ask({ type: "chat.snapshot" });
+    t.core.answers.snapshot = (input) => (input.type === "snapshot" && input.id === "p2" ? { ok: false, status: 503 } : undefined);
+    const response = await t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value: true } });
+    expect(response).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    expect(t.core.posts.some((post) => post.type === "projectSettings")).toBe(false);
+    expect(await t.ask({ type: "settings.get" })).toMatchObject({ ok: true, result: { claudeBypassPermissions: false } });
+    await t.client.stop();
+  });
+
+  it("puts the projects back when the setting cannot be saved", async () => {
+    const failing = new LocalStore({
+      settings: { read: () => ({}), write: () => { throw new Error("disk full"); } },
+      choices: { read: () => ({}), write: () => undefined },
+    }, "en");
+    const t = await started([MAIN, P1], { store: failing });
+    await t.ask({ type: "chat.snapshot" });
+    const response = await t.ask({ type: "settings.set", change: { key: "agyBypassPermissions", value: true } });
+    expect(response).toMatchObject({ ok: false, error: { code: "internal" } });
+    expect(t.core.posts.filter((post) => post.type === "projectSettings")).toEqual([
+      { type: "projectSettings", id: "p1", permissionMode: "full" },
+      { type: "projectSettings", id: "p1", permissionMode: "ask" },
+    ]);
+    expect(ofType(t.events(), "settings.updated")).toHaveLength(0);
+    await t.client.stop();
+  });
+
+  it("runs quick permission changes one after another, never interleaved", async () => {
+    const t = await started([MAIN, P1, P2]);
+    await t.ask({ type: "chat.snapshot" });
+    let release = () => undefined as void;
+    t.core.hold.projectSettings = new Promise<void>((done) => { release = done; });
+    t.core.answers.projectSettings = (input) => {
+      if (input.type === "projectSettings" && input.permissionMode) t.core.set(input.id, { project: { ...t.core.snapshots.get(input.id)!.project, permissionMode: input.permissionMode } });
+      return undefined;
+    };
+    const on = t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value: true } });
+    const off = t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value: false } });
+    await settle();
+    release();
+    await Promise.all([on, off]);
+    await settle();
+    const modes = t.core.posts.filter((post) => post.type === "projectSettings").map((post) => post.type === "projectSettings" && `${post.id}:${post.permissionMode}`);
+    expect(modes).toEqual(["p1:full", "p2:full", "p1:ask", "p2:ask"]);
+    expect(await t.ask({ type: "settings.get" })).toMatchObject({ ok: true, result: { claudeBypassPermissions: false } });
+    await t.client.stop();
+  });
+
+  it("authorizes a link only as v3 does: a Markdown link in a bot line, never a bare mention, a pin or a card picture", async () => {
+    const fresh = setup();
+    fresh.core.set("p1", { messages: [
+      { id: 1, role: "user", text: "see https://user.example/x" },
+      { id: 2, role: "coordinator", text: "Here: [report](https://ok.example/r) and https://bare.example/b" },
+    ] });
+    fresh.client.start();
+    fresh.core.emit({ type: "ready" });
+    await settle();
+    type LinkExtra = Partial<Pick<Extract<Command, { type: "link.authorize" }>, "source" | "messageId" | "pinId" | "cardImage">>;
+    const check = async (extra: LinkExtra) => {
+      const response = await fresh.ask({ type: "link.authorize", botId: "p1", url: "https://ok.example/r", ...extra });
+      return response.ok ? response.result : response.error;
+    };
+    expect(await check({})).toEqual({ result: true, linked: true });
+    expect(await check({ source: "user", messageId: "2" })).toEqual({ result: true, linked: true });
+    expect(await check({ messageId: "1" })).toEqual({ result: false, linked: false });
+    expect(await check({ messageId: "99" })).toEqual({ result: false, linked: false });
+    expect(await check({ pinId: "pin1" })).toEqual({ result: false, linked: false });
+    expect(await check({ cardImage: "a".repeat(40) })).toEqual({ result: false, linked: false });
+    expect(await fresh.ask({ type: "link.authorize", botId: "p1", url: "https://bare.example/b" })).toMatchObject({ ok: true, result: { result: false, linked: false } });
+    expect(await fresh.ask({ type: "link.authorize", botId: "p1", url: "https://user.example/x", source: "user" })).toMatchObject({ ok: true, result: { result: false, linked: false } });
+    await fresh.client.stop();
   });
 });

@@ -10,6 +10,7 @@ import { localPilotConnection, pilotConnections } from "../pilot/connections";
 import { pilotDirs, pilotSocket } from "../pilot/paths";
 import { pilotRuntime, sidecarSpec, startSidecar } from "../pilot/sidecar";
 import { PilotSocket } from "../pilot/socket";
+import { errorText } from "../../core/error-text";
 import { V5CoreClient, type V5Connection } from "./client";
 import { LocalStore, localStoreFiles } from "./local-store";
 
@@ -45,7 +46,7 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: Pilot
           state: dirs.state, workspace: dirs.workspace, profile: dirs.profile,
         }, runtime.node)));
       } catch (error) {
-        options.audit(`Core v5 could not be opened: ${String((error as Error)?.message ?? error)}`);
+        options.audit(`Core v5 could not be opened: ${errorText(error)}`);
         return undefined;
       }
     }, (event) => emit(localEvent(event)));
@@ -78,7 +79,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
     store = new LocalStore(localStoreFiles(join(options.dataDir, "v5-adapter")));
   } catch (error) {
     // The settings cannot be kept: the window still runs on defaults (nothing is written) and says why in the log.
-    options.audit(`v5 adapter settings folder unusable, running on defaults: ${String((error as Error)?.message ?? error)}`);
+    options.audit(`v5 adapter settings folder unusable, running on defaults: ${errorText(error)}`);
     store = new LocalStore(null);
   }
   return new V5CoreClient({ onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store });
