@@ -135,6 +135,11 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         if (machineId === active) throw new Refused("conflict", "This machine is on screen; switch to another one first.");
         file().remove(machineId);
         registry = null;
+        // Its SSH tunnel goes with it: a machine added again under the same id opens a new one to its new target.
+        online.delete(machineId);
+        pool.disconnect(machineId).catch((error: unknown) => {
+          options.audit(`Core v5 connection to ${JSON.stringify(machineId)} did not close cleanly: ${errorText(error)}`);
+        });
       },
       restartCore: () => {
         if (external !== undefined) return "Core v5 runs outside this app (BOTLING_CORE_V5_EXTERNAL_STATE); restart it there.";

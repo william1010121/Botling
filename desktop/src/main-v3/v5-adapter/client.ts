@@ -577,6 +577,8 @@ export class V5CoreClient implements CoreClientLike {
     for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine]));
     const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
     await runLimited(first, 4, (id) => this.refreshBot(id));
+    // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
+    if (generation !== this.generation) return;
     if (this.mirror.served) for (const track of this.tracks.values()) track.tellRow(this.sync, true);
   }
 
@@ -647,12 +649,14 @@ export class V5CoreClient implements CoreClientLike {
     const state = this.routineBots.get(botId);
     if (!state) return;
     if (state.running) { state.again = true; return; }
+    const generation = this.generation;
     state.running = true;
     try {
       do {
         state.again = false;
         const view = await readRoutines(botId, { post: (input) => this.post(input), sync: this.sync });
-        if (this.stopped || !this.tracks.has(botId)) return;
+        // Re-checked after the read (CS-02): a bot of the same id on a machine switched to meanwhile is not this one.
+        if (this.stopped || generation !== this.generation || !this.tracks.has(botId)) return;
         const text = JSON.stringify(view);
         if (view.error === null && text !== state.told) {
           state.told = text;

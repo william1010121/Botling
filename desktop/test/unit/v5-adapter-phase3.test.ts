@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BotView, EventEnvelope, PROTOCOL_VERSION, PluginsView, ResponseEnvelope, type Command, type Event, type EventEnvelope as Envelope } from "../../src/contract";
-import type { PilotInput, PilotPlugin, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
+import type { PilotEvent, PilotInput, PilotMachineEvent, PilotPlugin, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
+import { pilotConnections } from "../../src/main-v3/pilot/connections";
 import { loadPilotMachines } from "../../src/main-v3/pilot/machines";
 import { V5CoreClient, ownRequest, type V5Connection, type V5Event } from "../../src/main-v3/v5-adapter/client";
 import { machinesFile } from "../../src/main-v3/v5-adapter/connection";
@@ -334,6 +335,8 @@ describe("the virtual plugins' web parts", () => {
       expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     }
     expect(sources[1]).toContain("const PANEL = \"s.research-os\", SURFACE = \"research-os\";");
+    // A `cond && h(...)` child that is false or null is left out, never drawn as the text "null" (the top level too).
+    for (const source of sources) expect(source).toContain("body.replaceChildren(...kids.filter(present));");
   });
 });
 
@@ -347,10 +350,13 @@ const snapshotOf = (project: PilotProject): PilotSnapshot => ({
   project, messages: [], nextBefore: null, workers: [], approvals: [], coordinator: { halted: false, recent: [] }, halted: false, permissions: { reply: true, approve: true },
 });
 
-function clientSetup() {
-  const machines: Record<string, PilotProject[]> = { local: [MAIN, P1], gpu: [GPU_PROJECT] };
+function clientSetup(machines: Record<string, PilotProject[]> = { local: [MAIN, P1], gpu: [GPU_PROJECT] }) {
   const rows: MachineRow[] = [{ id: "local", label: "本機", online: true, removable: false }, { id: "gpu", label: "GPU box", online: false, removable: true }];
-  const core = { active: "local", posts: [] as { machine: string; input: PilotInput }[], restarts: 0, emit: (_event: V5Event) => undefined as void, hold: null as Promise<void> | null };
+  const core = { active: "local", posts: [] as { machine: string; input: PilotInput }[], restarts: 0, emit: (_event: V5Event) => undefined as void,
+    /** Posts of this type to this machine wait for `wait` (an answer of the old machine that lands late). */
+    hold: null as { type: PilotInput["type"]; machine: string; wait: Promise<void> } | null,
+    routines: {} as Record<string, unknown[]>,
+  };
   const envelopes: Envelope[] = [];
   const clock = new FakeClock();
   let epochs = 0;
@@ -362,7 +368,8 @@ function clientSetup() {
       post: async (input) => {
         const machine = core.active;
         core.posts.push({ machine, input });
-        if (input.type === "snapshot" && core.hold) await core.hold;
+        const held = core.hold;
+        if (held && held.type === input.type && held.machine === machine) await held.wait;
         const projects = machines[machine]!;
         if (input.type === "bots") return { ok: true, value: projects };
         if (input.type === "snapshot") {
@@ -370,6 +377,7 @@ function clientSetup() {
           return project ? { ok: true, value: snapshotOf(project) } : { ok: false, status: 404 };
         }
         if (input.type === "plugins") return { ok: true, value: [] };
+        if (input.type === "routineList") return { ok: true, value: { routines: core.routines[machine] ?? [], nextBefore: null } };
         if (input.type === "reloadPlugins") return { ok: true, value: { rejected: [] } };
         return { ok: true, value: null };
       },
@@ -437,7 +445,7 @@ describe("V5CoreClient: the virtual plugins on the real v3 window", () => {
 
     // A snapshot of the local machine is still on its way when the machine changes.
     let release!: () => void;
-    t.core.hold = new Promise<void>((done) => { release = done; });
+    t.core.hold = { type: "snapshot", machine: "local", wait: new Promise<void>((done) => { release = done; }) };
     t.core.emit({ type: "changed", projectIds: ["p1"] });
     t.clock.advance(0);
     await settle();
@@ -473,6 +481,58 @@ describe("V5CoreClient: the virtual plugins on the real v3 window", () => {
     expect(await t.ask({ type: "plugins.command", id: UPDATE_COMMANDS.restartCore })).toMatchObject({ ok: false, error: { code: "forbidden", message: expect.stringMatching(/another machine/) } });
   });
 
+  const useGpu = (t: ReturnType<typeof clientSetup>) =>
+    t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "gpu" }, from: "frame" }, { plugin: V5_MACHINES });
+
+  it("a routines read of the old machine that lands after the switch tells nothing, even to a bot of the same id (CS-02)", async () => {
+    const t = clientSetup({ local: [MAIN, P1], gpu: [{ ...P1, name: "Alpha on gpu", cwd: "/srv/alpha" }] });
+    const daily = { id: "r1", task: "Daily digest", kind: "recurring", status: "active", at: null, cron: "0 9 * * *", timezone: "UTC", lastDue: 1_700_000_000_000 };
+    t.core.routines.local = [daily];
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    expect(await t.ask({ type: "routines.list", botId: "p1" })).toMatchObject({ ok: true, result: { error: null } });
+
+    // The local p1 changed: its routines are read again, and that read is still on its way when the machine changes.
+    let release!: () => void;
+    t.core.hold = { type: "routineList", machine: "local", wait: new Promise<void>((done) => { release = done; }) };
+    t.core.routines.local = [{ ...daily, task: "Daily digest, changed on the old machine" }];
+    t.core.emit({ type: "changed", projectIds: ["p1"] });
+    t.clock.advance(0);
+    await settle();
+    expect(t.core.posts.filter((post) => post.input.type === "routineList").map((post) => post.machine)).toEqual(["local", "local"]);
+    expect(await useGpu(t)).toMatchObject({ ok: true });
+    t.core.emit({ type: "ready" });
+    await settle();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    const told = t.envelopes.length;
+    release();
+    await settle();
+    expect(t.events().slice(told).filter((event) => event.type === "routines.updated")).toEqual([]);
+  });
+
+  it("a first load of the old machine that ends after the switch tells no rows (CS-02)", async () => {
+    const t = clientSetup();
+    let release!: () => void;
+    t.core.hold = { type: "snapshot", machine: "local", wait: new Promise<void>((done) => { release = done; }) };
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    expect(t.core.posts.filter((post) => post.input.type === "snapshot").map((post) => post.input)).toEqual([
+      { type: "snapshot", id: "main" }, { type: "snapshot", id: "p1" },
+    ]);
+    expect(await useGpu(t)).toMatchObject({ ok: true });
+    t.core.emit({ type: "ready" });
+    await settle();
+    const snapshot = await t.ask({ type: "chat.snapshot" });
+    expect(snapshot.ok && (snapshot.result as { bots: BotView[] }).bots.map((bot) => bot.id)).toEqual(["trainer"]);
+    const told = t.envelopes.length;
+    release();
+    await settle();
+    expect(t.events().slice(told)).toEqual([]);
+  });
+
   it("Restart Local Core shows v3's core.swap line while it runs; Reload Plugins posts Core v5's reload", async () => {
     const t = clientSetup();
     t.client.start();
@@ -487,6 +547,52 @@ describe("V5CoreClient: the virtual plugins on the real v3 window", () => {
     expect(reloaded).toMatchObject({ ok: true, result: { result: { rejected: [] } } });
     expect(t.core.posts.map((post) => post.input.type)).toContain("reloadPlugins");
     for (const one of t.envelopes) expect(EventEnvelope.safeParse(one).success).toBe(true);
+  });
+});
+
+describe("pilotConnections.disconnect: a removed machine's SSH tunnel goes with it", () => {
+  it("closes that machine's client and tunnel; connecting it again opens a new one, and the old one tells nothing more", async () => {
+    const opened: string[] = [];
+    const closed: string[] = [];
+    const stopped: string[] = [];
+    const listeners = new Map<string, (event: PilotEvent) => void>();
+    const told: PilotMachineEvent[] = [];
+    const pool = pilotConnections((id) => {
+      const name = `${id}#${opened.filter((one) => one.startsWith(`${id}#`)).length + 1}`;
+      opened.push(name);
+      return {
+        client: {
+          post: async () => ({ ok: true, value: [] }),
+          asset: async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+          attachment: async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+          html: async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+          subscribe: (emit: (event: PilotEvent) => void) => { listeners.set(name, emit); },
+          close: () => { closed.push(name); },
+        },
+        stop: async () => { stopped.push(name); },
+      };
+    }, (event) => told.push(event));
+    pool.connect("local");
+    pool.connect("gpu");
+    await settle();
+    listeners.get("gpu#1")!({ type: "ready" });
+    expect(told).toEqual([{ type: "ready", machineId: "gpu" }]);
+
+    await pool.disconnect("gpu");
+    expect([closed, stopped]).toEqual([["gpu#1"], ["gpu#1"]]);
+    expect(pool.get("gpu")).toBeUndefined();
+    listeners.get("gpu#1")!({ type: "offline" });
+    expect(told).toHaveLength(1);
+    // The local machine's sidecar is the window's own: it is closed with the pool, not here. An unknown machine is a no-op.
+    await pool.disconnect("local");
+    await pool.disconnect("nope");
+    expect(pool.get("local")).toBeDefined();
+
+    pool.connect("gpu");
+    await settle();
+    expect(opened).toEqual(["local#1", "gpu#1", "gpu#2"]);
+    await pool.close();
+    expect(closed).toEqual(["gpu#1", "local#1", "gpu#2"]);
   });
 });
 
