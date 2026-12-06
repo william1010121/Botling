@@ -2,7 +2,10 @@ import { lstatSync } from "node:fs";
 import { dirname } from "node:path";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { z } from "zod";
-import { pilotInput, pilotBots, pilotEngineModels, pilotPlugins, pilotSnapshot, type PilotInput, type PilotEvent, type PilotResult } from "../../contract/pilot";
+import {
+  pilotInput, pilotBots, pilotEngineModels, pilotPlugins, pilotProject, pilotSnapshot,
+  type PilotInput, type PilotEvent, type PilotProject, type PilotResult,
+} from "../../contract/pilot";
 
 import { privateDirectory } from "./paths";
 import { surfaceRequest } from "./surfaces";
@@ -38,6 +41,10 @@ function route(input: PilotInput): [path: string, data?: object, method?: "PATCH
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
     case "create": return ["/api/bots", { id: input.id, name: input.name }];
     case "workerDefaults": return [`/api/bots/${input.id}`, input.patch, "PATCH"];
+    case "projectSettings": {
+      const { type: _type, id, ...patch } = input;
+      return [`/api/bots/${id}`, patch, "PATCH"];
+    }
     case "engineModels": return [`/api/engines/${input.engine}/models`];
     case "send": case "dispatch": {
       const { id, type, ...payload } = input;
@@ -47,12 +54,24 @@ function route(input: PilotInput): [path: string, data?: object, method?: "PATCH
   }
 }
 
-function readResult(input: PilotInput, result: PilotResult): PilotResult {
+// A project folder is a path on the core's own machine, so only the local core's folder reaches the pilot.
+function localProject(project: PilotProject, local: boolean): PilotProject {
+  if (local) return project;
+  const { cwd: _cwd, ...rest } = project;
+  return rest;
+}
+
+function readResult(input: PilotInput, result: PilotResult, local: boolean): PilotResult {
   if (!result.ok || input.type === "frameCall") return result;
   if (input.type === "snapshot") {
     const parsed = pilotSnapshot.safeParse(result.value);
     if (!parsed.success || parsed.data.project.id !== input.id) return { ok: false, status: 502 };
-    return { ok: true, value: parsed.data };
+    return { ok: true, value: { ...parsed.data, project: localProject(parsed.data.project, local) } };
+  }
+  if (input.type === "projectSettings") {
+    const parsed = pilotProject.safeParse(result.value);
+    if (!parsed.success || parsed.data.id !== input.id) return { ok: false, status: 502 };
+    return { ok: true, value: localProject(parsed.data, local) };
   }
   const schema = input.type === "bots" ? pilotBots : input.type === "plugins" ? pilotPlugins
     : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels : undefined;
@@ -101,6 +120,9 @@ export class PilotSocket {
       const result = await this.#json(surface.path, surface.data);
       return result.ok ? surface.decode(result.value) : result;
     }
+    if (this.forwarded && input.data.type === "projectSettings" && input.data.cwd !== undefined) {
+      return { ok: false, status: 403 };
+    }
     const endpoint = route(input.data);
     if (!endpoint) return { ok: false, status: 400 };
     const [path, data, method] = endpoint;
@@ -112,7 +134,7 @@ export class PilotSocket {
         return { ok: true, value: null };
       }
     }
-    return readResult(input.data, result);
+    return readResult(input.data, result, !this.forwarded);
   }
 
   #readyEvent(): PilotEvent {

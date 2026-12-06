@@ -672,3 +672,82 @@ it("validates and forwards engine picks and project Surface grants through the P
     { method: "PATCH", url: "/api/bots/test", body: patch },
   ]);
 });
+
+async function settingsFixture(forwarded: boolean) {
+  const path = pilotSocket(directory());
+  const seen: { url?: string; method?: string; body: unknown }[] = [];
+  const state = { reply: null as unknown };
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1, ...(forwarded && { sshUnix: true }) });
+    if (req.url === "/api/events") return readyStream(res);
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.push({ url: req.url, method: req.method, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined });
+      json(res, state.reply);
+    });
+  });
+  chmodSync(path, 0o600);
+  const client = new PilotSocket(path, 10_000, forwarded ? { available: () => true } : undefined);
+  cleanups.push(() => client.close());
+  const ready = deferred<PilotEvent>();
+  client.subscribe((event) => ready.resolve(event));
+  expect(await ready.promise).toEqual({ type: "ready" });
+  return { client, seen, state };
+}
+
+it("validates project settings, forwards them as one PATCH and returns the core's saved row", async () => {
+  const { client, seen, state } = await settingsFixture(false);
+  const folder = "/Users/pilot/專案 #1";
+  const saved = { id: "test", name: "Renamed", role: "project", cwd: folder, permissionMode: "workspace-write", defaultWorkerEngine: null };
+  state.reply = { ...saved, sessionSecret: "dropped" };
+  const settings = { type: "projectSettings", id: "test", name: "Renamed", cwd: folder, permissionMode: "workspace-write" };
+  await expect(client.post(settings)).resolves.toEqual({ ok: true, value: saved });
+  state.reply = { ...saved, cwd: null, permissionMode: "full" };
+  await expect(client.post({ type: "projectSettings", id: "test", cwd: null, permissionMode: "full" }))
+    .resolves.toEqual({ ok: true, value: { ...saved, cwd: null, permissionMode: "full" } });
+  for (const input of [
+    { type: "projectSettings", id: "test" }, { ...settings, id: ".." }, { ...settings, id: "constructor/../x" },
+    { ...settings, permissionMode: "bypassPermissions" }, { ...settings, permissionMode: null },
+    { ...settings, cwd: "relative/path" }, { ...settings, cwd: "" }, { ...settings, cwd: "/a\u0000b" },
+    { ...settings, cwd: "/" + "a".repeat(4096) }, { ...settings, name: "" }, { ...settings, name: "界".repeat(129) },
+    { ...settings, name: null }, { ...settings, defaultWorkerEngine: "codex" }, { ...settings, role: "main" },
+  ]) await expect(client.post(input), JSON.stringify(input).slice(0, 80)).resolves.toEqual({ ok: false, status: 400 });
+  await expect(client.post({ ...settings, cwd: "/" + "a".repeat(4095), name: "界".repeat(128) })).resolves.toMatchObject({ ok: true });
+  for (const reply of [{ ...saved, id: "other" }, { ...saved, permissionMode: "sudo" }, null]) {
+    state.reply = reply;
+    await expect(client.post({ type: "projectSettings", id: "test", permissionMode: "ask" })).resolves.toEqual({ ok: false, status: 502 });
+  }
+  state.reply = { ...snapshot(), project: { ...saved, id: project.id } };
+  await expect(client.post({ type: "snapshot", id: project.id })).resolves.toMatchObject({
+    ok: true, value: { project: { id: project.id, cwd: folder, permissionMode: "workspace-write" } },
+  });
+  const patch = (body: object) => ({ method: "PATCH", url: "/api/bots/test", body });
+  expect(seen).toEqual([
+    patch({ name: "Renamed", cwd: folder, permissionMode: "workspace-write" }), patch({ cwd: null, permissionMode: "full" }),
+    patch({ name: "界".repeat(128), cwd: "/" + "a".repeat(4095), permissionMode: "workspace-write" }),
+    ...Array(3).fill(patch({ permissionMode: "ask" })),
+    { method: "GET", url: `/api/bots/${project.id}/snapshot`, body: undefined },
+  ]);
+});
+
+it("keeps a remote core's project folder off the pilot and refuses folder changes over SSH", async () => {
+  const { client, seen, state } = await settingsFixture(true);
+  const saved = { id: "test", name: "Remote", role: "project", cwd: "/home/remote/project", permissionMode: "full" };
+  for (const cwd of ["/home/remote/other", null]) {
+    await expect(client.post({ type: "projectSettings", id: "test", cwd })).resolves.toEqual({ ok: false, status: 403 });
+    await expect(client.post({ type: "projectSettings", id: "test", cwd, permissionMode: "full" })).resolves.toEqual({ ok: false, status: 403 });
+  }
+  expect(seen).toEqual([]);
+  state.reply = saved;
+  const { cwd: _cwd, ...remote } = saved;
+  await expect(client.post({ type: "projectSettings", id: "test", permissionMode: "full" })).resolves.toEqual({ ok: true, value: remote });
+  state.reply = { ...snapshot(), project: { ...saved, id: project.id } };
+  const view = await client.post({ type: "snapshot", id: project.id });
+  expect(view).toMatchObject({ ok: true, value: { project: { ...remote, id: project.id } } });
+  expect(view.ok && Object.hasOwn((view.value as { project: object }).project, "cwd")).toBe(false);
+  expect(seen).toEqual([
+    { method: "PATCH", url: "/api/bots/test", body: { permissionMode: "full" } },
+    { method: "GET", url: `/api/bots/${project.id}/snapshot`, body: undefined },
+  ]);
+});
