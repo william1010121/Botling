@@ -1,13 +1,16 @@
 // V5CoreClient (src/main-v3/v5-adapter): the v3 window's client to Core v5. A fake Core v5 (its HTTP answers and SSE
 // notices) and a hand-driven clock; every envelope that leaves is checked with the renderer's own `EventEnvelope`, and
 // the seq must have no gap.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventEnvelope, ResponseEnvelope, type Command, type Event, type MessageView } from "../../src/contract";
 import type { PilotEvent, PilotInput, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
 import { V5CoreClient } from "../../src/main-v3/v5-adapter/client";
-import { frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
+import { canonicalPath, frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 
 type Snapshot = PilotSnapshot;
@@ -172,6 +175,24 @@ describe("frontend core flag", () => {
     expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3" })).toBe("/data/b3-core-v5");
     expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3/" })).toBe("/data/b3-core-v5");
     expect(dir({ ...v5, BOTLING_DATA_DIR: "/data/b3", BOTLING_FRONTEND_V5_DATA_DIR: "/data/v5" })).toBe("/data/v5");
+  });
+
+  it("refuses a Core v5 folder that is botlingd's after all: the same path, a symlink to it, another letter case", () => {
+    const v5 = { BOTLING_FRONTEND_CORE: "v5" };
+    expect(() => dir({ ...v5, BOTLING_DATA_DIR: "/data/b3", BOTLING_FRONTEND_V5_DATA_DIR: "/data/b3/" })).toThrow(/botlingd's data folder/);
+    expect(() => dir({ ...v5, BOTLING_FRONTEND_V5_DATA_DIR: "/repo/desktop/.data-v3" })).toThrow(/botlingd's data folder/);
+    const base = mkdtempSync(join(tmpdir(), "v5-dir-"));
+    try {
+      mkdirSync(join(base, "b3"));
+      symlinkSync(join(base, "b3"), join(base, "alias"));
+      expect(() => dir({ ...v5, BOTLING_DATA_DIR: join(base, "b3"), BOTLING_FRONTEND_V5_DATA_DIR: join(base, "alias") })).toThrow(/botlingd's data folder/);
+      expect(() => dir({ ...v5, BOTLING_DATA_DIR: join(base, "b3"), BOTLING_FRONTEND_V5_DATA_DIR: join(base, "alias", "..", "b3") })).toThrow();
+      expect(dir({ ...v5, BOTLING_DATA_DIR: join(base, "b3"), BOTLING_FRONTEND_V5_DATA_DIR: join(base, "v5") })).toBe(join(base, "v5"));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+    expect(canonicalPath("/No/Such/Dir", "darwin")).toBe(canonicalPath("/no/such/dir", "darwin"));
+    expect(canonicalPath("/No/Such/Dir", "linux")).not.toBe(canonicalPath("/no/such/dir", "linux"));
   });
 });
 
@@ -389,6 +410,7 @@ describe("V5CoreClient", () => {
       { type: "projectSettings", id: "p1", permissionMode: "full" },
       { type: "projectSettings", id: "p2", permissionMode: "full" },
       { type: "projectSettings", id: "p1", permissionMode: "ask" },
+      { type: "projectSettings", id: "p2", permissionMode: "ask" },
     ]);
     expect(ofType(t.events(), "settings.updated")).toHaveLength(0);
     expect(await t.ask({ type: "settings.get" })).toMatchObject({ ok: true, result: { codexBypassPermissions: false } });
@@ -565,5 +587,46 @@ describe("V5CoreClient", () => {
     expect(await fresh.ask({ type: "link.authorize", botId: "p1", url: "https://bare.example/b" })).toMatchObject({ ok: true, result: { result: false, linked: false } });
     expect(await fresh.ask({ type: "link.authorize", botId: "p1", url: "https://user.example/x", source: "user" })).toMatchObject({ ok: true, result: { result: false, linked: false } });
     await fresh.client.stop();
+  });
+
+  it("puts back a project whose change failed uncertainly (502) along with the ones before it", async () => {
+    const t = await started([MAIN, P1, P2]);
+    await t.ask({ type: "chat.snapshot" });
+    let p2Calls = 0;
+    t.core.answers.projectSettings = (input) => (input.type === "projectSettings" && input.id === "p2" && ++p2Calls === 1 ? { ok: false, status: 502 } : undefined);
+    const response = await t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value: true } });
+    expect(response).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    if (!response.ok) expect(response.error.message).not.toMatch(/kept the new mode/);
+    const modes = t.core.posts.filter((post) => post.type === "projectSettings").map((post) => post.type === "projectSettings" && `${post.id}:${post.permissionMode}`);
+    expect(modes).toEqual(["p1:full", "p2:full", "p1:ask", "p2:ask"]);
+    await t.client.stop();
+  });
+
+  it("corrects a card closed with this window's choice when Core v5 then refuses the decision (409)", async () => {
+    const t = await started();
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", { approvals: [{ id: "a1", kind: "approve", version: 1, prompt: "Deploy?" }] });
+    await t.changed("p1");
+    let release = () => undefined as void;
+    t.core.hold.decide = new Promise<void>((done) => { release = done; });
+    t.core.answers.decide = () => ({ ok: false, status: 409 });
+    const choosing = t.ask({ type: "chat.choose", botId: "p1", messageId: "ap.a1", index: 0 });
+    await settle();
+    t.core.set("p1", { approvals: [] });
+    await t.changed("p1");
+    expect(ofType(t.events(), "message.updated").at(-1)?.message).toMatchObject({ id: "ap.a1", chosen: 0 });
+    const from = t.client.seq;
+    release();
+    expect(await choosing).toMatchObject({ ok: true, result: { accepted: false } });
+    const after = t.envelopes.filter((envelope) => envelope.seq > from);
+    expect(after.map((envelope) => envelope.event.type)).toEqual(["message.updated"]);
+    const fixed = ofType(after.map((envelope) => envelope.event), "message.updated")[0]!.message;
+    expect(fixed).toMatchObject({ id: "ap.a1", answer: "Answered elsewhere" });
+    expect(fixed.chosen).toBeUndefined();
+    expectWellFormed(t.envelopes, 0);
+    const card = messagesOf(await t.ask({ type: "chat.snapshot", botId: "p1" })).find((message) => message.id === "ap.a1");
+    expect(card).toMatchObject({ answer: "Answered elsewhere" });
+    expect(card?.chosen).toBeUndefined();
+    await t.client.stop();
   });
 });

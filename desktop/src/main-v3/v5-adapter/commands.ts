@@ -15,7 +15,7 @@ import { errorText } from "../../core/error-text";
 import type { LocalStore, BotChoices } from "./local-store";
 import type { BotTrack, SyncHost } from "./sync";
 import {
-  ALLOW_INDEX, DENY_INDEX, approvalIdOf, messageView, numericIdOf, turnMessageOf, type HeadEngine,
+  ALLOW_INDEX, DENY_INDEX, approvalIdOf, approvalView, approvalViewId, messageView, numericIdOf, turnMessageOf, type HeadEngine,
 } from "./views";
 
 export type Answer = { ok: true; result: unknown } | { ok: false; error: WireError };
@@ -240,9 +240,15 @@ async function decide(
   try {
     const result = await host.post(built.input);
     if (!result.ok) {
+      const refused = result.status === 409 || result.status === 404;
       if (track.answered.get(approvalId) === outcome) track.answered.delete(approvalId);
+      else if (refused && !track.approvals.has(approvalId)) {
+        // A change notice closed the card with this window's choice before Core v5 refused it: someone else answered.
+        const id = approvalViewId(approvalId);
+        if (id) host.sync.emit({ type: "message.updated", botId, message: approvalView(approval, id, track.timeOf(id, host.sync.now), { elsewhere: true }) });
+      }
       // A stale version (someone answered first) or a second decision: Core v5 refuses it (409), so it happens at most once.
-      return result.status === 409 || result.status === 404 ? ok({ accepted: false }) : statusError(result.status, "Not answered");
+      return refused ? ok({ accepted: false }) : statusError(result.status, "Not answered");
     }
     await host.refresh(botId);
     return ok({ accepted: true });
@@ -365,12 +371,13 @@ async function changeSetting(change: SettingsChange, host: CommandHost): Promise
     if (isAnswer(projects)) return projects;
     for (const project of projects) {
       if (project.before === mode) continue;
+      // Listed before the change goes out: a failed answer (a 502, a dropped socket) may still have changed it, so it is put back too.
+      patched.push(project);
       const result = await host.post({ type: "projectSettings", id: project.id, permissionMode: mode });
       if (!result.ok) {
         const left = await putBack(patched, host);
         return fail("core_unavailable", `The permission mode was not changed on Core v5 for ${project.name} (${result.status}); the setting stays as it was.${left}`);
       }
-      patched.push(project);
     }
   }
   let settings: SettingsView;
