@@ -8,7 +8,7 @@ import {
   type SettingsChange, type WireError,
 } from "../../contract";
 import type { DiscoveredModel, ModelDiscovery } from "../../contract/model-discovery";
-import { pilotEngineModels, pilotModelId, type PilotInput, type PilotResult, type PilotSnapshot } from "../../contract/pilot";
+import { pilotEngineModels, pilotModelId, type PilotEffort, type PilotInput, type PilotResult, type PilotSnapshot } from "../../contract/pilot";
 import type { LocalStore, BotChoices } from "./local-store";
 import type { BotTrack, SyncHost } from "./sync";
 import {
@@ -137,7 +137,7 @@ async function history(cmd: Of<"chat.history">, host: CommandHost): Promise<Answ
 }
 
 /** The model and effort a bot sends with `engine` (its saved choices; dropped when Core v5 would refuse them). */
-export function engineChoice(choices: BotChoices, engine: HeadEngine): { model?: string; effort?: string } {
+export function engineChoice(choices: BotChoices, engine: HeadEngine): { model?: string; effort?: PilotEffort } {
   const model = engine === "claude" ? choices.model : engine === "codex" ? choices.codexModel : choices.agyModel;
   const effort = choices.efforts?.[engine] ?? choices.effort ?? undefined;
   return {
