@@ -151,7 +151,7 @@ test('uploads beyond the JSON limit and binds deduplicated bytes to project-scop
   }
 })
 
-test('a Claude coordinator dispatches Codex and ACP workers in parallel and receives worker notes and completion', async () => {
+test.each(['completed', 'failed'] as const)('receives parallel worker reports when the follow-up is %s', async (followUpStatus) => {
   const dir = mkdtempSync(join(tmpdir(), 'wave0a-daemon-'))
   const codexStarted = Promise.withResolvers<SessionOptions>()
   const agyStarted = Promise.withResolvers<SessionOptions>()
@@ -170,7 +170,7 @@ test('a Claude coordinator dispatches Codex and ACP workers in parallel and rece
       })
       dispatches.resolve([codex.id, agy.id])
     } else if (text.includes('progress note')) noteSeen.resolve(text)
-    else if (text.includes('Codex done')) completionSeen.resolve(text)
+    else if (text.includes('First pass')) completionSeen.resolve(text)
     return { status: 'completed', text: 'Acknowledged' }
   }))
   const codex = adapter('codex', (options) => session(async (text) => {
@@ -184,7 +184,7 @@ test('a Claude coordinator dispatches Codex and ACP workers in parallel and rece
       return { status: 'completed', text: 'First pass' }
     }
     steered.resolve(text)
-    return { status: 'completed', text: 'Codex done' }
+    return followUpStatus === 'completed' ? { status: 'completed', text: 'Codex done' } : { status: 'failed' }
   }))
   const agy = adapter('agy', (options) => session(async (_text, signal) => {
     agyStarted.resolve(options)
@@ -223,12 +223,15 @@ test('a Claude coordinator dispatches Codex and ACP workers in parallel and rece
       .toEqual({ workerId: agyId, cancellationRequested: true })
     allowDone.resolve()
     expect(await steered.promise).toContain('Continue on the result')
-    expect(await completionSeen.promise).toContain(codexId)
+    const completion = await completionSeen.promise
+    expect(completion).toContain('[Worker ' + codexId + ' ' + followUpStatus + ']')
+    expect(completion).toContain(JSON.stringify(followUpStatus === 'completed' ? 'First pass\n\nCodex done' : 'First pass'))
     const database = openDatabase(join(dir, 'core.sqlite'))
     try {
       expect(database.db.select().from(workerMessages).all()).toMatchObject([
         { workerId: codexId, kind: 'report', text: 'progress note' },
-        { workerId: codexId, kind: 'steer', text: 'Continue on the result', deliveredAt: expect.any(Number) },
+        { workerId: codexId, kind: 'steer', text: 'Continue on the result',
+          deliveredAt: followUpStatus === 'completed' ? expect.any(Number) : null },
       ])
     } finally { database.close() }
   } finally {

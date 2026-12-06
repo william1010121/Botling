@@ -89,8 +89,9 @@ independent. `app_handoff` accepts per-dispatch overrides.
 The ordinary worker pool allows four simultaneous sessions globally and three
 per project. The project coordinator can inspect `app_workers_list`, enqueue
 a message with `app_send_message`, or request `app_cancel_task` for one worker.
-Workers use `app_notify_owner` to send a report or question. Notes and completed
-reports wake the project's coordinator when one is configured.
+Workers use `app_notify_owner` to send up to eight reports or questions per run.
+Notes wake the configured coordinator immediately. Reports from completed rounds
+stay visible after a failed follow-up and wake the coordinator after a clean stop.
 
 Upload a multipart `file` or send an `application/octet-stream` body with
 `X-Filename` and `X-Mime-Type` headers. Accepted formats are PNG, JPEG, GIF, WebP,

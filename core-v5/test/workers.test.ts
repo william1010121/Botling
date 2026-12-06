@@ -1,10 +1,11 @@
 import { setImmediate } from 'node:timers/promises'
 import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/db/init.ts'
-import { messages, projects, workers } from '../src/db/schema.ts'
-import type { EngineAdapter, EngineSession } from '../src/engines/adapter.ts'
+import { coordinatorTurns, messages, pluginWorkers, projects, workerMessages, workers } from '../src/db/schema.ts'
+import type { EngineAdapter, EngineSession, SessionOptions, TurnResult } from '../src/engines/adapter.ts'
 import { engineRegistry } from '../src/engines/registry.ts'
 import { WorkerManager } from '../src/workers/manager.ts'
+import { scopedDispatch } from '../src/workers/scoped.ts'
 
 test('a queued worker starts only after the previous session stops', async () => {
   const exiting = Promise.withResolvers<void>()
@@ -170,6 +171,131 @@ test('a project stalled on unconfirmed exit does not halt another project, inclu
     ])
   } finally {
     await Promise.all([manager.close(), recovered.close()])
+    database.close()
+  }
+})
+
+test.each([
+  ['completed', 'completed', 'First report\n\nFollow-up report'],
+  ['failed result', 'failed', 'First report'],
+  ['rejected turn', 'failed', 'First report'],
+  ['cancelled', 'interrupted', 'First report'],
+] as const)('preserves the first report when a follow-up is %s', async (outcome, status, text) => {
+  const database = openDatabase(':memory:')
+  const { db } = database
+  db.insert(projects).values({ id: 'demo', name: 'Demo' }).run()
+  const first = Promise.withResolvers<TurnResult>()
+  const firstStarted = Promise.withResolvers<void>()
+  const following = Promise.withResolvers<string>()
+  const followUp = Promise.withResolvers<TurnResult>()
+  const settled = Promise.withResolvers<void>()
+  const wakeOwner = vi.fn()
+  const manager = new WorkerManager(db, engineRegistry([{
+    engine: 'mock',
+    async start() {
+      return {
+        id: 'session', async stop() {}, async interrupt() {},
+        async turn(prompt) {
+          if (prompt === 'Initial task') {
+            firstStarted.resolve()
+            return first.promise
+          }
+          following.resolve(prompt)
+          return followUp.promise
+        },
+      }
+    },
+    async resume() { throw new Error('Unexpected resume') },
+  }]), () => {
+    if (db.select().from(workers).get()?.status === status) settled.resolve()
+  }, { ownerEngine: 'mock', wakeOwner })
+  try {
+    const worker = manager.dispatch('demo', 'request', 'Initial task')!.worker
+    await firstStarted.promise
+    expect(manager.sendMessage('demo', worker.id, 'Steer the next turn')).toBe(true)
+    first.resolve({ status: 'completed', text: 'First report' })
+    expect(await following.promise).toContain('Steer the next turn')
+    if (outcome === 'cancelled') expect(manager.cancel('demo', worker.id)).toBe(true)
+    else if (outcome === 'rejected turn') followUp.reject(new Error('Adapter disconnected'))
+    else if (outcome === 'failed result') followUp.resolve({ status: 'failed' })
+    else followUp.resolve({ status: 'completed', text: 'Follow-up report' })
+    await settled.promise
+
+    const reports = db.select().from(messages).all()
+    expect(reports).toMatchObject([{ workerId: worker.id, role: 'worker', text }])
+    expect(db.select().from(coordinatorTurns).all()).toMatchObject([{ messageId: reports[0].id, status: 'queued' }])
+    expect(wakeOwner).toHaveBeenCalledExactlyOnceWith('demo')
+    expect(db.select().from(workerMessages).get()?.deliveredAt !== null).toBe(outcome === 'completed')
+  } finally {
+    first.resolve({ status: 'failed' })
+    followUp.resolve({ status: 'interrupted' })
+    await manager.close()
+    database.close()
+  }
+})
+
+test('a non-surface plugin worker requests approval even in a full-access project', async () => {
+  const database = openDatabase(':memory:')
+  const { db } = database
+  db.insert(projects).values({ id: 'demo', name: 'Demo', permissionMode: 'full' }).run()
+  const finished = Promise.withResolvers<void>()
+  const start = vi.fn(async (_options: SessionOptions): Promise<EngineSession> => ({
+    id: 'session', async turn() { return { status: 'completed', text: 'Plugin report' } },
+    async stop() {}, async interrupt() {},
+  }))
+  const manager = new WorkerManager(db, engineRegistry([{
+    engine: 'mock', start, async resume() { throw new Error('Unexpected resume') },
+  }]), (_projectId, pluginId) => {
+    if (pluginId === 'fixture' && db.select().from(pluginWorkers).get()?.report) finished.resolve()
+  })
+  manager.setPluginAuthority(() => true)
+  try {
+    const input = { requestId: 'plugin', task: 'Plugin task' }
+    const scoped = db.transaction((tx) => scopedDispatch(tx, {
+      projectId: 'demo', pluginId: 'fixture', revision: '1.0.0', epoch: 'grant', executionScope: 'round-a',
+    }, input, 'mock'))
+    expect(scoped?.status).toBe('queued')
+    manager.kick()
+    await finished.promise
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      projectId: 'demo', role: 'worker', permissionMode: 'ask',
+    }))
+    manager.dispatch('demo', 'direct', 'Ordinary task')
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectId: 'demo', role: 'worker', permissionMode: 'full',
+    }))
+  } finally {
+    await manager.close()
+    database.close()
+  }
+})
+
+test('a worker can notify its coordinator up to eight times per run', async () => {
+  const database = openDatabase(':memory:')
+  const { db } = database
+  db.insert(projects).values({ id: 'demo', name: 'Demo' }).run()
+  const held = Promise.withResolvers<TurnResult>()
+  const wakeOwner = vi.fn()
+  const manager = new WorkerManager(db, engineRegistry([{
+    engine: 'mock',
+    async start() {
+      return { id: 'session', turn: () => held.promise, async stop() {}, async interrupt() {} }
+    },
+    async resume() { throw new Error('Unexpected resume') },
+  }]), () => {}, { ownerEngine: 'mock', wakeOwner })
+  try {
+    const { id } = manager.dispatch('demo', 'notify', 'Notify coordinator')!.worker
+    for (let index = 0; index < 8; index++) {
+      expect(manager.notifyOwner('demo', id, index % 2 ? 'question' : 'report', 'Note ' + index)).toBe(true)
+    }
+    expect(manager.notifyOwner('demo', id, 'report', 'Over limit')).toBe(false)
+    expect(db.select().from(workerMessages).all().map(({ text }) => text))
+      .toEqual(Array.from({ length: 8 }, (_value, index) => 'Note ' + index))
+    expect(db.select().from(coordinatorTurns).all()).toHaveLength(8)
+    expect(wakeOwner).toHaveBeenCalledTimes(8)
+  } finally {
+    held.resolve({ status: 'interrupted' })
+    await manager.close()
     database.close()
   }
 })

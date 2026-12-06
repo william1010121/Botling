@@ -29,10 +29,11 @@ type Options = {
 }
 type Active = {
   projectId: string; controller: AbortController; owner?: Owner; job?: Promise<void>
-  accepting: boolean; liveTool?: string; liveText?: string
+  accepting: boolean; notesSent: number; liveTool?: string; liveText?: string
 }
 type Decision = 'allow' | 'deny'
 const interrupted = { status: 'interrupted' } as const
+const workerMessageLimit = 8
 
 export class WorkerManager {
   readonly #db: Database
@@ -180,7 +181,7 @@ export class WorkerManager {
     if (!row) return false
     const canReceive = row.status === 'queued' ||
       (row.status === 'running' && active?.accepting && !active.controller.signal.aborted)
-    if (!canReceive || this.#inbox(row).length >= 8) return false
+    if (!canReceive || this.#inbox(row).length >= workerMessageLimit) return false
     this.#db.insert(workerMessages).values({ projectId, workerId, kind: 'steer', text, createdAt: Date.now() }).run()
     this.#changed(projectId)
     return true
@@ -189,7 +190,7 @@ export class WorkerManager {
   #inbox({ id, projectId }: Worker) {
     return this.#db.select().from(workerMessages).where(and(eq(workerMessages.workerId, id),
       eq(workerMessages.projectId, projectId), eq(workerMessages.kind, 'steer'), isNull(workerMessages.deliveredAt)))
-      .orderBy(workerMessages.id).limit(8).all()
+      .orderBy(workerMessages.id).limit(workerMessageLimit).all()
   }
 
   #queueOwner(tx: Transaction, projectId: string, messageId: number) {
@@ -199,7 +200,8 @@ export class WorkerManager {
 
   notifyOwner(projectId: string, workerId: string, kind: 'report' | 'question', message: string, files?: string[]) {
     const active = this.#active.get(workerId)
-    if (!active?.accepting || active.owner || active.controller.signal.aborted || active.projectId !== projectId) {
+    if (!active?.accepting || active.owner || active.controller.signal.aborted || active.projectId !== projectId ||
+      active.notesSent >= workerMessageLimit) {
       return false
     }
     this.#db.transaction((tx) => {
@@ -213,6 +215,7 @@ export class WorkerManager {
         this.#queueOwner(tx, projectId, id)
       }
     }, { behavior: 'immediate' })
+    active.notesSent++
     this.#changed(projectId)
     this.#options.wakeOwner?.(projectId)
     return true
@@ -271,7 +274,7 @@ export class WorkerManager {
         continue
       }
       const active: Active = { projectId: worker.projectId, controller: new AbortController(),
-        owner: owner ?? undefined, accepting: true }
+        owner: owner ?? undefined, accepting: true, notesSent: 0 }
       this.#active.set(worker.id, active)
       const signal = AbortSignal.any([active.controller.signal, this.#shutdown.signal])
       active.job = this.#run(worker, signal, active).catch(() => {
@@ -315,6 +318,7 @@ export class WorkerManager {
     let session: EngineSession | undefined
     let safeToReplace = true
     let result: TurnResult = { status: 'failed' }
+    const reports: string[] = []
     let refresh: ReturnType<typeof setTimeout> | undefined
     try {
       const isSurface = owner?.executionScope === surfaceWorkerScope
@@ -362,8 +366,11 @@ export class WorkerManager {
           this.#db.update(workerMessages).set({ deliveredAt: Date.now() }).where(eq(workerMessages.id, id)).run()
         }
         prompt = !owner && this.#inbox(worker).length ? '' : undefined
+        // Keep earlier output even if another turn fails. The final report still waits for confirmed exit.
+        if (prompt !== undefined) reports.push(result.text)
       }
     } catch (error) {
+      result = { status: 'failed' }
       safeToReplace = !(error instanceof ExitUnconfirmed)
     } finally {
       clearTimeout(refresh)
@@ -381,19 +388,21 @@ export class WorkerManager {
       result = { status: 'failed' }
     } else if (signal.aborted) result = interrupted
 
-    this.#db.transaction((tx) => {
+    if (result.status === 'completed') reports.push(result.text)
+    const wakeOwner = this.#db.transaction((tx) => {
       const settled = tx.update(workers).set({ status: result.status, exitPending: !safeToReplace })
         .where(running).run()
-      if (settled.changes && result.status === 'completed') {
-        if (owner) tx.update(pluginWorkers).set({ report: result.text.slice(0, 8192) })
-          .where(eq(pluginWorkers.workerId, worker.id)).run()
-        else {
-          const report = tx.insert(messages).values({ projectId: worker.projectId, role: 'worker',
-            text: result.text, workerId: worker.id }).returning({ id: messages.id }).get()
-          this.#queueOwner(tx, worker.projectId, report.id)
-        }
+      if (!settled.changes || !reports.length) return false
+      const text = reports.join('\n\n')
+      if (owner) {
+        tx.update(pluginWorkers).set({ report: text.slice(0, 8192) }).where(eq(pluginWorkers.workerId, worker.id)).run()
+        return false
       }
+      const report = tx.insert(messages).values({ projectId: worker.projectId, role: 'worker',
+        text, workerId: worker.id }).returning({ id: messages.id }).get()
+      if (safeToReplace) this.#queueOwner(tx, worker.projectId, report.id)
+      return safeToReplace
     }, { behavior: 'immediate' })
-    if (!owner && result.status === 'completed') this.#options.wakeOwner?.(worker.projectId)
+    if (wakeOwner) this.#options.wakeOwner?.(worker.projectId)
   }
 }

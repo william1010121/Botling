@@ -3,7 +3,7 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import { messageFiles } from '../db/attachments.ts'
 import { executionSettings } from '../db/project-settings.ts'
 import type { Database } from '../db/init.ts'
-import { coordinatorTurns as turns, messages } from '../db/schema.ts'
+import { coordinatorTurns as turns, messages, workers } from '../db/schema.ts'
 import type {
   Engine, EngineAdapter, EngineEvent, EngineSession, SessionOptions, TurnResult,
 } from '../engines/adapter.ts'
@@ -136,8 +136,8 @@ export class CoordinatorTurns {
     try {
       const adapter = this.#engines.get(engine)
       if (!adapter) throw new Error('Engine unavailable')
-      const prompt = this.#db.select({ text: messages.text, workerId: messages.workerId }).from(messages)
-        .where(eq(messages.id, messageId)).get()
+      const prompt = this.#db.select({ text: messages.text, workerId: messages.workerId, workerStatus: workers.status })
+        .from(messages).leftJoin(workers, eq(workers.id, messages.workerId)).where(eq(messages.id, messageId)).get()
       if (!prompt) throw new Error('Turn has no user message')
       const settings = executionSettings(this.#db, projectId, this.#options.cwd)
       const previous = this.#db.select({ sessionId: turns.sessionId, cwd: turns.sessionCwd,
@@ -157,7 +157,8 @@ export class CoordinatorTurns {
       this.#db.update(turns).set({ sessionId: session.id, sessionCwd: settings.cwd,
         sessionPermissionMode: settings.permissionMode }).where(scope).run()
       const files = messageFiles(this.#db, projectId, messageId)
-      const text = prompt.workerId ? '[Worker ' + prompt.workerId + ' completed]\n' + JSON.stringify(prompt.text)
+      const text = prompt.workerId
+        ? '[Worker ' + prompt.workerId + ' ' + (prompt.workerStatus ?? 'report') + ']\n' + JSON.stringify(prompt.text)
         : prompt.text
       result = signal.aborted ? interrupted :
         await Promise.race([session.turn(text, signal, emit, files), cancel.promise])
