@@ -758,3 +758,88 @@ it("keeps a remote core's project folder off the pilot and refuses folder change
     { method: "GET", url: "/api/bots", body: undefined },
   ]);
 });
+
+/** A Core v5 for the Phase 2A inputs: records every request (and its stream URL), answers uploads, sends one live frame. */
+async function coreV5Fixture(forwarded: boolean, liveSteps = true) {
+  const path = pilotSocket(directory());
+  const seen: { url?: string; method?: string; type?: string; body: string }[] = [];
+  const streams: string[] = [];
+  const state = { upload: null as unknown };
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1, liveSteps, ...(forwarded && { sshUnix: true }) });
+    if (req.url?.startsWith("/api/events")) {
+      streams.push(req.url);
+      readyStream(res);
+      res.write(`event: live\ndata: ${JSON.stringify({ projectId: "p1", lane: "coordinator", id: 5, seq: 1, textDelta: "Hi" })}\n\n`);
+      res.write(`event: live\ndata: ${JSON.stringify({ projectId: "p1", lane: "other", id: 5, seq: 2 })}\n\n`);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.push({ url: req.url, method: req.method, type: req.headers["content-type"], body: Buffer.concat(chunks).toString("utf8") });
+      json(res, state.upload);
+    });
+  });
+  chmodSync(path, 0o600);
+  const frames: unknown[] = [];
+  const client = new PilotSocket(path, 10_000, forwarded ? { available: () => true } : undefined, { onLive: (frame) => frames.push(frame) });
+  cleanups.push(() => client.close());
+  const ready = deferred<PilotEvent>();
+  client.subscribe((event) => ready.resolve(event));
+  expect(await ready.promise).toEqual({ type: "ready" });
+  for (let i = 0; i < 10; i += 1) await flush();
+  return { client, seen, streams, frames, state };
+}
+
+const localOnlyInputs = [
+  { type: "messageMeta", id: "p1", messageId: 2, meta: { key: "reactions", version: 0, value: [{ emoji: "👍", actor: "user" }] } },
+  { type: "workerCancel", id: "p1", workerId: "w1" },
+  { type: "routineList", id: "p1" },
+  { type: "routineCreate", id: "p1", schedule: { kind: "once", requestId: "r1", task: "Remind me", at: "2030-01-01T01:00:00.000Z" } },
+  { type: "routineHistory", id: "p1", routineId: "r1" },
+];
+const upload = { name: "notes.txt", mimeType: "text/plain", bytes: Buffer.from("hello") };
+
+it("refuses Core v5's local-only inputs and uploads over SSH, and asks a forwarded core for no live frames", async () => {
+  const { client, seen, streams, frames } = await coreV5Fixture(true);
+  for (const input of localOnlyInputs) await expect(client.post(input), input.type).resolves.toEqual({ ok: false, status: 403 });
+  await expect(client.upload("p1", upload)).resolves.toEqual({ ok: false, status: 403 });
+  expect(seen).toEqual([]);
+  expect(streams).toEqual(["/api/events"]);
+  expect(frames).toEqual([]);
+});
+
+it("routes Core v5's local-only inputs, streams live frames when the core has them, and checks uploads before sending", async () => {
+  const { client, seen, streams, frames, state } = await coreV5Fixture(false);
+  expect(streams).toEqual(["/api/events?live=1"]);
+  // The frame of another lane does not parse and is dropped.
+  expect(frames).toEqual([{ projectId: "p1", lane: "coordinator", id: 5, seq: 1, textDelta: "Hi" }]);
+  for (const input of localOnlyInputs) await client.post(input);
+  expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual([
+    "POST /api/bots/p1/messages/2/meta", "POST /api/bots/p1/workers/w1/cancel", "GET /api/bots/p1/routines",
+    "POST /api/bots/p1/routines", "GET /api/bots/p1/routines/r1/history",
+  ]);
+  expect(JSON.parse(seen[3]!.body)).toMatchObject({ kind: "once", request_id: "r1", task: "Remind me" });
+  seen.length = 0;
+  for (const [projectId, file] of [
+    ["../x", upload], ["p1", { ...upload, name: "a/b.txt" }], ["p1", { ...upload, name: "a\"b" }], ["p1", { ...upload, name: "a\nb" }],
+    ["p1", { ...upload, name: "" }], ["p1", { ...upload, mimeType: "Text/Plain" }], ["p1", { ...upload, mimeType: "text" }],
+  ] as const) await expect(client.upload(projectId, file), `${projectId} ${file.name} ${file.mimeType}`).resolves.toEqual({ ok: false, status: 400 });
+  await expect(client.upload("p1", { ...upload, bytes: Buffer.alloc(0) })).resolves.toEqual({ ok: false, status: 413 });
+  await expect(client.upload("p1", { ...upload, bytes: Buffer.alloc(16 * 1024 * 1024 + 1) })).resolves.toEqual({ ok: false, status: 413 });
+  expect(seen).toEqual([]);
+  const answer = { id: "00000000-0000-4000-8000-000000000001", sha256: "a".repeat(64), name: "notes.txt", mimeType: "text/plain", size: 5 };
+  state.upload = answer;
+  await expect(client.upload("p1", { ...upload, name: "筆記 1.txt" })).resolves.toEqual({ ok: true, value: answer });
+  expect(seen[0]).toMatchObject({ method: "POST", url: "/api/bots/p1/attachments", type: expect.stringMatching(/^multipart\/form-data; boundary=/) });
+  expect(seen[0]!.body).toContain('Content-Disposition: form-data; name="file"; filename="筆記 1.txt"\r\nContent-Type: text/plain\r\n\r\nhello\r\n');
+  state.upload = { ...answer, id: "not-a-uuid" };
+  await expect(client.upload("p1", upload)).resolves.toEqual({ ok: false, status: 502 });
+});
+
+it("asks a local core without live steps for no live frames", async () => {
+  const { streams, frames } = await coreV5Fixture(false, false);
+  expect(streams).toEqual(["/api/events"]);
+  expect(frames).toEqual([]);
+});

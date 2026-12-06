@@ -7,12 +7,20 @@
 //     turn's status in one transaction, and the route reads both in one tick): it takes the `r.<mid>` id, so nothing flickers.
 //   - pending approvals → `ap.<id>` cards; an answered one stays in the chat with its answer (CS-14).
 //   - the bot's row (working, approvals, workers, unread) → `bot.updated` when it changed.
+//   - a told row whose metadata changed (reactions, the line it answers, a question's buttons) → `message.updated`.
+//   - workers: Core v5 lists only queued and running ones; a worker that leaves the list ends `completed` when its report
+//     row came, `stopped` when this window stopped it, and is dropped otherwise (its end is not known until C7). Changes
+//     go out as the bot's `subagentRows` and `subagent.updated`.
+// Live frames (`/api/events?live=1`, `applyLive`) carry a running turn's text and steps between snapshots, numbered by
+// `seq`: a frame applies only when it is the next one after what this track holds; one that does not fit is kept (at most
+// 256) and the snapshot is read again, after which the kept frames above its `coordinator.live.seq` apply in order. A
+// snapshot whose `seq` is not above the frames already applied changes nothing of the live line, so it never goes back.
 import type { Event, MessageView, StepView } from "../../contract";
-import type { PilotApproval, PilotProject, PilotSnapshot } from "../../contract/pilot";
+import type { PilotApproval, PilotAttachment, PilotLiveFrame, PilotMessage, PilotProject, PilotSnapshot } from "../../contract/pilot";
 import type { ChatView } from "../../contract/workspace-view";
 import {
-  approvalView, approvalViewId, botView, messageView, nextSteps, replyLine, replyViewId, turnViewId,
-  type ApprovalOutcome, type HeadEngine,
+  approvalView, approvalViewId, botView, isoTime, mergeSteps, messageView, nextSteps, replyLine, replyViewId, stepView, turnViewId,
+  workerRow, workerView, type ApprovalOutcome, type HeadEngine, type LineContext, type WorkerState,
 } from "./views";
 
 export interface SyncHost {
@@ -21,11 +29,21 @@ export interface SyncHost {
   chat(botId: string): ChatView | undefined;
   /** The bot whose chat is on screen (its new lines are not unread). */
   shown(): string | null;
-  /** Now, ISO-8601: Core v5 rows carry no time yet (C1), so a row's time is when this window first saw it. */
+  /** Now, ISO-8601: the time of a row Core v5 kept no time for (rows from before its message times) is when this window first saw it. */
   now(): string;
+  /** Now, ms since 1970 (workers' first and last sight). */
+  nowMs(): number;
 }
 
-interface LiveTurn { messageId: number; text: string; steps: StepView[] }
+/** A running turn as told: `seq` is the last live frame its text and steps hold (null: a core without live frames). */
+interface LiveTurn { messageId: number; text: string; steps: StepView[]; seq: number | null }
+
+/** A file waiting in the input box: uploaded to Core v5 already, sent with the next message by its `attachmentId`. */
+export interface PendingFile { id: string; name: string; kind: "image" | "file"; attachmentId: string; size: number }
+
+const FRAME_BUFFER = 256;
+const ENDED_ROW_MS = 10 * 60_000;
+const KEPT_FILES = 200;
 type TurnStatus = "queued" | "running" | "completed" | "failed" | "interrupted";
 
 const FINISHED: Record<string, "done" | "failed" | "stopped"> = { completed: "done", failed: "failed", interrupted: "stopped" };
@@ -40,6 +58,23 @@ export class BotTrack {
   readonly answered = new Map<string, ApprovalOutcome>();
   /** Sends this window made that Core v5 has not echoed yet: their pending lines. */
   readonly pending: { viewId: string; text: string }[] = [];
+  /** Files waiting in the input box, in order. */
+  readonly files: PendingFile[] = [];
+  /** Local copies of files this window showed (`pending:<id>` and `v5:<message>/<position>` refs → path and type), newest last. */
+  readonly kept = new Map<string, { path: string; type: string }>();
+  /** Each told row's files, by v5 message id (for `attachment.file`'s type and the line's chips). */
+  readonly attachments = new Map<number, PilotAttachment[]>();
+  /** Each told row's metadata as last told (JSON), and the values (`chat.react` and replies build on them). */
+  readonly metaText = new Map<number, string>();
+  readonly meta = new Map<number, NonNullable<PilotMessage["meta"]>>();
+  /** The start of each told row's text (a reply's preview of the line it answers). */
+  readonly texts = new Map<number, string>();
+  /** Workers as last seen, by id; ones this window stopped. */
+  readonly workers = new Map<string, WorkerState>();
+  readonly stopped = new Set<string>();
+  private workerTold = new Map<string, string>();
+  /** Live frames that did not fit yet (a turn the snapshot has not shown, a gap): applied after the next snapshot. */
+  private frames: PilotLiveFrame[] = [];
   live: LiveTurn | null = null;
   nextBefore: number | null = null;
   working = false;
@@ -61,11 +96,46 @@ export class BotTrack {
     return time;
   }
 
+  /** A row's time: Core v5's own (`createdAt`) when it kept one, else when this window first saw it. */
+  timeFor(message: PilotMessage, viewId: string, now: () => string): string {
+    const time = isoTime(message.createdAt);
+    if (!time) return this.timeOf(viewId, now);
+    this.times.set(viewId, time);
+    return time;
+  }
+
+  /** What a row's line shows besides its text: its files and the line it answers. */
+  context(): LineContext {
+    return {
+      botId: this.botId,
+      replied: (v5Id) => {
+        const text = this.texts.get(v5Id);
+        return text === undefined ? null : { id: this.views.get(v5Id) ?? String(v5Id), text };
+      },
+    };
+  }
+
+  /** A row as its line, remembering what later lines and commands read of it (its text, files and metadata). */
+  lineOf(message: PilotMessage, viewId: string, now: () => string): MessageView {
+    this.texts.set(message.id, message.text.slice(0, 2_000));
+    this.metaText.set(message.id, JSON.stringify(message.meta ?? null));
+    if (message.meta) this.meta.set(message.id, message.meta);
+    else this.meta.delete(message.id);
+    return messageView(message, viewId, this.timeFor(message, viewId, now), { ...this.context(), files: this.attachments.get(message.id) ?? [] });
+  }
+
+  /** Keeps a file's local copy; the oldest go past `KEPT_FILES` (they are read again when asked for). */
+  keep(ref: string, file: { path: string; type: string }): void {
+    this.kept.delete(ref);
+    this.kept.set(ref, file);
+    while (this.kept.size > KEPT_FILES) this.kept.delete(this.kept.keys().next().value!);
+  }
+
   view() {
     return botView(this.project, {
       working: this.working, approvals: this.approvals.size, subagents: this.subagents, unread: this.unread,
       lastActivity: this.lastActivity, heads: this.heads,
-    });
+    }, [...this.workers.values()].map(workerRow).slice(-500));
   }
 
   /** `bot.updated` when the row differs from the one last told (or `force`, for a row the list does not have yet). */
@@ -85,27 +155,43 @@ export class BotTrack {
     this.project = snapshot.project;
     this.nextBefore = snapshot.nextBefore;
     this.subagents = snapshot.workers.length;
+    this.noteLatest(snapshot.project.latestAt);
+    this.takeAttachments(snapshot.attachments ?? []);
     const recent = snapshot.coordinator?.recent ?? [];
     for (const turn of recent) this.turns.set(turn.messageId, turn.status);
     this.working = !!snapshot.coordinator?.live || recent.some((turn) => turn.status === "queued" || turn.status === "running");
+    this.workersDiff(snapshot, host);
     if (!this.initialized) this.build(snapshot, host);
     else this.diff(snapshot, host);
     this.initialized = true;
+    this.replay(host);
+  }
+
+  /** The newest message time Core v5 lists for the project, when it is newer than what the row says. */
+  noteLatest(latestAt: number | null | undefined): void {
+    const latest = isoTime(latestAt);
+    if (latest && (!this.lastActivity || latest > this.lastActivity)) this.lastActivity = latest;
+  }
+
+  takeAttachments(files: readonly PilotAttachment[]): void {
+    const by = new Map<number, PilotAttachment[]>();
+    for (const file of files) by.set(file.messageId, [...(by.get(file.messageId) ?? []), file]);
+    for (const [id, list] of by) this.attachments.set(id, list.sort((a, b) => a.id - b.id));
   }
 
   private build(snapshot: PilotSnapshot, host: SyncHost): void {
     const messages: MessageView[] = snapshot.messages.map((message) => {
       const id = String(message.id);
       this.views.set(message.id, id);
-      return messageView(message, id, this.timeOf(id, host.now));
+      return this.lineOf(message, id, host.now);
     });
     const live = snapshot.coordinator?.live;
     const chat: ChatView = { botId: this.botId, messages, running: null, live: [], runs: [] };
     if (live) {
-      const steps = nextSteps([], live.messageId, live.tool);
+      const steps = live.steps ? live.steps.map(stepView).slice(-500) : nextSteps([], live.messageId, live.tool);
       const reply = replyViewId(live.messageId);
       messages.push(replyLine(live.messageId, live.text, this.timeOf(reply, host.now)));
-      this.live = { messageId: live.messageId, text: live.text, steps };
+      this.live = { messageId: live.messageId, text: live.text, steps, seq: live.seq ?? null };
       chat.running = { turnId: turnViewId(live.messageId), messageId: reply };
       chat.live = steps;
       chat.runs = [{ turnId: turnViewId(live.messageId), messageId: reply, live: steps }];
@@ -136,12 +222,12 @@ export class BotTrack {
       if (echo >= 0) {
         const [line] = this.pending.splice(echo, 1);
         this.views.set(message.id, line!.viewId);
-        host.emit({ type: "message.updated", botId: this.botId, message: messageView(message, line!.viewId, this.timeOf(line!.viewId, host.now)) });
+        host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, line!.viewId, host.now) });
         continue;
       }
       const id = String(message.id);
       this.views.set(message.id, id);
-      const view = messageView(message, id, this.timeOf(id, host.now));
+      const view = this.lineOf(message, id, host.now);
       this.lastActivity = view.time;
       if (view.role !== "user" && host.shown() !== this.botId) this.unread += 1;
       host.emit({ type: "message.added", botId: this.botId, message: view });
@@ -149,8 +235,19 @@ export class BotTrack {
     if (ended) this.finish(ended, status, reply, host);
     if (live) this.stream(live, ended ? null : previous, host);
     else this.live = null;
+    this.metaDiff(snapshot.messages, new Set(fresh.map((message) => message.id)), host);
     this.approvalsDiff(snapshot.approvals, host);
     this.tellRow(host);
+  }
+
+  /** Told rows whose metadata changed (a reaction, the line answered, a question answered elsewhere) go out again whole. */
+  private metaDiff(messages: readonly PilotMessage[], fresh: ReadonlySet<number>, host: SyncHost): void {
+    for (const message of messages) {
+      if (fresh.has(message.id)) continue;
+      const id = this.views.get(message.id);
+      if (id === undefined || this.metaText.get(message.id) === JSON.stringify(message.meta ?? null)) continue;
+      host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, id, host.now) });
+    }
   }
 
   private finish(ended: LiveTurn, status: TurnStatus | undefined, reply: PilotSnapshot["messages"][number] | undefined, host: SyncHost): void {
@@ -160,11 +257,14 @@ export class BotTrack {
     const text = reply?.text ?? ended.text;
     if (reply) this.views.set(reply.id, id);
     host.emit({ type: "turn.finished", botId: this.botId, turnId, messageId: id, status: state, text });
-    const time = this.timeOf(id, host.now);
+    const time = reply ? this.timeFor(reply, id, host.now) : this.timeOf(id, host.now);
     if (text) {
-      const steps = ended.steps.map((step) => (step.done ? step : { ...step, done: true }));
+      // The steps Core v5 kept with the reply (settled with the turn), else the ones the stream told, settled here.
+      const steps = reply?.steps?.length ? reply.steps.map(stepView).slice(-500)
+        : ended.steps.map((step) => (step.done ? step : { ...step, done: true }));
+      const line = reply ? this.lineOf(reply, id, host.now) : null;
       host.emit({ type: "message.updated", botId: this.botId, message: {
-        ...replyLine(ended.messageId, text, time), state, ...(steps.length ? { steps } : {}),
+        ...(line ?? {}), ...replyLine(ended.messageId, text, time), state, ...(steps.length ? { steps } : {}),
       } });
       this.lastActivity = time;
       if (host.shown() !== this.botId) this.unread += 1;
@@ -179,7 +279,11 @@ export class BotTrack {
   private stream(live: NonNullable<NonNullable<PilotSnapshot["coordinator"]>["live"]>, previous: LiveTurn | null, host: SyncHost): void {
     const id = replyViewId(live.messageId);
     const turnId = turnViewId(live.messageId);
-    const steps = nextSteps(previous?.steps ?? [], live.messageId, live.tool);
+    const seq = live.seq ?? null;
+    // Live frames already brought the line this far (or further): this snapshot is not newer.
+    if (previous && previous.seq !== null && seq !== null && seq <= previous.seq) return;
+    const told = live.steps ? live.steps.map(stepView).slice(-500) : nextSteps(previous?.steps ?? [], live.messageId, live.tool);
+    const steps = previous && sameSteps(told, previous.steps) ? previous.steps : told;
     if (!previous) {
       host.emit({ type: "message.added", botId: this.botId, message: replyLine(live.messageId, live.text, this.timeOf(id, host.now)) });
       host.emit({ type: "turn.started", botId: this.botId, turnId, messageId: id });
@@ -195,7 +299,102 @@ export class BotTrack {
       }
       if (steps !== previous.steps) host.emit({ type: "turn.steps", botId: this.botId, turnId, messageId: id, steps });
     }
-    this.live = { messageId: live.messageId, text: live.text, steps };
+    this.live = { messageId: live.messageId, text: live.text, steps, seq };
+  }
+
+  /**
+   * One live frame of a running turn. "refresh": it does not fit what this track holds (a turn not shown yet, a gap, a
+   * core snapshot without `seq`): it is kept and the snapshot must be read again.
+   */
+  applyLive(frame: PilotLiveFrame, host: SyncHost): "applied" | "ignored" | "refresh" {
+    if (!this.initialized) return "ignored";
+    const live = this.live;
+    if (!live || live.messageId !== frame.id) {
+      const status = this.turns.get(frame.id);
+      if (status === "completed" || status === "failed" || status === "interrupted") return "ignored";
+      this.hold(frame);
+      return "refresh";
+    }
+    if (live.seq !== null && frame.seq <= live.seq) return "ignored";
+    if (live.seq === null || frame.seq !== live.seq + 1) {
+      this.hold(frame);
+      return "refresh";
+    }
+    this.applyFrame(live, frame, host);
+    return "applied";
+  }
+
+  private hold(frame: PilotLiveFrame): void {
+    this.frames.push(frame);
+    if (this.frames.length > FRAME_BUFFER) this.frames.splice(0, this.frames.length - FRAME_BUFFER);
+  }
+
+  /** After a snapshot: the kept frames that follow it apply in order; the rest go. */
+  private replay(host: SyncHost): void {
+    if (!this.frames.length) return;
+    const frames = this.frames.sort((a, b) => a.seq - b.seq);
+    this.frames = [];
+    for (const frame of frames) {
+      const live = this.live;
+      if (live && live.messageId === frame.id && live.seq !== null && frame.seq === live.seq + 1) this.applyFrame(live, frame, host);
+    }
+  }
+
+  private applyFrame(live: LiveTurn, frame: PilotLiveFrame, host: SyncHost): void {
+    const id = replyViewId(live.messageId);
+    const turnId = turnViewId(live.messageId);
+    live.seq = frame.seq;
+    if (frame.textDelta) {
+      live.text += frame.textDelta;
+      host.emit({ type: "turn.delta", botId: this.botId, turnId, messageId: id, text: frame.textDelta });
+    }
+    if (frame.steps?.length || frame.removed?.length) {
+      live.steps = mergeSteps(live.steps, frame.steps, frame.removed);
+      host.emit({ type: "turn.steps", botId: this.botId, turnId, messageId: id, steps: live.steps });
+    }
+  }
+
+  /** Workers from a snapshot: the ones listed run; one gone from the list ended (see the header). */
+  private workersDiff(snapshot: PilotSnapshot, host: SyncHost): void {
+    const now = host.nowMs();
+    const live = new Map((snapshot.workerLive ?? []).map((row) => [row.workerId, row]));
+    const reports = new Map<string, string>();
+    for (const message of snapshot.messages) if (message.workerId) reports.set(message.workerId, message.text);
+    for (const note of snapshot.workerNotes ?? []) if (note.kind === "report" && !reports.has(note.workerId)) reports.set(note.workerId, note.text);
+    const listed = new Set<string>();
+    for (const row of snapshot.workers) {
+      listed.add(row.id);
+      const before = this.workers.get(row.id);
+      const now_ = live.get(row.id);
+      this.workers.set(row.id, {
+        id: row.id, task: row.task, status: "running", engine: headOf(row.engine) ?? before?.engine ?? null,
+        model: row.model ?? before?.model ?? null, startedAt: before?.startedAt ?? now, endedAt: null,
+        tool: now_?.tool ?? null, text: (now_?.text ?? "").slice(-20_000), report: null, settled: before?.settled ?? false,
+      });
+    }
+    for (const [id, worker] of [...this.workers]) {
+      if (listed.has(id)) continue;
+      if (worker.status === "running") {
+        const report = reports.get(id) ?? null;
+        const status = this.stopped.has(id) ? "stopped" as const : report !== null ? "completed" as const : null;
+        if (status === null) { this.workers.delete(id); continue; }
+        this.workers.set(id, { ...worker, status, endedAt: now, tool: null, report });
+      } else if (worker.endedAt !== null && now - worker.endedAt > ENDED_ROW_MS) {
+        this.workers.delete(id);
+        this.stopped.delete(id);
+      }
+    }
+    if (!this.initialized) {
+      for (const worker of this.workers.values()) this.workerTold.set(worker.id, JSON.stringify(worker));
+      return;
+    }
+    for (const worker of this.workers.values()) {
+      const text = JSON.stringify(worker);
+      if (this.workerTold.get(worker.id) === text) continue;
+      this.workerTold.set(worker.id, text);
+      host.emit({ type: "subagent.updated", botId: this.botId, subagent: workerView(worker, this.botId) });
+    }
+    for (const id of [...this.workerTold.keys()]) if (!this.workers.has(id)) this.workerTold.delete(id);
   }
 
   private approvalsDiff(list: PilotApproval[], host: SyncHost): void {
@@ -218,4 +417,12 @@ export class BotTrack {
     }
     this.approvals = next;
   }
+}
+
+function sameSteps(a: readonly StepView[], b: readonly StepView[]): boolean {
+  return a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
+}
+
+function headOf(engine: string | undefined): HeadEngine | null {
+  return engine === "claude" || engine === "codex" || engine === "agy" ? engine : null;
 }

@@ -2,13 +2,16 @@
 // at start-up and the renderer, the chat page and the preload stay exactly as they are. Inside, contract commands become
 // Core v5 HTTP calls over its Unix socket (`PilotSocket`, through `pilotConnections`), and Core v5's change notices become
 // contract events: each `changed{projectIds}` (merged for 50 ms) re-reads those projects' snapshots and `sync.ts` turns
-// the differences into events, numbered under one epoch and checked by `mirror.ts`.
+// the differences into events, numbered under one epoch and checked by `mirror.ts`. Live frames (`/api/events?live=1`)
+// stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`).
 import { randomBytes } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { basename, isAbsolute } from "node:path";
 import {
   errorResponse, okResponse,
   type Command, type CommandType, type EventEnvelope, type ResponseEnvelope, type ResultOf, type WireError,
 } from "../../contract";
-import type { PilotEvent, PilotInput, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
+import type { PilotEvent, PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
 import type { ChatSnapshot } from "../../contract/results";
 import type { ChatView } from "../../contract/workspace-view";
 import type { RequestVia } from "../../contract/request-via";
@@ -16,25 +19,35 @@ import { initialConn } from "../../fe-link/connection-state";
 import { systemClock, type Clock } from "../../fe-link/link-types";
 import { NOTICE_ID, noticeText } from "../adapter-types";
 import { errorText } from "../../core/error-text";
-import { EMPTY_PLUGINS, EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./commands";
+import { EMPTY_PLUGINS, EMPTY_WAITING, answerCommand, readRoutines, type Answer, type CommandHost } from "./commands";
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
 import { BotTrack, type SyncHost } from "./sync";
 
-/** What the client needs of a Core v5 connection: post, and its events (ready / offline / changed / refresh / plugins). */
+/** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
+export type V5Event = PilotEvent | { type: "live"; frame: PilotLiveFrame };
+
+/** What the client needs of a Core v5 connection: post, files up and down, and its events. */
 export interface V5Connection {
   connect(): void;
   post(input: PilotInput): Promise<PilotResult>;
+  upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult>;
+  download(projectId: string, messageId: number, position: number): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
   close(): Promise<void>;
 }
+
+/** Where the window keeps local copies of files (the chat origin serves them by path); content-addressed. */
+export interface FileCache { keep(bytes: Buffer, type: string): string }
 
 export interface V5CoreClientOptions {
   onEvent: (envelope: EventEnvelope) => void;
   audit: (entry: string) => void;
   /** Opens the connection; its events go to `emit`. */
-  connection: (emit: (event: PilotEvent) => void) => V5Connection;
+  connection: (emit: (event: V5Event) => void) => V5Connection;
   store: LocalStore;
+  /** The file cache (null or absent: files of lines cannot be shown, files in the box show no picture). */
+  files?: FileCache | null;
   clock?: Clock;
   newEpoch?: () => string;
   newId?: () => string;
@@ -78,6 +91,8 @@ export class V5CoreClient implements CoreClientLike {
   /** The last settings change queued (`CommandHost.serial`). */
   private settingsQueue: Promise<unknown> = Promise.resolve();
   private readonly sync: SyncHost;
+  /** Bots whose routines were listed here: read again after each change, `routines.updated` when they differ. */
+  private readonly routineBots = new Map<string, { told: string; running: boolean; again: boolean }>();
 
   constructor(private readonly options: V5CoreClientOptions) {
     this.clock = options.clock ?? systemClock;
@@ -88,6 +103,7 @@ export class V5CoreClient implements CoreClientLike {
       chat: (botId) => this.mirror.chats.get(botId),
       shown: () => this.shown,
       now: () => new Date(this.clock.now()).toISOString(),
+      nowMs: () => this.clock.now(),
     };
   }
 
@@ -178,6 +194,22 @@ export class V5CoreClient implements CoreClientLike {
         this.settingsQueue = run.catch(() => undefined);
         return run;
       },
+      upload: (botId, file) => (this.stopped || !this.connection ? Promise.resolve({ ok: false, status: 503 }) : this.connection.upload(botId, file)),
+      download: (botId, messageId, position) => (this.stopped || !this.connection
+        ? Promise.resolve({ ok: false as const, status: 503 }) : this.connection.download(botId, messageId, position)),
+      keepFile: (bytes, type) => {
+        if (!this.options.files) return null;
+        try { return this.options.files.keep(bytes, type); } catch (error) {
+          this.options.audit(`v5 adapter could not keep a file: ${errorText(error)}`);
+          return null;
+        }
+      },
+      readFile: (path, limit) => readPicked(path, limit),
+      watchRoutines: (botId, view) => {
+        const state = this.routineBots.get(botId);
+        if (state) state.told = JSON.stringify(view);
+        else this.routineBots.set(botId, { told: JSON.stringify(view), running: false, again: false });
+      },
     };
     return answerCommand(cmd, host);
   }
@@ -251,8 +283,17 @@ export class V5CoreClient implements CoreClientLike {
   // -------------------------------------------------------------------------------------------
   // Core v5's events
 
-  private onCoreEvent(event: PilotEvent): void {
+  private onCoreEvent(event: V5Event): void {
     if (this.stopped) return;
+    if (event.type === "live") {
+      const track = this.tracks.get(event.frame.projectId);
+      if (!track || !this.mirror.chats.has(track.botId)) return;
+      if (track.applyLive(event.frame, this.sync) === "refresh") {
+        this.dirty.add(track.botId);
+        this.scheduleMerge();
+      }
+      return;
+    }
     if (event.type === "ready") {
       this.online = true;
       this.hideNotice();
@@ -367,11 +408,36 @@ export class V5CoreClient implements CoreClientLike {
       }
       track.applySnapshot(result.value as PilotSnapshot, this.sync);
       for (const wake of [...this.turnWaiters]) wake();
+      if (this.routineBots.has(botId)) void this.refreshRoutines(botId);
     });
     const settled = next.catch((error: unknown) => this.options.audit(`Core v5 snapshot failed: ${errorText(error)}`));
     this.chains.set(botId, settled);
     void settled.finally(() => { if (this.chains.get(botId) === settled) this.chains.delete(botId); });
     return settled;
+  }
+
+  /** The bot's routines again (one read at a time; a change during it reads once more): `routines.updated` when they differ. */
+  private async refreshRoutines(botId: string): Promise<void> {
+    const state = this.routineBots.get(botId);
+    if (!state) return;
+    if (state.running) { state.again = true; return; }
+    state.running = true;
+    try {
+      do {
+        state.again = false;
+        const view = await readRoutines(botId, { post: (input) => this.post(input), sync: this.sync });
+        if (this.stopped || !this.tracks.has(botId)) return;
+        const text = JSON.stringify(view);
+        if (view.error === null && text !== state.told) {
+          state.told = text;
+          this.mirror.emit({ type: "routines.updated", botId, ...view });
+        }
+      } while (state.again && !this.stopped);
+    } catch (error) {
+      this.options.audit(`Core v5 routines of ${JSON.stringify(botId)} not read: ${errorText(error)}`);
+    } finally {
+      state.running = false;
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -411,6 +477,18 @@ function chatSnapshot(chat: ChatView): ChatSnapshot {
     heads: null,
     ...(chat.history ? { history: chat.history } : {}),
   };
+}
+
+/** A file the main process's picker chose: an absolute path to a regular file of at most `limit` bytes. */
+function readPicked(path: string, limit: number): { name: string; bytes: Buffer } {
+  if (!isAbsolute(path)) throw new Error("Not a file path.");
+  const name = basename(path);
+  const stat = statSync(path);
+  if (!stat.isFile()) throw new Error(`${name} is not a file.`);
+  if (stat.size > limit) throw new Error(`${name} is larger than Core v5 takes (16 MB).`);
+  const bytes = readFileSync(path);
+  if (bytes.length > limit) throw new Error(`${name} is larger than Core v5 takes (16 MB).`);
+  return { name, bytes };
 }
 
 async function runLimited<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
