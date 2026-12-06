@@ -742,6 +742,7 @@ main > .plugin-frame .pilot-frame { flex: 1; height: auto; min-height: 110px; }
 }
 .pilot-settings .settings-control .strip-status { white-space: nowrap; }
 .pilot-settings .settings-body [role="alert"] { color: var(--error); }
+.pilot-settings .permission-full { color: var(--orange-text); }
 .pilot-settings .pilot-setting-version { color: var(--faint); font-size: 12px; text-align: right; }
 .pilot-settings .pilot-grant {
   position: relative; flex: none; width: 28px; height: 16px; display: grid; place-items: center;

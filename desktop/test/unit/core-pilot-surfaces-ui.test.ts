@@ -757,6 +757,8 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
     defaultWorkerEngine: "claude", defaultWorkerModel: "sonnet", defaultWorkerEffort: "medium",
   };
   let rejectWorkerSave = false;
+  let permissionMode: "ask" | "workspace-write" | "full" = "workspace-write";
+  let rejectPermission = false;
   const post = vi.fn(async (input: PilotInput) => {
     switch (input.type) {
       case "bots": return good([project]);
@@ -769,7 +771,12 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
         workerDefaults = { ...workerDefaults, ...input.patch };
         return good(null);
       }
-      case "snapshot": return good({ project: { ...project, ...workerDefaults }, nextBefore: null, halted: false, workers: [], messages: [],
+      case "projectSettings": {
+        if (rejectPermission) return { ok: false, status: 503 } as const;
+        permissionMode = input.permissionMode ?? permissionMode;
+        return good({ ...project, ...workerDefaults, permissionMode });
+      }
+      case "snapshot": return good({ project: { ...project, ...workerDefaults, permissionMode }, nextBefore: null, halted: false, workers: [], messages: [],
         approvals: [], permissions: { reply: true, approve: true } });
       case "surfaceCatalog": return good([{ surfaceId, revision, schemaVersion: 1, granted, title: "Research OS" }]);
       case "surfaceGrant": { granted = input.surfaceGranted; return good(null); }
@@ -929,6 +936,26 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   // The grants live on one page only (權限), not repeated under 外掛.
   expect(content.querySelector('button[role="switch"]')).toBeNull();
   await click("權限", nav);
+  // The project's permission mode: the core's saved value, one PATCH per change, a retry of the same request after a failure.
+  const mode = () => content.querySelector<HTMLSelectElement>('select[aria-label="專案權限模式"]')!;
+  const modeCard = () => content.querySelector('[aria-label="專案權限模式"]')!;
+  expect(mode().value).toBe("workspace-write");
+  expect([...mode().options].map((item) => item.textContent)).toEqual(["每次詢問", "可寫入工作區", "完全存取"]);
+  rejectPermission = true;
+  await act(async () => selectOption(mode(), "full"));
+  expect(mode().value).toBe("workspace-write");
+  expect(mode().disabled).toBe(true);
+  expect(modeCard().querySelector('[role="alert"]')).toBeTruthy();
+  rejectPermission = false;
+  await click("重試權限模式", content);
+  expect(mode().value).toBe("full");
+  expect(mode().disabled).toBe(false);
+  expect(modeCard().querySelector(".permission-full")?.textContent).toContain("完全存取");
+  await act(async () => selectOption(mode(), "ask"));
+  expect(mode().value).toBe("ask");
+  const modePatch = (value: string) => [{ type: "projectSettings", id: projectId, permissionMode: value }, "local"];
+  expect(post.mock.calls.filter(([request]) => request.type === "projectSettings"))
+    .toEqual([modePatch("full"), modePatch("full"), modePatch("ask")]);
   const toggle = content.querySelector<HTMLButtonElement>('button[role="switch"]')!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async () => { toggle.click(); toggle.click(); });

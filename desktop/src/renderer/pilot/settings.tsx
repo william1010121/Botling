@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  pilotComposerEngines, pilotEfforts, pilotModelId, type PilotBridge, type PilotInput,
+  pilotComposerEngines, pilotEfforts, pilotModelId, pilotPermissionModes, type PilotBridge, type PilotInput,
   type PilotMachine, type PilotPlugin, type PilotSnapshot, type PilotWorkerDefaultsPatch,
 } from "../../contract/pilot";
 import { surfaceCatalog, type SurfaceCatalog } from "../../contract/pilot-surfaces";
@@ -122,6 +122,38 @@ function DefaultModel({ defaults, change, online }: {
   </details>;
 }
 
+const permissionWords = { ask: "每次詢問", "workspace-write": "可寫入工作區", full: "完全存取" } as const;
+const permissionOptions = pilotPermissionModes.map((id) => ({ id, label: permissionWords[id] }));
+
+/** The project's permission mode (Core PATCH /api/bots/:id through `projectSettings`); main and Maintainer keep theirs. */
+function usePermissionCard(snapshot: PilotSnapshot | undefined, online: boolean): SettingsCard {
+  const project = snapshot?.project;
+  const mode = project?.permissionMode;
+  const editable = !!project && project.role !== "main" && project.role !== "maintainer" && mode !== undefined;
+  const write = useWrite("project-settings:" + project?.id);
+  const pending = write.pending?.type === "projectSettings" ? write.pending : undefined;
+  const disabled = !online || !editable || write.busy || !!pending;
+  const rows: SearchRow[] = project && editable ? [settingRow("權限模式", <span className="select-compact">
+    <SelectSetting label="專案權限模式" options={permissionOptions} value={mode ?? null} disabled={disabled} onChange={(value) => {
+      const next = pilotPermissionModes.find((id) => id === value);
+      if (next && next !== mode && !disabled) void write.run(() => ({ type: "projectSettings", id: project.id, permissionMode: next }));
+    }} />
+    <Icon name="chevronDown" size={11} />
+  </span>, "permission ask workspace-write full " + permissionOptions.map(({ label }) => label).join(" "))] : [];
+  return {
+    title: "專案權限模式",
+    rows,
+    action: pending && !write.busy && <SettingsAction label="重試權限模式" icon="refresh"
+      disabled={!online} onClick={() => void write.run(() => pending)} />,
+    note: write.error ? <span role="alert">{failure(write.error)}</span>
+      : !project ? "請先選取專案。"
+      : project.role === "main" || project.role === "maintainer" ? "主 Bot 與 Maintainer 的權限模式不在這裡調整。"
+      : mode === undefined ? "這個 Core 沒有提供權限模式。"
+      : mode === "full" ? <span className="permission-full">完全存取：Worker 不經詢問即可執行指令並寫入任何檔案。</span>
+      : mode === "ask" ? "每個需要權限的動作都會先詢問你。" : "Worker 可直接寫入專案資料夾，其他動作會先詢問。",
+  };
+}
+
 const customWorkerModel = {
   check: (value: string) => pilotModelId.safeParse(value).success,
   placeholder: "模型 ID",
@@ -188,6 +220,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
   const [confirmRestart, setConfirmRestart] = useState(false);
   const { run, busy, error, clearError } = usePilotUpdates(bridge);
   const grants = useGrantCard(projectId, connection);
+  const permission = usePermissionCard(snapshot, online);
   const projectWorkers = useWorkerDefaultsCard(snapshot, online, section === "模型與 Worker" || !!search.trim());
   const [defaultsError, setDefaultsError] = useState(false);
   function saveDefaults(value: ComposerDefaults) {
@@ -235,7 +268,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
         ], note: defaultsError && <span role="alert">無法儲存預設模型設定。</span> },
         projectWorkers,
       ] },
-      { title: "權限", cards: [grants] },
+      { title: "權限", cards: [permission, grants] },
     ] },
     { title: "連線", pages: [
       { title: "機器", cards: [{ title: "已設定的機器", rows: machines.map((machine) => ({
