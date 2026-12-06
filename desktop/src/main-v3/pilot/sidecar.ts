@@ -1,6 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { groupAlive, signalGroup } from "../../core/process/kill-tree";
+import { pilotCoreOverride } from "./overrides";
 
 export function pilotRuntime(out: string, resources?: string) {
   if (resources === undefined) return { root: resolve(out, "..", "..", "core-v5") };
@@ -9,10 +11,11 @@ export function pilotRuntime(out: string, resources?: string) {
 }
 
 export function sidecarSpec(
-  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string }, bundledNode?: string,
+  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string; profile?: string }, bundledNode?: string,
 ) {
   const program = bundledNode ?? (env.BOTLING_CORE_V5_NODE || "node");
-  const script = resolve(bundledNode ? coreRoot : (env.BOTLING_CORE_V5_ROOT || coreRoot), "src", "daemon.ts");
+  const entry = dirs.profile && pilotCoreOverride(dirs.profile);
+  const script = entry || resolve(bundledNode ? coreRoot : (env.BOTLING_CORE_V5_ROOT || coreRoot), "src", "daemon.ts");
   const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
     !/^(BOTLING_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(name)));
   return {
@@ -27,30 +30,56 @@ export function sidecarSpec(
 }
 
 export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics = false) {
-  const child = spawn(spec.program, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", diagnostics ? "inherit" : "ignore"] });
+  const child = spawn(spec.program, spec.args, {
+    cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", diagnostics ? "inherit" : "ignore"],
+  });
+  const pid = child.pid;
+  let exited = !pid;
+  let groupExited = false;
+  let started = false;
+  child.once("exit", () => { exited = true; });
   child.stdin.on("error", () => child.stdin.destroy());
   const ready = new Promise<boolean>((done) => {
-    child.once("error", () => done(false));
-    child.once("close", () => done(false));
     const output = createInterface({ input: child.stdout });
-    output.once("close", () => done(false));
-    output.on("line", (line) => {
-      if (line !== "Botling core listening on Unix socket") return;
-      done(true);
+    const finish = (ready: boolean) => {
+      clearTimeout(timer);
+      done(ready);
+      output.removeListener("close", closed);
       output.close();
       child.stdout.resume();
+    };
+    const closed = () => { clearTimeout(timer); done(false); };
+    const timer = setTimeout(() => done(false), 15_000);
+    child.once("error", () => finish(false));
+    child.once("exit", () => finish(false));
+    output.once("close", closed);
+    output.on("line", (line) => {
+      if (line !== "Botling core listening on Unix socket") return;
+      started = true;
+      finish(true);
     });
   });
-  return { child, ready };
-}
+  return { ready, stop };
 
-export function stopSidecar(child: ChildProcess): Promise<void> {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => { clearTimeout(timer); resolve(); };
-    // Opening a native session can take 30 s, followed by interrupt and process-group exit.
-    const timer = setTimeout(() => { child.kill("SIGKILL"); }, 45_000);
-    child.once("exit", done);
-    child.stdin?.end();
-  });
+  async function stop() {
+    if (!pid || groupExited) return;
+    child.stdin.end();
+    // Let the daemon drain separately managed engine groups before forcing its own process group.
+    const forceAt = performance.now() + 45_000;
+    const deadline = forceAt + 5_000;
+    let forced = false;
+    while (!groupExited && (!exited || groupAlive(pid))) {
+      const now = performance.now();
+      if (now >= deadline) throw new Error("Pilot core process group exit was not confirmed.");
+      if (!forced && now >= forceAt) {
+        forced = true;
+        signalGroup(pid, "SIGKILL");
+      }
+      await new Promise<void>((next) => setTimeout(next, 20));
+    }
+    if (groupExited) return;
+    // Record the confirmed exit before reporting unclean shutdown so a retry can proceed.
+    groupExited = true;
+    if (started && child.exitCode !== 0) throw new Error("Pilot core shutdown did not confirm worker cleanup.");
+  }
 }

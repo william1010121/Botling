@@ -1,30 +1,21 @@
 import { app, BrowserWindow, ipcMain, protocol } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
-  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, isPilotPage, pilotFrameScheme, pilotHtmlScheme, pilotOrigin, pilotPage,
+  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE,
+  isPilotPage, pilotFrameScheme, pilotHtmlScheme, pilotPage,
 } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
-import { pilotConnections } from "./connections";
+import { localPilotConnection, pilotConnections } from "./connections";
 import { allowPilotFrameNavigation, servePilotAsset } from "./frame-assets";
 import { allowPilotResource, servePilotHtml } from "./html-render";
 import { pilotIpc } from "./ipc";
 import { loadPilotMachines } from "./machines";
+import { pilotShellAssets } from "./overrides";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
-import { pilotRuntime, sidecarSpec, startSidecar, stopSidecar } from "./sidecar";
+import { pilotRuntime, sidecarSpec, startSidecar } from "./sidecar";
 import { PilotSocket } from "./socket";
 import { startSshForward } from "./ssh";
-
-const csp = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'", "form-action 'none'",
-  "img-src data:", "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}: ${pilotHtmlScheme}:`,
-].join("; ");
-const assets = new Map([
-  [pilotPage, ["index.html", "text/html"]],
-  [pilotOrigin + "/index.js", ["index.js", "text/javascript"]],
-  [pilotOrigin + "/index.css", ["index.css", "text/css"]],
-]);
 
 export async function runPilot({ smoke = false, durable = false } = {}) {
   const env = smoke ? {} : process.env;
@@ -44,6 +35,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   const out = resolve(__dirname, "..");
   const runtime = pilotRuntime(out, app.isPackaged ? process.resourcesPath : undefined);
   const externalState = env.BOTLING_CORE_V5_EXTERNAL_STATE;
+  const assets = pilotShellAssets(join(out, "pilot"), smoke ? undefined : join(dirs.profile, "pilot-overrides"));
   const pool = pilotConnections((machineId) => {
     const entry = registry.get(machineId);
     if (!entry) return;
@@ -54,9 +46,14 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       }
       const client = new PilotSocket(pilotSocket(externalState ?? dirs.state));
       if (externalState !== undefined) return { client };
-      const sidecar = startSidecar(sidecarSpec(smoke ? { PATH: process.env.PATH } : env, runtime.root, dirs, runtime.node), smoke);
-      if (smoke) void sidecar.ready.then((ready) => { if (!ready) app.quit(); });
-      return { client, ready: sidecar.ready, stop: () => stopSidecar(sidecar.child) };
+      return localPilotConnection(client, () => {
+        const spec = sidecarSpec(smoke ? { PATH: process.env.PATH } : env, runtime.root, {
+          state: dirs.state, workspace: dirs.workspace, profile: smoke ? undefined : dirs.profile,
+        }, runtime.node);
+        const sidecar = startSidecar(spec, smoke);
+        if (smoke) void sidecar.ready.then((ready) => { if (!ready) app.quit(); });
+        return sidecar;
+      });
     } catch {
       return undefined;
     }
@@ -65,15 +62,8 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   });
   protocol.handle(pilotFrameScheme, (request) => servePilotAsset(request, pool.get));
   protocol.handle(pilotHtmlScheme, (request) => servePilotHtml(request, pool.get));
-  protocol.handle("botling-pilot", async (request) => {
-    const asset = request.method === "GET" ? assets.get(request.url) : undefined;
-    if (!asset) return servePilotAttachment(request, pool.get);
-    const [file, type] = asset;
-    const body = await readFile(join(out, "pilot", file));
-    return new Response(new Uint8Array(body), {
-      headers: { "Content-Type": type, "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff" },
-    });
-  });
+  protocol.handle("botling-pilot", async (request) =>
+    await assets.serve(request) ?? servePilotAttachment(request, pool.get));
 
   const window = new BrowserWindow({
     show: !smoke, title: "Botling Core Pilot", width: 980, height: 760, minWidth: 560, minHeight: 440,
@@ -97,7 +87,20 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   let smokeExit = 1;
   let smokeTimer: ReturnType<typeof setTimeout> | undefined;
   const ipc = pilotIpc(contents.id, {
-    inventory: { machines: [...registry.values()].map(({ id, label }) => ({ id, label })), defaultMachine },
+    inventory: {
+      machines: [...registry.values()].map(({ id, label }) => ({ id, label })), defaultMachine,
+      canRestartCore: !smoke && externalState === undefined,
+    },
+    updates: smoke ? undefined : {
+      reloadUi() {
+        assets.refresh();
+        contents.reloadIgnoringCache();
+      },
+      restartCore: pool.restartLocalSidecar,
+      close: pool.close,
+      relaunch: () => app.relaunch(),
+      exit: (code) => app.exit(code),
+    },
     connect: pool.connect,
     async post(machineId, input) {
       const client = pool.get(machineId);
@@ -111,9 +114,15 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       return result;
     },
   });
-  ipcMain.handle(PILOT_POST, ipc.post);
-  ipcMain.handle(PILOT_CONNECT, ipc.connect);
-  ipcMain.handle(PILOT_MACHINES, ipc.machines);
+  const handlers = {
+    [PILOT_POST]: ipc.post,
+    [PILOT_CONNECT]: ipc.connect,
+    [PILOT_MACHINES]: ipc.machines,
+    [PILOT_RELOAD_UI]: ipc.reloadUi,
+    [PILOT_RESTART_CORE]: ipc.restartCore,
+    [PILOT_RESTART_APP]: ipc.restartApp,
+  };
+  for (const [channel, handle] of Object.entries(handlers)) ipcMain.handle(channel, handle);
   app.on("second-instance", () => {
     if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
@@ -130,9 +139,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     event.preventDefault();
     if (stopping) return;
     stopping = true;
-    ipcMain.removeHandler(PILOT_POST);
-    ipcMain.removeHandler(PILOT_CONNECT);
-    ipcMain.removeHandler(PILOT_MACHINES);
+    for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     clearTimeout(smokeTimer);
     void (async () => {
       try {

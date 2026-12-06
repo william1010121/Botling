@@ -10,6 +10,7 @@ import { avatarURL } from "../../src/renderer/avatars";
 import { PilotActions } from "../../src/renderer/pilot/actions";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
+import { PilotUpdateControls } from "../../src/renderer/pilot/updates";
 import { PilotRail } from "../../src/renderer/pilot/rail";
 import { SurfaceShell } from "../../src/renderer/pilot/shell";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
@@ -172,6 +173,9 @@ it("uses the 8A machine selector, preserves one open pin across Surfaces and ren
   const handlers = new Set<(event: PilotMachineEvent) => void>();
   const bridge = {
     machines: async () => inventory,
+    pilotReloadUi: vi.fn(),
+    pilotRestartCore: vi.fn(),
+    pilotRestartApp: vi.fn(),
     post,
     async connect(machineId = local) {
       for (const handler of handlers) handler({ type: "ready", surfaces: true, machineId });
@@ -383,4 +387,41 @@ it("pins the system bots above projects and renders Botling faces for projects a
   expect(worker.textContent).toContain("執行中");
   await act(async () => { rows[1].click(); rows[2].click(); worker.click(); });
   expect(select.mock.calls).toEqual([["maintainer"], ["legacy"], [projectId]]);
+});
+
+it("shows the Main bot confirmation before invoking app restart and allows a retry after failure", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const attempted = deferred<void>();
+  const retry = deferred<void>();
+  const bridge = {
+    pilotReloadUi: vi.fn(), pilotRestartCore: vi.fn(),
+    pilotRestartApp: vi.fn().mockReturnValueOnce(attempted.promise).mockReturnValueOnce(retry.promise),
+  };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (label: string) => act(async () => {
+    const button = [...host.querySelectorAll("button")].find((el) => (el.getAttribute("aria-label") ?? el.textContent) === label);
+    if (!button) throw new Error("Missing update action " + label);
+    button.click();
+  });
+  try {
+    await act(async () => root.render(createElement(PilotUpdateControls, { bridge, canRestartCore: false, children: null })));
+    await click("Pilot 更新");
+    await click("重啟 App…");
+    expect(bridge.pilotRestartApp).not.toHaveBeenCalled();
+    await click("取消");
+    expect(bridge.pilotRestartApp).not.toHaveBeenCalled();
+    await click("Pilot 更新");
+    await click("重啟 App…");
+    await click("確認重啟");
+    await click("正在重啟…");
+    expect(bridge.pilotRestartApp).toHaveBeenCalledOnce();
+    await act(async () => { attempted.reject(new Error("shutdown failed")); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("無法重啟 App");
+    await click("確認重啟");
+    expect(bridge.pilotRestartApp).toHaveBeenCalledTimes(2);
+    await act(async () => retry.resolve());
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
