@@ -1,7 +1,8 @@
 // V5CoreClient (src/main-v3/v5-adapter): the v3 window's client to Core v5. A fake Core v5 (its HTTP answers and SSE
 // notices) and a hand-driven clock; every envelope that leaves is checked with the renderer's own `EventEnvelope`, and
 // the seq must have no gap.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import type { PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapsh
 import type { RequestVia } from "../../src/contract/request-via";
 import type { Clock } from "../../src/fe-link/link-types";
 import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
+import { fileCache } from "../../src/main-v3/v5-adapter/connection";
 import { canonicalPath, frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 
@@ -62,6 +64,8 @@ class FakeCore {
   readonly uploads: { projectId: string; name: string; mimeType: string; text: string }[] = [];
   readonly downloads: string[] = [];
   readonly kept: { type: string; text: string }[] = [];
+  /** Downloads wait for this before they answer (a file read while the bot goes away). */
+  downloadHold: Promise<void> | null = null;
   answers: Partial<Record<PilotInput["type"], (input: PilotInput) => PilotResult | undefined>> = {};
   /** Posts of this type wait for the promise before they are answered (an HTTP answer that comes late). */
   hold: Partial<Record<PilotInput["type"], Promise<void>>> = {};
@@ -117,6 +121,7 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: Setup
         },
         download: async (projectId, messageId, position) => {
           core.downloads.push(`${projectId}:${messageId}/${position}`);
+          if (core.downloadHold) await core.downloadHold;
           return { ok: true, bytes: Buffer.from("PNGDATA") };
         },
         close: async () => { core.closed = true; },
@@ -887,5 +892,73 @@ describe("V5CoreClient", () => {
     expect(await t.ask({ type: "files.remove", botId: "p1", id })).toMatchObject({ ok: true, result: { files: [] } });
     expectWellFormed(t.envelopes, 0);
     await t.client.stop();
+  });
+
+  it("keeps nothing of a line's file when its bot goes away while the file is read", async () => {
+    const t = await started([MAIN, P1]);
+    await t.ask({ type: "chat.snapshot" });
+    await t.ask({ type: "chat.snapshot", botId: "p1" });
+    t.core.set("p1", { messages: [{ id: 3, role: "coordinator", text: "chart" }], attachments: [{ id: 0, messageId: 3, name: "c.png", sha256: null }] });
+    await t.changed("p1");
+    let release = () => undefined as void;
+    t.core.downloadHold = new Promise<void>((done) => { release = done; });
+    const reading = t.ask({ type: "attachment.file", botId: "p1", ref: "v5:3/0" });
+    await settle();
+    t.core.snapshots.delete("p1");
+    t.core.emit({ type: "refresh" });
+    t.clock.advance(50);
+    await settle();
+    expect(ofType(t.events(), "bot.removed").map((event) => event.botId)).toEqual(["p1"]);
+    release();
+    expect(await reading).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(t.core.downloads).toEqual(["p1:3/0"]);
+    expect(t.core.kept).toEqual([]);
+    await t.client.stop();
+  });
+});
+
+describe("file cache", () => {
+  const bytes = Buffer.from("hello");
+  const name = `${createHash("sha256").update(bytes).digest("hex")}.txt`;
+  const base = () => {
+    const dir = mkdtempSync(join(tmpdir(), "v5-files-"));
+    return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("keeps a private copy named by its content, reuses it, and writes a cut-off copy again", () => {
+    const { dir, done } = base();
+    try {
+      const cache = fileCache(join(dir, "v5-adapter", "files"));
+      const path = cache.keep(bytes, "text/plain");
+      expect(path).toBe(join(dir, "v5-adapter", "files", name));
+      expect(readFileSync(path, "utf8")).toBe("hello");
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, "v5-adapter", "files")).mode & 0o777).toBe(0o700);
+      expect(cache.keep(bytes, "text/plain")).toBe(path);
+      writeFileSync(path, "he");
+      expect(cache.keep(bytes, "text/plain")).toBe(path);
+      expect(readFileSync(path, "utf8")).toBe("hello");
+      expect(cache.keep(Buffer.from("PNG"), "image/png")).toMatch(/\.png$/);
+    } finally { done(); }
+  });
+
+  it("refuses a symlinked folder, a folder others can read, and anything but a regular file under a copy's name", () => {
+    const { dir, done } = base();
+    try {
+      mkdirSync(join(dir, "real"), { mode: 0o700 });
+      symlinkSync(join(dir, "real"), join(dir, "alias"));
+      expect(() => fileCache(join(dir, "alias")).keep(bytes, "text/plain")).toThrow();
+      mkdirSync(join(dir, "wide"));
+      chmodSync(join(dir, "wide"), 0o755);
+      expect(() => fileCache(join(dir, "wide")).keep(bytes, "text/plain")).toThrow();
+      writeFileSync(join(dir, "secret"), "secret");
+      symlinkSync(join(dir, "secret"), join(dir, "real", name));
+      expect(() => fileCache(join(dir, "real")).keep(bytes, "text/plain")).toThrow(/not what its name says/);
+      expect(readFileSync(join(dir, "secret"), "utf8")).toBe("secret");
+      const other = join(dir, "other");
+      mkdirSync(join(other, name), { recursive: true, mode: 0o700 });
+      chmodSync(other, 0o700);
+      expect(() => fileCache(other).keep(bytes, "text/plain")).toThrow(/not what its name says/);
+    } finally { done(); }
   });
 });

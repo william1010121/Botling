@@ -9,7 +9,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { EventEnvelope } from "../../contract";
 import type { PilotEvent, PilotLiveFrame, PilotMachineEvent } from "../../contract/pilot";
 import { localPilotConnection, pilotConnections } from "../pilot/connections";
-import { pilotDirs, pilotSocket } from "../pilot/paths";
+import { pilotDirs, pilotSocket, privateDirectory } from "../pilot/paths";
 import { pilotRuntime, sidecarSpec, startSidecar } from "../pilot/sidecar";
 import { PilotSocket } from "../pilot/socket";
 import { errorText } from "../../core/error-text";
@@ -77,16 +77,16 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /**
- * Local copies of files, named `<sha256>.<ext>` in `dir` (made private on first use; a symlinked folder is refused). A copy
+ * Local copies of files, named `<sha256>.<ext>` in `dir` (private: this user's, 0700, not a symlink; else refused). A copy
  * is created under its final name with O_EXCL | O_NOFOLLOW and checked to be a regular file before it is written; one
  * already there is used when it is a regular file of the same size (the name is its content's hash), and a regular file
  * of another size (a write cut off) is written again. Anything else under the name (a symlink, a folder) is refused.
  */
 export function fileCache(dir: string): FileCache {
+  // This user's own folder, mode 0700, not a symlink (pilot/paths.ts `privateDirectory`); its parent is made on first use.
   const folder = () => {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(dir);
-    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error("The file cache folder is not this user's own folder.");
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    privateDirectory(dir, true);
   };
   return {
     keep(bytes, type) {
@@ -100,7 +100,7 @@ export function fileCache(dir: string): FileCache {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
           const existing = lstatSync(target);
-          if (!existing.isFile()) throw new Error("A file in the cache folder is not what its name says.");
+          if (!existing.isFile() || existing.uid !== process.getuid?.()) throw new Error("A file in the cache folder is not what its name says.");
           if (existing.size === bytes.length) return target;
           unlinkSync(target);
           continue;

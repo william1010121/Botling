@@ -674,6 +674,7 @@ async function attachmentFile(cmd: Of<"attachment.file">, host: CommandHost): Pr
   if (!ref || !file) return fail("not_found", "That file is not one of this chat's.");
   const result = await host.download(cmd.botId, ref.messageId, ref.position);
   if (!result.ok) return statusError(result.status, "The file was not read");
+  if (host.track(cmd.botId) !== track) return fail("not_found", `No bot ${JSON.stringify(cmd.botId)} on Core v5.`); // Gone meanwhile (CS-02).
   const type = file.mimeType ?? typeByName(file.name) ?? "application/octet-stream";
   const path = host.keepFile(result.bytes, type);
   if (!path) return fail("internal", "The window has no folder to keep files in.");
@@ -712,8 +713,7 @@ async function stopWorker(cmd: Of<"agent.stop">, host: CommandHost): Promise<Ans
 
 function viewWorker(cmd: Of<"subagent.view">, host: CommandHost): Answer {
   const found = workerOr(cmd, host);
-  if (isAnswer(found)) return found;
-  return ok({ subagent: workerView(found.worker, cmd.botId) } satisfies ResultOf<"subagent.view">);
+  return isAnswer(found) ? found : ok({ subagent: workerView(found.worker, cmd.botId) } satisfies ResultOf<"subagent.view">);
 }
 
 function settleWorker(cmd: Of<"subagent.settle">, host: CommandHost): Answer {
@@ -727,8 +727,7 @@ function settleWorker(cmd: Of<"subagent.settle">, host: CommandHost): Answer {
 
 function workerCwd(cmd: Of<"worker.cwd">, host: CommandHost): Answer {
   const found = workerOr(cmd, host);
-  if (isAnswer(found)) return found;
-  return ok({ cwd: found.track.project.cwd ?? null } satisfies ResultOf<"worker.cwd">);
+  return isAnswer(found) ? found : ok({ cwd: found.track.project.cwd ?? null } satisfies ResultOf<"worker.cwd">);
 }
 
 // -------------------------------------------------------------------------------------------
