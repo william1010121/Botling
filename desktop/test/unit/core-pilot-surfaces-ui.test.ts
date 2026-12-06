@@ -3,7 +3,7 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
-  type PilotInput, type PilotMachineEvent, type PilotMessage, type PilotResult } from "../../src/contract/pilot";
+  type PilotInput, type PilotMachineEvent, type PilotMessage, type PilotResult, type PilotWorkerDefaultsPatch } from "../../src/contract/pilot";
 import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
 import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { avatarURL } from "../../src/renderer/avatars";
@@ -372,6 +372,34 @@ it("opens the Note frame from the top bar when Surface OS is unavailable", async
   expect(post).not.toHaveBeenCalled();
 });
 
+it("counts workers and workflows in the rail without fetching scheduled Routines", async () => {
+  const bots = pilotBots.parse([{ id: projectId, name: "Project", role: "project" }]);
+  const { host, render, post } = mount(async (input) => {
+    if (input.type === "routines") return good({ nextBefore: null, routines: [{
+      id: "schedule", kind: "recurring", task: "Scheduled task", status: "active",
+      cron: "0 9 * * *", at: null, timezone: "Asia/Taipei",
+    }] });
+    if (input.type === "surfaceView") return good({
+      route: { projectId, ...input.target }, links: [], nextBefore: null,
+      state: input.target.surfaceId === duelSurface ? [{
+        projectId, surfaceId: duelSurface, id: "design", version: 1, stale: false, refs: [], observations: [],
+        data: { kind: "duel", title: "Design workflow", brief: "Compare approaches", status: "confirmed" },
+        command: { workerId: "designer", status: "running", exitPending: false, report: null },
+      }] : [],
+    });
+    throw new Error("Unexpected action: " + input.type);
+  });
+  await render(createElement(PilotRail, {
+    bots, selected: projectId, route: { projectId, surfaceId: "chat" },
+    snapshot: { workers: [{ id: "worker", task: "Real task", status: "running" }], approvals: [], messages: [] },
+    connection: { online: true, revision: 0 }, surfaces: true, select: vi.fn(), openTarget: vi.fn(), footer: null,
+  }));
+  expect(host.querySelector(".rail-wk-pill .rail-wk-count")?.textContent).toBe("2");
+  expect(host.querySelector('[title="Real task"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="開啟 Design Duel"]')).toBeTruthy();
+  expect(post.mock.calls.map(([input]) => input.type)).toEqual(["surfaceView", "surfaceView"]);
+});
+
 it("shows system, pinned, active and idle bots and promotes unread background replies", async () => {
   const bots = pilotBots.parse([
     { id: "legacy", name: "Existing project" },
@@ -645,7 +673,11 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   const revision = "1.0.0";
   const inventory = { defaultMachine: "local", canRestartCore: true, shellNotice: "boot-failed" as const,
     machines: [{ id: "local", label: "本機" }, { id: "lab", label: "實驗室" }] };
-  const project = { id: projectId, name: "Pilot project" };
+  const project = { id: projectId, name: "Pilot project", role: "project" };
+  let workerDefaults: PilotWorkerDefaultsPatch = {
+    defaultWorkerEngine: "claude", defaultWorkerModel: "sonnet", defaultWorkerEffort: "medium",
+  };
+  let rejectWorkerSave = false;
   const post = vi.fn(async (input: PilotInput) => {
     switch (input.type) {
       case "bots": return good([project]);
@@ -653,7 +685,12 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
         { pluginId: "other-plugin", revision }]);
       case "reloadPlugins": { pluginVersion = "2.5.0"; return good({ rejected: [] }); }
       case "engineModels": return good([{ id: "pilot-model", name: "Pilot model", efforts: ["high"] }]);
-      case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], messages: [],
+      case "workerDefaults": {
+        if (rejectWorkerSave) return { ok: false, status: 503 } as const;
+        workerDefaults = { ...workerDefaults, ...input.patch };
+        return good(null);
+      }
+      case "snapshot": return good({ project: { ...project, ...workerDefaults }, nextBefore: null, halted: false, workers: [], messages: [],
         approvals: [], permissions: { reply: true, approve: true } });
       case "surfaceCatalog": return good([{ surfaceId, revision, schemaVersion: 1, granted, title: "Research OS" }]);
       case "surfaceGrant": { granted = input.surfaceGranted; return good(null); }
@@ -714,6 +751,9 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   expect(footer.querySelector('[aria-label="新增專案"]')).not.toBeNull();
   expect(footer.querySelector('[aria-label="切換主題"]')).not.toBeNull();
 
+  const composerEngine = (name: string) => host.querySelector<HTMLButtonElement>(`.cx-engine[aria-label="${name}"]`)!;
+  await act(async () => composerEngine("Claude").click());
+  expect(composerEngine("Claude").getAttribute("aria-pressed")).toBe("true");
   await act(async () => gear.click());
   const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
   const nav = dialog.querySelector("nav")!;
@@ -763,7 +803,27 @@ it("opens the two-column Settings sheet, searches settings, and updates the top 
   expect(content.querySelector("summary")?.textContent).toContain("Pilot model · High");
   expect(content.textContent).not.toContain("pilot-model");
   expect(localStorage.getItem("pilot:defaults:local")).toContain('"effort":"high"');
-  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model");
+  expect(composerEngine("Codex").getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Pilot model · High");
+
+  const workerSection = content.querySelector('[aria-label="Project workers"]')!;
+  const worker = (label: string) => workerSection.querySelector<HTMLSelectElement>(`select[aria-label="Worker ${label}"]`)!;
+  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["claude", "sonnet", "medium"]);
+  rejectWorkerSave = true;
+  await act(async () => selectOption(worker("engine"), "codex"));
+  expect(worker("engine").value).toBe("claude");
+  expect(workerSection.querySelector('[role="alert"]')).toBeTruthy();
+  rejectWorkerSave = false;
+  await click("Retry worker defaults", workerSection);
+  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["codex", "", ""]);
+  await act(async () => selectOption(worker("model"), "pilot-model"));
+  await act(async () => selectOption(worker("effort"), "high"));
+  expect([worker("engine").value, worker("model").value, worker("effort").value]).toEqual(["codex", "pilot-model", "high"]);
+  const enginePatch = { defaultWorkerEngine: "codex", defaultWorkerModel: null, defaultWorkerEffort: null };
+  expect(post.mock.calls.filter(([request]) => request.type === "workerDefaults")).toEqual(
+    [enginePatch, enginePatch, { defaultWorkerModel: "pilot-model" }, { defaultWorkerEffort: "high" }]
+      .map((patch) => [{ type: "workerDefaults", id: projectId, patch }, "local"]),
+  );
   await click("Machines", nav);
   expect(content.textContent).toMatch(/本機已連線/);
   expect(content.textContent).toMatch(/實驗室未連線/);

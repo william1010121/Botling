@@ -16,7 +16,7 @@ const capabilities = z.object({ desktopProtocol: z.literal(1), sshUnix: z.boolea
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
 
-function route(input: PilotInput): [path: string, data?: object] | undefined {
+function route(input: PilotInput): [path: string, data?: object, method?: "PATCH"] | undefined {
   switch (input.type) {
     case "cancel": return [`/api/bots/${input.id}/turns/cancel`, { messageId: input.messageId }];
     case "frameCall": {
@@ -37,6 +37,7 @@ function route(input: PilotInput): [path: string, data?: object] | undefined {
     case "reloadPlugins": return ["/api/plugins/reload", {}];
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
     case "create": return ["/api/bots", { id: input.id, name: input.name }];
+    case "workerDefaults": return [`/api/bots/${input.id}`, input.patch, "PATCH"];
     case "engineModels": return [`/api/engines/${input.engine}/models`];
     case "send": case "dispatch": {
       const { id, type, ...payload } = input;
@@ -102,8 +103,8 @@ export class PilotSocket {
     }
     const endpoint = route(input.data);
     if (!endpoint) return { ok: false, status: 400 };
-    const [path, data] = endpoint;
-    const result = await this.#json(path, data, input.data.type === "engineModels" ? 40_000 : timeout);
+    const [path, data, method] = endpoint;
+    const result = await this.#json(path, data, input.data.type === "engineModels" ? 40_000 : timeout, method);
     if (input.data.type === "create" && !result.ok && result.status === 409 && this.#ready) {
       const existing = await this.#json(`/api/bots/${input.data.id}/snapshot`);
       const snapshot = existing.ok ? pilotSnapshot.safeParse(existing.value) : undefined;
@@ -198,8 +199,8 @@ export class PilotSocket {
     this.#stopSubscription();
   }
 
-  async #json(path: string, data?: object, deadline = timeout): Promise<PilotResult> {
-    const result = await this.#read(path, "application/json", responseLimit, data, deadline);
+  async #json(path: string, data?: object, deadline = timeout, method?: "PATCH"): Promise<PilotResult> {
+    const result = await this.#read(path, "application/json", responseLimit, data, deadline, method);
     if (!result.ok) return result;
     try { return { ok: true, value: JSON.parse(result.bytes.toString("utf8")) }; }
     catch { return { ok: false, status: 502 }; }
@@ -220,7 +221,7 @@ export class PilotSocket {
     return this.#read(`/api/bots/${projectId}/attachments/${messageId}/${id}`, "application/octet-stream", 16 * 1024 * 1024);
   }
 
-  #read(path: string, type: string, limit: number, data?: object, deadline = timeout):
+  #read(path: string, type: string, limit: number, data?: object, deadline = timeout, method?: "PATCH"):
     Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> {
     if (!this.#isSocket()) return Promise.resolve({ ok: false, status: 503 });
     const body = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
@@ -228,7 +229,7 @@ export class PilotSocket {
     return new Promise((resolve) => {
       const fail = () => resolve({ ok: false, status: 503 });
       const req = request({
-        socketPath: this.socketPath, path, method: body ? "POST" : "GET", agent: false,
+        socketPath: this.socketPath, path, method: method ?? (body ? "POST" : "GET"), agent: false,
         signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(deadline)]),
         headers: { Host: "localhost", Accept: type,
           ...(body && { "Content-Type": "application/json", "Content-Length": body.length }) },

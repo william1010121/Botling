@@ -626,7 +626,7 @@ it("does not apply a snapshot from an earlier project selection", async () => {
 
 it("validates and forwards engine picks and project Surface grants through the Pilot socket", async () => {
   const path = pilotSocket(directory());
-  const seen: { url?: string; body: unknown }[] = [];
+  const seen: { url?: string; method?: string; body: unknown }[] = [];
   const models = [{ id: "gpt-example", name: "GPT Example", efforts: ["high"] }];
   await fixture(path, (req, res) => {
     if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1, surfaceDesktop: true });
@@ -635,7 +635,7 @@ it("validates and forwards engine picks and project Surface grants through the P
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      seen.push({ url: req.url, body: JSON.parse(Buffer.concat(chunks).toString()) });
+      seen.push({ url: req.url, method: req.method, body: JSON.parse(Buffer.concat(chunks).toString()) });
       json(res, null);
     });
   });
@@ -652,13 +652,23 @@ it("validates and forwards engine picks and project Surface grants through the P
   await expect(client.post({ type: "dispatch", id: "test", requestId: "worker", task: "Work", ...choice }))
     .resolves.toMatchObject({ ok: true });
   await expect(client.post(grant)).resolves.toMatchObject({ ok: true });
+  const patch = { defaultWorkerEngine: "codex", defaultWorkerModel: "gpt-example", defaultWorkerEffort: "high" };
+  const defaults = { type: "workerDefaults", id: "test", patch };
+  await expect(client.post(defaults)).resolves.toMatchObject({ ok: true });
+  for (const input of [
+    { ...defaults, id: ".." }, { ...defaults, patch: {} }, { ...defaults, patch: { cwd: "/tmp" } },
+    { ...defaults, patch: { defaultWorkerModel: "a".repeat(201) } },
+  ]) {
+    await expect(client.post(input)).resolves.toEqual({ ok: false, status: 400 });
+  }
   await expect(client.post({ ...send, engine: "mock" })).resolves.toEqual({ ok: false, status: 400 });
   await expect(client.post({ ...send, model: "a".repeat(201) })).resolves.toEqual({ ok: false, status: 400 });
   await expect(client.post({ ...grant, id: ".." })).resolves.toEqual({ ok: false, status: 400 });
   await expect(client.post({ ...grant, capabilities: ["workers"] })).resolves.toEqual({ ok: false, status: 400 });
   expect(seen).toEqual([
-    { url: "/api/bots/test/messages", body: { requestId: "send", text: "Hello", ...choice } },
-    { url: "/api/bots/test/workers", body: { requestId: "worker", task: "Work", ...choice } },
-    { url: "/api/bots/test/plugin-grants", body: { pluginId: "botling.note", revision: "1", surfaceGranted: true } },
+    { method: "POST", url: "/api/bots/test/messages", body: { requestId: "send", text: "Hello", ...choice } },
+    { method: "POST", url: "/api/bots/test/workers", body: { requestId: "worker", task: "Work", ...choice } },
+    { method: "POST", url: "/api/bots/test/plugin-grants", body: { pluginId: "botling.note", revision: "1", surfaceGranted: true } },
+    { method: "PATCH", url: "/api/bots/test", body: patch },
   ]);
 });

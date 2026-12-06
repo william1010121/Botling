@@ -1,11 +1,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { pilotComposerEngines, type PilotBridge, type PilotInput, type PilotMachine, type PilotPlugin, type PilotSnapshot } from "../../contract/pilot";
+import {
+  pilotComposerEngines, pilotEfforts, pilotModelId, type PilotBridge, type PilotInput,
+  type PilotMachine, type PilotPlugin, type PilotSnapshot, type PilotWorkerDefaultsPatch,
+} from "../../contract/pilot";
 import { surfaceCatalog, type SurfaceCatalog } from "../../contract/pilot-surfaces";
 import { failure, useWrite } from "./actions";
 import type { PilotModel } from "./model";
 import { Icon, type IconName } from "../icons";
-import { EFFORTS, Group, Row, Segmented, SelectSetting } from "../settings-controls";
-import { EngineMark, EngineOptions, engineNames } from "./composer";
+import { EFFORTS, effortOptions, Group, Row, Segmented, SelectSetting } from "../settings-controls";
+import { EngineMark, EngineOptions, engineNames, useEngineModels } from "./composer";
 import { chatSurface, eventSurface, noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
 import type { ComposerDefaults } from "./preferences";
 import { usePilotUpdates } from "./updates";
@@ -115,13 +118,67 @@ function DefaultModel({ defaults, change, online }: {
   </details>;
 }
 
+const customWorkerModel = {
+  check: (value: string) => pilotModelId.safeParse(value).success,
+  placeholder: "Model ID",
+  invalid: "Invalid model ID.",
+};
+
+function useWorkerDefaultsCard(snapshot: PilotSnapshot | undefined, online: boolean, visible: boolean): SettingsCard {
+  const project = snapshot?.project;
+  const { defaultWorkerEngine: engine, defaultWorkerModel: model, defaultWorkerEffort: effort } = project ?? {};
+  const enabled = online && project?.role === "project" && engine !== undefined;
+  const write = useWrite("worker-defaults:" + project?.id);
+  const pending = write.pending?.type === "workerDefaults" ? write.pending : undefined;
+  const disabled = !enabled || write.busy || !!pending;
+  const engineId = pilotComposerEngines.find((id) => id === engine);
+  const { rows: models } = useEngineModels(engineId, enabled && visible);
+  const selectedModel = models?.find(({ id }) => id === model);
+  const efforts = engineId ? effortOptions(engineId) : EFFORTS;
+  const supportedEfforts = selectedModel ? efforts.filter(({ id }) => selectedModel.efforts.includes(id)) : efforts;
+  function save(patch: PilotWorkerDefaultsPatch) {
+    if (!disabled && project) void write.run(() => ({ type: "workerDefaults", id: project.id, patch }));
+  }
+  const rows = [
+    settingRow("Running workers", snapshot?.workers.filter(({ status }) => status === "running").length ?? "—"),
+    settingRow("Queued workers", snapshot?.workers.filter(({ status }) => status === "queued").length ?? "—"),
+  ];
+  if (engine !== undefined && project?.role === "project") rows.push(
+    settingRow("Worker engine", <span className="select-compact pilot-default-engine">
+      {engine && <EngineMark engine={engine} />}
+      <SelectSetting label="Worker engine" options={engines} value={engine} blank="Core default" disabled={disabled}
+        onChange={(id) => save({ defaultWorkerEngine: pilotComposerEngines.find((value) => value === id) ?? null,
+          defaultWorkerModel: null, defaultWorkerEffort: null })} />
+      <Icon name="chevronDown" size={11} />
+    </span>),
+    settingRow("Worker model", <SelectSetting label="Worker model" value={model ?? null} blank="Engine default"
+      disabled={disabled || engine === "mock"} custom={customWorkerModel}
+      options={(models ?? []).map(({ id, name }) => ({ id, label: name }))}
+      onChange={(id) => {
+        const next = models?.find((row) => row.id === id);
+        save({ defaultWorkerModel: id,
+          ...(effort && next && !next.efforts.includes(effort) && { defaultWorkerEffort: null }) });
+      }} />, selectedModel?.name ?? model ?? undefined),
+    settingRow("Worker effort", <SelectSetting label="Worker effort" options={supportedEfforts}
+      value={effort ?? null} blank="Engine default" disabled={disabled || engine === "mock"}
+      onChange={(value) => save({ defaultWorkerEffort: value === null ? null : pilotEfforts.parse(value) })} />),
+  );
+  return {
+    title: "Project workers",
+    rows,
+    action: pending && !write.busy && <SettingsAction label="Retry worker defaults" icon="refresh"
+      disabled={!enabled} onClick={() => void write.run(() => pending)} />,
+    note: write.error && <span role="alert">{failure(write.error)}</span>,
+  };
+}
+
 export function PilotSettings({ close, theme, changeTheme, projectId, projectName, online, connection, machines, statusFor, machineId,
-  bridge, canRestartCore, plugins, reload, defaults, changeDefaults, workers }: ReturnType<typeof usePilotTheme> & {
+  bridge, canRestartCore, plugins, reload, defaults, changeDefaults, snapshot }: ReturnType<typeof usePilotTheme> & {
   close(): void; projectId?: string; projectName?: string; online: boolean; connection: SurfaceConnection;
   machines: readonly PilotMachine[]; statusFor(id: string): MachineStatus; machineId: string;
   bridge: Pick<PilotBridge, "pilotReloadUi" | "pilotRestartCore" | "pilotRestartApp">; canRestartCore: boolean;
   plugins: readonly PilotPlugin[]; reload: { run(): Promise<void>; busy: boolean; message: string };
-  defaults: ComposerDefaults; changeDefaults(value: ComposerDefaults): void; workers?: PilotSnapshot["workers"];
+  defaults: ComposerDefaults; changeDefaults(value: ComposerDefaults): void; snapshot?: PilotSnapshot;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [section, setSection] = useState("General");
@@ -129,6 +186,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
   const [confirmRestart, setConfirmRestart] = useState(false);
   const { run, busy, error, clearError } = usePilotUpdates(bridge);
   const grants = useGrantCard(projectId, connection);
+  const projectWorkers = useWorkerDefaultsCard(snapshot, online, section === "Models & workers" || !!search.trim());
   const [defaultsError, setDefaultsError] = useState(false);
   function saveDefaults(value: ComposerDefaults) {
     try {
@@ -166,10 +224,7 @@ export function PilotSettings({ close, theme, changeTheme, projectId, projectNam
           </span>, engines.map(({ label }) => label).join(" ")),
           settingRow("Model & effort", <DefaultModel defaults={defaults} online={online} change={saveDefaults} />, defaults.model?.name),
         ], note: defaultsError && <span role="alert">無法儲存預設模型設定。</span> },
-        { title: "Project workers", rows: [
-          settingRow("Running workers", workers?.filter(({ status }) => status === "running").length ?? "—"),
-          settingRow("Queued workers", workers?.filter(({ status }) => status === "queued").length ?? "—"),
-        ] },
+        projectWorkers,
       ] },
       { title: "Permissions", cards: [grants] },
     ] },

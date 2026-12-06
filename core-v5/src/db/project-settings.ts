@@ -1,5 +1,6 @@
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Database } from './init.ts'
@@ -25,7 +26,16 @@ export function executionSettings(db: Database, projectId: string, fallback = pr
     const rehearsal = db.select({ archived: rehearsalProjects.archived }).from(rehearsalProjects)
       .where(eq(rehearsalProjects.projectId, projectId)).get()
     const profile = importedProfile.safeParse(rehearsal?.archived)
-    cwd = canonicalDirectory(profile.success ? profile.data.sourceProfile.folder : fallback)
+    const folder = profile.success ? profile.data.sourceProfile.folder : undefined
+    cwd = canonicalDirectory(folder?.startsWith('file://') ? importedDirectory(folder) : folder ?? fallback)
   }
   return { cwd, permissionMode: z.enum(permissionModes).parse(project.permissionMode) }
+}
+
+function importedDirectory(folder: string) {
+  try {
+    return fileURLToPath(folder, { windows: false })
+  } catch {
+    throw new Error('Invalid imported project directory URL')
+  }
 }

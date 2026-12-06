@@ -1,24 +1,24 @@
 // The left column, as the app's own (Rail.tsx, RailWorkers.tsx): a row per project with its face and a count pill, under the
 // open one its workers (state mark, name over state) and its workflows as jobs (a dot per step, opened to list them).
-// The workflows are the Surface OS' own: Research OS workstreams, Design Duel sessions, Routines. A click on one opens
+// The workflows are the Surface OS' own: Research OS workstreams and Design Duel sessions. A click on one opens
 // that Surface with the entity as the thread scope. Class names and sizes are the app's (styles/04, 07).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { pilotSnapshot, type pilotBots, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import {
-  duelData, duelSurface, researchSurface, routineList, surfaceView, workstreamData, type SurfaceRoute,
+  duelData, duelSurface, researchSurface, surfaceView, workstreamData, type SurfaceRoute,
 } from "../../contract/pilot-surfaces";
 import { pilotAvatar } from "./avatars";
 import { readManuallyIdleProjects, readPinnedProjects, saveManuallyIdleProjects, savePinnedProjects } from "./preferences";
 import { Icon } from "../icons";
 import { usePilotActions } from "./actions";
-import { noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
+import { noCursor, useSurfacePages, type SurfaceConnection } from "./surface-data";
 
 type Worker = z.infer<typeof pilotSnapshot>["workers"][number];
 type Bots = z.infer<typeof pilotBots>;
 type Mark = "running" | "done" | "failed" | "waiting" | "idle";
 type Member = { id: string; title: string; mark: Mark; state: string; target: PilotTarget };
-type Job = { key: string; title: string; icon: "flask" | "duel" | "clock"; surfaceId: string; members: Member[] };
+type Job = { key: string; title: string; icon: "flask" | "duel"; surfaceId: string; members: Member[] };
 
 const markWords: Record<Mark, string> = { running: "執行中", done: "已完成", failed: "失敗", waiting: "待決策", idle: "等待中" };
 const shown = 5;
@@ -38,8 +38,6 @@ function useJobs(projectId: string, connection: SurfaceConnection): Job[] {
     ({ type: "surfaceView" as const, id: projectId, target: { surfaceId: researchSurface } }), [projectId]), noCursor, connection);
   const duels = useSurfacePages(surfaceView, useCallback(() =>
     ({ type: "surfaceView" as const, id: projectId, target: { surfaceId: duelSurface } }), [projectId]), noCursor, connection);
-  const routines = useSurfacePages(routineList, useCallback(() =>
-    ({ type: "routines" as const, id: projectId }), [projectId]), noCursor, connection);
   return useMemo(() => {
     const jobs: Job[] = [];
     const streams = (research.pages[0]?.state ?? []).flatMap((row) => {
@@ -68,17 +66,8 @@ function useJobs(projectId: string, connection: SurfaceConnection): Job[] {
           target: { surfaceId: duelSurface, entityId: row.id } };
       }).sort((a, b) => order(a.mark) - order(b.mark)),
     });
-    const scheduled = routines.pages[0]?.routines ?? [];
-    if (scheduled.length) jobs.push({
-      key: routinesSurface, title: "Routines", icon: "clock", surfaceId: routinesSurface,
-      members: scheduled.map((row): Member => ({
-        id: row.id, title: row.task, target: { surfaceId: routinesSurface },
-        mark: row.status === "active" ? "running" : row.status === "fired" ? "done" : row.status === "paused" || row.status === "cancelled" ? "idle" : "waiting",
-        state: row.status === "active" ? "啟用" : row.status === "paused" ? "暫停" : row.status === "fired" ? "已觸發" : row.status === "cancelled" ? "已取消" : "等待送出",
-      })).sort((a, b) => order(a.mark) - order(b.mark)),
-    });
     return jobs;
-  }, [research.pages, duels.pages, routines.pages]);
+  }, [research.pages, duels.pages]);
 }
 
 const order = (mark: Mark) => ["running", "waiting", "failed", "done", "idle"].indexOf(mark);

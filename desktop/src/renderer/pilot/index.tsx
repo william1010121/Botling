@@ -73,12 +73,19 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
   const [text, setText] = useDraft(draftKey);
   const [composing, setComposing] = useState(false);
+  const [appliedDefaults, setAppliedDefaults] = useState(defaults);
   const [engine, setEngine] = useState<ComposerEngine>();
   const [choices, setChoices] = useState(() => new Map<ComposerEngine, EngineSelection>());
   const [picker, setPicker] = useState<ComposerEngine>();
   const write = useWrite(draftKey);
   const pending = write.pending;
   const locked = write.busy || !!pending;
+  if (!locked && appliedDefaults !== defaults) {
+    setAppliedDefaults(defaults);
+    setEngine(undefined);
+    setChoices(new Map());
+    setPicker(undefined);
+  }
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
   const configured = engine ?? defaults.engine ?? (dispatch ? "claude" : undefined);
   const pendingEngine = pending?.type === "dispatch" || pending?.type === "send" ? pending.engine : undefined;
@@ -394,7 +401,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
       connection={{ online: online && surfaces, revision: surfaceRevision }} machines={inventory.machines} statusFor={statusFor}
       machineId={machineId} bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}
       plugins={plugins} reload={{ run: reloadPlugins, busy: reloading, message: reloadState }}
-      defaults={defaults} changeDefaults={changeDefaults} workers={snapshot?.workers} />}
+      defaults={defaults} changeDefaults={changeDefaults} snapshot={snapshot} />}
   </PilotActions.Provider>;
 }
 

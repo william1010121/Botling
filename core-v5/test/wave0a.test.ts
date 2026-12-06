@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { CoordinatorTurns } from '../src/coordinator/turns.ts'
 import { openDatabase } from '../src/db/init.ts'
@@ -27,7 +29,7 @@ test('socket settings canonicalize directories, reject invalid paths, and take e
   const database = openDatabase(':memory:')
   const { db } = database
   const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'wave0a-cwd-')))
-  const a = join(temp, 'a')
+  const a = join(temp, 'a with space #測試')
   const b = join(temp, 'b')
   const alias = join(temp, 'alias')
   mkdirSync(a)
@@ -73,6 +75,22 @@ test('socket settings canonicalize directories, reject invalid paths, and take e
       archived: { sourceProfile: { folder: alias } } }).run()
     await save('PATCH', root, { cwd: null, permissionMode: 'ask' })
     expect(executionSettings(db, 'demo', temp)).toEqual({ cwd: a, permissionMode: 'ask' })
+    const updateFolder = (folder: string) => db.update(rehearsalProjects).set({ archived: { sourceProfile: { folder } } })
+      .where(eq(rehearsalProjects.projectId, 'demo')).run()
+    updateFolder(pathToFileURL(a).href)
+    expect(executionSettings(db, 'demo', temp)).toEqual({ cwd: a, permissionMode: 'ask' })
+    completed = Promise.withResolvers()
+    const migrated = await save('POST', root + '/messages', { text: 'migrated', requestId: 'migrated' })
+    expect(migrated.status).toBe(201)
+    const { id: messageId } = await migrated.json()
+    await completed.promise
+    expect(seen[2]).toMatchObject({ cwd: a, permissionMode: 'ask' })
+    expect(coordinator.view('demo').recent).toContainEqual({ messageId, status: 'completed' })
+
+    for (const folder of ['file://remote.example' + pathToFileURL(a).pathname, 'file:///%ZZ', 'file:///%2F']) {
+      updateFolder(folder)
+      expect(() => executionSettings(db, 'demo', temp)).toThrow('Invalid imported project directory URL')
+    }
     expect((await save('PATCH', root, { cwd: b })).status).toBe(200)
     rmSync(b, { recursive: true })
     symlinkSync(a, b)

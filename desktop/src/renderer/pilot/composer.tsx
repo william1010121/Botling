@@ -38,28 +38,33 @@ export function UsageRing({ engine, used, size = 38 }: { engine: Engine; used?: 
 
 export type EngineSelection = { model?: PilotEngineModel; effort?: PilotEffort };
 
-export function EngineOptions({ engine, choice, choose, online, id, inline = false }: {
-  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void;
-  online: boolean; id?: string; inline?: boolean;
-}) {
+export function useEngineModels(engine: ComposerEngine | undefined, online: boolean) {
   const { post } = usePilotActions();
-  const [rows, setRows] = useState<PilotEngineModel[]>();
+  const [catalog, setCatalog] = useState<{ engine: ComposerEngine; rows: PilotEngineModel[] }>();
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (!online) return;
-    let active = true;
+    if (!online || !engine) return;
     setUnavailable(false);
-    setRows(undefined);
+    setCatalog(undefined);
+    let active = true;
     void post({ type: "engineModels", engine }).then((result) => {
       if (!active) return;
       const parsed = result.ok ? pilotEngineModels.safeParse(result.value) : undefined;
-      if (parsed?.success) setRows(parsed.data);
+      if (parsed?.success) setCatalog({ engine, rows: parsed.data });
       else setUnavailable(true);
     }, () => { if (active) setUnavailable(true); });
     return () => { active = false; };
   }, [engine, online, post, attempt]);
 
+  return { rows: catalog?.engine === engine ? catalog?.rows : undefined, unavailable, retry: () => retry(attempt + 1) };
+}
+
+export function EngineOptions({ engine, choice, choose, online, id, inline = false }: {
+  engine: ComposerEngine; choice?: EngineSelection; choose(value: EngineSelection): void;
+  online: boolean; id?: string; inline?: boolean;
+}) {
+  const { rows, unavailable, retry } = useEngineModels(engine, online);
   const selected = rows?.find(({ id }) => id === choice?.model?.id) ?? choice?.model;
   const models = rows ?? [];
   const options = selected && !models.some(({ id }) => id === selected.id) ? [selected, ...models] : models;
@@ -81,7 +86,7 @@ export function EngineOptions({ engine, choice, choose, online, id, inline = fal
     {(!online || unavailable || !rows?.length) && <div className="cx-catalog-status">
       <span role="status">{!online ? "離線" : unavailable ? "無法取得可選模型。" : rows ? "沒有可選模型。" : "正在載入模型…"}</span>
       {online && (unavailable || rows?.length === 0) && <button type="button" aria-label="重試載入模型"
-        title="重試載入模型" onClick={() => retry(attempt + 1)}><Icon name="refresh" size={13} /></button>}
+        title="重試載入模型" onClick={retry}><Icon name="refresh" size={13} /></button>}
     </div>}
     {levels.length > 0 && <div className="cx-effort">
       <div className="cx-menu-head">推理強度</div>
@@ -119,6 +124,7 @@ export function EngineRings({ engine, picker, usage, choice, disabled, online, d
     };
   }, [picker, close]);
 
+  const effort = EFFORTS.find(({ id }) => id === choice?.effort)?.label;
   return <div ref={root} className="cx-engines" role="group" aria-label="引擎">
     {pilotComposerEngines.map((name, index) => {
       const used = usage?.[name];
@@ -130,7 +136,7 @@ export function EngineRings({ engine, picker, usage, choice, disabled, online, d
     })}
     {engine && <button type="button" className="cx-tool cx-engine-current" disabled={disabled} aria-expanded={picker === engine}
       aria-controls={picker === engine ? id : undefined} onClick={() => open(engine)}>
-      <span>{choice?.model?.name ?? "預設模型"}</span><Icon name="chevronDown" size={11} />
+      <span>{choice?.model?.name ?? "預設模型"}{effort && " · " + effort}</span><Icon name="chevronDown" size={11} />
     </button>}
     {picker && <EngineOptions key={picker} engine={picker} id={id} choice={choice} online={online}
       choose={(value) => choose(picker, value)} />}

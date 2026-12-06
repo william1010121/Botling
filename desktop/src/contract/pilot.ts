@@ -15,16 +15,24 @@ export type PilotMachines = {
 
 export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 export const pilotEfforts = z.enum(["low", "medium", "high", "xhigh", "max"]);
-const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,199}$/);
-const engineOptions = { model: modelId.optional(), effort: pilotEfforts.optional() };
+export const pilotModelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,199}$/);
+const engineOptions = { model: pilotModelId.optional(), effort: pilotEfforts.optional() };
 export const pilotEngineModel = z.object({
-  id: modelId, name: z.string().min(1).max(200), efforts: z.array(pilotEfforts).max(5),
+  id: pilotModelId, name: z.string().min(1).max(200), efforts: z.array(pilotEfforts).max(5),
 });
 export const pilotEngineModels = z.array(pilotEngineModel).max(200).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length);
 export type PilotEngineModel = z.infer<typeof pilotEngineModel>;
 export type PilotEffort = z.infer<typeof pilotEfforts>;
 export const pilotComposerEngines = ["claude", "codex", "agy"] as const;
 export const pilotEngines = ["mock", ...pilotComposerEngines] as const;
+const workerDefaults = {
+  defaultWorkerEngine: z.enum(pilotEngines).nullable().optional(),
+  defaultWorkerModel: pilotModelId.nullable().optional(),
+  defaultWorkerEffort: pilotEfforts.nullable().optional(),
+};
+const workerDefaultsPatch = z.strictObject(workerDefaults)
+  .refine((value) => Object.values(value).some((field) => field !== undefined));
+export type PilotWorkerDefaultsPatch = z.infer<typeof workerDefaultsPatch>;
 const decision = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reply"), version: pilotVersion, text }),
   z.strictObject({ kind: z.literal("approve"), version: pilotVersion, decision: z.enum(["allow", "deny"]) }),
@@ -88,6 +96,7 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reloadPlugins") }),
   z.strictObject({ type: z.literal("snapshot"), id: pilotId, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id: pilotId, name: sqliteText(128) }),
+  z.strictObject({ type: z.literal("workerDefaults"), id: pilotId, patch: workerDefaultsPatch }),
   z.strictObject({ type: z.literal("engineModels"), engine: z.enum(pilotEngines) }),
   z.strictObject({ type: z.literal("send"), id: pilotId, requestId: pilotId, text,
     engine: z.enum(pilotEngines).optional(), ...engineOptions }).refine(validEngineOptions),
@@ -101,7 +110,7 @@ export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
 const project = z.object({
-  id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(),
+  id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(), ...workerDefaults,
 });
 const htmlRender = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), title: z.string().min(1).max(120) });
 export const pilotHtmlRenders = z.array(htmlRender).max(8).optional();
