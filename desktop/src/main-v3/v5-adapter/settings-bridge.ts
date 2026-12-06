@@ -6,9 +6,9 @@
 // Already in `commands.ts` / `client.ts` and not repeated here: `settings.get/set`, `bot.settings`, the engine choices of
 // `bot.configure`, `chat.read`, `chat.shown`.
 import { randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import type { BotSettingsView, Command, CommandType, ResultOf, WireError } from "../../contract";
-import { pilotId, pilotModelId, type PilotInput, type PilotProject, type PilotResult, type PilotWorkerDefaultsPatch } from "../../contract/pilot";
+import { pilotId, pilotModelId, pilotProjectCwd, type PilotInput, type PilotProject, type PilotResult, type PilotWorkerDefaultsPatch } from "../../contract/pilot";
 import type { DoctorModel } from "../../core/doctor";
 import { botName } from "../../core/projects";
 import type { SkillsService } from "../../core/skills-service";
@@ -83,7 +83,7 @@ export function answerSettingsCommand(cmd: Command, host: SettingsBridgeHost): P
   switch (cmd.type) {
     case "bots.create": return createBot(cmd.name, cmd.job, host);
     case "projects.add": return addProject(cmd.folder, host);
-    case "engineDefaults.applyAll": return Promise.resolve(applyEngineDefaults(host));
+    case "engineDefaults.applyAll": return Promise.resolve(applyEngineDefaults(host, cmd.confirmed));
     case "skills.view": return host.skills.readView().then(ok, (error: unknown) => fail("internal", `Skills could not be read: ${errorText(error)}`));
     case "doctor.view": return Promise.resolve(ok(host.doctor.view()));
     case "doctor.run": return host.doctor.run(cmd.includeLatest).then(ok, (error: unknown) => fail("internal", `The check did not run: ${errorText(error)}`));
@@ -125,10 +125,9 @@ async function makeBot(name: string, job: string, host: SettingsBridgeHost, make
   return ok({ botId: id, created: true } satisfies ResultOf<"bots.create">);
 }
 
-/** The last folder name of a path, as one clean bot name (the folder itself when that is empty). */
+/** The folder's own name (after `..` and `.` are resolved), as one clean bot name; "Project" when that is empty (`/`). */
 function folderName(folder: string): string {
-  const parts = folder.split("/").filter(Boolean);
-  return botName(parts.at(-1) ?? "") || "Project";
+  return botName(basename(resolve(folder))) || "Project";
 }
 
 /**
@@ -137,7 +136,10 @@ function folderName(folder: string): string {
  * canonical; a folder it refuses after the project was made is said with the project's name (Core v5 has no delete yet, C6).
  */
 export function addProject(folder: string, host: SettingsBridgeHost, make: () => string = () => randomUUID().toUpperCase()): Promise<SettingsAnswer> {
-  if (!isAbsolute(folder) || !folder.startsWith("/")) return Promise.resolve(fail("bad_request", "A project folder must be an absolute path."));
+  // Checked before anything is made: a folder Core v5's own cwd rule would refuse must not leave a project behind (CS-12).
+  if (!isAbsolute(folder) || !pilotProjectCwd.safeParse(folder).success) {
+    return Promise.resolve(fail("bad_request", "A project folder must be an absolute path Core v5 can keep."));
+  }
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(folder)) return Promise.resolve(fail("bad_request", "That folder name has a control character."));
   const wanted = canonicalPath(folder);
@@ -204,7 +206,7 @@ export function workerPatch(cmd: Configure): PilotWorkerDefaultsPatch | { refuse
   if (named.length === 0) return { refused: "No worker choice was given." };
   if (named.length > 1) return { refused: "Core v5 keeps one worker default per project: change one engine's workers at a time." };
   const [one] = named as [typeof named[number]];
-  if (one.model && !pilotModelId.safeParse(one.model).success) return { refused: `Core v5 cannot use the model ${JSON.stringify(one.model)}.` };
+  if (one.model !== undefined && one.model !== null && !pilotModelId.safeParse(one.model).success) return { refused: `Core v5 cannot use the model ${JSON.stringify(one.model)}.` };
   if (one.effort === "max" && one.engine !== "claude") return { refused: "Only Claude workers take the max effort." };
   return {
     defaultWorkerEngine: one.engine,
@@ -246,9 +248,11 @@ export async function configureWorkers(cmd: Configure, host: SettingsBridgeHost)
 /**
  * `engineDefaults.applyAll`: every bot's engine choices become the app's defaults (Settings → Engines and models). On
  * Core v5 these choices live in the window (they ride on each message until C5), so each bot's are written here; one
- * that cannot be written is listed and the rest go on, as v3 does.
+ * that cannot be written is listed and the rest go on, as v3 does. Refused unless `confirmed` is exactly `true`.
  */
-export function applyEngineDefaults(host: SettingsBridgeHost): SettingsAnswer {
+export function applyEngineDefaults(host: SettingsBridgeHost, confirmed: unknown): SettingsAnswer {
+  // The page asks first; without its `confirmed: true` nothing is written, whoever called (CS-12).
+  if (confirmed !== true) return fail("bad_request", "Applying the engine defaults to every bot needs confirmed: true.");
   const defaults = host.store.settings().engineDefaults;
   const model = (value: string | null) => (value && pilotModelId.safeParse(value).success ? value : null);
   const failed: ResultOf<"engineDefaults.applyAll">["failed"] = [];

@@ -2,7 +2,7 @@
 // Core v5's plugin list → the v3 window's `PluginsView` (every v3 built-in kept, bridged or with its reason), and the
 // project / local settings commands → Core v5 calls through a fake host. Every view is checked with the renderer's own
 // `PluginsView` / `EventEnvelope` / `ResultOf` schemas.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,11 +13,10 @@ import {
 import type { PilotInput, PilotPlugin, PilotProject, PilotResult } from "../../src/contract/pilot";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 import {
-  BUILTIN_PLUGIN_NAMES, PluginsBridge, TIER1_BRIDGE, bridgeIds, builtinInfo, pluginsView, readBuiltinPlugins,
-  type BuiltinPluginInfo,
+  PluginsBridge, bridgeIds, builtinInfo, pluginsView, readBuiltinPlugins, type BuiltinPluginInfo, type BuiltinScan,
 } from "../../src/main-v3/v5-adapter/plugins-bridge";
 import {
-  SETTINGS_COMMANDS, addProject, answerSettingsCommand, createBot, renameBot, workerChoicesView, workerPatch,
+  SETTINGS_COMMANDS, addProject, answerSettingsCommand, applyEngineDefaults, createBot, renameBot, workerChoicesView, workerPatch,
   type SettingsAnswer, type SettingsBridgeHost, type SettingsProject,
 } from "../../src/main-v3/v5-adapter/settings-bridge";
 
@@ -35,6 +34,16 @@ function envelope(event: Event) {
   return EventEnvelope.parse({ v: PROTOCOL_VERSION, epoch: "test", seq: seq++, event });
 }
 
+/** The 18 plugins v3 ships (docs/plugin-tiers.md); the build's manifests must declare exactly these. */
+const BUILTIN_PLUGIN_NAMES = [
+  "botling.note", "botling.board", "botling.cards", "botling.catchup", "botling.routines", "botling.report",
+  "botling.orchestration", "botling.design", "botling.pin-area", "botling.git", "botling.terminal", "botling.whiteboard",
+  "botling.component-studio", "botling.dev", "botling.usage", "botling.chat-extras", "botling.deps", "ccb-latex",
+];
+/** The v3 plugins Core v5 has counterparts for (plan §7, the Phase 2B card). */
+const TIER1 = ["botling.note", "botling.catchup", "botling.board", "botling.cards", "botling.report", "botling.usage", "botling.design", "botling.orchestration"];
+const REPO_SCAN = readBuiltinPlugins(join(__dirname, "../../builtin-plugins"));
+
 const plugin = (pluginId: string, ui?: PilotPlugin["ui"]): PilotPlugin => ({ pluginId, revision: `${pluginId}-r1`, version: "1.0.0", ...(ui ? { ui } : {}) });
 
 /** What Core v5 lists today (core-v5/plugins): the Tier 1 counterparts, `report` under its own id, and `botling.memory`. */
@@ -51,10 +60,10 @@ const CORE_PLUGINS: PilotPlugin[] = [
 ];
 
 const info = (name: string, parts: BuiltinPluginInfo["parts"]): BuiltinPluginInfo => ({ name, title: name, version: "1.0.0", description: null, parts, permissions: [] });
-const BUILTINS: BuiltinPluginInfo[] = [
+const BUILTINS: BuiltinScan = { broken: [], plugins: [
   info("botling.note", ["web", "host", "claude"]), info("botling.git", ["web", "host"]), info("botling.chat-extras", ["web"]),
-  info("botling.routines", ["web", "host"]), info("botling.board", ["web", "host"]),
-];
+  info("botling.routines", ["web", "host"]), info("botling.board", ["web", "host"]), info("botling.design", []),
+] };
 
 function byName(view: PluginsView, name: string) {
   const row = view.plugins.find((one) => one.name === name);
@@ -64,12 +73,12 @@ function byName(view: PluginsView, name: string) {
 
 describe("pluginsView: Core v5's plugins as the v3 window's PluginsView", () => {
   it("bridges every Tier 1 plugin Core v5 loaded, keeps every v3 built-in, and adds Core v5's own", () => {
-    const view = PluginsView.parse(pluginsView({ builtins: BUILTINS, core: { ok: true, plugins: CORE_PLUGINS } }));
+    const view = PluginsView.parse(pluginsView({ builtins: REPO_SCAN, core: { ok: true, plugins: CORE_PLUGINS } }));
     envelope({ type: "plugins.updated", plugins: view });
     const names = view.plugins.map((one) => one.name);
     expect(new Set(names).size).toBe(names.length);
     for (const name of BUILTIN_PLUGIN_NAMES) expect(names).toContain(name);
-    for (const name of ["botling.note", "botling.catchup", "botling.board", "botling.cards", "botling.report", "botling.usage", "botling.design", "botling.orchestration"]) {
+    for (const name of TIER1) {
       const row = byName(view, name);
       expect(row.failure, name).toBeNull();
       expect(row.enabled).toBe(true);
@@ -90,59 +99,75 @@ describe("pluginsView: Core v5's plugins as the v3 window's PluginsView", () => 
     expect(byName(view, "botling.git").hostState).toBe("failed");
     expect(byName(view, "botling.routines").failure).toMatch(/v3-compatible plugin host/);
     expect(byName(view, "botling.chat-extras").failure).toMatch(/web part/);
-    expect(byName(view, "ccb-latex").failure).not.toBeNull();
+    expect(byName(view, "ccb-latex").failure).toMatch(/web part/);
+    expect(view.broken).toEqual([]);
     expect(view.host).toEqual({ running: true, problem: null });
   });
 
   it("keeps every v3 built-in, with the reason, when Core v5 cannot be read", () => {
-    const view = PluginsView.parse(pluginsView({ builtins: [], core: { ok: false, problem: "Core v5 answered 503" } }));
-    expect(view.plugins.map((one) => one.name)).toEqual([...BUILTIN_PLUGIN_NAMES]);
+    const view = PluginsView.parse(pluginsView({ builtins: REPO_SCAN, core: { ok: false, problem: "Core v5 answered 503" } }));
+    expect(view.plugins.map((one) => one.name).sort()).toEqual([...BUILTIN_PLUGIN_NAMES].sort());
     for (const row of view.plugins) expect(row.failure).toMatch(/503/);
     expect(view.host.running).toBe(false);
     expect(view.host.problem).toMatch(/503/);
   });
 
   it("says a Tier 1 counterpart is missing or was refused on reload, and shows other refused ids as broken", () => {
-    const loaded = CORE_PLUGINS.filter((one) => one.pluginId !== "botling.note" && one.pluginId !== "botling.board");
-    const view = PluginsView.parse(pluginsView({ builtins: BUILTINS, core: { ok: true, plugins: loaded }, rejected: ["botling.board", "new-thing"] }));
-    expect(byName(view, "botling.note").failure).toMatch(/has not loaded "botling\.note"/);
+    const loaded = CORE_PLUGINS.filter((one) => !["botling.note", "botling.board", "botling.design"].includes(one.pluginId));
+    const long = `x${"y".repeat(2_100)}`;
+    const view = PluginsView.parse(pluginsView({ builtins: BUILTINS, core: { ok: true, plugins: loaded }, rejected: ["botling.board", "new-thing", long] }));
+    expect(byName(view, "botling.note").failure).toMatch(/v3-compatible plugin host/);
+    expect(byName(view, "botling.design").failure).toMatch(/has not loaded "botling\.design" or "design"/);
     expect(byName(view, "botling.board").failure).toMatch(/refused "botling\.board"/);
-    expect(view.broken).toEqual([{ folder: "new-thing", problems: [expect.stringMatching(/refused "new-thing"/)] }]);
+    expect(view.broken[0]).toEqual({ folder: "new-thing", problems: [expect.stringMatching(/refused "new-thing"/)] });
+    // A refused id longer than the contract's text limits is clipped, never a view that fails its own schema.
+    expect(view.broken[1]!.folder).toHaveLength(214);
+    expect(view.broken[1]!.problems[0]).toHaveLength(2_000);
+  });
+
+  it("bridges a v3 plugin by the Core v5 id without its prefix, the exact id first", () => {
+    const both = PluginsView.parse(pluginsView({ builtins: REPO_SCAN, core: { ok: true, plugins: [plugin("deps"), plugin("botling.report"), plugin("report")] } }));
+    expect(byName(both, "botling.deps").installedFrom).toBe("core-v5:deps@deps-r1");
+    expect(byName(both, "botling.report").installedFrom).toBe("core-v5:botling.report@botling.report-r1");
+    expect(byName(both, "report").failure).toBeNull();
   });
 
   it("puts an id that is not a plugin name in broken, and keys from data never reach a prototype (CS-01)", () => {
+    expect(bridgeIds("botling.")).toEqual(["botling."]);
     expect(bridgeIds("constructor")).toEqual(["constructor"]);
     expect(bridgeIds("__proto__")).toEqual(["__proto__"]);
     expect(bridgeIds("toString")).toEqual(["toString"]);
     expect(bridgeIds("botling.report")).toEqual(["botling.report", "report"]);
-    const view = PluginsView.parse(pluginsView({ builtins: [], core: { ok: true, plugins: [plugin("Upper.Case"), plugin("constructor")] } }));
+    const view = PluginsView.parse(pluginsView({ builtins: { plugins: [], broken: [] }, core: { ok: true, plugins: [plugin("Upper.Case"), plugin("constructor")] } }));
     expect(view.broken.map((one) => one.folder)).toEqual(["Upper.Case"]);
     expect(byName(view, "constructor").failure).toBeNull();
   });
 
   it("lists at most 200 plugins and names the rest in broken", () => {
     const many = Array.from({ length: 220 }, (_, i) => plugin(`extra-${i}`));
-    const view = PluginsView.parse(pluginsView({ builtins: [], core: { ok: true, plugins: many } }));
+    const view = PluginsView.parse(pluginsView({ builtins: REPO_SCAN, core: { ok: true, plugins: many } }));
     expect(view.plugins).toHaveLength(200);
     expect(view.broken.length).toBe(BUILTIN_PLUGIN_NAMES.length + 220 - 200);
     for (const name of BUILTIN_PLUGIN_NAMES) expect(view.plugins.map((one) => one.name)).toContain(name);
   });
 
-  it("maps every Tier 1 entry to a v3 built-in", () => {
-    for (const name of TIER1_BRIDGE.keys()) expect(BUILTIN_PLUGIN_NAMES as readonly string[]).toContain(name);
+  it("finds a counterpart for every Tier 1 plugin among the plugins Core v5 ships", () => {
+    const root = join(__dirname, "../../../core-v5/plugins");
+    const shipped = readdirSync(root).map((folder) => (JSON.parse(readFileSync(join(root, folder, "manifest.json"), "utf8")) as { pluginId: string }).pluginId);
+    for (const name of TIER1) expect(bridgeIds(name).some((id) => shipped.includes(id)), name).toBe(true);
   });
 });
 
 describe("readBuiltinPlugins / builtinInfo", () => {
   it("reads the repo's 18 built-in manifests, the same names the view always keeps", () => {
-    const found = readBuiltinPlugins(join(__dirname, "../../builtin-plugins"));
-    expect(found.map((one) => one.name).sort()).toEqual([...BUILTIN_PLUGIN_NAMES].sort());
-    const note = found.find((one) => one.name === "botling.note")!;
+    expect(REPO_SCAN.broken).toEqual([]);
+    expect(REPO_SCAN.plugins.map((one) => one.name).sort()).toEqual([...BUILTIN_PLUGIN_NAMES].sort());
+    const note = REPO_SCAN.plugins.find((one) => one.name === "botling.note")!;
     expect(note.title).toBe("Note");
     expect(note.parts).toEqual(expect.arrayContaining(["web", "host"]));
   });
 
-  it("skips a linked, oversized, misnamed or broken manifest", () => {
+  it("shows a linked, oversized, misnamed or broken manifest as broken, with why", () => {
     const dir = tempDir();
     const write = (folder: string, body: string) => { mkdirSync(join(dir, folder)); writeFileSync(join(dir, folder, "package.json"), body); };
     write("good.one", JSON.stringify({ name: "good.one", displayName: "Good", version: "2.0.0", ccb: { web: "w.js", permissions: ["files"], contributes: { components: "c" } } }));
@@ -151,12 +176,27 @@ describe("readBuiltinPlugins / builtinInfo", () => {
     write("huge", JSON.stringify({ name: "huge", pad: "x".repeat(300 * 1024) }));
     mkdirSync(join(dir, "linked"));
     symlinkSync(join(dir, "good.one", "package.json"), join(dir, "linked", "package.json"));
-    expect(readBuiltinPlugins(dir)).toEqual([
+    // A plugin folder that is itself a link (to a real plugin folder) is not read either.
+    symlinkSync(join(dir, "good.one"), join(dir, "linkdir"));
+    writeFileSync(join(dir, "notes.txt"), "not a plugin");
+    const scan = readBuiltinPlugins(dir);
+    expect(scan.plugins).toEqual([
       { name: "good.one", title: "Good", version: "2.0.0", description: null, parts: ["web", "components"], permissions: ["files"] },
     ]);
-    expect(readBuiltinPlugins(join(dir, "missing"))).toEqual([]);
+    const why = Object.fromEntries(scan.broken.map((one) => [one.folder, one.problems.join(" ")]));
+    expect(Object.keys(why).sort()).toEqual(["broken", "huge", "linkdir", "linked", "misnamed"]);
+    expect(why.broken).toMatch(/not JSON/);
+    expect(why.huge).toMatch(/larger than 256 KiB/);
+    expect(why.linkdir).toMatch(/link or not a folder/);
+    expect(why.linked).toMatch(/cannot be opened/);
+    expect(why.misnamed).toMatch(/names "other"/);
+    const missing = readBuiltinPlugins(join(dir, "missing"));
+    expect(missing.plugins).toEqual([]);
+    expect(missing.broken).toEqual([{ folder: "missing", problems: [expect.stringMatching(/could not list/)] }]);
     expect(builtinInfo(null)).toBeNull();
     expect(builtinInfo({ name: "Bad Name" })).toBeNull();
+    expect(builtinInfo({ name: "odd", version: 3, displayName: ["x"], ccb: { permissions: "files", host: "h.js" } }))
+      .toEqual({ name: "odd", title: "odd", version: "", description: null, parts: ["host"], permissions: [] });
   });
 });
 
@@ -207,7 +247,7 @@ describe("PluginsBridge: reads Core v5 and tells the window", () => {
     const down = bridgeWith({ plugins: () => ({ ok: false, status: 503 }) });
     const view = await down.bridge.list();
     expect(view.host.problem).toMatch(/503/);
-    expect(view.plugins.map((one) => one.name)).toEqual(expect.arrayContaining([...BUILTIN_PLUGIN_NAMES]));
+    expect(view.plugins.map((one) => one.name)).toEqual(expect.arrayContaining(BUILTINS.plugins.map((one) => one.name)));
   });
 });
 
@@ -323,11 +363,25 @@ describe("settings bridge: projects.add", () => {
     expect(host.posts).toEqual([]);
   });
 
-  it("refuses a relative folder or one with a control character, and names the project Core v5 made without its folder", async () => {
+  it("refuses a relative folder, one Core v5's cwd rule refuses, or one with a control character, before making anything (CS-12)", async () => {
     const host = new FakeSettingsHost([MAIN]);
     expect(await run(host, { type: "projects.add", folder: "relative/path" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
     expect(await addProject("/tmp/a\u0007b", host, ID)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(await addProject(`/${"d".repeat(4_100)}`, host, ID)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(await addProject("/tmp/a\u0000b", host, ID)).toMatchObject({ ok: false, error: { code: "bad_request" } });
     expect(host.posts).toEqual([]);
+  });
+
+  it("names the project after the folder itself, dots resolved", async () => {
+    const host = new FakeSettingsHost([MAIN]);
+    await addProject("/work/x/../my-app/.", host, ID);
+    expect(host.posts[0]).toEqual({ type: "create", id: ID(), name: "my-app" });
+    await addProject("/", host, () => "AAAA");
+    expect(host.posts.at(-2)).toEqual({ type: "create", id: "AAAA", name: "Project" });
+  });
+
+  it("names the project Core v5 made without its folder", async () => {
+    const host = new FakeSettingsHost([MAIN]);
     host.answer = (input) => (input.type === "projectSettings" ? { ok: false, status: 400 } : { ok: true, value: null });
     const answer = await addProject("/work/new-one", host, ID);
     expect(answer).toMatchObject({ ok: false, error: { code: "bad_request", message: expect.stringContaining("\"new-one\" was made") } });
@@ -375,6 +429,9 @@ describe("settings bridge: workers' part of bot.configure", () => {
     expect(workerPatch(configure({ codexWorkerFast: true }))).toHaveProperty("refused");
     expect(workerPatch(configure({ codexWorkers: { model: null, effort: "max", fast: null } }))).toHaveProperty("refused");
     expect(workerPatch(configure({ model: "x" }))).toHaveProperty("refused");
+    // An empty model is not "no change" or "the default": it is refused, not sent (CS-12).
+    expect(workerPatch({ type: "bot.configure", botId: "p1", subagentModel: "" })).toHaveProperty("refused");
+    expect(workerPatch({ type: "bot.configure", botId: "p1", codexWorkers: { model: "", effort: null, fast: null } })).toHaveProperty("refused");
   });
 
   it("shows the worker fields from Core v5's project as BotSettingsView parts", () => {
@@ -406,6 +463,18 @@ describe("settings bridge: answerSettingsCommand", () => {
     expect(answer).toEqual({ ok: true, result: { applied: 2, failed: [] } });
     expect(store.choicesOf("p1")).toMatchObject({ primary: "codex", codexModel: "gpt-5", model: null, efforts: { claude: "high", codex: null, agy: null } });
     expect(host.told).toEqual(["main", "p1"]);
+  });
+
+  it("writes nothing without confirmed: true (CS-12)", () => {
+    const store = new LocalStore(null, "en");
+    store.setChoices("p1", { model: "old" });
+    const host = new FakeSettingsHost([MAIN, { id: "p1", name: "Alpha", role: "project" }], store);
+    for (const confirmed of [undefined, false, "true", 1]) {
+      expect(applyEngineDefaults(host, confirmed)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    }
+    expect(store.choicesOf("p1")).toEqual({ model: "old" });
+    expect(host.told).toEqual([]);
+    expect(() => Command.parse({ type: "engineDefaults.applyAll" })).toThrow();
   });
 
   it("lists a bot whose choices cannot be written and goes on", async () => {
