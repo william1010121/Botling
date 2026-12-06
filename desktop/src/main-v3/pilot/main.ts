@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, Notification, protocol, screen, shell } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -12,11 +12,14 @@ import { allowPilotFrameNavigation, servePilotAsset } from "./frame-assets";
 import { allowPilotResource, servePilotHtml } from "./html-render";
 import { pilotIpc } from "./ipc";
 import { loadPilotMachines } from "./machines";
+import { pilotMenuTemplate } from "./menu";
+import { pilotNotificationBody, pilotNotifications } from "./notifications";
 import { pilotShellAssets } from "./overrides";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "./paths";
 import { pilotRuntime, sidecarSpec, startSidecar } from "./sidecar";
 import { PilotSocket } from "./socket";
 import { startSshForward } from "./ssh";
+import { pilotWindowState } from "./window-state";
 
 export async function runPilot({ smoke = false, durable = false } = {}) {
   const env = smoke ? {} : process.env;
@@ -59,6 +62,9 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       return undefined;
     }
   }, (event) => {
+    void notifications?.event(event)?.catch(() => {
+      process.stderr.write("Core pilot could not refresh desktop notifications.\n");
+    });
     if (!contents.isDestroyed() && isPilotPage(contents.getURL())) contents.send(PILOT_EVENT, event);
   });
   protocol.handle(pilotFrameScheme, (request) => servePilotAsset(request, pool.get));
@@ -66,15 +72,48 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
   protocol.handle("botling-pilot", async (request) =>
     await assets.serve(request) ?? servePilotAttachment(request, pool.get));
 
+  const geometry = smoke ? undefined : pilotWindowState(dirs.profile);
+  const bounds = geometry?.restore(screen.getPrimaryDisplay().workArea, screen.getAllDisplays().map(({ workArea }) => workArea));
   const window = new BrowserWindow({
-    show: !smoke, title: "Botling Core Pilot", width: 980, height: 760, minWidth: 560, minHeight: 440,
+    show: !smoke, title: "Botling Core Pilot", ...bounds,
     webPreferences: {
       preload: join(out, "preload", "pilot.cjs"), contextIsolation: true, sandbox: true,
       nodeIntegration: false, navigateOnDragDrop: false, spellcheck: false,
     },
   });
+  const saveBounds = () => {
+    if (!window.isDestroyed()) geometry?.save(window.getNormalBounds());
+  };
+  window.on("close", saveBounds);
+  const activate = () => {
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    if (!window.isVisible()) window.show();
+    window.focus();
+  };
+  const notifications = !smoke && process.platform === "darwin" ? pilotNotifications({
+    post: (input) => pool.get("local")?.post(input) ?? Promise.resolve({ ok: false, status: 503 }),
+    setBadge: (label) => app.dock?.setBadge(label),
+    isFocused: () => window.isDestroyed() || window.isFocused(),
+    show: (notice, onClick) => {
+      if (!Notification.isSupported()) return;
+      const banner = new Notification({ title: "Botling Core Pilot", body: pilotNotificationBody[notice] });
+      banner.once("click", onClick);
+      banner.show();
+    },
+    activate,
+  }) : undefined;
   const contents = window.webContents;
   const reload = () => { if (!contents.isDestroyed()) contents.reloadIgnoringCache(); };
+  const reloadUi = () => {
+    if (contents.isDestroyed()) return;
+    assets.refresh();
+    assets.watchBoot(reload);
+    reload();
+  };
+  if (!smoke && process.platform === "darwin") {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(pilotMenuTemplate(reloadUi)));
+  }
   contents.on("render-process-gone", () => assets.bootFailed());
   contents.once("destroyed", assets.shellMounted);
   contents.on("will-frame-navigate", (event) => {
@@ -96,17 +135,17 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       canRestartCore: !smoke && externalState === undefined,
     },
     updates: smoke ? undefined : {
-      reloadUi() {
-        assets.refresh();
-        assets.watchBoot(reload);
-        reload();
-      },
+      reloadUi,
       shellMounted: assets.shellMounted,
       shellNotice: assets.shellNotice,
       restartCore: pool.restartLocalSidecar,
       close: pool.close,
       relaunch: () => app.relaunch(),
-      exit: (code) => app.exit(code),
+      exit: (code) => {
+        saveBounds();
+        notifications?.close();
+        app.exit(code);
+      },
     },
     shell,
     connect: pool.connect,
@@ -133,11 +172,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     [PILOT_RESTART_APP]: ipc.restartApp,
   };
   for (const [channel, handle] of Object.entries(handlers)) ipcMain.handle(channel, handle);
-  app.on("second-instance", () => {
-    if (window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
-  });
+  app.on("second-instance", activate);
 
   let stopping = false;
   let quitting = false;
@@ -149,6 +184,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     event.preventDefault();
     if (stopping) return;
     stopping = true;
+    notifications?.close();
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     clearTimeout(smokeTimer);
     void (async () => {
@@ -172,6 +208,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     smokeTimer = setTimeout(() => app.quit(), 20_000);
     contents.once("render-process-gone", () => app.quit());
   }
+  if (notifications) pool.connect("local");
   assets.watchBoot(reload);
   try { await window.loadURL(pilotPage); }
   catch { assets.initialLoadFailed(() => app.quit()); }
