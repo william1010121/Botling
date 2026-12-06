@@ -5,13 +5,15 @@
 // the differences into events, numbered under one epoch and checked by `mirror.ts`. Live frames (`/api/events?live=1`)
 // stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`). The plugin list (`PluginsBridge`,
 // read at start, on Core v5's `plugins` notice and for `plugins.list`) and the project and local settings commands
-// (`SettingsBridgeHost`, one per client) are wired here too.
+// (`SettingsBridgeHost`, one per client) are wired here too, and Core v5's own features as virtual plugins (`v5-exclusives.ts`:
+// Event Center, surfaces, hot update, machines), whose frames alone may act in their names (`via`).
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import {
   errorResponse, okResponse,
-  type Command, type CommandType, type DoctorView, type Event, type EventEnvelope, type ResponseEnvelope, type ResultOf, type WireError,
+  type BotView, type Command, type CommandType, type DoctorView, type Event, type EventEnvelope, type PluginsView, type ResponseEnvelope, type ResultOf,
+  type WireError,
 } from "../../contract";
 import type { PilotEvent, PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
 import type { ChatSnapshot } from "../../contract/results";
@@ -31,6 +33,7 @@ import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
 import { BotTrack, type SyncHost } from "./sync";
+import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
 /** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
 export type V5Event = PilotEvent | { type: "live"; frame: PilotLiveFrame };
@@ -42,6 +45,14 @@ export interface V5Connection {
   upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult>;
   download(projectId: string, messageId: number, position: number): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
   close(): Promise<void>;
+  /** The machines it can show and the one it shows (absent: the local machine only). */
+  machines?(): { machines: readonly MachineRow[]; active: string };
+  /** Shows another machine: only its events come from now on (`Refused` for one it does not know). */
+  use?(machineId: string): void;
+  addMachine?(input: MachineInput): void;
+  removeMachine?(machineId: string): void;
+  /** How to restart the app-managed local Core v5 now, or why it cannot be. */
+  restartCore?(): (() => Promise<void>) | string;
 }
 
 /** Where the window keeps local copies of files (the chat origin serves them by path); content-addressed. */
@@ -72,6 +83,10 @@ export interface V5CoreClientOptions {
   doctor?: (changed: (view: DoctorView) => void) => Readonly<Pick<DoctorModel, "view" | "run">>;
   /** v3's Settings → Skills over these bots; absent: `skills.view` says it is not set up. */
   skills?: (bots: () => readonly SkillsBotRow[]) => Readonly<Pick<SkillsService, "readView">>;
+  /** Reloads the window's page (the hot update's Reload UI); absent: it is not offered. */
+  reloadUi?: () => Promise<boolean>;
+  /** The plugin list carries Core v5's own features as virtual plugins (`createV5CoreClient` sets it; tests of other parts leave it out). */
+  virtualPlugins?: boolean;
 }
 
 const NO_BUILTINS: BuiltinScan = { plugins: [], broken: [] };
@@ -109,6 +124,13 @@ export class V5CoreClient implements CoreClientLike {
   /** Bots whose routines were listed here: read again after each change, `routines.updated` when they differ. */
   private readonly routineBots = new Map<string, { told: string; running: boolean; again: boolean }>();
   private readonly plugins: PluginsBridge;
+  private readonly exclusives: V5Exclusives;
+  /** Core v5 offers surfaces and the Event Center on the machine on screen (its `ready{surfaces}`). */
+  private surfacesOn = false;
+  /** Bumped when another machine goes on screen: a read of the old one that settles late is dropped. */
+  private generation = 0;
+  /** The machine on screen when it is not the local one (its bots' rows carry it, `BotView.machine`). */
+  private onScreen: { id: string; label: string } | null = null;
   /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
   private readonly settingsHost: SettingsBridgeHost;
 
@@ -116,18 +138,38 @@ export class V5CoreClient implements CoreClientLike {
     this.clock = options.clock ?? systemClock;
     this.mirror = new Mirror({ emit: options.onEvent, audit: options.audit, ...(options.newEpoch ? { newEpoch: options.newEpoch } : {}) });
     this.sync = {
-      emit: (event) => { this.mirror.emit(event); },
+      emit: (event) => { this.mirror.emit(this.withMachine(event)); },
       setChat: (botId, chat) => this.mirror.setChat(botId, chat),
       chat: (botId) => this.mirror.chats.get(botId),
       shown: () => this.shown,
       now: () => new Date(this.clock.now()).toISOString(),
       nowMs: () => this.clock.now(),
     };
-    // Before the first snapshot the window holds no epoch: the snapshot carries the view, so nothing is told until then;
-    // after `stop` a read that settles late tells nothing either.
-    const tell = (event: Event) => { if (!this.stopped && this.mirror.served) this.mirror.emit(event); };
+    const tell = (event: Event) => this.tell(event);
     const doctorChanged = (doctor: DoctorView) => tell({ type: "doctor.updated", doctor });
-    this.plugins = new PluginsBridge({ post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell });
+    this.exclusives = new V5Exclusives({
+      post: (input) => this.post(input),
+      hasBot: (botId) => this.tracks.has(botId),
+      surfaces: () => this.surfacesOn && this.online,
+      newId: () => (this.options.newId ?? (() => randomBytes(8).toString("hex")))(),
+      reloadPlugins: async () => {
+        const { rejected, reloaded } = await this.plugins.reload();
+        return { rejected, reloaded };
+      },
+      reloadUi: options.reloadUi ?? null,
+      restartCore: () => this.restartCore(),
+      machines: () => this.machines(),
+      useMachine: (machineId) => this.useMachine(machineId),
+      addMachine: (input) => this.machineConnection("addMachine").addMachine!(input),
+      removeMachine: (machineId) => this.machineConnection("removeMachine").removeMachine!(machineId),
+      reconnect: () => this.connection?.connect(),
+      changed: () => { if (!this.stopped) this.plugins.extended(); },
+      audit: options.audit,
+    });
+    this.plugins = new PluginsBridge({
+      post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell,
+      ...(options.virtualPlugins ? { extend: (view: PluginsView) => this.exclusives.extend(view) } : {}),
+    });
     const store = options.store;
     this.settingsHost = {
       post: (input) => this.post(input),
@@ -175,8 +217,11 @@ export class V5CoreClient implements CoreClientLike {
 
   /** Sends a command; resolves with the response (never rejects), as `ServerClient` does. */
   async request(cmd: Command, id = `main.${++this.counter}`, via?: RequestVia): Promise<ResponseEnvelope> {
-    // A plugin's commands come with `via`; no plugin runs against Core v5 here yet, so none may act in its name.
-    if (via !== undefined) return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
+    // A plugin's commands come with `via`: only a virtual plugin's frame, about its own panel, call or command, may act in its
+    // name; no other plugin runs against Core v5 here yet.
+    if (via !== undefined && !ownRequest(cmd, via)) {
+      return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
+    }
     if (this.stopped || !this.connection) return errorResponse(id, { code: "core_unavailable", message: "Core v5 is not connected." });
     let answer: Answer;
     try {
@@ -203,6 +248,104 @@ export class V5CoreClient implements CoreClientLike {
 
   announceRelease(_release: { version: string; name: string; url: string; current: string; unavailable: string | null }): void {
     this.options.audit("release announcement not passed on (Core v5 adapter)");
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Core v5's own features (`v5-exclusives.ts`)
+
+  /** Before the first snapshot the window holds no epoch (the snapshot carries the view); after `stop` nothing is told. */
+  private tell(event: Event): void {
+    if (!this.stopped && this.mirror.served) this.mirror.emit(event);
+  }
+
+  private machines(): { machines: readonly MachineRow[]; active: string } {
+    return this.connection?.machines?.() ?? { machines: [{ id: LOCAL, label: "Local", online: this.online, removable: false }], active: LOCAL };
+  }
+
+  private machineConnection(what: "addMachine" | "removeMachine"): V5Connection {
+    const connection = this.connection;
+    if (this.stopped || !connection?.[what]) throw new Refused("forbidden", "This window shows the local machine only.");
+    return connection;
+  }
+
+  /**
+   * Puts another machine on screen: everything of the old one goes (its bots, chats, waits and surface tabs; a read of it that
+   * settles late is dropped), a new epoch makes the renderer take a fresh snapshot, and that snapshot waits for the new machine.
+   */
+  private async useMachine(machineId: string): Promise<void> {
+    const connection = this.connection;
+    if (this.stopped || !connection?.use || !connection.machines) throw new Refused("forbidden", "This window shows the local machine only.");
+    const listed = connection.machines();
+    const row = listed.machines.find((one) => one.id === machineId);
+    if (!row) throw new Refused("not_found", `No machine ${JSON.stringify(machineId)}.`);
+    if (listed.active === machineId) return;
+    this.forgetMachine();
+    this.onScreen = machineId === LOCAL ? null : { id: machineId, label: row.label.slice(0, 80) };
+    try {
+      connection.use(machineId);
+    } catch (error) {
+      connection.connect();
+      throw error;
+    } finally {
+      this.mirror.bumpEpoch();
+      this.scheduleNotice();
+    }
+  }
+
+  private forgetMachine(): void {
+    this.generation += 1;
+    this.hideNotice();
+    this.online = false;
+    this.everReady = false;
+    this.surfacesOn = false;
+    this.loading = null;
+    this.tracks.clear();
+    this.dirty.clear();
+    this.listDirty = false;
+    this.chains.clear();
+    this.routineBots.clear();
+    this.answering.clear();
+    if (this.mergeTimer !== undefined) { this.clock.clearTimeout(this.mergeTimer); this.mergeTimer = undefined; }
+    for (const wake of [...this.turnWaiters]) wake();
+    this.exclusives.clear();
+    this.mirror.chats.clear();
+    this.mirror.setBots([]);
+    this.mirror.served = false;
+  }
+
+  /** Restart Local Core: the renderer shows v3's own "core is being replaced" line (`core.swap`) while it runs. */
+  private restartCore(): (() => Promise<void>) | string {
+    const restart = this.connection?.restartCore?.();
+    if (restart === undefined) return "This window has no app-managed Core v5 to restart.";
+    if (typeof restart === "string") return restart;
+    return async () => {
+      this.tell({ type: "core.swap", phase: "updating" });
+      try { await restart(); } finally { this.tell({ type: "core.swap", phase: null }); }
+    };
+  }
+
+  /** Which surfaces the bots granted, once the bot list is read (a machine switch meanwhile drops it). */
+  private async readSurfaces(botIds?: readonly string[]): Promise<void> {
+    const generation = this.generation;
+    await this.loading;
+    if (generation !== this.generation || this.stopped) return;
+    try { await this.exclusives.readSurfaces(botIds ?? [...this.tracks.keys()]); } catch (error) {
+      this.options.audit(`Core v5 surfaces not read: ${errorText(error)}`);
+    }
+  }
+
+  private withMachine(event: Event): Event {
+    return event.type === "bot.updated" ? { ...event, bot: this.machineRow(event.bot) } : event;
+  }
+
+  private machineRow(bot: BotView): BotView {
+    return this.onScreen ? { ...bot, machine: { ...this.onScreen, online: this.online } } : bot;
+  }
+
+  /** Another machine's connection came or went: its bots' rows say so. */
+  private retellMachine(): void {
+    if (!this.onScreen || !this.mirror.served) return;
+    for (const track of this.tracks.values()) this.mirror.emit(this.withMachine({ type: "bot.updated", bot: track.view() }));
   }
 
   /** The bots as Settings → Skills knows them (their rows: role, folder, parent). */
@@ -264,6 +407,7 @@ export class V5CoreClient implements CoreClientLike {
       },
       settings: this.settingsHost,
       plugins: this.plugins,
+      exclusives: this.exclusives,
     };
     return answerCommand(cmd, host);
   }
@@ -280,7 +424,7 @@ export class V5CoreClient implements CoreClientLike {
     if (id !== undefined && this.tracks.has(id) && !this.mirror.chats.has(id) && this.online) await this.refreshBot(id);
     if (!this.mirror.served) {
       this.mirror.served = true;
-      this.mirror.setBots([...this.tracks.values()].map((track) => { track.markTold(); return track.view(); }));
+      this.mirror.setBots([...this.tracks.values()].map((track) => { track.markTold(); return this.machineRow(track.view()); }));
     }
     const chat = id !== undefined ? this.mirror.chats.get(id) : undefined;
     const result: ResultOf<"chat.snapshot"> = {
@@ -350,13 +494,18 @@ export class V5CoreClient implements CoreClientLike {
     }
     if (event.type === "ready") {
       this.online = true;
+      this.surfacesOn = event.surfaces === true;
       this.hideNotice();
       for (const done of [...this.readyWaiters]) done(true);
+      this.retellMachine();
       if (!this.everReady) {
         this.everReady = true;
-        this.loading = Promise.all([this.loadAll(), this.readPlugins()]).then(() => undefined).finally(() => { this.loading = null; });
+        const loading = this.loading = Promise.all([this.loadAll(), this.readPlugins()]).then(() => undefined)
+          .finally(() => { if (this.loading === loading) this.loading = null; });
+        void this.readSurfaces();
       } else {
         void this.readPlugins();
+        void this.readSurfaces();
         // Back after a loss: everything may have moved meanwhile; the snapshots tell what (events, same epoch).
         this.listDirty = true;
         for (const id of this.tracks.keys()) this.dirty.add(id);
@@ -367,12 +516,18 @@ export class V5CoreClient implements CoreClientLike {
     if (event.type === "offline") {
       this.online = false;
       this.scheduleNotice();
+      this.retellMachine();
       return;
     }
     if (event.type === "changed") {
       for (const id of event.projectIds) {
-        if (this.tracks.has(id)) this.dirty.add(id);
-        else this.listDirty = true;
+        if (this.tracks.has(id)) {
+          this.dirty.add(id);
+          // The Event Center and surface frames of that bot read again (their data lives beside its chat).
+          if (this.surfacesOn) for (const plugin of [V5_EVENTS, V5_SURFACES]) this.tell({ type: "plugins.emit", plugin, name: "changed", forBot: id, data: null });
+        } else {
+          this.listDirty = true;
+        }
       }
       this.scheduleMerge();
       return;
@@ -381,9 +536,13 @@ export class V5CoreClient implements CoreClientLike {
       this.listDirty = true;
       for (const id of this.tracks.keys()) this.dirty.add(id);
       this.scheduleMerge();
+      void this.readSurfaces();
       return;
     }
-    if (event.type === "plugins") void this.readPlugins();
+    if (event.type === "plugins") {
+      void this.readPlugins();
+      void this.readSurfaces();
+    }
   }
 
   /** Core v5's plugins again (`plugins.updated` when the view changed); a failed read is only logged. */
@@ -412,11 +571,14 @@ export class V5CoreClient implements CoreClientLike {
   }
 
   private async loadAll(): Promise<void> {
+    const generation = this.generation;
     const projects = await this.readProjects();
-    if (!projects) return;
+    if (!projects || generation !== this.generation) return;
     for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine]));
     const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
     await runLimited(first, 4, (id) => this.refreshBot(id));
+    // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
+    if (generation !== this.generation) return;
     if (this.mirror.served) for (const track of this.tracks.values()) track.tellRow(this.sync, true);
   }
 
@@ -431,8 +593,9 @@ export class V5CoreClient implements CoreClientLike {
 
   /** The bot list again: new projects come in (with their first snapshot), gone ones go out. */
   private async refreshList(): Promise<void> {
+    const generation = this.generation;
     const projects = await this.readProjects();
-    if (!projects || this.stopped) return;
+    if (!projects || this.stopped || generation !== this.generation) return;
     const seen = new Set(projects.map((project) => project.id));
     for (const project of projects) {
       const track = this.tracks.get(project.id);
@@ -444,11 +607,14 @@ export class V5CoreClient implements CoreClientLike {
       const fresh = new BotTrack(project, [this.options.store.primaryOf(project.id).engine]);
       this.tracks.set(project.id, fresh);
       await this.refreshBot(project.id);
+      if (generation !== this.generation) return;
       if (this.mirror.served) fresh.tellRow(this.sync, true);
+      void this.readSurfaces([project.id]);
     }
     for (const id of [...this.tracks.keys()]) {
       if (seen.has(id)) continue;
       this.tracks.delete(id);
+      this.exclusives.setTabs(id, null);
       if (this.mirror.served) this.mirror.emit({ type: "bot.removed", botId: id });
       else this.mirror.dropChat(id);
     }
@@ -457,11 +623,12 @@ export class V5CoreClient implements CoreClientLike {
   /** Reads one project's snapshot and tells what changed; one at a time per bot, in order. */
   private refreshBot(botId: string): Promise<void> {
     const previous = this.chains.get(botId) ?? Promise.resolve();
+    const generation = this.generation;
     const next = previous.then(async () => {
-      if (this.stopped) return;
+      if (this.stopped || generation !== this.generation) return;
       const result = await this.post({ type: "snapshot", id: botId });
       const track = this.tracks.get(botId);
-      if (!track || this.stopped) return;
+      if (!track || this.stopped || generation !== this.generation) return;
       if (!result.ok) {
         if (result.status === 404) this.listDirty = true;
         else this.options.audit(`Core v5 snapshot of ${JSON.stringify(botId)} not read (${result.status})`);
@@ -482,12 +649,14 @@ export class V5CoreClient implements CoreClientLike {
     const state = this.routineBots.get(botId);
     if (!state) return;
     if (state.running) { state.again = true; return; }
+    const generation = this.generation;
     state.running = true;
     try {
       do {
         state.again = false;
         const view = await readRoutines(botId, { post: (input) => this.post(input), sync: this.sync });
-        if (this.stopped || !this.tracks.has(botId)) return;
+        // Re-checked after the read (CS-02): a bot of the same id on a machine switched to meanwhile is not this one.
+        if (this.stopped || generation !== this.generation || !this.tracks.has(botId)) return;
         const text = JSON.stringify(view);
         if (view.error === null && text !== state.told) {
           state.told = text;
@@ -529,6 +698,16 @@ export class V5CoreClient implements CoreClientLike {
     this.notice = null;
     if (this.mirror.chats.has(notice.botId)) this.mirror.emit({ type: "message.removed", botId: notice.botId, messageId: NOTICE_ID });
   }
+}
+
+const LOCAL = "local";
+
+/** A virtual plugin's frame asking about its own panel, call or command: the only requests made in a plugin's name here. */
+export function ownRequest(cmd: Command, via: RequestVia): boolean {
+  if (!isVirtual(via.plugin)) return false;
+  if (cmd.type === "plugins.call" || cmd.type === "plugins.panel") return cmd.name === via.plugin;
+  if (cmd.type === "plugins.command") return cmd.name === via.plugin && cmd.id.startsWith(`${via.plugin}.`);
+  return false;
 }
 
 function chatSnapshot(chat: ChatView): ChatSnapshot {

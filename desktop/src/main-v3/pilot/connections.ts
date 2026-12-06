@@ -55,19 +55,41 @@ export function pilotConnections(
     if (!opened) { emit({ type: "offline", machineId }); return; }
     const connection: Connection & { status?: PilotEvent } = opened;
     connections.set(machineId, connection);
+    // A connection that was disconnected (or replaced by a new one of the same machine) tells nothing more.
+    const current = () => !closed && connections.get(machineId) === connection;
     const notify = (event: PilotEvent) => {
-      if (closed) return;
+      if (!current()) return;
       if (event.type === "ready" || event.type === "offline") connection.status = event;
       emit({ ...event, machineId });
     };
     void (connection.ready ?? Promise.resolve(true)).then((ready) => {
-      if (closed) return;
+      if (!current()) return;
       if (ready) connection.client.subscribe(notify);
       else notify({ type: "offline" });
     });
   }
+  /**
+   * Closes one machine's connection (its client and its SSH tunnel) and forgets it: connecting the machine again opens a new
+   * one. The local machine is not disconnected here (its sidecar is the window's own, closed with the pool).
+   */
+  function disconnect(machineId: string): Promise<void> {
+    const connection = connections.get(machineId);
+    if (closed || machineId === "local" || !connection) return Promise.resolve();
+    connections.delete(machineId);
+    const cleanups: (() => void | Promise<void>)[] = [() => connection.client.close()];
+    if (connection.stop) cleanups.push(connection.stop);
+    // Kept until done, so `close()` still waits for (and retries) one that failed.
+    for (const cleanup of cleanups) pendingCleanup.add(cleanup);
+    return Promise.allSettled(cleanups.map(async (cleanup) => {
+      await cleanup();
+      pendingCleanup.delete(cleanup);
+    })).then((results) => {
+      if (results.some((result) => result.status === "rejected")) throw new Error("Pilot connection cleanup failed.");
+    });
+  }
   return {
     connect,
+    disconnect,
     restartLocalSidecar(authorized: () => boolean) {
       const restart = connections.get("local")?.restart;
       if (closed || !restart) throw new Error("No app-managed local Pilot core is available.");

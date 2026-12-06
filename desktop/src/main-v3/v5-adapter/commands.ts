@@ -2,7 +2,8 @@
 // a bot's engine and worker choices, app settings and the permission mode (`PATCH /api/bots/:id`), link checks; input-box files
 // (uploaded at once, sent by id), a line's files, reactions, replies and question buttons (message metadata, compare-and-set),
 // workers (stop, view, settle), routines (`routines.ts`), the plugin list (`plugins-bridge.ts`) and the project and local
-// settings commands (`settings-bridge.ts`). `chat.snapshot` is the client's (it reads the mirror). A command not listed
+// settings commands (`settings-bridge.ts`), and the virtual plugins' panels, calls and commands (`v5-exclusives.ts`; any other
+// plugin's stay unwired). `chat.snapshot` is the client's (it reads the mirror). A command not listed
 // answers `forbidden` naming the phase that wires it, so nothing pretends to work.
 import {
   type BotSettingsView, type Command, type CommandType, type MessageView, type PendingFileView,
@@ -22,6 +23,7 @@ import type { PluginsBridge } from "./plugins-bridge";
 import { changeRoutine, listRoutines } from "./routines";
 import { answerSettingsCommand, configureWorkers, hasWorkerChoices, workerChoicesView, type SettingsBridgeHost } from "./settings-bridge";
 import type { BotTrack, PendingFile, SyncHost } from "./sync";
+import type { V5Exclusives } from "./v5-exclusives";
 import {
   ALLOW_INDEX, DENY_INDEX, approvalIdOf, approvalView, approvalViewId, cleanFileName, type AttachmentView, fileKind, fileRefOf, numericIdOf,
   turnMessageOf, typeByName, uploadType, workerView, type HeadEngine,
@@ -59,6 +61,8 @@ export interface CommandHost {
   readonly settings: SettingsBridgeHost;
   /** Core v5's plugins as the window lists them. */
   readonly plugins: Readonly<Pick<PluginsBridge, "list">>;
+  /** Core v5's own features as virtual plugins: their web parts, frame calls and palette commands. */
+  readonly exclusives: Readonly<Pick<V5Exclusives, "panel" | "call" | "command">>;
 }
 
 /** Core v5 takes at most this much text in one message until C2 raises it to v3's 100,000. */
@@ -98,6 +102,9 @@ export async function answerCommand(cmd: Command, host: CommandHost): Promise<An
   if (settings) return settings;
   switch (cmd.type) {
     case "plugins.list": return ok(await host.plugins.list());
+    case "plugins.panel": return host.exclusives.panel(cmd.name, cmd.panel) ?? unwired(cmd.type);
+    case "plugins.call": return (await host.exclusives.call(cmd.name, cmd.method, cmd.params)) ?? unwired(cmd.type);
+    case "plugins.command": return (await host.exclusives.command(cmd.id)) ?? unwired(cmd.type);
     case "chat.history": return history(cmd, host);
     case "chat.send": return send(cmd, host);
     case "chat.read": return read(cmd.botId, host);

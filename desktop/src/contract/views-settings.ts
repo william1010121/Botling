@@ -69,6 +69,8 @@ export const BotView = z.strictObject({
   lastActivity: z.string().max(40).nullable().optional(),
   /** The bot's own component list (bot.json `components`); null: no list (a group has every component). Phase 5a. */
   components: z.array(z.string().max(200)).max(500).nullable().optional(),
+  /** Core v5 window only: the SSH machine whose bot this is, when that is not the local one (absent: this machine). */
+  machine: z.strictObject({ id: z.string().min(1).max(64), label: z.string().max(80), online: z.boolean() }).optional(),
 });
 export type BotView = z.infer<typeof BotView>;
 
