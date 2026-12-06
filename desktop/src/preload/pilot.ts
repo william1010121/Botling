@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE,
-  PILOT_SHELL_MOUNTED } from "../contract/pilot-wire";
+  PILOT_OPEN_EXTERNAL, PILOT_SHELL_MOUNTED } from "../contract/pilot-wire";
 import type { PilotBridge } from "../contract/pilot";
 
 if (process.isMainFrame) {
@@ -8,6 +8,7 @@ if (process.isMainFrame) {
     post: (input, machineId) => ipcRenderer.invoke(PILOT_POST, { machineId, input }),
     connect: (machineId) => ipcRenderer.invoke(PILOT_CONNECT, { machineId }),
     machines: () => ipcRenderer.invoke(PILOT_MACHINES),
+    openExternal: (url) => ipcRenderer.invoke(PILOT_OPEN_EXTERNAL, url),
     pilotReloadUi: () => ipcRenderer.invoke(PILOT_RELOAD_UI),
     pilotRestartCore: () => ipcRenderer.invoke(PILOT_RESTART_CORE),
     pilotRestartApp: () => ipcRenderer.invoke(PILOT_RESTART_APP),

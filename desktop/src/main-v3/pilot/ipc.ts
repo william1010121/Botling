@@ -1,11 +1,15 @@
+import { realpathSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { Shell } from "electron";
 import { createAppFrameGuard, type AppFrameEvent } from "../../main/commands/origin";
-import { pilotOrigin, isPilotPage } from "../../contract/pilot-wire";
+import { pilotOrigin, isPilotPage, parsePilotLink } from "../../contract/pilot-wire";
 import { pilotMachineRequest, pilotPostRequest, type PilotInput, type PilotMachines, type PilotResult, type PilotShellNotice } from "../../contract/pilot";
 
 export function pilotIpc(contentsId: number, host: {
   post(machineId: string, input: PilotInput): Promise<PilotResult>;
   connect(machineId: string): void;
   inventory: PilotMachines;
+  shell?: Pick<Shell, "openExternal" | "showItemInFolder">;
   updates?: {
     reloadUi(): void;
     shellMounted?(): void;
@@ -27,6 +31,24 @@ export function pilotIpc(contentsId: number, host: {
   let coreRestart: Promise<void> | undefined;
   let appRestart: Promise<void> | undefined;
   return {
+    async openExternal(event: AppFrameEvent, body: unknown): Promise<void> {
+      if (!allowed(event) || !host.shell) throw new Error("Pilot shell is unavailable.");
+      const url = parsePilotLink(body);
+      if (!url) throw new Error("Invalid Pilot link.");
+      if (url.protocol !== "file:") {
+        await host.shell.openExternal(url.href);
+        return;
+      }
+      let path: string;
+      try {
+        path = realpathSync.native(fileURLToPath(url));
+        if (!statSync(path).isFile()) throw new Error();
+      } catch {
+        throw new Error("Pilot file is unavailable.");
+      }
+      // Show the item in Finder without launching its default application.
+      host.shell.showItemInFolder(path);
+    },
     reloadUi(event: AppFrameEvent): void {
       if (appRestart || coreRestart) throw new Error("Pilot is restarting.");
       requireUpdate(event).reloadUi();

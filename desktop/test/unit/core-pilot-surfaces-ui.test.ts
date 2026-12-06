@@ -3,11 +3,12 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
-  type PilotInput, type PilotMachineEvent, type PilotResult } from "../../src/contract/pilot";
+  type PilotInput, type PilotMachineEvent, type PilotMessage, type PilotResult } from "../../src/contract/pilot";
 import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
 import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { avatarURL } from "../../src/renderer/avatars";
 import { PilotActions } from "../../src/renderer/pilot/actions";
+import { MessageText } from "../../src/renderer/pilot/chat";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
 import { PilotUpdateControls } from "../../src/renderer/pilot/updates";
@@ -34,8 +35,8 @@ function mount(respond: PilotBridge["post"]) {
     await act(async () => root.unmount());
     host.remove();
   };
-  return { post, host, render: async (child: ReturnType<typeof createElement>) => {
-    await act(async () => root.render(createElement(PilotActions.Provider, { value: { post, writes, machineId: "local" } }, child)));
+  return { post, host, render: async (child: ReturnType<typeof createElement>, machineId = "local") => {
+    await act(async () => root.render(createElement(PilotActions.Provider, { value: { post, writes, machineId } }, child)));
   } };
 }
 
@@ -44,6 +45,8 @@ afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
   vi.unstubAllGlobals();
+  localStorage.removeItem("pilot:pinned:local");
+  localStorage.removeItem("pilot:pinned:lab");
 });
 
 function threadPage(entityId: string, execution = "available") {
@@ -152,7 +155,12 @@ it("uses the 8A machine selector, preserves one open pin across Surfaces and ren
       case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], pins,
         approvals: approvals.get(machineId) ?? [], permissions: { reply: true, approve: true }, engineUsage: { claude: 0.5 },
         attachments: [{ messageId: 1, id: 0, name: "input.txt", sha256: visual.id }],
-        messages: [{ id: 1, role: "coordinator", text: "Plot", htmlRenders: [visual] }],
+        messages: [
+          { id: 1, role: "coordinator", text: "Plot", htmlRenders: [visual] },
+          { id: 2, role: "user", text: "Show the results" },
+          { id: 3, role: "coordinator", text: "Here are the results" },
+          { id: 4, role: "worker", text: "Worker follow-up" },
+        ],
       });
       case "surfaceCatalog": return good([{ surfaceId, schemaVersion: 1, granted: true, title: "Research OS" }]);
       case "surfaceView": return good({ route: { projectId, surfaceId: input.target.surfaceId }, state: [], links: [], nextBefore: null });
@@ -197,6 +205,9 @@ it("uses the 8A machine selector, preserves one open pin across Surfaces and ren
   const visualURL = (machineId: string) => `${pilotHtmlOrigin}/${machineId}/${projectId}/${visual.id}`;
   await render(createElement(MachinePool, { inventory }));
   expect(host.querySelector(".messages iframe")?.getAttribute("src")).toBe(visualURL(local));
+  const turn = host.querySelector('.chat-turn:has([data-message="2"])')!;
+  expect(turn.querySelector(":scope > .user")?.textContent).toContain("Show the results");
+  expect([...turn.querySelectorAll(".chat-board > article")].map((note) => note.getAttribute("data-message"))).toEqual(["3", "4"]);
   expect(button("Claude").textContent).toBe("50%");
   expect(button("Codex").querySelector("[data-known]")?.getAttribute("data-known")).toBe("false");
   expect(button("AI Event Center").textContent).toContain("1");
@@ -358,44 +369,113 @@ it("opens the Note frame from the top bar when Surface OS is unavailable", async
   expect(post).not.toHaveBeenCalled();
 });
 
-it("pins the system bots above projects and renders Botling faces for projects and workers", async () => {
-  const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
-  const select = vi.fn();
+it("shows system, pinned, active and idle bots and promotes unread background replies", async () => {
   const bots = pilotBots.parse([
     { id: "legacy", name: "Existing project" },
     { id: "maintainer", name: "Maintainer", role: "maintainer" },
-    { id: "project", name: "Another project", role: "project" },
+    { id: projectId, name: "Selected project", role: "project" },
     { id: "main", name: "Main bot", role: "main" },
+    { id: "busy", name: "Working project" },
+    { id: "waiting", name: "Approvals project" },
   ]);
-  await render(createElement(PilotRail, {
-    bots, selected: projectId, workers: [{ id: "worker", task: "Running task", status: "running" }],
-    route: { projectId, surfaceId: "chat" },
-    connection: { online: false, revision: 0 }, surfaces: false, select, openTarget: vi.fn(), footer: null,
-  }));
-  const rows = [...host.querySelectorAll<HTMLButtonElement>(".bot-row")];
-  expect(rows.map((row) => row.textContent)).toEqual(["Main bot", "Maintainer", "Existing project", "Another project"]);
+  let background: PilotMessage[] = [{ id: 1, role: "coordinator", text: "prior" }];
+  const { host, render } = mount(async (input) => {
+    if (input.type !== "snapshot") throw new Error("Unexpected action");
+    const project = bots.find(({ id }) => id === input.id);
+    return good({ project, nextBefore: null, halted: false, permissions: { reply: true, approve: true },
+      workers: input.id === "busy" ? [{ id: "worker", task: "Background task", status: "running" }] : [],
+      approvals: input.id === "waiting" ? [{ id: "approval", kind: "approve", version: 1, prompt: "Approve?" }] : [],
+      messages: input.id === "legacy" ? background : [],
+    });
+  });
+  const select = vi.fn();
+  const snapshot = { workers: [{ id: "worker", task: "Running task", status: "running" as const }], approvals: [], messages: [] as PilotMessage[] };
+  const draw = (revision: number, selected = projectId, machineId = "local", selectedSnapshot = snapshot) =>
+    render(createElement(PilotRail, {
+      key: machineId, bots, selected, snapshot: selectedSnapshot, route: { projectId: selected, surfaceId: "chat" },
+      connection: { online: true, revision }, surfaces: false, select, openTarget: vi.fn(), footer: null,
+    }), machineId);
+  const rows = () => [...host.querySelectorAll<HTMLButtonElement>(".bot-row")];
+  const names = () => rows().map((row) => row.querySelector(".bot-name")?.textContent);
   const faceSrc = (row: Element) => row.querySelector("img")?.getAttribute("src");
-  expect(faceSrc(rows[0])).toBe(avatarURL("circle"));
-  expect(faceSrc(rows[1])).toBe(avatarURL("diamond"));
-  const worker = host.querySelector<HTMLButtonElement>('button[title="Running task"]')!;
-  const faces = [faceSrc(rows[2]), faceSrc(rows[3]), faceSrc(worker)];
-  for (const src of faces) {
-    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
-    expect(atob(src!.split(",")[1])).toContain('fill="#000"');
-  }
-  expect(rows[3].getAttribute("aria-current")).toBe("page");
-  expect(worker.textContent).toContain("執行中");
-  await act(async () => { rows[1].click(); rows[2].click(); worker.click(); });
-  expect(select.mock.calls).toEqual([["maintainer"], ["legacy"], [projectId]]);
+  const drawer = () => host.querySelector<HTMLButtonElement>(".rail-idle-row")!;
+  const press = (button: Element | null) => act(async () => (button as HTMLButtonElement).click());
+  await draw(0);
+  expect(names()).toEqual(["Main bot", "Maintainer", "Selected project", "Working project", "Approvals project"]);
+  expect(faceSrc(rows()[0])).toBe(avatarURL("circle", "closed"));
+  expect(faceSrc(rows()[1])).toBe(avatarURL("diamond", "closed"));
+  expect(rows()[2].getAttribute("aria-current")).toBe("page");
+  expect(host.querySelector('[title="Running task"]')?.textContent).toContain("執行中");
+  expect(host.querySelector('[title="1 筆待確認"]')?.textContent).toBe("1");
+  await press(host.querySelector('[aria-label="Active"] .bot-entry:nth-child(2) .rail-wk-pill'));
+  expect(host.querySelector('[title="Background task"]')).toBeTruthy();
+  expect(drawer().textContent).toContain("1 bot");
+  expect(drawer().getAttribute("aria-expanded")).toBe("false");
+
   const search = host.querySelector<HTMLInputElement>('input[aria-label="搜尋專案"]')!;
   await act(async () => edit(search, " eXIstING "));
-  expect([...host.querySelectorAll(".bot-row")].map((row) => row.textContent)).toEqual(["Main bot", "Maintainer", "Existing project"]);
+  expect(names()).toEqual(["Main bot", "Maintainer", "Existing project"]);
+  expect(drawer().getAttribute("aria-expanded")).toBe("true");
+  const asleep = faceSrc(rows()[2]);
   await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   expect(select).toHaveBeenLastCalledWith("legacy");
-  await act(async () => edit(search, "no match"));
+  expect(drawer().getAttribute("aria-expanded")).toBe("false");
+
+  await press(drawer());
+  await press(host.querySelector('[aria-label="釘選 Existing project"]'));
+  expect(names()).toEqual(["Main bot", "Maintainer", "Existing project", "Selected project", "Working project", "Approvals project"]);
+  expect(faceSrc(rows()[2])).not.toBe(asleep);
+  expect(host.querySelector('[aria-label="取消釘選 Existing project"]')?.getAttribute("aria-pressed")).toBe("true");
+
+  await draw(0, projectId, "lab");
+  expect(host.querySelector('section[aria-label="Pinned"]')).toBeNull();
+  await draw(0);
+  expect(host.querySelector('section[aria-label="Pinned"]')?.textContent).toContain("Existing project");
+  await press(host.querySelector('[aria-label="取消釘選 Existing project"]'));
+  expect(host.querySelector('section[aria-label="Pinned"]')).toBeNull();
+  expect(names()).not.toContain("Existing project");
+
+  background = [...background, { id: 2, role: "user", text: "outbound" }, { id: 3, role: "coordinator", text: "unread" }];
+  await draw(1);
+  expect(names()).toContain("Existing project");
+  expect(host.querySelector('[title="1 則未讀回覆"]')?.textContent).toBe("1");
+  await draw(1, "legacy", "local", { ...snapshot, workers: [], messages: background });
+  expect(host.querySelector(".bot-unread")).toBeNull();
+  expect(host.querySelector('.bot-row[aria-current="page"] .bot-name')?.textContent).toBe("Existing project");
+  await draw(2);
+  expect(names()).toContain("Existing project");
+  expect(host.querySelector(".bot-unread")).toBeNull();
+  await act(async () => edit(host.querySelector<HTMLInputElement>('input[aria-label="搜尋專案"]')!, "no match"));
   expect(host.querySelector(".rail-empty")?.textContent).toContain("找不到符合");
-  await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(host.querySelectorAll(".bot-row")).toHaveLength(4);
+});
+
+it("renders safe Markdown links and copies exact fenced code with feedback", async () => {
+  const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
+  const openExternal = vi.fn(async (_href: string) => {});
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("pilot", { openExternal });
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await render(createElement(MessageText, { row: { id: 1, role: "coordinator", text: [
+    "[browser](https://example.com/path?a=1&b=2) [file](file:///tmp/a%20file.md)",
+    "http://example.net [bad](javascript:alert(1)) [data](data:text/plain,text) [vb](vbscript:msgbox(1))",
+    '<img src="https://example.com/photo" onerror="alert(1)">',
+    "", "```ts", '  const value = "<";', "", "```",
+  ].join("\n") } }));
+  const links = [...host.querySelectorAll<HTMLAnchorElement>("a")];
+  expect(links.map((link) => link.dataset.href)).toEqual([
+    "https://example.com/path?a=1&b=2", "file:///tmp/a%20file.md", "http://example.net", "https://example.com/photo",
+  ]);
+  expect(host.textContent).toContain('onerror="alert(1)">');
+  expect(host.querySelector("img")).toBeNull();
+  await act(async () => links[0].click());
+  await act(async () => links[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(openExternal.mock.calls).toEqual([["https://example.com/path?a=1&b=2"], ["file:///tmp/a%20file.md"]]);
+  const copy = host.querySelector<HTMLButtonElement>('[aria-label="複製程式碼"]')!;
+  expect(host.querySelector(".code-head span")?.textContent).toBe("ts");
+  await act(async () => copy.click());
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('  const value = "<";\n\n');
+  expect(copy.hasAttribute("data-copied")).toBe(true);
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toBe("已複製");
 });
 
 it("shows the Main bot confirmation before invoking app restart and allows a retry after failure", async () => {
@@ -680,7 +760,21 @@ it("retains usage and engine selection while dismissing the picker, and sends th
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(model()).toBeNull();
   expect(host.querySelector(".cx-engine-current")?.textContent).toContain("Sonnet Example");
-  await submit("Send this", "送出");
+  const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => edit(textarea, "Send this"));
+  const enter = (options?: KeyboardEventInit) => new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
+  const shift = enter({ shiftKey: true });
+  const ime = enter({ isComposing: true });
+  await act(async () => {
+    textarea.dispatchEvent(shift);
+    textarea.dispatchEvent(ime);
+  });
+  expect(shift.defaultPrevented).toBe(false);
+  expect(ime.defaultPrevented).toBe(false);
+  expect(post.mock.calls.some(([input]) => input.type === "send")).toBe(false);
+  const send = enter();
+  await act(async () => textarea.dispatchEvent(send));
+  expect(send.defaultPrevented).toBe(true);
   expect(post).toHaveBeenCalledWith(expect.objectContaining({
     type: "send", engine: "claude", model: "sonnet", effort: "medium", text: "Send this",
   }), "local");

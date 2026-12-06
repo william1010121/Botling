@@ -165,6 +165,7 @@ export interface PilotBridge {
   subscribe(listener: (event: PilotMachineEvent) => void): () => void;
   connect(machineId?: string): Promise<void>;
   machines(): Promise<PilotMachines>;
+  openExternal?(url: string): Promise<void>;
   pilotReloadUi(): Promise<void>;
   pilotRestartCore(): Promise<void>;
   pilotRestartApp(): Promise<void>;

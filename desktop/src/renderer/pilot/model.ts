@@ -8,6 +8,7 @@ type View = {
   online: boolean;
   surfaces: boolean;
   surfaceRevision: number;
+  railRevision: number;
   bots: z.infer<typeof pilotBots>;
   plugins: z.infer<typeof pilotPlugins>;
   selected?: string;
@@ -20,7 +21,8 @@ type View = {
 };
 
 export class PilotModel {
-  #view: View = { online: false, surfaces: false, surfaceRevision: 0, bots: [], plugins: [], history: [], olderCards: [], olderAttachments: [], before: null };
+  #view: View = { online: false, surfaces: false, surfaceRevision: 0, railRevision: 0,
+    bots: [], plugins: [], history: [], olderCards: [], olderAttachments: [], before: null };
   #listeners = new Set<() => void>();
   #generation = 0;
   #revision = 0;
@@ -58,6 +60,9 @@ export class PilotModel {
     if (event.type === "plugins") this.#set({ plugins: [] });
     if (event.type === "ready") this.#set({ online: true, surfaces: event.surfaces === true });
     if (event.type !== "changed" || event.projectIds.includes(this.#view.selected ?? "")) this.refreshSurfaces();
+    if (event.type !== "changed" || event.projectIds.some((id) => id !== this.#view.selected)) {
+      this.#set({ railRevision: this.#view.railRevision + 1 });
+    }
     this.refresh(event.type === "ready" || event.type === "refresh" || event.type === "plugins");
   };
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pilotComposerEngines, pilotEfforts, pilotEngineModel } from "../../contract/pilot";
+import { pilotComposerEngines, pilotEfforts, pilotEngineModel, pilotId } from "../../contract/pilot";
 
 const preferences = z.object({
   engine: z.enum(pilotComposerEngines).optional(),
@@ -26,4 +26,25 @@ export function readComposerDefaults(machineId: string): ComposerDefaults {
 
 export function saveComposerDefaults(machineId: string, value: ComposerDefaults) {
   localStorage.setItem(key(machineId), JSON.stringify(value));
+}
+
+const pinnedKey = (machineId: string) => "pilot:pinned:" + machineId;
+const pinnedProjects = z.array(pilotId);
+
+export function readPinnedProjects(machineId: string): ReadonlySet<string> {
+  try {
+    const parsed = pinnedProjects.safeParse(JSON.parse(localStorage.getItem(pinnedKey(machineId)) ?? "[]"));
+    return new Set(parsed.success ? parsed.data : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function savePinnedProjects(machineId: string, pins: ReadonlySet<string>) {
+  try {
+    localStorage.setItem(pinnedKey(machineId), JSON.stringify([...pins]));
+    return true;
+  } catch {
+    return false;
+  }
 }

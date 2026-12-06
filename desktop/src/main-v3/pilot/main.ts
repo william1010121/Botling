@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, shell } from "electron";
 import { mkdtempSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
-  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE, PILOT_SHELL_MOUNTED,
+  PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES, PILOT_RELOAD_UI, PILOT_RESTART_APP, PILOT_RESTART_CORE,
+  PILOT_OPEN_EXTERNAL, PILOT_SHELL_MOUNTED,
   isPilotPage, pilotFrameScheme, pilotHtmlScheme, pilotPage,
 } from "../../contract/pilot-wire";
 import { servePilotAttachment } from "./attachments";
@@ -107,6 +108,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
       relaunch: () => app.relaunch(),
       exit: (code) => app.exit(code),
     },
+    shell,
     connect: pool.connect,
     async post(machineId, input) {
       const client = pool.get(machineId);
@@ -121,6 +123,7 @@ export async function runPilot({ smoke = false, durable = false } = {}) {
     },
   });
   const handlers = {
+    [PILOT_OPEN_EXTERNAL]: ipc.openExternal,
     [PILOT_POST]: ipc.post,
     [PILOT_CONNECT]: ipc.connect,
     [PILOT_MACHINES]: ipc.machines,

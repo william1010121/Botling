@@ -3,7 +3,7 @@ import { surfaceThread, type SurfaceRoute } from "../../contract/pilot-surfaces"
 import { Icon } from "../icons";
 import { ErrorText, useDraft, usePilotActions, useWrite } from "./actions";
 import { History, MessageText } from "./chat";
-import { ComposerShell, SendButton } from "./composer";
+import { ComposerShell, SendButton, sendOnEnter } from "./composer";
 import { HtmlRenders } from "./html-render";
 import { pageCursor, routeHash, useSurfacePages, type SurfaceConnection } from "./surface-data";
 
@@ -78,7 +78,8 @@ export function ThreadDrawer({ route, title, connection, close, clearScope }: {
         disabled={!writable || write.busy || composing || !body.trim()} />}>
       <textarea rows={2} maxLength={8192} aria-label="Surface 訊息" placeholder="傳訊息給這個 Surface 的主 Bot"
         readOnly={write.busy || !!pending} value={body} onCompositionStart={() => setComposing(true)}
-        onCompositionEnd={() => setComposing(false)} onChange={(event) => setDraft(event.target.value)} />
+        onCompositionEnd={() => setComposing(false)} onKeyDown={(event) => sendOnEnter(event, composing)}
+        onChange={(event) => setDraft(event.target.value)} />
     </ComposerShell>}
   </section>;
 }

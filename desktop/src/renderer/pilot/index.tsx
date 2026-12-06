@@ -4,11 +4,12 @@ import { z } from "zod";
 import { pilotComposerEngines, type PilotBridge, type PilotFrameRecord, type PilotMachines, type PilotPlugin, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { HtmlRenders } from "./html-render";
-import { History, MessageText } from "./chat";
+import { ChatBoards, History, MessageText } from "./chat";
 import { PilotFrameRecordView, frameKey, views } from "./frames";
 import { Icon, isIconName } from "../icons";
 import { PilotRail } from "./rail";
-import { ComposerShell, EngineRings, PinDock, SendButton, noPinUi, type ComposerEngine, type DockPin,
+import { pilotAvatar } from "./avatars";
+import { ComposerShell, EngineRings, sendOnEnter, PinDock, SendButton, noPinUi, type ComposerEngine, type DockPin,
   type EngineSelection, type PinKind, type PinUi } from "./composer";
 import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
@@ -93,6 +94,7 @@ function Composer({ id, online, canSend, canDispatch, dock, usage, defaults }: {
       : { ...input, ...options, type: "send", text: body, engine: configured });
   }
   function hotkey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (sendOnEnter(event, composing)) return;
     const slot = /^Digit([1-3])$/.exec(event.code)?.[1];
     if (!event.altKey || !slot || !dispatch || locked) return;
     event.preventDefault();
@@ -253,7 +255,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
       window.removeEventListener("hashchange", fromLocation);
     };
   }, [inventory, machineId, model]);
-  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments, surfaces, surfaceRevision } = useSyncExternalStore(model.listen, model.get);
+  const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments, surfaces, surfaceRevision, railRevision } = useSyncExternalStore(model.listen, model.get);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
 
@@ -298,7 +300,7 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
           {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
         </select><Icon name="chevronDown" size={11} />
       </label>}
-      <PilotRail bots={bots} selected={selected} workers={snapshot?.workers ?? []}
+      <PilotRail bots={bots} selected={selected} snapshot={snapshot} activityRevision={railRevision}
         route={path && path.projectId === selected ? path : { projectId: selected ?? "", surfaceId: chatSurface }}
         connection={{ online, revision: surfaceRevision }} surfaces={surfaces}
         select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
@@ -323,11 +325,15 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
           approvals={snapshot.approvals} permissions={snapshot.permissions}
           floor={dock ? <div className="cx cx-floor">{dock}</div> : null}>
           {({ enabled, open }) => <>
-        <History projectId={snapshot.project.id} focusMessage={path?.projectId === snapshot.project.id ? path.entityId : undefined}>
+        <History board projectId={snapshot.project.id} focusMessage={path?.projectId === snapshot.project.id ? path.entityId : undefined}>
           {before !== null && <button className="soft-button" disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
-          {messages.map((row) => {
+          <ChatBoards rows={messages} renderMessage={(row) => {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
             return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
+              {row.role !== "user" && <div className="chat-byline">
+                <img src={pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
+                {row.role === "worker" ? "Worker" : snapshot.project.name}
+              </div>}
               <MessageText row={row} />
               <HtmlRenders machineId={machineId} projectId={snapshot.project.id} renders={row.htmlRenders} />
               {attachments.filter(({ messageId }) => messageId === row.id).map((file) => file.sha256
@@ -358,13 +364,16 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine, appearance,
               {status === "failed" && <small className="turn-status" data-status="failed">回合失敗</small>}
               {status === "interrupted" && <small className="turn-status" data-status="interrupted">回合已取消</small>}
             </article>;
-          })}
-          {live && <article aria-label="進行中的回合">
-            {live.text || (live.cancelling ? "正在取消…" : "回覆中…")}
+          }} live={live && <article aria-label="進行中的回合">
+            <div className="chat-byline">
+              <img src={pilotAvatar(snapshot.project.id, snapshot.project.role)} alt="" />
+              {snapshot.project.name}
+            </div>
+            <MessageText row={{ id: live.messageId, role: "coordinator", text: live.text || (live.cancelling ? "正在取消…" : "回覆中…") }} />
             {live.tool && <div>{live.tool}</div>}
             <StopTurn projectId={snapshot.project.id} messageId={live.messageId}
               enabled={online && snapshot.permissions.reply && !live.cancelling} />
-          </article>}
+          </article>} />
         </History>
         {(snapshot.rehearsal || snapshot.halted || turn?.halted) && <section key={snapshot.project.id} className="work" aria-label="工作佇列">
           {snapshot.rehearsal && <p className="notice">匯入時有 {snapshot.rehearsal.waitingCount} 筆待處理記錄。舊授權需要重新確認。</p>}

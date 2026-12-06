@@ -2,6 +2,7 @@ import { ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotOrigin, pilotPage } from "../../src/contract/pilot-wire";
@@ -250,6 +251,45 @@ it("only accepts a boot signal from the current Pilot page and returns the fallb
   ipc.shellMounted(owner);
   expect(shellMounted).toHaveBeenCalledOnce();
   expect(ipc.machines(owner)).toEqual({ ...inventory, shellNotice: "incomplete" });
+});
+
+it("opens only allowlisted web links and reveals existing local files from the owning Pilot frame", async () => {
+  const shell = { openExternal: vi.fn(async (_url: string) => {}), showItemInFolder: vi.fn() };
+  const ipc = pilotIpc(1, { connect: vi.fn(), post: vi.fn(), inventory, shell });
+  const link = "https://example.com/path";
+  const otherPage = { url: pilotOrigin + "/untrusted.html" };
+  const externalPage = { url: "https://example.com/index.html" };
+  for (const event of [
+    { ...owner, senderFrame: null },
+    { ...owner, senderFrame: { ...frame } },
+    { ...owner, sender: { ...owner.sender, id: 2 } },
+    { sender: { id: 1, mainFrame: otherPage }, senderFrame: otherPage },
+    { sender: { id: 1, mainFrame: externalPage }, senderFrame: externalPage },
+  ]) await expect(ipc.openExternal(event, link)).rejects.toThrow("Pilot shell is unavailable.");
+
+  for (const bad of [undefined, {}, "", "https:example.com", "https://", " https://example.com",
+    "https://example.com/line\nfeed", "https://example.com/\\two", "https://user:pass@example.com",
+    "file://remotehost/share", "javascript://example.com", "data://example.com", "vbscript://example.com",
+    "https://example.com/" + "a".repeat(8192)]) {
+    await expect(ipc.openExternal(owner, bad)).rejects.toThrow("Invalid Pilot link.");
+  }
+  const folder = mkdtempSync(join(tmpdir(), "pilot-link-"));
+  dirs.push(folder);
+  const file = join(folder, "local 檔案.md");
+  writeFileSync(file, "# Local file");
+  for (const target of [pathToFileURL(folder).href, pathToFileURL(join(folder, "missing")).href,
+    pathToFileURL(file).href + "%2Fchild"]) {
+    await expect(ipc.openExternal(owner, target)).rejects.toThrow("Pilot file is unavailable.");
+  }
+  expect(shell.openExternal).not.toHaveBeenCalled();
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+  await ipc.openExternal(owner, link);
+  await ipc.openExternal(owner, "http://example.net/path");
+  const max = link + "a".repeat(8192 - link.length);
+  await ipc.openExternal(owner, max);
+  expect(shell.openExternal.mock.calls).toEqual([[link], ["http://example.net/path"], [max]]);
+  await ipc.openExternal(owner, pathToFileURL(file).href);
+  expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(realpathSync.native(file));
 });
 
 it("coalesces core restarts until both the old leader and its process group are gone", async () => {

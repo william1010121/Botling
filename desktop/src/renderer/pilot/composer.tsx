@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { framePinTextFits, pilotEngineModels, pilotComposerEngines, type pilotEngines, type PilotEffort, type PilotEngineModel, type PilotSnapshot } from "../../contract/pilot";
 import { Icon, type IconName } from "../icons";
 import { EFFORTS, Segmented } from "../settings-controls";
@@ -266,6 +266,15 @@ export function PinDock({ pins, kinds, ui, change, remove, online }: {
 }
 
 /** The reference composer: a light tray holding the status strip and a white input card with its toolbar. */
+/** Request the same form submit the send button uses, once IME selection has finished. */
+export function sendOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>, composing: boolean) {
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+    composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return false;
+  event.preventDefault();
+  if (!event.repeat) event.currentTarget.form?.requestSubmit();
+  return true;
+}
+
 export function ComposerShell({ strip, onSubmit, children, tools, hint, error, send }: {
   strip?: ReactNode; onSubmit: (event: FormEvent) => void; children: ReactNode; tools?: ReactNode; hint?: ReactNode;
   error?: ReactNode; send: ReactNode;

@@ -2,13 +2,14 @@
 // open one its workers (state mark, name over state) and its workflows as jobs (a dot per step, opened to list them).
 // The workflows are the Surface OS' own: Research OS workstreams, Design Duel sessions, Routines. A click on one opens
 // that Surface with the entity as the thread scope. Class names and sizes are the app's (styles/04, 07).
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { z } from "zod";
-import { pilotSnapshot, type pilotBots, type PilotTarget } from "../../contract/pilot";
+import { pilotSnapshot, type pilotBots, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import {
   duelData, duelSurface, researchSurface, routineList, surfaceView, workstreamData, type SurfaceRoute,
 } from "../../contract/pilot-surfaces";
-import { avatarURL, SHAPES } from "../avatars";
+import { pilotAvatar } from "./avatars";
+import { readPinnedProjects, savePinnedProjects } from "./preferences";
 import { Icon } from "../icons";
 import { usePilotActions } from "./actions";
 import { noCursor, routinesSurface, useSurfacePages, type SurfaceConnection } from "./surface-data";
@@ -21,15 +22,7 @@ type Job = { key: string; title: string; icon: "flask" | "duel" | "clock"; surfa
 
 const markWords: Record<Mark, string> = { running: "執行中", done: "已完成", failed: "失敗", waiting: "待決策", idle: "等待中" };
 const shown = 5;
-
-/** System bots use their v3 shapes. Pilot projects and workers have IDs but no avatar preference. */
-function faceOf(id: string, role?: Bots[number]["role"]) {
-  if (role === "main") return avatarURL("circle");
-  if (role === "maintainer") return avatarURL("diamond");
-  let hash = 0;
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return avatarURL(SHAPES[hash % SHAPES.length] ?? "circle");
-}
+const canPin = ({ role }: Bots[number]) => role === undefined || role === "project";
 
 function Mark({ mark }: { mark: Mark }) {
   if (mark === "running") return <span className="rail-wk-mark running" aria-hidden="true" />;
@@ -88,22 +81,53 @@ function useJobs(projectId: string, connection: SurfaceConnection): Job[] {
 
 const order = (mark: Mark) => ["running", "waiting", "failed", "done", "idle"].indexOf(mark);
 
-/** The workers of the projects that are not on screen (the count pill and the list under their row). */
-function useOtherWorkers(bots: Bots, selected: string | undefined, connection: SurfaceConnection) {
+type Activity = Pick<PilotSnapshot, "workers" | "approvals" | "messages" | "coordinator">;
+const noWorkers: Worker[] = [];
+
+function lastMessage(activity: Activity) {
+  return activity.messages.reduce((last, row) => Math.max(last, row.id), 0);
+}
+
+/** Read the same snapshots the rail already uses for background workers, including approvals and unread replies. */
+function useRailActivity(bots: Bots, selected: string | undefined, snapshot: Activity | undefined, connection: SurfaceConnection) {
   const { post } = usePilotActions();
-  const [others, setOthers] = useState(() => new Map<string, Worker[]>());
+  const [others, setOthers] = useState(() => new Map<string, Activity>());
+  const [seen, setSeen] = useState(() => new Map<string, number>());
   const ids = bots.map(({ id }) => id).filter((id) => id !== selected).join("\n");
+  const last = snapshot && lastMessage(snapshot);
+  useEffect(() => {
+    if (selected && last !== undefined) {
+      setSeen((prior) => prior.get(selected) === last ? prior : new Map(prior).set(selected, last));
+    }
+  }, [selected, last]);
   useEffect(() => {
     if (!connection.online || !ids) return;
     let active = true;
     void Promise.all(ids.split("\n").map(async (id) => {
       const result = await post({ type: "snapshot", id });
       const parsed = result.ok ? pilotSnapshot.safeParse(result.value) : undefined;
-      return [id, parsed?.success ? parsed.data.workers : []] as const;
-    })).then((rows) => { if (active) setOthers(new Map(rows)); });
+      return parsed?.success && parsed.data.project.id === id ? [[id, parsed.data] as const] : [];
+    })).then((results) => {
+      if (!active) return;
+      const rows = results.flat();
+      setSeen((prior) => {
+        const next = new Map(prior);
+        // The first successful sample sets the baseline for a bot we have not visited.
+        for (const [id, activity] of rows) if (!next.has(id)) next.set(id, lastMessage(activity));
+        return next;
+      });
+      setOthers((prior) => new Map([...prior, ...rows]));
+    });
     return () => { active = false; };
   }, [post, ids, connection.online, connection.revision]);
-  return others;
+  return (id: string) => {
+    const activity = id === selected ? snapshot : others.get(id);
+    const baseline = seen.get(id);
+    const unread = id === selected || baseline === undefined ? 0
+      : activity?.messages.filter((row) => row.id > baseline && row.role !== "user").length ?? 0;
+    return { workers: activity?.workers ?? noWorkers, approvals: activity?.approvals.length ?? 0, unread,
+      live: !!activity?.coordinator?.live };
+  };
 }
 
 function WorkerRow({ worker, onOpen }: { worker: Worker; onOpen(): void }) {
@@ -111,7 +135,7 @@ function WorkerRow({ worker, onOpen }: { worker: Worker; onOpen(): void }) {
   return <div className={`rail-wk-row ${running ? "running" : "queued"}`}>
     <button type="button" className="rail-wk-open" title={worker.task} onClick={onOpen}>
       <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
-      <img className="rail-wk-avatar" src={faceOf(worker.id)} alt="" />
+      <img className="rail-wk-avatar" src={pilotAvatar(worker.id, undefined, running ? "open" : "closed")} alt="" />
       <Mark mark={running ? "running" : "idle"} />
       <span className="rail-wk-text">
         <span className="rail-wk-name">{worker.task}</span>
@@ -167,22 +191,91 @@ function JobItem({ job, route, open, toggle, openTarget }: {
   </div>;
 }
 
-export function PilotRail({ bots, selected, workers, route, connection, surfaces, select, openTarget, footer, openSettings, toggleTheme }: {
-  bots: Bots; selected?: string; workers: Worker[]; route: SurfaceRoute; connection: SurfaceConnection; surfaces: boolean;
+export function PilotRail({ bots, selected, snapshot, route, connection, activityRevision, surfaces, select, openTarget,
+  footer, openSettings, toggleTheme }: {
+  bots: Bots; selected?: string; snapshot?: Activity; route: SurfaceRoute; connection: SurfaceConnection;
+  activityRevision?: number; surfaces: boolean;
   select(id: string): void; openTarget(target: PilotTarget): void; footer: ReactNode; openSettings?(): void; toggleTheme?(): void;
 }) {
+  const { machineId } = usePilotActions();
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
-  const main = bots.filter(({ role }) => role === "main");
-  const maintainers = bots.filter(({ role }) => role === "maintainer");
-  const projects = bots.filter(({ role }) => role === undefined || role === "project");
-  const matching = projects.filter(({ name }) => name.toLowerCase().includes(query));
-  const systemCount = main.length + maintainers.length;
-  const others = useOtherWorkers(bots, selected, connection);
-  const jobs = useJobs(selected ?? "", { ...connection, online: connection.online && surfaces && !!selected });
+  const [pinned, setPinned] = useState(() => readPinnedProjects(machineId));
+  const [pinError, setPinError] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    if (selected && bots.some((bot) => bot.id === selected && canPin(bot))) {
+      setRecent((previous) => previous[0] === selected ? previous : [selected, ...previous.filter((id) => id !== selected)].slice(0, shown));
+    }
+  }, [bots, selected]);
+  const [idleOpen, setIdleOpen] = useState(false);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const [jobOpen, setJobOpen] = useState<Record<string, boolean>>({});
-  const listOf = (id: string) => id === selected ? workers : others.get(id) ?? [];
+  const [jobOpen, setJobOpen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const activityOf = useRailActivity(bots, selected, snapshot, { ...connection, revision: activityRevision ?? connection.revision });
+  const jobs = useJobs(selected ?? "", { ...connection, online: connection.online && surfaces && !!selected });
+  const system = [...bots.filter(({ role }) => role === "main"), ...bots.filter(({ role }) => role === "maintainer")];
+  const projects = bots.filter(canPin);
+  const matching = projects.filter(({ name }) => name.toLowerCase().includes(query));
+  const activity = new Map(bots.map(({ id }) => [id, activityOf(id)]));
+  const pinnedRows = [...pinned].flatMap((id) => matching.find((bot) => bot.id === id) ?? []);
+  const active: Bots = [];
+  const idle: Bots = [];
+  for (const bot of matching) {
+    if (pinned.has(bot.id)) continue;
+    const state = activity.get(bot.id)!;
+    const awake = bot.id === selected || recent.includes(bot.id) || state.workers.length || state.approvals || state.unread || state.live;
+    (awake ? active : idle).push(bot);
+  }
+  const expanded = idleOpen || !!query;
+
+  function togglePin(id: string) {
+    const next = new Set(pinned);
+    if (!next.delete(id)) next.add(id);
+    setPinned(next);
+    setPinError(!savePinnedProjects(machineId, next));
+  }
+
+  function row({ id, name, role }: Bots[number], asleep = false) {
+    const isSelected = id === selected;
+    const { workers, approvals, unread, live } = activity.get(id)!;
+    const count = workers.length + (isSelected ? jobs.reduce((n, job) => n + job.members.length, 0) : 0);
+    const showList = isSelected ? !folded.has(id) : folded.has("+" + id);
+    const pin = canPin({ id, name, role });
+    const eyes = asleep || (!pin && !isSelected && !count && !live && !unread && !approvals) ? "closed" : "open";
+    const on = pinned.has(id);
+    const pinLabel = on ? `取消釘選 ${name}` : `釘選 ${name}`;
+    return <div className="bot-entry" key={id}>
+      <div className="bot-row-wrap">
+        <button type="button" className={`bot-row${isSelected ? " selected" : ""}${asleep ? " asleep" : ""}`}
+          aria-current={isSelected ? "page" : undefined} onClick={() => select(id)} title={name}>
+          <img className="bot-avatar" src={pilotAvatar(id, role, eyes)} alt="" />
+          <span className={`bot-name${role === "main" ? " main" : ""}`}>{name}</span>
+          {approvals > 0 && <span className="bot-approvals" title={`${approvals} 筆待確認`}>{approvals}</span>}
+          {unread > 0 && <span className="rail-wk-count bot-unread" title={`${unread} 則未讀回覆`}>{unread}</span>}
+        </button>
+        {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}
+          title={showList ? "收合 worker 與 workflow" : "展開 worker 與 workflow"}
+          onClick={() => setFolded((prior) => {
+            const next = new Set(prior);
+            const key = isSelected ? id : "+" + id;
+            if (!next.delete(key)) next.add(key);
+            return next;
+          })}>
+          <span className="rail-wk-count">{count}</span>
+          <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
+        </button>}
+        {pin && <button type="button" className="rail-pin" title={pinLabel} aria-label={pinLabel} aria-pressed={on}
+          onClick={() => togglePin(id)}><Icon name={on ? "pinSlash" : "pin"} size={13} /></button>}
+      </div>
+      {showList && <div className="rail-wk" data-bot={id}>
+        {workers.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => select(id)} />)}
+        {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
+          open={jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId}
+          toggle={() => setJobOpen(new Map(jobOpen).set(job.key, !(jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId)))} />)}
+      </div>}
+    </div>;
+  }
+
   return <>
     <div className="rail-top-row"><span className="rail-mark" aria-hidden="true"><Icon name="sparkles" size={14} /></span><strong>Botling</strong></div>
     <label className="rail-search"><Icon name="search" size={13} />
@@ -191,51 +284,34 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") setSearch("");
-          if (event.key === "Enter" && matching[0]) select(matching[0].id);
+          const first = pinnedRows[0] ?? active[0] ?? idle[0];
+          if (event.key === "Enter" && query && first) { select(first.id); setSearch(""); }
         }} />
     </label>
     <nav className="bots" aria-label="Bot 與專案">
-      {[...main, ...maintainers, ...matching].map(({ id, name, role }, index) => {
-        const isSelected = id === selected;
-        const list = listOf(id);
-        const running = list.filter((w) => w.status === "running").length;
-        const count = list.length + (isSelected ? jobs.reduce((n, job) => n + job.members.filter((m) => m.mark === "running").length, 0) : 0);
-        const showList = isSelected ? !folded.has(id) : folded.has("+" + id);
-        return <Fragment key={id}>
-          {index === systemCount && <div className="rail-section">專案</div>}
-          <div className="bot-entry">
-            <div className={`bot-row-wrap${count ? " has-workers" : ""}`}>
-              <button type="button" className={`bot-row${isSelected ? " selected" : ""}${running ? " busy" : ""}`} aria-current={isSelected ? "page" : undefined}
-                onClick={() => select(id)} title={name}>
-                <img className="bot-avatar" src={faceOf(id, role)} alt="" />
-                <span className="bot-name main">{name}</span>
-              </button>
-              {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}
-                title={showList ? "收合 worker 與 workflow" : "展開 worker 與 workflow"}
-                onClick={() => setFolded((prior) => {
-                  const next = new Set(prior);
-                  const key = isSelected ? id : "+" + id;
-                  if (next.has(key)) next.delete(key); else next.add(key);
-                  return next;
-                })}>
-                <Icon name="workflow" size={11} /><span className="rail-wk-count">{count}</span>
-                <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
-              </button>}
-            </div>
-            {showList && <div className="rail-wk" data-bot={id}>
-              {list.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => select(id)} />)}
-              {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
-                open={jobOpen[job.key] ?? route.surfaceId === job.surfaceId}
-                toggle={() => setJobOpen({ ...jobOpen, [job.key]: !(jobOpen[job.key] ?? route.surfaceId === job.surfaceId) })} />)}
-            </div>}
-          </div>
-        </Fragment>;
-      })}
-      {!matching.length && <>
-        <div className="rail-section">專案</div>
-        <p className="empty-note rail-empty">{query && projects.length ? "找不到符合的專案。" : connection.online ? "還沒有專案。" : "等待連線…"}</p>
-      </>}
+      {system.map((bot) => row(bot))}
+      {pinnedRows.length > 0 && <section aria-label="Pinned">
+        <h4 className="rail-section">Pinned</h4>
+        {pinnedRows.map((bot) => row(bot))}
+      </section>}
+      {active.length > 0 && <section className={pinnedRows.length ? "rail-rule" : undefined} aria-label="Active">
+        {active.map((bot) => row(bot))}
+      </section>}
+      {idle.length > 0 && <div className="rail-idle">
+        <button type="button" className="rail-idle-row" aria-expanded={expanded} onClick={() => {
+          if (query) { setSearch(""); setIdleOpen(false); }
+          else setIdleOpen(!idleOpen);
+        }}>
+          <span className={`rail-wk-chevron${expanded ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={11} /></span>
+          Idle <span className="rail-idle-count">{idle.length} {idle.length === 1 ? "bot" : "bots"}</span>
+        </button>
+        {expanded && idle.map((bot) => row(bot, true))}
+      </div>}
+      {!matching.length && <p className="empty-note rail-empty">
+        {query && projects.length ? "找不到符合的專案。" : connection.online ? "還沒有專案。" : "等待連線…"}
+      </p>}
     </nav>
+    {pinError && <small className="error" role="status">無法儲存釘選</small>}
     <div className="rail-foot">
       {footer}
       <div className="rail-foot-actions">
