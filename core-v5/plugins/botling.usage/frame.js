@@ -62,7 +62,7 @@ connectFrame((_, call) => {
       cursor = page.nextBefore
       render(totals)
       const summary = count ? `已彙總 ${count} 筆用量事件` : '尚無用量紀錄'
-      status.textContent = count >= 256 ? summary + '（已達紀錄上限）' : summary
+      status.textContent = count >= 256 ? summary + '（已達上限，後續事件不列入統計）' : summary
     } catch (error) {
       status.textContent = error.message
     } finally {

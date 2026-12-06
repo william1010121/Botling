@@ -18,7 +18,8 @@ export const commands = { usage_list: list }
 
 export const hooks = {
   onUsage({ engine, timestamp, ...usage }: Usage) {
-    if (!/^[a-z][a-z0-9_-]{0,15}$/.test(engine) || !Number.isSafeInteger(timestamp) || timestamp < 0) return
+    if (typeof engine !== 'string' || !/^[a-z][a-z0-9_-]{0,15}$/.test(engine) ||
+        !Number.isSafeInteger(timestamp) || timestamp < 0) return
     const values = measurements.map((field) => {
       const value = usage[field]
       return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value.toString(36) : ''

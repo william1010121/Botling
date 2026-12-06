@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
+import { openDatabase } from '../src/db/init.ts'
+import { pluginRecords } from '../src/db/schema.ts'
 import type { EngineAdapter, EngineSession, SessionOptions } from '../src/engines/adapter.ts'
 import { mcpCall, socketJson } from './fixtures/socket.ts'
 
@@ -17,7 +19,7 @@ afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose()
 })
 
-async function open() {
+async function open({ withMemoryDirectory = true } = {}) {
   const stateDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'b5w2-')))
   disposals.push(() => rmSync(stateDir, { recursive: true, force: true }))
   const installed = join(stateDir, 'plugins')
@@ -25,7 +27,8 @@ async function open() {
     cpSync(new URL('../plugins/' + plugin, import.meta.url), join(installed, plugin), { recursive: true })
   }
   const workspace = join(stateDir, 'workspace')
-  mkdirSync(join(workspace, '.bot/plugins', memory), { recursive: true })
+  const memoryDirectory = join(workspace, '.bot/plugins', memory)
+  mkdirSync(withMemoryDirectory ? memoryDirectory : workspace, { recursive: true })
 
   const prompts = new Map<string, SessionOptions>()
   function adapter(engine: EngineAdapter['engine']): EngineAdapter {
@@ -40,8 +43,10 @@ async function open() {
             emit({ type: 'usage', inputTokens: 5, outputTokens: 2, cacheReadTokens: 1 })
             emit({ type: 'usage', inputTokens: 5, outputTokens: 2, cacheReadTokens: 1 })
             emit({ type: 'usage', outputTokens: 3, cacheWriteTokens: 0, contextUsed: 30, contextLimit: 100 })
+          } else if (prompt === 'at usage capacity' || prompt === 'after usage capacity') {
+            emit({ type: 'usage', inputTokens: prompt === 'at usage capacity' ? 236 : 9999 })
           }
-          return { status: 'completed', text: 'done' }
+          return { status: 'completed', text: 'done: ' + prompt }
         },
         async interrupt() {},
         async stop() {},
@@ -72,7 +77,7 @@ async function open() {
   })
   const send = (text: string, projectId = 'alpha') =>
     api('/api/bots/' + projectId + '/messages', { requestId: randomUUID(), text })
-  return { api, daemon, installed, manifest, grant, frame, send, prompts }
+  return { api, daemon, stateDir, installed, memoryDirectory, manifest, grant, frame, send, prompts }
 }
 
 function openFrame(env: Awaited<ReturnType<typeof open>>, pluginId: string) {
@@ -220,4 +225,102 @@ test('stores concurrent engine readings, scopes the summary to a project and rel
   expect(await mcpCall(alpha, 'memory_read', {})).toMatchObject({ isError: true })
   await env.grant(memory, 'alpha', ['records'])
   expect(await mcpCall(alpha, 'memory_read', {})).toMatchObject({ effects: [{ value: 'Keep across reload', version: 1 }] })
+}, 15_000)
+
+test('explains the missing workspace directory and lets the user reload after a conflicting edit', async () => {
+  const env = await open({ withMemoryDirectory: false })
+  await env.grant(memory)
+  const target = 'workspace'
+  expect(await env.frame(memory, 'memory_read', { target })).toMatchObject({ status: 403 })
+  expect(await env.frame(memory, 'memory_write', { target, markdown: 'Draft', expectedSha256: null }))
+    .toMatchObject({ status: 403 })
+  expect(await env.frame(memory, 'memory_read', {})).toMatchObject({ status: 200 })
+
+  const ui = openFrame(env, memory)
+  await ui.ready
+  const source = ui.document.querySelector('#source')
+  const help = ui.document.querySelector('#workspace-help')
+  const load = ui.document.querySelector('#load')
+  const save = ui.document.querySelector('#save')
+  const editor = ui.document.querySelector('#markdown')
+  const status = ui.document.querySelector('#status')
+  await vi.waitFor(() => expect(source.disabled).toBe(false))
+  expect(help.hidden).toBe(true)
+  source.value = target
+  source.dispatchEvent(new ui.document.defaultView.Event('change'))
+  expect(help.hidden).toBe(false)
+  expect(help.textContent).toContain('.bot/plugins/botling.memory/')
+  load.click()
+  await vi.waitFor(() => expect(status.textContent).toContain('在專案內建立 .bot/plugins/botling.memory/ 後重試'))
+  expect(save.disabled).toBe(true)
+
+  mkdirSync(env.memoryDirectory, { recursive: true })
+  load.click()
+  await vi.waitFor(() => expect(save.disabled).toBe(false))
+  expect(editor.value).toBe('')
+  expect(await env.frame(memory, 'memory_write', { target, markdown: 'Concurrent edit', expectedSha256: null }))
+    .toMatchObject({ status: 200 })
+  editor.value = 'Draft'
+  save.click()
+  await vi.waitFor(() => expect(status.textContent).toContain('重新讀取記憶'))
+  expect(editor.value).toBe('Draft')
+  expect(editor.disabled).toBe(false)
+  expect(save.disabled).toBe(true)
+  load.click()
+  await vi.waitFor(() => expect(editor.value).toBe('Concurrent edit'))
+  expect(save.disabled).toBe(false)
+}, 15_000)
+
+test('keeps turns working and shows retained usage when the project reaches the 256-event limit', async () => {
+  const env = await open()
+  await env.grant(usage)
+  const hook = env.daemon.plugins.hookTargets('alpha', 'onUsage')
+    .find(({ manifest }) => manifest.pluginId === usage)?.handler
+  if (!hook) throw new Error('Missing usage hook')
+  expect(await hook({ engine: ['mock'], timestamp: 1, inputTokens: 1 })).toBeNull()
+
+  // Seed accepted history to exercise the actual capacity boundary without bypassing the broker's hook rate limit.
+  const storage = openDatabase(join(env.stateDir, 'core.sqlite'))
+  try {
+    storage.db.insert(pluginRecords).values(Array.from({ length: 255 }, (_, index) => ({
+      projectId: 'alpha', pluginId: usage, key: '00000000001:mock:' + index.toString(36) + ':1:::::',
+      version: 1, value: 'null',
+    }))).run()
+  } finally {
+    storage.close()
+  }
+
+  expect((await env.send('at usage capacity')).status).toBe(201)
+  const ui = openFrame(env, usage)
+  await ui.ready
+  const load = ui.document.querySelector('#load')
+  const older = ui.document.querySelector('#older')
+  const status = ui.document.querySelector('#status')
+  const inputTotal = () => ui.document.querySelector('#rows tr td')?.textContent
+  expect(ui.document.querySelector('#retention').textContent).toContain('每個專案保留前 256 筆用量事件')
+  await vi.waitFor(async () => {
+    const { body } = await env.frame(usage, 'usage_list', {})
+    expect(body.effects[0].records[0].key.split(':')[3]).toBe((236).toString(36))
+    expect(load.disabled).toBe(false)
+  }, { timeout: 3000, interval: 150 })
+
+  const failedHook = vi.spyOn(console, 'error').mockImplementation(() => {})
+  disposals.push(() => failedHook.mockRestore())
+  expect((await env.send('after usage capacity')).status).toBe(201)
+  await vi.waitFor(async () => {
+    const { body } = await env.api('/api/bots/alpha/snapshot')
+    expect(body.messages).toContainEqual(expect.objectContaining({ text: 'done: after usage capacity' }))
+    expect(body.usageTelemetry).toMatchObject({ mock: { inputTokens: 9999 } })
+    expect(failedHook).toHaveBeenCalledWith('Plugin hook failed:', usage, 'onUsage')
+  }, { timeout: 3000 })
+
+  load.click()
+  await vi.waitFor(() => expect(status.textContent).toBe('已彙總 50 筆用量事件'))
+  for (const count of [100, 150, 200, 250, 256]) {
+    older.click()
+    await vi.waitFor(() => expect(status.textContent).toContain('已彙總 ' + count + ' 筆用量事件'))
+  }
+  expect(older.hidden).toBe(true)
+  expect(status.textContent).toContain('已達上限，後續事件不列入統計')
+  expect(inputTotal()).toBe('491')
 }, 15_000)

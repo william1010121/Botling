@@ -1,4 +1,6 @@
-const file = '.bot/plugins/botling.memory/memory.md'
+const directory = '.bot/plugins/botling.memory/'
+const file = directory + 'memory.md'
+const workspaceRequirement = 'The project folder must already contain ' + directory + ' for the workspace target.'
 const key = 'memory'
 const maxBytes = 8192
 const maxLines = 150
@@ -47,13 +49,15 @@ function write(input: unknown) {
 export const commands = { memory_read: read, memory_write: write }
 export const tools = {
   memory_read: {
-    description: 'Read project memory and its update version. Use target workspace for memory injected into turns.',
+    description: 'Read project memory and its update version. Use target workspace for memory injected into turns. ' +
+      workspaceRequirement,
     roles: ['coordinator'],
     inputSchema: { type: 'object', additionalProperties: false, properties: { target: targetProperty } },
     invoke: read,
   },
   memory_write: {
-    description: 'Replace project memory. For records, pass version (0 if absent). For workspace, pass expectedSha256 (null if absent).',
+    description: 'Replace project memory. For records, pass version (0 if absent). ' +
+      'For workspace, pass expectedSha256 (null if absent). ' + workspaceRequirement,
     roles: ['coordinator'],
     inputSchema: {
       type: 'object', required: ['markdown'], additionalProperties: false,
