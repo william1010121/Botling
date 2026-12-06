@@ -1,0 +1,5 @@
+html { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { margin: 8px; color: CanvasText; background: Canvas; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+button, select, textarea { font: inherit; }
+textarea { display: block; box-sizing: border-box; width: 100%; margin-block: 6px; }
