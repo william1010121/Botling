@@ -2,7 +2,9 @@
 // machine through `pilotConnections` (its ready/offline status and SSE subscription), `PilotSocket` on Core v5's Unix
 // socket (asking for its live turn frames), and the app-managed Core v5 sidecar (`sidecarSpec` / `startSidecar`, stopped
 // when the window closes), or an outside Core v5 when `BOTLING_CORE_V5_EXTERNAL_STATE` names its state folder. Files the
-// chat shows are kept in `<dataDir>/v5-adapter/files`, named by their SHA-256 (`fileCache`).
+// chat shows are kept in `<dataDir>/v5-adapter/files`, named by their SHA-256 (`fileCache`). The build's v3 built-in plugins
+// (`<out>/builtin-plugins`, a packaged app's `<resources>/builtin-plugins`) are read once for the plugin list, and v3's own
+// `DoctorModel` and `SkillsService` answer Settings → Doctor and Skills over the window's settings file.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -12,9 +14,14 @@ import { localPilotConnection, pilotConnections } from "../pilot/connections";
 import { pilotDirs, pilotSocket, privateDirectory } from "../pilot/paths";
 import { pilotRuntime, sidecarSpec, startSidecar } from "../pilot/sidecar";
 import { PilotSocket } from "../pilot/socket";
+import { agyRuntimeStatus } from "../../core/agy-runtime-settings";
+import { Doctor, DoctorModel } from "../../core/doctor";
 import { errorText } from "../../core/error-text";
+import { readSettings } from "../../core/settings";
+import { SkillsService } from "../../core/skills-service";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
 import { LocalStore, localStoreFiles } from "./local-store";
+import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
 
 const MACHINE = "local";
 
@@ -133,6 +140,19 @@ export interface CreateV5Options extends SidecarOptions {
   onEvent: (envelope: EventEnvelope) => void;
 }
 
+/** The folder of the build's v3 built-in plugins: `BOTLING_BUILTIN_PLUGINS` when absolute (as botlingd takes it), else the build's. */
+export function builtinPluginsDir(options: Pick<SidecarOptions, "env" | "out" | "resources">): string {
+  const named = options.env.BOTLING_BUILTIN_PLUGINS;
+  if (named && isAbsolute(named)) return named;
+  return join(options.resources ?? options.out, "builtin-plugins");
+}
+
+/** Reads the built-ins once, on first use (they change only with a new build). */
+export function builtinsOnce(dir: string, read: (dir: string) => BuiltinScan = readBuiltinPlugins): () => BuiltinScan {
+  let scan: BuiltinScan | null = null;
+  return () => (scan ??= read(dir));
+}
+
 /** The client main.ts makes when `BOTLING_FRONTEND_CORE=v5`; the window's own state goes in `<dataDir>/v5-adapter`. */
 export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
   let store: LocalStore;
@@ -143,8 +163,13 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
     options.audit(`v5 adapter settings folder unusable, running on defaults: ${errorText(error)}`);
     store = new LocalStore(null);
   }
+  const settingsFile = join(options.dataDir, "v5-adapter", "settings.json");
   return new V5CoreClient({
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
+    builtins: builtinsOnce(builtinPluginsDir(options)),
+    doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),
+    // Core v5's plugins bring no skill folders to this window yet: only the user's, the common and the special skills show.
+    skills: (bots) => new SkillsService({ dataDir: options.dataDir, settingsFile, bots, pluginRoots: () => [], log: options.audit }),
   });
 }
