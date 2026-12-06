@@ -9,10 +9,10 @@ import { sent } from "../../../Web/src/bridge";
 import { Composer } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
 
-const state = (botID: string, overrides: Partial<ChatState> = {}) => ({
+const state = (botID: string, overrides: Partial<ChatState> = {}): ChatState => ({
   botID, botName: botID, messages: [], working: false, avatar: "", placeholder: "Message A…",
   replyingTo: null, pendingFiles: [], components: {}, ...overrides,
-} as unknown as ChatState);
+});
 
 let composer: Composer | undefined;
 beforeEach(() => { sent.length = 0; document.body.innerHTML = ""; vi.useFakeTimers(); });

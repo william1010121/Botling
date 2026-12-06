@@ -345,7 +345,7 @@ export class Composer {
     if (key === this.draftKey) return;
     // The first chat: words typed before it (the window just opened) become its draft when it has none kept, and stay as
     // they are, so an input method still composing them is not cut off by putting back an empty draft.
-    if (this.draftKey === null && this.text !== "" && !this.drafts.get(key)?.text) {
+    if (this.draftKey === null && (this.text !== "" || this.view.compositionStarted) && !this.drafts.get(key)?.text) {
       this.draftKey = key;
       this.drawSubmissionStatus();
       this.draftChanged();
