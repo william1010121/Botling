@@ -53,6 +53,12 @@ export type PilotSurfaceInput = z.infer<(typeof surfaceInputs)[number]>;
 
 export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bots") }),
+  // The local operator pins a text note on a plugin's pin contribution, or takes one down (core frame-records).
+  z.strictObject({ type: z.literal("framePin"), id: pilotId, ...ref, frameId: pilotId, text: sqliteText(1024) }),
+  // Pins an existing plugin card: same plugin and revision, its own data kept as is, on that plugin's pin contribution.
+  z.strictObject({ type: z.literal("framePinCard"), id: pilotId, ...ref, frameId: pilotId, fallback: text,
+    data: z.json().refine((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 2048) }),
+  z.strictObject({ type: z.literal("frameUnpin"), id: pilotId, frameId: pilotId }),
   z.strictObject({ type: z.literal("cancel"), id: pilotId, messageId: z.int().positive() }),
   pilotFrameCall,
   ...surfaceInputs,
@@ -112,6 +118,8 @@ export const pilotSnapshot = z.object({
   pins: z.array(frameRecord).optional(),
   attachments: z.array(attachment).optional(),
   rehearsal: z.object({ waitingCount: z.int().nonnegative() }).optional(),
+  /** How much of each engine's limit is used (0…1), when the core has a reading; no key means no reading. */
+  engineUsage: z.partialRecord(z.enum(pilotEngines), z.number().min(0).max(1)).optional(),
   halted: z.boolean(),
   permissions: z.object({ reply: z.boolean(), approve: z.boolean() }),
 });

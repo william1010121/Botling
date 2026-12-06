@@ -1,0 +1,181 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Icon, type IconName } from "../icons";
+
+// The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
+// (--claude, --codex, --purple); the engine's name is the tooltip (UI-01: a logo, never "Cl / Cx / Ag").
+export type ComposerEngine = "mock" | "claude" | "codex" | "agy";
+export const engineNames: Record<ComposerEngine, string> = { mock: "測試引擎", claude: "Claude", codex: "Codex", agy: "Antigravity" };
+
+export function EngineMark({ engine, size = 14 }: { engine: ComposerEngine; size?: number }) {
+  if (engine === "mock") return <Icon name="flask" size={size} />;
+  const common = { width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": true as const, className: "engine-mark " + engine };
+  if (engine === "claude") return <svg {...common} fill="currentColor">
+    <path d="M12 2l1.6 6.2L19 5l-3.2 5.4L22 12l-6.2 1.6L19 19l-5.4-3.2L12 22l-1.6-6.2L5 19l3.2-5.4L2 12l6.2-1.6L5 5l5.4 3.2z" /></svg>;
+  if (engine === "codex") return <svg {...common} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="2.2" /><ellipse cx="12" cy="12" rx="9" ry="4" />
+    <ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(60 12 12)" /><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(120 12 12)" /></svg>;
+  return <svg {...common} fill="currentColor">
+    <path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z" /></svg>;
+}
+
+/** An engine's mark in a ring that fills with how much of its limit is used (the real app's usage ring); a dashed ring: no reading yet. */
+export function UsageRing({ engine, used, size = 38 }: { engine: ComposerEngine; used?: number; size?: number }) {
+  const r = 17, c = 2 * Math.PI * r;
+  const percent = used === undefined ? undefined : Math.round(used * 100);
+  return <span className="usage-ring" data-engine={engine} data-known={used !== undefined} style={{ width: size, height: size }}>
+    <svg className="ring" viewBox="0 0 40 40" aria-hidden="true">
+      <circle className="track" cx="20" cy="20" r={r} />
+      {used !== undefined && <circle className="arc" cx="20" cy="20" r={r} strokeDasharray={`${c * used} ${c}`} />}
+    </svg>
+    <EngineMark engine={engine} size={Math.round(size * .4)} />
+    {percent !== undefined && <b>{percent}%</b>}
+  </span>;
+}
+
+export interface DockPin {
+  key: string; icon: IconName; /** the chip's short value */ label: string; /** the card's name */ title: string;
+  tone?: "good" | "warning" | "bad"; spin?: boolean; body: ReactNode;
+  /** The saved pin's id (plugin pins only; the system chips cannot be taken down). */
+  frameId?: string;
+}
+/** A pin contribution a plugin offers: `create` saves a text pin and answers an error message, or nothing when it worked. */
+export interface PinKind { id: string; title: string; create(text: string): Promise<string | undefined> }
+
+export interface PinUi { open: readonly string[]; folded: readonly string[] }
+export const noPinUi: PinUi = { open: [], folded: [] };
+/** One card floats open at a time: opening another closes the one before. */
+export const maxOpenPins = 1;
+
+export function togglePin(ui: PinUi, key: string): PinUi {
+  if (ui.open.includes(key)) return closePin(ui, key);
+  return { open: [...ui.open, key].slice(-maxOpenPins), folded: ui.folded.filter((item) => item !== key) };
+}
+export function closePin(ui: PinUi, key: string): PinUi {
+  return { open: ui.open.filter((item) => item !== key), folded: ui.folded.filter((item) => item !== key) };
+}
+export function foldPin(ui: PinUi, key: string): PinUi {
+  return { ...ui, folded: ui.folded.includes(key) ? ui.folded.filter((item) => item !== key) : [...ui.folded, key] };
+}
+
+/** Click a chip to open one card above the row. The page holds the open card across Surfaces. */
+export function PinDock({ pins, kinds, ui, change, remove, online }: {
+  pins: readonly DockPin[]; kinds: readonly PinKind[]; ui: PinUi; change: (next: PinUi) => void;
+  /** Takes a plugin pin down; answers an error message, or nothing when it worked. */
+  remove(pin: DockPin): Promise<string | undefined>; online: boolean;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [kind, setKind] = useState<string>();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const closeMenu = () => { setAdding(false); setKind(undefined); setDraft(""); setProblem(undefined); };
+  const chosen = kinds.find((item) => item.id === kind);
+  async function save() {
+    if (!chosen || !draft.trim() || busy) return;
+    setBusy(true);
+    const error = await chosen.create(draft.trim());
+    setBusy(false);
+    if (error) setProblem(error);
+    else closeMenu();
+  }
+  async function unpin(pin: DockPin) {
+    if (busy) return;
+    setBusy(true);
+    const error = await remove(pin);
+    setBusy(false);
+    if (error) setProblem(error);
+    else { setProblem(undefined); change(closePin(ui, pin.key)); }
+  }
+  const shown = ui.open.flatMap((key) => pins.find((pin) => pin.key === key) ?? []);
+  useEffect(() => {
+    if (!shown.length && !adding) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (adding) closeMenu();
+      else change(closePin(ui, shown.at(-1)!.key));
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+  const lead = pins.filter((pin) => pin.key.startsWith("sys:"));
+  const rest = pins.filter((pin) => !pin.key.startsWith("sys:"));
+  const chip = (pin: DockPin) => <button type="button" key={pin.key} className={"cx-chip" + (ui.open.includes(pin.key) ? " on" : "")}
+    data-tone={pin.tone} aria-expanded={ui.open.includes(pin.key)} title={pin.title + "：" + pin.label} aria-label={pin.title + "：" + pin.label}
+    onClick={() => { closeMenu(); change(togglePin(ui, pin.key)); }}>
+    {pin.spin ? <i className="cx-spin" /> : <span className="cx-chip-icon"><Icon name={pin.icon} size={14} />{pin.tone && <i className="cx-chip-dot" />}</span>}
+    <span className="cx-chip-text">{pin.label}</span></button>;
+  return <div className="cx-dock">
+    {shown.length > 0 && <div className="cx-sheets">
+      {shown.map((pin) => {
+        const folded = ui.folded.includes(pin.key);
+        return <section key={pin.key} className={"cx-sheet" + (folded ? " folded" : "")} aria-label={pin.title + "：" + pin.label}>
+          <header className="cx-sheet-head"><Icon name={pin.icon} size={14} /><strong>{pin.title}</strong>
+            <span className="cx-sheet-status" data-tone={pin.tone}>{pin.label}</span><span className="grow" />
+            <button type="button" className="bar-icon" aria-label={folded ? "展開卡片" : "收合卡片"} title={folded ? "展開卡片" : "收合卡片"}
+              aria-pressed={folded} onClick={() => change(foldPin(ui, pin.key))}><Icon name="chevronDown" size={13} /></button>
+            {pin.frameId && <button type="button" className="bar-icon" disabled={!online || busy} aria-label="取消釘選" title="取消釘選"
+              onClick={() => void unpin(pin)}><Icon name="trash" size={13} /></button>}
+            <button type="button" className="bar-icon" aria-label="關閉卡片" title="關閉卡片" onClick={() => change(closePin(ui, pin.key))}>
+              <Icon name="xmark" size={13} /></button></header>
+          {!folded && <div className="cx-sheet-body">{pin.body}</div>}
+        </section>;
+      })}
+    </div>}
+    <div className="cx-pins" role="toolbar" aria-label="釘選的卡片">
+      {lead.map(chip)}
+      {lead.length > 0 && rest.length > 0 && <span className="cx-div" />}
+      {rest.map(chip)}
+      <span className="cx-add">
+        <button type="button" className={"cx-chip add" + (adding ? " on" : "")} aria-expanded={adding}
+          aria-label="釘選卡片" title="釘選卡片" onClick={() => adding ? closeMenu() : setAdding(true)}>
+          <Icon name="plus" size={14} />{pins.length === 0 && <span className="cx-chip-text">釘選卡片</span>}</button>
+        {adding && <div className="cx-menu" role="menu">
+          {chosen ? <>
+            <div className="cx-menu-head"><Icon name="pin" size={13} />{chosen.title}</div>
+            <textarea autoFocus rows={3} maxLength={1024} value={draft} placeholder="要釘選的內容" aria-label="要釘選的內容"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }} />
+            <div className="cx-menu-row">
+              <button type="button" className="cx-menu-back" aria-label="返回" title="返回" onClick={() => { setKind(undefined); setProblem(undefined); }}>
+                <Icon name="chevronLeft" size={13} /></button>
+              <span className="grow" />
+              <button type="button" className="cx-menu-save" disabled={!online || busy || !draft.trim()} aria-label="釘選" title="釘選（⌘↩）"
+                onClick={() => void save()}><Icon name="pin" size={13} />釘選</button>
+            </div>
+          </> : <>
+            <div className="cx-menu-head">可釘選的卡片</div>
+            {kinds.length ? kinds.map((item) => <button type="button" role="menuitem" key={item.id} disabled={!online}
+              onClick={() => { setKind(item.id); setProblem(undefined); }}>{item.title}</button>)
+              : <p className="cx-menu-note">還沒有外掛提供可釘選的卡片。</p>}
+          </>}
+          {problem && <p className="cx-menu-note bad" role="alert">{problem}</p>}
+        </div>}
+      </span>
+      {!adding && problem && <span className="cx-pin-problem" role="alert">{problem}</span>}
+    </div>
+  </div>;
+}
+
+/** The reference composer: a light tray holding the status strip and a white input card with its toolbar. */
+export function ComposerShell({ strip, onSubmit, children, tools, hint, error, send }: {
+  strip?: ReactNode; onSubmit: (event: FormEvent) => void; children: ReactNode; tools?: ReactNode; hint?: ReactNode;
+  error?: ReactNode; send: ReactNode;
+}) {
+  return <form className="cx" onSubmit={onSubmit}>
+    {strip}
+    <div className="cx-card">
+      {children}
+      <div className="cx-bar">
+        {tools}
+        <span className="grow" />
+        {error}
+        {hint && <span className="cx-hint">{hint}</span>}
+        {send}
+      </div>
+    </div>
+  </form>;
+}
+
+export function SendButton({ label, icon, disabled }: { label: string; icon: "arrowUp" | "refresh" | "workflow"; disabled: boolean }) {
+  return <button className="cx-send" aria-label={label} title={label} disabled={disabled}><Icon name={icon} size={15} /></button>;
+}

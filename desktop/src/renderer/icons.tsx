@@ -38,6 +38,16 @@ const paths: Record<string, string> = {
   tray: "M2.5 9.5l1.6-5.2a1 1 0 0 1 1-.8h5.8a1 1 0 0 1 1 .8l1.6 5.2v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1zM2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
   doc: "M4.5 2h4.5l2.5 2.5V14h-7zM9 2v2.5h2.5",
+  // Core pilot Surface OS: surface switch, drawer, composer, routine controls.
+  flask: "M6.5 2.5h3M7 2.5v4L3.4 12.4a1 1 0 0 0 .9 1.6h7.4a1 1 0 0 0 .9-1.6L9 6.5v-4M4.8 10h6.4",
+  bell: "M4 11V7.5a4 4 0 0 1 8 0V11l1 1.3H3zM6.7 14a1.4 1.4 0 0 0 2.6 0",
+  duel: "M5.5 2.5l3 3-3 3-3-3zM10.5 7.5l3 3-3 3-3-3z",
+  play: "M5.5 3.5l7 4.5-7 4.5z",
+  pause: "M5.5 3.5v9M10.5 3.5v9",
+  stop: "M4.5 4.5h7v7h-7z",
+  arrowUp: "M8 13V3.5M4 7.5l4-4 4 4",
+  chip: "M5 5h6v6H5zM6.5 2.5v2.5M9.5 2.5v2.5M6.5 11v2.5M9.5 11v2.5M2.5 6.5H5M2.5 9.5H5M11 6.5h2.5M11 9.5h2.5",
+  refresh: "M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.5h-2.5",
   // Delete (the /discuss leave dialog).
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v3.5M9 7v3.5",
 };

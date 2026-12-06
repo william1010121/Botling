@@ -23,6 +23,15 @@ function route(input: PilotInput): [path: string, data?: object] | undefined {
       const { type: _type, ...call } = input;
       return ["/api/plugins/frame-call", call];
     }
+    case "framePin": return [`/api/bots/${input.id}/frame-records`, {
+      pluginId: input.pluginId, revision: input.revision, slot: "pinItems", contribution: input.contribution,
+      id: input.frameId, fallback: input.text, data: { text: input.text },
+    }];
+    case "framePinCard": return [`/api/bots/${input.id}/frame-records`, {
+      pluginId: input.pluginId, revision: input.revision, slot: "pinItems", contribution: input.contribution,
+      id: input.frameId, fallback: input.fallback, data: input.data,
+    }];
+    case "frameUnpin": return [`/api/bots/${input.id}/frame-records/remove`, { id: input.frameId }];
     case "bots": return ["/api/bots"];
     case "plugins": return ["/api/plugins"];
     case "reloadPlugins": return ["/api/plugins/reload", {}];

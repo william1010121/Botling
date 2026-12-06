@@ -14,7 +14,7 @@ import { approvals, projects } from '../db/schema.ts'
 import { listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
 import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
-import { dispatchFrame, frameAsset, frameCall, frameRecord, saveFrameRecord } from './frames.ts'
+import { dispatchFrame, frameAsset, frameCall, frameRecord, removeFrameRecord, saveFrameRecord } from './frames.ts'
 import { Changes } from './events.ts'
 import { approvalInput, decisionInput, identifier, messageInput, projectInput, workerInput } from './input.ts'
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
@@ -210,7 +210,16 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
       const input = await body(c, frameRecord)
       socketOnly(c)
       saveFrameRecord(db, project(c).id, input)
+      changes.publish(project(c).id)
       return c.json(null, 201)
+    })
+    app.post('/api/bots/:id/frame-records/remove', async (c) => {
+      socketOnly(c)
+      const input = await body(c, z.strictObject({ id: identifier }))
+      socketOnly(c)
+      removeFrameRecord(db, project(c).id, input.id)
+      changes.publish(project(c).id)
+      return c.json(null)
     })
     app.post('/api/plugins/frame-call', async (c) => {
       socketOnly(c)

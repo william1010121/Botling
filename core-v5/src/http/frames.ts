@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { EffectConflict, EffectDenied, EffectLimit } from '../host/errors.ts'
@@ -38,6 +38,14 @@ export function saveFrameRecord(db: Database, projectId: string, input: z.infer<
   if (!saved.changes) {
     throw new HTTPException(409)
   }
+}
+
+/** The local operator takes a pin down: the row stays (its id cannot be reused) but is hidden from snapshots and calls. */
+export function removeFrameRecord(db: Database, projectId: string, id: string) {
+  const removed = db.update(frameRefs).set({ removed: true, version: sql`${frameRefs.version} + 1` })
+    .where(and(eq(frameRefs.projectId, projectId), eq(frameRefs.id, id), eq(frameRefs.slot, 'pinItems'),
+      eq(frameRefs.removed, false))).run()
+  if (!removed.changes) throw new HTTPException(404)
 }
 
 const contentTypes = new Map([

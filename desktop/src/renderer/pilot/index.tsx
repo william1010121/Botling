@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { pilotEngines, type PilotApproval, type PilotBridge, type PilotMachines } from "../../contract/pilot";
+import { z } from "zod";
+import { pilotEngines, type PilotBridge, type PilotFrameRecord, type PilotMachines, type PilotPlugin, type PilotSnapshot, type PilotTarget } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { HtmlRenders } from "./html-render";
 import { History, MessageText } from "./chat";
-import { PilotFrameRecordView } from "./frames";
+import { PilotFrameRecordView, frameKey, views } from "./frames";
+import { Icon, isIconName } from "../icons";
+import { PilotRail } from "./rail";
+import { ComposerShell, PinDock, SendButton, UsageRing, engineNames, noPinUi, type ComposerEngine, type DockPin, type PinKind, type PinUi } from "./composer";
 import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
-import type { SurfaceRoute } from "../../contract/pilot-surfaces";
+import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
@@ -43,86 +47,127 @@ function CreateProject({ online, model }: { online: boolean; model: PilotModel }
       model.select(id);
     }
   }
-  return <>
-    <button type="button" aria-label="新增專案" title="新增專案" onClick={() => setOpen(!open)}>＋</button>
-    {open && <form onSubmit={submit}>
-      <input aria-label="專案名稱" placeholder="專案名稱" required maxLength={128}
+  return <div className="rail-new">
+    <button type="button" className={"rail-new-button" + (open ? " on" : "")} aria-label="新增專案" title="新增專案" aria-expanded={open}
+      onClick={() => setOpen(!open)}><Icon name="plus" size={14} />新增<Icon name="chevronDown" size={10} /></button>
+    {open && <form className="rail-new-menu" onSubmit={submit}>
+      <input aria-label="專案名稱" placeholder="專案名稱" required maxLength={128} autoFocus
         value={pending?.name ?? name} onChange={(event) => setName(event.target.value)} readOnly={write.busy || !!pending} />
-      <button disabled={!online || write.busy || !(pending || name.trim())}>{pending ? "重試" : "建立"}</button>
+      <button className="primary-button" disabled={!online || write.busy || !(pending || name.trim())}>
+        <Icon name={pending ? "refresh" : "check"} size={13} />{pending ? "重試" : "建立"}</button>
       <ErrorText status={write.error} />
     </form>}
-  </>;
+  </div>;
 }
 
-function Composer({ id, online, dispatch = false }: {
-  id: string; online: boolean; dispatch?: boolean;
+function Composer({ id, online, canSend, canDispatch, dock, usage }: {
+  id: string; online: boolean; canSend: boolean; canDispatch: boolean; dock: ReactNode; usage?: PilotSnapshot["engineUsage"];
 }) {
+  const [dispatch, setDispatch] = useState(false);
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
   const [text, setText] = useDraft(draftKey);
   const [composing, setComposing] = useState(false);
-  const [engine, setEngine] = useState<(typeof pilotEngines)[number]>("mock");
+  const [engine, setEngine] = useState<ComposerEngine>("mock");
   const write = useWrite(draftKey);
   const pending = write.pending;
+  const locked = write.busy || !!pending;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
+  const shownEngine = pending?.type === "dispatch" ? pending.engine : engine;
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (composing || !body.trim()) return;
+    if (!online || !allowed || composing || !body.trim()) return;
     const input = { id, requestId: crypto.randomUUID() };
     if ((await write.run(() => dispatch ? { ...input, type: "dispatch", task: body, engine }
       : { ...input, type: "send", text: body }))?.ok) setText("");
   }
+  function hotkey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const slot = /^Digit([1-4])$/.exec(event.code)?.[1];
+    if (!event.altKey || !slot || !dispatch || locked) return;
+    event.preventDefault();
+    setEngine(pilotEngines[Number(slot) - 1] ?? "mock");
+  }
   const label = dispatch ? "派工" : "送出";
-  return <form onSubmit={submit} className="composer">
-    <textarea aria-label={dispatch ? "派工內容" : "訊息"} placeholder={dispatch ? "派工內容" : "純文字訊息"} rows={2}
-      onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
-      required maxLength={8192} value={body} readOnly={write.busy || !!pending} onChange={(event) => setText(event.target.value)} />
-    <div className="actions">
-      {dispatch && <select aria-label="引擎" disabled={write.busy || !!pending}
-        value={pending?.type === "dispatch" ? pending.engine : engine} onChange={(event) => {
-          const next = pilotEngines.find((name) => name === event.target.value);
-          if (next) setEngine(next);
-        }}>
-        {pilotEngines.map((name) => <option key={name}>{name}</option>)}
-      </select>}
-      <button disabled={!online || composing || !body.trim() || write.busy}>{pending ? "重試" : label}</button>
-    </div>
-    <ErrorText status={write.error} />
-  </form>;
-}
-
-function Approval({ card, enabled }: { card: PilotApproval; enabled: boolean }) {
-  const [text, setText] = useDraft(`approval:${card.id}:${card.version}`);
-  const write = useWrite(`approval:${card.id}:${card.version}`);
-  const pending = write.pending?.type === "decide" ? write.pending.decision : undefined;
-  const decide = (choice: "allow" | "deny") => write.run(() => ({
-    type: "decide", id: card.id, decision: card.kind === "reply"
-      ? { kind: "reply", version: card.version, text }
-      : { kind: "approve", version: card.version, decision: choice },
-  }));
-  const disabled = !enabled || write.busy;
-  return <article className="card">
-    <p>{card.prompt}</p>
-    {card.kind === "reply" ? <form onSubmit={(event) => { event.preventDefault(); void decide("allow"); }}>
-      <textarea aria-label="回覆內容" rows={2} required maxLength={8192} readOnly={disabled || !!pending}
-        value={pending?.kind === "reply" ? pending.text : text} onChange={(event) => setText(event.target.value)} />
-      <button disabled={disabled || !(pending || text.trim())}>{pending ? "重試" : "回覆"}</button>
-    </form> : <div className="actions">
-      <button disabled={disabled || (pending?.kind === "approve" && pending.decision !== "allow")}
-        onClick={() => { void decide("allow"); }}>允許</button>
-      <button disabled={disabled || (pending?.kind === "approve" && pending.decision !== "deny")}
-        onClick={() => { void decide("deny"); }}>拒絕</button>
-    </div>}
-    <ErrorText status={write.error} />
-  </article>;
+  const allowed = dispatch ? canDispatch : canSend;
+  return <ComposerShell onSubmit={submit} strip={dock}
+    tools={<>
+      <button type="button" className="cx-tool" aria-pressed={dispatch} disabled={locked}
+        aria-label={dispatch ? "派工模式（點一下改回對話）" : "改為派工"} title={dispatch ? "派工模式（點一下改回對話）" : "改為派工"}
+        onClick={() => setDispatch(!dispatch)}><Icon name="workflow" size={14} /></button>
+      <span className="cx-div" />
+      <span className="cx-engines" role="group" aria-label="引擎" data-off={!dispatch}>
+        {pilotEngines.map((name, index) => <button type="button" key={name} className="cx-engine" data-engine={name}
+          aria-pressed={dispatch && shownEngine === name} disabled={!dispatch || locked}
+          aria-label={engineNames[name]} title={(usage?.[name] === undefined ? `${engineNames[name]}：尚無用量資料` : `${engineNames[name]}：已用 ${Math.round(usage[name]! * 100)}%`) +
+            (dispatch ? `（⌥${index + 1}）` : "（派工時才能選引擎）")}
+          onClick={() => setEngine(name)}><UsageRing engine={name} used={usage?.[name]} /></button>)}
+      </span>
+    </>}
+    hint={dispatch ? "⌥1–⌥4 切換引擎" : undefined}
+    error={<ErrorText status={write.error} />}
+    send={<SendButton label={pending ? "重試" + label : label} icon={pending ? "refresh" : dispatch ? "workflow" : "arrowUp"}
+      disabled={!online || !allowed || composing || !body.trim() || write.busy} />}>
+    <textarea aria-label={dispatch ? "派工內容" : "訊息"} placeholder={dispatch ? "派工內容" : "傳訊息給這個專案的主 Bot"} rows={2}
+      onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={hotkey}
+      required maxLength={8192} value={body} readOnly={locked} onChange={(event) => setText(event.target.value)} />
+  </ComposerShell>;
 }
 
 function StopTurn({ projectId, messageId, enabled }: { projectId: string; messageId: number; enabled: boolean }) {
   const write = useWrite(`cancel:${projectId}:${messageId}`);
   return <>
-    <button type="button" disabled={!enabled || write.busy} aria-label="取消回合" title="取消回合"
-      onClick={() => void write.run(() => ({ type: "cancel", id: projectId, messageId }))}>■</button>
+    <button type="button" className="bar-icon" disabled={!enabled || write.busy} aria-label="取消回合" title="取消回合"
+      onClick={() => void write.run(() => ({ type: "cancel", id: projectId, messageId }))}><Icon name="stop" size={13} /></button>
     <ErrorText status={write.error} />
   </>;
+}
+
+const labelSegments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function pinLabel(text: string): string {
+  const line = text.split(/\r?\n|\r/).map((part) => part.trim()).find(Boolean) ?? "";
+  const marks = Array.from(labelSegments.segment(line), ({ segment }) => segment);
+  return marks.length <= 14 ? line : marks.slice(0, 13).join("").trim() + "…";
+}
+
+/**
+ * The pin contribution a chat card can be pinned on: the card's own plugin and revision, and that plugin's one `pinItems`
+ * contribution (core `PluginHost.dispatchFrame` only runs a pin record on a contribution the plugin declares for `pinItems`).
+ * None, when the plugin declares no pin or several: a card is never pinned onto another plugin's contribution.
+ */
+export function cardPinView(card: PilotFrameRecord, plugins: readonly PilotPlugin[]) {
+  if (card.slot !== "chatCards") return undefined;
+  const found = views(plugins, "pinItems").filter((view) => view.pluginId === card.pluginId && view.revision === card.revision);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** The pin made from this card: the same plugin and revision with the card's data unchanged. */
+export function cardPinned(card: PilotFrameRecord, pins: readonly PilotFrameRecord[]) {
+  const data = JSON.stringify(card.data);
+  return pins.find((pin) => pin.pluginId === card.pluginId && pin.revision === card.revision && JSON.stringify(pin.data) === data);
+}
+
+const pinMetadata = z.object({
+  chip: z.string().catch(""),
+  text: z.string().catch(""),
+  icon: z.string().catch(""),
+  tone: z.enum(["good", "warning", "bad"]).optional().catch(undefined),
+});
+
+function dockPins(snapshot: PilotSnapshot, plugins: readonly PilotPlugin[], postFrame: PilotBridge["post"]): DockPin[] {
+  // Only pinned plugin cards (the user's call): no workers, failed turns or approvals chips in this row.
+  const pins: DockPin[] = [];
+  for (const record of snapshot.pins ?? []) {
+    const view = views(plugins, "pinItems").find((item) => item.pluginId === record.pluginId && item.revision === record.revision &&
+      item.contribution === record.contribution);
+    const parsed = pinMetadata.safeParse(record.data);
+    const data = parsed.success ? parsed.data : undefined;
+    const label = data?.chip || (data?.text.trim() ? pinLabel(data.text) : record.fallback);
+    pins.push({
+      key: "pin:" + record.id, frameId: record.id, tone: data?.tone, title: view?.title ?? record.contribution,
+      icon: data && isIconName(data.icon) ? data.icon : "pin", label,
+      body: <PilotFrameRecordView record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />,
+    });
+  }
+  return pins;
 }
 
 function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane & {
@@ -138,6 +183,21 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
     model.select(route.projectId);
   }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [pinError, setPinError] = useState<{ projectId: string; message: string }>();
+  const [pinUis, setPinUis] = useState(() => new Map<string, PinUi>());
+
+  async function openTarget(target: PilotTarget) {
+    const id = model.get().selected;
+    const origin = location.hash;
+    if (!id) return;
+    const result = await model.post({ type: "surfaceOpen", id, target: { surfaceId: target.surfaceId, entityId: target.entityId } });
+    const parsed = result.ok ? surfaceRoute.safeParse(result.value) : undefined;
+    if (parsed?.success && origin === location.hash && id === model.get().selected) {
+      setDuelSource(undefined);
+      navigate(parsed.data);
+    }
+  }
 
   const [reloadState, setReloadState] = useState("");
   const [reloading, setReloading] = useState(false);
@@ -183,30 +243,68 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
     .map((file) => [`${file.messageId}:${file.id}`, file])).values()];
   const turn = snapshot?.coordinator;
   const live = turn?.live;
+  const pinProject = snapshot?.project.id;
+  const pins = snapshot ? dockPins(snapshot, plugins, postFrame) : [];
+  // One pin row for the whole page: the same chips and open cards on every Surface of this project.
+  const kinds: PinKind[] = views(plugins, "pinItems").map((view) => ({
+    id: frameKey(view), title: view.title,
+    async create(text) {
+      // Time first, so the core's id order is the order they were pinned.
+      const frameId = "pin_" + Date.now().toString(36) + crypto.randomUUID().replaceAll("-", "").slice(0, 8);
+      const result = await writes.run("pin:add:" + pinProject + ":" + frameKey(view), () => ({
+        type: "framePin", id: pinProject!, pluginId: view.pluginId, revision: view.revision, contribution: view.contribution, frameId, text,
+      }));
+      if (!result?.ok) return "無法釘選" + (result ? `（${result.status}）` : "");
+    },
+  }));
+  async function pinCard(card: PilotFrameRecord, view: NonNullable<ReturnType<typeof cardPinView>>) {
+    const frameId = "pin_" + Date.now().toString(36) + crypto.randomUUID().replaceAll("-", "").slice(0, 8);
+    const result = await writes.run("pin:card:" + pinProject + ":" + card.id, () => ({
+      type: "framePinCard", id: pinProject!, pluginId: card.pluginId, revision: card.revision, contribution: view.contribution,
+      frameId, fallback: card.fallback, data: card.data,
+    }));
+    return result?.ok ? undefined : "無法釘選" + (result ? `（${result.status}）` : "");
+  }
+  async function unpin(frameId: string) {
+    const result = await writes.run("pin:remove:" + pinProject + ":" + frameId, () => ({ type: "frameUnpin", id: pinProject!, frameId }));
+    return result?.ok ? undefined : "無法取消釘選" + (result ? `（${result.status}）` : "");
+  }
+  // One pin row for the whole page: the same chips and open cards on every Surface of this project, with or without cards.
+  const dock = pinProject && <PinDock pins={pins} kinds={kinds} online={online} remove={(pin) => unpin(pin.frameId!)}
+    ui={pinUis.get(pinProject) ?? noPinUi} change={(next) => setPinUis((all) => new Map(all).set(pinProject, next))} />;
   return <PilotActions.Provider value={{ writes, post: postFrame, machineId }}>
-    <aside>
-      {inventory.machines.length > 1 && <select className="machine-picker" aria-label="機器" title="切換機器"
-        value={machineId} onChange={(event) => switchMachine(event.target.value)}>
-        {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-      </select>}
-      <div className="project-picker">
-        <select aria-label="專案" value={selected ?? ""} onChange={(event) => { setDuelSource(undefined); navigate({ projectId: event.target.value, surfaceId: chatSurface }); }}>
-          {!bots.length && <option value="">專案</option>}
-          {bots.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <CreateProject online={online} model={model} />
-      </div>
-      <details><summary>外掛</summary>
-        <button type="button" aria-label="重新載入外掛" title="重新載入外掛" disabled={!online || reloading}
-          onClick={() => void reloadPlugins()}>↻</button>
-        {reloadState && <p role="status">{reloadState}</p>}
-        {plugins.map(({ pluginId, revision, version }) => <div key={pluginId}>{pluginId} · {version ?? revision}</div>)}
-      </details>
+    <aside className="rail">
+      {inventory.machines.length > 1 && <label className="select-compact wide machine-picker" title="切換機器">
+        <select aria-label="機器" value={machineId} onChange={(event) => switchMachine(event.target.value)}>
+          {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select><Icon name="chevronDown" size={11} />
+      </label>}
+      <PilotRail bots={bots} selected={selected} workers={snapshot?.workers ?? []}
+        route={path && path.projectId === selected ? path : { projectId: selected ?? "", surfaceId: chatSurface }}
+        connection={{ online, revision: surfaceRevision }} surfaces={surfaces}
+        select={(id) => { setDuelSource(undefined); navigate({ projectId: id, surfaceId: chatSurface }); }}
+        openTarget={(target) => { void openTarget(target); }}
+        footer={<>
+          <CreateProject online={online} model={model} />
+          <span className="grow" />
+          <div className="rail-new">
+            <button type="button" className={"bar-icon plugins-button" + (pluginsOpen ? " on" : "")} aria-label="外掛" title="外掛"
+              aria-expanded={pluginsOpen} onClick={() => setPluginsOpen(!pluginsOpen)}>
+              <Icon name="grid" size={15} /><span className="count">{plugins.length}</span></button>
+            {pluginsOpen && <div className="rail-new-menu plugins-menu right">
+              <div className="plugins-head"><strong>外掛</strong><span className="grow" />
+                <button type="button" className="bar-icon" aria-label="重新載入外掛" title="重新載入外掛" disabled={!online || reloading}
+                  onClick={() => void reloadPlugins()}><Icon name="refresh" size={13} /></button></div>
+              {reloadState && <p role="status" className="empty-note">{reloadState}</p>}
+              {plugins.map(({ pluginId, revision, version }) => <div className="plugin-row" key={pluginId}><span>{pluginId}</span><small>{version ?? revision}</small></div>)}
+            </div>}
+          </div>
+        </>} />
     </aside>
     <main>
-      <header>
-        <strong>{snapshot?.project.name ?? "Botling Core Pilot"}</strong>
-        <span role="status">{online ? "已連線" : "離線"}</span>
+      <header className="title-strip">
+        <span className="strip-name">{snapshot?.project.name ?? "Botling Core Pilot"}</span>
+        <span role="status" className="strip-status" data-online={online}><i />{online ? "已連線" : "離線"}</span>
       </header>
       <ErrorText status={error} />
       {snapshot && <>
@@ -214,10 +312,12 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
           { projectId: snapshot.project.id, surfaceId: chatSurface }} navigate={(route) => {
             setDuelSource(undefined);
             navigate(route);
-          }} connection={{ online, revision: surfaceRevision }} surfaces={surfaces} plugins={plugins}>
+          }} connection={{ online, revision: surfaceRevision }} surfaces={surfaces} plugins={plugins}
+          approvals={snapshot.approvals} permissions={snapshot.permissions}
+          floor={dock ? <div className="cx cx-floor">{dock}</div> : null}>
           {({ enabled, open }) => <>
         <History projectId={snapshot.project.id} focusMessage={path?.projectId === snapshot.project.id ? path.entityId : undefined}>
-          {before !== null && <button disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
+          {before !== null && <button className="soft-button" disabled={!online} onClick={() => { void model.older(); }}>載入較早訊息</button>}
           {messages.map((row) => {
             const status = turn?.recent.find(({ messageId }) => row.id === messageId)?.status;
             return <article className={row.role === "user" ? "user" : ""} key={row.id} data-message={row.id}>
@@ -227,16 +327,29 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
                 ? <a key={file.id} download={file.name}
                   href={`${pilotOrigin}/attachments/${machineId}/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>
                 : <small key={file.id}>{file.name}（附件未匯入）</small>)}
-              {cards.filter(({ messageId }) => messageId === row.id).map((record) => <PilotFrameRecordView key={record.id}
-                record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
-              {enabled && row.role === "user" && <button className="chat-duel" type="button" title="用這則訊息建立 Design Duel"
-                aria-label="用這則訊息建立 Design Duel" onClick={() => setDuelSource(duelSource === row.id ? undefined : row.id)}>◇</button>}
+              {cards.filter(({ messageId }) => messageId === row.id).map((record) => {
+                const view = cardPinView(record, plugins);
+                const pinned = cardPinned(record, snapshot.pins ?? []);
+                const label = pinned ? "取消釘選此卡片" : view ? "釘選此卡片" : "此外掛沒有宣告可釘選的卡片";
+                return <div className="chat-card" key={record.id} data-card={record.id}>
+                  <PilotFrameRecordView record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />
+                  <button type="button" className={"bar-icon card-pin" + (pinned ? " on" : "")} aria-label={label} title={label}
+                    aria-pressed={!!pinned} disabled={!online || (!pinned && !view)}
+                    onClick={async () => {
+                      setPinError(undefined);
+                      const message = pinned ? await unpin(pinned.id) : view && await pinCard(record, view);
+                      if (message) setPinError({ projectId: snapshot.project.id, message });
+                    }}><Icon name="pin" size={13} /></button>
+                </div>;
+              })}
+              {enabled && row.role === "user" && <button className="chat-duel bar-icon" type="button" title="用這則訊息建立 Design Duel"
+                aria-label="用這則訊息建立 Design Duel" onClick={() => setDuelSource(duelSource === row.id ? undefined : row.id)}><Icon name="duel" size={13} /></button>}
               {enabled && duelSource === row.id && <DuelCreate key={snapshot.project.id + ":" + row.id}
                 projectId={snapshot.project.id} enabled={enabled} chatMessageId={row.id} initialBrief={row.text} created={open} />}
-              {status === "queued" && <><small>等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
+              {status === "queued" && <><small className="turn-status">等待中</small><StopTurn projectId={snapshot.project.id} messageId={row.id}
                 enabled={online && snapshot.permissions.reply} /></>}
-              {status === "failed" && <small>回合失敗</small>}
-              {status === "interrupted" && <small>回合已取消</small>}
+              {status === "failed" && <small className="turn-status" data-status="failed">回合失敗</small>}
+              {status === "interrupted" && <small className="turn-status" data-status="interrupted">回合已取消</small>}
             </article>;
           })}
           {live && <article aria-label="進行中的回合">
@@ -246,20 +359,16 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
               enabled={online && snapshot.permissions.reply && !live.cancelling} />
           </article>}
         </History>
-        <section key={snapshot.project.id} className="work" aria-label="派工及核准">
-          {snapshot.rehearsal && <p>匯入時有 {snapshot.rehearsal.waitingCount} 筆待處理記錄。舊授權需要重新確認。</p>}
-          {snapshot.halted && <p>工作佇列已暫停。</p>}
-          {snapshot.workers.map((worker) => <article key={worker.id}>
-            {worker.status === "queued" ? "等待中" : "執行中"} · {worker.task}
-          </article>)}
-          {snapshot.approvals.map((card) => <Approval key={card.id + ":" + card.version} card={card}
-            enabled={online && (card.kind === "reply" ? snapshot.permissions.reply : snapshot.permissions.approve)} />)}
-          <details><summary>派工</summary><Composer id={snapshot.project.id} online={online && !snapshot.halted} dispatch /></details>
-          {turn?.halted && <p role="alert">引擎退出尚未確認，回合佇列已暫停。</p>}
-          {snapshot.pins?.map((record) => <PilotFrameRecordView key={record.id} record={record}
-            plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
-          {snapshot.permissions.reply && <Composer id={snapshot.project.id} online={online} />}
-        </section>
+        {(snapshot.rehearsal || snapshot.halted || turn?.halted) && <section key={snapshot.project.id} className="work" aria-label="工作佇列">
+          {snapshot.rehearsal && <p className="notice">匯入時有 {snapshot.rehearsal.waitingCount} 筆待處理記錄。舊授權需要重新確認。</p>}
+          {snapshot.halted && <p className="notice">工作佇列已暫停。</p>}
+          {turn?.halted && <p role="alert" className="notice warn">引擎退出尚未確認，回合佇列已暫停。</p>}
+        </section>}
+        <div className="composer-dock">
+          {pinError?.projectId === snapshot.project.id && <div className="error" role="alert">{pinError.message}</div>}
+          <Composer key={snapshot.project.id} id={snapshot.project.id} online={online} canSend={snapshot.permissions.reply}
+            canDispatch={!snapshot.halted} dock={dock} usage={snapshot.engineUsage} />
+        </div>
           </>}
         </SurfaceShell>
       </>}
@@ -273,7 +382,7 @@ type PilotPane = {
   postFrame: PilotBridge["post"];
 };
 
-function MachinePool({ inventory }: { inventory: PilotMachines }) {
+export function MachinePool({ inventory }: { inventory: PilotMachines }) {
   const [selected, select] = useState(() => machineFromHash(inventory));
   const [panes] = useState(() => new Map(inventory.machines.map(({ id }) => {
     const model = new PilotModel(window.pilot, id);
@@ -308,8 +417,11 @@ function MachinePool({ inventory }: { inventory: PilotMachines }) {
   return <Pilot key={selected} {...pane} inventory={inventory} switchMachine={switchMachine} />;
 }
 
-const root = createRoot(document.getElementById("root")!);
-void window.pilot.machines().then(
-  (inventory) => root.render(<MachinePool inventory={inventory} />),
-  () => root.render(<ErrorText status={503} />),
-);
+const container = document.getElementById("root");
+if (container) {
+  const root = createRoot(container);
+  void window.pilot.machines().then(
+    (inventory) => root.render(<MachinePool inventory={inventory} />),
+    () => root.render(<ErrorText status={503} />),
+  );
+}

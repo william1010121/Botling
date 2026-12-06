@@ -83,8 +83,8 @@ export function PilotFrame({ view, projectId, record, post }: {
       url={`${pilotFrameOrigin}/${machineId}/${view.pluginId}/${view.revision}/${view.entry}`} />
     {pending && <div className="actions">
       <span>{view.title} 要執行 {pending.call.command}</span>
-      <button disabled={busy} onClick={() => void decide(true)}>允許</button>
-      <button disabled={busy} onClick={() => void decide(false)}>拒絕</button>
+      <button className="option-button" data-result="approved" disabled={busy} onClick={() => void decide(true)}>允許</button>
+      <button className="option-button" data-result="rejected" disabled={busy} onClick={() => void decide(false)}>拒絕</button>
     </div>}
   </div>;
 }

@@ -74,8 +74,16 @@ export function useSurfacePages<T, C>(
 export const pageCursor = <C>(page: { nextBefore: C | null }) => page.nextBefore;
 export const noCursor = () => null;
 
-export function eventBadge(snapshot: EventCenterSnapshot | undefined, seen: ReadonlySet<string>) {
-  if (!snapshot) return 0;
-  const unseen = snapshot.entries.filter((entry) => entry.priority !== 1 && !seen.has(entry.deliveryId));
-  return snapshot.pending.length + new Set(unseen.map((entry) => entry.deliveryId)).size;
+export function eventBadge(snapshot: EventCenterSnapshot | undefined, seen: ReadonlySet<string>, approvalCount = 0) {
+  return eventBreakdown(snapshot, seen, approvalCount).reduce((sum, count) => sum + count, 0);
+}
+
+/** Unseen P0 and P2 entries plus pending decisions (shown as P1), so the badge can tell which level is waiting. */
+export function eventBreakdown(snapshot: EventCenterSnapshot | undefined, seen: ReadonlySet<string>, approvalCount = 0) {
+  const counts: [number, number, number] = [0, (snapshot?.pending.length ?? 0) + approvalCount, 0];
+  if (!snapshot) return counts;
+  const unseen = new Map(snapshot.entries.filter((entry) => entry.priority !== 1 && !seen.has(entry.deliveryId))
+    .map((entry) => [entry.deliveryId, entry.priority]));
+  for (const priority of unseen.values()) counts[priority]++;
+  return counts;
 }

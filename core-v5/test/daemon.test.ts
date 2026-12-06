@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -12,7 +13,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { approvals, coordinatorTurns, messages, projects, workerCheckpoints, workers } from '../src/db/schema.ts'
+import { approvals, coordinatorTurns, frameRefs, messages, projects, workerCheckpoints, workers } from '../src/db/schema.ts'
 import type { EngineAdapter, SessionOptions } from '../src/engines/adapter.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
 import { cloudflareAccess } from '../src/http/remote/access.ts'
@@ -817,6 +818,111 @@ test('frame asset and call routes bind exact active revision, slot, project and 
   expect((await socket(daemon, route, { ...pin, projectId: 'other' })).status).toBe(404)
   expect(await socket(daemon, bot + '/snapshot')).toMatchObject({ body: { pins: [record] } })
   expect(await readSnapshot(daemon)).not.toHaveProperty('pins')
+  const removal = bot + '/frame-records/remove'
+  expect((await http(daemon, removal, { id: 'pin' })).status).toBe(404)
+  expect((await socket(daemon, removal, { id: 'missing' })).status).toBe(404)
+  expect((await socket(daemon, removal, { id: 'pin', slot: 'chatCards' })).status).toBe(400)
+  expect((await socket(daemon, removal, { id: 'pin' })).status).toBe(200)
+  expect((await socket(daemon, removal, { id: 'pin' })).status).toBe(404)
+  expect((await socket(daemon, route, pin)).status).toBe(404)
+  expect((await socket(daemon, bot + '/frame-records', record)).status).toBe(409)
+  expect((await socket(daemon, bot + '/snapshot')).body).not.toHaveProperty('pins')
+})
+
+test('frame record add and remove refuse malformed, foreign and contract-breaking input', async () => {
+  const directory = stateDir()
+  const daemon = await start({ stateDir: directory })
+  await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  await socket(daemon, '/api/bots', { id: 'other', name: 'Other' })
+  const seeded = await socket(daemon, bot + '/messages', { requestId: 'seed', text: 'seed' })
+  const messageId = z.object({ id: z.int() }).parse(seeded.body).id
+  const foreign = await socket(daemon, '/api/bots/other/messages', { requestId: 'seed', text: 'foreign' })
+  const foreignId = z.object({ id: z.int() }).parse(foreign.body).id
+  const revision = daemon.plugins.list().find(({ pluginId }) => pluginId === 'pilot-sample')!.revision
+  const records = bot + '/frame-records'
+  const removal = records + '/remove'
+  const base = { pluginId: 'pilot-sample', revision }
+  const card = { ...base, slot: 'chatCards', contribution: 'pilot-sample.card', id: 'card', messageId,
+    fallback: 'A card', data: { text: 'Card note', n: 1, tags: ['a', 'b'] } }
+  const pin = { ...base, slot: 'pinItems', contribution: 'pilot-sample.pin', id: 'pin', fallback: 'A pin', data: { text: 'Pin' } }
+  const status = async (input: unknown, path = records) => (await socket(daemon, path, input)).status
+
+  // Add: the slot/messageId pairing, project scope, sizes, identifiers and unknown keys.
+  expect(await status({ ...pin, messageId })).toBe(400)
+  const { messageId: _omitted, ...withoutMessage } = card
+  expect(await status(withoutMessage)).toBe(400)
+  expect(await status({ ...card, messageId: foreignId })).toBe(404)
+  expect(await status({ ...card, messageId: 0 })).toBe(400)
+  expect(await status({ ...card, messageId: 1.5 })).toBe(400)
+  expect(await status({ ...pin, slot: 'tabs' })).toBe(400)
+  expect(await status({ ...pin, extra: true })).toBe(400)
+  expect(await status({ ...pin, fallback: '' })).toBe(400)
+  expect(await status({ ...pin, fallback: 'x'.repeat(8193) })).toBe(400)
+  for (const id of ['', 'a/b', 'a b', 'x'.repeat(65), 7]) expect(await status({ ...pin, id }), String(id)).toBe(400)
+  expect(await status({ ...pin, pluginId: 'No Spaces' })).toBe(400)
+  expect(await status({ ...pin, revision: '../x' })).toBe(400)
+  expect(await status({ ...pin, data: 'x'.repeat(2047) })).toBe(400)
+  expect(await status({ ...pin, id: 'edge', data: 'x'.repeat(2046) })).toBe(201)
+  expect(await status(pin, '/api/bots/missing/frame-records')).toBe(404)
+  expect((await http(daemon, records, pin)).status).toBe(404)
+  expect((await socket(daemon, records, pin, 'example.com')).status).toBe(403)
+  expect((await readSnapshot(daemon)).pins).toBeUndefined()
+
+  // A card's own data is kept exactly when it is pinned on the same plugin's pin contribution.
+  expect(await status(card)).toBe(201)
+  expect(await status(pin)).toBe(201)
+  const pinned = { ...pin, id: 'card-pin', data: card.data, fallback: card.fallback }
+  expect(await status(pinned)).toBe(201)
+  const snapshot = (await socket(daemon, bot + '/snapshot')).body as { pins: Record<string, unknown>[]; cards: Record<string, unknown>[] }
+  expect(snapshot.cards).toMatchObject([{ id: 'card', data: card.data }])
+  expect(snapshot.pins.find(({ id }) => id === 'card-pin')).toMatchObject({ pluginId: 'pilot-sample', revision, data: card.data })
+
+  // Contract limit: a pin record is only callable on a contribution the plugin declares for pinItems.
+  const route = '/api/plugins/frame-call'
+  const call = { ...base, projectId: 'demo', command: 'pilot-sample.inspect', params: null }
+  expect(await socket(daemon, route, { ...call, slot: 'pinItems', contribution: 'pilot-sample.pin', instance: 'card-pin' }))
+    .toEqual({ status: 200, body: { projectId: 'demo', instance: 'card-pin' } })
+  expect(await status({ ...pin, id: 'wrong', contribution: 'pilot-sample.card' })).toBe(201)
+  expect((await socket(daemon, route, { ...call, slot: 'pinItems', contribution: 'pilot-sample.card', instance: 'wrong' })).status)
+    .toBe(404)
+  expect(await status({ ...pin, id: 'foreign', pluginId: 'no-such-plugin' })).toBe(201)
+  expect((await socket(daemon, route, { ...call, pluginId: 'no-such-plugin', slot: 'pinItems',
+    contribution: 'pilot-sample.pin', instance: 'foreign' })).status).toBe(409)
+
+  // Remove: only the local operator, only a pin of this project, and only once.
+  for (const body of [{}, { id: '' }, { id: 'a/b' }, { id: 'x'.repeat(65) }, { id: 7 }, { id: 'pin', extra: 1 }, [], null, 'pin']) {
+    expect(await status(body, removal), JSON.stringify(body)).toBe(400)
+  }
+  expect((await http(daemon, removal, { id: 'pin' })).status).toBe(404)
+  expect(await status({ id: 'pin' }, '/api/bots/missing/frame-records/remove')).toBe(404)
+  expect(await status({ id: 'pin' }, '/api/bots/other/frame-records/remove')).toBe(404)
+  expect(await status({ id: 'card' }, removal)).toBe(404)
+  expect(await status({ id: 'Pin' }, removal)).toBe(404)
+  const kept = (await socket(daemon, bot + '/snapshot')).body as { pins: { id: string }[]; cards: { id: string }[] }
+  expect(kept.cards.map(({ id }) => id)).toEqual(['card'])
+  expect(kept.pins.map(({ id }) => id)).toContain('pin')
+
+  expect(await status({ id: 'pin' }, removal)).toBe(200)
+  expect(await status({ id: 'pin' }, removal)).toBe(404)
+  const after = (await socket(daemon, bot + '/snapshot')).body as { pins: { id: string }[] }
+  expect(after.pins.map(({ id }) => id)).not.toContain('pin')
+  expect(after.pins.map(({ id }) => id)).toContain('card-pin')
+  expect(await socket(daemon, route, { ...call, slot: 'pinItems', contribution: 'pilot-sample.pin', instance: 'card-pin' }))
+    .toEqual({ status: 200, body: { projectId: 'demo', instance: 'card-pin' } })
+
+  // The removal is kept across a restart; the id stays taken and the version moved on.
+  await daemon.close()
+  const database = openDatabase(join(directory, 'core.sqlite'))
+  try {
+    const rows = database.db.select().from(frameRefs).where(eq(frameRefs.projectId, 'demo')).all()
+    expect(rows.find(({ id }) => id === 'pin')).toMatchObject({ removed: true, version: 2 })
+    expect(rows.find(({ id }) => id === 'card-pin')).toMatchObject({ removed: false, version: 1 })
+    expect(rows.find(({ id }) => id === 'card')).toMatchObject({ removed: false, version: 1 })
+  } finally { database.close() }
+  const restarted = await start({ stateDir: directory })
+  expect((await socket(restarted, bot + '/frame-records', pin)).status).toBe(409)
+  expect(((await socket(restarted, bot + '/snapshot')).body as { pins: { id: string }[] }).pins.map(({ id }) => id))
+    .not.toContain('pin')
 })
 
 test('frame reload retains the previous revision on invalid input and revokes replaced calls and assets', async () => {

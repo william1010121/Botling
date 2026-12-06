@@ -2,10 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PilotBridge, PilotEvent, PilotInput, PilotResult } from "../../src/contract/pilot";
+import type { PilotBridge, PilotApproval, PilotEvent, PilotInput, PilotMachineEvent, PilotResult } from "../../src/contract/pilot";
+import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
 import type { SurfaceRoute } from "../../src/contract/pilot-surfaces";
 import { PilotActions } from "../../src/renderer/pilot/actions";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
+import { MachinePool } from "../../src/renderer/pilot/index";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
 import { eventBadge, readRoute, routeHash } from "../../src/renderer/pilot/surface-data";
 import { ThreadDrawer } from "../../src/renderer/pilot/thread";
@@ -122,4 +124,149 @@ it("refreshes surface readers only for the selected project's invalidations and 
   expect(readRoute(routeHash(route("alpha")))).toEqual(route("alpha"));
   expect(readRoute("#project=..&surface=research-os")).toBeUndefined();
   expect(eventBadge(undefined, new Set())).toBe(0);
+});
+
+it("uses the 8A machine selector, preserves one open pin across Surfaces and renders scoped Chat and Thread assets", async () => {
+  const visual = { id: "a".repeat(64), title: "Plot" };
+  const pluginId = "sample";
+  const revision = "1";
+  const pins = ["alpha", "beta"].map((id) => ({
+    id, pluginId, revision, slot: "pinItems", contribution: "sample.pin", messageId: null, fallback: id, data: { text: id },
+  }));
+  const approvals = new Map<string, PilotApproval[]>([
+    ["lab", [{ id: "approval", version: 1, kind: "approve", prompt: "Allow the lab job?" }]],
+  ]);
+  const [local, lab] = ["local", "lab"];
+  const inventory = { defaultMachine: local, machines: [local, lab].map((id) => ({ id, label: id })) };
+  const project = { id: projectId, name: "Shared project" };
+  const post = vi.fn(async (input: PilotInput, machineId = local) => {
+    switch (input.type) {
+      case "bots": return good([project]);
+      case "plugins": return good([{ pluginId, revision, ui: { tabs: [], chatCards: [],
+        pinItems: [{ id: "sample.pin", title: "Pin", entry: "pin.html" }] } }]);
+      case "snapshot": return good({ project, nextBefore: null, halted: false, workers: [], pins,
+        approvals: approvals.get(machineId) ?? [], permissions: { reply: true, approve: true }, engineUsage: { claude: 0.5 },
+        attachments: [{ messageId: 1, id: 0, name: "input.txt", sha256: visual.id }],
+        messages: [{ id: 1, role: "coordinator", text: "Plot", htmlRenders: [visual] }],
+      });
+      case "surfaceCatalog": return good([{ surfaceId, schemaVersion: 1, granted: true, title: "Research OS" }]);
+      case "surfaceView": return good({ route: { projectId, surfaceId: input.target.surfaceId }, state: [], links: [], nextBefore: null });
+      case "surfaceThread": return good({ ...threadPage("ignored"), route: { projectId, surfaceId }, messages: [{
+        ...threadPage("ignored").messages[0], entityId: null, reply: null, htmlRenders: [visual],
+      }] });
+      case "eventCenter": return good({ projectId, cursor: 0, nextBefore: null, entries: [], pending: [{
+        ...route("alpha"), id: "gate", gate: "review", version: 1, requestedAt: 1000, dueAt: null, status: "pending",
+        evidence: [], options: [{ id: "yes", label: "Yes", result: "approved" }, { id: "no", label: "No", result: "rejected" }],
+      }] });
+      case "routines": return good({ routines: [], nextBefore: null });
+      case "decide":
+        approvals.delete(machineId);
+        return good({ version: input.decision.version + 1 });
+      default: throw new Error("Unexpected action: " + input.type);
+    }
+  });
+  const handlers = new Set<(event: PilotMachineEvent) => void>();
+  const bridge = {
+    machines: async () => inventory,
+    post,
+    async connect(machineId = local) {
+      for (const handler of handlers) handler({ type: "ready", surfaces: true, machineId });
+    },
+    subscribe(handler) { handlers.add(handler); return () => { handlers.delete(handler); }; },
+  } satisfies PilotBridge;
+  const hash = window.location.hash;
+  window.history.replaceState(null, "", "#");
+  vi.stubGlobal("pilot", bridge);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const { host, render } = mount(post);
+  const restore = cleanup!;
+  cleanup = async () => {
+    await restore();
+    window.history.replaceState(null, "", hash || "#");
+  };
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const click = (label: string) => act(async () => button(label).click());
+  const visualURL = (machineId: string) => `${pilotHtmlOrigin}/${machineId}/${projectId}/${visual.id}`;
+  await render(createElement(MachinePool, { inventory }));
+  expect(host.querySelector(".messages iframe")?.getAttribute("src")).toBe(visualURL(local));
+  expect(button("Claude").textContent).toBe("50%");
+  expect(button("Codex").querySelector("[data-known]")?.getAttribute("data-known")).toBe("false");
+  expect(button("AI Event Center").textContent).toContain("1");
+  expect(host.querySelector(".cx-sheet")).toBeNull();
+  expect(host.querySelector(".cx-pins")?.textContent).toBe("alphabeta");
+  expect(button("釘選卡片")).toBeTruthy();
+
+  await click("Pin：alpha");
+  await click("Pin：beta");
+  expect(host.querySelectorAll(".cx-sheet")).toHaveLength(1);
+  expect(button("Pin：alpha").getAttribute("aria-expanded")).toBe("false");
+  expect(button("Pin：beta").getAttribute("aria-expanded")).toBe("true");
+  await click("Research OS");
+  expect(button("Pin：beta").getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector(".cx-sheet iframe")?.getAttribute("src")).toBe(`${pilotFrameOrigin}/local/sample/1/pin.html`);
+
+  await act(async () => {
+    const machine = host.querySelector<HTMLSelectElement>("select[aria-label='機器']")!;
+    machine.value = lab;
+    machine.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(window.location.hash).toContain("machine=lab");
+  expect(host.querySelector(".messages iframe")?.getAttribute("src")).toBe(visualURL(lab));
+  expect(host.querySelector("a[download]")?.getAttribute("href")).toBe(`${pilotOrigin}/attachments/lab/${projectId}/1/0`);
+  expect(host.querySelector(".cx-sheet")).toBeNull();
+  expect(button("AI Event Center").textContent).toContain("2");
+
+  await click("AI Event Center");
+  expect(host.querySelector(".cx-pins")?.textContent).toBe("alphabeta");
+  expect(host.textContent).toContain("Allow the lab job?");
+  const allow = [...host.querySelectorAll("button")].find((item) => item.textContent === "允許")!;
+  await act(async () => allow.click());
+  expect(post).toHaveBeenCalledWith({ type: "decide", id: "approval", decision: { kind: "approve", decision: "allow", version: 1 } }, lab);
+  expect(button("AI Event Center").querySelector(".event-badge")?.textContent).toBe("1");
+
+  await click("Research OS");
+  await click("切換 Surface 對話");
+  expect(host.querySelector(".thread-drawer iframe")?.getAttribute("src")).toBe(visualURL(lab));
+  expect(host.querySelector(".thread-drawer form.cx")).toBeTruthy();
+});
+
+it("preserves engine reply drafts and retries the same denied choice with Surface OS unavailable", async () => {
+  const uncertain = deferred<PilotResult>();
+  const commands: PilotInput[] = [];
+  const { host, render } = mount(async (input) => {
+    if (input.type !== "decide") throw new Error("Unexpected action: " + input.type);
+    commands.push(input);
+    return commands.length === 1 ? uncertain.promise : good({});
+  });
+  const approvals: PilotApproval[] = [
+    { id: "approve", kind: "approve", version: 3, prompt: "Pending approval" },
+    { id: "reply", kind: "reply", version: 2, prompt: "Pending reply" },
+  ];
+  const view = (reply: boolean) => createElement(EventCenterView, {
+    id: projectId, connection: { online: false, revision: 1 }, open: vi.fn(), markSeen: vi.fn(),
+    approvals, approvalOnline: true, approvalPermissions: { approve: true, reply },
+  });
+  const button = (name: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === name)!;
+  await render(view(false));
+  expect(host.querySelector("textarea")?.readOnly).toBe(true);
+  expect(button("回覆").disabled).toBe(true);
+  const deny = button("拒絕");
+  await act(async () => { deny.click(); deny.click(); });
+  expect(commands).toEqual([{ type: "decide", id: "approve", decision: { kind: "approve", version: 3, decision: "deny" } }]);
+  await act(async () => uncertain.resolve({ ok: false, status: 503 }));
+  expect(button("允許").disabled).toBe(true);
+  await act(async () => button("重試拒絕").click());
+  expect(commands).toEqual([commands[0], commands[0]]);
+
+  await render(view(true));
+  const reply = host.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reply, "Continue");
+    reply.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await render(createElement("div"));
+  await render(view(true));
+  expect(host.querySelector("textarea")?.value).toBe("Continue");
+  await act(async () => button("回覆").click());
+  expect(commands.at(-1)).toEqual({ type: "decide", id: "reply", decision: { kind: "reply", version: 2, text: "Continue" } });
 });

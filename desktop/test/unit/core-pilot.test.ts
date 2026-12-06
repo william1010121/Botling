@@ -206,6 +206,72 @@ it("re-checks the private directory after the capability reply before opening th
   await expect(client.post({ type: "bots" })).resolves.toEqual({ ok: false, status: 503 });
 });
 
+it("pins a text note and takes it down through the core's operator frame-records routes", async () => {
+  const path = pilotSocket(directory());
+  const seen: { url?: string; body: unknown }[] = [];
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1 });
+    if (req.url === "/api/events") return readyStream(res);
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.push({ url: req.url, body: JSON.parse(Buffer.concat(chunks).toString()) });
+      json(res, null);
+    });
+  });
+  const client = new PilotSocket(path, 10_000);
+  cleanups.push(() => client.close());
+  const events: PilotEvent[] = [];
+  client.subscribe((event) => events.push(event));
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+  const pin = { type: "framePin", id: "demo", pluginId: "botling.board", revision: "1.0.0+sha.abc", contribution: "botling.board.pin",
+    frameId: "pin_1", text: "Ship it" } as const;
+  await expect(client.post(pin)).resolves.toEqual({ ok: true, value: null });
+  await expect(client.post({ type: "frameUnpin", id: "demo", frameId: "pin_1" })).resolves.toEqual({ ok: true, value: null });
+  expect(seen).toEqual([
+    { url: "/api/bots/demo/frame-records", body: { pluginId: "botling.board", revision: "1.0.0+sha.abc", slot: "pinItems",
+      contribution: "botling.board.pin", id: "pin_1", fallback: "Ship it", data: { text: "Ship it" } } },
+    { url: "/api/bots/demo/frame-records/remove", body: { id: "pin_1" } },
+  ]);
+  await expect(client.post({ ...pin, slot: "chatCards" })).resolves.toEqual({ ok: false, status: 400 });
+  await expect(client.post({ ...pin, text: "" })).resolves.toEqual({ ok: false, status: 400 });
+});
+
+it("pins a plugin card with its own data and refuses what the core could not call", async () => {
+  const path = pilotSocket(directory());
+  const seen: { url?: string; body: unknown }[] = [];
+  await fixture(path, (req, res) => {
+    if (req.url === "/api/capabilities") return json(res, { desktopProtocol: 1 });
+    if (req.url === "/api/events") return readyStream(res);
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      seen.push({ url: req.url, body: JSON.parse(Buffer.concat(chunks).toString()) });
+      json(res, null);
+    });
+  });
+  const client = new PilotSocket(path, 10_000);
+  cleanups.push(() => client.close());
+  const events: PilotEvent[] = [];
+  client.subscribe((event) => events.push(event));
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
+  const data = { text: "Card note", n: 1, nested: { list: ["a", null, true] } };
+  const card = { type: "framePinCard", id: "demo", pluginId: "pilot-sample", revision: "1.0.0+sha.abc",
+    contribution: "pilot-sample.pin", frameId: "pin_card", fallback: "A card", data } as const;
+  await expect(client.post(card)).resolves.toEqual({ ok: true, value: null });
+  expect(seen.at(-1)).toEqual({ url: "/api/bots/demo/frame-records", body: { pluginId: "pilot-sample", revision: "1.0.0+sha.abc",
+    slot: "pinItems", contribution: "pilot-sample.pin", id: "pin_card", fallback: "A card", data } });
+  const count = seen.length;
+  const refused = [
+    { ...card, slot: "chatCards" }, { ...card, messageId: 1 }, { ...card, frameId: "a/b" }, { ...card, id: "" },
+    { ...card, fallback: "" }, { ...card, fallback: "x\u0000y" }, { ...card, data: "x".repeat(2047) },
+    { ...card, contribution: "Not Valid" }, { ...card, revision: "../x" }, { ...card, data: undefined },
+  ];
+  for (const input of refused) await expect(client.post(input), JSON.stringify(input).slice(0, 80)).resolves.toEqual({ ok: false, status: 400 });
+  await expect(client.post({ ...card, data: "x".repeat(2046) })).resolves.toEqual({ ok: true, value: null });
+  expect(seen.length).toBe(count + 1);
+});
+
 it("rejects a valid snapshot for a different project", async () => {
   const { client, events } = await wireFixture({ reply: (res) => json(res, snapshot()) });
   await vi.waitFor(() => expect(events).toContainEqual({ type: "ready" }));
