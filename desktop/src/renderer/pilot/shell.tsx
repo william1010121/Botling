@@ -158,6 +158,7 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
       </div>
       <nav className="board-switch surface-switch" aria-label="專案工作頁">
         {tabButton(chatSurface)}
+        {!surfaces && noteFrame && tabButton(noteSurface, "Note", "doc")}
         {granted.map(({ surfaceId, title }) => tabButton(surfaceId,
           surfaceId === noteSurface ? "Note" : surfaceTitles.get(surfaceId) ?? title))}
         <button type="button" aria-label="AI Event Center" title={badge > 0 ? `AI Event Center · P0 ${p0} · P1 ${p1} · P2 ${p2}` : "AI Event Center"}

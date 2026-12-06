@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
@@ -321,6 +321,37 @@ it("shows only built-in tabs and granted project Surfaces, with a fallback for u
   expect(tabs()).toEqual(["Chat", "Research OS", "Note", "Other Surface", "AI Event Center", "Routines"]);
   await act(async () => host.querySelector<HTMLButtonElement>('.surface-switch button[aria-label="Note"]')?.click());
   expect(navigate).toHaveBeenCalledWith({ projectId, surfaceId: notePlugin });
+});
+
+it("opens the Note frame from the top bar when Surface OS is unavailable", async () => {
+  const notePlugin = "botling.note";
+  const { host, post, render } = mount(async (input) => {
+    throw new Error("Unexpected action: " + input.type);
+  });
+  function Shell() {
+    const [route, navigate] = useState<SurfaceRoute>({ projectId, surfaceId: "chat" });
+    return createElement(SurfaceShell, {
+      route, navigate, connection: { online: true, revision: 1 }, surfaces: false, approvals: [],
+      plugins: [{
+        pluginId: notePlugin, revision: "1",
+        ui: { tabs: [{ id: noteContribution, title: "Note", entry: "note.html" }], chatCards: [], pinItems: [] },
+      }],
+      permissions: { reply: true, approve: true }, children: () => "Project chat",
+    });
+  }
+
+  await render(createElement(Shell));
+  const noteTab = host.querySelector<HTMLButtonElement>('.surface-switch button[aria-label="Note"]');
+  expect(noteTab).not.toBeNull();
+  expect(host.querySelector("iframe")).toBeNull();
+
+  await act(async () => noteTab?.click());
+
+  expect(noteTab?.getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector('iframe[title="Note"]')?.getAttribute("src"))
+    .toBe(`${pilotFrameOrigin}/local/${notePlugin}/1/note.html`);
+  expect(host.querySelector(".empty-note")).toBeNull();
+  expect(post).not.toHaveBeenCalled();
 });
 
 it("pins the system bots above projects and renders Botling faces for projects and workers", async () => {
