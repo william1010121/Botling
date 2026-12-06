@@ -41,16 +41,21 @@ type Job = {
   seq: number
   steps: Map<string, Step>
   dirty: Set<string>
-  /** Every step id evicted this turn; `removed` holds those not yet sent in a frame. */
+  /** Ids a frame has carried; only these get a `removed` notice when evicted, so it holds at most 100. */
+  sent: Set<string>
+  /** The latest 1,000 evicted ids, whose late events are ignored. */
   evicted: Set<string>
   removed: string[]
 }
 const interrupted = { status: 'interrupted' } as const
 const stepLimit = 100
+const evictedLimit = 1_000
 
-/** A step id of at most 200 characters; a longer engine id keeps a prefix and a hash of the whole id. */
+/** A step id of at most 200 characters. An id that is longer or starts with "#" becomes "#", the SHA-256 of
+ * the whole id, ":" and its first 134 characters, so encoded ids never meet raw ones. */
 function stepId(id: string) {
-  return id.length <= 200 ? id : id.slice(0, 135) + '#' + createHash('sha256').update(id).digest('hex')
+  return id.length <= 200 && !id.startsWith('#') ? id
+    : '#' + createHash('sha256').update(id).digest('hex') + ':' + id.slice(0, 134)
 }
 
 function track(job: Job, event: Extract<EngineEvent, { type: 'toolCall' }>) {
@@ -61,8 +66,9 @@ function track(job: Job, event: Extract<EngineEvent, { type: 'toolCall' }>) {
     const [oldest] = job.steps.keys()
     job.steps.delete(oldest)
     job.dirty.delete(oldest)
+    if (job.sent.delete(oldest)) job.removed.push(oldest)
     job.evicted.add(oldest)
-    job.removed.push(oldest)
+    if (job.evicted.size > evictedLimit) job.evicted.delete(job.evicted.values().next().value!)
   }
   const detail = event.detail?.replace(/\s+/g, ' ').trim().slice(0, 300) || prior?.detail
   job.steps.set(id, { id, name: event.name.slice(0, 200), ...(detail && { detail }),
@@ -151,7 +157,7 @@ export class CoordinatorTurns {
     this.#db.update(turns).set({ status: 'running', exitPending: native })
       .where(eq(turns.messageId, next.messageId)).run()
     const job: Job = { id: next.messageId, controller: new AbortController(), text: '', pending: '', seq: 0,
-      steps: new Map(), dirty: new Set(), evicted: new Set(), removed: [] }
+      steps: new Map(), dirty: new Set(), sent: new Set(), evicted: new Set(), removed: [] }
     this.#jobs.set(projectId, job)
     this.#changed(projectId)
     job.done = this.#run(next, job, native).catch(() => {
@@ -170,6 +176,7 @@ export class CoordinatorTurns {
     const removed = job.removed.splice(0)
     job.text = (job.text + textDelta).slice(-16_384)
     job.pending = ''
+    for (const id of job.dirty) job.sent.add(id)
     job.dirty.clear()
     job.seq++
     this.#options.live?.({ projectId, lane: 'coordinator', id: job.id, seq: job.seq,

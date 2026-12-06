@@ -262,14 +262,18 @@ test('a refresh drops the live frames queued before it', async () => {
 
 test('long step ids stay distinct and evicted steps are announced and stay gone', async () => {
   const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const encode = (id: string) => '#' + createHash('sha256').update(id).digest('hex') + ':' + id.slice(0, 134)
   const long = ['x'.repeat(250) + 'a', 'x'.repeat(250) + 'b']
+  // A raw id spelled like an encoded one is encoded itself, so it cannot take over that step.
+  const raw = [...long, encode(long[0])]
+  const ids = raw.map(encode)
   const adapter = new MockEngineAdapter()
   const session = async (): Promise<EngineSession> => ({
     id: 'session',
     async turn(_prompt, _signal, emit: (event: EngineEvent) => void) {
-      for (const id of long) emit({ type: 'toolCall', id, name: 'Read', phase: 'started' })
+      for (const id of raw) emit({ type: 'toolCall', id, name: 'Read', phase: 'started' })
       await gates[0].promise
-      for (let index = 0; index < 99; index++) emit({ type: 'toolCall', id: 's' + index, name: 'Run', phase: 'started' })
+      for (let index = 0; index <= 100; index++) emit({ type: 'toolCall', id: 's' + index, name: 'Run', phase: 'started' })
       emit({ type: 'toolCall', id: long[0], name: 'Read', phase: 'finished' })
       await gates[1].promise
       return { status: 'completed', text: 'done' }
@@ -289,17 +293,18 @@ test('long step ids stay distinct and evicted steps are announced and stay gone'
       if (frame.event === 'live') return frame.data
     }
   }
-  const ids = long.map((id) => id.slice(0, 135) + '#' + createHash('sha256').update(id).digest('hex'))
   expect((await live()).steps.map(({ id }: { id: string }) => id)).toEqual(ids)
-  expect(ids[0]).toHaveLength(200)
+  expect(new Set(ids).size).toBe(3)
+  expect(ids.map(({ length }) => length)).toEqual([200, 200, 200])
   gates[0].resolve()
+  // s0 is added and evicted before any frame carries it, so only the three sent steps are announced.
   const second = await live()
-  expect(second.removed).toEqual([ids[0]])
-  expect(second.steps).toHaveLength(99)
-  expect(second.steps.some(({ id }: { id: string }) => id === ids[0])).toBe(false)
+  expect(second.removed).toEqual(ids)
+  expect(second.steps.map(({ id }: { id: string }) => id))
+    .toEqual(Array.from({ length: 100 }, (_, index) => 's' + (index + 1)))
   const view = (await socket(daemon, '/api/bots/demo/snapshot')).body.coordinator.live
   expect(view.steps).toHaveLength(100)
-  expect(view.steps[0]).toEqual({ id: ids[1], name: 'Read', status: 'running' })
+  expect(view.steps[0]).toEqual({ id: 's1', name: 'Run', status: 'running' })
   gates[1].resolve()
   for (;;) {
     const reply = (await socket(daemon, '/api/bots/demo/snapshot')).body.messages.at(-1)
@@ -310,4 +315,3 @@ test('long step ids stay distinct and evicted steps are announced and stay gone'
     await next()
   }
 })
-
