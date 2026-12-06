@@ -195,13 +195,13 @@ it("routes identical project IDs and retries by machine and shuts down every ope
   releaseLocal();
 });
 
-it("waits for every stop and reuses the rejected shutdown promise when cleanup fails", async () => {
+it("waits for every stop and retries only failed cleanup", async () => {
   const stopFailure = deferred<void>();
   const stopAfterCloseFailure = deferred<void>();
-  const stopLocal = vi.fn(() => stopFailure.promise);
+  const stopLocal = vi.fn(async () => {}).mockReturnValueOnce(stopFailure.promise);
   const stopLab = vi.fn(() => stopAfterCloseFailure.promise);
   const closeLocal = vi.fn();
-  const closeLab = vi.fn(() => { throw new Error("Client close failed"); });
+  const closeLab = vi.fn().mockImplementationOnce(() => { throw new Error("Client close failed"); });
   const pool = pilotConnections((id) => ({
     client: {
       post: async () => ({ ok: true, value: [] }),
@@ -231,5 +231,11 @@ it("waits for every stop and reuses the rejected shutdown promise when cleanup f
   expect(settled).not.toHaveBeenCalled();
   stopAfterCloseFailure.resolve();
   await expect(shutdown).rejects.toThrow("Pilot connection cleanup failed.");
-  expect(pool.close()).toBe(shutdown);
+  const retry = pool.close();
+  expect(retry).not.toBe(shutdown);
+  await retry;
+  expect(closeLocal).toHaveBeenCalledOnce();
+  expect(closeLab).toHaveBeenCalledTimes(2);
+  expect(stopLocal).toHaveBeenCalledTimes(2);
+  expect(stopLab).toHaveBeenCalledOnce();
 });

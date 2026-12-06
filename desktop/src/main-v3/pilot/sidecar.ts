@@ -35,6 +35,7 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics =
   });
   const pid = child.pid;
   let exited = !pid;
+  let groupExited = false;
   let started = false;
   child.once("exit", () => { exited = true; });
   child.stdin.on("error", () => child.stdin.destroy());
@@ -61,13 +62,13 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics =
   return { ready, stop };
 
   async function stop() {
-    if (!pid) return;
+    if (!pid || groupExited) return;
     child.stdin.end();
     // Let the daemon drain separately managed engine groups before forcing its own process group.
     const forceAt = performance.now() + 45_000;
     const deadline = forceAt + 5_000;
     let forced = false;
-    while (!exited || groupAlive(pid)) {
+    while (!groupExited && (!exited || groupAlive(pid))) {
       const now = performance.now();
       if (now >= deadline) throw new Error("Pilot core process group exit was not confirmed.");
       if (!forced && now >= forceAt) {
@@ -76,6 +77,9 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics =
       }
       await new Promise<void>((next) => setTimeout(next, 20));
     }
+    if (groupExited) return;
+    // Record the confirmed exit before reporting unclean shutdown so a retry can proceed.
+    groupExited = true;
     if (started && child.exitCode !== 0) throw new Error("Pilot core shutdown did not confirm worker cleanup.");
   }
 }

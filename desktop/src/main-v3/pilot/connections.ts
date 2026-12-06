@@ -40,9 +40,11 @@ export function pilotConnections(
   emit: (event: PilotMachineEvent) => void,
 ) {
   const connections = new Map<string, Connection & { status?: PilotEvent }>();
-  let stopped: Promise<void> | undefined;
+  const pendingCleanup = new Set<() => void | Promise<void>>();
+  let closed = false;
+  let closing: Promise<void> | undefined;
   function connect(machineId: string) {
-    if (stopped) return;
+    if (closed) return;
     const existing = connections.get(machineId);
     if (existing) {
       if (existing.status) emit({ ...existing.status, machineId });
@@ -53,12 +55,12 @@ export function pilotConnections(
     const connection: Connection & { status?: PilotEvent } = opened;
     connections.set(machineId, connection);
     const notify = (event: PilotEvent) => {
-      if (stopped) return;
+      if (closed) return;
       if (event.type === "ready" || event.type === "offline") connection.status = event;
       emit({ ...event, machineId });
     };
     void (connection.ready ?? Promise.resolve(true)).then((ready) => {
-      if (stopped) return;
+      if (closed) return;
       if (ready) connection.client.subscribe(notify);
       else notify({ type: "offline" });
     });
@@ -67,18 +69,27 @@ export function pilotConnections(
     connect,
     restartLocalSidecar(authorized: () => boolean) {
       const restart = connections.get("local")?.restart;
-      if (stopped || !restart) throw new Error("No app-managed local Pilot core is available.");
+      if (closed || !restart) throw new Error("No app-managed local Pilot core is available.");
       return restart(authorized);
     },
     get: (machineId: string) => connections.get(machineId)?.client,
-    close: () => stopped ??= (async () => {
-      const active = [...connections.values()];
-      connections.clear();
-      const results = await Promise.allSettled(active.map(async ({ client, stop }) => {
-        try { client.close(); }
-        finally { await stop?.(); }
+    close: () => closing ??= (async () => {
+      if (!closed) {
+        closed = true;
+        for (const { client, stop } of connections.values()) {
+          pendingCleanup.add(() => client.close());
+          if (stop) pendingCleanup.add(() => stop());
+        }
+        connections.clear();
+      }
+      await Promise.allSettled([...pendingCleanup].map(async (cleanup) => {
+        await cleanup();
+        pendingCleanup.delete(cleanup);
       }));
-      if (results.some(({ status }) => status === "rejected")) throw new Error("Pilot connection cleanup failed.");
-    })(),
+      if (pendingCleanup.size > 0) throw new Error("Pilot connection cleanup failed.");
+    })().catch((error: unknown) => {
+      closing = undefined;
+      throw error;
+    }),
   };
 }

@@ -117,6 +117,17 @@ function socket() {
   };
 }
 
+function daemon(pid: number) {
+  return Object.assign(new ChildProcess(), { pid, stdin: new PassThrough(), stdout: new PassThrough() });
+}
+
+const daemonSpec = sidecarSpec({}, "/core", { state: "/state", workspace: "/workspace" });
+const readyLine = "Botling core listening on Unix socket\n";
+const uncleanExits = [
+  { reason: "exit code 1", code: 1, signal: null },
+  { reason: "SIGKILL", code: null, signal: "SIGKILL" },
+] as const;
+
 const frame = { url: pilotPage };
 const owner = { sender: { id: 1, mainFrame: frame }, senderFrame: frame };
 const inventory = { machines: [{ id: "local", label: "Local" }], defaultMachine: "local" };
@@ -154,18 +165,13 @@ it("reloads only the owner UI and leaves the same sidecar and socket subscribed"
 it("coalesces core restarts until both the old leader and its process group are gone", async () => {
   vi.useFakeTimers();
   const client = socket();
-  const child = Object.assign(new ChildProcess(), {
-    pid: 41001, stdin: new PassThrough(), stdout: new PassThrough(),
-  });
-  const replacement = Object.assign(new ChildProcess(), {
-    pid: 41002, stdin: new PassThrough(), stdout: new PassThrough(),
-  });
+  const child = daemon(41001);
+  const replacement = daemon(41002);
   mocks.spawn.mockReturnValueOnce(child).mockReturnValueOnce(replacement);
   mocks.groupAlive.mockReturnValue(true);
-  const spec = sidecarSpec({}, "/core", { state: "/state", workspace: "/workspace" });
-  const pool = pilotConnections(() => localPilotConnection(client, () => startSidecar(spec)), vi.fn());
+  const pool = pilotConnections(() => localPilotConnection(client, () => startSidecar(daemonSpec)), vi.fn());
   pool.connect("local");
-  child.stdout.write("Botling core listening on Unix socket\n");
+  child.stdout.write(readyLine);
   const first = pool.restartLocalSidecar(() => true);
   const duplicate = pool.restartLocalSidecar(() => true);
   expect(first).toBe(duplicate);
@@ -181,8 +187,8 @@ it("coalesces core restarts until both the old leader and its process group are 
   mocks.groupAlive.mockReturnValue(false);
   await vi.advanceTimersByTimeAsync(20);
   expect(mocks.spawn).toHaveBeenCalledTimes(2);
-  expect(mocks.spawn).toHaveBeenLastCalledWith(spec.program, spec.args, expect.objectContaining({ detached: true }));
-  replacement.stdout.write("Botling core listening on Unix socket\n");
+  expect(mocks.spawn).toHaveBeenLastCalledWith(daemonSpec.program, daemonSpec.args, expect.objectContaining({ detached: true }));
+  replacement.stdout.write(readyLine);
   await first;
   expect(client.subscribe).toHaveBeenCalledOnce();
   expect(client.close).not.toHaveBeenCalled();
@@ -190,6 +196,123 @@ it("coalesces core restarts until both the old leader and its process group are 
   Object.assign(replacement, { exitCode: 0 });
   replacement.emit("exit", 0, null);
   await pool.close();
+});
+
+it.each(uncleanExits)("reports $reason once and lets Core restart on retry", async ({ code, signal }) => {
+  const child = daemon(41001);
+  const replacement = daemon(41002);
+  const replacementStarted = deferred();
+  mocks.spawn.mockReturnValueOnce(child).mockImplementationOnce(() => {
+    replacementStarted.resolve();
+    return replacement;
+  });
+  mocks.groupAlive.mockReturnValue(false);
+  const client = socket();
+  const pool = pilotConnections(() => localPilotConnection(client, () => startSidecar(daemonSpec)), vi.fn());
+  const { ipc } = wiredUpdates(pool);
+  pool.connect("local");
+  child.stdout.write(readyLine);
+  Object.assign(child, { exitCode: code });
+  child.emit("exit", code, signal);
+
+  await expect(ipc.restartCore(owner)).rejects.toThrow("Pilot core shutdown did not confirm worker cleanup.");
+  expect(mocks.groupAlive).toHaveBeenCalledWith(child.pid);
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+
+  const retry = ipc.restartCore(owner);
+  await Promise.race([replacementStarted.promise, retry]);
+  replacement.stdout.write(readyLine);
+  await expect(retry).resolves.toBeUndefined();
+  expect(mocks.spawn).toHaveBeenCalledTimes(2);
+  expect(pool.get("local")).toBe(client);
+  Object.assign(replacement, { exitCode: 0 });
+  replacement.emit("exit", 0, null);
+  await pool.close();
+});
+
+it.each(uncleanExits)("reports $reason once and lets App restart on retry", async ({ code, signal }) => {
+  const child = daemon(41001);
+  mocks.spawn.mockReturnValueOnce(child);
+  mocks.groupAlive.mockReturnValue(false);
+  const client = socket();
+  const open = vi.fn(() => localPilotConnection(client, () => startSidecar(daemonSpec)));
+  const pool = pilotConnections(open, vi.fn());
+  const { ipc, updates } = wiredUpdates(pool);
+  pool.connect("local");
+  child.stdout.write(readyLine);
+  Object.assign(child, { exitCode: code });
+  child.emit("exit", code, signal);
+
+  await expect(ipc.restartApp(owner)).rejects.toThrow("Pilot connection cleanup failed.");
+  expect(mocks.groupAlive).toHaveBeenCalledWith(child.pid);
+  expect(updates.relaunch).not.toHaveBeenCalled();
+  expect(updates.exit).not.toHaveBeenCalled();
+  pool.connect("local");
+  expect(open).toHaveBeenCalledOnce();
+
+  await expect(ipc.restartApp(owner)).resolves.toBeUndefined();
+  expect(client.close).toHaveBeenCalledOnce();
+  expect(updates.relaunch).toHaveBeenCalledOnce();
+  expect(updates.exit).toHaveBeenCalledExactlyOnceWith(0);
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+});
+
+it("only retries failed stops and reuses pending and successful pool close promises", async () => {
+  const retiring = deferred();
+  const localStop = vi.fn(async () => {}).mockReturnValueOnce(retiring.promise);
+  const remoteStop = vi.fn(async () => {});
+  const pool = pilotConnections((id) => ({ client: socket(), stop: id === "local" ? localStop : remoteStop }), vi.fn());
+  pool.connect("local");
+  pool.connect("remote");
+
+  const closing = pool.close();
+  expect(pool.close()).toBe(closing);
+  retiring.reject(new Error("process group exit was not confirmed"));
+  await expect(closing).rejects.toThrow("Pilot connection cleanup failed.");
+
+  const retry = pool.close();
+  expect(retry).not.toBe(closing);
+  await retry;
+  expect(pool.close()).toBe(retry);
+  expect(localStop).toHaveBeenCalledTimes(2);
+  expect(remoteStop).toHaveBeenCalledOnce();
+});
+
+it("does not start a replacement when the pool closes during retirement", async () => {
+  const retiring = deferred();
+  const stop = vi.fn(() => retiring.promise);
+  const start = vi.fn(() => ({ stop, ready: Promise.resolve(true) }));
+  const pool = pilotConnections(() => localPilotConnection(socket(), start), vi.fn());
+  pool.connect("local");
+
+  const restarting = pool.restartLocalSidecar(() => true);
+  expect(stop).toHaveBeenCalledOnce();
+  const closing = pool.close();
+  retiring.resolve();
+  await expect(restarting).rejects.toThrow("Pilot core restart is unavailable.");
+  await closing;
+  expect(start).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("stops the replacement when the pool closes while readiness is pending", async () => {
+  const ready = deferred<boolean>();
+  const replacementStarted = deferred();
+  const stopReplacement = vi.fn(async () => {});
+  const start = vi.fn(() => {
+    replacementStarted.resolve();
+    return { stop: stopReplacement, ready: ready.promise };
+  }).mockReturnValueOnce({ stop: vi.fn(async () => {}), ready: Promise.resolve(true) });
+  const pool = pilotConnections(() => localPilotConnection(socket(), start), vi.fn());
+  pool.connect("local");
+
+  const restarting = pool.restartLocalSidecar(() => true);
+  await Promise.race([replacementStarted.promise, restarting]);
+  await pool.close();
+  expect(stopReplacement).toHaveBeenCalledOnce();
+  ready.resolve(true);
+  await expect(restarting).rejects.toThrow("Pilot core could not restart.");
+  expect(start).toHaveBeenCalledTimes(2);
 });
 
 it("refuses a core replacement if its IPC owner changes during retirement", async () => {
