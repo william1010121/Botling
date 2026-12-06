@@ -29,6 +29,7 @@ import { EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./c
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
+import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
@@ -87,6 +88,8 @@ export interface V5CoreClientOptions {
   reloadUi?: () => Promise<boolean>;
   /** The plugin list carries Core v5's own features as virtual plugins (`createV5CoreClient` sets it; tests of other parts leave it out). */
   virtualPlugins?: boolean;
+  /** Serves the v3 built-ins' web parts (`plugin-compat.ts`), told `changed` when one failed in the page; absent: none are served. */
+  compat?: (changed: () => void) => PluginCompat;
 }
 
 const NO_BUILTINS: BuiltinScan = { plugins: [], broken: [] };
@@ -125,6 +128,7 @@ export class V5CoreClient implements CoreClientLike {
   private readonly routineBots = new Map<string, { told: string; running: boolean; again: boolean }>();
   private readonly plugins: PluginsBridge;
   private readonly exclusives: V5Exclusives;
+  private readonly compat: PluginCompat | null;
   /** Core v5 offers surfaces and the Event Center on the machine on screen (its `ready{surfaces}`). */
   private surfacesOn = false;
   /** Bumped when another machine goes on screen: a read of the old one that settles late is dropped. */
@@ -166,9 +170,12 @@ export class V5CoreClient implements CoreClientLike {
       changed: () => { if (!this.stopped) this.plugins.extended(); },
       audit: options.audit,
     });
+    this.compat = options.compat?.(() => { if (!this.stopped) void this.readPlugins(); }) ?? null;
+    const compat = this.compat;
     this.plugins = new PluginsBridge({
       post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell,
       ...(options.virtualPlugins ? { extend: (view: PluginsView) => this.exclusives.extend(view) } : {}),
+      ...(compat ? { compat: () => compat.overlay() } : {}),
     });
     const store = options.store;
     this.settingsHost = {
@@ -217,9 +224,9 @@ export class V5CoreClient implements CoreClientLike {
 
   /** Sends a command; resolves with the response (never rejects), as `ServerClient` does. */
   async request(cmd: Command, id = `main.${++this.counter}`, via?: RequestVia): Promise<ResponseEnvelope> {
-    // A plugin's commands come with `via`: only a virtual plugin's frame, about its own panel, call or command, may act in its
-    // name; no other plugin runs against Core v5 here yet.
-    if (via !== undefined && !ownRequest(cmd, via)) {
+    // A plugin's commands come with `via`: only a virtual plugin's frame, or a served v3 built-in's (`plugin-compat.ts`), about
+    // its own panel, call or command, may act in its name; no other plugin runs against Core v5 here yet.
+    if (via !== undefined && !ownRequest(cmd, via, (name) => this.compat?.serves(name) === true)) {
       return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
     }
     if (this.stopped || !this.connection) return errorResponse(id, { code: "core_unavailable", message: "Core v5 is not connected." });
@@ -408,6 +415,7 @@ export class V5CoreClient implements CoreClientLike {
       settings: this.settingsHost,
       plugins: this.plugins,
       exclusives: this.exclusives,
+      ...(this.compat ? { compat: this.compat } : {}),
     };
     return answerCommand(cmd, host);
   }
@@ -702,9 +710,12 @@ export class V5CoreClient implements CoreClientLike {
 
 const LOCAL = "local";
 
-/** A virtual plugin's frame asking about its own panel, call or command: the only requests made in a plugin's name here. */
-export function ownRequest(cmd: Command, via: RequestVia): boolean {
-  if (!isVirtual(via.plugin)) return false;
+/**
+ * A virtual plugin's frame, or a v3 built-in's whose web part this window serves (`served`), asking about its own panel, call
+ * or command: the only requests made in a plugin's name here.
+ */
+export function ownRequest(cmd: Command, via: RequestVia, served: (name: string) => boolean = () => false): boolean {
+  if (!isVirtual(via.plugin) && !served(via.plugin)) return false;
   if (cmd.type === "plugins.call" || cmd.type === "plugins.panel") return cmd.name === via.plugin;
   if (cmd.type === "plugins.command") return cmd.name === via.plugin && cmd.id.startsWith(`${via.plugin}.`);
   return false;
