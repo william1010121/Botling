@@ -76,7 +76,7 @@ Three kinds of mistakes, one category per evidence line:
   let a bot redirect the requester's writes outside `<dest>`, copy outside files into the trusted `imported/` area,
   and reach `server.db`.
 - Tags: fs, import
-- Status: proposed → CS-17 for the read case only (all 5 dates of the lesson: 2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07; the read case, a file under a folder another party can change checked by path and then read by path, has 3 days: 2026-11-30, 2026-12-06, 2026-12-07). The write cases of 2026-11-15 and the stale-cache case of 2026-11-16 stay as evidence of this lesson and are not covered by CS-17. `8a3a29c70` (a 0700 and uid check of the Core v5 file cache) is a different mistake and is no longer counted here; it is recorded under L-010
+- Status: promoted → CS-17 for the read case only (all 5 dates of the lesson: 2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07; the read case, a file under a folder another party can change checked by path and then read by path, has 3 days: 2026-11-30, 2026-12-06, 2026-12-07). The write cases of 2026-11-15 and the stale-cache case of 2026-11-16 stay as evidence of this lesson and are not covered by CS-17. `8a3a29c70` (a 0700 and uid check of the Core v5 file cache) is a different mistake and is no longer counted here; it is recorded under L-010
 - Evidence:
   - 2026-11-15 | rework | `M5-07a-review.md` M5 (dev:ino anchor taken without checking the opened file is at the checked path), L1 (symlink loop, unbounded recursion) | fix `86f6347f`
   - 2026-11-15 | rework | `M5-07b-review.md` R1a R1b (a symlinked staging folder or `<dest>/sub` sends writes outside `<dest>`) | fix `3ed7e622`
