@@ -181,6 +181,18 @@ test('keeps system capabilities disjoint from project tools and shares pending s
   expect(stale.status).toBe(401)
 })
 
+test('omits system bot approvals from the Main pending overview', async () => {
+  const directory = state()
+  const daemon = await start(directory)
+  const db = database(join(directory, 'core.sqlite'))
+  db.insert(approvals).values({
+    id: 'system', projectId: 'maintainer', kind: 'approve', prompt: 'Maintenance approval', version: 1,
+  }).run()
+
+  const { connection } = daemon.coordinatorMcp('main')
+  expect(await mcpCall(connection, 'app_pending_overview', {})).toMatchObject({ approvals: [] })
+})
+
 test('only an active Maintainer grant can reload a revision after entering the reload queue', async () => {
   const directory = state()
   const daemon = await start(directory)

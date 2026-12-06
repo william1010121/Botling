@@ -182,6 +182,54 @@ test('refuses to run a compiled plugin descriptor after reload authority expires
   await expect(buildCandidate(entry, files, () => live)).rejects.toBeInstanceOf(EffectDenied)
 })
 
+test('preserves the active revision of a removed plugin when reload starts without authority', async () => {
+  const installed = temporary()
+  const { dir } = diskPlugin(installed)
+  const { host, stateDir } = createHost()
+  expect(await host.start({ installed }, stateDir)).toEqual({ rejected: [] })
+  const active = host.list()
+  expect(active).toHaveLength(1)
+
+  rmSync(dir, { recursive: true, force: true })
+  await expect(host.reload(() => false)).rejects.toBeInstanceOf(EffectDenied)
+  expect(host.list()).toEqual(active)
+})
+
+test('preserves a later candidate’s active revision when reload authority expires between candidates', async () => {
+  const installed = temporary()
+  const { dir } = diskPlugin(installed)
+  const manifest = join(dir, 'manifest.json')
+  const { host, stateDir } = createHost()
+  expect(await host.start({ installed }, stateDir)).toEqual({ rejected: [] })
+  writeFileSync(manifest, JSON.stringify({ pluginId, version: '1.0.1' }))
+  expect(await host.reload()).toEqual({ rejected: [] })
+  const [active] = host.list()
+  expect(active).toMatchObject({ pluginId, version: '1.0.1' })
+
+  writeFileSync(manifest, JSON.stringify({ pluginId, version: '1.0.0' }))
+  const earlierId = 'earlier'
+  const earlier = join(installed, earlierId)
+  mkdirSync(earlier)
+  writeFileSync(join(earlier, 'manifest.json'), JSON.stringify({ pluginId: earlierId, version: '1.0.0' }))
+
+  // The earlier candidate commits first. The fixture would switch back to a cached revision.
+  const live = () => !host.list().some((plugin) => plugin.pluginId === earlierId)
+  await expect(host.reload(live)).rejects.toBeInstanceOf(EffectDenied)
+  expect(host.list()).toEqual([active, expect.objectContaining({ pluginId: earlierId })])
+})
+
+test('rejects the reload and leaves the plugin inactive if authority expires after describing it', async () => {
+  const installed = temporary()
+  const { host, stateDir } = createHost()
+  expect(await host.start({ installed }, stateDir)).toEqual({ rejected: [] })
+  diskPlugin(installed, pluginId, true)
+
+  // Allow reload entry, candidate selection and descriptor launch. Deny registration after describe returns.
+  let checks = 0
+  await expect(host.reload(() => ++checks <= 3)).rejects.toBeInstanceOf(EffectDenied)
+  expect(host.list()).toEqual([])
+})
+
 test('rejects 1025 watch directories including the dev root', async () => {
   const root = temporary()
   for (let index = 0; index < 1024; index++) mkdirSync(join(root, 'child-' + index))
