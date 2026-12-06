@@ -34,13 +34,18 @@ export function sshPilotTarget(env: NodeJS.ProcessEnv) {
     BOTLING_CORE_V5_SSH_PORT: configuredPort } = env;
   if (host === undefined && socket === undefined && configuredPort === undefined) return;
   const port = configuredPort ?? "22";
-  if (env.BOTLING_CORE_V5_EXTERNAL_STATE !== undefined ||
-      !host || !/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*$/.test(host) ||
-      !socket || !/^\/(?:[A-Za-z0-9_.-]+\/)+botling\.sock$/.test(socket) ||
-      socket.split("/").some((part) => part === "." || part === "..") || Buffer.byteLength(socket) >= 104 ||
-      !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
+  const target = validateSshTarget(host, socket, port);
+  if (env.BOTLING_CORE_V5_EXTERNAL_STATE !== undefined || !target) {
     throw new Error("Invalid core pilot SSH configuration.");
   }
+  return target;
+}
+
+export function validateSshTarget(host: string | undefined, socket: string | undefined, port: string) {
+  if (!host || !/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*$/.test(host) ||
+      !socket || !/^\/(?:[A-Za-z0-9_.-]+\/)+botling\.sock$/.test(socket) ||
+      socket.split("/").some((part) => part === "." || part === "..") || Buffer.byteLength(socket) >= 104 ||
+      !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return;
   return { host, socket, port };
 }
 

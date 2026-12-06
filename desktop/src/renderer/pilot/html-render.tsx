@@ -10,7 +10,7 @@ export function htmlRenderHeight(event: MessageEvent, source: Window | null) {
   if (Number.isSafeInteger(height) && height >= 0) return Math.max(1, Math.min(height, 4096));
 }
 
-function HtmlRenderFrame({ projectId, id, title }: PilotHtmlRender & { projectId: string }) {
+function HtmlRenderFrame({ machineId, projectId, id, title }: PilotHtmlRender & { machineId: string; projectId: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
   useLayoutEffect(() => {
@@ -22,9 +22,11 @@ function HtmlRenderFrame({ projectId, id, title }: PilotHtmlRender & { projectId
     return () => window.removeEventListener("message", resize);
   }, []);
   return <PluginSandboxFrame frameRef={frame} className="pilot-html-render" title={title}
-    url={`${pilotHtmlOrigin}/${projectId}/${id}`} style={{ height }} />;
+    url={`${pilotHtmlOrigin}/${machineId}/${projectId}/${id}`} style={{ height }} />;
 }
 
-export function HtmlRenders({ projectId, renders }: { projectId: string; renders?: readonly PilotHtmlRender[] }) {
-  return renders?.map((ref) => <HtmlRenderFrame key={ref.id} projectId={projectId} {...ref} />);
+export function HtmlRenders({ machineId, projectId, renders }: {
+  machineId: string; projectId: string; renders?: readonly PilotHtmlRender[];
+}) {
+  return renders?.map((ref) => <HtmlRenderFrame key={ref.id} machineId={machineId} projectId={projectId} {...ref} />);
 }

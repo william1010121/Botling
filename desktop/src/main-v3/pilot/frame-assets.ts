@@ -1,4 +1,4 @@
-import { pilotAssetPath, pilotPluginId, pilotRevision } from "../../contract/pilot";
+import { pilotAssetPath, pilotId, pilotPluginId, pilotRevision } from "../../contract/pilot";
 import { pilotFrameOrigin, pilotOrigin } from "../../contract/pilot-wire";
 import { pilotHtmlRequest } from "./html-render";
 import type { PilotSocket } from "./socket";
@@ -10,14 +10,14 @@ const mime = new Map([
 
 export function pilotAssetRequest(url: string) {
   if (!url.startsWith(pilotFrameOrigin + "/")) return;
-  const match = /^([^/]+)\/([^/]+)\/(.+)$/.exec(url.slice(pilotFrameOrigin.length + 1));
+  const match = /^([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(url.slice(pilotFrameOrigin.length + 1));
   if (!match) return;
-  const [, plugin, revision, file] = match;
-  if (!pilotPluginId.safeParse(plugin).success || !pilotRevision.safeParse(revision).success ||
+  const [, machineId, plugin, revision, file] = match;
+  if (!pilotId.safeParse(machineId).success || !pilotPluginId.safeParse(plugin).success || !pilotRevision.safeParse(revision).success ||
     !pilotAssetPath.safeParse(file).success) return;
   const type = mime.get(file.split(".").at(-1) ?? "");
-  if (type) return { path: `/api/plugins/${plugin}/revisions/${revision}/assets/${file}`, type,
-    base: `${pilotFrameOrigin}/${plugin}/${revision}/` };
+  if (type) return { machineId, path: `/api/plugins/${plugin}/revisions/${revision}/assets/${file}`, type,
+    base: `${pilotFrameOrigin}/${machineId}/${plugin}/${revision}/` };
 }
 
 type PilotNavigationFrame = { parent: PilotNavigationFrame | null; url: string };
@@ -31,10 +31,10 @@ export function allowPilotFrameNavigation(
   return event.initiator === main || (!event.initiator && (!event.frame.url || event.frame.url === "about:blank"));
 }
 
-export async function servePilotAsset(request: Request, socket?: Pick<PilotSocket, "asset">) {
+export async function servePilotAsset(request: Request, lookup?: (machineId: string) => Pick<PilotSocket, "asset"> | undefined) {
   const asset = request.method === "GET" && pilotAssetRequest(request.url);
   if (!asset) return new Response(null, { status: 404 });
-  const result = await socket?.asset(asset.path, asset.type);
+  const result = await lookup?.(asset.machineId)?.asset(asset.path, asset.type);
   if (!result?.ok) return new Response(null, { status: result?.status ?? 503 });
   const csp = [
     "sandbox allow-scripts", "default-src 'none'", "base-uri 'none'", "form-action 'none'",

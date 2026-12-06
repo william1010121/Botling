@@ -1,13 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT } from "../contract/pilot-wire";
-import type { PilotBridge, PilotEvent } from "../contract/pilot";
+import { PILOT_POST, PILOT_CONNECT, PILOT_EVENT, PILOT_MACHINES } from "../contract/pilot-wire";
+import type { PilotBridge } from "../contract/pilot";
 
 if (process.isMainFrame) {
   const bridge: PilotBridge = {
-    post: (input) => ipcRenderer.invoke(PILOT_POST, input),
-    connect: () => ipcRenderer.invoke(PILOT_CONNECT),
+    post: (input, machineId) => ipcRenderer.invoke(PILOT_POST, { machineId, input }),
+    connect: (machineId) => ipcRenderer.invoke(PILOT_CONNECT, { machineId }),
+    machines: () => ipcRenderer.invoke(PILOT_MACHINES),
     subscribe(listener) {
-      const onEvent = (_event: Electron.IpcRendererEvent, event: PilotEvent) => listener(event);
+      const onEvent = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) => listener(event);
       ipcRenderer.on(PILOT_EVENT, onEvent);
       return () => ipcRenderer.removeListener(PILOT_EVENT, onEvent);
     },

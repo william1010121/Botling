@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { PilotBridge, PilotFrameRecord, PilotPlugin } from "../../contract/pilot";
 import { pilotFrameOrigin } from "../../contract/pilot-wire";
+import { PilotActions } from "./actions";
 import { PluginSandboxFrame } from "../plugin-sandbox-frame";
 import { connectPilotFrame, type FrameScope, type PendingCall } from "./frame-channel";
 
@@ -30,6 +31,7 @@ export function frameKey(view: FrameView) {
 export function PilotFrame({ view, projectId, record, post }: {
   view: FrameView; projectId: string; record?: PilotFrameRecord; post: PilotBridge["post"];
 }) {
+  const machineId = useContext(PilotActions)?.machineId ?? "local";
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<ReturnType<typeof connectPilotFrame>>(null);
   const [pending, setPending] = useState<PendingCall>();
@@ -58,7 +60,7 @@ export function PilotFrame({ view, projectId, record, post }: {
       channel.current?.close();
       channel.current = null;
     };
-  }, [projectId, view.pluginId, view.revision, view.slot, view.contribution, record?.id]);
+  }, [machineId, projectId, view.pluginId, view.revision, view.slot, view.contribution, record?.id]);
 
   async function decide(allow: boolean) {
     if (!pending || busy) return;
@@ -78,7 +80,7 @@ export function PilotFrame({ view, projectId, record, post }: {
 
   return <div className="plugin-frame">
     <PluginSandboxFrame frameRef={frame} className="pilot-frame" title={view.title}
-      url={`${pilotFrameOrigin}/${view.pluginId}/${view.revision}/${view.entry}`} />
+      url={`${pilotFrameOrigin}/${machineId}/${view.pluginId}/${view.revision}/${view.entry}`} />
     {pending && <div className="actions">
       <span>{view.title} 要執行 {pending.call.command}</span>
       <button disabled={busy} onClick={() => void decide(true)}>允許</button>

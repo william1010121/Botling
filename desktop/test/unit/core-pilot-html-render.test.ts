@@ -10,8 +10,9 @@ import { allowPilotResource, pilotHtmlRequest, servePilotHtml } from "../../src/
 import { HtmlRenders } from "../../src/renderer/pilot/html-render";
 
 const ref = { id: "a".repeat(64), title: "Experiment <chart>" };
+const machineId = "lab";
 const projectId = "alpha";
-const url = `${pilotHtmlOrigin}/${projectId}/${ref.id}`;
+const url = `${pilotHtmlOrigin}/${machineId}/${projectId}/${ref.id}`;
 
 it("decodes bounded attachment refs on Chat and Thread without accepting sender URLs", () => {
   const snapshot = {
@@ -35,16 +36,20 @@ it("decodes bounded attachment refs on Chat and Thread without accepting sender 
 
 it("serves only canonical GETs with offline HTML response headers", async () => {
   const read = vi.fn(async () => ({ ok: true as const, bytes: Buffer.from("<svg></svg>") }));
+  const lookup = vi.fn((id: string) => id === machineId ? { html: read } : undefined);
   for (const bad of [
+    url.replace("/lab/", "/"), url.replace("/lab/", "/%6cab/"),
+    url.replace("/lab/", "/lab%2f/"), url.replace("/lab/", `/${"a".repeat(65)}/`),
     url.replace("/alpha/", "/%61lpha/"), url.replace("://visuals", "://other"), url + "#fragment",
     url + "?preview=1", url + "/extra", url.replace(ref.id, "constructor"),
   ]) {
     expect(pilotHtmlRequest(bad)).toBeUndefined();
-    expect((await servePilotHtml(new Request(bad), { html: read })).status).toBe(404);
+    expect((await servePilotHtml(new Request(bad), lookup)).status).toBe(404);
   }
-  expect((await servePilotHtml(new Request(url, { method: "POST" }), { html: read })).status).toBe(404);
-  expect(read).not.toHaveBeenCalled();
-  const result = await servePilotHtml(new Request(url), { html: read });
+  expect((await servePilotHtml(new Request(url, { method: "POST" }), lookup)).status).toBe(404);
+  expect(lookup).not.toHaveBeenCalled();
+  const result = await servePilotHtml(new Request(url), lookup);
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(machineId);
   expect(read).toHaveBeenCalledExactlyOnceWith(`/api/bots/${projectId}/html-renders/${ref.id}`);
   expect(await result.text()).toBe("<svg></svg>");
   expect(result.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
@@ -54,7 +59,10 @@ it("serves only canonical GETs with offline HTML response headers", async () => 
     "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:", "frame-ancestors botling-pilot://desktop",
   ]);
   expect((await servePilotHtml(new Request(url))).status).toBe(503);
-  expect((await servePilotHtml(new Request(url), { html: async () => ({ ok: false, status: 404 }) })).status).toBe(404);
+  expect((await servePilotHtml(new Request(url.replace("/lab/", "/unknown/")), lookup)).status).toBe(503);
+  expect(lookup).toHaveBeenLastCalledWith("unknown");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect((await servePilotHtml(new Request(url), () => ({ html: async () => ({ ok: false, status: 404 }) }))).status).toBe(404);
 });
 
 it("keeps Pilot resources on local schemes", () => {
@@ -83,7 +91,7 @@ it("mounts a sandboxed iframe and resizes only from that opaque frame", async ()
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(HtmlRenders, { projectId, renders: [ref] })));
+    await act(async () => root.render(createElement(HtmlRenders, { machineId, projectId, renders: [ref] })));
     const frame = host.querySelector("iframe")!;
     expect(frame.getAttribute("src")).toBe(url);
     expect(frame.title).toBe(ref.title);

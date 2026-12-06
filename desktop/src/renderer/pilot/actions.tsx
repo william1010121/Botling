@@ -1,8 +1,8 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import type { PilotBridge, PilotInput } from "../../contract/pilot";
 import type { PilotWrites } from "./model";
 
-export const PilotActions = createContext<{ post: PilotBridge["post"]; writes: PilotWrites } | null>(null);
+export const PilotActions = createContext<{ post: PilotBridge["post"]; writes: PilotWrites; machineId: string } | null>(null);
 
 export function usePilotActions() {
   const actions = useContext(PilotActions);
@@ -18,26 +18,24 @@ export function failure(status: number) {
   return status >= 500 ? "核心無法回應，請重試。" : `操作失敗（${status}）。`;
 }
 
+export function useDraft(key: string, fallback = "") {
+  const { writes } = usePilotActions();
+  const text = useSyncExternalStore(writes.listen, () => writes.draft(key) ?? fallback);
+  return [text, (value: string) => writes.setDraft(key, value, fallback)] as const;
+}
+
 export function useWrite(key: string) {
   const { writes } = usePilotActions();
-  const active = useRef(false);
-  const [busy, setBusy] = useState(false);
+  useSyncExternalStore(writes.listen, writes.revision);
   const [error, setError] = useState<number>();
   async function run(input: () => PilotInput) {
-    if (active.current) return;
-    active.current = true;
-    setBusy(true);
+    if (writes.busy(key)) return;
     setError(undefined);
-    try {
-      const result = await writes.run(key, input);
-      if (result && !result.ok) setError(result.status);
-      return result;
-    } finally {
-      active.current = false;
-      setBusy(false);
-    }
+    const result = await writes.run(key, input);
+    if (result && !result.ok) setError(result.status);
+    return result;
   }
-  return { busy, error, run, pending: writes.pending(key) };
+  return { busy: writes.busy(key), error, run, pending: writes.pending(key) };
 }
 
 export function ErrorText({ status }: { status?: number }) {

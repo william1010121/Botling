@@ -1,11 +1,10 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { surfaceThread, type SurfaceRoute } from "../../contract/pilot-surfaces";
-import { ErrorText, useWrite } from "./actions";
-import { HtmlRenders } from "./html-render";
+import { ErrorText, useDraft, usePilotActions, useWrite } from "./actions";
 import { History, MessageText } from "./chat";
+import { HtmlRenders } from "./html-render";
 import { pageCursor, routeHash, useSurfacePages, type SurfaceConnection } from "./surface-data";
 
-const drafts = new Map<string, string>();
 export const jobLabel = {
   queued: "等待中", running: "執行中", completed: "已完成", interrupted: "已取消", failed: "執行失敗",
 };
@@ -13,13 +12,14 @@ export const jobLabel = {
 export function ThreadDrawer({ route, title, connection, close }: {
   route: SurfaceRoute; title: string; connection: SurfaceConnection; close(): void;
 }) {
+  const { machineId } = usePilotActions();
   const key = routeHash(route);
   const { projectId, surfaceId, entityId } = route;
   const request = useCallback((before?: number) => ({
     type: "surfaceThread" as const, id: projectId, target: { surfaceId, entityId }, before,
   }), [projectId, surfaceId, entityId]);
   const page = useSurfacePages(surfaceThread, request, pageCursor<number>, connection);
-  const [draft, setDraft] = useState(() => drafts.get(key) ?? "");
+  const [draft, setDraft] = useDraft("thread:" + key);
   const [composing, setComposing] = useState(false);
   const write = useWrite("thread:" + key);
   const pending = write.pending?.type === "surfaceSend" ? write.pending : undefined;
@@ -34,10 +34,7 @@ export function ThreadDrawer({ route, title, connection, close }: {
     const result = await write.run(() => ({
       type: "surfaceSend", id: projectId, target: { surfaceId, entityId }, requestId: crypto.randomUUID(), text: body,
     }));
-    if (result?.ok) {
-      drafts.delete(key);
-      setDraft("");
-    }
+    if (result?.ok) setDraft("");
     if (result?.ok || result?.status === 409 || result?.status === 403) page.retry();
   }
 
@@ -55,7 +52,7 @@ export function ThreadDrawer({ route, title, connection, close }: {
         <article className="user">{row.text}</article>
         {(row.reply || !!row.htmlRenders?.length) && <article>
           {row.reply && <MessageText row={{ id: row.sequence, text: row.reply, role: "coordinator" }} />}
-          <HtmlRenders projectId={projectId} renders={row.htmlRenders} />
+          <HtmlRenders machineId={machineId} projectId={projectId} renders={row.htmlRenders} />
         </article>}
         {(row.status !== "completed" || !row.reply) &&
           <small>{row.exitPending ? "等待引擎退出" : jobLabel[row.status]}</small>}
@@ -66,11 +63,7 @@ export function ThreadDrawer({ route, title, connection, close }: {
     {current?.execution === "available" && <form className="composer" onSubmit={send}>
       <textarea rows={2} maxLength={8192} aria-label="Surface 訊息" placeholder="傳訊息給這個 Surface 的主 Bot"
         readOnly={write.busy || !!pending} value={body} onCompositionStart={() => setComposing(true)}
-        onCompositionEnd={() => setComposing(false)} onChange={(event) => {
-          setDraft(event.target.value);
-          if (event.target.value) drafts.set(key, event.target.value);
-          else drafts.delete(key);
-        }} />
+        onCompositionEnd={() => setComposing(false)} onChange={(event) => setDraft(event.target.value)} />
       <div className="actions"><button disabled={!writable || write.busy || composing || !body.trim()}>
         {pending ? "重試" : "送出"}
       </button></div>

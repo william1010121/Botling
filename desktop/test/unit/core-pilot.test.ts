@@ -104,20 +104,20 @@ it("limits requests and subscriptions to the pilot window's current top frame", 
   const sender = { id: 17, mainFrame: frame };
   const post = vi.fn(async () => ({ ok: true as const, value: [] }));
   const connect = vi.fn();
-  const ipc = pilotIpc(17, { post }, connect);
+  const ipc = pilotIpc(17, { post, connect, inventory: { machines: [{ id: "local", label: "Local" }], defaultMachine: "local" } });
   for (const bad of [
     { sender, senderFrame: null },
     { sender, senderFrame: { ...frame } },
     { sender: { id: 99, mainFrame: frame }, senderFrame: frame },
     { sender: { id: 17, mainFrame: { url: pilotPage + "-other" } }, senderFrame: { url: pilotPage + "-other" } },
   ]) {
-    await expect(ipc.post(bad, { type: "bots" })).resolves.toEqual({ ok: false, status: 403 });
-    expect(() => ipc.connect(bad)).toThrow();
+    await expect(ipc.post(bad, { input: { type: "bots" } })).resolves.toEqual({ ok: false, status: 403 });
+    expect(() => ipc.connect(bad, {})).toThrow();
   }
   expect(post).not.toHaveBeenCalled();
   expect(connect).not.toHaveBeenCalled();
-  await expect(ipc.post({ sender, senderFrame: frame }, { type: "bots" })).resolves.toMatchObject({ ok: true });
-  ipc.connect({ sender, senderFrame: frame });
+  await expect(ipc.post({ sender, senderFrame: frame }, { input: { type: "bots" } })).resolves.toMatchObject({ ok: true });
+  ipc.connect({ sender, senderFrame: frame }, {});
   expect(connect).toHaveBeenCalledTimes(1);
 });
 
@@ -326,7 +326,7 @@ it("replays the same message body after losing a reply and refreshes the selecte
   const model = new PilotModel({
     post: (input) => client.post(input),
     subscribe(listener) { receive = listener; return () => undefined; },
-    connect: async () => client.subscribe((event) => receive(event)),
+    connect: async () => client.subscribe((event) => receive({ ...event, machineId: "local" })),
   });
   const writes = new PilotWrites(model);
   model.connect();
@@ -390,7 +390,7 @@ it("does not apply a snapshot from an earlier project selection", async () => {
       return { ok: true, value: { ...snapshot(), project: next } };
     },
     subscribe(listener) { receive = listener; return () => undefined; },
-    connect: async () => receive({ type: "ready" }),
+    connect: async () => receive({ type: "ready", machineId: "local" }),
   });
   const selected: string[] = [];
   model.listen(() => {
