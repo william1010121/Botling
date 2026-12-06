@@ -4,6 +4,10 @@ import { z } from "zod";
 export const pilotId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const sqliteText = (max: number) => z.string().min(1).max(max).refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
 const text = sqliteText(8192);
+export const pilotMachineRequest = z.strictObject({ machineId: pilotId.default("local") });
+export type PilotMachine = { id: string; label: string };
+export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string };
+
 export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 export const pilotEngines = ["mock", "claude", "codex", "agy"] as const;
 const decision = z.discriminatedUnion("kind", [
@@ -61,6 +65,7 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
 ]);
 
+export const pilotPostRequest = pilotMachineRequest.extend({ input: pilotInput });
 export type PilotInput = z.infer<typeof pilotInput>;
 export type PilotResult = { ok: true; value: unknown } | { ok: false; status: number };
 
@@ -115,8 +120,11 @@ export type PilotEvent =
   | { type: "offline" | "refresh" | "plugins" }
   | { type: "changed"; projectIds: string[] };
 
+export type PilotMachineEvent = PilotEvent & { machineId: string };
+
 export interface PilotBridge {
-  post(input: PilotInput): Promise<PilotResult>;
-  subscribe(listener: (event: PilotEvent) => void): () => void;
-  connect(): Promise<void>;
+  post(input: PilotInput, machineId?: string): Promise<PilotResult>;
+  subscribe(listener: (event: PilotMachineEvent) => void): () => void;
+  connect(machineId?: string): Promise<void>;
+  machines(): Promise<PilotMachines>;
 }

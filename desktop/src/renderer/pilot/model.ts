@@ -1,5 +1,5 @@
 import {
-  pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotEvent, type PilotInput,
+  pilotBots, pilotPlugins, pilotSnapshot, type PilotBridge, type PilotMachineEvent, type PilotInput,
   type PilotAttachment, type PilotFrameRecord, type PilotMessage, type PilotResult, type PilotSnapshot,
 } from "../../contract/pilot";
 import type { z } from "zod";
@@ -29,7 +29,7 @@ export class PilotModel {
   #pluginsDirty = false;
   #historyBusy = false;
 
-  constructor(private readonly bridge: PilotBridge) {}
+  constructor(private readonly bridge: Pick<PilotBridge, "connect" | "post" | "subscribe">, readonly machineId = "local") {}
 
   get = () => this.#view;
   listen = (listener: () => void) => {
@@ -39,7 +39,7 @@ export class PilotModel {
 
   connect(): () => void {
     const stop = this.bridge.subscribe(this.#onEvent);
-    void this.bridge.connect().catch(() => this.#onEvent({ type: "offline" }));
+    void this.bridge.connect(this.machineId).catch(() => this.#onEvent({ type: "offline", machineId: this.machineId }));
     return stop;
   }
 
@@ -48,7 +48,8 @@ export class PilotModel {
     for (const listener of this.#listeners) listener();
   }
 
-  #onEvent = (event: PilotEvent) => {
+  #onEvent = (event: PilotMachineEvent) => {
+    if (event.machineId !== this.machineId) return;
     if (event.type === "offline") {
       this.#revision++;
       this.#set({ online: false, plugins: [] });
@@ -68,7 +69,7 @@ export class PilotModel {
   }
 
   async post(input: PilotInput): Promise<PilotResult> {
-    try { return await this.bridge.post(input); }
+    try { return await this.bridge.post(input, this.machineId); }
     catch { return { ok: false, status: 503 }; }
   }
 
@@ -152,8 +153,32 @@ export class PilotModel {
 }
 
 export class PilotWrites {
+  #drafts = new Map<string, string>();
   #pending = new Map<string, PilotInput>();
   #busy = new Set<string>();
+  #listeners = new Set<() => void>();
+  #revision = 0;
+
+  revision = () => this.#revision;
+  listen = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  };
+
+  #notify() {
+    this.#revision++;
+    for (const listener of this.#listeners) listener();
+  }
+
+  draft(key: string) { return this.#drafts.get(key); }
+
+  setDraft(key: string, value: string, fallback: string) {
+    if (value === fallback) this.#drafts.delete(key);
+    else this.#drafts.set(key, value);
+    this.#notify();
+  }
+
+  busy(key: string) { return this.#busy.has(key); }
 
   constructor(private readonly model: Pick<PilotModel, "post" | "refresh"> & Partial<Pick<PilotModel, "refreshSurfaces">>) {}
 
@@ -164,6 +189,7 @@ export class PilotWrites {
     const command = this.#pending.get(key) ?? input();
     this.#pending.set(key, command);
     this.#busy.add(key);
+    this.#notify();
     try {
       const result = await this.model.post(command);
       if (result.ok || (result.status >= 400 && result.status < 500)) this.#pending.delete(key);
@@ -174,6 +200,7 @@ export class PilotWrites {
       return result;
     } finally {
       this.#busy.delete(key);
+      this.#notify();
     }
   }
 }

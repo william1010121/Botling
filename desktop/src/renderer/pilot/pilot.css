@@ -17,6 +17,7 @@ button, input, textarea, select {
 button:disabled { opacity: .5; }
 button:not(:disabled), select { cursor: pointer; }
 textarea { width: 100%; resize: vertical; }
+.machine-picker { width: 100%; margin-bottom: 6px; }
 .project-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .project-picker select { flex: 1; }
 .project-picker input { width: 100%; margin-bottom: 6px; }

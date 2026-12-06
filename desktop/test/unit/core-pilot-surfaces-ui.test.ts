@@ -103,7 +103,7 @@ it("refreshes surface readers only for the selected project's invalidations and 
   let emit: (event: PilotEvent) => void = () => {};
   const model = new PilotModel({
     post: async () => good([]),
-    subscribe(fn) { emit = fn; return () => {}; },
+    subscribe(fn) { emit = (event) => fn({ ...event, machineId: "local" }); return () => {}; },
     connect: async () => {},
   });
   const stop = model.connect();

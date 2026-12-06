@@ -76,9 +76,12 @@ async function fixture({ forwarded = false, supported = true } = {}) {
   const status = await new Promise((resolve) => socket.subscribe(resolve));
   const main = { url: pilotPage + "#project=project&surface=research-os&entity=alpha" };
   const sender = { id: 1, mainFrame: main };
-  const ipc = pilotIpc(1, socket, () => {});
+  const ipc = pilotIpc(1, {
+    post: (_id, input) => socket.post(input), connect: () => {},
+    inventory: { machines: [{ id: "local", label: "Local" }], defaultMachine: "local" },
+  });
   return { calls, reply: (value: unknown) => { reply = value; }, status,
-    post: (input: unknown) => ipc.post({ sender, senderFrame: main }, input), ipc, sender };
+    post: (input: unknown) => ipc.post({ sender, senderFrame: main }, { input }), ipc, sender };
 }
 
 it("allows the owner deep link, isolates entity threads, and refuses malformed URLs and inputs", async () => {
@@ -95,11 +98,11 @@ it("allows the owner deep link, isolates entity threads, and refuses malformed U
     { ...read, target: { ...target, surfaceId: "research-os/../chat" } },
     { ...read, path: "/api/bots/other" },
   ]) await expect(post(bad)).resolves.toEqual({ ok: false, status: 400 });
-  await expect(ipc.post({ sender, senderFrame: { url: sender.mainFrame.url } }, read))
+  await expect(ipc.post({ sender, senderFrame: { url: sender.mainFrame.url } }, { input: read }))
     .resolves.toEqual({ ok: false, status: 403 });
   for (const url of [pilotPage + "?query#anything", pilotPage + "-other#anything"]) {
     const wrong = { url };
-    await expect(ipc.post({ sender: { id: 1, mainFrame: wrong }, senderFrame: wrong }, read))
+    await expect(ipc.post({ sender: { id: 1, mainFrame: wrong }, senderFrame: wrong }, { input: read }))
       .resolves.toEqual({ ok: false, status: 403 });
   }
   expect(calls).toHaveLength(2);

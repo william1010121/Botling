@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { duelData, duelReceipt, duelSurface, type SurfaceEntity } from "../../contract/pilot-surfaces";
 import type { PilotTarget } from "../../contract/pilot";
-import { ErrorText, useWrite } from "./actions";
+import { ErrorText, useDraft, useWrite } from "./actions";
 import { MessageText } from "./chat";
 import { SourceLink } from "./event-center";
 import { jobLabel } from "./thread";
@@ -10,9 +10,10 @@ export function DuelCreate({ projectId, enabled, chatMessageId, initialBrief = "
   projectId: string; enabled: boolean; chatMessageId?: number; initialBrief?: string;
   created(target: PilotTarget): void;
 }) {
-  const [title, setTitle] = useState("");
-  const [brief, setBrief] = useState(initialBrief.slice(0, 2048));
-  const write = useWrite(`duel-create:${projectId}:${chatMessageId ?? ""}`);
+  const key = `duel-create:${projectId}:${chatMessageId ?? ""}`;
+  const [title, setTitle] = useDraft(key + ":title");
+  const [brief, setBrief] = useDraft(key + ":brief", initialBrief.slice(0, 2048));
+  const write = useWrite(key);
   const pending = write.pending?.type === "duelCreate" ? write.pending : undefined;
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -25,7 +26,7 @@ export function DuelCreate({ projectId, enabled, chatMessageId, initialBrief = "
     const receipt = duelReceipt.safeParse(result.value);
     if (receipt.success) {
       setTitle("");
-      setBrief("");
+      setBrief(initialBrief.slice(0, 2048));
       created(receipt.data.target);
     }
   }

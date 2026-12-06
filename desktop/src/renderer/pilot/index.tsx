@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { pilotEngines, type PilotApproval, type PilotBridge } from "../../contract/pilot";
+import { pilotEngines, type PilotApproval, type PilotBridge, type PilotMachines } from "../../contract/pilot";
 import { pilotOrigin } from "../../contract/pilot-wire";
 import { History, MessageText } from "./chat";
 import { PilotFrameRecordView } from "./frames";
 import { PilotModel, PilotWrites } from "./model";
-import { ErrorText, failure, PilotActions, useWrite } from "./actions";
+import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
 import type { SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
 import { SurfaceShell } from "./shell";
@@ -15,13 +15,21 @@ declare global {
   interface Window { pilot: PilotBridge }
 }
 
-const model = new PilotModel(window.pilot);
-const writes = new PilotWrites(model);
-const drafts = new Map<string, string>();
-const postFrame: PilotBridge["post"] = (input) => model.post(input);
+function hashMachine() { return new URLSearchParams(location.hash.slice(1)).get("machine"); }
 
-function CreateProject({ online }: { online: boolean }) {
-  const [name, setName] = useState("");
+function machineFromHash({ machines, defaultMachine }: PilotMachines) {
+  const id = hashMachine();
+  return machines.find((machine) => machine.id === id)?.id ?? defaultMachine;
+}
+
+function machineHash(machineId: string, inventory: PilotMachines, route?: SurfaceRoute) {
+  const params = new URLSearchParams(route ? routeHash(route).slice(1) : "");
+  if (inventory.machines.length > 1 || machineId !== inventory.defaultMachine) params.set("machine", machineId);
+  return params.size ? "#" + params.toString() : "";
+}
+
+function CreateProject({ online, model }: { online: boolean; model: PilotModel }) {
+  const [name, setName] = useDraft("create");
   const [open, setOpen] = useState(false);
   const write = useWrite("create");
   const pending = write.pending?.type === "create" ? write.pending : undefined;
@@ -45,17 +53,14 @@ function CreateProject({ online }: { online: boolean }) {
   </>;
 }
 
-function Composer({ id, online, dispatch = false }: { id: string; online: boolean; dispatch?: boolean }) {
+function Composer({ id, online, dispatch = false }: {
+  id: string; online: boolean; dispatch?: boolean;
+}) {
   const draftKey = (dispatch ? "dispatch:" : "send:") + id;
-  const [text, updateText] = useState(() => drafts.get(draftKey) ?? "");
+  const [text, setText] = useDraft(draftKey);
   const [composing, setComposing] = useState(false);
-  function setText(value: string) {
-    if (value) drafts.set(draftKey, value);
-    else drafts.delete(draftKey);
-    updateText(value);
-  }
   const [engine, setEngine] = useState<(typeof pilotEngines)[number]>("mock");
-  const write = useWrite((dispatch ? "dispatch:" : "send:") + id);
+  const write = useWrite(draftKey);
   const pending = write.pending;
   const body = pending?.type === "send" ? pending.text : pending?.type === "dispatch" ? pending.task : text;
   async function submit(event: FormEvent) {
@@ -85,7 +90,7 @@ function Composer({ id, online, dispatch = false }: { id: string; online: boolea
 }
 
 function Approval({ card, enabled }: { card: PilotApproval; enabled: boolean }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`approval:${card.id}:${card.version}`);
   const write = useWrite(`approval:${card.id}:${card.version}`);
   const pending = write.pending?.type === "decide" ? write.pending.decision : undefined;
   const decide = (choice: "allow" | "deny") => write.run(() => ({
@@ -119,14 +124,18 @@ function StopTurn({ projectId, messageId, enabled }: { projectId: string; messag
   </>;
 }
 
-function Pilot() {
-  const [path, setPath] = useState(() => readRoute(location.hash));
+function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane & {
+  inventory: PilotMachines; switchMachine: (id: string) => void;
+}) {
+  const { machineId } = model;
+  const [path, setPath] = useState<SurfaceRoute>();
   const navigate = useCallback((route: SurfaceRoute) => {
-    const hash = routeHash(route);
+    if (machineFromHash(inventory) !== machineId) return;
+    const hash = machineHash(machineId, inventory, route);
     if (location.hash !== hash) window.history.pushState(null, "", hash);
     setPath(route);
     model.select(route.projectId);
-  }, []);
+  }, [inventory, machineId, model]);
   const [duelSource, setDuelSource] = useState<number>();
 
   const [reloadState, setReloadState] = useState("");
@@ -152,18 +161,18 @@ function Pilot() {
   useEffect(() => {
     document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     const fromLocation = () => {
-      const route = readRoute(location.hash);
+      if (machineFromHash(inventory) !== machineId) return;
+      const id = hashMachine();
+      const route = id === null || id === machineId ? readRoute(location.hash) : undefined;
       setPath(route);
       if (route) model.select(route.projectId);
     };
     fromLocation();
     window.addEventListener("hashchange", fromLocation);
-    const stop = model.connect();
     return () => {
-      stop();
       window.removeEventListener("hashchange", fromLocation);
     };
-  }, []);
+  }, [inventory, machineId, model]);
   const { online, selected, bots, history, snapshot, before, plugins, error, olderCards, olderAttachments, surfaces, surfaceRevision } = useSyncExternalStore(model.listen, model.get);
   const messages = [...new Map([...history, ...(snapshot?.messages ?? [])].map((row) => [row.id, row])).values()]
     .sort((a, b) => a.id - b.id);
@@ -173,14 +182,18 @@ function Pilot() {
     .map((file) => [`${file.messageId}:${file.id}`, file])).values()];
   const turn = snapshot?.coordinator;
   const live = turn?.live;
-  return <PilotActions.Provider value={{ writes, post: postFrame }}>
+  return <PilotActions.Provider value={{ writes, post: postFrame, machineId }}>
     <aside>
+      {inventory.machines.length > 1 && <select className="machine-picker" aria-label="機器" title="切換機器"
+        value={machineId} onChange={(event) => switchMachine(event.target.value)}>
+        {inventory.machines.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+      </select>}
       <div className="project-picker">
         <select aria-label="專案" value={selected ?? ""} onChange={(event) => { setDuelSource(undefined); navigate({ projectId: event.target.value, surfaceId: chatSurface }); }}>
           {!bots.length && <option value="">專案</option>}
           {bots.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <CreateProject online={online} />
+        <CreateProject online={online} model={model} />
       </div>
       <details><summary>外掛</summary>
         <button type="button" aria-label="重新載入外掛" title="重新載入外掛" disabled={!online || reloading}
@@ -210,7 +223,7 @@ function Pilot() {
               <MessageText row={row} />
               {attachments.filter(({ messageId }) => messageId === row.id).map((file) => file.sha256
                 ? <a key={file.id} download={file.name}
-                  href={`${pilotOrigin}/attachments/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>
+                  href={`${pilotOrigin}/attachments/${machineId}/${snapshot.project.id}/${file.messageId}/${file.id}`}>{file.name}</a>
                 : <small key={file.id}>{file.name}（附件未匯入）</small>)}
               {cards.filter(({ messageId }) => messageId === row.id).map((record) => <PilotFrameRecordView key={record.id}
                 record={record} plugins={plugins} projectId={snapshot.project.id} post={postFrame} />)}
@@ -252,4 +265,49 @@ function Pilot() {
   </PilotActions.Provider>;
 }
 
-createRoot(document.getElementById("root")!).render(<Pilot />);
+type PilotPane = {
+  model: PilotModel;
+  writes: PilotWrites;
+  postFrame: PilotBridge["post"];
+};
+
+function MachinePool({ inventory }: { inventory: PilotMachines }) {
+  const [selected, select] = useState(() => machineFromHash(inventory));
+  const [panes] = useState(() => new Map(inventory.machines.map(({ id }) => {
+    const model = new PilotModel(window.pilot, id);
+    const pane: PilotPane = { model, writes: new PilotWrites(model), postFrame: (input) => model.post(input) };
+    return [id, pane];
+  })));
+  const subscriptions = useRef(new Map<string, () => void>());
+  const pane = panes.get(selected)!;
+  useEffect(() => {
+    if (!subscriptions.current.has(selected)) subscriptions.current.set(selected, pane.model.connect());
+  }, [pane, selected]);
+  useEffect(() => {
+    const active = subscriptions.current;
+    const fromLocation = () => select(machineFromHash(inventory));
+    window.addEventListener("hashchange", fromLocation);
+    return () => {
+      window.removeEventListener("hashchange", fromLocation);
+      for (const stop of active.values()) stop();
+      active.clear();
+    };
+  }, [inventory]);
+
+  function switchMachine(id: string) {
+    const next = panes.get(id);
+    if (!next || id === selected) return;
+    const projectId = next.model.get().selected;
+    window.history.pushState(null, "", machineHash(id, inventory,
+      projectId ? { projectId, surfaceId: chatSurface } : undefined));
+    select(id);
+  }
+
+  return <Pilot key={selected} {...pane} inventory={inventory} switchMachine={switchMachine} />;
+}
+
+const root = createRoot(document.getElementById("root")!);
+void window.pilot.machines().then(
+  (inventory) => root.render(<MachinePool inventory={inventory} />),
+  () => root.render(<ErrorText status={503} />),
+);
