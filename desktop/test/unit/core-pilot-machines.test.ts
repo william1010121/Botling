@@ -10,7 +10,7 @@ import { servePilotAsset } from "../../src/main-v3/pilot/frame-assets";
 import { pilotIpc } from "../../src/main-v3/pilot/ipc";
 import { loadPilotMachines } from "../../src/main-v3/pilot/machines";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
-import { deferred } from "../kernel-driver";
+import { deferred, flush } from "../kernel-driver";
 
 it("loads only validated profile SSH targets and preserves the environment's original target", () => {
   const profile = mkdtempSync(join(tmpdir(), "pilot-machines-"));
@@ -30,9 +30,17 @@ it("loads only validated profile SSH targets and preserves the environment's ori
       { socket: "state/botling.sock" }, { socket: "/private/../state/botling.sock" },
       { socket: "/private/other.sock" }, { socket: "/private/a%25/botling.sock" },
       { port: 65536 }, { port: "022" }, { command: "sh" },
-    ]) expect([...load([{ ...machine, ...bad }]).keys()]).toEqual(["local"]);
+    ]) {
+      const registry = load([{ ...machine, ...bad }]);
+      expect([...registry.keys()]).toEqual(["local"]);
+      expect(registry.get("local")).toEqual({ id: "local", label: "本機" });
+    }
     expect([...load([machine, machine]).keys()]).toEqual(["local"]);
     expect(load([machine, { ...machine, id: "constructor" }]).has("constructor")).toBe(true);
+    const machines = Array.from({ length: 33 }, (_, index) => ({ ...machine, id: `lab-${index}` }));
+    const supported = machines.slice(0, 32);
+    expect([...load(supported).keys()]).toEqual(["local", ...supported.map(({ id }) => id)]);
+    expect([...load(machines).keys()]).toEqual(["local"]);
 
     const env = {
       BOTLING_CORE_V5_SSH_HOST: "old.example",
@@ -43,7 +51,7 @@ it("loads only validated profile SSH targets and preserves the environment's ori
     expect(registry.get(defaultMachine)?.target).toEqual({
       host: "old.example", port: "22", socket: env.BOTLING_CORE_V5_SSH_SOCKET,
     });
-    expect(registry.has("local")).toBe(true);
+    expect(registry.get("local")).toEqual({ id: "local", label: "本機" });
     const outside = join(profile, "other.json");
     writeFileSync(outside, JSON.stringify([machine]));
     rmSync(config);
@@ -167,7 +175,7 @@ it("routes identical project IDs and retries by machine and shuts down every ope
   const done = vi.fn();
   void shutdown.then(done);
   opening.resolve(true);
-  await opening.promise;
+  await flush();
   ipc.connect(event, { machineId: "lab" });
   expect(close.mock.calls).toEqual([["local"], ["lab"], ["waiting"]]);
   expect(stop.mock.calls).toEqual(close.mock.calls);
@@ -181,4 +189,42 @@ it("routes identical project IDs and retries by machine and shuts down every ope
   expect(done).toHaveBeenCalledOnce();
   releaseLab();
   releaseLocal();
+});
+
+it("waits for every stop and reuses the rejected shutdown promise when cleanup fails", async () => {
+  const stopFailure = deferred<void>();
+  const stopAfterCloseFailure = deferred<void>();
+  const stopLocal = vi.fn(() => stopFailure.promise);
+  const stopLab = vi.fn(() => stopAfterCloseFailure.promise);
+  const closeLocal = vi.fn();
+  const closeLab = vi.fn(() => { throw new Error("Client close failed"); });
+  const pool = pilotConnections((id) => ({
+    client: {
+      post: async () => ({ ok: true, value: [] }),
+      asset: async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+      attachment: async () => ({ ok: true, bytes: Buffer.alloc(0) }),
+      subscribe: vi.fn(),
+      close: id === "local" ? closeLocal : closeLab,
+    },
+    stop: id === "local" ? stopLocal : stopLab,
+  }), vi.fn());
+
+  pool.connect("local");
+  pool.connect("lab");
+  const shutdown = pool.close();
+  const settled = vi.fn();
+  void shutdown.then(settled, settled);
+  await flush();
+  expect(closeLocal).toHaveBeenCalledOnce();
+  expect(closeLab).toHaveBeenCalledOnce();
+  expect(stopLocal).toHaveBeenCalledOnce();
+  expect(stopLab).toHaveBeenCalledOnce();
+  expect(settled).not.toHaveBeenCalled();
+
+  stopFailure.reject(new Error("Stop failed"));
+  await flush();
+  expect(settled).not.toHaveBeenCalled();
+  stopAfterCloseFailure.resolve();
+  await expect(shutdown).rejects.toThrow("Pilot connection cleanup failed.");
+  expect(pool.close()).toBe(shutdown);
 });
