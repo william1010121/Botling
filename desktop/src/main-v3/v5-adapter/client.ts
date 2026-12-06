@@ -123,8 +123,9 @@ export class V5CoreClient implements CoreClientLike {
       now: () => new Date(this.clock.now()).toISOString(),
       nowMs: () => this.clock.now(),
     };
-    // Before the first snapshot the window holds no epoch: the snapshot carries the view, so nothing is told until then.
-    const tell = (event: Event) => { if (this.mirror.served) this.mirror.emit(event); };
+    // Before the first snapshot the window holds no epoch: the snapshot carries the view, so nothing is told until then;
+    // after `stop` a read that settles late tells nothing either.
+    const tell = (event: Event) => { if (!this.stopped && this.mirror.served) this.mirror.emit(event); };
     const doctorChanged = (doctor: DoctorView) => tell({ type: "doctor.updated", doctor });
     this.plugins = new PluginsBridge({ post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell });
     const store = options.store;

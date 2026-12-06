@@ -1040,6 +1040,26 @@ describe("V5CoreClient: plugins and settings bridges (Phase 2C)", () => {
     expect(again.ok && (again.result as { plugins: unknown }).plugins).toEqual(told[0]!.plugins);
   });
 
+  it("a plugin list that settles after stop tells nothing", async () => {
+    const t = setup(undefined, { bridges: { builtins: () => BUILTINS } });
+    let loaded: unknown = [{ pluginId: "report", revision: "r1" }];
+    t.core.answers.plugins = () => ({ ok: true, value: loaded });
+    t.client.start();
+    t.core.emit({ type: "ready" });
+    await settle();
+    await t.ask({ type: "chat.snapshot" });
+    let release!: () => void;
+    t.core.hold.plugins = new Promise<void>((done) => { release = done; });
+    loaded = [{ pluginId: "memory", revision: "r2" }];
+    t.core.emit({ type: "plugins" });
+    await settle();
+    expect(t.core.posts.filter((post) => post.type === "plugins")).toHaveLength(2);
+    await t.client.stop();
+    release();
+    await settle();
+    expect(ofType(t.events(), "plugins.updated")).toEqual([]);
+  });
+
   it("a plugin list Core v5 does not give keeps every built-in, each saying why it cannot run", async () => {
     const t = setup(undefined, { bridges: { builtins: () => BUILTINS } });
     t.core.answers.plugins = () => ({ ok: false, status: 503 });
@@ -1093,6 +1113,26 @@ describe("V5CoreClient: plugins and settings bridges (Phase 2C)", () => {
     expect(await t.ask({ type: "bot.settings", botId: "p1" })).toMatchObject({ ok: true, result: { model: "claude-opus-4-1", subagentEffort: "high" } });
   });
 
+  it("bot.configure keeps no choice for a bot that went away while Core v5 took its workers' change (CS-02)", async () => {
+    const store = new LocalStore(null, "en");
+    const t = await started(undefined, { store });
+    await t.ask({ type: "chat.snapshot" });
+    let release!: () => void;
+    t.core.hold.workerDefaults = new Promise<void>((done) => { release = done; });
+    const pending = t.ask({ type: "bot.configure", botId: "p1", model: "claude-opus-4-1", subagentModel: "claude-sonnet-4-5" });
+    await settle();
+    expect(t.core.posts.filter((post) => post.type === "workerDefaults")).toHaveLength(1);
+    // p1 goes away on Core v5 and the window hears of it while the change is still on its way.
+    t.core.snapshots.delete("p1");
+    t.core.emit({ type: "refresh" });
+    t.clock.advance(50);
+    await settle();
+    expect(ofType(t.events(), "bot.removed").map((event) => event.botId)).toEqual(["p1"]);
+    release();
+    expect(await pending).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(store.choicesOf("p1")).toEqual({});
+  });
+
   it("engineDefaults.applyAll writes the app's defaults into every bot's choices; a row whose heads change is told", async () => {
     const store = new LocalStore(null, "en");
     store.set({ key: "defaultEngines", value: ["claude", "codex"] });
@@ -1132,6 +1172,28 @@ describe("V5CoreClient: plugins and settings bridges (Phase 2C)", () => {
     // A window given no Skills service says so instead of an empty list.
     const bare = await started();
     expect(await bare.ask({ type: "skills.view" })).toMatchObject({ ok: false, error: { code: "internal", message: expect.stringContaining("not set up") } });
+  });
+});
+
+describe("local store: new bots' jobs", () => {
+  it("never reads a job from a prototype key, refuses an id Core v5 would not take, and clips a job to 4,000 characters on disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "v5-jobs-"));
+    try {
+      const store = new LocalStore(localStoreFiles(dir), "en");
+      expect(store.jobOf("constructor")).toBeNull();
+      expect(store.jobOf("__proto__")).toBeNull();
+      expect(store.jobOf("toString")).toBeNull();
+      expect(() => store.keepJob("../bad", "x")).toThrow();
+      expect(store.jobOf("../bad")).toBeNull();
+      store.keepJob("B1", "x".repeat(4_001));
+      expect(store.jobOf("B1")).toHaveLength(4_000);
+      const again = new LocalStore(localStoreFiles(dir), "en");
+      expect(again.jobOf("B1")).toHaveLength(4_000);
+      expect(again.jobOf("constructor")).toBeNull();
+      expect(Object.keys(JSON.parse(readFileSync(join(dir, "bot-jobs.json"), "utf8")) as object)).toEqual(["B1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
