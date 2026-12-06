@@ -1,0 +1,253 @@
+import { ChildProcess } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, expect, it, vi } from "vitest";
+import { pilotOrigin, pilotPage } from "../../src/contract/pilot-wire";
+import { localPilotConnection, pilotConnections } from "../../src/main-v3/pilot/connections";
+import { pilotIpc } from "../../src/main-v3/pilot/ipc";
+import { pilotShellAssets } from "../../src/main-v3/pilot/overrides";
+import { deferred, flush } from "../kernel-driver";
+
+const mocks = vi.hoisted(() => ({
+  spawn: vi.fn<typeof import("node:child_process").spawn>(),
+  groupAlive: vi.fn<(pid: number) => boolean>(),
+  signalGroup: vi.fn(),
+}));
+vi.mock("node:child_process", async (load) => ({
+  ...await load<typeof import("node:child_process")>(), spawn: mocks.spawn,
+}));
+vi.mock("../../src/core/process/kill-tree", () => ({ groupAlive: mocks.groupAlive, signalGroup: mocks.signalGroup }));
+const { sidecarSpec, startSidecar } = await import("../../src/main-v3/pilot/sidecar");
+
+const dirs: string[] = [];
+function fixture() {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "pilot-hot-")));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  vi.useRealTimers();
+  mocks.spawn.mockReset();
+  mocks.groupAlive.mockReset();
+  mocks.signalGroup.mockReset();
+});
+
+it("loads only a complete private shell override behind the exact bundled CSP", async () => {
+  const profile = fixture();
+  const bundled = join(profile, "bundled");
+  const override = join(profile, "pilot-overrides");
+  mkdirSync(bundled);
+  mkdirSync(override, { mode: 0o700 });
+  for (const file of ["index.html", "index.js", "index.css"]) writeFileSync(join(bundled, file), "bundle " + file);
+  for (const file of ["index.html", "pilot.js", "pilot.css", "secret"]) writeFileSync(join(override, file), "override " + file, { mode: 0o600 });
+  const response = (url: string, method = "GET") => assets.serve(new Request(url, { method }));
+  const bundle = await pilotShellAssets(bundled).serve(new Request(pilotPage));
+  const assets = pilotShellAssets(bundled, override);
+  const page = await response(pilotPage);
+  expect(await page?.text()).toBe("override index.html");
+  expect(page?.headers.get("Content-Security-Policy")).toBe(bundle?.headers.get("Content-Security-Policy"));
+  expect(page?.headers.get("Content-Security-Policy")).toBe([
+    "default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'", "form-action 'none'",
+    "frame-ancestors 'none'", "frame-src botling-pilot-frame: botling-pilot-html:",
+  ].join("; "));
+  expect(await (await response(pilotOrigin + "/index.js"))?.text()).toBe("override pilot.js");
+  expect(await (await response(pilotOrigin + "/index.css"))?.text()).toBe("override pilot.css");
+  for (const path of ["/secret", "/pilot.js", "/../secret", "/%2e%2e%2findex.js", "/index.js?other", "/index.html/"]) {
+    expect(await response(pilotOrigin + path)).toBeUndefined();
+  }
+  expect(await response(pilotPage, "POST")).toBeUndefined();
+
+  chmodSync(override, 0o755);
+  assets.refresh();
+  expect(await (await response(pilotPage))?.text()).toBe("bundle index.html");
+  chmodSync(override, 0o700);
+  rmSync(join(override, "pilot.js"));
+  symlinkSync(join(bundled, "index.js"), join(override, "pilot.js"));
+  assets.refresh();
+  expect(await (await response(pilotPage))?.text()).toBe("bundle index.html");
+
+  const valid = join(profile, "valid");
+  mkdirSync(valid, { mode: 0o700 });
+  for (const file of ["index.html", "pilot.js", "pilot.css"]) writeFileSync(join(valid, file), "override " + file, { mode: 0o600 });
+  rmSync(override, { recursive: true });
+  symlinkSync(valid, override);
+  assets.refresh();
+  expect(await (await response(pilotPage))?.text()).toBe("bundle index.html");
+});
+
+it("chooses a validated local Core entry point and otherwise uses the packaged or development runtime", () => {
+  const profile = fixture();
+  const override = join(profile, "core-override");
+  const src = join(override, "src");
+  const entry = join(src, "daemon.ts");
+  const locations = { profile, state: profile, workspace: profile };
+  const env = { BOTLING_CORE_V5_ROOT: join(profile, "dev") };
+  const bundled = join(profile, "bundled");
+  const node = join(bundled, "bin", "node");
+  const packaged = () => sidecarSpec(env, bundled, locations, node);
+  const dev = () => sidecarSpec(env, bundled, locations);
+
+  expect(packaged().args[0]).toBe(join(bundled, "src", "daemon.ts"));
+  expect(dev().args[0]).toBe(join(profile, "dev", "src", "daemon.ts"));
+  mkdirSync(override, { mode: 0o700 });
+  mkdirSync(src, { mode: 0o700 });
+  writeFileSync(entry, "", { mode: 0o600 });
+  expect(packaged()).toMatchObject({ program: node, args: [entry, "--desktop"] });
+  expect(dev().args[0]).toBe(entry);
+
+  chmodSync(override, 0o755);
+  expect(packaged().args[0]).toBe(join(bundled, "src", "daemon.ts"));
+  chmodSync(override, 0o700);
+  chmodSync(entry, 0o666);
+  expect(packaged().args[0]).toBe(join(bundled, "src", "daemon.ts"));
+  rmSync(src, { recursive: true });
+  const outside = join(profile, "other");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "daemon.ts"), "");
+  symlinkSync(outside, src);
+  expect(packaged().args[0]).toBe(join(bundled, "src", "daemon.ts"));
+});
+
+function socket() {
+  return {
+    post: vi.fn(), asset: vi.fn(), html: vi.fn(), attachment: vi.fn(), close: vi.fn(), subscribe: vi.fn(),
+  };
+}
+
+const frame = { url: pilotPage };
+const owner = { sender: { id: 1, mainFrame: frame }, senderFrame: frame };
+const inventory = { machines: [{ id: "local", label: "Local" }], defaultMachine: "local" };
+
+function wiredUpdates(pool: ReturnType<typeof pilotConnections>) {
+  const updates = {
+    reloadUi: vi.fn(), restartCore: pool.restartLocalSidecar, close: vi.fn(pool.close), relaunch: vi.fn(), exit: vi.fn(),
+  };
+  const ipc = pilotIpc(1, { connect: pool.connect, post: vi.fn(), inventory, updates });
+  return { ipc, updates };
+}
+
+it("reloads only the owner UI and leaves the same sidecar and socket subscribed", async () => {
+  const client = socket();
+  const stop = vi.fn(async () => {});
+  const start = vi.fn(() => ({ stop, ready: Promise.resolve(true) }));
+  const pool = pilotConnections(() => localPilotConnection(client, start), vi.fn());
+  const { ipc, updates } = wiredUpdates(pool);
+  pool.connect("local");
+  await flush();
+
+  const child = { ...owner, senderFrame: { ...frame } };
+  expect(() => ipc.reloadUi(child)).toThrow();
+  await expect(ipc.restartCore(child)).rejects.toThrow();
+  ipc.reloadUi(owner);
+  expect(updates.reloadUi).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  expect(client.close).not.toHaveBeenCalled();
+  expect(client.subscribe).toHaveBeenCalledOnce();
+  expect(pool.get("local")).toBe(client);
+  await pool.close();
+});
+
+it("coalesces core restarts until both the old leader and its process group are gone", async () => {
+  vi.useFakeTimers();
+  const client = socket();
+  const child = Object.assign(new ChildProcess(), {
+    pid: 41001, stdin: new PassThrough(), stdout: new PassThrough(),
+  });
+  const replacement = Object.assign(new ChildProcess(), {
+    pid: 41002, stdin: new PassThrough(), stdout: new PassThrough(),
+  });
+  mocks.spawn.mockReturnValueOnce(child).mockReturnValueOnce(replacement);
+  mocks.groupAlive.mockReturnValue(true);
+  const spec = sidecarSpec({}, "/core", { state: "/state", workspace: "/workspace" });
+  const pool = pilotConnections(() => localPilotConnection(client, () => startSidecar(spec)), vi.fn());
+  pool.connect("local");
+  child.stdout.write("Botling core listening on Unix socket\n");
+  const first = pool.restartLocalSidecar(() => true);
+  const duplicate = pool.restartLocalSidecar(() => true);
+  expect(first).toBe(duplicate);
+
+  await vi.advanceTimersByTimeAsync(20);
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+  Object.assign(child, { exitCode: 0 });
+  child.emit("exit", 0, null);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(mocks.groupAlive).toHaveBeenCalledWith(child.pid);
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+
+  mocks.groupAlive.mockReturnValue(false);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(mocks.spawn).toHaveBeenCalledTimes(2);
+  expect(mocks.spawn).toHaveBeenLastCalledWith(spec.program, spec.args, expect.objectContaining({ detached: true }));
+  replacement.stdout.write("Botling core listening on Unix socket\n");
+  await first;
+  expect(client.subscribe).toHaveBeenCalledOnce();
+  expect(client.close).not.toHaveBeenCalled();
+  expect(pool.get("local")).toBe(client);
+  Object.assign(replacement, { exitCode: 0 });
+  replacement.emit("exit", 0, null);
+  await pool.close();
+});
+
+it("refuses a core replacement if its IPC owner changes during retirement", async () => {
+  const retiring = deferred<void>();
+  const start = vi.fn(() => ({ stop: () => retiring.promise, ready: Promise.resolve(true) }));
+  const pool = pilotConnections(() => localPilotConnection(socket(), start), vi.fn());
+  const { ipc } = wiredUpdates(pool);
+  const original = { url: pilotPage };
+  const event = { sender: { id: 1, mainFrame: original }, senderFrame: original };
+  pool.connect("local");
+  const replacing = ipc.restartCore(event);
+  event.sender.mainFrame = { url: pilotPage };
+  retiring.resolve();
+  await expect(replacing).rejects.toThrow();
+  expect(start).toHaveBeenCalledOnce();
+  await pool.close();
+});
+
+it("closes the pool before relaunch and exit, and never restarts on a non-owner frame", async () => {
+  const closing = deferred<void>();
+  const pool = pilotConnections(() => ({ client: socket(), stop: () => closing.promise }), vi.fn());
+  const { ipc, updates } = wiredUpdates(pool);
+  pool.connect("local");
+  const wrongUrl = { url: pilotOrigin + "/settings" };
+  for (const refused of [
+    { ...owner, senderFrame: null },
+    { ...owner, senderFrame: { ...frame } },
+    { ...owner, sender: { ...owner.sender, id: 2 } },
+    { sender: { id: 1, mainFrame: wrongUrl }, senderFrame: wrongUrl },
+  ]) await expect(ipc.restartApp(refused)).rejects.toThrow();
+  expect(updates.close).not.toHaveBeenCalled();
+  const restart = ipc.restartApp(owner);
+  const repeated = ipc.restartApp(owner);
+  expect(updates.close).toHaveBeenCalledOnce();
+  expect(updates.relaunch).not.toHaveBeenCalled();
+  expect(updates.exit).not.toHaveBeenCalled();
+  closing.resolve();
+  await Promise.all([restart, repeated]);
+  expect(updates.relaunch).toHaveBeenCalledOnce();
+  expect(updates.exit).toHaveBeenCalledExactlyOnceWith(0);
+  expect(updates.relaunch).toHaveBeenCalledBefore(updates.exit);
+});
+
+it("rechecks the owner after the pool drains and permits retry from the new owner", async () => {
+  const closing = deferred<void>();
+  const stop = vi.fn(() => closing.promise);
+  const pool = pilotConnections(() => ({ client: socket(), stop }), vi.fn());
+  const { ipc, updates } = wiredUpdates(pool);
+  const original = { url: pilotPage };
+  const event = { sender: { id: 1, mainFrame: original }, senderFrame: original };
+  pool.connect("local");
+  const restarting = ipc.restartApp(event);
+  event.sender.mainFrame = { url: pilotPage };
+  closing.resolve();
+  await expect(restarting).rejects.toThrow();
+  expect(updates.relaunch).not.toHaveBeenCalled();
+  expect(updates.exit).not.toHaveBeenCalled();
+  await ipc.restartApp({ ...event, senderFrame: event.sender.mainFrame });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(updates.relaunch).toHaveBeenCalledOnce();
+});

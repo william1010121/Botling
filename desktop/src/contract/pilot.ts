@@ -8,7 +8,7 @@ const frameDataFits = (value: unknown) => new TextEncoder().encode(JSON.stringif
 export const framePinTextFits = (text: string) => frameDataFits({ text });
 export const pilotMachineRequest = z.strictObject({ machineId: pilotId.default("local") });
 export type PilotMachine = { id: string; label: string };
-export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string };
+export type PilotMachines = { machines: PilotMachine[]; defaultMachine: string; canRestartCore?: boolean };
 
 export const pilotVersion = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
 export const pilotEngines = ["mock", "claude", "codex", "agy"] as const;
@@ -143,4 +143,7 @@ export interface PilotBridge {
   subscribe(listener: (event: PilotMachineEvent) => void): () => void;
   connect(machineId?: string): Promise<void>;
   machines(): Promise<PilotMachines>;
+  pilotReloadUi(): Promise<void>;
+  pilotRestartCore(): Promise<void>;
+  pilotRestartApp(): Promise<void>;
 }

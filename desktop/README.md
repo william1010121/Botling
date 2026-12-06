@@ -37,6 +37,25 @@ managed daemon is already running against a private pilot fixture directory, lau
 Use a separate test workspace and state for that daemon. The app leaves its lifecycle
 to its operator.
 
+### Core Pilot updates
+
+The Pilot title bar's update menu reloads the UI, restarts the app-managed local
+Core, or opens the Main bot's App restart confirmation.
+
+- To override the shell, put `index.html`, `pilot.js` and `pilot.css` in
+  `<profile>/pilot-overrides/`. Keep the HTML references to `./index.js` and
+  `./index.css`. These URLs serve the override files. Reloading the UI reads
+  the three files as a set and falls back to the bundled shell if any fails validation.
+- To override the local Core, stage a runnable Core v5 tree (including its
+  dependencies) at `<profile>/core-override/` with entry point `src/daemon.ts`.
+  The Pilot uses its usual Node executable. Each Core start checks the override
+  and uses the normal runtime when the override is absent or fails validation.
+
+The override roots must be owned by the current user with mode `0700`.
+Use regular files owned by that user and keep them free of symlinks and group or
+world write permissions. The Pilot profile is the `profile/` directory inside
+its data root (`BOTLING_CORE_V5_DATA_DIR` when set).
+
 ### Surface OS pilot
 
 The local pilot opens Chat, Note, Research OS and Design Duel as peer workspaces. AI Event

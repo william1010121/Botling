@@ -13,6 +13,7 @@ import { PilotModel, PilotWrites } from "./model";
 import { ErrorText, failure, PilotActions, useDraft, useWrite } from "./actions";
 import { surfaceRoute, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { DuelCreate } from "./duel";
+import { PilotUpdateControls } from "./updates";
 import { SurfaceShell } from "./shell";
 import { chatSurface, readRoute, routeHash } from "./surface-data";
 
@@ -302,10 +303,10 @@ function Pilot({ model, writes, postFrame, inventory, switchMachine }: PilotPane
         </>} />
     </aside>
     <main>
-      <header className="title-strip">
+      <PilotUpdateControls bridge={window.pilot} canRestartCore={inventory.canRestartCore === true && machineId === "local"}>
         <span className="strip-name">{snapshot?.project.name ?? "Botling Core Pilot"}</span>
         <span role="status" className="strip-status" data-online={online}><i />{online ? "已連線" : "離線"}</span>
-      </header>
+      </PilotUpdateControls>
       <ErrorText status={error} />
       {snapshot && <>
         <SurfaceShell key={snapshot.project.id} route={path?.projectId === snapshot.project.id ? path :

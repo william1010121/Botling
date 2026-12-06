@@ -142,7 +142,11 @@ svg { flex: none; }
 
 /* ---- Title strip and the Surface switch ------------------------------------------------------------------------------------ */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.title-strip { flex: none; height: 28px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px; font-size: 12px; color: var(--muted); }
+.title-strip { position: relative; flex: none; height: 28px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 12px; font-size: 12px; color: var(--muted); }
+.pilot-update-menu { position: absolute; right: 12px; }
+.pilot-update-menu .rail-new-menu { top: calc(100% + 4px); bottom: auto; min-width: 140px; }
+.pilot-restart-card { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px; margin-inline: 12px; }
+.pilot-restart-card > span { flex: 1; }
 .strip-name { color: var(--text); font-weight: 600; }
 .strip-status { display: inline-flex; align-items: center; gap: 5px; color: var(--faint); }
 .strip-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
