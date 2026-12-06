@@ -227,20 +227,22 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
   for (const bot of matching) {
     if (pinned.has(bot.id)) continue;
     const state = activity.get(bot.id)!;
-    const awake = bot.id === selected || recent.includes(bot.id) || state.workers.length || state.approvals || state.unread || state.live;
-    (awake && !manuallyIdle.has(bot.id) ? active : idle).push(bot);
+    const awake = bot.id === selected || recent.includes(bot.id) || state.workers.length || state.unread || state.live;
+    const isActive = state.approvals > 0 || (awake && !manuallyIdle.has(bot.id));
+    (isActive ? active : idle).push(bot);
   }
-  const expanded = idleOpen || !!query;
+  const expanded = idleOpen || !!query || idle.some((bot) => bot.id === selected);
 
   function storeManualIdle(next: ReadonlySet<string>) {
     setManuallyIdle(next);
     setIdleError(!saveManuallyIdleProjects(machineId, next));
   }
 
-  function wakeProjects(...ids: string[]) {
+  function wakeProject(id: string) {
+    if (!manuallyIdle.has(id)) return;
     const next = new Set(manuallyIdle);
-    for (const id of ids) next.delete(id);
-    if (next.size !== manuallyIdle.size) storeManualIdle(next);
+    next.delete(id);
+    storeManualIdle(next);
   }
 
   function sendToIdle(id: string) {
@@ -249,13 +251,8 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     setIdleOpen(true);
   }
 
-  function selectProject(id: string) {
-    if (selected && selected !== id && manuallyIdle.has(selected)) {
-      wakeProjects(selected, id);
-      setRecent((previous) => rememberRecent(previous, selected));
-    } else {
-      wakeProjects(id);
-    }
+  function selectProject(id: string, asleep: boolean) {
+    if (asleep) wakeProject(id);
     select(id);
   }
 
@@ -263,7 +260,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     const next = new Set(pinned);
     if (!next.delete(id)) {
       next.add(id);
-      wakeProjects(id);
+      wakeProject(id);
     }
     setPinned(next);
     setPinError(!savePinnedProjects(machineId, next));
@@ -281,7 +278,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
     return <div className="bot-entry" key={id}>
       <div className="bot-row-wrap">
         <button type="button" className={`bot-row${isSelected ? " selected" : ""}${asleep ? " asleep" : ""}`}
-          aria-current={isSelected ? "page" : undefined} onClick={() => selectProject(id)} title={name}>
+          aria-current={isSelected ? "page" : undefined} onClick={() => selectProject(id, asleep)} title={name}>
           <img className="bot-avatar" src={pilotAvatar(id, role, eyes)} alt="" />
           <span className={`bot-name${role === "main" ? " main" : ""}`}>{name}</span>
           {approvals > 0 && <span className="bot-approvals" title={`${approvals} 筆待確認`}>{approvals}</span>}
@@ -298,7 +295,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           <span className="rail-wk-count">{count}</span>
           <span className={`rail-wk-chevron${showList ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
         </button>}
-        {pin && !on && !asleep && <button type="button" className="rail-row-action" title="移到 Idle" aria-label="移到 Idle"
+        {pin && !on && !asleep && approvals === 0 && <button type="button" className="rail-row-action" title="移到 Idle" aria-label="移到 Idle"
           onClick={() => sendToIdle(id)}>
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeWidth={1.4} strokeLinejoin="round" aria-hidden="true">
@@ -309,7 +306,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           onClick={() => togglePin(id)}><Icon name={on ? "pinSlash" : "pin"} size={13} /></button>}
       </div>
       {showList && <div className="rail-wk" data-bot={id}>
-        {workers.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => selectProject(id)} />)}
+        {workers.map((worker) => <WorkerRow key={worker.id} worker={worker} onOpen={() => selectProject(id, asleep)} />)}
         {isSelected && jobs.map((job) => <JobItem key={job.key} job={job} route={route} openTarget={openTarget}
           open={jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId}
           toggle={() => setJobOpen(new Map(jobOpen).set(job.key, !(jobOpen.get(job.key) ?? route.surfaceId === job.surfaceId)))} />)}
@@ -326,7 +323,7 @@ export function PilotRail({ bots, selected, snapshot, route, connection, activit
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") setSearch("");
           const first = pinnedRows[0] ?? active[0] ?? idle[0];
-          if (event.key === "Enter" && query && first) { selectProject(first.id); setSearch(""); }
+          if (event.key === "Enter" && query && first) { selectProject(first.id, first === idle[0]); setSearch(""); }
         }} />
     </label>
     <nav className="bots" aria-label="Bot 與專案">

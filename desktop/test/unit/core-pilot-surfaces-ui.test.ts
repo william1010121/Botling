@@ -461,8 +461,9 @@ function mountManualIdleRail() {
   const select = vi.fn();
   return {
     host, select,
-    draw: (selected = projectId, machineId = "local") => render(createElement(PilotRail, {
+    draw: (selected = projectId, machineId = "local", approvals: PilotApproval[] = []) => render(createElement(PilotRail, {
       key: machineId, bots, selected, route: { projectId: selected, surfaceId: "chat" },
+      snapshot: { workers: [], messages: [], approvals },
       connection: { online: false, revision: 0 }, surfaces: false, select, openTarget: vi.fn(), footer: null,
     }), machineId),
     press: async (selector: string) => {
@@ -511,7 +512,7 @@ it("persists a recently opened project's manual Idle state per machine and clear
   expect(host.querySelector(activeProject)).toBeTruthy();
   await draw();
   expect(host.querySelector(activeProject)).toBeNull();
-  await press(".rail-idle-row");
+  expect(host.querySelector(".rail-idle-row")?.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector(idleProject)).toBeTruthy();
   await press('.rail-idle button[aria-label="釘選 Project bot"]');
   const pinned = '[aria-label="Pinned"] button[title="Project bot"]';
@@ -525,7 +526,7 @@ it("persists a recently opened project's manual Idle state per machine and clear
   expect(host.querySelector(activeProject)).toBeTruthy();
 });
 
-it("wakes the selected Idle project when switching to another bot", async () => {
+it("keeps the previous project in Idle when switching to another bot", async () => {
   const { host, select, draw, press } = mountManualIdleRail();
   await draw();
   await press(manualIdleButton);
@@ -534,8 +535,35 @@ it("wakes the selected Idle project when switching to another bot", async () => 
   await press('button[title="Main bot"]');
   expect(select).toHaveBeenCalledExactlyOnceWith("main");
   await draw("main");
+  expect(host.querySelector(activeProject)).toBeNull();
+  expect(host.querySelector(idleProject)).toBeTruthy();
+
+  await draw(projectId, "lab");
+  await draw("main");
+  expect(host.querySelector(activeProject)).toBeNull();
+  await press(".rail-idle-row");
+  await press(idleProject);
+  expect(select).toHaveBeenLastCalledWith(projectId);
+  await draw();
   expect(host.querySelector(activeProject)).toBeTruthy();
   expect(host.querySelector(idleProject)).toBeNull();
+});
+
+it("keeps pending approvals visible in Active until they are resolved", async () => {
+  const { host, draw, press } = mountManualIdleRail();
+  await draw();
+  await press(manualIdleButton);
+  expect(host.querySelector(idleProject)).toBeTruthy();
+
+  await draw(projectId, "local", [{ id: "approval", kind: "approve", version: 1, prompt: "Approve?" }]);
+  expect(host.querySelector(activeProject + ' [title="1 筆待確認"]')?.textContent).toBe("1");
+  expect(host.querySelector(idleProject)).toBeNull();
+  expect(host.querySelector(manualIdleButton)).toBeNull();
+  await press(activeProject);
+
+  await draw();
+  expect(host.querySelector(activeProject)).toBeNull();
+  expect(host.querySelector(idleProject)).toBeTruthy();
 });
 
 it.each(['["project",42]', "{"])("ignores invalid saved Idle preferences (%s)", async (invalid) => {
