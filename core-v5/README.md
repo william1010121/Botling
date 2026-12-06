@@ -59,18 +59,20 @@ Example configuration with placeholder issuer, audience, and JWT subjects:
 
 | Method and path | JSON body or response |
 | --- | --- |
+| GET `/api/capabilities` | `{desktopProtocol: 1, messageTime, messageMeta}`, plus `coordinator` and `liveSteps` with a coordinator engine, `sshUnix`, `surfaces` and `surfaceDesktop` when enabled (Unix socket only). |
 | POST `/api/bots` | `{id, name}` (local only). The Unix socket also accepts the project settings below. |
 | PATCH `/api/bots/:id` | Update `name`, `cwd`, `permissionMode`, `defaultWorkerEngine`, `defaultWorkerModel`, or `defaultWorkerEffort` (Unix socket only). |
-| GET `/api/bots` | Readable projects with `id`, `name`, `latestMessage` (up to 160 characters or null), `activeWorkers` (queued + running), and `pendingApprovals` |
-| GET `/api/bots/:id/snapshot` | Project, up to 100 messages, active workers, pending approvals, queue `halted`, and action permissions. Pass `?before=<nextBefore>` for older messages when `nextBefore` is present and non-null. |
+| GET `/api/bots` | Readable projects with `id`, `name`, `latestMessage` (up to 160 characters or null), `latestAt` (its `createdAt` or null), `activeWorkers` (queued + running), and `pendingApprovals` |
+| GET `/api/bots/:id/snapshot` | Project, up to 100 messages, active workers, pending approvals, queue `halted`, and action permissions. Pass `?before=<nextBefore>` for older messages when `nextBefore` is present and non-null, or `?after=<id>` (0 for the start) for the messages after that ID, oldest first, with `nextAfter` for the next page. Each message has `createdAt` (epoch ms; null for rows written before it existed). On the Unix socket, a coordinator reply carries its turn's `steps` (`{id, name, detail?, status: "running"\|"done"\|"failed"}`), a user message whose turn ended without a reply carries that turn's steps, `meta` maps each metadata key to `{value, version}`, and `coordinator.live` adds `seq` and `steps`. |
 | POST `/api/bots/:id/messages` | `{requestId, text}` (requires reply grant). The Unix socket also accepts `attachmentIds`. |
+| POST `/api/bots/:id/messages/:messageId/meta` | `{key, version, value}` for `replyTo` (a message ID in the same project, or null), `reactions` (`[{emoji, actor}]`), or `choices` (`{options: [{label, detail?}], chosen?, answer?}` or null); `version` is the one last read, 0 for none. Returns `{version}`; a stale version returns 409, and repeating the write that made the current version returns it again (Unix socket only, requires reply grant). |
 | POST `/api/bots/:id/attachments` | Upload one file (Unix socket only). Returns 201 with `{id, sha256, name, mimeType, size}`. |
 | GET `/api/bots/:id/attachments/:message/:attachment` | Download an attachment by its message ID and attachment index from the snapshot (Unix socket only). |
 | POST `/api/bots/:id/workers` | `{requestId, task, engine?}` (local only). The Unix socket also accepts `model` and `effort`. |
 | POST `/api/bots/:id/workers/:workerId/cancel` | Request cancellation of a queued or running worker (Unix socket only). |
 | POST `/api/bots/:id/approvals` | `{kind, prompt}` (local only) |
 | POST `/api/approvals/:id` | `{kind:"reply", version, text}` or `{kind:"approve", version, decision:"allow"\|"deny"}` |
-| GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. On `plugins`, local clients can refresh the plugin inventory. |
+| GET `/api/events` | SSE. On `ready` or `refresh`, fetch snapshots. On `changed`, fetch snapshots for the listed project IDs. On `plugins`, local clients can refresh the plugin inventory. With `?live=1` (Unix socket only) the stream also sends `live` events `{projectId, lane: "coordinator", id, seq, textDelta?, steps?}` at most every 100 ms per running turn: append `textDelta` to the snapshot's `coordinator.live.text` and replace steps by `id`, for frames whose `seq` is above the snapshot's. |
 | GET `/api/plugins` | Active revisions, six contribution slots, guide and skill paths (local only). |
 | POST `/api/plugins/:id/commands/:cmd` | JSON input, with JSON result (local only). |
 | POST `/api/plugins/reload` | Send `{}`. Returns `{rejected: string[]}` with the IDs of candidates that failed (local only). |

@@ -76,10 +76,13 @@ test('bot list returns only granted projects and computes their own summaries an
   expect(reader.headers.get('cache-control')).toBe('no-store')
   const demo = {
     id: 'demo', name: 'Demo', role: 'project', latestMessage: '字'.repeat(160), activeWorkers: 2, pendingApprovals: 1,
+    latestAt: expect.any(Number),
   }
-  const extra = { id: 'extra', name: 'Extra', role: 'project', latestMessage: null, activeWorkers: 0, pendingApprovals: 0 }
+  const extra = { id: 'extra', name: 'Extra', role: 'project', latestMessage: null, activeWorkers: 0, pendingApprovals: 0,
+    latestAt: null }
   const other = {
     id: 'other', name: 'Private', role: 'project', latestMessage: 'private message', activeWorkers: 1, pendingApprovals: 1,
+    latestAt: expect.any(Number),
   }
   expect(await reader.json()).toEqual([demo, extra])
   expect(await (await list('other')).json()).toEqual([other])

@@ -37,10 +37,24 @@ export type UsageEvent = {
 
 export type EngineEvent =
   | { type: 'textDelta'; text: string }
-  | { type: 'toolCall'; id: string; name: string; phase: 'started' | 'finished' }
+  | { type: 'toolCall'; id: string; name: string; phase: 'started' | 'finished'; detail?: string; failed?: boolean }
   | UsageEvent
   | { type: 'error'; message: string }
   | { type: 'turnDone'; result: TurnResult }
+
+/** One tool call of a turn, as live clients and the persisted reply see it. */
+export type Step = { id: string; name: string; detail?: string; status: 'running' | 'done' | 'failed' }
+
+/** A short line naming what a tool call works on (its command, path, pattern or URL). */
+export function stepDetail(input: unknown) {
+  if (typeof input === 'string') return input
+  if (!input || typeof input !== 'object') return undefined
+  for (const key of ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description']) {
+    const value: unknown = Object.hasOwn(input, key) ? Reflect.get(input, key) : undefined
+    if (typeof value === 'string' && value) return value
+  }
+  return undefined
+}
 
 export interface EngineSession {
   readonly id: string

@@ -115,7 +115,7 @@ async function runDaemon(databasePath: string, socketPath: string,
   }
   const coordinator = coordinatorEngine && new CoordinatorTurns(database.db, registry, changes.publish, {
     engine: coordinatorEngine, hooks, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
-    approve: (project, input) => workers.approve(project, input),
+    approve: (project, input) => workers.approve(project, input), live: changes.publishLive,
   })
   const routines = new Routines(database.db, changes.publish, {
     coordinator, cwd: cwd ?? process.cwd(), watchEnabled, watchWorkspaces,

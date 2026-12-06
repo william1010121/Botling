@@ -158,7 +158,8 @@ async function frame(msg) {
       chunk('checkpoint stored')
       complete('completed')
     } else if (acp) {
-      update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Run command', status: 'pending' })
+      update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Run command', status: 'pending',
+        locations: [{ path: '/fixture/file.txt' }] })
       send({ id: 'permission', method: 'session/request_permission', params: {
         sessionId, toolCall: text.startsWith('edit:') ?
           { toolCallId: 'tool', title: 'Edit file', kind: 'edit', locations: [{ path: text.slice(5) }] } :
@@ -172,7 +173,7 @@ async function frame(msg) {
       active.stalePermission = text === 'request stale permission'
       const context = { threadId: sessionId, turnId: active.turnId }
       send({ method: 'item/started', params: {
-        ...context, item: { type: 'commandExecution', id: 'tool' },
+        ...context, item: { type: 'commandExecution', id: 'tool', command: 'echo fixture' },
       } })
       send({ id: 'permission', method: 'item/commandExecution/requestApproval', params: {
         ...context, turnId: active.stalePermission ? 'stale-turn' : context.turnId, itemId: 'tool', command: 'echo fixture',
@@ -187,7 +188,8 @@ async function frame(msg) {
     const allowed = acp ? result?.outcome?.optionId === 'allow' : result?.decision === 'accept'
     if (acp) update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'completed' })
     else send({ method: 'item/completed', params: {
-      threadId: sessionId, turnId: active.turnId, item: { id: 'tool', type: 'commandExecution' },
+      threadId: sessionId, turnId: active.turnId,
+      item: { id: 'tool', type: 'commandExecution', status: allowed ? 'completed' : 'declined' },
     } })
     chunk(allowed ? 'approved' : 'denied')
     complete('completed')

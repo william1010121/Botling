@@ -38,3 +38,19 @@ export const decisionInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('reply'), version, text }),
   z.strictObject({ kind: z.literal('approve'), version, decision: z.enum(['allow', 'deny']) }),
 ])
+
+const metaVersion = z.int().min(0).max(Number.MAX_SAFE_INTEGER - 1)
+/** Message metadata keys; a new key is a new branch here, with no schema migration.
+ * The stored JSON stays at 16 KiB; escaping non-ASCII as \uXXXX at most triples it, inside the 64 KiB body. */
+export const messageMetaInput = z.discriminatedUnion('key', [
+  z.strictObject({ key: z.literal('replyTo'), version: metaVersion, value: z.int().positive().nullable() }),
+  z.strictObject({ key: z.literal('reactions'), version: metaVersion, value: z.array(z.strictObject({
+    emoji: z.string().min(1).max(16), actor: z.string().min(1).max(200),
+  })).max(60) }),
+  z.strictObject({ key: z.literal('choices'), version: metaVersion, value: z.strictObject({
+    options: z.array(z.strictObject({ label: z.string().min(1).max(400), detail: z.string().max(400).optional() }))
+      .min(1).max(20),
+    chosen: z.int().nonnegative().max(19).nullable().optional(),
+    answer: z.string().max(4_000).nullable().optional(),
+  }).refine(({ options, chosen }) => chosen == null || chosen < options.length).nullable() }),
+]).refine(({ value }) => Buffer.byteLength(JSON.stringify(value)) <= 16_384)

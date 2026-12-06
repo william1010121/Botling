@@ -36,6 +36,16 @@ function mockClaude() {
       for await (const request of stream) {
         const text = request.message.content
         inputs.push(text)
+        if (text === 'tools') {
+          yield { type: 'assistant', session_id: id, parent_tool_use_id: null, message: { content: [
+            { type: 'tool_use', id: 'read', name: 'Read', input: { file_path: '/repo/a.ts' } },
+            { type: 'tool_use', id: 'run', name: 'Bash', input: { command: 'npm  test', description: 'Run' } },
+          ] } } as SDKMessage
+          yield { type: 'user', session_id: id, parent_tool_use_id: null, message: { role: 'user', content: [
+            { type: 'tool_result', tool_use_id: 'read', content: 'ok' },
+            { type: 'tool_result', tool_use_id: 'run', content: 'boom', is_error: true },
+          ] } } as SDKMessage
+        }
         if (text === 'hold') {
           const gate = Promise.withResolvers<void>()
           cancel = gate.resolve
@@ -107,8 +117,10 @@ test.each(variants)('%s starts, streams, interrupts, stops, and resumes native s
       agy: { contextUsed: 25, contextLimit: 100 },
     }
     expect(seen).toContainEqual(expect.objectContaining({ type: 'usage', ...usage[engine] }))
-    if (engine !== 'claude') expect(seen.filter((event) => event.type === 'toolCall').map((event) => event.phase))
-      .toEqual(['started', 'finished'])
+    if (engine !== 'claude') expect(seen.filter((event) => event.type === 'toolCall')).toMatchObject([
+      { phase: 'started', detail: engine === 'codex' ? 'echo fixture' : '/fixture/file.txt' },
+      { phase: 'finished', failed: false },
+    ])
 
     const streaming = Promise.withResolvers<void>()
     const aborted = new AbortController()
@@ -215,4 +227,20 @@ test('ACP auto-accepts workspace edits but asks about symlink escapes and comman
       expect(approve).toHaveBeenCalledTimes(2)
     } finally { await started.stop() }
   } finally { rmSync(temp, { force: true, recursive: true }) }
+})
+
+test('claude tool calls carry what they work on and whether they failed', async () => {
+  const started = await mockClaude().adapter.start({ ...options, approve: async () => 'allow' })
+  const seen: EngineEvent[] = []
+  try {
+    await started.turn('tools', signal(), (event) => seen.push(event))
+  } finally {
+    await started.stop()
+  }
+  expect(seen.filter((event) => event.type === 'toolCall')).toEqual([
+    { type: 'toolCall', id: 'read', name: 'Read', phase: 'started', detail: '/repo/a.ts' },
+    { type: 'toolCall', id: 'run', name: 'Bash', phase: 'started', detail: 'npm  test' },
+    { type: 'toolCall', id: 'read', name: 'Read', phase: 'finished', failed: false },
+    { type: 'toolCall', id: 'run', name: 'Bash', phase: 'finished', failed: true },
+  ])
 })

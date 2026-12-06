@@ -287,7 +287,7 @@ test('serves desktop capabilities and persistent writes on the Unix socket with 
   const desktop = await start({ stateDir: dir, port: null })
   const daily = await start()
   expect(desktop.port).toBeNull()
-  expect(await socket(desktop, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1 } })
+  expect(await socket(desktop, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1, messageTime: true, messageMeta: true } })
   expect((await http(daily, '/api/capabilities')).status).toBe(404)
   expect(await socket(desktop, '/api/bots', { id: 'demo', name: 'Pilot' })).toMatchObject({ status: 201 })
   expect(await socket(daily, '/api/bots')).toMatchObject({
@@ -352,7 +352,8 @@ test('serves the SSH CLI over a private Unix socket after stdin closes and remov
   expect(await Promise.race([once(output, 'line'), closed])).toEqual(['Botling core listening on Unix socket'])
   expect(lstatSync(socketPath).mode & 0o777).toBe(0o600)
   expect(await socket({ socketPath }, '/api/capabilities')).toEqual({
-    status: 200, body: { desktopProtocol: 1, coordinator: true, sshUnix: true },
+    status: 200, body: { desktopProtocol: 1, coordinator: true, liveSteps: true, sshUnix: true, messageTime: true,
+      messageMeta: true },
   })
   expect(await socket({ socketPath }, '/api/bots', undefined, 'untrusted.example')).toMatchObject({ status: 403 })
   expect(await socket({ socketPath }, '/api/bots', { id: 'demo', name: 'Remote' })).toMatchObject({ status: 201 })
@@ -360,7 +361,7 @@ test('serves the SSH CLI over a private Unix socket after stdin closes and remov
   expect(await closed).toEqual([0, null])
   expect(existsSync(socketPath)).toBe(false)
   const loopback = await start({ sshUnix: true })
-  expect(await socket(loopback, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1 } })
+  expect(await socket(loopback, '/api/capabilities')).toEqual({ status: 200, body: { desktopProtocol: 1, messageTime: true, messageMeta: true } })
 })
 
 test('refuses an existing shared socket without probing or replacing it', async () => {

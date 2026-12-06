@@ -5,7 +5,7 @@ import { executionSettings } from '../db/project-settings.ts'
 import type { Database } from '../db/init.ts'
 import { coordinatorTurns as turns, messages, workers } from '../db/schema.ts'
 import type {
-  Engine, EngineAdapter, EngineEvent, EngineSession, SessionOptions, TurnResult,
+  Engine, EngineAdapter, EngineEvent, EngineSession, SessionOptions, Step, TurnResult,
 } from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
@@ -19,6 +19,12 @@ type Options = {
   hooks?: TurnHooks
   approve: (project: string, input: Parameters<NonNullable<SessionOptions['approve']>>[0]) => Promise<'allow' | 'deny'>
   grant: (project: string, live: () => boolean, messageId: number) => ReturnType<BotlingMcp['issue']>
+  live?: (frame: LiveFrame) => void
+}
+
+/** One live update of a running turn: text since the frame before, and the steps that changed. */
+export type LiveFrame = {
+  projectId: string; lane: 'coordinator'; id: number; seq: number; textDelta?: string; steps?: Step[]
 }
 
 type Job = {
@@ -27,8 +33,36 @@ type Job = {
   text: string
   tool?: string
   done?: Promise<void>
+  /** Text not yet sent in a live frame; `text` holds only what frames up to `seq` carried. */
+  pending: string
+  seq: number
+  steps: Map<string, Step>
+  dirty: Set<string>
 }
 const interrupted = { status: 'interrupted' } as const
+const stepLimit = 100
+
+function track(job: Job, event: Extract<EngineEvent, { type: 'toolCall' }>) {
+  const id = event.id.slice(0, 200)
+  const prior = job.steps.get(id)
+  if (!prior && job.steps.size >= stepLimit) {
+    const [oldest] = job.steps.keys()
+    job.steps.delete(oldest)
+    job.dirty.delete(oldest)
+  }
+  const detail = event.detail?.replace(/\s+/g, ' ').trim().slice(0, 300) || prior?.detail
+  job.steps.set(id, { id, name: event.name.slice(0, 200), ...(detail && { detail }),
+    status: event.phase === 'started' ? 'running' : event.failed ? 'failed' : 'done' })
+  job.dirty.add(id)
+}
+
+/** The steps a finished turn keeps: unfinished ones settle with the turn, oldest dropped past 32 KiB. */
+function settled(job: Job, completed: boolean) {
+  const steps = [...job.steps.values()].map((step): Step =>
+    step.status === 'running' ? { ...step, status: completed ? 'done' : 'failed' } : step)
+  while (steps.length && Buffer.byteLength(JSON.stringify(steps)) > 32_768) steps.shift()
+  return steps.length ? steps : null
+}
 
 export class CoordinatorTurns {
   readonly #jobs = new Map<string, Job>()
@@ -59,12 +93,13 @@ export class CoordinatorTurns {
       .where(eq(turns.status, 'queued')).all()) this.schedule(projectId)
   }
 
-  view(projectId: string) {
+  view(projectId: string, local = false) {
     const job = this.#jobs.get(projectId)
     return {
       halted: this.#blocked.has(projectId),
       live: job && {
         messageId: job.id, text: job.text, tool: job.tool, cancelling: job.controller.signal.aborted,
+        ...(local && { seq: job.seq, steps: [...job.steps.values()] }),
       },
       recent: this.#db.select({ messageId: turns.messageId, status: turns.status }).from(turns)
         .where(eq(turns.projectId, projectId)).orderBy(desc(turns.messageId)).limit(100).all(),
@@ -101,7 +136,8 @@ export class CoordinatorTurns {
       ENGINE_CAPABILITIES[next.engine].toolTransport !== null
     this.#db.update(turns).set({ status: 'running', exitPending: native })
       .where(eq(turns.messageId, next.messageId)).run()
-    const job: Job = { id: next.messageId, controller: new AbortController(), text: '' }
+    const job: Job = { id: next.messageId, controller: new AbortController(), text: '', pending: '', seq: 0,
+      steps: new Map(), dirty: new Set() }
     this.#jobs.set(projectId, job)
     this.#changed(projectId)
     job.done = this.#run(next, job, native).catch(() => {
@@ -111,6 +147,18 @@ export class CoordinatorTurns {
       this.#changed(projectId)
       this.schedule(projectId)
     })
+  }
+
+  #flush(projectId: string, job: Job) {
+    if (!job.pending && !job.dirty.size) return
+    const textDelta = job.pending
+    const steps = [...job.dirty].flatMap((id) => job.steps.get(id) ?? [])
+    job.text = (job.text + textDelta).slice(-16_384)
+    job.pending = ''
+    job.dirty.clear()
+    job.seq++
+    this.#options.live?.({ projectId, lane: 'coordinator', id: job.id, seq: job.seq,
+      ...(textDelta && { textDelta }), ...(steps.length && { steps }) })
   }
 
   async #run(turn: Turn, job: Job, native: boolean) {
@@ -130,11 +178,15 @@ export class CoordinatorTurns {
     const emit = (event: EngineEvent) => {
       if (signal.aborted) return
       if (event.type === 'usage') hooks?.usage({ ...context, engine, model: turn.model ?? undefined }, event)
-      if (event.type === 'textDelta') job.text = (job.text + event.text).slice(-16_384)
-      if (event.type === 'toolCall') job.tool = event.phase === 'started' ? event.name.slice(0, 200) : undefined
+      if (event.type === 'textDelta') job.pending += event.text
+      if (event.type === 'toolCall') {
+        job.tool = event.phase === 'started' ? event.name.slice(0, 200) : undefined
+        track(job, event)
+      }
       if (!refresh && (event.type === 'toolCall' || event.type === 'textDelta')) {
         refresh = setTimeout(() => {
           refresh = undefined
+          this.#flush(projectId, job)
           this.#changed(projectId)
         }, 100)
       }
@@ -177,6 +229,7 @@ export class CoordinatorTurns {
       safe = !(error instanceof ExitUnconfirmed)
     } finally {
       clearTimeout(refresh)
+      this.#flush(projectId, job)
       off[Symbol.dispose]()
       grant?.revoke()
     }
@@ -192,7 +245,8 @@ export class CoordinatorTurns {
     this.#db.transaction((tx) => {
       const reply = result.status === 'completed' ? tx.insert(messages)
         .values({ projectId, role: 'worker', text: result.text }).returning({ id: messages.id }).get() : undefined
-      tx.update(turns).set({ status: result.status, exitPending: !safe, replyId: reply?.id }).where(scope).run()
+      tx.update(turns).set({ status: result.status, exitPending: !safe, replyId: reply?.id,
+        steps: settled(job, result.status === 'completed') }).where(scope).run()
     }, { behavior: 'immediate' })
     hooks?.afterTurn(context, result)
   }

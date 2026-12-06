@@ -23,7 +23,8 @@ const correlated = z.object({ threadId: identity, turnId: identity }).passthroug
 const completion = z.object({ threadId: identity, turn: z.object({ id: identity, status: z.string() }) })
 const tool = z.object({ item: z.object({ id: identity, type: z.enum([
   'commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'webSearch',
-]), tool: z.string().optional() }) })
+]), tool: z.string().optional(), command: z.string().optional().catch(undefined),
+  query: z.string().optional().catch(undefined), status: z.string().optional().catch(undefined) }) })
 const usage = z.object({ tokenUsage: z.object({
   modelContextWindow: z.int().positive().nullish(),
   last: z.object({
@@ -129,7 +130,8 @@ export class CodexAdapter implements EngineAdapter {
       } else if (method === 'item/started' || method === 'item/completed') {
         const item = tool.safeParse(value).data?.item
         if (item) turn.emit({ type: 'toolCall', id: item.id, name: item.tool ?? item.type,
-          phase: method === 'item/started' ? 'started' : 'finished' })
+          phase: method === 'item/started' ? 'started' : 'finished', detail: item.command ?? item.query,
+          failed: item.status === 'failed' || item.status === 'declined' })
         const assistant = z.object({ type: z.literal('agentMessage'), text: z.string() }).safeParse(value.item).data
         if (assistant && method === 'item/completed') turn.finalText = assistant.text
       } else if (method === 'thread/tokenUsage/updated') {

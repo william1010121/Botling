@@ -13,14 +13,14 @@ import type { Database } from '../db/init.ts'
 import type { EffectBroker } from '../host/broker.ts'
 import type { Routines } from '../routines/service.ts'
 import { approvals, projects } from '../db/schema.ts'
-import { createProject, listProjects, resolveApproval, sendMessage, snapshot } from '../db/store.ts'
+import { createProject, listProjects, resolveApproval, sendMessage, setMessageMeta, snapshot } from '../db/store.ts'
 import { UnknownPluginCommand, type PluginHost } from '../plugins/host.ts'
 import type { WorkerManager } from '../workers/manager.ts'
 import { dispatchFrame, frameAsset, frameCall, frameRecord, removeFrameRecord, saveFrameRecord } from './frames.ts'
 import { Changes } from './events.ts'
 import { engines } from '../engines/adapter.ts'
 import {
-  approvalInput, decisionInput, identifier, pilotMessageInput, pilotWorkerInput,
+  approvalInput, decisionInput, identifier, messageMetaInput, pilotMessageInput, pilotWorkerInput,
   projectInput, projectPatchInput, projectSettingsInput, workerInput,
 } from './input.ts'
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
@@ -76,8 +76,9 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
-    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true }), ...(sshUnix && { sshUnix: true }),
-      ...(surfaces && { surfaces: true, surfaceDesktop: true }) })
+    return c.json({ desktopProtocol: 1, ...(coordinator && { coordinator: true, liveSteps: true }),
+      ...(sshUnix && { sshUnix: true }), ...(surfaces && { surfaces: true, surfaceDesktop: true }),
+      messageTime: true, messageMeta: true })
   })
 
   app.get('/api/bots', (c) => {
@@ -114,16 +115,15 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   app.get('/api/bots/:id/snapshot', (c) => {
     const row = project(c)
-    const cursor = c.req.query('before')
-    const before = cursor === undefined ? undefined : Number(cursor)
-    if (cursor !== undefined && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(before))) {
-      throw new HTTPException(400)
-    }
+    const before = messageCursor(c.req.query('before'), /^[1-9]\d*$/)
+    const after = messageCursor(c.req.query('after'), /^(0|[1-9]\d*)$/)
+    if (before !== undefined && after !== undefined) throw new HTTPException(400)
     const principal = c.get('principal')
-    const workerLive = c.env.transport === 'socket' ? workers.live(row.id) : []
-    return c.json({ ...snapshot(db, row, before, c.env.transport === 'socket'), halted: workers.isHalted(row.id),
+    const socket = c.env.transport === 'socket'
+    const workerLive = socket ? workers.live(row.id) : []
+    return c.json({ ...snapshot(db, row, before, socket, after), halted: workers.isHalted(row.id),
       ...(workerLive.length && { workerLive }),
-      ...(coordinator && { coordinator: coordinator.view(row.id) }),
+      ...(coordinator && { coordinator: coordinator.view(row.id, socket) }),
       permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
     })
   })
@@ -185,6 +185,20 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     app.post('/api/bots/:id/surfaces/chat/messages', (c) => { socketOnly(c); return chatMessage(c) })
     mountSurfaces(app, project, surfaces, changes)
   }
+
+  app.post('/api/bots/:id/messages/:messageId/meta', async (c) => {
+    socketOnly(c)
+    const input = await body(c, messageMetaInput)
+    const messageId = messageCursor(c.req.param('messageId'), /^[1-9]\d*$/)
+    const { id } = project(c)
+    if (!canAct(c.get('principal'), id, 'reply')) throw new HTTPException(403)
+    const result = setMessageMeta(db, id, messageId!, input.key, input.value, input.version)
+    if (result === 'missing') throw new HTTPException(404)
+    if (result === 'invalid') throw new HTTPException(400)
+    if (!result) throw new HTTPException(409)
+    if (result.changed) changes.publish(id)
+    return c.json({ version: result.version })
+  })
 
   app.post('/api/bots/:id/turns/cancel', async (c) => {
     const { messageId } = await body(c, z.strictObject({ messageId: z.int().positive() }))
@@ -303,9 +317,17 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
       socketOnly(c)
       if (!surfaces) throw new HTTPException(404)
     }
-    return changes.stream(c, c.get('principal'), undefined, includeSurfaces)
+    const live = c.req.query('live') === '1'
+    if (live) socketOnly(c)
+    return changes.stream(c, c.get('principal'), undefined, includeSurfaces, live)
   })
   return app
+}
+
+function messageCursor(value: string | undefined, pattern: RegExp) {
+  if (value === undefined) return undefined
+  if (!pattern.test(value) || !Number.isSafeInteger(Number(value))) throw new HTTPException(400)
+  return Number(value)
 }
 
 function validateWorkerDefaults(input: z.infer<typeof projectPatchInput>, workers: WorkerManager) {

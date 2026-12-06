@@ -6,8 +6,8 @@ import type { Database } from './init.ts'
 import { reservedBotId, systemBots } from './system-bots.ts'
 import type { Engine, EngineChoice } from '../engines/adapter.ts'
 import {
-  approvals, coordinatorTurns, engineUsage, frameRefs, idempotencyKeys, messageAttachments, messages, projects,
-  pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workerMessages, workers,
+  approvals, coordinatorTurns, engineUsage, frameRefs, idempotencyKeys, messageAttachments, messageMeta, messages,
+  projects, pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workerMessages, workers,
 } from './schema.ts'
 
 const active = and(inArray(workers.status, ['queued', 'running']),
@@ -51,6 +51,8 @@ export function listProjects(db: Database, readableIds?: readonly string[]) {
     role: projects.role,
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
+    latestAt: sql<number | null>`(SELECT created_at FROM messages
+      WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`.mapWith(Number),
   }).from(projects).where(readableIds && inArray(projects.id, readableIds))
     .orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
 }
@@ -67,26 +69,44 @@ export function recordEngineUsage(db: Database,
 }
 
 const pageSize = 100
+type MetaRecord = Record<string, { value: unknown; version: number }>
 const submitted = alias(coordinatorTurns, 'submitted')
 
-export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number, includeLocal = false) {
+/** `after` reads the page of messages following that id, oldest first, for incremental readers. */
+export function snapshot(db: Database, project: typeof projects.$inferSelect, before?: number, includeLocal = false,
+  after?: number) {
   return db.transaction((tx) => {
     const page = tx.select({
       message: messages, coordinator: coordinatorTurns.messageId, replyId: submitted.replyId,
+      steps: coordinatorTurns.steps, turnSteps: submitted.steps,
     }).from(messages)
       .leftJoin(coordinatorTurns, eq(coordinatorTurns.replyId, messages.id))
       .leftJoin(submitted, eq(submitted.messageId, messages.id))
       .where(and(eq(messages.projectId, project.id),
-      before === undefined ? undefined : lt(messages.id, before)))
-      .orderBy(desc(messages.id)).limit(pageSize + 1).all()
-    const rows = page.slice(0, pageSize).reverse()
+        before === undefined ? undefined : lt(messages.id, before),
+        after === undefined ? undefined : gt(messages.id, after)))
+      .orderBy(after === undefined ? desc(messages.id) : messages.id).limit(pageSize + 1).all()
+    const rows = after === undefined ? page.slice(0, pageSize).reverse() : page.slice(0, pageSize)
     const renders = includeLocal ? htmlRefs(tx, project.id, 'chat',
       rows.map(({ message, coordinator }) => String(coordinator ?? message.id))) : undefined
-    const recent = rows.map(({ message: { source, ...message }, coordinator, replyId }) => {
+    const meta = new Map<number, MetaRecord>()
+    if (includeLocal) {
+      for (const row of tx.select().from(messageMeta)
+        .where(inArray(messageMeta.messageId, rows.map(({ message }) => message.id))).all()) {
+        // A null-prototype record keeps a stored key such as "__proto__" an own property (CS-01).
+        const entries: MetaRecord = meta.get(row.messageId) ?? Object.create(null)
+        entries[row.key] = { value: JSON.parse(row.value), version: row.version }
+        meta.set(row.messageId, entries)
+      }
+    }
+    const recent = rows.map(({ message: { source, ...message }, coordinator, replyId, steps, turnSteps }) => {
       const visual = renders?.get(String(coordinator ?? message.id))
+      // A reply carries its turn's steps; a user line whose turn ended without a reply carries them itself.
+      const shown = includeLocal ? steps ?? (replyId === null ? turnSteps : null) : null
       return { ...message, ...(source && { source }),
         ...((source || coordinator !== null) && { role: 'coordinator' as const }),
-        ...(visual && replyId === null && { htmlRenders: visual }) }
+        ...(visual && replyId === null && { htmlRenders: visual }),
+        ...(shown && { steps: shown }), ...(meta.has(message.id) && { meta: meta.get(message.id) }) }
     })
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
       .where(and(eq(frameRefs.projectId, project.id), eq(frameRefs.removed, false), clause))
@@ -129,7 +149,8 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       ...attachments.length && { attachments },
       ...rehearsal && { rehearsal },
       messages: recent,
-      nextBefore: page.length > pageSize ? recent[0].id : null,
+      nextBefore: after === undefined && page.length > pageSize ? recent[0].id : null,
+      ...(after !== undefined && { nextAfter: page.length > pageSize ? recent[pageSize - 1].id : null }),
       workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all()
         .map(({ requestedChoice: _requestedChoice, ...worker }) => worker),
       approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id), pending)).all(),
@@ -144,7 +165,7 @@ export function sendMessage(db: Database, projectId: string, actor: string, requ
       eq(slashReceipts.projectId, projectId), eq(slashReceipts.actor, actor), eq(slashReceipts.requestId, requestId),
     )).get()) return
     const prior = tx.select({ message: { id: messages.id, projectId: messages.projectId, role: messages.role,
-      text: messages.text, workerId: messages.workerId },
+      text: messages.text, workerId: messages.workerId, createdAt: messages.createdAt },
       choice: { engine: coordinatorTurns.engine, model: coordinatorTurns.model, effort: coordinatorTurns.effort },
     }).from(idempotencyKeys)
       .innerJoin(messages, eq(idempotencyKeys.messageId, messages.id))
@@ -190,4 +211,26 @@ export function resolveApproval(db: Database, card: typeof approvals.$inferSelec
     .where(and(eq(approvals.id, card.id), eq(approvals.version, version), isNull(approvals.response)))
     .returning({ version: approvals.version }).get()
   return updated && { ...updated, changed: true }
+}
+
+/** Compare-and-set one metadata value of a message: `version` is the one the caller read (0 for none). */
+export function setMessageMeta(db: Database, projectId: string, messageId: number, key: string,
+  value: unknown, version: number) {
+  return db.transaction((tx) => {
+    const inProject = (id: number) => !!tx.select({ id: messages.id }).from(messages)
+      .where(and(eq(messages.id, id), eq(messages.projectId, projectId))).get()
+    if (!inProject(messageId)) return 'missing' as const
+    if (key === 'replyTo' && typeof value === 'number' && (value === messageId || !inProject(value))) {
+      return 'invalid' as const
+    }
+    const json = JSON.stringify(value)
+    const scope = and(eq(messageMeta.messageId, messageId), eq(messageMeta.key, key))
+    const row = tx.select().from(messageMeta).where(scope).get()
+    if ((row?.version ?? 0) !== version) {
+      return row?.version === version + 1 && row.value === json ? { version: row.version, changed: false } : undefined
+    }
+    if (row) tx.update(messageMeta).set({ value: json, version: version + 1 }).where(scope).run()
+    else tx.insert(messageMeta).values({ messageId, key, value: json, version: 1 }).run()
+    return { version: version + 1, changed: true }
+  }, { behavior: 'immediate' })
 }

@@ -1,5 +1,5 @@
 import { blob, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
-import { efforts, engines, permissionModes } from '../engines/adapter.ts'
+import { efforts, engines, permissionModes, type Step } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
   id: text().primaryKey().notNull(),
@@ -50,7 +50,15 @@ export const messages = sqliteTable('messages', {
   text: text().notNull(),
   workerId: text('worker_id').unique().references(() => workers.id),
   source: text({ enum: ['routine'] }),
+  createdAt: integer('created_at').$defaultFn(() => Date.now()),
 })
+
+export const messageMeta = sqliteTable('message_meta', {
+  messageId: integer('message_id').notNull().references(() => messages.id),
+  key: text().notNull(),
+  value: text().notNull(),
+  version: integer().notNull(),
+}, (table) => [primaryKey({ columns: [table.messageId, table.key] })])
 
 export const approvals = sqliteTable('approvals', {
   id: text().primaryKey().notNull(),
@@ -83,6 +91,7 @@ export const coordinatorTurns = sqliteTable('coordinator_turns', {
   sessionCwd: text('session_cwd'),
   sessionPermissionMode: text('session_permission_mode', { enum: permissionModes }),
   replyId: integer('reply_id').unique().references(() => messages.id),
+  steps: text({ mode: 'json' }).$type<Step[]>(),
 })
 
 export const frameRefs = sqliteTable('frame_refs', {

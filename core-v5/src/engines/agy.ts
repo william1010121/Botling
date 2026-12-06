@@ -119,16 +119,19 @@ export class AgyAdapter implements EngineAdapter {
           turn.emit({ type: 'usage', contextUsed: update.used, contextLimit: update.size })
         } else if (update.sessionUpdate === 'tool_call') {
           turn.tools.set(update.toolCallId, update.title)
-          turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'started' })
+          turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'started',
+            detail: update.locations?.[0]?.path })
           if (update.status === 'completed' || update.status === 'failed') {
             turn.tools.delete(update.toolCallId)
-            turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'finished' })
+            turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'finished',
+              failed: update.status === 'failed' })
           }
         } else if (update.sessionUpdate === 'tool_call_update' &&
           (update.status === 'completed' || update.status === 'failed')) {
           const name = turn.tools.get(update.toolCallId)
           if (turn.tools.delete(update.toolCallId) && name !== undefined) {
-            turn.emit({ type: 'toolCall', id: update.toolCallId, name, phase: 'finished' })
+            turn.emit({ type: 'toolCall', id: update.toolCallId, name, phase: 'finished',
+              failed: update.status === 'failed' })
           }
         }
       }).connect(ndJsonStream(Writable.toWeb(group.child.stdin), stdout))

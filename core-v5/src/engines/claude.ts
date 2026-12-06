@@ -2,7 +2,8 @@ import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claud
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { attachmentText, imageMime } from './prompt-files.ts'
-import type { Attachment, EngineAdapter, EngineEvent, EngineModel, SessionOptions, TurnResult } from './adapter.ts'
+import { stepDetail, type Attachment, type EngineAdapter, type EngineEvent, type EngineModel, type SessionOptions,
+  type TurnResult } from './adapter.ts'
 import { ExitUnconfirmed, openProcess, processGroup, within } from './process.ts'
 import { approved, session } from './session.ts'
 
@@ -42,7 +43,7 @@ function translate(message: SDKMessage, turn: Active) {
     for (const block of message.message.content) {
       if (block.type === 'tool_use' && !tools.has(block.id)) {
         tools.set(block.id, block.name)
-        emit({ type: 'toolCall', id: block.id, name: block.name, phase: 'started' })
+        emit({ type: 'toolCall', id: block.id, name: block.name, phase: 'started', detail: stepDetail(block.input) })
       }
     }
   } else if (message.type === 'user' && Array.isArray(message.message.content)) {
@@ -50,7 +51,7 @@ function translate(message: SDKMessage, turn: Active) {
       if (block.type !== 'tool_result') continue
       const name = tools.get(block.tool_use_id)
       if (tools.delete(block.tool_use_id) && name !== undefined) {
-        emit({ type: 'toolCall', id: block.tool_use_id, name, phase: 'finished' })
+        emit({ type: 'toolCall', id: block.tool_use_id, name, phase: 'finished', failed: block.is_error === true })
       }
     }
   } else if (message.type === 'result') {
