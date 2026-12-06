@@ -16,6 +16,7 @@ export type SessionOptions = EngineChoice & {
   role: Role
   cwd?: string
   permissionMode?: PermissionMode
+  systemAppend?: string
   mcp?: { url: URL; token: string }
   approve?: (input: { id: string; prompt: string; signal: AbortSignal }) => Promise<'allow' | 'deny'>
 }
@@ -24,10 +25,20 @@ export type TurnResult =
   | { status: 'completed'; text: string }
   | { status: 'interrupted' | 'failed' }
 
+export type UsageEvent = {
+  type: 'usage'
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  contextUsed?: number
+  contextLimit?: number
+}
+
 export type EngineEvent =
   | { type: 'textDelta'; text: string }
   | { type: 'toolCall'; id: string; name: string; phase: 'started' | 'finished' }
-  | { type: 'usage'; inputTokens: number; outputTokens: number }
+  | UsageEvent
   | { type: 'error'; message: string }
   | { type: 'turnDone'; result: TurnResult }
 

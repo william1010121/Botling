@@ -10,6 +10,7 @@ import type {
 } from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
+import type { TurnHooks } from '../host/hooks.ts'
 import type { Tool } from '../mcp/tools.ts'
 import { surfaceWorkerScope } from '../surfaces/registry.ts'
 import type { BotlingMcp } from '../mcp/server.ts'
@@ -18,6 +19,7 @@ import type { Owner } from './scoped.ts'
 type Worker = typeof workers.$inferSelect
 type Options = {
   mcp?: BotlingMcp; cwd?: string; defaultEngine?: Engine; stopMs?: number
+  hooks?: () => TurnHooks
   maxConcurrency?: number
   perProjectConcurrency?: number
   ownerEngine?: Engine
@@ -311,6 +313,8 @@ export class WorkerManager {
     const { owner } = active
     const running = this.#running(worker.projectId, worker.id)
     const context = { projectId: worker.projectId, role: 'worker', workerId: worker.id } as const
+    // Scoped plugin and isolated surface workers keep their inputs and outputs inside their owner scope.
+    const hooks = owner ? undefined : this.#options.hooks?.()
     const caps = Object.hasOwn(ENGINE_CAPABILITIES, worker.engine) ? ENGINE_CAPABILITIES[worker.engine] : undefined
     const shutdown = Promise.withResolvers<TurnResult>()
     const off = addAbortListener(signal, () => shutdown.resolve(interrupted))
@@ -328,6 +332,10 @@ export class WorkerManager {
       if (isSurface && (!binding || binding.engine !== worker.engine || !caps.toolTransport || !this.#options.mcp)) {
         throw new Error('Surface execution unavailable')
       }
+      let prompt: string | undefined = binding?.prompt ?? worker.task
+      const preparation = hooks?.beforeTurn({ ...context, text: prompt }, () => !signal.aborted)
+      const additions = preparation && await preparation
+      if (signal.aborted) throw new Error('Worker interrupted')
       if (caps.toolTransport && this.#options.mcp) {
         grant = this.#options.mcp.issue(context, () =>
           !signal.aborted && (!owner || this.#authority(owner)) &&
@@ -338,6 +346,7 @@ export class WorkerManager {
       if (owner) settings.permissionMode = 'ask'
       if (caps.toolTransport) this.#db.update(workers).set({ exitPending: true }).where(running).run()
       session = await adapter.start({ ...context, ...settings,
+        systemAppend: additions?.().systemAppend || undefined,
         model: worker.model ?? undefined, effort: worker.effort ?? undefined, mcp: grant?.connection,
         approve: (input) => binding ? Promise.resolve('deny') : this.approve(worker.projectId, {
           ...input, signal: AbortSignal.any([signal, input.signal]),
@@ -346,6 +355,10 @@ export class WorkerManager {
       this.#db.update(workers).set({ sessionId: session.id }).where(running).run()
       const emit = (event: EngineEvent) => {
         if (signal.aborted || owner) return
+        if (event.type === 'usage') {
+          hooks?.usage({ ...context, engine: worker.engine, model: worker.model ?? undefined }, event)
+          return
+        }
         if (event.type === 'textDelta') active.liveText = ((active.liveText ?? '') + event.text).slice(-4096)
         else if (event.type === 'toolCall') {
           active.liveTool = event.phase === 'started' ? event.name.slice(0, 200) : undefined
@@ -355,7 +368,8 @@ export class WorkerManager {
           this.#changed(worker.projectId)
         }, 100)
       }
-      let prompt: string | undefined = binding?.prompt ?? worker.task
+      const prefix = additions?.().promptPrefix
+      if (prefix) prompt = prefix + '\n\n' + prompt
       while (prompt !== undefined && !signal.aborted) {
         const inbox = owner ? [] : this.#inbox(worker)
         const text = inbox.length ? [prompt, '[Coordinator message]', ...inbox.map((note) => JSON.stringify(note.text))]
@@ -403,6 +417,7 @@ export class WorkerManager {
       if (safeToReplace) this.#queueOwner(tx, worker.projectId, report.id)
       return safeToReplace
     }, { behavior: 'immediate' })
+    hooks?.afterTurn(context, result, reports.length ? reports.join('\n\n') : undefined)
     if (wakeOwner) this.#options.wakeOwner?.(worker.projectId)
   }
 }

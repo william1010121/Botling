@@ -5,9 +5,10 @@ import type { EffectBroker, Identity } from '../host/broker.ts'
 import { pluginAdminTools, type Tool } from '../mcp/tools.ts'
 import { validateSurface } from '../surfaces/declaration.ts'
 import { buildCandidate, watchDev, type FrameScope } from './dev.ts'
-import { activeManifestSchema, freezeManifest, manifestSchema, type Manifest } from './manifest.ts'
+import { activeManifestSchema, freezeManifest, manifestSchema, type HookEvent, type Manifest } from './manifest.ts'
 import { materialize, resolvePlugin, scan, type PluginRoots, type Snapshot } from './resolve.ts'
 
+type Hook = (input: unknown, effects?: readonly unknown[]) => unknown
 type Command = (input: unknown, scope?: FrameScope) => unknown
 export type Slot = keyof Manifest['ui']
 type ActiveManifest = ReturnType<typeof freezeManifest>
@@ -15,6 +16,7 @@ type Revision = {
   manifest: ActiveManifest
   commands: ReadonlyMap<string, Command>
   tools: ReadonlyMap<string, Tool>
+  hooks: ReadonlyMap<HookEvent, Hook>
   assets?: ReadonlyMap<string, Buffer>
 }
 export class UnknownPluginCommand extends Error {}
@@ -27,7 +29,6 @@ function entries(manifest: ActiveManifest) {
     ['ui.pinItems', manifest.ui.pinItems],
     ['mcp.tools', manifest.mcp.tools],
     ['commands', manifest.commands],
-    ['hooks', manifest.hooks],
   ] as const
 }
 
@@ -105,7 +106,8 @@ export class PluginHost {
 
   async #install({ manifest, revision, files, publicFiles }: Snapshot, staging: string, live: () => boolean) {
     const { entry, guides, skills, ...metadata } = manifest
-    const handlers = entry ? await buildCandidate(entry, files, live) : { commands: new Map(), tools: new Map() }
+    const handlers = entry ? await buildCandidate(entry, files, live) :
+      { commands: new Map(), tools: new Map(), hooks: new Map() }
     if (!live()) throw new EffectDenied()
     if (this.#closed) throw new Error('Plugin host closed')
     if (this.#revisions.has(manifest.pluginId) && !this.#disk.has(manifest.pluginId)) {
@@ -118,26 +120,34 @@ export class PluginHost {
       const active = activeManifestSchema.parse({
         ...metadata, revision, guides: assets(guides), skills: assets(skills),
       })
-      this.#register(active, handlers.commands, handlers.tools, publicFiles)
+      this.#register(active, handlers.commands, handlers.tools, handlers.hooks, publicFiles)
     } catch (error) {
       if (dir) rmSync(dir, { recursive: true, force: true })
       throw error
     }
   }
 
-  load(input: unknown, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool> = new Map()) {
+  load(input: unknown, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool> = new Map(),
+    hooks: ReadonlyMap<HookEvent, Hook> = new Map()) {
     const manifest = manifestSchema.parse(input)
     if (this.#disk.has(manifest.pluginId)) throw new Error('Plugin ID belongs to discovery')
-    return this.#register(manifest, handlers, tools)
+    return this.#register(manifest, handlers, tools, hooks)
   }
 
   #register(input: Manifest, handlers: ReadonlyMap<string, Command>, tools: ReadonlyMap<string, Tool>,
-    assets?: ReadonlyMap<string, Buffer>) {
+    hooks: ReadonlyMap<HookEvent, Hook>, assets?: ReadonlyMap<string, Buffer>) {
     const manifest = freezeManifest(input)
     const { pluginId, revision } = manifest
     const versions = this.#revisions.get(pluginId) ?? new Map<string, Revision>()
     if (versions.has(revision)) throw new Error('Plugin revision already registered')
-    const candidate: Revision = { manifest, commands: new Map(handlers), tools: new Map(tools), assets }
+    if (hooks.size !== manifest.hooks.length ||
+        manifest.hooks.some(({ id }) => typeof hooks.get(id) !== 'function') ||
+        (hooks.size && !manifest.capabilities?.includes('hooks'))) {
+      throw new Error('Invalid plugin hook registration')
+    }
+    const candidate: Revision = {
+      manifest, commands: new Map(handlers), tools: new Map(tools), hooks: new Map(hooks), assets,
+    }
     this.#commit(new Map(this.#active).set(pluginId, candidate))
     versions.set(revision, candidate)
     this.#revisions.set(pluginId, versions)
@@ -159,6 +169,14 @@ export class PluginHost {
   current({ pluginId, revision }: Identity) {
     const active = this.#active.get(pluginId)?.manifest
     return !this.#closed && active?.revision === revision ? active : undefined
+  }
+
+  hookTargets(projectId: string, event: HookEvent) {
+    return Array.from(this.#active.values(), (active) => ({
+      manifest: active.manifest,
+      invocation: this.#invocation(active, projectId),
+      handler: active.hooks.get(event),
+    }))
   }
 
   slashName(text: string) { return /^\/([a-z][a-z0-9-]{0,63})(?:\s|$)/.exec(text)?.[1] }

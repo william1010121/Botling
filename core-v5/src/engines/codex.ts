@@ -7,7 +7,7 @@ import { efforts, type EngineAdapter, type EngineEvent, type EngineModel, type S
   type TurnResult } from './adapter.ts'
 import { jsonRpc } from './jsonrpc.ts'
 import { openProcess, processGroup } from './process.ts'
-import { approved, session } from './session.ts'
+import { approved, session, withSystemContext } from './session.ts'
 
 const identity = z.string().min(1)
 const modelPage = z.object({
@@ -25,7 +25,11 @@ const tool = z.object({ item: z.object({ id: identity, type: z.enum([
   'commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'webSearch',
 ]), tool: z.string().optional() }) })
 const usage = z.object({ tokenUsage: z.object({
-  last: z.object({ inputTokens: z.number(), outputTokens: z.number() }),
+  modelContextWindow: z.int().positive().nullish(),
+  last: z.object({
+    inputTokens: z.int().nonnegative(), outputTokens: z.int().nonnegative(),
+    cachedInputTokens: z.int().nonnegative().optional(), totalTokens: z.int().nonnegative().optional(),
+  }),
 }) })
 const review = correlated.extend({
   itemId: identity, command: z.string().nullable().optional(), grantRoot: z.string().nullable().optional(),
@@ -129,8 +133,12 @@ export class CodexAdapter implements EngineAdapter {
         const assistant = z.object({ type: z.literal('agentMessage'), text: z.string() }).safeParse(value.item).data
         if (assistant && method === 'item/completed') turn.finalText = assistant.text
       } else if (method === 'thread/tokenUsage/updated') {
-        const tokens = usage.safeParse(value).data?.tokenUsage.last
-        if (tokens) turn.emit({ type: 'usage', ...tokens })
+        const tokens = usage.safeParse(value).data?.tokenUsage
+        if (tokens) {
+          const { inputTokens, outputTokens, cachedInputTokens, totalTokens } = tokens.last
+          turn.emit({ type: 'usage', inputTokens, outputTokens, cacheReadTokens: cachedInputTokens,
+            contextUsed: totalTokens, contextLimit: tokens.modelContextWindow ?? undefined })
+        }
       }
     }, async (method, input) => {
       if (method !== commandApproval && method !== fileApproval) throw new Error('Unsupported Codex request')
@@ -158,11 +166,13 @@ export class CodexAdapter implements EngineAdapter {
       return nativeId
     })
 
+    const withContext = withSystemContext(options)
     return session(threadId, async (prompt, emit, signal, attachments) => {
       const turn: Active = {
         id: Promise.withResolvers(), result: Promise.withResolvers(), signal, emit, text: '',
       }
       active = turn
+      prompt = withContext(prompt)
       let directory: string | undefined
       try {
         const input: Array<{ type: 'text'; text: string } | { type: 'localImage'; path: string }> =

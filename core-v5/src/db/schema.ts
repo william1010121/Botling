@@ -227,3 +227,14 @@ export const slashReceipts = sqliteTable('slash_receipts', {
   text: text().notNull(),
   result: text({ mode: 'json' }).notNull(),
 }, (table) => [primaryKey({ columns: [table.projectId, table.actor, table.requestId] })])
+
+
+export const engineUsage = sqliteTable('engine_usage', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text().notNull(),
+  data: text({ mode: 'json' }).$type<StoredUsage>().notNull(),
+}, (table) => [primaryKey({ columns: [table.projectId, table.engine] })])
+
+type StoredUsage = Omit<import('../engines/adapter.ts').UsageEvent, 'type'> & {
+  model?: string; role: import('../engines/adapter.ts').Role; timestamp: number
+}

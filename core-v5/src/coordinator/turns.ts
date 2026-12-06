@@ -9,12 +9,14 @@ import type {
 } from '../engines/adapter.ts'
 import { ExitUnconfirmed, within } from '../engines/process.ts'
 import { ENGINE_CAPABILITIES } from '../engines/registry.ts'
+import type { TurnHooks } from '../host/hooks.ts'
 import type { BotlingMcp } from '../mcp/server.ts'
 
 type Turn = typeof turns.$inferSelect
 type Options = {
   cwd: string
   engine: Engine
+  hooks?: TurnHooks
   approve: (project: string, input: Parameters<NonNullable<SessionOptions['approve']>>[0]) => Promise<'allow' | 'deny'>
   grant: (project: string, live: () => boolean, messageId: number) => ReturnType<BotlingMcp['issue']>
 }
@@ -114,6 +116,9 @@ export class CoordinatorTurns {
   async #run(turn: Turn, job: Job, native: boolean) {
     const { projectId, messageId, engine } = turn
     const signal = job.controller.signal
+    const context = { projectId, role: 'coordinator', messageId } as const
+    const hooks = this.#options.hooks
+    const live = () => !signal.aborted && this.#jobs.get(projectId) === job
     const scope = eq(turns.messageId, messageId)
     const cancel = Promise.withResolvers<TurnResult>()
     const off = addAbortListener(signal, () => cancel.resolve(interrupted))
@@ -124,6 +129,7 @@ export class CoordinatorTurns {
     let refresh: ReturnType<typeof setTimeout> | undefined
     const emit = (event: EngineEvent) => {
       if (signal.aborted) return
+      if (event.type === 'usage') hooks?.usage({ ...context, engine, model: turn.model ?? undefined }, event)
       if (event.type === 'textDelta') job.text = (job.text + event.text).slice(-16_384)
       if (event.type === 'toolCall') job.tool = event.phase === 'started' ? event.name.slice(0, 200) : undefined
       if (!refresh && (event.type === 'toolCall' || event.type === 'textDelta')) {
@@ -139,6 +145,12 @@ export class CoordinatorTurns {
       const prompt = this.#db.select({ text: messages.text, workerId: messages.workerId, workerStatus: workers.status })
         .from(messages).leftJoin(workers, eq(workers.id, messages.workerId)).where(eq(messages.id, messageId)).get()
       if (!prompt) throw new Error('Turn has no user message')
+      const text = prompt.workerId
+        ? '[Worker ' + prompt.workerId + ' ' + (prompt.workerStatus ?? 'report') + ']\n' + JSON.stringify(prompt.text)
+        : prompt.text
+      const preparation = hooks?.beforeTurn({ ...context, text }, live)
+      const additions = preparation && await preparation
+      if (!live()) throw new Error('Turn interrupted')
       const settings = executionSettings(this.#db, projectId, this.#options.cwd)
       const previous = this.#db.select({ sessionId: turns.sessionId, cwd: turns.sessionCwd,
         permissionMode: turns.sessionPermissionMode }).from(turns)
@@ -146,9 +158,9 @@ export class CoordinatorTurns {
           isNotNull(turns.sessionId))).orderBy(desc(turns.messageId)).get()
       const resumeId = previous?.cwd === settings.cwd && previous.permissionMode === settings.permissionMode
         ? previous.sessionId : null
-      if (native) grant = this.#options.grant(projectId,
-        () => !signal.aborted && this.#jobs.get(projectId) === job, messageId)
+      if (native) grant = this.#options.grant(projectId, live, messageId)
       const options: SessionOptions = { projectId, role: 'coordinator', ...settings,
+        systemAppend: additions?.().systemAppend || undefined,
         mcp: grant?.connection, model: turn.model ?? undefined, effort: turn.effort ?? undefined,
         approve: (input) =>
           this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),
@@ -157,11 +169,10 @@ export class CoordinatorTurns {
       this.#db.update(turns).set({ sessionId: session.id, sessionCwd: settings.cwd,
         sessionPermissionMode: settings.permissionMode }).where(scope).run()
       const files = messageFiles(this.#db, projectId, messageId)
-      const text = prompt.workerId
-        ? '[Worker ' + prompt.workerId + ' ' + (prompt.workerStatus ?? 'report') + ']\n' + JSON.stringify(prompt.text)
-        : prompt.text
+      const prefix = additions?.().promptPrefix
+      const augmented = prefix ? prefix + '\n\n' + text : text
       result = signal.aborted ? interrupted :
-        await Promise.race([session.turn(text, signal, emit, files), cancel.promise])
+        await Promise.race([session.turn(augmented, signal, emit, files), cancel.promise])
     } catch (error) {
       safe = !(error instanceof ExitUnconfirmed)
     } finally {
@@ -183,5 +194,6 @@ export class CoordinatorTurns {
         .values({ projectId, role: 'worker', text: result.text }).returning({ id: messages.id }).get() : undefined
       tx.update(turns).set({ status: result.status, exitPending: !safe, replyId: reply?.id }).where(scope).run()
     }, { behavior: 'immediate' })
+    hooks?.afterTurn(context, result)
   }
 }

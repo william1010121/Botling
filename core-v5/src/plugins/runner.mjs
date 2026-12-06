@@ -13,6 +13,7 @@ try {
       return [id, describeEntry(handler)]
     })
     return {
+      hooks: describeEntries(plugin.hooks, (handler) => typeof handler === 'function'),
       commands: describeEntries(plugin.commands, (handler) => typeof handler === 'function'),
       tools: describeEntries(plugin.tools, (tool) => ({
         description: tool.description, roles: tool.roles, inputSchema: tool.inputSchema,
@@ -22,10 +23,11 @@ try {
   }
   const invoke = async (plugin, request) => {
     if (request.kind === 'describe') return describe(plugin)
-    const entries = request.kind === 'command' ? plugin.commands : plugin.tools
+    const entries = request.kind === 'command' ? plugin.commands : request.kind === 'hook' ? plugin.hooks : plugin.tools
     if (!entries || !Object.hasOwn(entries, request.id)) throw new Error('Missing handler')
     const handler = entries[request.id]
     if (request.kind === 'command') return handler(request.input, request.scope && Object.freeze(request.scope))
+    if (request.kind === 'hook') return handler(request.input, request.effects)
     return handler.invoke(request.input, request.context)
   }
   runInContext(`

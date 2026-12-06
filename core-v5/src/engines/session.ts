@@ -89,3 +89,13 @@ export async function approved(options: SessionOptions, id: string, prompt: stri
     return false
   }
 }
+
+// Some engines accept instructions only when opening a session. Keep this context turn-scoped there.
+export function withSystemContext({ systemAppend }: SessionOptions) {
+  return (prompt: string) => {
+    if (!systemAppend) return prompt
+    const context = systemAppend
+    systemAppend = undefined
+    return '[Plugin instructions and resources]\n' + context + '\n\n[Turn input]\n' + prompt
+  }
+}

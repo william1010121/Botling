@@ -99,8 +99,13 @@ test.each(variants)('%s starts, streams, interrupts, stops, and resumes native s
     expect(approve).toHaveBeenCalledWith(expect.objectContaining({ id: 'tool' }))
     expect(seen).toContainEqual({ type: 'textDelta', text: 'approved' })
     expect(seen.at(-1)).toMatchObject({ type: 'turnDone', result: { status: 'completed' } })
-    if (engine === 'claude') expect(seen).toContainEqual({ type: 'usage', inputTokens: 2, outputTokens: 1 })
-    else expect(seen.filter((event) => event.type === 'toolCall').map((event) => event.phase))
+    const usage = {
+      claude: { inputTokens: 2, outputTokens: 1 },
+      codex: { inputTokens: 20, outputTokens: 5, cacheReadTokens: 10, contextUsed: 25, contextLimit: 100 },
+      agy: { contextUsed: 25, contextLimit: 100 },
+    }
+    expect(seen).toContainEqual(expect.objectContaining({ type: 'usage', ...usage[engine] }))
+    if (engine !== 'claude') expect(seen.filter((event) => event.type === 'toolCall').map((event) => event.phase))
       .toEqual(['started', 'finished'])
 
     const streaming = Promise.withResolvers<void>()

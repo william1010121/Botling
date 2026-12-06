@@ -2,7 +2,9 @@ import { parse } from 'semver'
 import { z } from 'zod'
 import { freezeSurface, manifestSurface } from '../surfaces/declaration.ts'
 
-export const capabilities = z.enum(['records', 'workers', 'events', 'slots', 'surfaces'])
+export const capabilities = z.enum(['records', 'workers', 'events', 'slots', 'surfaces', 'hooks', 'workspace-fs'])
+export const hookEvent = z.enum(['beforeTurn', 'afterTurn', 'onUsage'])
+export type HookEvent = z.infer<typeof hookEvent>
 export const pluginId = z.string().regex(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/).max(128)
 const id = pluginId
 const slots = z.array(z.strictObject({ id, title: z.string().min(1).max(128).optional() }))
@@ -36,7 +38,8 @@ const contributions = {
   surface: manifestSurface.optional(),
   capabilities: z.array(capabilities).max(capabilities.options.length)
     .refine((list) => new Set(list).size === list.length).optional(),
-  hooks: slots,
+  hooks: z.array(z.strictObject({ id: hookEvent })).max(hookEvent.options.length)
+    .refine((list) => new Set(list.map(({ id }) => id)).size === list.length).default([]),
 }
 
 export const diskManifestSchema = z.strictObject({
@@ -60,7 +63,7 @@ export const activeManifestSchema = manifestSchema.extend({
 export type Manifest = z.infer<typeof activeManifestSchema>
 
 export function freezeManifest(manifest: Manifest) {
-  const freezeSlots = (list: Manifest['commands']) => Object.freeze(list.map((slot) => Object.freeze(slot)))
+  const freezeSlots = <T extends { id: string }>(list: T[]) => Object.freeze(list.map((slot) => Object.freeze(slot)))
   const freezeUI = (list: Manifest['ui']['tabs']) => Object.freeze(list.map((slot) => {
     if (slot.assets) Object.freeze(slot.assets)
     if (slot.commands) Object.freeze(slot.commands)

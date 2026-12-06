@@ -37,6 +37,14 @@ function chunk(text) {
 }
 
 function complete(status) {
+  if (status === 'completed') {
+    if (acp) update({ sessionUpdate: 'usage_update', used: 25, size: 100 })
+    else send({ method: 'thread/tokenUsage/updated', params: {
+      threadId: sessionId, turnId: active.turnId,
+      tokenUsage: { modelContextWindow: 100, last: { inputTokens: 20, cachedInputTokens: 10,
+        outputTokens: 5, totalTokens: 25 } },
+    } })
+  }
   if (acp) send({ id: active.requestId, result: { stopReason: status === 'interrupted' ? 'cancelled' : 'end_turn' } })
   else send({ method: 'turn/completed', params: {
     threadId: sessionId, turn: { id: active.turnId, status },
