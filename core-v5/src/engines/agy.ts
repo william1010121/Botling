@@ -126,13 +126,14 @@ export class AgyAdapter implements EngineAdapter {
             turn.emit({ type: 'toolCall', id: update.toolCallId, name: update.title, phase: 'finished',
               failed: update.status === 'failed' })
           }
-        } else if (update.sessionUpdate === 'tool_call_update' &&
-          (update.status === 'completed' || update.status === 'failed')) {
+        } else if (update.sessionUpdate === 'tool_call_update') {
           const name = turn.tools.get(update.toolCallId)
-          if (turn.tools.delete(update.toolCallId) && name !== undefined) {
-            turn.emit({ type: 'toolCall', id: update.toolCallId, name, phase: 'finished',
-              failed: update.status === 'failed' })
-          }
+          const done = update.status === 'completed' || update.status === 'failed'
+          const detail = update.locations?.[0]?.path
+          if (name === undefined || (!done && !detail)) return
+          if (done) turn.tools.delete(update.toolCallId)
+          turn.emit({ type: 'toolCall', id: update.toolCallId, name, phase: done ? 'finished' : 'started', detail,
+            ...(done && { failed: update.status === 'failed' }) })
         }
       }).connect(ndJsonStream(Writable.toWeb(group.child.stdin), stdout))
     const { agent } = connection

@@ -244,3 +244,31 @@ test('claude tool calls carry what they work on and whether they failed', async 
     { type: 'toolCall', id: 'run', name: 'Bash', phase: 'finished', failed: true },
   ])
 })
+
+test.each(['agy', 'codex'] as const)('%s reports a late tool location and a nonzero command exit', async (engine) => {
+  const adapter = engine === 'agy' ? new AgyAdapter(fixture('agy')) : new CodexAdapter(fixture('codex'))
+  const started = await adapter.start({ ...options, approve: async () => 'allow' })
+  const seen: EngineEvent[] = []
+  try {
+    expect(await started.turn('late tool details', signal(), (event) => seen.push(event)))
+      .toEqual({ status: 'completed', text: 'approved' })
+  } finally {
+    await started.stop()
+  }
+  const tools = seen.filter((event) => event.type === 'toolCall')
+  if (engine === 'agy') {
+    expect(tools).toEqual([
+      { type: 'toolCall', id: 'tool', name: 'Run command', phase: 'started' },
+      { type: 'toolCall', id: 'tool', name: 'Run command', phase: 'started', detail: '/fixture/late.txt' },
+      { type: 'toolCall', id: 'tool', name: 'Run command', phase: 'finished', failed: false },
+    ])
+  } else {
+    // A completed command that exited nonzero failed, as the desktop Codex reader judges it.
+    expect(tools).toEqual([
+      { type: 'toolCall', id: 'tool', name: 'commandExecution', phase: 'started', detail: 'echo fixture',
+        failed: false },
+      { type: 'toolCall', id: 'tool', name: 'commandExecution', phase: 'finished', failed: true },
+    ])
+  }
+})
+

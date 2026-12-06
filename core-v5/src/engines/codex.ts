@@ -24,7 +24,8 @@ const completion = z.object({ threadId: identity, turn: z.object({ id: identity,
 const tool = z.object({ item: z.object({ id: identity, type: z.enum([
   'commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'webSearch',
 ]), tool: z.string().optional(), command: z.string().optional().catch(undefined),
-  query: z.string().optional().catch(undefined), status: z.string().optional().catch(undefined) }) })
+  query: z.string().optional().catch(undefined), status: z.string().optional().catch(undefined),
+  exitCode: z.number().nullish().catch(undefined) }) })
 const usage = z.object({ tokenUsage: z.object({
   modelContextWindow: z.int().positive().nullish(),
   last: z.object({
@@ -131,7 +132,8 @@ export class CodexAdapter implements EngineAdapter {
         const item = tool.safeParse(value).data?.item
         if (item) turn.emit({ type: 'toolCall', id: item.id, name: item.tool ?? item.type,
           phase: method === 'item/started' ? 'started' : 'finished', detail: item.command ?? item.query,
-          failed: item.status === 'failed' || item.status === 'declined' })
+          failed: method === 'item/completed' && ((item.status !== undefined && item.status !== 'completed') ||
+            (typeof item.exitCode === 'number' && item.exitCode !== 0)) })
         const assistant = z.object({ type: z.literal('agentMessage'), text: z.string() }).safeParse(value.item).data
         if (assistant && method === 'item/completed') turn.finalText = assistant.text
       } else if (method === 'thread/tokenUsage/updated') {

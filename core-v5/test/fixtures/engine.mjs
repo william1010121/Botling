@@ -118,7 +118,7 @@ async function frame(msg) {
     reply({ configOptions })
   } else if (method === 'turn/start' || method === 'session/prompt') {
     const text = (params.input ?? params.prompt)[0].text
-    active = { requestId: id, turnId: 'turn-' + ++counter }
+    active = { requestId: id, turnId: 'turn-' + ++counter, late: text === 'late tool details' }
     if (!acp) {
       send({ method: 'turn/started', params: {
         threadId: sessionId, turn: { id: active.turnId, status: 'inProgress' },
@@ -159,7 +159,7 @@ async function frame(msg) {
       complete('completed')
     } else if (acp) {
       update({ sessionUpdate: 'tool_call', toolCallId: 'tool', title: 'Run command', status: 'pending',
-        locations: [{ path: '/fixture/file.txt' }] })
+        ...!active.late && { locations: [{ path: '/fixture/file.txt' }] } })
       send({ id: 'permission', method: 'session/request_permission', params: {
         sessionId, toolCall: text.startsWith('edit:') ?
           { toolCallId: 'tool', title: 'Edit file', kind: 'edit', locations: [{ path: text.slice(5) }] } :
@@ -186,10 +186,12 @@ async function frame(msg) {
       return
     }
     const allowed = acp ? result?.outcome?.optionId === 'allow' : result?.decision === 'accept'
+    if (acp && active.late) update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'in_progress',
+      locations: [{ path: '/fixture/late.txt' }] })
     if (acp) update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'completed' })
     else send({ method: 'item/completed', params: {
-      threadId: sessionId, turnId: active.turnId,
-      item: { id: 'tool', type: 'commandExecution', status: allowed ? 'completed' : 'declined' },
+      threadId: sessionId, turnId: active.turnId, item: { id: 'tool', type: 'commandExecution',
+        status: allowed ? 'completed' : 'declined', ...active.late && { exitCode: 2 } },
     } })
     chunk(allowed ? 'approved' : 'denied')
     complete('completed')

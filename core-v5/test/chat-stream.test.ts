@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { request, type IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
+import { Hono } from 'hono'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
@@ -10,6 +12,7 @@ import { messages, projects } from '../src/db/schema.ts'
 import { snapshot } from '../src/db/store.ts'
 import type { EngineEvent, EngineSession } from '../src/engines/adapter.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
+import { Changes } from '../src/http/events.ts'
 
 type Daemon = Awaited<ReturnType<typeof startDaemon>>
 type Reply = { status: number | undefined; body: any }
@@ -59,7 +62,10 @@ async function events(daemon: Daemon, path: string) {
   const response = await open(daemon, path)
   expect(response.statusCode).toBe(200)
   cleanups.push(() => response.destroy())
-  const chunks = response.setEncoding('utf8')[Symbol.asyncIterator]()
+  return sse(response.setEncoding('utf8')[Symbol.asyncIterator]())
+}
+
+function sse(chunks: AsyncIterator<string>) {
   let buffer = ''
   return async function next(): Promise<{ event?: string; data: any }> {
     while (!buffer.includes('\n\n')) {
@@ -235,3 +241,73 @@ test('message metadata is compare-and-set, project scoped and replays once', asy
     choices: { value: sized(16_384), version: 1 } })
   expect((await loopback(daemon, '/api/bots/demo/snapshot')).body.messages[1].meta).toBeUndefined()
 })
+
+test('a refresh drops the live frames queued before it', async () => {
+  const changes = new Changes()
+  const app = new Hono().get('/events', (c) => changes.stream(c, { kind: 'local', actor: 'local' }, undefined, false, true))
+  const reader = (await app.request('/events')).body!.pipeThrough(new TextDecoderStream()).getReader()
+  cleanups.push(() => reader.cancel())
+  const next = sse({ next: async () => {
+    const { done, value } = await reader.read()
+    return done ? { done, value: undefined } : { done, value }
+  } })
+  expect((await next()).event).toBe('ready')
+  const frame = (seq: number) => ({ projectId: 'demo', lane: 'coordinator' as const, id: 1, seq, textDelta: String(seq) })
+  for (let seq = 1; seq <= 3; seq++) changes.publishLive(frame(seq))
+  for (let index = 0; index <= 128; index++) changes.publish('project-' + index)
+  expect((await next()).event).toBe('refresh')
+  changes.publishLive(frame(4))
+  expect(await next()).toEqual({ event: 'live', data: frame(4) })
+})
+
+test('long step ids stay distinct and evicted steps are announced and stay gone', async () => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const long = ['x'.repeat(250) + 'a', 'x'.repeat(250) + 'b']
+  const adapter = new MockEngineAdapter()
+  const session = async (): Promise<EngineSession> => ({
+    id: 'session',
+    async turn(_prompt, _signal, emit: (event: EngineEvent) => void) {
+      for (const id of long) emit({ type: 'toolCall', id, name: 'Read', phase: 'started' })
+      await gates[0].promise
+      for (let index = 0; index < 99; index++) emit({ type: 'toolCall', id: 's' + index, name: 'Run', phase: 'started' })
+      emit({ type: 'toolCall', id: long[0], name: 'Read', phase: 'finished' })
+      await gates[1].promise
+      return { status: 'completed', text: 'done' }
+    },
+    async interrupt() {},
+    async stop() {},
+  })
+  vi.spyOn(adapter, 'start').mockImplementation(session)
+  const daemon = await start({ coordinatorEngine: 'mock', engine: adapter })
+  cleanups.push(() => gates.forEach((gate) => gate.resolve()))
+  await socket(daemon, '/api/bots', { id: 'demo', name: 'Demo' })
+  const next = await events(daemon, '/api/events?live=1')
+  await socket(daemon, '/api/bots/demo/messages', { requestId: 'one', text: 'go' })
+  const live = async () => {
+    for (;;) {
+      const frame = await next()
+      if (frame.event === 'live') return frame.data
+    }
+  }
+  const ids = long.map((id) => id.slice(0, 135) + '#' + createHash('sha256').update(id).digest('hex'))
+  expect((await live()).steps.map(({ id }: { id: string }) => id)).toEqual(ids)
+  expect(ids[0]).toHaveLength(200)
+  gates[0].resolve()
+  const second = await live()
+  expect(second.removed).toEqual([ids[0]])
+  expect(second.steps).toHaveLength(99)
+  expect(second.steps.some(({ id }: { id: string }) => id === ids[0])).toBe(false)
+  const view = (await socket(daemon, '/api/bots/demo/snapshot')).body.coordinator.live
+  expect(view.steps).toHaveLength(100)
+  expect(view.steps[0]).toEqual({ id: ids[1], name: 'Read', status: 'running' })
+  gates[1].resolve()
+  for (;;) {
+    const reply = (await socket(daemon, '/api/bots/demo/snapshot')).body.messages.at(-1)
+    if (reply.role === 'coordinator') {
+      expect(reply.steps.map(({ id }: { id: string }) => id)).toEqual(view.steps.map(({ id }: { id: string }) => id))
+      break
+    }
+    await next()
+  }
+})
+

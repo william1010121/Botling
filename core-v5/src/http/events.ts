@@ -33,6 +33,12 @@ export class Changes {
       let refresh = false
       let plugins = false
       let wake: (() => void) | undefined
+      // A refresh makes the client re-read snapshots, which hold everything queued so far: drop it all.
+      const overflow = () => {
+        pending.clear()
+        frames.length = 0
+        refresh = true
+      }
       const listener: Listener = (id, pluginId, surface) => {
         if (surface && !scope?.surface && !includeSurfaces) return
         if (scope) {
@@ -50,20 +56,14 @@ export class Changes {
         }
         if ((principal.kind === 'remote' && pluginId !== undefined) || !canRead(principal, id) || refresh) return
         pending.add(id)
-        if (pending.size > 128) {
-          pending.clear()
-          refresh = true
-        }
+        if (pending.size > 128) overflow()
         wake?.()
       }
       // Live frames are ordered per turn by seq; a client that falls 256 frames behind re-reads snapshots.
       const liveListener = (frame: LiveFrame) => {
         if (refresh || !canRead(principal, frame.projectId)) return
         frames.push(JSON.stringify(frame))
-        if (frames.length > 256) {
-          frames.length = 0
-          refresh = true
-        }
+        if (frames.length > 256) overflow()
         wake?.()
       }
       this.#listeners.add(listener)
@@ -86,7 +86,7 @@ export class Changes {
           wake = undefined
           if (stream.aborted || (scope && !scope.live()) ||
             (principal.kind === 'remote' && Date.now() >= principal.expiresAt)) break
-          if (frames.length && !refresh) {
+          if (frames.length) {
             for (const data of frames.splice(0)) await stream.writeSSE({ event: 'live', data })
             continue
           }

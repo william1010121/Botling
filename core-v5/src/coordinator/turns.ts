@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import { messageFiles } from '../db/attachments.ts'
@@ -25,6 +26,8 @@ type Options = {
 /** One live update of a running turn: text since the frame before, and the steps that changed. */
 export type LiveFrame = {
   projectId: string; lane: 'coordinator'; id: number; seq: number; textDelta?: string; steps?: Step[]
+  /** Ids of steps evicted past the per-turn limit since the frame before. */
+  removed?: string[]
 }
 
 type Job = {
@@ -38,17 +41,28 @@ type Job = {
   seq: number
   steps: Map<string, Step>
   dirty: Set<string>
+  /** Every step id evicted this turn; `removed` holds those not yet sent in a frame. */
+  evicted: Set<string>
+  removed: string[]
 }
 const interrupted = { status: 'interrupted' } as const
 const stepLimit = 100
 
+/** A step id of at most 200 characters; a longer engine id keeps a prefix and a hash of the whole id. */
+function stepId(id: string) {
+  return id.length <= 200 ? id : id.slice(0, 135) + '#' + createHash('sha256').update(id).digest('hex')
+}
+
 function track(job: Job, event: Extract<EngineEvent, { type: 'toolCall' }>) {
-  const id = event.id.slice(0, 200)
+  const id = stepId(event.id)
   const prior = job.steps.get(id)
+  if (!prior && job.evicted.has(id)) return
   if (!prior && job.steps.size >= stepLimit) {
     const [oldest] = job.steps.keys()
     job.steps.delete(oldest)
     job.dirty.delete(oldest)
+    job.evicted.add(oldest)
+    job.removed.push(oldest)
   }
   const detail = event.detail?.replace(/\s+/g, ' ').trim().slice(0, 300) || prior?.detail
   job.steps.set(id, { id, name: event.name.slice(0, 200), ...(detail && { detail }),
@@ -137,7 +151,7 @@ export class CoordinatorTurns {
     this.#db.update(turns).set({ status: 'running', exitPending: native })
       .where(eq(turns.messageId, next.messageId)).run()
     const job: Job = { id: next.messageId, controller: new AbortController(), text: '', pending: '', seq: 0,
-      steps: new Map(), dirty: new Set() }
+      steps: new Map(), dirty: new Set(), evicted: new Set(), removed: [] }
     this.#jobs.set(projectId, job)
     this.#changed(projectId)
     job.done = this.#run(next, job, native).catch(() => {
@@ -150,15 +164,16 @@ export class CoordinatorTurns {
   }
 
   #flush(projectId: string, job: Job) {
-    if (!job.pending && !job.dirty.size) return
+    if (!job.pending && !job.dirty.size && !job.removed.length) return
     const textDelta = job.pending
     const steps = [...job.dirty].flatMap((id) => job.steps.get(id) ?? [])
+    const removed = job.removed.splice(0)
     job.text = (job.text + textDelta).slice(-16_384)
     job.pending = ''
     job.dirty.clear()
     job.seq++
     this.#options.live?.({ projectId, lane: 'coordinator', id: job.id, seq: job.seq,
-      ...(textDelta && { textDelta }), ...(steps.length && { steps }) })
+      ...(textDelta && { textDelta }), ...(steps.length && { steps }), ...(removed.length && { removed }) })
   }
 
   async #run(turn: Turn, job: Job, native: boolean) {
