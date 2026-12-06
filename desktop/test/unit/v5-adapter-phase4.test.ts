@@ -2,6 +2,7 @@
 // their rows and slots in `PluginsView` (plugins-bridge.ts), their host-only requests answered with an explicit error,
 // and the reversible default for which core the window runs on (core-client-like.ts). Every view is checked with the
 // renderer's own `PluginsView` / `WebPluginSpecView` schemas.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -258,6 +259,83 @@ describe("plugin-compat: host-only requests and page reports", () => {
     const view = PluginsView.parse(pluginsView({ builtins: scan(), core: { ok: true, plugins: [] }, compat: overlay }));
     expect(byName(view, WITH_HOST).failure).toMatch(/failed in the chat page.*boom\\nline/);
     expect(byName(view, WITH_HOST).panels).toEqual([]);
+  });
+});
+
+describe("plugin-compat: CS-03 boundaries", () => {
+  it("refuses an undeclared stylesheet beside a declared one and a font outside the stylesheet's folder or in a sibling-prefix folder", () => {
+    const { dir, scan } = fixture();
+    const { compat } = compatOf(dir, scan);
+    write(join(dir, WEB_ONLY, "dist", "other.css"), "body{color:red}");
+    write(join(dir, WEB_ONLY, "other", "a.woff2"), Buffer.from([1]));
+    write(join(dir, WEB_ONLY, "dist2", "a.woff2"), Buffer.from([1]));
+    write(join(dir, WEB_ONLY, "dist", "b.woff2"), Buffer.from([1]));
+    expect(compat.file(WEB_ONLY, "dist/other.css")).toBeNull();
+    expect(compat.file(WEB_ONLY, "other/a.woff2")).toBeNull();
+    expect(compat.file(WEB_ONLY, "dist2/a.woff2")).toBeNull();
+    expect(compat.file(WEB_ONLY, "dist/b.woff2")).toMatchObject({ type: "font/woff2" });
+  });
+
+  it("refuses a folder, a FIFO (without blocking), \".\", \"./\" and a path over 1,000 characters", () => {
+    const { dir, scan } = fixture();
+    const { compat } = compatOf(dir, scan);
+    mkdirSync(join(dir, WEB_ONLY, "dist", "fonts", "dir.woff2"));
+    expect(compat.file(WEB_ONLY, "dist/fonts/dir.woff2")).toBeNull();
+    execFileSync("mkfifo", [join(dir, WEB_ONLY, "dist", "fonts", "pipe.woff2")]);
+    expect(compat.file(WEB_ONLY, "dist/fonts/pipe.woff2")).toBeNull();
+    for (const path of [".", "./", `dist/fonts/${"a".repeat(1_000)}.woff2`]) {
+      expect(insideParts(path), path).toBeNull();
+      expect(compat.file(WEB_ONLY, path), path).toBeNull();
+    }
+  });
+
+  it("reads a plugin folder reached through a linked folder above it, and refuses a file whose real path left it", () => {
+    const { dir } = fixture();
+    const via = join(tempDir(), "via");
+    symlinkSync(dir, via);
+    expect(openInside(join(via, WEB_ONLY), ["dist", "extras.css"], FILE_BYTES)).toMatchObject({ ok: true });
+    const outside = tempDir();
+    write(join(outside, "x.css"), "x");
+    symlinkSync(join(outside), join(dir, WEB_ONLY, "out"));
+    expect(openInside(join(dir, WEB_ONLY), ["out", "x.css"], FILE_BYTES)).toMatchObject({ ok: false });
+  });
+
+  it("refuses plugins.file and the routines route once the web part failed in the page", () => {
+    const { dir, scan } = fixture();
+    const { compat } = compatOf(dir, scan);
+    const list = Command.parse({ type: "plugins.call", name: ROUTINES, method: "list", params: { botId: "p1" }, from: "frame" });
+    expect(compat.file(WEB_ONLY, "dist/extras.css")).not.toBeNull();
+    expect(compat.route(list)).toEqual({ type: "routines.list", botId: "p1" });
+    compat.failed(WEB_ONLY, "boom");
+    compat.failed(ROUTINES, "boom");
+    expect(compat.file(WEB_ONLY, "dist/extras.css")).toBeNull();
+    expect(compat.file(WEB_ONLY, "dist/fonts/a.woff2")).toBeNull();
+    expect(compat.route(list)).toBeNull();
+    // Not routed, so it gets the explicit host-only refusal instead of reaching routines.list.
+    expect(answerCompatCommand(list, compat)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
+  it("refuses a frame's plugins.command whose id names its plugin but whose name is another's or missing", () => {
+    const served = (name: string) => name === WITH_HOST || name === WEB_ONLY;
+    const command = (fields: Record<string, unknown>) => Command.parse({ type: "plugins.command", id: `${WITH_HOST}.x`, from: "frame", ...fields });
+    expect(ownRequest(command({ name: WITH_HOST }), { plugin: WITH_HOST }, served)).toBe(true);
+    expect(ownRequest(command({ name: WEB_ONLY }), { plugin: WITH_HOST }, served)).toBe(false);
+    expect(ownRequest(command({ name: WEB_ONLY }), { plugin: WEB_ONLY }, served)).toBe(false);
+    expect(ownRequest(command({}), { plugin: WITH_HOST }, served)).toBe(false);
+    expect(ownRequest(Command.parse({ type: "plugins.command", id: `${WITH_HOST}x.y`, from: "frame", name: WITH_HOST }), { plugin: WITH_HOST }, served)).toBe(false);
+  });
+
+  it("refuses a routines call with an extra field, an empty id or one over 2,200 characters", () => {
+    const { dir, scan } = fixture();
+    const { compat } = compatOf(dir, scan);
+    const route = (params: unknown, method = "change") => compat.route(Command.parse({ type: "plugins.call", name: ROUTINES, method, params, from: "frame" }));
+    const bad = { ok: false, error: { code: "bad_request" } };
+    expect(route({ botId: "p1" }, "list")).toEqual({ type: "routines.list", botId: "p1" });
+    expect(route({ botId: "p1", extra: 1 }, "list")).toMatchObject(bad);
+    expect(route({ botId: "p1", operation: "pause", id: "r1", extra: true })).toMatchObject(bad);
+    expect(route({ botId: "p1", operation: "pause", id: "" })).toMatchObject(bad);
+    expect(route({ botId: "p1", operation: "cancel", id: "r".repeat(2_201) })).toMatchObject(bad);
+    expect(route({ botId: "p1", operation: "cancel", id: "r".repeat(2_200) })).toEqual({ type: "routines.change", botId: "p1", operation: "cancel", id: "r".repeat(2_200) });
   });
 });
 

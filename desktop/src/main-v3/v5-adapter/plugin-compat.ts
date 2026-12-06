@@ -4,16 +4,17 @@
 // list, `viewSurfaces` / `commandSurfaces`, registry.ts's web-file rules), so the views a manifest declares (a main tab,
 // a chat header popover, a Settings page, a bottom panel …) land in v3's existing slots with no renderer change.
 // Every file is read safely: no link anywhere below the plugin folder (each folder on the way is lstat'ed, the file
-// itself opened with O_NOFOLLOW and checked on the open descriptor), a size cap per kind, and the plugin folder must
-// still be the one first seen once the read is done.
+// itself opened with O_NOFOLLOW | O_NONBLOCK and checked on the open descriptor; once it is open, every folder on the way
+// must still be the one lstat saw and its real path must lie inside the plugin folder's), a size cap per kind, and the
+// plugin folder must still be the one first seen once the read is done.
 // A program part (`ccb.host`) does not run on Core v5 (no v3-compatible plugin host yet): `plugins.call` / `plugins.command`
 // and the other host-only requests of such a plugin answer `forbidden` saying so, never a silent drop; a plugin with no
 // program part answers `not_found`. The one exception is by capability: a built-in that declares the `routines` permission
 // (what v3's Plugin API asks before `routines.list` / `routines.change`) has its frame's `list` / `change` answered by the
 // adapter's own routines commands (`route`), as its program part would have forwarded them. A web part that throws in the page (`plugins.failed`) is not served again until the
 // window restarts, and its row says why.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, type Stats } from "node:fs";
-import { extname, join, posix } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, type Stats } from "node:fs";
+import { extname, join, posix, sep } from "node:path";
 import { z } from "zod";
 import { BotId, type Command, type PluginsView, type WebPluginSpecView } from "../../contract";
 import { PluginName } from "../../contract/views-settings";
@@ -61,25 +62,29 @@ type Opened = { ok: true; path: string; size: number; bytes: Buffer | null } | {
 
 /**
  * A regular file inside `root` (the plugin folder), with no link on the way: `root` itself and every folder below it are
- * lstat'ed (a link is refused, never followed), the file is opened with O_NOFOLLOW and checked on the descriptor (a regular
- * file, the node lstat saw, at most `max` bytes), and `root` must be the same folder once it is read. `read: false` checks
- * and closes it (the caller is told its path).
+ * lstat'ed (a link is refused, never followed), the file is opened with O_NOFOLLOW | O_NONBLOCK (a FIFO never blocks the
+ * open) and checked on the descriptor (a regular file, the node lstat saw, at most `max` bytes). Then, before a byte is
+ * read, every folder on the way must still be the node first seen (one swapped for a link in between is caught) and the
+ * file's real path must lie inside `root`'s and be the open node; `root` must be the same folder once it is read.
+ * `read: false` checks and closes it (the caller is told its path).
  */
 export function openInside(root: string, parts: readonly string[], max: number, read = true): Opened {
   let rootBefore: Stats;
   try { rootBefore = lstatSync(root); } catch (error) { return { ok: false, problem: `The plugin folder cannot be read (${errorText(error)}).` }; }
   if (!rootBefore.isDirectory()) return { ok: false, problem: "The plugin folder is a link or not a folder; it is not read." };
   let path = root;
+  const folders: { path: string; stat: Stats }[] = [];
   for (const part of parts.slice(0, -1)) {
     path = join(path, part);
     let folder: Stats;
     try { folder = lstatSync(path); } catch (error) { return { ok: false, problem: `${parts.join("/")} cannot be read (${errorText(error)}).` }; }
     if (!folder.isDirectory()) return { ok: false, problem: `${parts.join("/")}: a folder on its way is a link or not a folder; it is not read.` };
+    folders.push({ path, stat: folder });
   }
   path = join(path, parts[parts.length - 1]!);
   const name = parts.join("/");
   let fd: number;
-  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0)); } catch (error) {
     return { ok: false, problem: `${name} cannot be opened (it may be a link) (${errorText(error)}).` };
   }
   let bytes: Buffer | null = null;
@@ -91,6 +96,8 @@ export function openInside(root: string, parts: readonly string[], max: number, 
     let seen: Stats;
     try { seen = lstatSync(path); } catch (error) { return { ok: false, problem: `${name} changed while it was read (${errorText(error)}).` }; }
     if (!sameNode(stat, seen)) return { ok: false, problem: `${name} changed while it was read; it is not used.` };
+    const moved = stayedInside(root, rootBefore, folders, path, stat);
+    if (moved) return { ok: false, problem: `${name}: ${moved}` };
     size = stat.size;
     if (read) {
       // One byte past the cap tells a file that grew after fstat.
@@ -113,6 +120,26 @@ export function openInside(root: string, parts: readonly string[], max: number, 
   try { rootAfter = lstatSync(root); } catch (error) { return { ok: false, problem: `The plugin folder changed while it was read (${errorText(error)}).` }; }
   if (!rootAfter.isDirectory() || !sameNode(rootBefore, rootAfter)) return { ok: false, problem: "The plugin folder changed while it was read; it is not used." };
   return { ok: true, path, size, bytes };
+}
+
+/**
+ * After the open: why the file may no longer be the one inside `root` (a folder on the way is not the node lstat saw, the
+ * real path of the file is outside `root`'s, or it is not the open node); null when it is.
+ */
+function stayedInside(root: string, rootStat: Stats, folders: readonly { path: string; stat: Stats }[], path: string, opened: Stats): string | null {
+  try {
+    for (const folder of folders) {
+      const now = lstatSync(folder.path);
+      if (!now.isDirectory() || !sameNode(folder.stat, now)) return "a folder on its way changed while it was opened; it is not read.";
+    }
+    const realRoot = realpathSync.native(root);
+    if (!sameNode(rootStat, lstatSync(realRoot))) return "the plugin folder changed while it was opened; it is not read.";
+    const real = realpathSync.native(path);
+    if (!real.startsWith(realRoot + sep) || !sameNode(opened, lstatSync(real))) return "its real path is not inside the plugin folder; it is not read.";
+    return null;
+  } catch (error) {
+    return `it changed while it was opened (${errorText(error)}).`;
+  }
 }
 
 /** True when every part of `parts` below `root` is a folder (the last may be `last`), none a link. */
