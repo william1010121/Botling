@@ -18,7 +18,7 @@ import { startSshForward } from "./ssh";
 
 const csp = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'", "form-action 'none'",
-  "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}: ${pilotHtmlScheme}:`,
+  "img-src data:", "frame-ancestors 'none'", `frame-src ${pilotFrameScheme}: ${pilotHtmlScheme}:`,
 ].join("; ");
 const assets = new Map([
   [pilotPage, ["index.html", "text/html"]],

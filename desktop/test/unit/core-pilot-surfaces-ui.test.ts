@@ -5,11 +5,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pilotBots, type PilotBridge, type PilotApproval, type PilotEvent,
   type PilotInput, type PilotMachineEvent, type PilotResult } from "../../src/contract/pilot";
 import { pilotFrameOrigin, pilotHtmlOrigin, pilotOrigin } from "../../src/contract/pilot-wire";
-import type { SurfaceRoute } from "../../src/contract/pilot-surfaces";
+import { duelSurface, noteContribution, type SurfaceCatalog, type SurfaceRoute } from "../../src/contract/pilot-surfaces";
+import { avatarURL } from "../../src/renderer/avatars";
 import { PilotActions } from "../../src/renderer/pilot/actions";
 import { EventCenterView } from "../../src/renderer/pilot/event-center";
 import { MachinePool } from "../../src/renderer/pilot/index";
 import { PilotRail } from "../../src/renderer/pilot/rail";
+import { SurfaceShell } from "../../src/renderer/pilot/shell";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
 import { eventBadge, readRoute, routeHash } from "../../src/renderer/pilot/surface-data";
 import { ThreadDrawer } from "../../src/renderer/pilot/thread";
@@ -274,7 +276,54 @@ it("preserves engine reply drafts and retries the same denied choice with Surfac
 });
 
 
-it("pins the system bots above project rows with distinct icons and keeps older roleless rows selectable", async () => {
+it("shows only built-in tabs and granted project Surfaces, with a fallback for ungranted deep links", async () => {
+  const notePlugin = "botling.note";
+  const catalog: SurfaceCatalog = [
+    { surfaceId: "chat", schemaVersion: 1, title: "Chat", granted: true },
+    { surfaceId, schemaVersion: 1, title: "Research OS", granted: false },
+    { surfaceId: duelSurface, schemaVersion: 1, title: "Design Duel", granted: false },
+    { surfaceId: notePlugin, schemaVersion: 1, title: "Note", granted: false, view: {
+      kind: "frame", pluginId: notePlugin, revision: "1", slot: "tabs", contribution: noteContribution, entry: "note.html",
+    } },
+    { surfaceId: "other-surface", schemaVersion: 1, title: "Other Surface", granted: false },
+  ];
+  const plugins = [notePlugin, "inventory-only"].map((pluginId) => ({
+    pluginId, revision: "1", ui: { tabs: [pluginId === notePlugin
+      ? { id: noteContribution, title: "Note", entry: "note.html" }
+      : { id: "inventory-only.tab", title: "Inventory only", entry: "index.html" }], chatCards: [], pinItems: [] },
+  }));
+  const { host, post, render } = mount(async (input) => {
+    if (input.type === "surfaceCatalog") return good(catalog);
+    if (input.type === "eventCenter") return good({ projectId, cursor: 0, nextBefore: null, entries: [], pending: [] });
+    throw new Error("Unexpected action: " + input.type);
+  });
+  const navigate = vi.fn();
+  const view = (route: SurfaceRoute, revision: number) => createElement(SurfaceShell, {
+    route, connection: { online: true, revision }, surfaces: true, plugins, navigate, approvals: [],
+    permissions: { reply: true, approve: true }, children: () => "Project chat",
+  });
+  const tabs = () => [...host.querySelectorAll(".surface-switch button")].map((button) => button.getAttribute("aria-label"));
+  const chat = { projectId, surfaceId: "chat" };
+  await render(view(chat, 1));
+  expect(tabs()).toEqual(["Chat", "AI Event Center", "Routines"]);
+
+  const deepLink = readRoute(routeHash({ projectId, surfaceId: notePlugin }))!;
+  await render(view(deepLink, 1));
+  expect(tabs()).toEqual(["Chat", "AI Event Center", "Routines"]);
+  expect(host.querySelector(".empty-note")?.textContent).toBe("這個專案尚未授權此 Surface。");
+  expect(host.querySelector("iframe")).toBeNull();
+  expect(post.mock.calls.map(([input]) => input.type)).toEqual(["surfaceCatalog", "eventCenter"]);
+
+  for (const entry of catalog) {
+    if (entry.surfaceId !== duelSurface) entry.granted = true;
+  }
+  await render(view(chat, 2));
+  expect(tabs()).toEqual(["Chat", "Research OS", "Note", "Other Surface", "AI Event Center", "Routines"]);
+  await act(async () => host.querySelector<HTMLButtonElement>('.surface-switch button[aria-label="Note"]')?.click());
+  expect(navigate).toHaveBeenCalledWith({ projectId, surfaceId: notePlugin });
+});
+
+it("pins the system bots above projects and renders Botling faces for projects and workers", async () => {
   const { host, render } = mount(async () => { throw new Error("Unexpected action"); });
   const select = vi.fn();
   const bots = pilotBots.parse([
@@ -284,16 +333,23 @@ it("pins the system bots above project rows with distinct icons and keeps older 
     { id: "main", name: "Main bot", role: "main" },
   ]);
   await render(createElement(PilotRail, {
-    bots, selected: "main", workers: [], route: { projectId: "main", surfaceId: "chat" },
+    bots, selected: projectId, workers: [{ id: "worker", task: "Running task", status: "running" }],
+    route: { projectId, surfaceId: "chat" },
     connection: { online: false, revision: 0 }, surfaces: false, select, openTarget: vi.fn(), footer: null,
   }));
   const rows = [...host.querySelectorAll<HTMLButtonElement>(".bot-row")];
   expect(rows.map((row) => row.textContent)).toEqual(["Main bot", "Maintainer", "Existing project", "Another project"]);
-  const icons = rows.slice(0, 2).map((row) => row.querySelector(".bot-avatar svg path")?.getAttribute("d"));
-  expect(icons.every(Boolean)).toBe(true);
-  expect(icons[0]).not.toBe(icons[1]);
-  expect(rows[0].getAttribute("aria-current")).toBe("page");
-  expect(rows[2].querySelector("img")).toBeTruthy();
-  await act(async () => { rows[1].click(); rows[2].click(); });
-  expect(select.mock.calls).toEqual([["maintainer"], ["legacy"]]);
+  const faceSrc = (row: Element) => row.querySelector("img")?.getAttribute("src");
+  expect(faceSrc(rows[0])).toBe(avatarURL("circle"));
+  expect(faceSrc(rows[1])).toBe(avatarURL("diamond"));
+  const worker = host.querySelector<HTMLButtonElement>('button[title="Running task"]')!;
+  const faces = [faceSrc(rows[2]), faceSrc(rows[3]), faceSrc(worker)];
+  for (const src of faces) {
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(atob(src!.split(",")[1])).toContain('fill="#000"');
+  }
+  expect(rows[3].getAttribute("aria-current")).toBe("page");
+  expect(worker.textContent).toContain("執行中");
+  await act(async () => { rows[1].click(); rows[2].click(); worker.click(); });
+  expect(select.mock.calls).toEqual([["maintainer"], ["legacy"], [projectId]]);
 });

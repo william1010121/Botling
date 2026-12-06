@@ -36,7 +36,7 @@ svg { flex: none; }
 .bot-row.busy { height: 32px; }
 .bot-row:hover { background: var(--hover); }
 .bot-row.selected { background: var(--selected); }
-.bot-avatar { width: 18px; height: 18px; flex-shrink: 0; }
+.bot-avatar, .rail-wk-avatar { width: 18px; height: 18px; flex-shrink: 0; }
 .bot-row.busy .bot-avatar { width: 22px; height: 22px; }
 .bot-name { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-row.busy .bot-name { font-size: 14px; }

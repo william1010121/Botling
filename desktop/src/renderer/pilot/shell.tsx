@@ -12,7 +12,7 @@ import { frameKey, PilotFrame, views } from "./frames";
 import { ResearchView } from "./research";
 import { RoutinesView } from "./routines";
 import {
-  chatSurface, eventBreakdown, eventSurface, noCursor, pageCursor, routinesSurface, routeHash,
+  chatSurface, eventBreakdown, eventSurface, grantedPluginSurfaces, noCursor, pageCursor, routinesSurface, routeHash,
   useSurfacePages, type SurfaceConnection,
 } from "./surface-data";
 import { surfaceIcons, surfaceTitles } from "./surface-text";
@@ -84,7 +84,6 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
   children(duel: { enabled: boolean; open(target: PilotTarget): void }): ReactNode;
 }) {
   const { post } = usePilotActions();
-  const [legacyTab, setLegacyTab] = useState<{ key: string; hash: string }>();
   const [error, setError] = useState<number>();
   const [thread, setThread] = useState(Boolean(route.entityId));
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
@@ -102,16 +101,13 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
   const noteFrame = pluginViews.find((frame) => frame.contribution === noteContribution);
   const noteSurface = rows.find((row) => row.view?.kind === "frame" && row.view.contribution === noteContribution)?.surfaceId ??
     noteFrame?.pluginId ?? "note";
-  const reserved = new Set([chatSurface, noteSurface, researchSurface, duelSurface, eventSurface, routinesSurface]);
-  const legacy = pluginViews.filter((frame) => !rows.some((row) => row.view?.kind === "frame" &&
-    row.view.pluginId === frame.pluginId && row.view.contribution === frame.contribution) && frame !== noteFrame);
-  const frame = legacyTab?.hash === hash ? legacy.find((view) => frameKey(view) === legacyTab.key) : undefined;
-  const inChat = surfaceId === chatSurface && !frame;
+  const granted = grantedPluginSurfaces(surfaces ? rows : []);
+  const inChat = surfaceId === chatSurface;
   const [p0, p1, p2] = eventBreakdown(center.pages[0], seen, approvals.length);
   const badge = p0 + p1 + p2;
   const level = p0 ? 0 : p1 ? 1 : 2;
   const specialSurface = surfaceId === chatSurface || surfaceId === eventSurface || surfaceId === routinesSurface;
-  const drawerAvailable = surfaces && !frame && !specialSurface && entry?.granted === true;
+  const drawerAvailable = surfaces && !specialSurface && entry?.granted === true;
   const markSeen = useCallback((ids: string[]) => setSeen((prior) => {
     const next = new Set([...prior, ...ids].slice(-2048));
     return next.size === prior.size && ids.every((id) => prior.has(id)) ? prior : next;
@@ -122,11 +118,10 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
     return () => { navigation.current++; };
   }, [hash]);
 
-  function switchTab(surfaceId: string, tab?: string) {
+  function switchTab(surfaceId: string) {
     navigation.current++;
     if (surfaceId !== route.surfaceId || route.entityId) navigate({ projectId, surfaceId });
     setError(undefined);
-    setLegacyTab(tab ? { key: tab, hash: routeHash({ projectId, surfaceId }) } : undefined);
   }
 
   async function open(target: PilotTarget) {
@@ -140,12 +135,11 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
     if (!result.ok) { setError(result.status); return; }
     const parsed = surfaceRoute.safeParse(result.value);
     if (!parsed.success) { setError(502); return; }
-    setLegacyTab(undefined);
     navigate(parsed.data);
   }
 
   function tabButton(id: string, title = surfaceTitles.get(id) ?? id, icon = surfaceIcons.get(id) ?? (id === noteSurface ? "doc" : "grid")) {
-    return <button key={id} type="button" aria-pressed={id === surfaceId && !frame} title={title} aria-label={title}
+    return <button key={id} type="button" aria-pressed={id === surfaceId} title={title} aria-label={title}
       onClick={() => switchTab(id)}><Icon name={icon} size={15} /><span className="tab-label">{title}</span></button>;
   }
 
@@ -153,7 +147,7 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
   return <>
     <div className="surface-bar">
       <div className="surface-crumb">
-        {!inChat && !frame && <>
+        {!inChat && <>
           {crumbIcon && <Icon name={crumbIcon} size={14} />}
           <span className="crumb-title">{surfaceTitles.get(surfaceId) ?? entry?.title ?? surfaceId}</span>
           {route.entityId && <button type="button" className="scope-chip" title="回到整個 Surface" aria-label="回到整個 Surface"
@@ -164,12 +158,8 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
       </div>
       <nav className="board-switch surface-switch" aria-label="專案工作頁">
         {tabButton(chatSurface)}
-        {tabButton(noteSurface, "Note", "doc")}
-        {tabButton(researchSurface)}
-        {tabButton(duelSurface)}
-        {rows.filter((row) => !reserved.has(row.surfaceId)).map((row) => tabButton(row.surfaceId, row.title))}
-        {legacy.map((view) => <button key={frameKey(view)} aria-pressed={frame === view} title={view.title}
-          onClick={() => switchTab(chatSurface, frameKey(view))}><Icon name="grid" size={15} /><span className="tab-label">{view.title}</span></button>)}
+        {granted.map(({ surfaceId, title }) => tabButton(surfaceId,
+          surfaceId === noteSurface ? "Note" : surfaceTitles.get(surfaceId) ?? title))}
         <button type="button" aria-label="AI Event Center" title={badge > 0 ? `AI Event Center · P0 ${p0} · P1 ${p1} · P2 ${p2}` : "AI Event Center"}
           aria-pressed={surfaceId === eventSurface} onClick={() => switchTab(eventSurface)}>
           <Icon name="bell" size={15} /><span className="tab-label">AI Event Center</span>
@@ -184,8 +174,7 @@ export function SurfaceShell({ route, connection, surfaces, plugins, navigate, f
       </div>
     </div>
     <ErrorText status={error} />
-    {inChat ? children({ enabled: available.online && rows.some((row) => row.surfaceId === duelSurface && row.granted), open }) :
-      frame && surfaceId === chatSurface ? <PilotFrame key={frameKey(frame)} view={frame} projectId={projectId} post={post} /> :
+    {inChat ? children({ enabled: available.online && granted.some((row) => row.surfaceId === duelSurface), open }) :
       surfaceId === routinesSurface ? <div className="surface-scroll"><RoutinesView id={projectId} connection={connection} /></div> :
       surfaceId === noteSurface && !surfaces && noteFrame ?
         <PilotFrame key={frameKey(noteFrame)} view={noteFrame} projectId={projectId} post={post} /> :

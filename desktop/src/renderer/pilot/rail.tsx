@@ -22,8 +22,10 @@ type Job = { key: string; title: string; icon: "flask" | "duel" | "clock"; surfa
 const markWords: Record<Mark, string> = { running: "執行中", done: "已完成", failed: "失敗", waiting: "待決策", idle: "等待中" };
 const shown = 5;
 
-/** A project's face: its shape is picked from its id, so it stays the same between runs. */
-export function faceOf(id: string) {
+/** System bots use their v3 shapes. Pilot projects and workers have IDs but no avatar preference. */
+function faceOf(id: string, role?: Bots[number]["role"]) {
+  if (role === "main") return avatarURL("circle");
+  if (role === "maintainer") return avatarURL("diamond");
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return avatarURL(SHAPES[hash % SHAPES.length] ?? "circle");
@@ -109,6 +111,7 @@ function WorkerRow({ worker, onOpen }: { worker: Worker; onOpen(): void }) {
   return <div className={`rail-wk-row ${running ? "running" : "queued"}`}>
     <button type="button" className="rail-wk-open" title={worker.task} onClick={onOpen}>
       <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
+      <img className="rail-wk-avatar" src={faceOf(worker.id)} alt="" />
       <Mark mark={running ? "running" : "idle"} />
       <span className="rail-wk-text">
         <span className="rail-wk-name">{worker.task}</span>
@@ -181,7 +184,6 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
     <div className="rail-top-row"><span className="rail-mark" aria-hidden="true"><Icon name="sparkles" size={14} /></span><strong>Botling</strong></div>
     <nav className="bots" aria-label="Bot 與專案">
       {[...main, ...maintainers, ...projects].map(({ id, name, role }, index) => {
-        const icon = role === "main" ? "sparkles" : role === "maintainer" ? "gear" : undefined;
         const isSelected = id === selected;
         const list = listOf(id);
         const running = list.filter((w) => w.status === "running").length;
@@ -193,8 +195,7 @@ export function PilotRail({ bots, selected, workers, route, connection, surfaces
             <div className={`bot-row-wrap${count ? " has-workers" : ""}`}>
               <button type="button" className={`bot-row${isSelected ? " selected" : ""}${running ? " busy" : ""}`} aria-current={isSelected ? "page" : undefined}
                 onClick={() => select(id)} title={name}>
-                {icon ? <span className="rail-mark bot-avatar" aria-hidden="true"><Icon name={icon} size={12} /></span>
-                  : <img className="bot-avatar" src={faceOf(id)} alt="" />}
+                <img className="bot-avatar" src={faceOf(id, role)} alt="" />
                 <span className="bot-name main">{name}</span>
               </button>
               {count > 0 && <button type="button" className="rail-wk-pill" aria-expanded={showList}

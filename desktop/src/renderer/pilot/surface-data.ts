@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import type { PilotInput } from "../../contract/pilot";
-import { surfaceRoute, type EventCenterSnapshot, type SurfaceRoute } from "../../contract/pilot-surfaces";
+import { surfaceRoute, type EventCenterSnapshot, type SurfaceCatalog, type SurfaceRoute } from "../../contract/pilot-surfaces";
 import { usePilotActions } from "./actions";
 
 export type SurfaceConnection = { online: boolean; revision: number };
 export const chatSurface = "chat";
 export const eventSurface = "event-center";
 export const routinesSurface = "routines";
+
+export function grantedPluginSurfaces(catalog: SurfaceCatalog) {
+  return catalog.filter(({ granted, surfaceId }) => granted === true &&
+    surfaceId !== chatSurface && surfaceId !== eventSurface && surfaceId !== routinesSurface);
+}
 
 export function routeHash(route: SurfaceRoute) {
   const params = new URLSearchParams({ project: route.projectId, surface: route.surfaceId });
