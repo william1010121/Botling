@@ -1,0 +1,16 @@
+{
+  "pluginId": "botling.memory",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "capabilities": ["hooks", "records", "workspace-fs"],
+  "hooks": [{ "id": "beforeTurn" }],
+  "mcp": { "tools": [{ "id": "memory_read" }, { "id": "memory_write" }] },
+  "commands": [{ "id": "memory_read" }, { "id": "memory_write" }],
+  "ui": { "tabs": [{
+    "id": "botling.memory.tab",
+    "title": "Memory",
+    "entry": "frame.html",
+    "assets": ["channel.js", "frame.js", "frame.css"],
+    "commands": ["memory_read", "memory_write"]
+  }] }
+}

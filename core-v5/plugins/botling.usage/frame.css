@@ -1,0 +1,11 @@
+html { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { margin: 8px; color: CanvasText; background: Canvas; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; }
+.breakdown { margin-block: 8px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 8px; text-align: end; white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); }
+th:first-child { text-align: start; }
+.engine-icon { vertical-align: middle; }
+.claude { color: light-dark(#c2603f, #d97757); }
+.codex { color: light-dark(#3d6fe0, #6e9bff); }

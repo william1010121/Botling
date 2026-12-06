@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>Usage</title>
+<link rel="stylesheet" href="frame.css">
+<div class="toolbar">
+  <button id="load" type="button" title="重新讀取用量" aria-label="重新讀取用量" disabled>↻</button>
+  <button id="older" type="button" hidden>載入更早紀錄</button>
+  <output id="status" aria-live="polite"></output>
+</div>
+<div class="breakdown" hidden>
+  <table aria-label="各引擎用量">
+    <thead><tr><th scope="col">引擎</th><th scope="col">輸入 token</th><th scope="col">輸出 token</th>
+      <th scope="col">快取讀取</th><th scope="col">快取寫入</th><th scope="col">最近上下文</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<template id="engine-claude" data-name="Claude">
+    <svg class="engine-icon claude" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 2l1.6 6.2L19 5l-3.2 5.4L22 12l-6.2 1.6L19 19l-5.4-3.2L12 22l-1.6-6.2L5 19l3.2-5.4L2 12l6.2-1.6L5 5l5.4 3.2z"/>
+    </svg>
+</template>
+<template id="engine-codex" data-name="Codex">
+    <svg class="engine-icon codex" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="2.2"/>
+    <ellipse cx="12" cy="12" rx="9" ry="4"/>
+    <ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(60 12 12)"/>
+    <ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(120 12 12)"/>
+    </svg>
+</template>
+<template id="engine-agy" data-name="Antigravity">
+    <svg class="engine-icon agy" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"/>
+    </svg>
+</template>
+<script src="channel.js"></script>
+<script src="frame.js"></script>
+</html>

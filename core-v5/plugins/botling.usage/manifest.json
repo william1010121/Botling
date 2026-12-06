@@ -1,0 +1,15 @@
+{
+  "pluginId": "botling.usage",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "capabilities": ["hooks", "records"],
+  "hooks": [{ "id": "onUsage" }],
+  "commands": [{ "id": "usage_list" }],
+  "ui": { "tabs": [{
+    "id": "botling.usage.tab",
+    "title": "Usage",
+    "entry": "frame.html",
+    "assets": ["channel.js", "frame.js", "frame.css"],
+    "commands": ["usage_list"]
+  }] }
+}

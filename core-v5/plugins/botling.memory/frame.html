@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>Memory</title>
+<link rel="stylesheet" href="frame.css">
+<div class="toolbar">
+  <label for="source">記憶來源</label>
+  <select id="source" disabled>
+    <option value="records">專案紀錄</option>
+    <option value="workspace">工作區 Markdown（帶入對話）</option>
+  </select>
+  <button id="load" type="button" title="讀取記憶" aria-label="讀取記憶" disabled>↻</button>
+  <button id="save" type="button" disabled>儲存</button>
+</div>
+<textarea id="markdown" aria-label="專案記憶 Markdown" rows="9" disabled></textarea>
+<output id="status" aria-live="polite"></output>
+<script src="channel.js"></script>
+<script src="frame.js"></script>
+</html>
