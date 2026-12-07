@@ -165,6 +165,8 @@ async function history(cmd: Of<"chat.history">, host: CommandHost): Promise<Answ
     if (!result.ok) return statusError(result.status, "chat.history");
     const snapshot = result.value as PilotSnapshot;
     track.takeAttachments(snapshot.attachments ?? []);
+    // Older lines' `html_render` documents, read before their lines are drawn (`html-renders.ts`).
+    await track.loadRenders(snapshot.messages);
     pages.unshift(snapshot.messages.map((message) => {
       const id = track.views.get(message.id) ?? String(message.id);
       track.views.set(message.id, id);

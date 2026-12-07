@@ -26,6 +26,7 @@ import { errorText } from "../../core/error-text";
 import { readSettings } from "../../core/settings";
 import { SkillsService } from "../../core/skills-service";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
+import { htmlRenderPath } from "./html-renders";
 import { LocalStore, localStoreFiles } from "./local-store";
 import { PluginCompat } from "./plugin-compat";
 import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
@@ -110,6 +111,13 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
       download: async (projectId, messageId, position) => {
         const client = pool.get(active);
         return client ? client.attachment(projectId, String(messageId), String(position)) : { ok: false, status: 503 };
+      },
+      html: async (projectId, renderId) => {
+        // Only a project id and a 64-hex render id form the path (L-006); Core v5 answers 404 for another project's render.
+        const path = htmlRenderPath(projectId, renderId);
+        if (path === null) return { ok: false, status: 400 };
+        const client = pool.get(active);
+        return client ? client.html(path) : { ok: false, status: 503 };
       },
       machines: () => {
         let listed = new Set<string>();
