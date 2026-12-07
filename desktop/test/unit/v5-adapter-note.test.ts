@@ -20,10 +20,10 @@ function fixture() {
     { id: "one", name: "One" }, { id: "child", name: "Child", parentId: "one" }, { id: "other", name: "Other" },
   ] });
   cleanups.push(() => rmSync(root, { force: true, recursive: true }), notes.close);
-  const asset = vi.fn(async (id: string, name: string, _type: string, live: () => boolean) =>
+  const asset = vi.fn(async (id: string, name: string, _type: string, live: () => boolean): Promise<string | null> =>
     live() && notes.asset(id, name) ? "botling-card://image/example" : null);
   const post = vi.fn(async () => ({ ok: true as const, value: { id: 13 } }));
-  const backend = vi.fn(async ({ id, method, input }: import("../../src/contract/pilot-note").NoteRequest) =>
+  const backend = vi.fn(async ({ id, method, input }: import("../../src/contract/pilot-note").NoteRequest): Promise<{ ok: true; value: unknown }> =>
     ({ ok: true as const, value: notes.call(id, method, input) }));
   const methods = noteProgramMethods({
     exists: (id) => id === "one",

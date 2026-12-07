@@ -633,8 +633,9 @@ it("opens the shipped Note program and forwards an edit, quote anchor, live chan
   expect(await frame("marginAsk", ask)).toMatchObject({ ok: true });
   expect(await frame("marginAsk", ask)).toMatchObject({ ok: true, result: { result: { duplicate: true } } });
   const messages = f.posts.filter(({ type }) => type === "send");
-  expect(pilotInput.parse(messages[0]).type).toBe("send");
-  expect(messages[0]!.text.length).toBeGreaterThan(8192);
+  const message = pilotInput.parse(messages[0]);
+  if (message.type !== "send") throw new Error("Expected a send.");
+  expect(message.text.length).toBeGreaterThan(8192);
   expect(messages).toEqual([
     expect.objectContaining({ id: "p1", engine: "codex", model: "gpt-6", effort: "high",
       text: expect.stringContaining(`> 〔Note #${cell.id}`) }),
