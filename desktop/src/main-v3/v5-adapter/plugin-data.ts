@@ -12,7 +12,7 @@ import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } fr
 import type { BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
 import { noteProgramMethods } from "../v5-note/program";
-import { NOTE_PLUGIN } from "../../contract/pilot-note";
+import { NOTE_FRAME_BYTES, NOTE_PLUGIN } from "../../contract/pilot-note";
 import { EMPTY_WAITING } from "./commands";
 
 // The v5 desktop chat forwards this with the program's existing beforeSend hook.
@@ -25,7 +25,7 @@ const PIN_AREA_GUIDANCE = [
 ].join("\n");
 
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
-  { name: NOTE_PLUGIN, caller: "frame", permissions: ["files"] },
+  { name: NOTE_PLUGIN, caller: "frame", permissions: ["files"], maxLineBytes: NOTE_FRAME_BYTES },
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
   {
     name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],

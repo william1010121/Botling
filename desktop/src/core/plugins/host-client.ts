@@ -9,7 +9,6 @@
 // be called at all) before the core acts on it; what a request may do is decided in index.ts.
 // If it dies it is started again after 300 ms and the plugins are loaded again; the plugins whose
 // code it was running are blamed (three times in ten minutes turns one off).
-import { NOTE_FRAME_BYTES, NOTE_PLUGIN } from "../../contract/pilot-note";
 import { mkdirSync } from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -125,6 +124,7 @@ export class PluginHostClient {
     readonly timing: HostTiming = DEFAULT_TIMING,
     private readonly onPid: (pid: number, alive: boolean) => void = () => {},
     private readonly owner?: string,
+    private readonly maxLineBytes = MAX_LINE,
   ) {}
 
   get pid(): number | null { return this.connection?.process.pid ?? null; }
@@ -426,7 +426,7 @@ export class PluginHostClient {
   }
 
   private splitterFor(connection: HostConnection): NdjsonSplitter {
-    const maxBytes = this.owner === NOTE_PLUGIN ? NOTE_FRAME_BYTES : MAX_LINE;
+    const maxBytes = this.maxLineBytes;
     return ndjsonLines({
       maxLineBytes: maxBytes,
       // A line that arrives after the connection ended is not acted on.

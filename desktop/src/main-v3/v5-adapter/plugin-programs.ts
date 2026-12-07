@@ -21,6 +21,7 @@ export interface ProgramGrant {
   /** Every capability required before starting this shipped program part. */
   readonly permissions: readonly string[];
   readonly caller: "frame" | "chat";
+  readonly maxLineBytes?: number;
   readonly beforeSend?: boolean;
   readonly replyTags?: boolean;
   readonly guidance?: string;
@@ -128,7 +129,7 @@ export class PluginPrograms {
     if (existing) return existing;
     const { manifest, spec } = this.readSpec(grant);
     const client = new PluginHostClient(this.options.script, this.options.node, this.options.dataRoot,
-      this.options.audit, undefined, undefined, name);
+      this.options.audit, undefined, undefined, name, grant.maxLineBytes);
     const program: Program = { client, manifest, spec, problem: null, disabled: false, early: [] };
     let failures: number[] = [];
     this.programs.set(name, program);
