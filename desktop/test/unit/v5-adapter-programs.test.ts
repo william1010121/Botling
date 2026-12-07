@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Host } from "../../../Web/host/src/host";
+import { activate as note } from "../../builtin-plugins/botling.note/src/host";
+import { NOTE_PLUGIN } from "../../src/contract/pilot-note";
+import { desktopNotes } from "../../src/main-v3/v5-note/storage";
 import { activate as terminal } from "../../builtin-plugins/botling.terminal/src/host";
 import { activate as pinArea } from "../../builtin-plugins/botling.pin-area/src/host";
 import { Command, type Event } from "../../src/contract";
@@ -37,18 +40,20 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   const dataRoot = join(root, "storage");
   const folder = join(root, "project");
   mkdirSync(folder);
+  const noteStore = join(root, "state");
+  mkdirSync(noteStore, { mode: 0o700 });
   const fontFile = join(root, "font");
   writeFileSync(fontFile, "font bytes");
-  for (const [name, entry, web] of [[TERMINAL_PLUGIN, "main.js", "ui.js"], [PIN_AREA_PLUGIN, "dist/host.mjs", "dist/web.js"]] as const) {
+  for (const [name, entry, web] of [[TERMINAL_PLUGIN, "main.js", "ui.js"], [PIN_AREA_PLUGIN, "dist/host.mjs", "dist/web.js"], [NOTE_PLUGIN, "dist/host.js", "dist/web.js"]] as const) {
     const dir = join(shipped, name);
     mkdirSync(join(dir, "dist"), { recursive: true });
     const source = join(__dirname, "..", "..", "builtin-plugins", name);
     cpSync(join(source, "package.json"), join(dir, "package.json"));
     writeFileSync(join(dir, entry), "/* host program */");
     writeFileSync(join(dir, web), "export default function activate() {}");
-    if (name === PIN_AREA_PLUGIN) {
+    if (name === PIN_AREA_PLUGIN || name === NOTE_PLUGIN) {
       cpSync(join(source, "skills"), join(dir, "skills"), { recursive: true });
-      writeFileSync(join(dir, "dist", "pin-area.css"), "");
+      if (name === PIN_AREA_PLUGIN) writeFileSync(join(dir, "dist", "pin-area.css"), "");
     }
   }
 
@@ -64,6 +69,11 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   const posts: PilotInput[] = [];
   const project = { id: "p1", role: "project", name: "Test project" } as const;
   let sendEvent!: (event: V5Event) => void;
+  const notes = desktopNotes({
+    stateDir: noteStore, bots: () => [project],
+    changed: (event) => sendEvent({ type: "note", note: event }),
+  });
+  cleanups.push(notes.close);
   let onEvent: ((event: Event) => void) | undefined;
   let messages: PilotSnapshot["messages"] = [];
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
@@ -75,7 +85,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     const inject = (message: unknown) => handlers.data(JSON.stringify(message) + "\n");
     const host = new Host(inject, async (spec) => spec.name === TERMINAL_PLUGIN
       ? async (api) => { await terminal(api, { spawnPty: spawn as never, fontFile }); }
-      : pinArea);
+      : spec.name === NOTE_PLUGIN ? note : pinArea);
     const ready = () => host.notify("ready", { pid: 1 });
     if (state.holdReady) state.ready.push(ready);
     else queueMicrotask(ready);
@@ -110,6 +120,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     connection: (emit) => {
       sendEvent = emit;
       return {
+        note: async ({ id, method, input }) => ({ ok: true, value: notes.call(id, method, input) }),
         connect: () => undefined, upload: async () => ({ ok: false, status: 503 }), download: async () => ({ ok: false, status: 503 }),
         close: async () => undefined, machines: () => ({
           active, machines: ["local", "ssh"].map((id) => ({ id, label: id, online: true, removable: false })),
@@ -155,7 +166,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     return blocked.promise;
   };
   return {
-    client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
+    notes, client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
     newMessages: (next: PilotSnapshot["messages"]) => { messages = next; sendEvent({ type: "changed", projectIds: [project.id] }); },
     onEvent: (listener: (event: Event) => void) => { onEvent = listener; },
@@ -588,4 +599,32 @@ it("queues Pin Area replies during startup and strips markup while keeping the a
   expect(f.logs).toContainEqual(expect.objectContaining({
     method: "replyTag", params: expect.objectContaining({ tag: "pin-say", body: "Answer" }),
   }));
+});
+
+it("opens the shipped Note program and forwards an edit, quote anchor, live change and margin question", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const frame = (method: string, params = {}) => f.call(NOTE_PLUGIN, method, { botId: "p1", ...params }, "frame", NOTE_PLUGIN);
+  expect(await f.call(NOTE_PLUGIN, "read", { botId: "p1" }, "frame", TERMINAL_PLUGIN)).toMatchObject({ ok: false });
+  expect(await f.client.call({ type: "plugins.panel", name: NOTE_PLUGIN, panel: "botling.note.tab" }))
+    .toMatchObject({ title: "Note" });
+  const read = await frame("read");
+  if (!read.ok) throw new Error(read.error.message);
+  const { mtime } = (read.result as { result: { mtime: number } }).result;
+  expect(await frame("write", { text: "# A section", base: mtime })).toMatchObject({ ok: true, result: { result: { saved: true } } });
+  const outline = await frame("outline");
+  if (!outline.ok) throw new Error(outline.error.message);
+  const { cells: [cell] } = (outline.result as { result: { cells: { id: string }[] } }).result;
+  expect(cell.id).toBeTruthy();
+  expect(f.seen).toContainEqual({
+    type: "plugins.emit", plugin: NOTE_PLUGIN, name: "noteChanged", forBot: "p1",
+    data: { botId: "p1", mtime: expect.any(Number) },
+  });
+  const ask = { rid: "q1", question: "What changed?",
+    anchor: { cell: cell.id, label: `Note #${cell.id}`, kind: "cell", scope: "cell", quote: "# A section" } };
+  expect(await frame("marginAsk", ask)).toMatchObject({ ok: true });
+  expect(await frame("marginAsk", ask)).toMatchObject({ ok: true, result: { result: { duplicate: true } } });
+  expect(f.posts.filter(({ type }) => type === "send")).toEqual([
+    expect.objectContaining({ id: "p1", text: expect.stringContaining(`> 〔Note #${cell.id}〕`) }),
+  ]);
 });

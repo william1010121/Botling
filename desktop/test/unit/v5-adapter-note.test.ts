@@ -43,7 +43,7 @@ it("shares stable branch and cell IDs across the Note tab and scoped MCP tools",
   const [cell] = outline.cells;
   const invoke = (tool: string, args: unknown, role: "coordinator" | "worker" = "coordinator", live = () => true) =>
     notes.tools.get("app_note_" + tool)!.invoke(args, { projectId: "one", role }, live);
-  expect(invoke("read", { ids: [cell.id] })).toMatchObject({ cells: [{ text: "# Open", id: cell.id }] });
+  expect(invoke("read", { ids: [cell.id] })).toMatchObject({ cells: [{ text: "# Open\n", id: cell.id }] });
   expect(notes.tools.get("app_note_edit")!.roles).toEqual(["coordinator"]);
   expect(() => invoke("edit", { id: cell.id, old_text: "Open", new_text: "Worker" }, "worker")).toThrow();
   expect(() => invoke("edit", { id: cell.id, old_text: "Open", new_text: "Revoked" }, "coordinator", () => false)).toThrow();
@@ -68,7 +68,7 @@ it("limits Note calls to the current plugin, existing bot, and Note-only changes
   const png = Buffer.alloc(2_500_000, 0x35);
   const imported = await call("notes.importAsset", { data: png.toString("base64"), name: "fixture.png" }) as { ref: string; url: string };
   expect(imported.url).toBe("botling-card://image/example");
-  expect(notes.asset("one", imported.ref.split("/")[1])).toEqual(png);
+  expect(notes.asset("one", imported.ref.split("/")[1])?.equals(png)).toBe(true);
   expect(await call("notes.assetUrls", { refs: [imported.ref, "note-assets/../../note.db", "__proto__"] }))
     .toEqual(Object.fromEntries([[imported.ref, imported.url], ["note-assets/../../note.db", null], ["__proto__", null]]));
   expect(asset).toHaveBeenCalledTimes(2);
