@@ -7,12 +7,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Host } from "../../../Web/host/src/host";
 import { activate } from "../../builtin-plugins/botling.board/src/host";
 import { Command, type Event } from "../../src/contract";
-import type { PilotResult } from "../../src/contract/pilot";
+import type { PilotResult, PilotSnapshot } from "../../src/contract/pilot";
 import type { HostLauncher } from "../../src/core/plugins/host-client";
+import { processAlive, signalGroup } from "../../src/core/process/kill-tree";
 import { BOARD, BoardCards } from "../../src/main-v3/v5-adapter/board-cards";
 import { boardComponents, componentLine } from "../../src/main-v3/v5-adapter/board-components";
 import { BotTrack } from "../../src/main-v3/v5-adapter/sync";
 import { V5_MACHINES } from "../../src/main-v3/v5-adapter/v5-exclusives";
+import { rehearsalArgs } from "../../../core-v5/scripts/rehearsal-args";
 import { seedBoardLibrary, seedBoardPins } from "../../../core-v5/scripts/seed-board-pins";
 import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
@@ -24,6 +26,7 @@ import { readBuiltinPlugins } from "../../src/main-v3/v5-adapter/plugins-bridge"
 const disposals: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const dispose of disposals.splice(0).reverse()) await dispose();
 });
 
@@ -60,6 +63,7 @@ function setup() {
   let emit!: (event: V5Event) => void;
   let active = "local";
   let snapshots = 0;
+  let turnSnapshot: Pick<PilotSnapshot, "messages" | "coordinator"> | undefined;
   let projectName = project.name as string;
   let crash = () => {};
   let compat!: PluginCompat;
@@ -91,7 +95,7 @@ function setup() {
             case "bots": return { ok: true, value: [project] };
             case "snapshot": snapshots++; return { ok: true, value: {
               project: { ...project, name: projectName }, workers: [], approvals: [], nextBefore: null,
-              messages: [{ id: 1, role: "coordinator", text: `Current load <show name="${COMPONENT}"/>` }],
+              messages: [{ id: 1, role: "coordinator", text: `Current load <show name="${COMPONENT}"/>` }], ...turnSnapshot,
             } };
             case "executionFolder": return executionFolder();
             case "plugins": return { ok: true, value: [] };
@@ -111,7 +115,11 @@ function setup() {
   const pin = () => action({ type: "pin", id: "test-pin", messageID: "1", index: 0, refresh: "interval", minutes: 1, seconds: 2 });
   const ask = { type: "plugins.approvalAsk", name: BOARD, botId: BOT, command: RUN, folder, card: "pin/TEST-PIN", component: COMPONENT } as const;
   const approve = { type: "plugins.approve", name: BOARD, botId: BOT, command: RUN, folder, component: COMPONENT, detail: DETAIL } as const;
-  return { root, shipped, card, about, folder, runner, client, seen, call, action, pin, ask, approve, executionFolder,
+  const updateTurn = (snapshot: Pick<PilotSnapshot, "messages" | "coordinator">) => {
+    turnSnapshot = snapshot;
+    emit({ type: "changed", projectIds: [BOT] });
+  };
+  return { root, shipped, card, about, folder, runner, client, seen, call, action, pin, ask, approve, executionFolder, updateTurn,
     renameForSnapshot: (name: string) => { projectName = name; }, emit: (event: V5Event) => emit(event), snapshots: () => snapshots, crash: () => crash(), board, compat, programs };
 }
 
@@ -144,6 +152,35 @@ it("projects a chat card, pins it, asks the app sheet and refreshes through the 
   vi.spyOn(Date, "now").mockImplementation(() => now + 10_000);
   await vi.waitFor(() => expect(f.runner).toHaveBeenCalledTimes(2), { timeout: 5_000 });
   expect((await f.client.call(SNAPSHOT)).chat?.pluginData?.[BOARD]).toBeDefined();
+});
+
+it("finishes a reply with its projected card and text after the settled snapshot", async () => {
+  const f = setup();
+  await f.client.call(SNAPSHOT);
+  await f.client.call({ type: "chat.shown", botId: BOT, view: "chat", tab: null });
+  const prompt = { id: 5, role: "user", text: "What is the CPU load?" } as const;
+  f.updateTurn({
+    messages: [prompt],
+    coordinator: { halted: false, live: { messageId: 5, text: "Checking", cancelling: false }, recent: [{ messageId: 5, status: "running" }] },
+  });
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "turn.started", messageId: "r.5" })));
+  f.updateTurn({
+    messages: [prompt, { id: 6, role: "coordinator", text: `Current load <show name="${COMPONENT}"/>` }],
+    coordinator: { halted: false, recent: [{ messageId: 5, status: "completed" }] },
+  });
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "message.updated", botId: BOT, message: expect.objectContaining({
+      id: "r.5", state: "done", text: "Current load", displays: [expect.objectContaining({ name: COMPONENT })],
+    }),
+  })));
+});
+
+it("closes Board when the v5 client stops", async () => {
+  const f = setup();
+  const close = vi.spyOn(f.board, "close");
+  await f.client.call(SNAPSHOT);
+  await f.client.stop();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("refuses stale pin approvals and new commands after a folder lookup loses authority", async () => {
@@ -406,6 +443,15 @@ it("keeps other markup and forbids user and remote projection or refresh events"
   expect(f.cardChanged).toHaveBeenCalledWith("pin/TEST-PIN");
 });
 
+it("preserves a reply with more than twenty show tags", () => {
+  const f = setup();
+  const line = {
+    id: "1", role: "bot", time: new Date().toISOString(),
+    text: `Current load ${`<show name="${COMPONENT}"/>`.repeat(21)}`,
+  } as const;
+  expect(componentLine(f.board, line, f.folder, (index) => String(index))).toBe(line);
+});
+
 it("separates exact run and Detail grants by folder and rejects live runs without a refresh", async () => {
   const f = boundary();
   const commands = f.board.commands;
@@ -445,6 +491,7 @@ it("seeds pins by the importer's hashed Main ID and refuses overwrite, symlinks,
   writeFileSync(staged, JSON.stringify({ "pins:current": [{ id: "direct", name: "cpu" }],
     "pins:6A0B0000-0000-4000-8000-000000000002": [{ id: "former", name: "gpu", command: RUN }] }));
   const mapping = [{ legacyId: "current", projectId: "v3-abc123" }];
+  expect(() => seedBoardPins(staging, profile, mapping, "missing")).toThrow(/not in the import mapping/);
   expect(seedBoardPins(staging, profile, mapping, "current")).toMatchObject({ pins: 2, needsApproval: 1, unmapped: 0 });
   const target = join(profile, "v5-adapter", "plugin-data", BOARD, "storage.json");
   expect(JSON.parse(readFileSync(target, "utf8"))).toMatchObject({ "pins:bots": ["v3-abc123"], "pins:v3-abc123": [{ id: "direct" }, { id: "former" }] });
@@ -459,6 +506,26 @@ it("seeds pins by the importer's hashed Main ID and refuses overwrite, symlinks,
   rmSync(staged);
   symlinkSync(link, staged);
   expect(() => seedBoardPins(staging, profile, mapping)).toThrow(/ELOOP/);
+});
+
+it("rejects staged Board storage over 16 MiB", () => {
+  const { root } = setup();
+  const profile = join(root, "profile");
+  mkdirSync(profile);
+  writeFileSync(join(root, "staged-board-storage.json"), "{}" + " ".repeat(16 * 1024 * 1024 - 1));
+  expect(() => seedBoardPins(root, profile, [])).toThrow(/unlinked regular staged file/);
+  expect(existsSync(join(profile, "v5-adapter"))).toBe(false);
+});
+
+it("accepts both rehearsal seed options in one command in either order", () => {
+  const pinArea = ["--seed-pin-area", "/isolated/pin-area"];
+  const board = ["--board-main", "old-main", "--seed-board", "/isolated/board"];
+  for (const flags of [[...pinArea, ...board], [...board, ...pinArea]]) {
+    expect(rehearsalArgs(["export.json", "assets", "state", ...flags])).toEqual({
+      input: "export.json", assets: "assets", target: "state",
+      pinArea: "/isolated/pin-area", board: "/isolated/board", boardMain: "old-main",
+    });
+  }
 });
 
 it("copies only staged components and scripts without following links or overwriting a destination", () => {
@@ -476,6 +543,46 @@ it("copies only staged components and scripts without following links or overwri
   expect(existsSync(join(profile, "plugins", "ccb-components"))).toBe(false);
   rmSync(linked);
   expect(seedBoardLibrary(f.root, profile)).toMatchObject({ files: 2, references: [] });
-  expect(readFileSync(join(profile, "plugins", "ccb-components", "scripts", "local.sh"), "utf8")).toBe("#!/bin/sh\n");
+  const installed = join(profile, "plugins", "ccb-components", "scripts", "local.sh");
+  expect(readFileSync(installed, "utf8")).toBe("#!/bin/sh\n");
   expect(() => seedBoardLibrary(f.root, profile)).toThrow(/EEXIST/);
+  expect(readFileSync(installed, "utf8")).toBe("#!/bin/sh\n");
+});
+
+function runningCard() {
+  vi.stubEnv("BOTLING_PLAIN_SHELL", "1");
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "v5-board-ledger-")));
+  disposals.push(() => rmSync(root, { recursive: true, force: true }));
+  const shipped = join(root, "shipped");
+  const board = boardComponents(root, shipped);
+  disposals.push(board.close);
+  const command = "exec sleep 10";
+  board.commands.allow(command, null, root);
+  const done = board.commands.run("card", command, root);
+  const file = join(root, "v5-adapter", "card-children.json");
+  const entries = JSON.parse(readFileSync(file, "utf8")) as { pgid: number; started: string; core: number }[];
+  expect(entries).toHaveLength(1);
+  const entry = entries[0]!;
+  disposals.push(async () => {
+    if (processAlive(entry.pgid)) signalGroup(entry.pgid, "SIGKILL");
+    await done;
+  });
+  expect(processAlive(entry.pgid)).toBe(true);
+  return { root, shipped, command, board, file, entry, done };
+}
+
+it("ends and reaps a running card command when Board closes", async () => {
+  const f = runningCard();
+  f.board.close();
+  await f.done;
+  expect(processAlive(f.entry.pgid)).toBe(false);
+  expect(f.board.commands.runOf("card", f.command, f.root)?.status).toBe("failed");
+});
+
+it("reaps a card command left by a dead app when Board starts", async () => {
+  const f = runningCard();
+  writeFileSync(f.file, JSON.stringify([{ ...f.entry, core: 2_000_000_000 }]));
+  boardComponents(f.root, f.shipped);
+  await f.done;
+  await vi.waitFor(() => expect(processAlive(f.entry.pgid)).toBe(false));
 });

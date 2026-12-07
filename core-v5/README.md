@@ -205,7 +205,8 @@ The report lists files containing old library path references for inspection.
 For an import that hashes the Main bot's ID, append `--board-main <selected-v3-id>`
 to attach the historical Main book to that imported bot. The importer prints pin,
 unmapped pin, and command re-approval counts and refuses to overwrite existing
-Board storage or a component library. Use the desktop ApprovalSheet after import.
+Board storage or a component library. Both seed options can use the same import
+and isolated profile. Use the desktop ApprovalSheet after import.
 
 ### Built-in routines
 
