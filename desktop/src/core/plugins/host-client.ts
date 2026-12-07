@@ -61,7 +61,7 @@ const HostMessage = z.strictObject({
 });
 type HostMessage = z.infer<typeof HostMessage>;
 
-/** The longest line the host may send, in bytes (a reply text, a command's result). A longer one is dropped and logged. */
+/** The longest line the host may send, in bytes (a reply text, a command's result). A longer one fails outstanding requests. */
 const MAX_LINE = 4 * 1024 * 1024;
 
 /** Environment variables a plugin's program part may see (beside CCB_PLUGIN_HOST). */
@@ -269,9 +269,10 @@ export class PluginHostClient {
    * parts (slower on a busy computer): a call for a plugin the host is meant to run waits for that
    * load (at most the load's own limit) instead of failing.
    */
-  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
+  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat", mayCall?: () => boolean): Promise<unknown> {
     const waitStarted = Date.now();
     await this.whenLoaded(plugin, this.timing.load);
+    if (mayCall && !mayCall()) throw new Error("The plugin program call is no longer authorized.");
     if (Date.now() - waitStarted > 50) this.log(`plugin host: a web call waited ${Date.now() - waitStarted} ms for the plugin to load`);
     if (this.running && this.loaded.has(plugin) && !this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
     return this.request("web", { plugin, method, params, from }, plugin, this.timing.call);
@@ -428,7 +429,12 @@ export class PluginHostClient {
       maxLineBytes: MAX_LINE,
       // A line that arrives after the connection ended is not acted on.
       onLine: (line) => { if (connection.connected) this.receive(connection, line); },
-      onOversize: () => this.log("plugin host: a line longer than 4 MB was dropped"),
+      onOversize: () => {
+        if (!connection.connected) return;
+        // A dropped line cannot be attributed to one request without parsing the over-limit message.
+        this.log("plugin host: a line longer than 4 MB was dropped");
+        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."));
+      },
     });
   }
 

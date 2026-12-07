@@ -49,6 +49,17 @@ describe("the host client reading the plugin host's stdout", () => {
     await flush();
   });
 
+  it("rejects a pending call as soon as a split UTF-8 reply exceeds the byte limit", async () => {
+    const { client, heard, send } = fakeHost();
+    const reply = expect(client.request("web", {})).rejects.toThrow("larger than 4 MB");
+    send('{"id":1,"result":"' + "界".repeat(1_000_000));
+    send("界".repeat(400_000) + '"}\n' + note("after error") + "\n");
+    await reply;
+    expect(tags(heard)).toEqual(["after error"]);
+    client.stop();
+    await flush();
+  });
+
   it("a line of exactly 4 MB is read (the cap is inclusive)", async () => {
     const { client, heard, logs, send } = fakeHost();
     send(noteOfSize(MAX_LINE, "exact") + "\n");

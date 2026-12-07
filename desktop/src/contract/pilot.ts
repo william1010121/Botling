@@ -163,6 +163,7 @@ export const pilotInput = z.discriminatedUnion("type", [
   ...surfaceInputs,
   z.strictObject({ type: z.literal("plugins") }),
   z.strictObject({ type: z.literal("reloadPlugins") }),
+  z.strictObject({ type: z.literal("executionFolder"), id: pilotId }),
   z.strictObject({ type: z.literal("snapshot"), id: pilotId, before: z.number().int().positive().optional() }),
   z.strictObject({ type: z.literal("create"), id: pilotId, name: sqliteText(128) }),
   z.strictObject({ type: z.literal("workerDefaults"), id: pilotId, patch: workerDefaultsPatch }),

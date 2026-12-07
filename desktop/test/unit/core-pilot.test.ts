@@ -798,6 +798,7 @@ const localOnlyInputs = [
   { type: "routineList", id: "p1" },
   { type: "routineCreate", id: "p1", schedule: { kind: "once", requestId: "r1", task: "Remind me", at: "2030-01-01T01:00:00.000Z" } },
   { type: "routineHistory", id: "p1", routineId: "r1" },
+  { type: "executionFolder", id: "p1" },
 ];
 const upload = { name: "notes.txt", mimeType: "text/plain", bytes: Buffer.from("hello") };
 
@@ -810,6 +811,17 @@ it("refuses Core v5's local-only inputs and uploads over SSH, and asks a forward
   expect(frames).toEqual([]);
 });
 
+it("validates the execution folder answer before giving it to the desktop", async () => {
+  const { client, seen, state } = await coreV5Fixture(false);
+  const command = { type: "executionFolder", id: "p1" };
+  state.upload = { folder: "/tmp/project" };
+  await expect(client.post(command)).resolves.toEqual({ ok: true, value: state.upload });
+  state.upload = { folder: "../another-project" };
+  await expect(client.post(command)).resolves.toEqual({ ok: false, status: 502 });
+  await expect(client.post({ ...command, id: "../p1" })).resolves.toEqual({ ok: false, status: 400 });
+  expect(seen.map(({ url }) => url)).toEqual(["/api/bots/p1/execution-folder", "/api/bots/p1/execution-folder"]);
+});
+
 it("routes Core v5's local-only inputs, streams live frames when the core has them, and checks uploads before sending", async () => {
   const { client, seen, streams, frames, state } = await coreV5Fixture(false);
   expect(streams).toEqual(["/api/events?live=1"]);
@@ -818,7 +830,7 @@ it("routes Core v5's local-only inputs, streams live frames when the core has th
   for (const input of localOnlyInputs) await client.post(input);
   expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual([
     "POST /api/bots/p1/messages/2/meta", "POST /api/bots/p1/workers/w1/cancel", "GET /api/bots/p1/routines",
-    "POST /api/bots/p1/routines", "GET /api/bots/p1/routines/r1/history",
+    "POST /api/bots/p1/routines", "GET /api/bots/p1/routines/r1/history", "GET /api/bots/p1/execution-folder",
   ]);
   expect(JSON.parse(seen[3]!.body)).toMatchObject({ kind: "once", request_id: "r1", task: "Remind me" });
   seen.length = 0;

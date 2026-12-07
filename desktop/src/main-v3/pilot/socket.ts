@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { z } from "zod";
 import {
-  pilotInput, pilotBots, pilotEngineModels, pilotLiveFrame, pilotPlugins, pilotProject, pilotRoutineRow, pilotRoutineRows, pilotRoutineRuns,
+  pilotInput, pilotBots, pilotEngineModels, pilotLiveFrame, pilotPlugins, pilotProject, pilotProjectCwd, pilotRoutineRow, pilotRoutineRows, pilotRoutineRuns,
   pilotSnapshot, pilotUpload,
   type PilotInput, type PilotEvent, type PilotLiveFrame, type PilotProject, type PilotResult,
 } from "../../contract/pilot";
@@ -22,6 +22,7 @@ const uploadLimit = 16 * 1024 * 1024;
 const capabilities = z.object({
   desktopProtocol: z.literal(1), sshUnix: z.boolean().optional(), surfaceDesktop: z.boolean().optional(), liveSteps: z.boolean().optional(),
 });
+const executionFolder = z.strictObject({ folder: pilotProjectCwd });
 const sentMessage = z.object({ id: z.int().positive() });
 const metaVersion = z.object({ version: z.int().nonnegative() });
 
@@ -30,7 +31,7 @@ export interface PilotSocketOptions { onLive?: (frame: PilotLiveFrame) => void }
 
 /** These reach Core v5 only over the local socket, never through an SSH forward. */
 const LOCAL_ONLY: ReadonlySet<PilotInput["type"]> = new Set([
-  "messageMeta", "workerCancel", "routineList", "routineCreate", "routineHistory",
+  "executionFolder", "messageMeta", "workerCancel", "routineList", "routineCreate", "routineHistory",
 ]);
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
@@ -54,6 +55,7 @@ function route(input: PilotInput): [path: string, data?: object, method?: "PATCH
     case "bots": return ["/api/bots"];
     case "plugins": return ["/api/plugins"];
     case "reloadPlugins": return ["/api/plugins/reload", {}];
+    case "executionFolder": return [`/api/bots/${input.id}/execution-folder`];
     case "snapshot": return [`/api/bots/${input.id}/snapshot${input.before ? `?before=${input.before}` : ""}`];
     case "create": return ["/api/bots", { id: input.id, name: input.name }];
     case "workerDefaults": return [`/api/bots/${input.id}`, input.patch, "PATCH"];
@@ -110,7 +112,8 @@ function readResult(input: PilotInput, result: PilotResult, local: boolean): Pil
     const parsed = pilotRoutineRow.safeParse(result.value);
     return parsed.success && parsed.data.task === input.schedule.task.trim() ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
   }
-  const schema = input.type === "plugins" ? pilotPlugins
+  const schema = input.type === "executionFolder" ? executionFolder
+    : input.type === "plugins" ? pilotPlugins
     : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels
       : input.type === "messageMeta" ? metaVersion : input.type === "routineHistory" ? pilotRoutineRuns
         : input.type === "routineList" ? pilotRoutineRows : undefined;

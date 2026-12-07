@@ -1,4 +1,4 @@
-import { canonicalDirectory } from '../db/project-settings.ts'
+import { canonicalDirectory, executionSettings } from '../db/project-settings.ts'
 import { mountAttachments } from './attachments.ts'
 import { readHtml } from '../visuals/store.ts'
 import { randomUUID } from 'node:crypto'
@@ -32,7 +32,7 @@ import { mountSurfaces } from './surfaces.ts'
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
   access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false,
-  routines?: Routines, broker?: EffectBroker, surfaces?: SurfaceRuntime) {
+  routines?: Routines, broker?: EffectBroker, surfaces?: SurfaceRuntime, cwd?: string) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -111,6 +111,13 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     const updated = db.update(projects).set(patch).where(eq(projects.id, row.id)).returning().get()
     changes.publish(row.id)
     return c.json(updated)
+  })
+
+  app.get('/api/bots/:id/execution-folder', (c) => {
+    socketOnly(c)
+    const { id } = project(c)
+    try { return c.json({ folder: executionSettings(db, id, cwd).cwd }) }
+    catch { throw new HTTPException(409) }
   })
 
   app.get('/api/bots/:id/snapshot', (c) => {

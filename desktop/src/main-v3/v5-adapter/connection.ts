@@ -28,6 +28,10 @@ import { SkillsService } from "../../core/skills-service";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
 import { htmlRenderPath } from "./html-renders";
 import { LocalStore, localStoreFiles } from "./local-store";
+import { electronUtilityOf, loadElectron } from "../../server/packaged-electron";
+import { createUtilityHostLauncher } from "../../server/utility-process";
+import { SHIPPED_PROGRAM_GRANTS } from "./plugin-data";
+import { PluginPrograms } from "./plugin-programs";
 import { PluginCompat } from "./plugin-compat";
 import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
 import { Refused, type MachineInput } from "./v5-exclusives";
@@ -297,12 +301,23 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
   const settingsFile = join(options.dataDir, "v5-adapter", "settings.json");
   const pluginsDir = builtinPluginsDir(options);
   const builtins = builtinsOnce(pluginsDir);
+  const shipped = join(options.resources ?? options.out, "builtin-plugins");
+  // The environment override is for web testing. Only a build's own plugin directory grants execution.
+  const utility = pluginsDir === shipped ? electronUtilityOf(loadElectron()) : undefined;
+  const dataRoot = join(options.dataDir, "v5-adapter", "plugin-data");
   return new V5CoreClient({
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
     builtins,
     // The v3 built-ins' web parts (their chat page parts, views and stylesheets), read from the same folder (Phase 4).
-    compat: (changed) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed }),
+    compat: (changed, program) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed, program }),
+    ...(utility ? {
+      programs: (world, methods) => new PluginPrograms({
+        shipped, dataRoot, script: join(options.out, "host", "host.mjs"),
+        node: { command: "", launch: createUtilityHostLauncher({ ...utility, log: options.audit }).launch },
+        grants: SHIPPED_PROGRAM_GRANTS, audit: options.audit,
+      }, world, methods),
+    } : {}),
     doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),
     // Core v5's plugins bring no skill folders to this window yet: only the user's, the common and the special skills show.
     skills: (bots) => new SkillsService({ dataDir: options.dataDir, settingsFile, bots, pluginRoots: () => [], log: options.audit }),

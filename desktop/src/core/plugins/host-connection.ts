@@ -58,7 +58,7 @@ export class HostConnection {
     const connection = new HostConnection(process, scope, terminate);
     yield* Scope.addFinalizer(scope, Effect.sync(() => {
       connection.open = false;
-      for (const id of connection.pending.keys()) connection.finish(id, new Error("The plugin host exited."));
+      connection.failPending(new Error("The plugin host exited."));
     }));
     return connection;
   });
@@ -86,6 +86,10 @@ export class HostConnection {
     if (!pending) return;
     this.pending.delete(id);
     Deferred.doneUnsafe(pending.reply, outcome instanceof Error ? Effect.fail(outcome) : Effect.succeed(outcome.value));
+  }
+
+  failPending(error: Error): void {
+    for (const id of this.pending.keys()) this.finish(id, error);
   }
 
   blamedPlugins(): Set<string> {

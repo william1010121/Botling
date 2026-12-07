@@ -57,6 +57,8 @@ export interface CommandHost {
   /** A file the main process's picker chose (`files.add`): its bytes, at most `limit` (throws when it is not a readable file). */
   readFile(path: string, limit: number): { name: string; bytes: Buffer };
   /** The bot's routines were listed in this window (as `view`): they are read again (`routines.updated`) when the bot changes. */
+  beforeSend?(track: BotTrack, text: string): Promise<string | null>;
+  sent?(data: { botId: string; text: string; id: string }): void;
   watchRoutines(botId: string, view: ResultOf<"routines.list">): void;
   /** The settings bridge's host: the same object for every command (a double tap's creations are matched on it, CS-11). */
   readonly settings: SettingsBridgeHost;
@@ -207,23 +209,28 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
     return fail("bad_request", `Core v5 takes at most ${limit} characters in one message for now (this one has ${cmd.text.length.toLocaleString("en")}).`);
   }
   if (SQLITE_UNSAFE.test(cmd.text)) return fail("bad_request", "The message has a character Core v5 cannot keep (a NUL or a lone surrogate).");
+  const text = host.beforeSend ? await host.beforeSend(track, cmd.text) : cmd.text;
+  if (host.track(cmd.botId) !== track) return fail("not_found", "This bot is no longer available.");
+  if (text === null) return fail("conflict", "A plugin stopped the send.");
+  if (text.length > CORE_TEXT_LIMIT || SQLITE_UNSAFE.test(text)) return fail("bad_request", "The plugin's text exceeds Core v5's message limits.");
   const primary = host.store.primaryOf(cmd.botId);
   const engine = cmd.to ?? (primary.chosen ? primary.engine : undefined);
   const choice = engine ? engineChoice(host.store.choicesOf(cmd.botId), engine) : {};
   const viewId = `fe-p-${host.newId()}`;
   const preview = replyTo === null ? null : track.texts.get(replyTo) ?? null;
   // The line shows at once; the row Core v5 echoes keeps its id (sync.ts), so it never flickers.
-  track.pending.push({ viewId, text: cmd.text });
+  track.pending.push({ viewId, text });
   host.sync.emit({ type: "message.added", botId: cmd.botId, message: {
     id: viewId, role: "user", text: cmd.text, time: track.timeOf(viewId, host.sync.now),
     ...(files.length ? { attachments: files.map((file) => pendingAttachment(cmd.botId, file)) } : {}),
     ...(cmd.replyTo !== undefined ? { replyTo: cmd.replyTo, replyPreview: preview } : {}),
   } });
   const result = await host.post({
-    type: "send", id: cmd.botId, requestId: `v5a-${host.newId()}`, text: cmd.text,
+    type: "send", id: cmd.botId, requestId: `v5a-${host.newId()}`, text,
     ...(engine ? { engine, ...choice } : {}),
     ...(files.length ? { attachmentIds: files.map((file) => file.attachmentId) } : {}),
   });
+  if (host.track(cmd.botId) !== track) return fail("not_found", "This bot is no longer available.");
   if (!result.ok) {
     // Not sent: the line goes, and the words stay in the input box (the composer keeps them on a refusal).
     const at = track.pending.findIndex((line) => line.viewId === viewId);
@@ -239,6 +246,7 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
     for (let at = track.files.length - 1; at >= 0; at -= 1) if (sent.has(track.files[at]!.id)) track.files.splice(at, 1);
     host.sync.emit({ type: "files.updated", botId: cmd.botId, files: track.files.map(pendingView) });
   }
+  host.sent?.({ botId: cmd.botId, text, id: viewId });
   const stored = (result.value as { id?: number } | null)?.id;
   if (replyTo !== null && typeof stored === "number") {
     // The message is sent whatever happens here: a refusal only leaves the reply link out (never a second send).
