@@ -22,6 +22,7 @@ export interface ProgramGrant {
   readonly permissions: readonly string[];
   readonly caller: "frame" | "chat";
   readonly maxLineBytes?: number;
+  readonly eager?: boolean;
   readonly beforeSend?: boolean;
   readonly replyTags?: boolean;
   readonly guidance?: string;
@@ -242,7 +243,7 @@ export class PluginPrograms {
   /** Reply actions and events can arrive before anyone has opened the plugin's web part. */
   start(): void {
     for (const grant of this.grants.values()) {
-      if (!grant.replyTags || !this.allowed(grant.name)) continue;
+      if ((!grant.eager && !grant.replyTags) || !this.allowed(grant.name)) continue;
       try { this.program(grant); }
       catch { this.options.audit(`plugin host: failed to start ${grant.name}`); }
     }

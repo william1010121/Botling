@@ -35,7 +35,9 @@ type Expose = (method: string, fn: (params: Params) => unknown) => () => void;
 /** Control characters escaped away (a quote or a question is the user's text, but it ends up in a prompt and a log): newlines and tabs stay. */
 export function clean(value: unknown, max: number): string {
   // eslint-disable-next-line no-control-regex
-  return String(value ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u2028\u2029]/g, "").slice(0, max);
+  const clipped = String(value ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u2028\u2029]/g, "").slice(0, max);
+  // In Unicode mode a valid pair is one code point, so only lone surrogates match.
+  return clipped.replace(/[\uD800-\uDFFF]/gu, "");
 }
 const oneLine = (value: unknown, max: number): string => clean(value, max).replace(/\s*\n\s*/g, " ").trim();
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);

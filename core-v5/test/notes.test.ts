@@ -18,10 +18,16 @@ async function fixture() {
     notes: ({ changed, reject }) => {
       publish = changed
       return {
-        tools: new Map([['app_note_edit', {
-          description: 'Edit a Note', inputSchema: {}, roles: ['coordinator'],
-          invoke: () => reject('Cell is at rev 4', { id: 'cell1', text: 'Current', rev: 4 }),
-        }]]),
+        tools: new Map([
+          ['app_note_edit', {
+            description: 'Edit a Note', inputSchema: {}, roles: ['coordinator'],
+            invoke: () => reject('Cell is at rev 4', { id: 'cell1', text: 'Current', rev: 4 }),
+          }],
+          ['app_note_read', {
+            description: 'Read a Note', inputSchema: {}, roles: ['coordinator'],
+            invoke: () => { throw new Error('Private fixture failure') },
+          }],
+        ]),
         call: () => ({ text: 'Fixture', mtime: 1 }),
         asset: () => new Uint8Array([1, 2, 3]),
         close() {},
@@ -34,7 +40,9 @@ async function fixture() {
     return new Promise<{ status: number | undefined; body: Buffer }>((resolve, reject) => {
       const bytes = input === undefined ? undefined : JSON.stringify(input)
       const req = request({ socketPath: daemon.socketPath, path, method: bytes ? 'POST' : 'GET',
-        headers: { host: 'localhost', ...bytes && { 'content-type': 'application/json' } } }, async (res) => {
+        headers: { host: 'localhost', ...bytes && {
+          'content-type': 'application/json', 'content-length': Buffer.byteLength(bytes),
+        } } }, async (res) => {
         try {
           const chunks = []
           for await (const chunk of res) chunks.push(chunk)
@@ -59,6 +67,14 @@ test('Note requests and pictures are available on the local socket only', async 
   const ref = '/api/bots/one/note-assets/fig.v2.png'
   expect(await socket(ref)).toEqual({ status: 200, body: Buffer.from([1, 2, 3]) })
   expect((await fetch(loop + ref)).status).toBe(404)
+})
+
+test('the Note socket accepts a full-size multibyte Note and enforces its byte budget', async () => {
+  const { socket } = await fixture()
+  const route = '/api/bots/one/note'
+  const write = (text: string) => socket(route, { method: 'write', input: { text } })
+  expect((await write('界'.repeat(2_000_000))).status).toBe(200)
+  expect((await write('\u0001'.repeat(3_000_000))).status).toBe(413)
 })
 
 test('only the socket live stream receives Note invalidations', async () => {
@@ -91,19 +107,24 @@ test('only the socket live stream receives Note invalidations', async () => {
   expect(await remote.delivered).not.toContain('event: note')
 })
 
-test('MCP sends scoped Note conflict details as a tool error', async () => {
+test('MCP sends explicit Note rejections and hides ordinary errors', async () => {
   const { daemon } = await fixture()
   const grant = daemon.coordinatorMcp('one')
-  const response = await fetch(grant.connection.url, {
-    method: 'POST', headers: { authorization: `Bearer ${grant.connection.token}`,
-      'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
-      params: { name: 'app_note_edit', arguments: { id: 'cell1', rev: 1 } } }),
-  })
-  const { result } = await response.json()
+  async function call(name: string, args: object) {
+    const response = await fetch(grant.connection.url, {
+      method: 'POST', headers: { authorization: `Bearer ${grant.connection.token}`,
+        'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    })
+    return (await response.json()).result
+  }
+  const result = await call('app_note_edit', { id: 'cell1', rev: 1 })
   expect(result.isError).toBe(true)
   expect(JSON.parse(result.content[0].text)).toEqual({
     message: 'Cell is at rev 4', current: { id: 'cell1', text: 'Current', rev: 4 },
+  })
+  expect(await call('app_note_read', {})).toEqual({
+    isError: true, content: [{ type: 'text', text: 'Tool call rejected' }],
   })
 })
 

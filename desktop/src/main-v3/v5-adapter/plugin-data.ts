@@ -25,7 +25,7 @@ const PIN_AREA_GUIDANCE = [
 ].join("\n");
 
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
-  { name: NOTE_PLUGIN, caller: "frame", permissions: ["files"], maxLineBytes: NOTE_FRAME_BYTES },
+  { name: NOTE_PLUGIN, caller: "frame", permissions: ["files"], eager: true, maxLineBytes: NOTE_FRAME_BYTES },
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
   {
     name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],

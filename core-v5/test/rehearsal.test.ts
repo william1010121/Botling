@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
@@ -198,4 +198,52 @@ test('rekeys the Note position and pending margin threads and never replaces a p
   expect(() => importNoteProfile(storage, imported, profile)).toThrow(/EEXIST/)
   expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(expected)
   expect(JSON.parse(readFileSync(storage, 'utf8'))).toEqual(original)
+})
+
+function noteProfileFixture() {
+  const { assets } = fixture()
+  const profile = join(assets, 'profile')
+  const storage = join(assets, 'storage.json')
+  const imported = join(assets, 'mapping.json')
+  const entry = { legacyId: 'old', projectId: 'v3-' + '1'.repeat(48) }
+  writeFileSync(storage, JSON.stringify({ 'view:old': { pos: { line: 4 } } }))
+  writeFileSync(imported, JSON.stringify([entry]))
+  return { profile, storage, imported, entry, importProfile: () => importNoteProfile(storage, imported, profile) }
+}
+
+test.each([
+  { legacyId: 'old', projectId: 'v3-' + '2'.repeat(48) },
+  { legacyId: 'another', projectId: 'v3-' + '1'.repeat(48) },
+])('refuses a non-bijective Note profile mapping to $projectId', (duplicate) => {
+  const { entry, imported, profile, importProfile } = noteProfileFixture()
+  mkdirSync(profile, { mode: 0o700 })
+  writeFileSync(imported, JSON.stringify([entry, duplicate]))
+  expect(importProfile).toThrow(/mapping must be one-to-one/)
+  expect(existsSync(join(profile, 'v5-adapter'))).toBe(false)
+})
+
+test('refuses to publish a Note profile in a directory accessible to others', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  mkdirSync(profile)
+  chmodSync(profile, 0o755)
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(existsSync(join(profile, 'v5-adapter'))).toBe(false)
+})
+
+test('refuses a symlink in the Note profile directory chain', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  const separate = join(profile, '..', 'elsewhere')
+  mkdirSync(profile, { mode: 0o700 })
+  mkdirSync(separate, { mode: 0o700 })
+  symlinkSync(separate, join(profile, 'v5-adapter'))
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(existsSync(join(separate, 'plugin-data'))).toBe(false)
+})
+
+test('validates the Note profile is a directory even when its permissions are private', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  // Symlinks normally expose 0777, which would hide a missing file type check.
+  writeFileSync(profile, 'Private file', { mode: 0o600 })
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(readFileSync(profile, 'utf8')).toBe('Private file')
 })
