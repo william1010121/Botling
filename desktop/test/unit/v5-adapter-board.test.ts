@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +9,11 @@ import { activate } from "../../builtin-plugins/botling.board/src/host";
 import { Command, type Event } from "../../src/contract";
 import type { PilotResult } from "../../src/contract/pilot";
 import type { HostLauncher } from "../../src/core/plugins/host-client";
-import { BOARD } from "../../src/main-v3/v5-adapter/board-cards";
-import { boardComponents } from "../../src/main-v3/v5-adapter/board-components";
+import { BOARD, BoardCards } from "../../src/main-v3/v5-adapter/board-cards";
+import { boardComponents, componentLine } from "../../src/main-v3/v5-adapter/board-components";
+import { BotTrack } from "../../src/main-v3/v5-adapter/sync";
+import { V5_MACHINES } from "../../src/main-v3/v5-adapter/v5-exclusives";
+import { seedBoardLibrary, seedBoardPins } from "../../../core-v5/scripts/seed-board-pins";
 import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 import { PluginCompat } from "../../src/main-v3/v5-adapter/plugin-compat";
@@ -56,9 +59,15 @@ function setup() {
   const executionFolder = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder } }));
   let emit!: (event: V5Event) => void;
   let active = "local";
+  let snapshots = 0;
+  let projectName = project.name as string;
+  let crash = () => {};
+  let compat!: PluginCompat;
+  let programs!: PluginPrograms;
   const launch: HostLauncher = (_script, _cwd, _env, handlers) => {
     const send = (message: unknown) => handlers.data(JSON.stringify(message) + "\n");
     const host = new Host(send, async () => activate);
+    crash = () => handlers.exit(1, null);
     queueMicrotask(() => host.notify("ready", { pid: 1 }));
     return { pid: 1, write: (line) => { void host.receive(JSON.parse(line)); }, terminate: async () => undefined };
   };
@@ -67,8 +76,8 @@ function setup() {
   const client = new V5CoreClient({
     store: new LocalStore(null), audit: () => undefined, onEvent: ({ event }) => seen.push(event),
     builtins: scan, board, virtualPlugins: true,
-    compat: (changed, program) => new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
-    programs: (world, methods) => new PluginPrograms({ shipped, dataRoot, script: "test-host", node: { command: "", launch },
+    compat: (changed, program) => compat = new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
+    programs: (world, methods) => programs = new PluginPrograms({ shipped, dataRoot, script: "test-host", node: { command: "", launch },
       grants: SHIPPED_PROGRAM_GRANTS, audit: () => undefined }, world, methods),
     connection: (send) => {
       emit = send;
@@ -80,8 +89,8 @@ function setup() {
         post: async (input): Promise<PilotResult> => {
           switch (input.type) {
             case "bots": return { ok: true, value: [project] };
-            case "snapshot": return { ok: true, value: {
-              project, workers: [], approvals: [], nextBefore: null,
+            case "snapshot": snapshots++; return { ok: true, value: {
+              project: { ...project, name: projectName }, workers: [], approvals: [], nextBefore: null,
               messages: [{ id: 1, role: "coordinator", text: `Current load <show name="${COMPONENT}"/>` }],
             } };
             case "executionFolder": return executionFolder();
@@ -102,7 +111,8 @@ function setup() {
   const pin = () => action({ type: "pin", id: "test-pin", messageID: "1", index: 0, refresh: "interval", minutes: 1, seconds: 2 });
   const ask = { type: "plugins.approvalAsk", name: BOARD, botId: BOT, command: RUN, folder, card: "pin/TEST-PIN", component: COMPONENT } as const;
   const approve = { type: "plugins.approve", name: BOARD, botId: BOT, command: RUN, folder, component: COMPONENT, detail: DETAIL } as const;
-  return { root, shipped, card, about, folder, runner, client, seen, call, action, pin, ask, approve, executionFolder };
+  return { root, shipped, card, about, folder, runner, client, seen, call, action, pin, ask, approve, executionFolder,
+    renameForSnapshot: (name: string) => { projectName = name; }, emit: (event: V5Event) => emit(event), snapshots: () => snapshots, crash: () => crash(), board, compat, programs };
 }
 
 it("projects a chat card, pins it, asks the app sheet and refreshes through the shipped Board host", async () => {
@@ -200,4 +210,272 @@ it("refuses a linked template, directory or FIFO before projecting a component",
   rmSync(template, { recursive: true });
   execFileSync("mkfifo", [template]);
   expect(boardComponents(f.root, f.shipped).library.template(COMPONENT)).toBeNull();
+});
+
+function folderGate(post: ReturnType<typeof vi.fn<() => Promise<PilotResult>>>, folder: string) {
+  let reply!: (result: PilotResult) => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  post.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; entered(); }));
+  return { started, succeed: () => reply({ ok: true, value: { folder } }), fail: () => reply({ ok: false, status: 503 }) };
+}
+
+it("honors an unchanged snapshot during Allow and recovers from a later temporary Pin Bar refusal", async () => {
+  const f = setup();
+  await f.client.call(SNAPSHOT);
+  await f.pin();
+  await f.client.call(f.ask);
+  const gate = folderGate(f.executionFolder, f.folder);
+  const allowing = f.client.call(f.approve);
+  await gate.started;
+  const before = f.snapshots();
+  f.renameForSnapshot("Refreshed Board");
+  f.emit({ type: "changed", projectIds: [BOT] });
+  await vi.waitFor(() => expect(f.snapshots()).toBeGreaterThan(before));
+  // Wait for the snapshot's application, not just its HTTP read.
+  await vi.waitFor(() => expect(f.seen.some((event) => event.type === "bot.updated" && event.bot.name === "Refreshed Board")).toBe(true));
+  gate.succeed();
+  expect(await allowing).toEqual({ accepted: true });
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
+  f.executionFolder.mockResolvedValueOnce({ ok: false, status: 503 });
+  await expect(f.call("view", { botId: BOT })).rejects.toThrow("temporarily unavailable");
+  await expect(f.call("view", { botId: BOT })).resolves.toEqual({ result: null });
+  expect((await f.client.call(SNAPSHOT)).chat?.pluginData?.[BOARD]).toMatchObject({ pins: [{ id: "TEST-PIN" }] });
+});
+
+it("blocks ApprovalSheet while the Board host is failed or its web part is revoked", async () => {
+  const f = setup();
+  await f.client.call(SNAPSHOT);
+  await f.pin();
+  f.crash();
+  await vi.waitFor(() => expect(f.programs.status(BOARD)?.problem).toMatch(/host failed/i));
+  await expect(f.client.call(f.ask)).rejects.toThrow("unavailable");
+  f.compat.failed(BOARD, "web failed");
+  await expect(f.client.call(f.ask)).rejects.toThrow("unavailable");
+  expect(f.runner).not.toHaveBeenCalled();
+});
+
+it("uses local-only routes and keeps local templates out of a connected SSH view", async () => {
+  const f = setup();
+  await f.client.call(SNAPSHOT);
+  const token = f.board.images.register(join(f.root, "chart.png"), "image/png").split("/").at(-1)!;
+  const image = { type: "card.image", token } as const;
+  expect(await f.client.call(image)).toMatchObject({ type: "image/png" });
+  f.emit({ type: "offline" });
+  expect(await f.client.request(image)).toMatchObject({ ok: false });
+  await f.client.request({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "ssh" }, from: "frame" },
+    undefined, { plugin: V5_MACHINES });
+  f.emit({ type: "ready" });
+  const remote = await f.client.call(SNAPSHOT);
+  expect(remote.components[COMPONENT]).toBeUndefined();
+  expect(remote.chat?.messages[0]?.displays).toBeUndefined();
+  expect(await f.client.request(image)).toMatchObject({ ok: false });
+});
+
+function boundary() {
+  const f = setup();
+  const project = { id: BOT, name: "Test", cwd: f.folder };
+  const track = new BotTrack(project);
+  const state = { active: true, served: true, generation: 0, track: track as BotTrack | undefined, command: RUN, pinned: true };
+  const posted = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder: f.folder } }));
+  const emitted = vi.fn();
+  const shown = vi.fn<() => ReturnType<BoardCards["project"]> | undefined>();
+  const cardChanged = vi.fn();
+  const service = new BoardCards(f.board, {
+    active: () => state.active, servesBoard: () => state.served, generation: () => state.generation,
+    post: posted, track: () => state.track, emit: emitted, message: shown,
+    published: () => ({ pins: state.pinned ? [{ id: "TEST-PIN", name: COMPONENT, display: { command: state.command } }] : [] }),
+    cardChanged, componentsChanged: () => {},
+  });
+  const context = { plugin: BOARD, current: () => true };
+  const methods = new Map(service.methods());
+  const rpc = (method: string, params: Record<string, unknown>, caller = context) =>
+    methods.get(method)!.run({ bot: BOT, plugin: caller.plugin, ...params }, caller);
+  const run = () => rpc("cards.run", { card: "pin/TEST-PIN", command: RUN, force: true });
+  const approve = () => f.board.commands.allow(RUN, DETAIL, f.folder);
+  const detail = { type: "component.detail", botId: BOT, name: COMPONENT, folder: f.folder, values: { host: "local" } } as const;
+  return { ...f, service, posted, state, track, project, rpc, run, approve, detail, shown, emitted, cardChanged, approvePin: f.approve };
+}
+
+it("rechecks active machine, grant, track, generation and changed cwd at the RPC use site", async () => {
+  const f = boundary();
+  f.approve();
+  const deny = async (mutate: () => void, restore: () => void) => {
+    const gate = folderGate(f.posted, f.folder);
+    const waiting = expect(f.run()).rejects.toThrow("temporarily unavailable");
+    await gate.started;
+    mutate();
+    gate.succeed();
+    await waiting;
+    restore();
+    expect(f.runner).not.toHaveBeenCalled();
+  };
+  await deny(() => { f.state.active = false; }, () => { f.state.active = true; });
+  await deny(() => { f.state.served = false; }, () => { f.state.served = true; });
+  await deny(() => { f.state.track = undefined; }, () => { f.state.track = f.track; });
+  await deny(() => { f.state.generation++; }, () => {});
+  await deny(() => { f.track.project = { ...f.project, cwd: f.root }; }, () => { f.track.project = f.project; });
+  const linked = join(f.root, "linked-cwd");
+  symlinkSync(f.folder, linked);
+  f.posted.mockResolvedValueOnce({ ok: true, value: { folder: linked } });
+  await expect(f.run()).rejects.toThrow("temporarily unavailable");
+  expect(f.runner).not.toHaveBeenCalled();
+  expect(await f.run()).toBe(true);
+});
+
+it("requires the Board caller, its service grant and the actual pin in cards.* RPC", async () => {
+  const f = boundary();
+  const params = { card: "pin/TEST-PIN", command: RUN, force: true };
+  f.approve();
+  expect(() => f.rpc("cards.run", params, { plugin: "botling.pin-area", current: () => true })).toThrow(/shipped Board/);
+  f.state.served = false;
+  expect(() => f.rpc("cards.run", params)).toThrow(/shipped Board/);
+  f.state.served = true;
+  let current = true;
+  const gate = folderGate(f.posted, f.folder);
+  const waiting = expect(f.rpc("cards.run", params, { plugin: BOARD, current: () => current })).rejects.toThrow(/temporarily/);
+  await gate.started;
+  current = false;
+  gate.succeed();
+  await waiting;
+  f.state.pinned = false;
+  expect(await f.run()).toBe(false);
+  await expect(f.rpc("cards.ask", { card: "pin/TEST-PIN", command: RUN, name: COMPONENT })).rejects.toThrow(/changed/);
+  f.state.pinned = true;
+  rmSync(join(f.card, "template.html"));
+  expect(await f.run()).toBe(false);
+  expect(f.runner).not.toHaveBeenCalled();
+});
+
+it("binds Allow to the Board, the current track and generation, and the live request", async () => {
+  const f = boundary();
+  expect(f.service.request({ ...f.ask, name: "botling.pin-area" })).toBeNull();
+  f.state.served = false;
+  expect(await f.service.request(f.ask)).toMatchObject({ ok: false });
+  f.state.served = true;
+  const refuse = async (change: () => void, restore: () => void) => {
+    expect(await f.service.request(f.ask)).toMatchObject({ ok: true, result: { needsApproval: { command: RUN } } });
+    change();
+    expect(await f.service.request(f.approvePin)).toMatchObject({ ok: true, result: { accepted: false } });
+    restore();
+  };
+  await refuse(() => { f.state.track = new BotTrack(f.project); }, () => { f.state.track = f.track; });
+  await refuse(() => { f.state.generation++; }, () => {});
+  const base = Date.now();
+  const clock = vi.spyOn(Date, "now");
+  await refuse(() => clock.mockReturnValue(base + 300_001), () => clock.mockRestore());
+  expect(f.board.commands.isApproved(RUN, f.folder)).toBe(false);
+});
+
+it("gates Detail saves by folder, actual card, and Board availability", async () => {
+  const f = boundary();
+  f.approve();
+  const saving = { ...f.detail, card: "pin/TEST-PIN", command: RUN };
+  expect(await f.service.request({ ...saving, folder: f.root })).toMatchObject({ result: { ok: false } });
+  expect(await f.service.request({ ...saving, card: "pin/WRONG" })).toMatchObject({ result: { ok: false } });
+  f.state.served = false;
+  expect(await f.service.request(saving)).toMatchObject({ result: { ok: false } });
+  f.state.served = true;
+  expect(f.runner).not.toHaveBeenCalled();
+  expect(await f.service.request(saving)).toMatchObject({ result: { ok: true } });
+  expect(f.runner).toHaveBeenCalledTimes(1);
+});
+
+it("keeps other markup and forbids user and remote projection or refresh events", async () => {
+  const f = boundary();
+  const controls = '<choices question="Keep?">yes</choices> <agent-message to="Main">visible</agent-message> <new-bot name="A"/> <sub-bot name="B"/> <component name="C"/>';
+  const line = { id: "1", role: "bot", text: `<show name="${COMPONENT}"/> ${controls}`, time: new Date().toISOString(), state: "done" } as const;
+  await f.service.prepare(f.track);
+  const own = f.service.project(f.track, line);
+  expect(own.text).toBe(controls);
+  expect(own.displays).toHaveLength(1);
+  f.shown.mockReturnValue({ ...own, state: "failed", text: "Last settled text" });
+  f.board.commands.onChange(`${BOT}\0${line.id}/0`);
+  expect(f.emitted).toHaveBeenCalledWith(expect.objectContaining({ message: expect.objectContaining({ state: "failed", text: "Last settled text" }) }));
+  const authored = { ...line, role: "user" } as const;
+  expect(f.service.project(f.track, authored)).toBe(authored);
+  expect(componentLine(f.board, authored, f.folder, () => "unused")).toBe(authored);
+  const refused = { ...line, id: "2" };
+  f.state.active = false;
+  expect(f.service.project(f.track, refused)).toBe(refused);
+  f.board.commands.onChange(`${BOT}\0pin/TEST-PIN`);
+  expect(f.cardChanged).not.toHaveBeenCalled();
+  f.state.active = true;
+  f.board.commands.onChange(`${BOT}\0pin/TEST-PIN`);
+  expect(f.cardChanged).toHaveBeenCalledWith("pin/TEST-PIN");
+});
+
+it("separates exact run and Detail grants by folder and rejects live runs without a refresh", async () => {
+  const f = boundary();
+  const commands = f.board.commands;
+  const same = "printf local";
+  commands.allow(RUN, same, f.folder);
+  expect(commands.isApproved(same, f.folder)).toBe(false);
+  expect(commands.isApproved(RUN, f.root)).toBe(false);
+  expect(commands.isDetailApproved(RUN, f.folder)).toBe(false);
+  writeFileSync(join(f.card, "about.md"), `Command: ${RUN}\n`);
+  await f.service.prepare(f.track);
+  f.service.project(f.track, { id: "1", role: "bot", text: `<show name="${COMPONENT}"/>`, time: new Date().toISOString() });
+  const run = { type: "component.command", botId: BOT, messageId: "1", index: 0, command: RUN, folder: f.folder, live: true } as const;
+  expect(await f.service.request(run)).toMatchObject({ result: { accepted: false } });
+  expect(f.runner).not.toHaveBeenCalled();
+});
+
+it("validates cached template and about.md paths before serving their bytes", () => {
+  const f = setup();
+  const library = f.board.library;
+  const about = join(f.card, "about.md");
+  const outside = join(f.root, "outside.md");
+  expect(library.command(COMPONENT)).toBe(RUN);
+  writeFileSync(outside, "Command: other");
+  rmSync(about);
+  symlinkSync(outside, about);
+  expect(library.command(COMPONENT)).toBeNull();
+
+});
+
+it("seeds pins by the importer's hashed Main ID and refuses overwrite, symlinks, hard links and linked directories", () => {
+  const f = setup();
+  const staging = join(f.root, "staging");
+  const profile = join(f.root, "profile");
+  mkdirSync(staging);
+  mkdirSync(profile);
+  const staged = join(staging, "staged-board-storage.json");
+  writeFileSync(staged, JSON.stringify({ "pins:current": [{ id: "direct", name: "cpu" }],
+    "pins:6A0B0000-0000-4000-8000-000000000002": [{ id: "former", name: "gpu", command: RUN }] }));
+  const mapping = [{ legacyId: "current", projectId: "v3-abc123" }];
+  expect(seedBoardPins(staging, profile, mapping, "current")).toMatchObject({ pins: 2, needsApproval: 1, unmapped: 0 });
+  const target = join(profile, "v5-adapter", "plugin-data", BOARD, "storage.json");
+  expect(JSON.parse(readFileSync(target, "utf8"))).toMatchObject({ "pins:bots": ["v3-abc123"], "pins:v3-abc123": [{ id: "direct" }, { id: "former" }] });
+  expect(() => seedBoardPins(staging, profile, mapping, "current")).toThrow(/EEXIST/);
+  const linked = join(f.root, "linked");
+  mkdirSync(linked);
+  symlinkSync(profile, join(linked, "v5-adapter"));
+  expect(() => seedBoardPins(staging, linked, mapping)).toThrow(/isolated real directory/);
+  const link = join(f.root, "hard");
+  linkSync(staged, link);
+  expect(() => seedBoardPins(staging, profile, mapping)).toThrow(/unlinked/);
+  rmSync(staged);
+  symlinkSync(link, staged);
+  expect(() => seedBoardPins(staging, profile, mapping)).toThrow(/ELOOP/);
+});
+
+it("copies only staged components and scripts without following links or overwriting a destination", () => {
+  const f = setup();
+  const source = join(f.root, "staged-ccb-components");
+  const profile = join(f.root, "profile");
+  mkdirSync(join(source, "components", "card"), { recursive: true });
+  mkdirSync(join(source, "scripts"));
+  mkdirSync(profile);
+  writeFileSync(join(source, "components", "card", "template.html"), "<p/>");
+  writeFileSync(join(source, "scripts", "local.sh"), "#!/bin/sh\n", { mode: 0o700 });
+  const linked = join(source, "scripts", "linked");
+  symlinkSync(f.folder, linked);
+  expect(() => seedBoardLibrary(f.root, profile)).toThrow();
+  expect(existsSync(join(profile, "plugins", "ccb-components"))).toBe(false);
+  rmSync(linked);
+  expect(seedBoardLibrary(f.root, profile)).toMatchObject({ files: 2, references: [] });
+  expect(readFileSync(join(profile, "plugins", "ccb-components", "scripts", "local.sh"), "utf8")).toBe("#!/bin/sh\n");
+  expect(() => seedBoardLibrary(f.root, profile)).toThrow(/EEXIST/);
 });

@@ -1,13 +1,15 @@
 // Component templates run in the existing sandboxed card frames. Only this window's
 // ApprovalSheet can grant a command, and these grants belong to the adapter profile.
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ComponentInfoView, DisplayView, type MessageView } from "../../contract";
 import { ComponentCommands } from "../../core/components/commands";
 import { ComponentLibrary } from "../../core/components/library";
 import { displayView, ImageRegistry } from "../../core/components/service";
-import { parseReply } from "../../core/reply";
+import { projectShows } from "../../core/reply";
+import { ProcessLedger } from "../../core/process/ledger";
+import { killTree } from "../../core/process/kill-tree";
 import { stateFile } from "../../core/state-file";
 import { openInside } from "./plugin-compat";
 
@@ -62,6 +64,8 @@ class CardCommands extends ComponentCommands {
 }
 
 class CardLibrary extends ComponentLibrary {
+  private readonly cached = new Map<string, { stamp: string; text: string | null }>();
+
   constructor(private readonly locations: readonly string[]) {
     let ready = false;
     super(() => ready ? [...locations] : []);
@@ -72,11 +76,19 @@ class CardLibrary extends ComponentLibrary {
   private cardFile(name: string, file: string, max: number): string | null {
     if (!this.names.includes(name)) return null;
     for (const root of this.locations) {
-      const template = openInside(root, [name, "template.html"], 1_000_000, file === "template.html");
+      const template = openInside(root, [name, "template.html"], 1_000_000, false);
       if (!template.ok) continue;
-      if (file === "template.html") return template.bytes?.toString("utf8") ?? null;
+      const path = join(root, name, file);
+      const stamp = fileStamp(path);
+      const cached = this.cached.get(path);
+      if (cached && cached.stamp === stamp) return cached.text;
       const opened = openInside(root, [name, file], max);
-      return opened.ok ? opened.bytes?.toString("utf8") ?? null : null;
+      const text = opened.ok ? opened.bytes?.toString("utf8") ?? null : null;
+      if (text !== null && stamp !== null && stamp === fileStamp(path)) {
+        this.cached.set(path, { stamp, text });
+        if (this.cached.size > 512) this.cached.delete(this.cached.keys().next().value!);
+      }
+      return text;
     }
     return null;
   }
@@ -85,11 +97,27 @@ class CardLibrary extends ComponentLibrary {
   override about(name: string): string { return this.cardFile(name, "about.md", 64 * 1024) ?? ""; }
 }
 
+function fileStamp(path: string): string | null {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : null;
+  } catch { return null; }
+}
+
 export function boardComponents(root: string, shipped: string, runner?: ConstructorParameters<typeof ComponentCommands>[1]) {
+  const commands = new CardCommands(root, runner);
+  const ledger = new ProcessLedger(join(root, "v5-adapter", "card-children.json"));
+  const close = () => { try { ledger.endLeftovers(); } catch { /* the next startup can retry */ } };
+  close();
+  commands.onPid = (pid, alive) => {
+    try { if (alive) ledger.record(pid); else ledger.forget(pid); }
+    catch { if (alive) killTree(pid, "SIGKILL"); }
+  };
   return {
     root,
+    close,
     library: new CardLibrary([join(root, "plugins", "ccb-components", "components"), join(shipped, "botling.cards", "components")]),
-    commands: new CardCommands(root, runner),
+    commands,
     images: new ImageRegistry(),
   };
 }
@@ -106,7 +134,7 @@ export function componentInfos(library: ComponentLibrary): Record<string, Compon
 /** Holds the immutable source separately so a run never replaces the original data or command. */
 export function componentLine(context: BoardComponents, line: MessageView, folder: string | null, key: (index: number) => string): MessageView {
   if (line.role !== "bot" || !line.text.includes("<show")) return line;
-  const { body, displays } = parseReply(line.text, []);
+  const { body, displays } = projectShows(line.text);
   if (!displays.length || displays.length + (line.displays?.length ?? 0) > 20) return line;
   const cards = displays.map((display, index) => {
     const view = displayView(context, display, key(index), line.role, folder ?? "");

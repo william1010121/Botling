@@ -200,6 +200,7 @@ export class V5CoreClient implements CoreClientLike {
       generation: () => this.generation,
       track: (id) => this.tracks.get(id), post: (input) => this.post(input), emit: tell,
       published: (id) => this.programData.view(id)[BOARD],
+      message: (id, line) => this.mirror.chats.get(id)?.messages.find((message) => message.id === line),
       cardChanged: (card) => this.programs?.event("cardChanged", { card }),
       componentsChanged: () => this.programs?.event("componentsChanged", {}),
     });
@@ -257,6 +258,7 @@ export class V5CoreClient implements CoreClientLike {
     if (this.noticeTimer !== undefined) this.clock.clearTimeout(this.noticeTimer);
     const connection = this.connection;
     this.connection = null;
+    this.options.board?.close();
     try { await this.programs?.stop(); } catch (error) { this.options.audit(`Desktop plugin host did not stop cleanly: ${errorText(error)}`); }
     try { await connection?.close(); } catch (error) { this.options.audit(`Core v5 connection did not close cleanly: ${errorText(error)}`); }
   }

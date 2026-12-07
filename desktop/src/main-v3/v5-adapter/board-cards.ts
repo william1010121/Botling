@@ -6,7 +6,7 @@ import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "./html-renders";
 import { detailValues } from "../../core/components/commands";
 import { displayCommand } from "../../core/components/service";
 import { cardsHandlers } from "../../core/plugins/handlers/cards";
-import { parseReply } from "../../core/reply";
+import { projectShows } from "../../core/reply";
 import { fail, ok } from "./answer";
 import { cardFolder, componentInfos, componentLine, type BoardComponents } from "./board-components";
 import type { ProgramDataHost } from "./plugin-data";
@@ -21,6 +21,7 @@ type BoardHost = Pick<ProgramDataHost, "track" | "post" | "emit"> & {
   servesBoard(): boolean;
   generation(): number;
   published(bot: string): unknown;
+  message(bot: string, id: string): MessageView | undefined;
   cardChanged(card: string): void;
   componentsChanged(): void;
 };
@@ -50,7 +51,10 @@ export class BoardCards {
       }
       const track = host.track(bot);
       const source = track && this.lines.get(track)?.get(card.slice(0, card.lastIndexOf("/")));
-      if (track && source) host.emit({ type: "message.updated", botId: bot, message: this.project(track, source) });
+      if (!track || !source) return;
+      const view = this.project(track, source);
+      const current = host.message(bot, source.id) ?? source;
+      if (view.displays) host.emit({ type: "message.updated", botId: bot, message: { ...current, displays: view.displays } });
     };
   }
 
@@ -59,13 +63,13 @@ export class BoardCards {
     const track = this.host.track(bot);
     if (!track) return null;
     const generation = this.host.generation();
-    const project = track.project;
+    const cwd = track.project.cwd ?? null;
     const result = await this.host.post({ type: "executionFolder", id: track.botId });
     if (!result.ok || !this.host.active() || !current() || this.host.track(bot) !== track ||
-      this.host.generation() !== generation || track.project !== project) return null;
+      this.host.generation() !== generation || (track.project.cwd ?? null) !== cwd) return null;
     const parsed = Folder.safeParse(result.value);
     const folder = parsed.success ? cardFolder(parsed.data.folder) : null;
-    if (!parsed.success || !folder || folder !== parsed.data.folder) { this.folders.delete(track); return null; }
+    if (!folder || folder !== (parsed.success && parsed.data.folder)) { this.folders.delete(track); return null; }
     this.folders.set(track, folder);
     return effect(track, folder);
   }
@@ -89,7 +93,8 @@ export class BoardCards {
   project(track: BotTrack, line: MessageView): MessageView {
     if (!this.host.active() || line.role !== "bot") return line;
     const view = componentLine(this.components, line, this.folders.get(track) ?? null, (index) => keyOf(track.botId, `${line.id}/${index}`));
-    if (view !== line) {
+    if (view === line) this.lines.get(track)?.delete(line.id);
+    else {
       const lines = this.lines.get(track) ?? new Map();
       lines.delete(line.id);
       lines.set(line.id, line);
@@ -100,7 +105,7 @@ export class BoardCards {
   }
 
   private shown(line: MessageView) {
-    return parseReply(line.text, []).displays;
+    return projectShows(line.text).displays;
   }
 
   private pin(bot: string, key: string, command: string) {
@@ -119,7 +124,11 @@ export class BoardCards {
     const method = <T extends z.ZodType<{ bot: string }>>(schema: T, effect: (data: z.infer<T>, track: BotTrack, folder: string) => unknown) =>
       programMethod(schema, (data, context: ProgramContext) => {
         if (context.plugin !== BOARD || !this.host.servesBoard()) throw new Error("Cards are available to the shipped Board only.");
-        return this.withFolder(data.bot, () => context.current() && this.host.servesBoard(), (track, folder) => effect(data, track, folder));
+        return this.withFolder(data.bot, () => context.current() && this.host.servesBoard(), (track, folder) => ({ value: effect(data, track, folder) }))
+          .then((result) => {
+            if (!result) throw new Error("This bot's cards are temporarily unavailable.");
+            return result.value;
+          });
       }, CARDS_ACCESS.permission);
     return [
       ["cards.library", method(cardsHandlers["cards.library"].params, (_data, track, folder) => {

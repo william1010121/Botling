@@ -198,11 +198,14 @@ and v5 writes separate. Each import uses a new destination.
 
 To seed the Pin Bar, place a read-only copy of v3 Board's `storage.json` beside
 the export as `staged-board-storage.json`. Append `--seed-board <isolated-profile>`
-to the import command and point the desktop window at that profile. The importer
-uses its project ID mapping, writes the Board storage once, and prints pin,
-unmapped pin, and command re-approval counts. The destination's existing Board
-storage is protected against overwrite. Command approvals are granted through
-the desktop ApprovalSheet after import.
+to the import command and point the desktop window at that profile. Beside the export,
+stage `staged-ccb-components/components` and, if present, `staged-ccb-components/scripts`
+from v3's component library. The copy keeps each file's contents and owner execute bit.
+The report lists files containing old library path references for inspection.
+For an import that hashes the Main bot's ID, append `--board-main <selected-v3-id>`
+to attach the historical Main book to that imported bot. The importer prints pin,
+unmapped pin, and command re-approval counts and refuses to overwrite existing
+Board storage or a component library. Use the desktop ApprovalSheet after import.
 
 ### Built-in routines
 
