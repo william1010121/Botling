@@ -21,7 +21,7 @@ export class ImageApiUnavailable extends Error {
   }
 }
 
-const REF = /^(?:\.\/)?note-assets\/[0-9A-Za-z_-]+\.[0-9A-Za-z]+$/;
+const REF = /^(?:\.\/)?note-assets\/[0-9A-Za-z][0-9A-Za-z._-]*\.[0-9A-Za-z]+$/;
 export const isNoteAssetRef = (ref) => REF.test(ref);
 
 const call = async (method, params) => {

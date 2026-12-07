@@ -148,6 +148,48 @@ can call `app_handoff` with the worker request shape above. A worker can call
 `app_task_checkpoint` with `{requestId, text}` to persist progress for its own work item.
 Antigravity forwards MCP over a local stdio bridge. Claude and Codex use MCP over HTTP.
 
+## Note in the v3 window with Core v5
+
+The v5 adapter launches the Note extension built by `cd desktop && npm run build`.
+The extension reuses the v3 Note database implementation inside the Core v5 process.
+The Note tab calls it over the local socket, and the engine's Botling MCP session provides
+the same Note as `app_note_*`. Coordinator tools edit their own Note. Workers read their
+project's Notes. The files live under `<state>/notes/<projectId>/`. Note events and pictures
+use the local socket. An externally managed isolated daemon can load the same extension:
+
+```sh
+BOTLING_STATE_DIR=/path/to/private/staging-state BOTLING_COORDINATOR_ENGINE=mock \
+  node desktop/out/notes/launch.mjs "$PWD/core-v5/src/daemon.ts" --desktop
+```
+
+On each rehearsal rebuild, pass `--notes-dir=/path/to/staged-note-copies` after the three
+importer arguments. In that directory make one folder per selected bot with a Note.
+Use the v5 ID from the import mapping, or compute it as `v3-` followed by the first 48
+hex digits of SHA-256 of the UTF-8 legacy bot ID. Stage its `note.md`, the matching
+checkpointed SQLite save of `note.db` if present (an SQLite online backup also works),
+and `note-assets/` from the **same frozen v3 backup**. For a v3 sub bot, take the files
+from its own sub-bot folder. The source is a staging copy and the destination is a newly
+created state directory. The import output includes each staged file's SHA-256 and
+reports `note: null` for a bot with no staged Note. Reconcile missing Notes before cutover.
+
+To retain existing margin threads and reading positions, stage a copy of the v3
+`plugin-data/botling.note/storage.json` file with the same rehearsal backup. Save the
+importer's JSON output as `mapping.json`, then seed the new app data directory before
+starting the window:
+
+```sh
+node core-v5/scripts/import-note-profile.ts /path/to/staged-storage.json mapping.json /path/to/staging-app-data
+```
+
+The target must be the private staging app data directory used by the v5 adapter.
+The command rekeys `view:`, `margin:`, and the pending-margin index through the
+selected bot IDs. It exclusively creates `v5-adapter/plugin-data/botling.note/storage.json`;
+an existing file causes refusal to preserve the profile's current Notes.
+
+The desktop extension preserves frozen card pictures and leaves live card commands
+unavailable until the Board bridge supplies the Note card handlers. Paste or drop
+image bytes to add them to the Note. Existing absolute image links are kept as written.
+
 ## Desktop M2 pilot
 
 The separate desktop entry starts the coordinator on the pilot socket. The pilot uses the

@@ -6,6 +6,7 @@ import { seedBoardLibrary, seedBoardPins } from './seed-board-pins.ts'
 import { seedPinArea } from './seed-pin-area.ts'
 import { z } from 'zod'
 import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
+import { importNote } from './import-notes.ts'
 import { openDatabase } from '../src/db/init.ts'
 import {
   messages, projects, rehearsalAttachments, rehearsalBlobs, rehearsalMessages, rehearsalProjects,
@@ -27,11 +28,13 @@ const bundle = z.strictObject({
 })
 const MiB = 1024 * 1024
 
-function read(path: string, limit: number) {
+export function readRehearsalFile(path: string, limit: number, checkParent?: () => void) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const file = fstatSync(fd)
-    if (!file.isFile() || file.size > limit) throw new Error('Invalid or oversized rehearsal file')
+    const named = lstatSync(path)
+    if (!file.isFile() || file.size > limit || file.dev !== named.dev || file.ino !== named.ino) throw new Error('Invalid or oversized rehearsal file')
+    checkParent?.()
     const bytes = Buffer.alloc(file.size)
     let offset = 0
     while (offset < bytes.length) {
@@ -47,15 +50,15 @@ function read(path: string, limit: number) {
   } finally { closeSync(fd) }
 }
 
-export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string) {
+export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string, { notesDir }: { notesDir?: string } = {}) {
   const importedAt = Date.now()
-  const source = bundle.parse(JSON.parse(read(bundlePath, 128 * MiB).toString('utf8')))
+  const source = bundle.parse(JSON.parse(readRehearsalFile(bundlePath, 128 * MiB).toString('utf8')))
   if (!lstatSync(assetsDir).isDirectory()) throw new Error('Rehearsal asset root must be a real directory')
   const blobs = new Map<string, Buffer>()
   let byteCount = 0
   for (const project of source.projects) for (const message of project.messages) for (const { sha256 } of message.attachments) {
     if (!sha256 || blobs.has(sha256)) continue
-    const bytes = read(join(assetsDir, sha256), 16 * MiB)
+    const bytes = readRehearsalFile(join(assetsDir, sha256), 16 * MiB)
     byteCount += bytes.byteLength
     if (byteCount > 128 * MiB || createHash('sha256').update(bytes).digest('hex') !== sha256) {
       throw new Error('Rehearsal attachment budget or hash check failed')
@@ -88,10 +91,11 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
             }
             return { legacyId: message.id, messageId, sha256: message.attachments.map((asset) => asset.sha256) }
           })
+          const note = notesDir === undefined ? undefined : importNote(notesDir, state, projectId, readRehearsalFile)
           const routineCount = project.routineBackup &&
             importRoutineBackup(tx, projectId, project.routineBackup, importedAt)
           return { legacyId: project.id, projectId, messageCount: ids.length, waitingCount: project.waitingCount, ids,
-            ...(routineCount !== undefined && { routineCount }) }
+            ...(routineCount !== undefined && { routineCount }), ...(note !== undefined && { note }) }
         })
       }, { behavior: 'immediate' })
     } finally { database.close() }
@@ -102,9 +106,9 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
 }
 
 if (import.meta.main) {
-  const { input, assets, target, pinArea: profile, board, boardMain } = rehearsalArgs(process.argv.slice(2))
+  const { input, assets, target, pinArea: profile, board, boardMain, notesDir } = rehearsalArgs(process.argv.slice(2))
   process.umask(0o077)
-  const mapping = importRehearsal(input, assets, target)
+  const mapping = importRehearsal(input, assets, target, { notesDir })
   console.log(JSON.stringify(mapping, null, 2))
   const staging = dirname(resolve(input))
   if (profile) {

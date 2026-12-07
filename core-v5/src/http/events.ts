@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { streamSSE } from 'hono/streaming'
+import type { NoteEvent } from './notes.ts'
 import type { LiveFrame } from '../coordinator/turns.ts'
 import { canRead, type Principal } from './remote/access.ts'
 
@@ -10,7 +11,10 @@ type Listener = (projectId?: string, pluginId?: string, surface?: true) => void
 export class Changes {
   readonly #listeners = new Set<Listener>()
   readonly #live = new Set<(frame: LiveFrame) => void>()
+  readonly #notes = new Set<(event: NoteEvent) => void>()
   #scoped = 0
+
+  publishNote = (event: NoteEvent) => { for (const listener of this.#notes) listener(event) }
 
   publish = (projectId?: string, pluginId?: string) => {
     for (const listener of this.#listeners) listener(projectId, pluginId)
@@ -29,7 +33,7 @@ export class Changes {
     if (scope) this.#scoped++
     const response = streamSSE(c, async (stream) => {
       const pending = new Set<string>()
-      const frames: string[] = []
+      const frames: { event: string; data: string }[] = []
       let refresh = false
       let plugins = false
       let wake: (() => void) | undefined
@@ -62,10 +66,17 @@ export class Changes {
       // Live frames are ordered per turn by seq; a client that falls 256 frames behind re-reads snapshots.
       const liveListener = (frame: LiveFrame) => {
         if (refresh || !canRead(principal, frame.projectId)) return
-        frames.push(JSON.stringify(frame))
+        frames.push({ event: "live", data: JSON.stringify(frame) })
         if (frames.length > 256) overflow()
         wake?.()
       }
+      const noteListener = (event: NoteEvent) => {
+        if (refresh) return
+        frames.push({ event: 'note', data: JSON.stringify(event) })
+        if (frames.length > 256) overflow()
+        wake?.()
+      }
+      if (live && !scope && principal.kind === 'local') this.#notes.add(noteListener)
       this.#listeners.add(listener)
       if (live) this.#live.add(liveListener)
       stream.onAbort(() => wake?.())
@@ -87,7 +98,7 @@ export class Changes {
           if (stream.aborted || (scope && !scope.live()) ||
             (principal.kind === 'remote' && Date.now() >= principal.expiresAt)) break
           if (frames.length) {
-            for (const data of frames.splice(0)) await stream.writeSSE({ event: 'live', data })
+            for (const frame of frames.splice(0)) await stream.writeSSE(frame)
             continue
           }
           if (plugins) {
@@ -104,6 +115,7 @@ export class Changes {
       } finally {
         this.#listeners.delete(listener)
         this.#live.delete(liveListener)
+        this.#notes.delete(noteListener)
         if (scope) this.#scoped--
       }
     })

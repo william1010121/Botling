@@ -39,6 +39,7 @@ export function stageCorePilot(desktop) {
   for (const path of ["package.json", "package-lock.json", "src"]) {
     cpSync(join(source, path), join(stage, path), { recursive: true });
   }
+  cpSync(join(desktop, "out", "notes", "launch.mjs"), join(stage, "note-launch.mjs"));
   for (const id of corePilotPlugins) {
     cpSync(join(source, "plugins", id), join(stage, "plugins", id), { recursive: true });
   }

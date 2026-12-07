@@ -95,9 +95,13 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         const local = coreDirs();
         const runtime = pilotRuntime(options.out, options.resources);
         const client = socket = new PilotSocket(pilotSocket(local.state), 500, undefined, live);
-        return localPilotConnection(client, () => startSidecar(sidecarSpec(options.env, runtime.root, {
-          state: local.state, workspace: local.workspace, profile: local.profile,
-        }, runtime.node)));
+        return localPilotConnection(client, () => {
+          const spec = sidecarSpec(options.env, runtime.root, {
+            state: local.state, workspace: local.workspace, profile: local.profile,
+          }, runtime.node);
+          const launch = options.resources ? join(runtime.root, "note-launch.mjs") : join(options.out, "notes", "launch.mjs");
+          return startSidecar({ ...spec, args: [launch, ...spec.args] });
+        });
       } catch (error) {
         options.audit(`Core v5 on ${JSON.stringify(machineId)} could not be opened: ${errorText(error)}`);
         return undefined;
@@ -112,6 +116,10 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         const client = pool.get(active);
         return client ? client.post(input) : { ok: false, status: 503 };
       },
+      note: (input) => active === MACHINE && socket && pool.get(MACHINE)
+        ? socket.note(input) : Promise.resolve({ ok: false as const, status: 403 }),
+      noteAsset: (id, name) => active === MACHINE && socket && pool.get(MACHINE)
+        ? socket.noteAsset(id, name) : Promise.resolve({ ok: false as const, status: 403 }),
       upload: async (projectId, file) => (active === MACHINE && pool.get(MACHINE) && socket ? socket.upload(projectId, file) : { ok: false, status: 503 }),
       download: async (projectId, messageId, position) => {
         const client = pool.get(active);
@@ -257,6 +265,7 @@ export function fileCache(dir: string): FileCache {
 
 /** The machine on screen's events, without its id (surfaces only ever on the local machine: SSH refuses them). */
 function machineEvent(event: PilotMachineEvent): PilotEvent {
+  if (event.type === "note") return { type: "note", note: event.note };
   if (event.type === "changed") return { type: "changed", projectIds: event.projectIds };
   if (event.type === "ready") return event.surfaces ? { type: "ready", surfaces: true } : { type: "ready" };
   return { type: event.type };

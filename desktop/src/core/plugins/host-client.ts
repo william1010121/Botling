@@ -126,6 +126,7 @@ export class PluginHostClient {
     readonly timing: HostTiming = DEFAULT_TIMING,
     private readonly onPid: (pid: number, alive: boolean) => void = () => {},
     private readonly owner?: string,
+    private readonly maxLineBytes = MAX_LINE,
   ) {}
 
   get pid(): number | null { return this.connection?.process.pid ?? null; }
@@ -427,16 +428,17 @@ export class PluginHostClient {
   }
 
   private splitterFor(connection: HostConnection): NdjsonSplitter {
+    const maxBytes = this.maxLineBytes;
     return ndjsonLines({
-      maxLineBytes: MAX_LINE,
+      maxLineBytes: maxBytes,
       // A line that arrives after the connection ended is not acted on.
       onLine: (line) => { if (connection.connected) this.receive(connection, line); },
       onOversize: () => {
         if (!connection.connected) return;
         // A dropped line cannot be attributed to one request without parsing the over-limit message.
-        this.log("plugin host: a line longer than 4 MB was dropped");
+        this.log(`plugin host: a line longer than ${maxBytes / 1024 / 1024} MB was dropped`);
         // A large notification must not interrupt a valid load response on the next line.
-        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."), "load");
+        connection.failPending(new Error(`The plugin host sent a message larger than ${maxBytes / 1024 / 1024} MB.`), "load");
       },
     });
   }

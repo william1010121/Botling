@@ -197,6 +197,13 @@ export function engineChoice(choices: BotChoices, engine: HeadEngine): { model?:
   };
 }
 
+/** The engine selection the composer and Note use when posting to a bot. */
+export function sendEngine(store: Pick<LocalStore, "primaryOf" | "choicesOf">, botId: string, to?: HeadEngine) {
+  const primary = store.primaryOf(botId);
+  const engine = to ?? (primary.chosen ? primary.engine : undefined);
+  return engine ? { engine, ...engineChoice(store.choicesOf(botId), engine) } : {};
+}
+
 async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   const track = trackOr(cmd.botId, host);
   if (isAnswer(track)) return track;
@@ -215,9 +222,6 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   if (host.track(cmd.botId) !== track) return fail("not_found", "This bot is no longer available.");
   if (rewrite === null) return fail("conflict", "A plugin stopped the send.");
   const text = rewrite.length > CORE_TEXT_LIMIT || SQLITE_UNSAFE.test(rewrite) ? cmd.text : rewrite;
-  const primary = host.store.primaryOf(cmd.botId);
-  const engine = cmd.to ?? (primary.chosen ? primary.engine : undefined);
-  const choice = engine ? engineChoice(host.store.choicesOf(cmd.botId), engine) : {};
   const viewId = `fe-p-${host.newId()}`;
   const preview = replyTo === null ? null : track.texts.get(replyTo) ?? null;
   // The line shows at once; the row Core v5 echoes keeps its id (sync.ts), so it never flickers.
@@ -229,7 +233,7 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   } });
   const result = await host.post({
     type: "send", id: cmd.botId, requestId: `v5a-${host.newId()}`, text,
-    ...(engine ? { engine, ...choice } : {}),
+    ...sendEngine(host.store, cmd.botId, cmd.to),
     ...(files.length ? { attachmentIds: files.map((file) => file.attachmentId) } : {}),
   });
   const stillHere = () => host.track(cmd.botId) === track;

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
+import { importNoteProfile } from '../scripts/import-note-profile.ts'
 import { importRehearsal } from '../scripts/import-rehearsal.ts'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
@@ -125,4 +126,124 @@ test('duplicate IDs roll back the entire rehearsal and clean up the exclusively 
   writeFileSync(manifest, JSON.stringify(input))
   expect(() => importRehearsal(manifest, assets, state)).toThrow()
   expect(existsSync(state)).toBe(false)
+})
+
+test('carries the staged Note text, SQLite IDs, route revisions and pictures into a fresh state', async () => {
+  const { state, assets, manifest, input } = fixture()
+  const { DatabaseSync } = await import('node:sqlite')
+  const noteRoot = join(assets, 'notes')
+  const id = 'v3-' + createHash('sha256').update(input.projects[0]!.id).digest('hex').slice(0, 48)
+  const staged = join(noteRoot, id)
+  mkdirSync(join(staged, 'note-assets'), { recursive: true })
+  const content = '\x3c!-- cell: leaf01 -->\n# Plan\n\n\x3c!-- branch: Choice -->\n\x3c!-- route: R -->\nContent'
+  writeFileSync(join(staged, 'note.md'), content)
+  writeFileSync(join(staged, 'note-assets', 'fig.v2.png'), 'image bytes')
+  const db = new DatabaseSync(join(staged, 'note.db'))
+  db.exec(`
+    CREATE TABLE notes(id TEXT PRIMARY KEY, rev INTEGER, mode TEXT, exported_text TEXT);
+    CREATE TABLE blocks(id TEXT PRIMARY KEY, rev INTEGER, parent TEXT, sort_key TEXT);
+    CREATE TABLE routes(id TEXT PRIMARY KEY, rev INTEGER, branch_id TEXT, sort_key TEXT);
+    INSERT INTO notes VALUES ('note', 10, 'db', '');
+    INSERT INTO blocks VALUES ('leaf01', 9, 'route01', 'a');
+    INSERT INTO routes VALUES ('route01', 10, 'fork01', 'a');
+  `)
+  db.close()
+  const [first] = importRehearsal(manifest, assets, state, { notesDir: noteRoot })
+  const copied = join(state, 'notes', id)
+  expect(first?.note?.assets).toEqual([{ name: 'fig.v2.png', sha256: createHash('sha256').update('image bytes').digest('hex') }])
+  for (const name of ['note.db', 'note.md', 'note-assets/fig.v2.png']) {
+    expect(readFileSync(join(copied, name))).toEqual(readFileSync(join(staged, name)))
+  }
+  const bad = state + '-bad'
+  symlinkSync(join(staged, 'note.md'), join(staged, 'note-assets', 'broken.png'))
+  expect(() => importRehearsal(manifest, assets, bad, { notesDir: noteRoot })).toThrow()
+  expect(existsSync(bad)).toBe(false)
+  expect(readFileSync(join(staged, 'note.md'), 'utf8')).toBe(content)
+})
+
+test.each(['wal', 'image name', 'db', 'folder'])('refuses invalid staged Note %s', (bad) => {
+  const { state, assets, manifest, input } = fixture()
+  const id = 'v3-' + createHash('sha256').update(input.projects[0]!.id).digest('hex').slice(0, 48)
+  const notesDir = join(assets, 'notes')
+  const staged = join(notesDir, id)
+  const real = bad === 'folder' ? join(assets, 'elsewhere') : staged
+  mkdirSync(join(real, 'note-assets'), { recursive: true })
+  writeFileSync(join(real, 'note.md'), 'Text')
+  if (bad === 'wal') writeFileSync(join(real, 'note.db-wal'), 'uncheckpointed')
+  if (bad === 'image name') writeFileSync(join(real, 'note-assets', 'image.txt'), 'not an image')
+  if (bad === 'db') writeFileSync(join(real, 'note.db'), 'broken database')
+  if (bad === 'folder') { mkdirSync(notesDir); symlinkSync(real, staged) }
+  expect(() => importRehearsal(manifest, assets, state, { notesDir })).toThrow()
+  expect(existsSync(state)).toBe(false)
+  expect(readFileSync(join(real, 'note.md'), 'utf8')).toBe('Text')
+})
+
+test('rekeys the Note position and pending margin threads and never replaces a profile', () => {
+  const { state, assets, manifest } = fixture()
+  const [entry] = importRehearsal(manifest, assets, state)
+  const imported = join(assets, 'mapping.json')
+  writeFileSync(imported, JSON.stringify([entry]))
+  const storage = join(assets, 'storage.json')
+  const view = { routes: { Choice: 'A' }, pos: { line: 4 } }
+  const margin = { seq: 1, threads: [{ id: 'c-0001', turns: [{ q: 'Original question', a: null }] }] }
+  const original = { 'view:v3:first': view, 'margin:v3:first': margin, 'view:untouched': { pos: 1 },
+    'margin:bots': ['untouched', 'v3:first'] }
+  writeFileSync(storage, JSON.stringify(original))
+  const profile = join(assets, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  const { target } = importNoteProfile(storage, imported, profile)
+  const expected = { [`view:${entry!.projectId}`]: view, [`margin:${entry!.projectId}`]: margin,
+    'margin:bots': [entry!.projectId] }
+  expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(expected)
+  expect(() => importNoteProfile(storage, imported, profile)).toThrow(/EEXIST/)
+  expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(expected)
+  expect(JSON.parse(readFileSync(storage, 'utf8'))).toEqual(original)
+})
+
+function noteProfileFixture() {
+  const { assets } = fixture()
+  const profile = join(assets, 'profile')
+  const storage = join(assets, 'storage.json')
+  const imported = join(assets, 'mapping.json')
+  const entry = { legacyId: 'old', projectId: 'v3-' + '1'.repeat(48) }
+  writeFileSync(storage, JSON.stringify({ 'view:old': { pos: { line: 4 } } }))
+  writeFileSync(imported, JSON.stringify([entry]))
+  return { profile, storage, imported, entry, importProfile: () => importNoteProfile(storage, imported, profile) }
+}
+
+test.each([
+  { legacyId: 'old', projectId: 'v3-' + '2'.repeat(48) },
+  { legacyId: 'another', projectId: 'v3-' + '1'.repeat(48) },
+])('refuses a non-bijective Note profile mapping to $projectId', (duplicate) => {
+  const { entry, imported, profile, importProfile } = noteProfileFixture()
+  mkdirSync(profile, { mode: 0o700 })
+  writeFileSync(imported, JSON.stringify([entry, duplicate]))
+  expect(importProfile).toThrow(/mapping must be one-to-one/)
+  expect(existsSync(join(profile, 'v5-adapter'))).toBe(false)
+})
+
+test('refuses to publish a Note profile in a directory accessible to others', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  mkdirSync(profile)
+  chmodSync(profile, 0o755)
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(existsSync(join(profile, 'v5-adapter'))).toBe(false)
+})
+
+test('refuses a symlink in the Note profile directory chain', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  const separate = join(profile, '..', 'elsewhere')
+  mkdirSync(profile, { mode: 0o700 })
+  mkdirSync(separate, { mode: 0o700 })
+  symlinkSync(separate, join(profile, 'v5-adapter'))
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(existsSync(join(separate, 'plugin-data'))).toBe(false)
+})
+
+test('validates the Note profile is a directory even when its permissions are private', () => {
+  const { profile, importProfile } = noteProfileFixture()
+  // Symlinks normally expose 0777, which would hide a missing file type check.
+  writeFileSync(profile, 'Private file', { mode: 0o600 })
+  expect(importProfile).toThrow(/private, real directory/)
+  expect(readFileSync(profile, 'utf8')).toBe('Private file')
 })

@@ -8,13 +8,14 @@ export function rehearsalArgs(args: string[]) {
       'seed-pin-area': { type: 'string' },
       'seed-board': { type: 'string' },
       'board-main': { type: 'string' },
+      'notes-dir': { type: 'string' },
     },
   })
   const [input, assets, target] = positionals
-  const { 'seed-pin-area': pinArea, 'seed-board': board, 'board-main': boardMain } = values
-  if (positionals.length !== 3 || !input || !assets || !target || pinArea === '' || board === ''
+  const { 'seed-pin-area': pinArea, 'seed-board': board, 'board-main': boardMain, 'notes-dir': notesDir } = values
+  if (positionals.length !== 3 || !input || !assets || !target || pinArea === '' || board === '' || notesDir === ''
     || (boardMain !== undefined && (!boardMain || !board))) {
-    throw new Error('Use import-rehearsal.ts <export> <assets> <new-state> [--seed-pin-area <profile>] [--seed-board <profile> [--board-main <id>]]')
+    throw new Error('Use import-rehearsal.ts <export> <assets> <new-state> [--notes-dir=<dir>] [--seed-pin-area <profile>] [--seed-board <profile> [--board-main <id>]]')
   }
-  return { input, assets, target, pinArea, board, boardMain }
+  return { input, assets, target, pinArea, board, boardMain, notesDir }
 }

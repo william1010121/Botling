@@ -21,6 +21,8 @@ export interface ProgramGrant {
   /** Every capability required before starting this shipped program part. */
   readonly permissions: readonly string[];
   readonly caller: "frame" | "chat";
+  readonly maxLineBytes?: number;
+  readonly eager?: boolean;
   readonly beforeSend?: boolean;
   readonly replyTags?: boolean;
   readonly addGuidance?: (original: string, rewrite: string) => string;
@@ -127,7 +129,7 @@ export class PluginPrograms {
     if (existing) return existing;
     const { manifest, spec } = this.readSpec(grant);
     const client = new PluginHostClient(this.options.script, this.options.node, this.options.dataRoot,
-      this.options.audit, undefined, undefined, name);
+      this.options.audit, undefined, undefined, name, grant.maxLineBytes);
     const program: Program = { client, manifest, spec, problem: null, disabled: false, early: [] };
     let failures: number[] = [];
     this.programs.set(name, program);
@@ -241,7 +243,7 @@ export class PluginPrograms {
   /** Reply actions and events can arrive before anyone has opened the plugin's web part. */
   start(): void {
     for (const grant of this.grants.values()) {
-      if (!grant.replyTags || !this.allowed(grant.name)) continue;
+      if ((!grant.eager && !grant.replyTags) || !this.allowed(grant.name)) continue;
       try { this.program(grant); }
       catch { this.options.audit(`plugin host: failed to start ${grant.name}`); }
     }
