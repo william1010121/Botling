@@ -542,6 +542,8 @@ describe("the html_render card", () => {
     Object.defineProperty(frame, "contentWindow", { configurable: true, get: () => null });
     send(null, "null", { type: "botling-html-height", height: 300 });
     expect(frame.style.height).toBe(`${HTML_MAX_HEIGHT}px`);
+    // Its own window back, which jsdom's close() closes.
+    delete (frame as { contentWindow?: unknown }).contentWindow;
     window.close();
   });
 
