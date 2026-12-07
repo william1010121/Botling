@@ -1,4 +1,8 @@
-// The v3 renderer contract over Core v5's Unix socket. BotTrack translates SSE and snapshots and Mirror publishes checked events.
+// The v3 window's client to Core v5 (plan §3.2), with the same public interface as ServerClient.
+// Contract commands use PilotSocket over the Unix socket. BotTrack turns refreshed Core snapshots
+// into contract events and applies live SSE frames between snapshots. Mirror checks and numbers events.
+// SettingsBridgeHost handles local settings. PluginsBridge, PluginCompat and PluginPrograms expose plugins.
+// Virtual plugin frames use the request owner (via). HtmlRenderStore keeps Core v5 document cards.
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
@@ -22,7 +26,7 @@ import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, HtmlRenderStore } from "./html
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
-import { notifyProgram, ProgramData, programBot } from "./plugin-data";
+import { notifyProgram, presentProgramEvent, presentProgramMessage, ProgramData, programBot } from "./plugin-data";
 import type { PluginPrograms, ProgramMethod, ProgramWorld } from "./plugin-programs";
 import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
@@ -149,9 +153,13 @@ export class V5CoreClient implements CoreClientLike {
     this.mirror = new Mirror({ emit: options.onEvent, audit: options.audit, ...(options.newEpoch ? { newEpoch: options.newEpoch } : {}) });
     this.sync = {
       emit: (event) => {
-        if (this.mirror.emit(this.withMachine(event)) && this.programs) notifyProgram(this.programs, event, (id) => this.tracks.get(id));
+        const shown = this.programs ? presentProgramEvent(this.programs, event) : event;
+        if (this.mirror.emit(this.withMachine(shown)) && this.programs) notifyProgram(this.programs, event, (id) => this.tracks.get(id));
       },
-      setChat: (botId, chat) => this.mirror.setChat(botId, this.onScreen || !this.programs ? chat : { ...chat, pluginData: this.programData.view(botId) }),
+      setChat: (botId, chat) => this.mirror.setChat(botId, this.onScreen || !this.programs ? chat : {
+        ...chat, messages: chat.messages.map((message) => this.sync.presentMessage!(message)), pluginData: this.programData.view(botId),
+      }),
+      presentMessage: (message) => this.programs ? presentProgramMessage(this.programs, message) : message,
       chat: (botId) => this.mirror.chats.get(botId),
       shown: () => this.shown,
       now: () => new Date(this.clock.now()).toISOString(),
@@ -614,6 +622,7 @@ export class V5CoreClient implements CoreClientLike {
     const projects = await this.readProjects();
     if (!projects || generation !== this.generation) return;
     for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders));
+    this.programs?.start();
     const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
     await runLimited(first, 4, (id) => this.refreshBot(id));
     // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.

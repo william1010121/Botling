@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Command, Event } from "../../contract";
 import type { BotInfo, PluginEvent } from "../../contract/plugin-events";
 import { ofKind } from "../../core/plugins/contributions";
-import { parseReply } from "../../core/reply";
+import { parseReply, stripPluginTags } from "../../core/reply";
 import { PluginHostClient, type HostCommand } from "../../core/plugins/host-client";
 import { EMIT_MAX, EmitParams } from "../../core/plugins/request-params";
 import type { HostSpec } from "../../core/plugins/registry";
@@ -23,6 +23,7 @@ export interface ProgramGrant {
   readonly caller: "frame" | "chat";
   readonly beforeSend?: boolean;
   readonly replyTags?: boolean;
+  readonly guidance?: string;
 }
 
 interface ProgramsOptions {
@@ -62,6 +63,7 @@ export interface ProgramWorld {
 
 const Identity = z.looseObject({ plugin: z.string(), code: z.string() });
 const WebTarget = z.object({ botId: z.string().min(1).max(128).optional() });
+const guidanceSuffix = (guidance: string) => "\n\n" + guidance;
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const outputFits = (data: unknown, cap: number) => Buffer.byteLength(JSON.stringify(data ?? null)) <= cap;
 
@@ -70,6 +72,8 @@ interface Program {
   readonly spec: HostSpec;
   readonly manifest: CompatPlugin;
   problem: string | null;
+  disabled: boolean;
+  readonly early: { at: number; generation: number; deliver: () => void }[];
 }
 
 export class PluginPrograms {
@@ -125,7 +129,8 @@ export class PluginPrograms {
     const { manifest, spec } = this.readSpec(grant);
     const client = new PluginHostClient(this.options.script, this.options.node, this.options.dataRoot,
       this.options.audit, undefined, undefined, name);
-    const program: Program = { client, manifest, spec, problem: null };
+    const program: Program = { client, manifest, spec, problem: null, disabled: false, early: [] };
+    let failures: number[] = [];
     this.programs.set(name, program);
     const current = () => this.allowed(name) && this.programs.get(name) === program;
     client.beforeLoad = () => {
@@ -135,12 +140,25 @@ export class PluginPrograms {
       }
     };
     client.beforeRestart = () => { if (!this.admitted(name)) client.update([]); };
-    client.onPluginFailure = () => {
+    client.onPluginFailure = (_plugin, _reason, fatal) => {
+      const now = Date.now();
+      failures = [...failures.filter((at) => now - at < 600_000), now];
       program.problem = "The desktop plugin host failed.";
+      if (fatal || failures.length >= 3) {
+        if (!fatal) program.problem = "The desktop plugin host failed three times in ten minutes and has been disabled.";
+        program.disabled = true;
+        program.early.length = 0;
+        client.update([]);
+      }
       if (current()) this.world.changed();
     };
     client.onRegistered = () => {
-      if (client.runs(name)) program.problem = null;
+      if (client.runs(name)) {
+        program.problem = null;
+        for (const { at, generation, deliver } of program.early.splice(0)) {
+          if (current() && this.world.generation() === generation && Date.now() - at < 30_000) deliver();
+        }
+      }
       if (current()) this.world.changed();
     };
     client.onRequest = async (method, params) => {
@@ -215,24 +233,78 @@ export class PluginPrograms {
   }
 
   event(name: PluginEvent, data: unknown): void {
-    for (const [plugin, program] of this.programs) if (this.allowed(plugin)) program.client.event(name, data);
+    for (const [plugin, program] of this.programs) {
+      if (this.allowed(plugin)) this.deliver(plugin, program, () => program.client.event(name, data));
+    }
+  }
+
+  /** Reply actions and events can arrive before anyone has opened the plugin's web part. */
+  start(): void {
+    for (const grant of this.grants.values()) {
+      if (!grant.replyTags || !this.allowed(grant.name)) continue;
+      try { this.program(grant); }
+      catch { this.options.audit(`plugin host: failed to start ${grant.name}`); }
+    }
+  }
+
+  private tagNames(program: Program): string[] {
+    return ofKind(program.manifest.contributions, "replyTag").map(({ tag }) => tag);
+  }
+
+  private deliver(name: string, program: Program, deliver: () => void): void {
+    if (program.disabled) return;
+    if (program.client.runs(name)) deliver();
+    else {
+      program.early.push({ at: Date.now(), generation: this.world.generation(), deliver });
+      if (program.early.length > 100) program.early.shift();
+    }
+  }
+
+  private deliverTags(name: string, program: Program, bot: BotInfo, text: string): void {
+    const tags = this.tagNames(program);
+    if (tags.length) for (const tag of parseReply(text, tags).pluginTags ?? []) program.client.replyTag(name, bot, tag);
   }
 
   replyTags(bot: BotInfo, text: string): void {
     for (const [name, program] of this.programs) {
-      if (!this.allowed(name) || !this.grants.get(name)?.replyTags || !program.client.runs(name)) continue;
-      const names = ofKind(program.manifest.contributions, "replyTag").map(({ tag }) => tag);
-      if (names.length) for (const tag of parseReply(text, names).pluginTags ?? []) program.client.replyTag(name, bot, tag);
+      if (!this.allowed(name) || !this.grants.get(name)?.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
+      this.deliver(name, program, () => {
+        if (this.world.hasBot(bot.id)) this.deliverTags(name, program, bot, text);
+      });
     }
+  }
+
+  displayReply(text: string): string {
+    const tags = [...this.programs].flatMap(([name, program]) =>
+      this.allowed(name) && this.grants.get(name)?.replyTags && !program.disabled ? this.tagNames(program) : []);
+    return tags.length ? stripPluginTags(text, tags) : text;
+  }
+
+  displayUser(text: string): string {
+    for (const { guidance } of this.grants.values()) {
+      if (!guidance) continue;
+      const suffix = guidanceSuffix(guidance);
+      if (text.endsWith(suffix)) text = text.slice(0, -suffix.length);
+    }
+    return text;
   }
 
   async beforeSend(bot: BotInfo, text: string): Promise<string | null> {
     for (const [name, program] of this.programs) {
-      if (!this.allowed(name) || !this.grants.get(name)?.beforeSend) continue;
+      const grant = this.grants.get(name);
+      if (!this.allowed(name) || !grant?.beforeSend) continue;
+      const generation = this.world.generation();
+      await program.client.whenLoaded(name, program.client.timing.load);
+      const current = () => this.programs.get(name) === program && this.world.generation() === generation && this.world.hasBot(bot.id);
+      if (!this.allowed(name) || !current()) continue;
       const result = await program.client.beforeSend(bot, text);
+      if (!current()) continue;
       if (!this.allowed(name)) continue;
       if ("stoppedBy" in result) return null;
       text = result.send;
+      if (grant.guidance && program.client.runs(name) && /^[^/〔]/.test(text.trimStart())) {
+        text += guidanceSuffix(grant.guidance);
+      }
     }
     return text;
   }

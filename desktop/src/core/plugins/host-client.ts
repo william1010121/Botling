@@ -289,7 +289,7 @@ export class PluginHostClient {
     const id = this.nextId++;
     // Dispatch before returning to legacy callers. In particular, an update followed by another
     // update sends both loads in order; a grant check just above a call gets no new async gap.
-    return Effect.runPromise(connection.request(id, plugin, timeout, () => {
+    return Effect.runPromise(connection.request(id, plugin, method, timeout, () => {
       connection.process.write(JSON.stringify({ id, method, params }) + "\n");
     }));
   }
@@ -433,7 +433,8 @@ export class PluginHostClient {
         if (!connection.connected) return;
         // A dropped line cannot be attributed to one request without parsing the over-limit message.
         this.log("plugin host: a line longer than 4 MB was dropped");
-        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."));
+        // A large notification must not interrupt a valid load response on the next line.
+        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."), "load");
       },
     });
   }

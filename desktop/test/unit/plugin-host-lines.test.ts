@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { PluginHostClient, type HostHandlers } from "../../src/core/plugins/host-client";
-import { flush } from "../kernel-driver";
+import { deferred, flush } from "../kernel-driver";
 
 const MAX_LINE = 4 * 1024 * 1024;
 const scratch = mkdtempSync(join(tmpdir(), "host-lines-"));
@@ -16,19 +16,27 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function fakeHost() {
   const heard: { method: string; params: unknown }[] = [];
   const logs: string[] = [];
+  const loadId = deferred<number>();
   let handlers!: HostHandlers;
   const client = new PluginHostClient("unused", {
     command: "",
     launch: (_script, _cwd, _env, given) => {
       handlers = given;
-      return { pid: 4242, write: () => {}, terminate: async () => {} };
+      return {
+        pid: 4242,
+        write: (line) => {
+          const request = JSON.parse(line);
+          if (request.method === "load") loadId.resolve(request.id);
+        },
+        terminate: async () => {},
+      };
     },
   }, join(scratch, "client"), (line) => logs.push(line));
   client.onNotification = (method, params) => { heard.push({ method, params }); };
   client.update([{ name: "x", version: "1", main: "", fingerprint: "f", settings: {}, storageDir: join(scratch, "x") }]);
   const send = (chunk: string) => handlers.data(chunk);
   const exit = () => handlers.exit(1, null);
-  return { client, heard, logs, send, exit };
+  return { client, heard, logs, send, exit, loadId: loadId.promise };
 }
 
 /** A notification line of exactly `size` bytes (ASCII only). */
@@ -58,6 +66,20 @@ describe("the host client reading the plugin host's stdout", () => {
     expect(tags(heard)).toEqual(["after error"]);
     client.stop();
     await flush();
+  });
+
+  it("keeps a pending load alive when a large notification precedes its response", async () => {
+    const { client, send, loadId } = fakeHost();
+    try {
+      send('{"method":"ready"}\n');
+      const id = await loadId;
+      const web = expect(client.request("web", {})).rejects.toThrow("larger than 4 MB");
+      const command = expect(client.request("command", {})).rejects.toThrow("larger than 4 MB");
+      send(noteOfSize(MAX_LINE + 1, "big") + "\n" + JSON.stringify({ id, result: { failed: [] } }) + "\n");
+      await Promise.all([web, command]);
+      await flush();
+      expect(client.runs("x")).toBe(true);
+    } finally { await client.shutdown(); }
   });
 
   it("a line of exactly 4 MB is read (the cap is inclusive)", async () => {

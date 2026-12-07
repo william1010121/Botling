@@ -30,6 +30,7 @@ import {
 export interface SyncHost {
   emit(event: Event): void;
   setChat(botId: string, chat: ChatView): void;
+  presentMessage?(message: MessageView): MessageView;
   chat(botId: string): ChatView | undefined;
   /** The bot whose chat is on screen (its new lines are not unread). */
   shown(): string | null;

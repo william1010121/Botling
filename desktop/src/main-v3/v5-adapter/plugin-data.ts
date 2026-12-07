@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { z } from "zod";
-import type { Event } from "../../contract";
+import type { Event, MessageView } from "../../contract";
 import type { PilotInput, PilotResult } from "../../contract/pilot";
 import { pilotProjectCwd } from "../../contract/pilot";
 import { CARDS_ACCESS } from "../../contract/plugin-api-table";
@@ -13,9 +13,21 @@ import type { BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
 import { EMPTY_WAITING } from "./commands";
 
+// The v5 desktop chat forwards this with the program's existing beforeSend hook.
+const PIN_AREA_GUIDANCE = [
+  "〔Pin Area actions〕 Use these tags outside code at the end of your reply.",
+  'For work taking at least ten minutes or waiting for the user, use `<pin-card id="key" title="title" state="run|wait|done" min="25">status</pin-card>`.',
+  "Keep at most three cards open. Reuse the id to update or finish a card, or use the id of an existing card the user pinned.",
+  'Remove only your own cards with `<pin-card id="key" unpin="yes"/>`.',
+  'Answer a message sent into a card with `<pin-say id="p-0001">your answer</pin-say>`.',
+].join("\n");
+
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
-  { name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"], beforeSend: true, replyTags: true },
+  {
+    name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],
+    beforeSend: true, replyTags: true, guidance: PIN_AREA_GUIDANCE,
+  },
 ];
 
 export interface ProgramDataHost {
@@ -99,6 +111,21 @@ export class ProgramData {
   }
 }
 
+export function presentProgramMessage(program: PluginPrograms, message: MessageView): MessageView {
+  if (message.role === "user") return { ...message, text: program.displayUser(message.text) };
+  if (message.role === "bot" && message.state === "done") return { ...message, text: program.displayReply(message.text) };
+  return message;
+}
+
+export function presentProgramEvent(program: PluginPrograms, event: Event): Event {
+  switch (event.type) {
+    case "message.added":
+    case "message.updated": return { ...event, message: presentProgramMessage(program, event.message) };
+    case "turn.finished": return { ...event, text: program.displayReply(event.text) };
+    default: return event;
+  }
+}
+
 /** The view's live message/turn events are also the program part's event source. */
 export function notifyProgram(program: PluginPrograms, event: Event, track: (botId: string) => BotTrack | undefined): void {
   const tags = (botId: string, text: string) => {
@@ -110,7 +137,7 @@ export function notifyProgram(program: PluginPrograms, event: Event, track: (bot
       const { id, role, text, state } = event.message;
       if (role === "bot" && state === "done") {
         tags(event.botId, text);
-        program.event("messagePosted", { botId: event.botId, role, text, id });
+        program.event("messagePosted", { botId: event.botId, role, text: program.displayReply(text), id });
       }
       break;
     }
@@ -120,9 +147,9 @@ export function notifyProgram(program: PluginPrograms, event: Event, track: (bot
     case "turn.finished":
       if (event.status === "done") {
         tags(event.botId, event.text);
-        program.event("messagePosted", { botId: event.botId, role: "bot", text: event.text, id: event.messageId });
+        program.event("messagePosted", { botId: event.botId, role: "bot", text: program.displayReply(event.text), id: event.messageId });
       }
-      program.event("turnFinished", { botId: event.botId, ok: event.status === "done", reply: event.text });
+      program.event("turnFinished", { botId: event.botId, ok: event.status === "done", reply: program.displayReply(event.text) });
       break;
     case "subagent.updated": {
       const worker = event.subagent;

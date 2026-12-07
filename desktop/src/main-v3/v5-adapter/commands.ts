@@ -175,7 +175,8 @@ async function history(cmd: Of<"chat.history">, host: CommandHost): Promise<Answ
     pages.unshift(snapshot.messages.map((message) => {
       const id = track.views.get(message.id) ?? String(message.id);
       track.views.set(message.id, id);
-      return track.lineOf(message, id, host.sync.now);
+      const view = track.lineOf(message, id, host.sync.now);
+      return host.sync.presentMessage?.(view) ?? view;
     }));
     hasMore = snapshot.nextBefore !== null;
     if (!found && pages[0]!.some((message) => message.id === cmd.until)) found = true;
@@ -209,10 +210,10 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
     return fail("bad_request", `Core v5 takes at most ${limit} characters in one message for now (this one has ${cmd.text.length.toLocaleString("en")}).`);
   }
   if (SQLITE_UNSAFE.test(cmd.text)) return fail("bad_request", "The message has a character Core v5 cannot keep (a NUL or a lone surrogate).");
-  const text = host.beforeSend ? await host.beforeSend(track, cmd.text) : cmd.text;
+  const rewrite = host.beforeSend ? await host.beforeSend(track, cmd.text) : cmd.text;
   if (host.track(cmd.botId) !== track) return fail("not_found", "This bot is no longer available.");
-  if (text === null) return fail("conflict", "A plugin stopped the send.");
-  if (text.length > CORE_TEXT_LIMIT || SQLITE_UNSAFE.test(text)) return fail("bad_request", "The plugin's text exceeds Core v5's message limits.");
+  if (rewrite === null) return fail("conflict", "A plugin stopped the send.");
+  const text = rewrite.length > CORE_TEXT_LIMIT || SQLITE_UNSAFE.test(rewrite) ? cmd.text : rewrite;
   const primary = host.store.primaryOf(cmd.botId);
   const engine = cmd.to ?? (primary.chosen ? primary.engine : undefined);
   const choice = engine ? engineChoice(host.store.choicesOf(cmd.botId), engine) : {};
@@ -230,16 +231,18 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
     ...(engine ? { engine, ...choice } : {}),
     ...(files.length ? { attachmentIds: files.map((file) => file.attachmentId) } : {}),
   });
-  if (host.track(cmd.botId) !== track) return fail("not_found", "This bot is no longer available.");
+  const stillHere = () => host.track(cmd.botId) === track;
   if (!result.ok) {
     // Not sent: the line goes, and the words stay in the input box (the composer keeps them on a refusal).
     const at = track.pending.findIndex((line) => line.viewId === viewId);
-    if (at >= 0) {
+    if (at >= 0 && stillHere()) {
       track.pending.splice(at, 1);
       host.sync.emit({ type: "message.removed", botId: cmd.botId, messageId: viewId });
     }
     return statusError(result.status, "Not sent");
   }
+  const sentResult = ok({ messageId: viewId, turnId: null } satisfies ResultOf<"chat.send">);
+  if (!stillHere()) return sentResult;
   if (files.length) {
     // Sent: these files leave the input box (others added meanwhile stay).
     const sent = new Set(files.map((file) => file.id));
@@ -251,13 +254,13 @@ async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   if (replyTo !== null && typeof stored === "number") {
     // The message is sent whatever happens here: a refusal only leaves the reply link out (never a second send).
     const linked = await host.post({ type: "messageMeta", id: cmd.botId, messageId: stored, meta: { key: "replyTo", version: 0, value: replyTo } });
-    if (!linked.ok) host.sync.emit({ type: "message.updated", botId: cmd.botId, message: {
+    if (!linked.ok && stillHere()) host.sync.emit({ type: "message.updated", botId: cmd.botId, message: {
       id: viewId, role: "user", text: cmd.text, time: track.timeOf(viewId, host.sync.now),
       ...(files.length ? { attachments: files.map((file) => pendingAttachment(cmd.botId, file)) } : {}),
     } });
   }
-  void host.refresh(cmd.botId);
-  return ok({ messageId: viewId, turnId: null } satisfies ResultOf<"chat.send">);
+  if (stillHere()) void host.refresh(cmd.botId);
+  return sentResult;
 }
 
 const pendingView = (file: PendingFile): PendingFileView => ({ id: file.id, name: file.name, kind: file.kind });

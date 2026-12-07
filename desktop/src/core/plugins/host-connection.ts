@@ -17,6 +17,7 @@ export function sleepUnref(ms: number): Effect.Effect<void> {
 interface Pending {
   readonly reply: Deferred.Deferred<unknown, Error>;
   readonly plugin: string | null;
+  readonly method: string;
 }
 
 /** One process generation owns its transport and all outstanding requests. */
@@ -64,11 +65,11 @@ export class HostConnection {
   });
 
   readonly request = Effect.fnUntraced(function* (
-    this: HostConnection, id: number, plugin: string | null, timeout: number, send: () => void,
+    this: HostConnection, id: number, plugin: string | null, method: string, timeout: number, send: () => void,
   ) {
     if (!this.open) return yield* Effect.fail(new Error("The plugin host is not running."));
     const reply = Deferred.makeUnsafe<unknown, Error>();
-    this.pending.set(id, { reply, plugin });
+    this.pending.set(id, { reply, plugin, method });
     return yield* Effect.try({
       try: send,
       catch: () => new Error("The plugin host request could not be sent."),
@@ -88,8 +89,8 @@ export class HostConnection {
     Deferred.doneUnsafe(pending.reply, outcome instanceof Error ? Effect.fail(outcome) : Effect.succeed(outcome.value));
   }
 
-  failPending(error: Error): void {
-    for (const id of this.pending.keys()) this.finish(id, error);
+  failPending(error: Error, preserveMethod?: string): void {
+    for (const [id, { method }] of this.pending) if (method !== preserveMethod) this.finish(id, error);
   }
 
   blamedPlugins(): Set<string> {
