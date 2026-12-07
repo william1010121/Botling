@@ -223,22 +223,37 @@ test('completed local coordinator tags are claimed once, even outside the curren
       ...(data && { body: JSON.stringify(data) }),
     }, { transport })
   try {
-    db.db.insert(projects).values([{ id: 'parent', name: 'Parent' }, { id: 'other', name: 'Other' }]).run()
+    db.db.insert(projects).values([
+      { id: 'parent', name: 'Parent' }, { id: 'other', name: 'Other' },
+      { id: 'closed', name: 'Closed', closed: true },
+      { id: 'child', name: 'Child', parentId: 'parent', subBotKind: 'chat' },
+      { id: 'system', name: 'Main', role: 'main' },
+    ]).run()
     const tag = '<sub-bot name="Follow up">Task</sub-bot>'
-    const insert = (text: string, role: 'user' | 'worker') => db.db.insert(messages)
-      .values({ projectId: 'parent', text, role }).returning({ id: messages.id }).get().id
-    const submitted = insert('Open a bot', 'user')
-    const reply = insert(tag, 'worker')
+    const insert = (text: string, role: 'user' | 'worker', projectId = 'parent') => db.db.insert(messages)
+      .values({ projectId, text, role }).returning({ id: messages.id }).get().id
+    const completedReply = (projectId: string) => {
+      const messageId = insert('Open a bot', 'user', projectId)
+      const replyId = insert(tag, 'worker', projectId)
+      db.db.insert(coordinatorTurns).values({ projectId, messageId, replyId, engine: 'mock', status: 'completed' }).run()
+      return { messageId, replyId }
+    }
+    const { messageId: submitted, replyId: reply } = completedReply('parent')
     const worker = insert(tag, 'worker')
-    db.db.insert(coordinatorTurns).values({ projectId: 'parent', messageId: submitted, replyId: reply,
-      engine: 'mock', status: 'completed' }).run()
     for (let i = 0; i < 102; i++) insert('Another message', 'user')
     const snapshot = await (await call('/parent/snapshot')).json()
     expect(snapshot.messages).not.toContainEqual(expect.objectContaining({ id: reply }))
     expect(snapshot.subBotReplies).toEqual([{ id: reply, text: tag, coordinatorMessageId: submitted }])
     expect(await (await call('')).json()).toContainEqual(expect.objectContaining({ id: 'parent', pendingSubBotReplies: true }))
+    const remoteSnapshot = await call('/parent/snapshot', undefined, 'loopback')
+    expect(remoteSnapshot.status).toBe(200)
+    expect(await remoteSnapshot.json()).not.toHaveProperty('subBotReplies')
     const route = '/parent/sub-bot-replies/claim'
     expect((await call(route, { messageId: reply }, 'loopback')).status).toBe(404)
+    for (const id of ['closed', 'child', 'system']) {
+      const { replyId } = completedReply(id)
+      expect((await call(`/${id}/sub-bot-replies/claim`, { messageId: replyId })).status, id).toBe(404)
+    }
     expect(await (await call('/other/sub-bot-replies/claim', { messageId: reply })).json()).toEqual({ claimed: false })
     expect(await (await call(route, { messageId: worker })).json()).toEqual({ claimed: false })
     const responses = await Promise.all([call(route, { messageId: reply }), call(route, { messageId: reply })])

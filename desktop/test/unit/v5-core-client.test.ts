@@ -1461,6 +1461,21 @@ it("claims the first snapshot's backlog once and removes only a chat child of th
   await t.client.stop();
 });
 
+it("does not create a sub bot when Core refuses to claim the reply", async () => {
+  const t = await started([P1]);
+  try {
+    t.core.answers.subBotReplyClaim = () => ({ ok: true, value: { claimed: false } });
+    t.core.set(P1.id, { subBotReplies: [{ id: 1, coordinatorMessageId: 9,
+      text: '<sub-bot name="Scout">Investigate</sub-bot>' }] });
+    await t.changed(P1.id);
+    expect(t.core.posts.filter(post => post.type === "subBotReplyClaim"))
+      .toEqual([{ type: "subBotReplyClaim", id: P1.id, messageId: 1 }]);
+    expect(t.core.posts.some(post => post.type === "subBotCreate")).toBe(false);
+  } finally {
+    await t.client.stop();
+  }
+});
+
 it.each(["subBotReplyClaim", "subBotCreate"] as const)("stops running reply tags after a late %s receipt", async type => {
   const t = await started([P1], { machines: true });
   const reply = deferred();
