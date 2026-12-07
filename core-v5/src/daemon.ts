@@ -208,16 +208,35 @@ function accessFromEnv() {
 function watchWorkspacesFromEnv(requireProjectCwd: boolean) {
   const raw = process.env.BOTLING_WATCH_PROJECTS_JSON
   if (raw === undefined) return
+  let config: Record<string, unknown>
   try {
-    const config = z.record(identifier, z.string().max(4096).refine(isAbsolute)).parse(JSON.parse(raw))
-    return new Map(Object.entries(config).map(([id, folder]) => {
-      const path = canonicalDirectory(folder)
-      if (requireProjectCwd && path !== folder) throw new Error('Expected canonical directory')
-      return [id, path]
-    }))
+    config = z.record(identifier, z.unknown()).parse(JSON.parse(raw))
   } catch {
     throw new Error('Invalid BOTLING_WATCH_PROJECTS_JSON configuration')
   }
+  const workspaces = new Map<string, string>()
+  const workspacePath = z.string().max(4096).refine(isAbsolute)
+  for (const [id, folder] of Object.entries(config)) {
+    const parsed = workspacePath.safeParse(folder)
+    const skip = (reason: string) => console.error(`Core v5 watch skipped for ${id}: ${reason}`)
+    if (!parsed.success) {
+      skip('expected an absolute workspace path')
+      continue
+    }
+    let path: string
+    try {
+      path = canonicalDirectory(parsed.data)
+    } catch {
+      skip('workspace is unavailable or not a directory')
+      continue
+    }
+    if (requireProjectCwd && path !== parsed.data) {
+      skip('workspace path is not canonical')
+      continue
+    }
+    workspaces.set(id, path)
+  }
+  return workspaces
 }
 
 if (import.meta.main) {

@@ -29,7 +29,8 @@ function temp() {
   return path
 }
 
-function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>, watchRequireProjectCwd = false) {
+function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>, watchRequireProjectCwd = false,
+  cwd = '/tmp') {
   const state = openDatabase(':memory:')
   cleanups.push(state.close)
   const { db } = state
@@ -38,7 +39,7 @@ function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>, wat
   const wake = vi.fn()
   const changed = vi.fn()
   const service = new Routines(db, changed, {
-    watch, watchEnabled: !!watch, watchWorkspaces, watchRequireProjectCwd, cwd: '/tmp', now: () => now,
+    watch, watchEnabled: !!watch, watchWorkspaces, watchRequireProjectCwd, cwd, now: () => now,
     coordinator: { engine: 'mock', schedule: wake },
   })
   cleanups.push(() => service.close())
@@ -388,7 +389,7 @@ test('managed watch authority requires an approved project and its current expli
   const settled = Promise.withResolvers<{ ok: boolean; reason: string }>()
   const runner = vi.fn<Watch>(() => settled.promise)
   const approved = new Map([['alpha', workspace], ['beta', workspace], ['main', workspace]])
-  const { db, service, wake, jump } = setup(runner, approved, true)
+  const { db, service, wake, jump } = setup(runner, approved, true, workspace)
   db.insert(projects).values([
     { id: 'main', name: 'Main', role: 'main', cwd: workspace },
     { id: 'constructor', name: 'Unlisted', cwd: workspace },
@@ -520,3 +521,60 @@ test.each(['pending', 'running', 'queued-turn', 'running-turn', 'unconfirmed-exi
     expect(after.db.select().from(coordinatorTurns).all()).toEqual(previousTurns)
   },
 )
+
+test('non-strict mode delivers a retained watch failure even when the project cannot start another check', () => {
+  const approved = new Map([['alpha', temp()]])
+  const runner = vi.fn<Watch>()
+  const { service, db, jump, wake } = setup(runner, approved)
+  const { routine: { id } } = service.create('alpha', watchSchedule())
+  db.insert(routineOccurrences).values({
+    projectId: 'alpha', routineId: id, dueAt: epoch, state: 'pending', outcome: 'failed', reason: 'exit code 2',
+  }).run()
+  approved.clear()
+  jump(epoch + minute)
+  expect(service.history('alpha', id)?.runs).toMatchObject([{ state: 'queued' }])
+  expect(wake).toHaveBeenCalledExactlyOnceWith('alpha')
+  expect(runner).not.toHaveBeenCalled()
+})
+
+test('safe startup preserves non-active statuses and does not refuse an ordinary queued turn', async () => {
+  const stateDir = temp()
+  const { db, close } = openDatabase(join(stateDir, 'core.sqlite'))
+  db.insert(projects).values({ id: 'alpha', name: 'Alpha' }).run()
+  const { id } = db.insert(messages).values({ projectId: 'alpha', role: 'user', text: 'Ordinary queued chat' })
+    .returning({ id: messages.id }).get()
+  db.insert(coordinatorTurns).values({ projectId: 'alpha', messageId: id, engine: 'mock', status: 'queued' }).run()
+  const statuses = ['active', 'paused', 'cancelled', 'fired', 'delivery_uncertain'] as const
+  db.insert(rows).values(statuses.map((status) => ({
+    projectId: 'alpha', id: status, request_id: status, kind: 'once', task: 'Routine', status,
+    timezone: 'UTC', at: epoch, createdAt: epoch - minute, baseline: epoch - minute,
+  }))).run()
+  close()
+  const daemon = await startDaemon({ stateDir, port: null, pauseRoutinesOnStart: true })
+  cleanups.push(daemon.close)
+  const { status, body } = await socketJson(daemon.socketPath, '/api/bots/alpha/routines')
+  expect(status).toBe(200)
+  expect(Object.fromEntries(body.routines.map(({ id, status }: { id: string; status: string }) => [id, status])))
+    .toEqual({ active: 'paused', paused: 'paused', cancelled: 'cancelled', fired: 'fired',
+      delivery_uncertain: 'delivery_uncertain' })
+})
+
+test('the shell sees the command environment and Homebrew PATH, with Botling and engine tokens filtered', async () => {
+  vi.stubEnv('HOME', temp())
+  vi.stubEnv('PATH', '/usr/bin:/bin')
+  vi.stubEnv('BOTLING_TEST_TOKEN', 'watch-fixture-secret')
+  vi.stubEnv('botling_test_token', 'watch-fixture-secret')
+  vi.stubEnv('CLAUDE_CODE_MESSAGING_TOKEN', 'watch-fixture-secret')
+  vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
+  try {
+    const result = await runWatch([
+      'test -d "$HOME"',
+      'test "$PATH" = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"',
+      'test "$NO_COLOR" = 1',
+      'test -z "${BOTLING_TEST_TOKEN+x}${botling_test_token+x}${CLAUDE_CODE_MESSAGING_TOKEN+x}${ELECTRON_RUN_AS_NODE+x}"',
+    ].join(' && '), temp(), 2000, new AbortController().signal)
+    expect(result).toEqual({ ok: true })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

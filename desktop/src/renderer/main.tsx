@@ -3,7 +3,8 @@ import "./input-trace-shell";
 import "./ui-zoom";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { Client, type Bridge } from "./client";
+import { CORE_STARTUP_FAILED } from "../contract/pilot";
+import { Client, RequestFailed, type Bridge } from "./client";
 import { WorkspaceStore } from "./store";
 
 const bridge = (window as unknown as { botling?: Bridge }).botling;
@@ -17,6 +18,10 @@ if (!bridge) {
   client.onEvent((event) => store.receive(event));
   // For end-to-end tests and diagnostics.
   (window as unknown as { __botlingStore: WorkspaceStore }).__botlingStore = store;
-  void store.resync();
+  void store.resync().catch((error: unknown) => {
+    if (!(error instanceof RequestFailed) || error.error.code !== "core_unavailable" ||
+        !error.error.message.startsWith(CORE_STARTUP_FAILED)) throw error;
+    root.render(<App client={client} store={store} startupError={error.error.message} />);
+  });
   root.render(<App client={client} store={store} />);
 }

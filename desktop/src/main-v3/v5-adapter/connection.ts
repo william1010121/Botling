@@ -92,7 +92,7 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         const client = socket = new PilotSocket(pilotSocket(local.state), 500, undefined, live);
         return localPilotConnection(client, () => startSidecar(sidecarSpec(options.env, runtime.root, {
           state: local.state, workspace: local.workspace, profile: local.profile, adapter: true,
-        }, runtime.node)));
+        }, runtime.node), options.audit));
       } catch (error) {
         options.audit(`Core v5 on ${JSON.stringify(machineId)} could not be opened: ${errorText(error)}`);
         return undefined;
@@ -254,6 +254,7 @@ export function fileCache(dir: string): FileCache {
 function machineEvent(event: PilotMachineEvent): PilotEvent {
   if (event.type === "changed") return { type: "changed", projectIds: event.projectIds };
   if (event.type === "ready") return event.surfaces ? { type: "ready", surfaces: true } : { type: "ready" };
+  if (event.type === "offline") return event.reason ? { type: "offline", reason: event.reason } : { type: "offline" };
   return { type: event.type };
 }
 

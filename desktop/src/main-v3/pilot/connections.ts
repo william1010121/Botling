@@ -4,11 +4,12 @@ import type { PilotSocket } from "./socket";
 type Connection = {
   client: Pick<PilotSocket, "post" | "asset" | "attachment" | "html" | "subscribe" | "close">;
   ready?: Promise<boolean>;
+  failure?: () => string | undefined;
   stop?: () => Promise<void>;
-  restart?: (authorized: () => boolean) => Promise<void>;
+  restart?: (authorized: () => boolean, subscribe?: () => void) => Promise<void>;
 };
 
-type Sidecar = { ready: Promise<boolean>; stop: () => Promise<void> };
+type Sidecar = { ready: Promise<boolean>; stop: () => Promise<void>; failure?: () => string | undefined };
 
 export function localPilotConnection(client: Connection["client"] & Pick<PilotSocket, "reconnect">, start: () => Sidecar): Connection {
   let sidecar = start();
@@ -21,16 +22,19 @@ export function localPilotConnection(client: Connection["client"] & Pick<PilotSo
   });
   return {
     client,
+    ...(sidecar.failure && { ready: sidecar.ready, failure: () => sidecar.failure?.() }),
     stop: () => {
       closing = true;
       return retire();
     },
-    restart: (authorized) => restarting ??= (async () => {
+    restart: (authorized, subscribe) => restarting ??= (async () => {
       await retire();
       if (closing || !authorized()) throw new Error("Pilot core restart is unavailable.");
       sidecar = start();
       retiring = undefined;
-      if (!await sidecar.ready || closing) throw new Error("Pilot core could not restart.");
+      const ready = await sidecar.ready;
+      if (closing || !ready) throw new Error(sidecar.failure?.() ?? "Pilot core could not restart.");
+      subscribe?.();
       if (!await client.reconnect() || closing) throw new Error("Pilot core did not reconnect.");
     })().finally(() => { restarting = undefined; }),
   };
@@ -59,12 +63,26 @@ export function pilotConnections(
     const current = () => !closed && connections.get(machineId) === connection;
     const notify = (event: PilotEvent) => {
       if (!current()) return;
+      if (event.type === "offline") {
+        const reason = connection.failure?.();
+        if (reason) event = { type: "offline", reason };
+      }
       if (event.type === "ready" || event.type === "offline") connection.status = event;
       emit({ ...event, machineId });
     };
+    let subscribed = false;
+    const subscribe = () => {
+      if (subscribed || !current()) return;
+      subscribed = true;
+      connection.client.subscribe(notify);
+    };
+    const restart = connection.restart;
+    if (restart) connection.restart = (authorized) => restart(authorized, subscribe).catch((error: unknown) => {
+      if (connection.failure?.()) notify({ type: "offline" });
+      throw error;
+    });
     void (connection.ready ?? Promise.resolve(true)).then((ready) => {
-      if (!current()) return;
-      if (ready) connection.client.subscribe(notify);
+      if (ready) subscribe();
       else notify({ type: "offline" });
     });
   }

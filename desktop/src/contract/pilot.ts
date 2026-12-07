@@ -287,9 +287,12 @@ export const pilotLiveFrame = z.object({
 });
 export type PilotLiveFrame = z.infer<typeof pilotLiveFrame>;
 
+export const CORE_STARTUP_FAILED = "Core v5 startup failed: ";
+
 export type PilotEvent =
   | { type: "ready"; surfaces?: true }
-  | { type: "offline" | "refresh" | "plugins" }
+  | { type: "offline"; reason?: string }
+  | { type: "refresh" | "plugins" }
   | { type: "changed"; projectIds: string[] };
 
 export type PilotMachineEvent = PilotEvent & { machineId: string };

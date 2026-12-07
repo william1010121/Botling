@@ -333,45 +333,49 @@ test('runs the desktop CLI sidecar until its parent closes stdin', async () => {
   expect(existsSync(join(dir, 'botling.sock'))).toBe(false)
 })
 
-test('the managed desktop CLI rejects an aliased grant and holds routines on a valid launch', async () => {
+test('the managed CLI skips unusable grants, enforces project cwd and holds existing routines', async () => {
   const dir = realpathSync.native(stateDir())
   const workspace = join(dir, 'workspace')
+  const other = join(dir, 'other')
   const alias = join(dir, 'alias')
   mkdirSync(workspace)
+  mkdirSync(other)
   symlinkSync(workspace, alias)
+  const grants = { alpha: workspace, beta: alias, gamma: join(dir, 'missing'), delta: other, epsilon: 'relative' }
   const { db, close } = openDatabase(join(dir, 'core.sqlite'))
-  db.insert(projects).values({ id: 'alpha', name: 'Alpha', cwd: workspace }).run()
+  db.insert(projects).values(Object.keys(grants).map((id) => ({ id, name: id, cwd: workspace }))).run()
   db.insert(routines).values({ id: 'due', projectId: 'alpha', request_id: 'due', status: 'active',
     kind: 'once', task: 'Hold', at: 1, baseline: 0, createdAt: 0, timezone: 'UTC' }).run()
   close()
-  const launch = (cwd: string) => spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
+  const child = spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
     cwd: new URL('../', import.meta.url),
     env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_ENABLE_WATCH: '1',
-      BOTLING_WATCH_PROJECTS_JSON: JSON.stringify({ alpha: cwd }), BOTLING_WATCH_REQUIRE_PROJECT_CWD: '1',
+      BOTLING_WATCH_PROJECTS_JSON: JSON.stringify(grants), BOTLING_WATCH_REQUIRE_PROJECT_CWD: '1',
       BOTLING_PAUSE_ROUTINES_ON_START: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
-  const bad = launch(alias)
-  const badClosed = once(bad, 'close')
-  cleanups.push(async () => { bad.kill('SIGKILL'); await badClosed })
-  const stderr = createInterface({ input: bad.stderr })
-  expect(await Promise.race([once(stderr, 'line'), badClosed])).toEqual([
-    'Botling core command failed: "Invalid BOTLING_WATCH_PROJECTS_JSON configuration"',
-  ])
-  expect(await badClosed).toEqual([1, null])
-  const child = launch(workspace)
   const closed = once(child, 'close')
   cleanups.push(async () => { child.kill('SIGKILL'); await closed })
   const output = createInterface({ input: child.stdout })
+  const warnings: string[] = []
+  createInterface({ input: child.stderr }).on('line', (line) => warnings.push(line))
   expect(await Promise.race([once(output, 'line'), closed])).toEqual(['Botling core listening on Unix socket'])
   const daemon = { socketPath: join(dir, 'botling.sock') }
-  const base = '/api/bots/alpha/routines'
-  expect(await socket(daemon, base)).toMatchObject({ body: { routines: [{ id: 'due', status: 'paused' }] } })
-  expect(await socket(daemon, base, {
-    kind: 'watch', request_id: 'check', task: 'Check', cron: '* * * * *', command: 'true',
-  })).toMatchObject({ status: 201 })
+  const base = '/api/bots'
+  expect(await socket(daemon, base + '/alpha/routines'))
+    .toMatchObject({ body: { routines: [{ id: 'due', status: 'paused' }] } })
+  const watch = { kind: 'watch', request_id: 'check', task: 'Check', cron: '* * * * *', command: 'true' }
+  expect(await socket(daemon, base + '/alpha/routines', watch)).toMatchObject({ status: 201 })
+  for (const id of ['beta', 'gamma', 'delta', 'epsilon']) {
+    expect(await socket(daemon, `${base}/${id}/routines`, watch)).toMatchObject({ status: 403 })
+  }
   child.stdin.end()
   expect(await closed).toEqual([0, null])
+  expect(warnings).toEqual([
+    'Core v5 watch skipped for beta: workspace path is not canonical',
+    'Core v5 watch skipped for gamma: workspace is unavailable or not a directory',
+    'Core v5 watch skipped for epsilon: expected an absolute workspace path',
+  ])
 })
 
 test('serves the SSH CLI over a private Unix socket after stdin closes and removes it on SIGTERM', async () => {

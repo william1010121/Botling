@@ -206,17 +206,20 @@ A `once` schedule takes a future ISO-8601 `at` with seconds and an explicit offs
 `recurring` schedule takes a five-field numeric `cron`. The scheduler stores the IANA
 `timezone` and coalesces missed recurring occurrences to the latest due local minute
 that day. Once schedules catch up across days. Pause and cancel stop future occurrences,
-and resuming a recurring schedule starts from the resume time. Reuse the same
-`request_id` to retry a create. If a coordinator is unavailable, the occurrence waits
+and resuming a recurring schedule starts from the resume time. Resuming an overdue
+`once` routine makes it due immediately, so it fires on the next scheduler tick.
+Reuse the same `request_id` to retry a create. If a coordinator is unavailable, the occurrence waits
 in SQLite. Queueing the coordinator turn and marking the occurrence delivered share
 one transaction. A scheduled chat entry carries `source: "routine"`.
 
 A `watch` takes `cron` and a one-line shell `command`. Its first failure wakes the
 coordinator. Further failures wake it after the stored cooldown (six hours by default),
 and a passing check re-arms it. Nonzero exit, a timeout, or a line starting with
-`ALERT` on either stream constitutes failure. The runner uses `/bin/sh`, a two-minute
-timeout, and a fixed system PATH. It records the outcome and reason. Shell output
-stays out of the stored prompt. A crash during a shell claim leaves the routine
+`ALERT` on either stream constitutes failure. The runner uses `/bin/sh` and a
+two-minute timeout. It inherits the daemon's command environment, prepends the
+local and Homebrew bin directories to PATH, and filters out `BOTLING_*` settings
+and private engine transport variables. It records the outcome and reason. Shell
+output stays out of the stored prompt. A crash during a shell claim leaves the routine
 `delivery_uncertain` so the operator can inspect the previous run before replacing it.
 
 Watch execution is opt-in via `BOTLING_ENABLE_WATCH=1`. This authorizes the project's
@@ -230,7 +233,8 @@ and `BOTLING_WATCH_PROJECTS_JSON` in the window's launch environment. Build the 
 the approved projects in the staged import, using their v5 IDs and canonical workspace
 paths. This launch path requires each entry to match the project's current configured
 or imported workspace. System bots, unlisted projects and projects without a matching
-directory cannot run watches. Use an isolated checkout or directory as the configured
+directory cannot run watches. An invalid workspace entry is logged and skipped
+while Core starts with the remaining projects. Use an isolated checkout or directory as the configured
 workspace during rehearsal. The workspace sets the process's cwd. Checks run with
 the daemon user's filesystem permissions.
 

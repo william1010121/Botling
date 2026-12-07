@@ -11,7 +11,7 @@ import { localPilotConnection, pilotConnections } from "../../src/main-v3/pilot/
 import { pilotIpc } from "../../src/main-v3/pilot/ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pilot/paths";
 import { sidecarSpec, startSidecar } from "../../src/main-v3/pilot/sidecar";
-import { sidecarConnection } from "../../src/main-v3/v5-adapter/connection";
+import { createV5CoreClient, sidecarConnection } from "../../src/main-v3/v5-adapter/connection";
 import { PilotSocket } from "../../src/main-v3/pilot/socket";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
 import { deferred, flush } from "../kernel-driver";
@@ -132,7 +132,42 @@ it("starts the adapter's packaged local daemon with the approved watch map and s
       BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: watchProjects,
       BOTLING_WATCH_REQUIRE_PROJECT_CWD: "1", BOTLING_PAUSE_ROUTINES_ON_START: "1",
     }),
-  }));
+  }), expect.any(Function));
+});
+
+it("reports a managed daemon's safe startup reason in the first offline snapshot and the audit log", async () => {
+  const { startSidecar: actual } = await vi.importActual<typeof import("../../src/main-v3/pilot/sidecar")>(
+    "../../src/main-v3/pilot/sidecar");
+  vi.mocked(startSidecar).mockImplementation(actual);
+  const dataDir = directory();
+  const fixture = join(dataDir, "src");
+  mkdirSync(fixture);
+  const reason = "Cannot pause routines at startup while routine delivery is unresolved";
+  const warning = "Core v5 watch skipped for alpha: workspace is unavailable or not a directory";
+  const secret = "private exception text";
+  writeFileSync(join(fixture, "daemon.ts"), [
+    `console.error(${JSON.stringify(warning)})`,
+    `console.error(${JSON.stringify(`Botling core command failed: "${secret}"`)})`,
+    `console.error(${JSON.stringify(`Botling core command failed: "${reason}"`)})`,
+    `console.error(${JSON.stringify(secret)})`,
+    "process.exitCode = 1",
+  ].join("\n"));
+  const audit = vi.fn();
+  const subscribe = vi.spyOn(PilotSocket.prototype, "subscribe");
+  cleanups.push(() => { subscribe.mockRestore(); });
+  const client = createV5CoreClient({
+    dataDir, out: join(dataDir, "out"), audit, onEvent: vi.fn(),
+    env: { BOTLING_CORE_V5_ROOT: dataDir, BOTLING_CORE_V5_NODE: process.execPath },
+  });
+  cleanups.push(() => client.stop());
+  client.start();
+  const message = `Core v5 startup failed: ${reason}`;
+  expect(await client.request({ type: "chat.snapshot" })).toMatchObject({
+    ok: false, error: { code: "core_unavailable", message },
+  });
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(audit.mock.calls.flat()).toEqual(expect.arrayContaining([warning, message]));
+  expect(audit.mock.calls.flat().join("\n")).not.toContain(secret);
 });
 
 it("adds GUI executable paths while preserving absolute PATH order and removing duplicates", () => {

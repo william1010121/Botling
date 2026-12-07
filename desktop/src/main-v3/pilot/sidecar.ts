@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { CORE_STARTUP_FAILED } from "../../contract/pilot";
 import { executableEnvironment } from "../../core/process/executable";
 import { groupAlive, signalGroup } from "../../core/process/kill-tree";
 import { pilotCoreOverride } from "./overrides";
@@ -36,10 +37,55 @@ export function sidecarSpec(
   };
 }
 
-export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics = false) {
-  const child = spawn(spec.program, spec.args, {
-    cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", diagnostics ? "inherit" : "ignore"],
+const STARTUP_REASONS = new Set([
+  "Cannot pause routines at startup while routine delivery is unresolved",
+  "Invalid BOTLING_WATCH_PROJECTS_JSON configuration",
+  "Unknown desktop coordinator engine",
+  "State directory must be private and owned by the daemon user",
+  "State socket must be private and owned by the daemon user",
+  "State socket path is occupied by a non-socket file",
+  "State socket is already in use",
+  "MCP listener unavailable",
+]);
+
+const WATCH_SKIP_REASONS = new Set([
+  "expected an absolute workspace path", "workspace is unavailable or not a directory", "workspace path is not canonical",
+]);
+
+// Core stderr may contain arbitrary exception text. Keep only the diagnostics safe to display.
+function collectStartupMessages(stderr: NodeJS.ReadableStream, audit: (message: string) => void) {
+  const prefix = "Botling core command failed: ";
+  const failures: string[] = [];
+  let tail = "";
+  const take = (line: string) => {
+    const watchWarning = /^Core v5 watch skipped for [A-Za-z0-9_-]{1,64}: (.+)$/.exec(line);
+    if (watchWarning && WATCH_SKIP_REASONS.has(watchWarning[1])) {
+      audit(line);
+    } else if (line.startsWith(prefix)) {
+      const reason = line.slice(prefix.length + 1, -1);
+      if (line === prefix + JSON.stringify(reason) && STARTUP_REASONS.has(reason)) {
+        failures.push(reason);
+        if (failures.length > 4) failures.shift();
+      }
+    }
+  };
+  stderr.setEncoding("utf8");
+  stderr.on("data", (chunk: string) => {
+    const lines = (tail + chunk).split("\n");
+    tail = lines.pop()?.slice(0, 512) ?? "";
+    for (const line of lines) take(line.trimEnd());
   });
+  stderr.once("end", () => take(tail.trimEnd()));
+  return failures;
+}
+
+export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics: boolean | ((message: string) => void) = false) {
+  const audit = typeof diagnostics === "function" ? diagnostics : undefined;
+  const options = { cwd: spec.cwd, env: spec.env, detached: true };
+  const child = audit ? spawn(spec.program, spec.args, { ...options, stdio: ["pipe", "pipe", "pipe"] })
+    : spawn(spec.program, spec.args, { ...options, stdio: ["pipe", "pipe", diagnostics ? "inherit" : "ignore"] });
+  const failures = audit && child.stderr ? collectStartupMessages(child.stderr, audit) : [];
+  let startupFailure: string | undefined;
   const pid = child.pid;
   let exited = !pid;
   let groupExited = false;
@@ -48,25 +94,32 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics =
   child.stdin.on("error", () => child.stdin.destroy());
   const ready = new Promise<boolean>((done) => {
     const output = createInterface({ input: child.stdout });
+    let settled = false;
     const finish = (ready: boolean) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (!ready && audit) {
+        const reason = failures.at(-1);
+        startupFailure = CORE_STARTUP_FAILED + (reason ?? "stopped or timed out before it was ready.");
+        audit(startupFailure);
+      }
       done(ready);
-      output.removeListener("close", closed);
       output.close();
       child.stdout.resume();
     };
-    const closed = () => { clearTimeout(timer); done(false); };
-    const timer = setTimeout(() => done(false), 15_000);
+    const timer = setTimeout(() => finish(false), 15_000);
     child.once("error", () => finish(false));
-    child.once("exit", () => finish(false));
-    output.once("close", closed);
+    // 'close' follows stderr drain, whereas 'exit' can arrive before the final error line.
+    child.once(audit ? "close" : "exit", () => finish(false));
+    if (!audit) output.once("close", () => finish(false));
     output.on("line", (line) => {
       if (line !== "Botling core listening on Unix socket") return;
       started = true;
       finish(true);
     });
   });
-  return { ready, stop };
+  return { ready, stop, ...(audit && { failure: () => startupFailure }) };
 
   async function stop() {
     if (!pid || groupExited) return;
