@@ -61,7 +61,7 @@ const HostMessage = z.strictObject({
 });
 type HostMessage = z.infer<typeof HostMessage>;
 
-/** The longest line the host may send, in bytes (a reply text, a command's result). A longer one is dropped and logged. */
+/** The longest line the host may send, in bytes (a reply text, a command's result). A longer one fails outstanding requests. */
 const MAX_LINE = 4 * 1024 * 1024;
 
 /** Environment variables a plugin's program part may see (beside CCB_PLUGIN_HOST). */
@@ -91,6 +91,8 @@ export class PluginHostClient {
   onNotification: (method: string, params: unknown) => void = () => {};
   /** A program part threw, or the host died while running it (`fatal`: it failed to load at all). */
   onPluginFailure: (plugin: string | null, message: string, fatal: boolean) => void = () => {};
+  /** An optional owner can retire a host whose current load request failed. */
+  onLoadError: (() => void) | null = null;
   /** Registered hooks or commands changed. */
   onRegistered: () => void = () => {};
   /**
@@ -269,9 +271,10 @@ export class PluginHostClient {
    * parts (slower on a busy computer): a call for a plugin the host is meant to run waits for that
    * load (at most the load's own limit) instead of failing.
    */
-  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
+  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat", mayCall?: () => boolean): Promise<unknown> {
     const waitStarted = Date.now();
     await this.whenLoaded(plugin, this.timing.load);
+    if (mayCall && !mayCall()) throw new Error("The plugin program call is no longer authorized.");
     if (Date.now() - waitStarted > 50) this.log(`plugin host: a web call waited ${Date.now() - waitStarted} ms for the plugin to load`);
     if (this.running && this.loaded.has(plugin) && !this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
     return this.request("web", { plugin, method, params, from }, plugin, this.timing.call);
@@ -288,7 +291,7 @@ export class PluginHostClient {
     const id = this.nextId++;
     // Dispatch before returning to legacy callers. In particular, an update followed by another
     // update sends both loads in order; a grant check just above a call gets no new async gap.
-    return Effect.runPromise(connection.request(id, plugin, timeout, () => {
+    return Effect.runPromise(connection.request(id, plugin, method, timeout, () => {
       connection.process.write(JSON.stringify({ id, method, params }) + "\n");
     }));
   }
@@ -428,7 +431,13 @@ export class PluginHostClient {
       maxLineBytes: MAX_LINE,
       // A line that arrives after the connection ended is not acted on.
       onLine: (line) => { if (connection.connected) this.receive(connection, line); },
-      onOversize: () => this.log("plugin host: a line longer than 4 MB was dropped"),
+      onOversize: () => {
+        if (!connection.connected) return;
+        // A dropped line cannot be attributed to one request without parsing the over-limit message.
+        this.log("plugin host: a line longer than 4 MB was dropped");
+        // A large notification must not interrupt a valid load response on the next line.
+        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."), "load");
+      },
     });
   }
 
@@ -498,6 +507,7 @@ export class PluginHostClient {
       result = await this.request("load", { plugins: asked }, null, this.timing.load);
     } catch {
       this.log("plugin host: loading failed");
+      if (connection.connected && this.loads === load && !this.stopping) this.onLoadError?.();
       return;
     }
     if (!connection.connected) return;

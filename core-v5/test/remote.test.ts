@@ -1,8 +1,9 @@
 // @ts-expect-error jsdom is used only to run the browser script against a DOM.
 import { JSDOM } from 'jsdom'
+import { realpathSync } from 'node:fs'
 import { afterEach, expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/db/init.ts'
-import { approvals, messages, projects, workers as workerRows } from '../src/db/schema.ts'
+import { approvals, messages, projects, rehearsalProjects, workers as workerRows } from '../src/db/schema.ts'
 import { seedSystemBots } from '../src/db/store.ts'
 import { engineRegistry } from '../src/engines/registry.ts'
 import { createApp } from '../src/http/app.ts'
@@ -50,6 +51,18 @@ function fixture() {
   ]).run()
   return { db, request, expire: () => { authenticated = false } }
 }
+
+test('only the local socket may resolve a project execution folder, including one imported from v3', async () => {
+  const { db, request } = fixture()
+  const folder = realpathSync.native(new URL('.', import.meta.url))
+  db.insert(rehearsalProjects).values({
+    projectId: 'demo', legacyId: 'old-demo', archived: { sourceProfile: { folder } }, waitingCount: 0,
+  }).run()
+  const url = '/api/bots/demo/execution-folder'
+  expect((await request(url, 'reader')).status).toBe(403)
+  expect(await (await request(url, undefined, undefined, 'socket')).json()).toEqual({ folder })
+  expect((await request('/api/bots/missing/execution-folder', undefined, undefined, 'socket')).status).toBe(404)
+})
 
 test('bot list returns only granted projects and computes their own summaries and counts', async () => {
   const { db, request } = fixture()

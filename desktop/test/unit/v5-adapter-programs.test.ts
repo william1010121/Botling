@@ -1,0 +1,782 @@
+// @vitest-environment node
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { Host } from "../../../Web/host/src/host";
+import { activate as terminal } from "../../builtin-plugins/botling.terminal/src/host";
+import { activate as pinArea } from "../../builtin-plugins/botling.pin-area/src/host";
+import * as PinArea from "../../builtin-plugins/botling.pin-area/src/model";
+import { hasBriefing, stripBriefing } from "../../plugin-sdk/pin-area-briefing";
+import { seedPinArea } from "../../../core-v5/scripts/seed-pin-area";
+import { Command, type Event } from "../../src/contract";
+import type { PilotInput, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
+import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../src/core/plugins/app-features";
+import type { HostLauncher } from "../../src/core/plugins/host-client";
+import type { HostSpec } from "../../src/core/plugins/registry";
+import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
+import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
+import { PluginCompat } from "../../src/main-v3/v5-adapter/plugin-compat";
+import { SHIPPED_PROGRAM_GRANTS } from "../../src/main-v3/v5-adapter/plugin-data";
+import { PluginPrograms } from "../../src/main-v3/v5-adapter/plugin-programs";
+import { V5_MACHINES } from "../../src/main-v3/v5-adapter/v5-exclusives";
+import { readBuiltinPlugins } from "../../src/main-v3/v5-adapter/plugins-bridge";
+import { deferred, flush } from "../kernel-driver";
+
+vi.mock("node-pty", () => ({ spawn: vi.fn(() => { throw new Error("A test must supply the PTY."); }) }));
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+type Inject = (message: Record<string, unknown>) => void;
+interface Outgoing { id?: number; method?: string; params: unknown }
+
+function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: {
+  holdReady?: boolean;
+  beforeStart?(dataRoot: string): void;
+}) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-programs-")));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const shipped = join(root, "builtin-plugins");
+  const dataRoot = join(root, "storage");
+  const folder = join(root, "project");
+  mkdirSync(folder);
+  const fontFile = join(root, "font");
+  writeFileSync(fontFile, "font bytes");
+  for (const [name, entry, web] of [[TERMINAL_PLUGIN, "main.js", "ui.js"], [PIN_AREA_PLUGIN, "dist/host.mjs", "dist/web.js"]] as const) {
+    const dir = join(shipped, name);
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    const source = join(__dirname, "..", "..", "builtin-plugins", name);
+    cpSync(join(source, "package.json"), join(dir, "package.json"));
+    writeFileSync(join(dir, entry), "/* host program */");
+    writeFileSync(join(dir, web), "export default function activate() {}");
+    if (name === PIN_AREA_PLUGIN) {
+      cpSync(join(source, "skills"), join(dir, "skills"), { recursive: true });
+      writeFileSync(join(dir, "dist", "pin-area.css"), "");
+    }
+  }
+
+  const logs: unknown[] = [];
+  const pty = {
+    write: vi.fn(), resize: vi.fn(), kill: vi.fn(),
+    onData: (fn: (output: string) => void) => { output = fn; return { dispose() {} }; },
+    onExit: () => ({ dispose() {} }),
+  };
+  let output!: (value: string) => void;
+  const spawn = vi.fn(() => pty);
+  const seen: Event[] = [];
+  const posts: PilotInput[] = [];
+  const project = { id: "p1", role: "project", name: "Test project" } as const;
+  let sendEvent!: (event: V5Event) => void;
+  let onEvent: ((event: Event) => void) | undefined;
+  let messages: PilotSnapshot["messages"] = [];
+  let coordinator: PilotSnapshot["coordinator"];
+  const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
+  const state = {
+    projectPresent: true, holdReady: options?.holdReady ?? false, ready: [] as (() => void)[],
+    denied: new Set<string>(), intercept: (_message: Outgoing, _inject: Inject) => false,
+  };
+  const launch = vi.fn<HostLauncher>((_script, _cwd, _env, handlers) => {
+    const inject = (message: unknown) => handlers.data(JSON.stringify(message) + "\n");
+    const host = new Host(inject, async (spec) => spec.name === TERMINAL_PLUGIN
+      ? async (api) => { await terminal(api, { spawnPty: spawn as never, fontFile }); }
+      : pinArea);
+    const ready = () => host.notify("ready", { pid: 1 });
+    if (state.holdReady) state.ready.push(ready);
+    else queueMicrotask(ready);
+    const terminate = vi.fn(async () => { await host.receive({ method: "load", params: { plugins: [] } }); });
+    return {
+      pid: 1,
+      write: (line) => {
+        const message = JSON.parse(line);
+        logs.push(message);
+        if (message.method === "load") {
+          const spec: HostSpec = message.params.plugins[0];
+          hosts.set(spec.name, { spec, inject, terminate, crash: () => handlers.exit(1, null) });
+          beforeLoad?.(spec, inject);
+        }
+        if (!state.intercept(message, inject)) void host.receive(message);
+      },
+      terminate,
+    };
+  });
+  let active = "local";
+  const scan = () => readBuiltinPlugins(shipped);
+  const executionFolder = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder } }));
+  const send = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { id: 1 } }));
+  const link = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: null }));
+  let programs!: PluginPrograms;
+  const client = new V5CoreClient({
+    onEvent: ({ event }) => { seen.push(event); onEvent?.(event); }, audit: () => undefined, builtins: scan,
+    store: new LocalStore(null, "en"), virtualPlugins: true,
+    compat: (changed, program) => new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
+    programs: (world, methods) => programs = new PluginPrograms({
+      shipped, dataRoot, script: "test-host", node: { command: "", launch }, grants: SHIPPED_PROGRAM_GRANTS, audit: () => undefined,
+    }, { ...world, serves: (name) => !state.denied.has(name) && world.serves(name) }, methods),
+    connection: (emit) => {
+      sendEvent = emit;
+      return {
+        connect: () => undefined, upload: async () => ({ ok: false, status: 503 }), download: async () => ({ ok: false, status: 503 }),
+        close: async () => undefined, machines: () => ({
+          active, machines: ["local", "ssh"].map((id) => ({ id, label: id, online: true, removable: false })),
+        }), use: (id) => { active = id; },
+        post: async (input): Promise<PilotResult> => {
+          posts.push(input);
+          switch (input.type) {
+            case "bots": return { ok: true, value: state.projectPresent ? [project] : [] };
+            case "snapshot": return { ok: true, value: { project, messages, workers: [], approvals: [], nextBefore: null, coordinator } };
+            case "executionFolder": return executionFolder();
+            case "plugins": return { ok: true, value: [] };
+            case "send": return send();
+            case "messageMeta": return link();
+            default: return { ok: false, status: 404 };
+          }
+        },
+      };
+    },
+  });
+  cleanups.push(() => client.stop());
+  options?.beforeStart?.(dataRoot);
+  client.start();
+  sendEvent({ type: "ready" });
+
+  const call = (name: string, method: string, params: unknown, from: "frame" | "chat", frameOwner?: string) =>
+    client.request(Command.parse({ type: "plugins.call", name, method, params, from }), undefined, frameOwner ? { plugin: frameOwner } : undefined);
+  const use = async (id: "local" | "ssh") => {
+    await expect(client.request({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id }, from: "frame" },
+      undefined, { plugin: V5_MACHINES })).resolves.toMatchObject({ ok: true });
+    sendEvent({ type: "ready" });
+    await client.call(snapshot);
+  };
+  const remove = async () => {
+    state.projectPresent = false;
+    sendEvent({ type: "refresh" });
+    await vi.waitFor(() => expect(seen).toContainEqual(expect.objectContaining({ type: "bot.removed", botId: "p1" })));
+  };
+  const hold = (method: string) => {
+    const blocked = deferred<(result: unknown) => void>();
+    state.intercept = (message, inject) => {
+      if (message.method !== method) return false;
+      blocked.resolve((result) => inject({ id: message.id, result }));
+      return true;
+    };
+    return blocked.promise;
+  };
+  return {
+    client, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, launch, call,
+    logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
+    newMessages: (next: PilotSnapshot["messages"], head?: PilotSnapshot["coordinator"]) => {
+      messages = next; coordinator = head; sendEvent({ type: "changed", projectIds: [project.id] });
+    },
+    onEvent: (listener: (event: Event) => void) => { onEvent = listener; },
+  };
+}
+
+const snapshot = { type: "chat.snapshot", botId: "p1" } as const;
+const open = { type: "open", botId: "p1" };
+const sendChat = (f: ReturnType<typeof setup>, text: string) => f.client.request({ type: "chat.send", botId: "p1", text });
+const terminalCall = (f: ReturnType<typeof setup>, params: unknown = open) =>
+  f.call(TERMINAL_PLUGIN, "terminal", params, "frame", TERMINAL_PLUGIN);
+const pin = (f: ReturnType<typeof setup>) =>
+  f.call(PIN_AREA_PLUGIN, "pinMessage", { botId: "p1", text: "Keep this task", messageId: "m1" }, "chat");
+
+it("runs Terminal's actual host methods with a PTY in the project folder and sends output to its own frame", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const frame = (params: unknown) => f.call(TERMINAL_PLUGIN, "terminal", params, "frame", TERMINAL_PLUGIN);
+  expect(await frame({ type: "font" })).toMatchObject({ ok: true, result: { result: { font: Buffer.from("font bytes").toString("base64") } } });
+  expect(await frame({ ...open, cwd: "/tmp" })).toMatchObject({ ok: false });
+  expect(await frame({ ...open, botId: "absent" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  const opened = await frame(open);
+  if (!opened.ok) throw new Error(opened.error.message);
+  const { sessionId } = (opened.result as { result: { sessionId: string } }).result;
+  expect(f.posts).toContainEqual({ type: "executionFolder", id: "p1" });
+  expect(f.spawn).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(Array), expect.objectContaining({ cwd: f.folder }));
+  expect(await frame({ type: "list", botId: "p1" })).toMatchObject({ ok: true, result: { result: [{ sessionId }] } });
+  expect(await frame({ type: "input", botId: "p1", sessionId, data: "pwd\r" })).toMatchObject({ ok: true });
+  expect(f.pty.write).toHaveBeenCalledWith("pwd\r");
+  f.output("hello");
+  expect(f.seen).toContainEqual({
+    type: "plugins.emit", plugin: TERMINAL_PLUGIN, name: "terminal", forBot: "p1",
+    data: { type: "data", botId: "p1", sessionId, offset: 5, data: "hello" },
+  });
+  expect(await frame({ type: "attach", botId: "p1", sessionId })).toMatchObject({ result: { result: { output: "hello" } } });
+  await f.client.stop();
+  expect(f.pty.kill).toHaveBeenCalled();
+});
+
+it("persists Pin Area task cards across host sessions and publishes repin and unpin to the chat", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const pin = (method: string, params: Record<string, unknown> = {}) => f.call(PIN_AREA_PLUGIN, method, { botId: "p1", ...params }, "chat");
+  const made = await pin("pinMessage", { text: "Keep this task", messageId: "m1" });
+  if (!made.ok) throw new Error(made.error.message);
+  const { id } = (made.result as { result: { id: string } }).result;
+  expect(f.seen).toContainEqual(expect.objectContaining({ type: "chat.pluginData", botId: "p1", plugin: PIN_AREA_PLUGIN }));
+  expect(await pin("pinMessage", { text: "Keep this task", messageId: "m1" })).toMatchObject({ result: { result: { id, duplicate: true } } });
+  expect(await pin("unpin", { id })).toMatchObject({ ok: true });
+  expect(await pin("repin", { id })).toMatchObject({ ok: true });
+  const chat = await f.client.call(snapshot);
+  expect(chat.chat?.pluginData?.[PIN_AREA_PLUGIN]).toMatchObject({ pins: [expect.objectContaining({ id })] });
+  await f.client.stop();
+  const stored: unknown = JSON.parse(readFileSync(join(f.dataRoot, PIN_AREA_PLUGIN, "storage.json"), "utf8"));
+  expect(stored).toMatchObject({ "pins:p1": { pins: [expect.objectContaining({ id })] } });
+  const again = setup();
+  const pluginDir = join(again.dataRoot, PIN_AREA_PLUGIN);
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(join(pluginDir, "storage.json"), JSON.stringify(stored));
+  await again.client.call(snapshot);
+  expect(await again.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).toMatchObject({
+    result: { result: { pins: [expect.objectContaining({ id })] } },
+  });
+});
+
+it("denies cross-owner and unauthenticated frame calls before starting a host", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  for (const [from, owner] of [["chat", undefined], ["frame", undefined], ["frame", PIN_AREA_PLUGIN]] as const) {
+    await expect(f.call(TERMINAL_PLUGIN, "terminal", open, from, owner)).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+  }
+  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+});
+
+it("requires the shipped manifest permissions and refuses a linked program entry", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const root = join(f.shipped, TERMINAL_PLUGIN);
+  const manifestPath = join(root, "package.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.ccb.permissions = [];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const call = () => f.call(TERMINAL_PLUGIN, "terminal", open, "frame", TERMINAL_PLUGIN);
+  expect(await call()).toMatchObject({ ok: false, error: { message: expect.stringContaining("permissions") } });
+  manifest.ccb.permissions = ["exec"];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  rmSync(join(root, "main.js"));
+  symlinkSync(join(f.shipped, PIN_AREA_PLUGIN, "dist", "host.mjs"), join(root, "main.js"));
+  expect(await call()).toMatchObject({ ok: false });
+  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+});
+
+it("binds host RPC to its owner and code, denies missing capability and missing method", async () => {
+  const f = setup((spec, send) => {
+    if (spec.name !== PIN_AREA_PLUGIN) return;
+    for (const [id, method, params] of [
+      [901, "bots.folder", { plugin: spec.name, code: spec.fingerprint, bot: "p1" }],
+      [902, "chat.setData", { plugin: TERMINAL_PLUGIN, code: spec.fingerprint, bot: "p1", data: "forged" }],
+      [903, "chat.setData", { plugin: spec.name, bot: "p1", data: "forged" }],
+      [904, "constructor", { plugin: spec.name, code: spec.fingerprint }],
+      [905, "chat.setData", { plugin: spec.name, code: "old", bot: "p1", data: "forged" }],
+    ] as const) send({ id, method, params });
+  });
+  await f.client.call(snapshot);
+  expect(await f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).toMatchObject({ ok: true });
+  for (const id of [901, 902, 903, 904, 905]) expect(f.logs).toContainEqual(expect.objectContaining({ id, error: { message: expect.any(String) } }));
+  expect(f.posts).not.toContainEqual({ type: "executionFolder", id: "p1" });
+});
+
+it("drops a folder lookup that settles after the web part failed and retires that host", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  let finish!: (answer: PilotResult) => void;
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => { ready = resolve; });
+  f.executionFolder.mockImplementation(() => new Promise((resolve) => { finish = resolve; ready(); }));
+  const pending = f.call(TERMINAL_PLUGIN, "terminal", open, "frame", TERMINAL_PLUGIN);
+  await started;
+  const failed = f.client.request({ type: "plugins.failed", name: TERMINAL_PLUGIN, message: "disabled" });
+  finish({ ok: true, value: { folder: f.folder } });
+  expect(await pending).toMatchObject({ ok: false });
+  expect(await failed).toMatchObject({ ok: true });
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+
+it("does not open a local PTY from the SSH machine's view", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await f.client.request({
+    type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "ssh" }, from: "frame",
+  }, undefined, { plugin: V5_MACHINES })).toMatchObject({ ok: true });
+  expect(await f.call(TERMINAL_PLUGIN, "terminal", open, "frame", TERMINAL_PLUGIN)).toMatchObject({
+    ok: false, error: { code: "forbidden", message: expect.stringContaining("this machine") },
+  });
+  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+});
+
+it("updates an open Pin Area task card when a real bot reply names it", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const made = await f.call(PIN_AREA_PLUGIN, "pinMessage", { botId: "p1", text: "Follow this task" }, "chat");
+  if (!made.ok) throw new Error(made.error.message);
+  const { id } = (made.result as { result: { id: string } }).result;
+  const updated = new Promise<unknown>((resolve) => f.onEvent((event) => {
+    if (event.type === "chat.pluginData" && event.plugin === PIN_AREA_PLUGIN) resolve(event.data);
+  }));
+  f.newMessages([{ id: 1, role: "coordinator", text: `<pin-card id="${id}" state="wait">Waiting for review</pin-card>` }]);
+  expect(await updated).toMatchObject({ pins: [expect.objectContaining({ id, state: "wait", status: "Waiting for review" })] });
+});
+
+it("acknowledges a Core-accepted send across a machine switch without delivering local plugin events", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const accepted = deferred<PilotResult>();
+  f.send.mockReturnValueOnce(accepted.promise);
+  const sending = sendChat(f, "hello");
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledOnce());
+  await f.use("ssh");
+  const logStart = f.logs.length;
+  accepted.resolve({ ok: true, value: { id: 1 } });
+  expect(await sending).toMatchObject({ ok: true });
+  expect(f.logs.slice(logStart)).toEqual([]);
+});
+
+it("sends the original valid text when Pin Area's briefing would exceed the Core limit", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await pin(f)).toMatchObject({ ok: true });
+  await expect(sendChat(f, "short")).resolves.toMatchObject({ ok: true });
+  const short = f.posts.find((input) => input.type === "send");
+  expect(short?.text).toContain("〔Pin 區現況〕");
+  expect(short?.text).toContain("<pin-card");
+  expect(short?.text).toContain("<pin-say");
+  if (!short) throw new Error("The short message did not reach Core.");
+  f.newMessages([{ id: 1, role: "user", text: short.text }]);
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "message.updated", message: expect.objectContaining({
+      role: "user", text: "short",
+    }),
+  })));
+  const text = "y".repeat(8_192);
+  await expect(sendChat(f, text)).resolves.toMatchObject({ ok: true });
+  expect(f.posts).toContainEqual(expect.objectContaining({ type: "send", text }));
+});
+
+it("rejects a valid host folder RPC in an SSH view before it can post to Core", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: true });
+  const host = f.hosts.get(TERMINAL_PLUGIN)!;
+  await f.use("ssh");
+  host.inject({ id: 910, method: "bots.folder", params: { plugin: host.spec.name, code: host.spec.fingerprint, bot: "p1" } });
+  await vi.waitFor(() => expect(f.logs).toContainEqual({ id: 910, error: { message: expect.stringContaining("authorized") } }));
+  expect(f.executionFolder).not.toHaveBeenCalled();
+});
+
+it("denies a manifest capability absent from the adapter grant", async () => {
+  const f = setup();
+  const path = join(f.shipped, PIN_AREA_PLUGIN, "package.json");
+  const manifest = JSON.parse(readFileSync(path, "utf8"));
+  manifest.ccb.permissions.push("exec");
+  writeFileSync(path, JSON.stringify(manifest));
+  await f.client.call(snapshot);
+  expect(await f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).toMatchObject({ ok: true });
+  const host = f.hosts.get(PIN_AREA_PLUGIN)!;
+  host.inject({ id: 911, method: "bots.folder", params: { plugin: host.spec.name, code: host.spec.fingerprint, bot: "p1" } });
+  await vi.waitFor(() => expect(f.logs).toContainEqual({ id: 911, error: { message: expect.stringContaining("permission") } }));
+  expect(f.executionFolder).not.toHaveBeenCalled();
+});
+
+it("refuses a symlink at the shipped root even when its plugin entries are regular files", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  renameSync(f.shipped, f.shipped + "-contents");
+  symlinkSync(f.shipped + "-contents", f.shipped);
+  await expect(terminalCall(f)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("shipped plugin directory") } });
+  expect(f.launch).toHaveBeenCalledTimes(1);
+});
+
+it.each(["changed", "revoked"])("never loads the program when its entry is %s before the host is ready", async (how) => {
+  const f = setup();
+  await f.client.call(snapshot);
+  f.state.holdReady = true;
+  const pending = terminalCall(f);
+  await vi.waitFor(() => expect(f.state.ready).toHaveLength(1));
+  if (how === "changed") writeFileSync(join(f.shipped, TERMINAL_PLUGIN, "main.js"), "/* replacement */");
+  else f.state.denied.add(TERMINAL_PLUGIN);
+  f.state.ready[0]!();
+  expect(await pending).toMatchObject({ ok: false });
+  expect(f.hosts.has(TERMINAL_PLUGIN)).toBe(false);
+});
+
+async function crashTerminal(f: ReturnType<typeof setup>) {
+  const host = f.hosts.get(TERMINAL_PLUGIN)!;
+  host.crash();
+  await flush();
+  await vi.advanceTimersByTimeAsync(500);
+}
+
+it("checks the grant before a crash restart", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: true });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    f.state.denied.add(TERMINAL_PLUGIN);
+    await crashTerminal(f);
+    expect(f.launch).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("disables a host that crashes three times in ten minutes", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: true });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    for (let number = 0; number < 3; number += 1) await crashTerminal(f);
+    expect(f.launch).toHaveBeenCalledTimes(4);
+    expect(f.programs().status(TERMINAL_PLUGIN)).toMatchObject({ problem: expect.stringContaining("disabled") });
+  } finally { vi.useRealTimers(); }
+});
+
+it("only emits for the local host's own plugin, a known bot and an in-budget payload", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: true });
+  const host = f.hosts.get(TERMINAL_PLUGIN)!;
+  const emit = (name: string, fields: Record<string, unknown>) =>
+    host.inject({ method: "ui.emit", params: { plugin: TERMINAL_PLUGIN, botId: "p1", name, data: name, ...fields } });
+  emit("valid", {});
+  expect(f.seen).toContainEqual(expect.objectContaining({ type: "plugins.emit", plugin: TERMINAL_PLUGIN, name: "valid" }));
+  emit("wrong-owner", { plugin: PIN_AREA_PLUGIN });
+  emit("unknown-bot", { botId: "absent" });
+  emit("too-large", { data: "界".repeat(333_334) });
+  await f.use("ssh");
+  emit("ssh-view", {});
+  expect(f.seen.filter((event) => event.type === "plugins.emit")).toEqual([
+    { type: "plugins.emit", plugin: TERMINAL_PLUGIN, name: "valid", forBot: "p1", data: "valid" },
+  ]);
+});
+
+it("discards a web reply delivered after switching away and back to the same bot id", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const held = f.hold("web");
+  const pending = terminalCall(f, { type: "font" });
+  const reply = await held;
+  await f.use("ssh");
+  await f.use("local");
+  reply("stale");
+  expect(await pending).toMatchObject({ ok: false, error: { code: "conflict" } });
+});
+
+it("checks authorization after waiting for load, before writing the web call", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  f.state.holdReady = true;
+  const pending = terminalCall(f, { type: "font" });
+  await vi.waitFor(() => expect(f.state.ready).toHaveLength(1));
+  await f.use("ssh");
+  f.state.ready[0]!();
+  expect(await pending).toMatchObject({ ok: false });
+  expect(f.hosts.has(TERMINAL_PLUGIN)).toBe(true);
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "web" }));
+});
+
+it("withholds a folder from a running plugin when its bot was removed while Core looked it up", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: true });
+  const host = f.hosts.get(TERMINAL_PLUGIN)!;
+  const folder = deferred<PilotResult>();
+  const started = deferred();
+  f.executionFolder.mockImplementationOnce(() => { started.resolve(); return folder.promise; });
+  host.inject({ id: 912, method: "bots.folder", params: { plugin: host.spec.name, code: host.spec.fingerprint, bot: "p1" } });
+  await started.promise;
+  await f.remove();
+  folder.resolve({ ok: true, value: { folder: f.folder } });
+  await vi.waitFor(() => expect(f.logs).toContainEqual({ id: 912, result: null }));
+});
+
+it("does not show local plugin data on SSH or clear it when the SSH bot is removed", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await pin(f)).toMatchObject({ ok: true });
+  const before = (await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN];
+  expect(before).toMatchObject({ pins: [expect.objectContaining({ title: "Keep this task" })] });
+  await f.use("ssh");
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toBeUndefined();
+  await f.remove();
+  f.state.projectPresent = true;
+  await f.use("local");
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toEqual(before);
+});
+
+it("terminates an already open PTY and clears Pin Area data when their web parts fail", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await terminalCall(f)).toMatchObject({ ok: true });
+  expect(await pin(f)).toMatchObject({ ok: true });
+  expect(f.pty.kill).not.toHaveBeenCalled();
+  for (const name of [TERMINAL_PLUGIN, PIN_AREA_PLUGIN]) {
+    await expect(f.client.request({ type: "plugins.failed", name, message: "disabled" })).resolves.toMatchObject({ ok: true });
+    expect(f.hosts.get(name)?.terminate).toHaveBeenCalledOnce();
+  }
+  expect(f.pty.kill).toHaveBeenCalledOnce();
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toBeUndefined();
+});
+
+it("rejects authorized chat plugin data larger than one MB before publishing it", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  expect(await f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).toMatchObject({ ok: true });
+  const before = (await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN];
+  const host = f.hosts.get(PIN_AREA_PLUGIN)!;
+  host.inject({ id: 913, method: "chat.setData", params: {
+    plugin: host.spec.name, code: host.spec.fingerprint, bot: "p1", data: "界".repeat(350_000),
+  } });
+  await vi.waitFor(() => expect(f.logs).toContainEqual({ id: 913, error: { message: expect.stringContaining("1 MB") } }));
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toEqual(before);
+});
+
+it("does not post a send after its bot track changed while the plugin rewrote the text", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const held = f.hold("beforeSend");
+  const pending = sendChat(f, "hello");
+  const reply = await held;
+  await f.use("ssh");
+  await f.use("local");
+  reply({ text: "rewrite" });
+  expect(await pending).toMatchObject({ ok: false, error: { code: "not_found" } });
+  expect(f.send).not.toHaveBeenCalled();
+});
+
+it("ignores the outcome of a beforeSend hook revoked during the call", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const held = f.hold("beforeSend");
+  const pending = sendChat(f, "hello");
+  const reply = await held;
+  f.state.denied.add(PIN_AREA_PLUGIN);
+  reply({ cancel: true, by: PIN_AREA_PLUGIN });
+  expect(await pending).toMatchObject({ ok: true });
+  expect(f.posts).toContainEqual(expect.objectContaining({ type: "send", text: "hello" }));
+});
+
+it("never delivers events or reply tags from SSH to a running local program", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  await f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat");
+  const programs = f.programs();
+  const bot = { id: "p1", role: "bot", name: "Project", awake: true } as const;
+  const tell = () => {
+    programs.event("turnStarted", { botId: "p1" });
+    programs.replyTags(bot, '<pin-card id="work" state="wait" title="Local task">Wait</pin-card>');
+  };
+  const logStart = f.logs.length;
+  tell();
+  await flush();
+  expect(f.logs.slice(logStart)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ method: "event" }), expect.objectContaining({ method: "replyTag" }),
+  ]));
+  await f.use("ssh");
+  const sshStart = f.logs.length;
+  tell();
+  await flush();
+  expect(f.logs.slice(sshStart)).not.toContainEqual(expect.objectContaining({ method: "event" }));
+  expect(f.logs.slice(sshStart)).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
+});
+
+it("queues Pin Area replies during startup and strips markup while keeping the answer in chat", async () => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  expect(f.state.ready).toHaveLength(1);
+  const content = 'Hi. <pin-card id="work" title="Local task" state="wait">Wait</pin-card> <pin-say id="work">Answer</pin-say>';
+  f.newMessages([{ id: 2, role: "coordinator", text: content }]);
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "message.added", message: expect.objectContaining({ text: "Hi.  Answer" }),
+  })));
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "web" }));
+  f.state.ready[0]!();
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "chat.pluginData", plugin: PIN_AREA_PLUGIN, data: expect.objectContaining({
+      pins: expect.arrayContaining([expect.objectContaining({ title: "Local task", state: "wait" })]),
+    }),
+  })));
+  expect(f.logs).toContainEqual(expect.objectContaining({
+    method: "replyTag", params: expect.objectContaining({ tag: "pin-say", body: "Answer" }),
+  }));
+});
+
+it("waits no longer than the hook budget for a host that never becomes ready, then sends subsequent messages immediately", async () => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const pending = sendChat(f, "first");
+    const done = vi.fn();
+    void pending.then(done);
+    await vi.advanceTimersByTimeAsync(5_020);
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(f.programs().status(PIN_AREA_PLUGIN)?.problem).toContain("did not load in time");
+    const next = sendChat(f, "second");
+    const nextDone = vi.fn();
+    void next.then(nextDone);
+    await flush();
+    expect(nextDone).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["first", "second"]);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(["RPC error", "activation failure"])("retires a host on %s and passes messages through", async (failure) => {
+  const f = setup();
+  f.state.intercept = (message, inject) => {
+    if (message.method !== "load") return false;
+    const id = message.id;
+    inject(failure === "RPC error"
+      ? { id, error: { message: "load broke" } }
+      : { id, result: { failed: [{ name: PIN_AREA_PLUGIN, message: "activation broke" }] } });
+    return true;
+  };
+  await f.client.call(snapshot);
+  await vi.waitFor(() => expect(f.hosts.get(PIN_AREA_PLUGIN)?.terminate).toHaveBeenCalledOnce());
+  expect(f.programs().status(PIN_AREA_PLUGIN)?.problem).toContain("disabled");
+  await expect(sendChat(f, "one")).resolves.toMatchObject({ ok: true });
+  await expect(sendChat(f, "two")).resolves.toMatchObject({ ok: true });
+  expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["one", "two"]);
+});
+
+it("never dispatches a beforeSend hook for a track switched away while the host was loading", async () => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  const pending = sendChat(f, "@card answer");
+  await flush();
+  await f.use("ssh");
+  await f.use("local");
+  f.state.ready[0]!();
+  await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "not_found" } });
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
+  expect(f.send).not.toHaveBeenCalled();
+});
+
+it.each(["ssh", "switched back", "revoked", "removed"] as const)("rechecks queued reply actions when %s before registration", async (how) => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  const programs = f.programs();
+  const bot = { id: "p1", role: "bot", name: "Project", awake: true } as const;
+  programs.event("messagePosted", { botId: "p1", role: "bot", text: "old queued event", id: "55" });
+  programs.replyTags(bot, '<pin-card id="old" title="Old task" state="wait">Wait</pin-card>');
+  const loaded = f.hold("load");
+  f.state.ready[0]!();
+  const finish = await loaded;
+  if (how === "ssh" || how === "switched back") await f.use("ssh");
+  if (how === "switched back") await f.use("local");
+  if (how === "revoked") f.state.denied.add(PIN_AREA_PLUGIN);
+  if (how === "removed") await f.remove();
+  const host = f.hosts.get(PIN_AREA_PLUGIN)!;
+  host.inject({ method: "registered", params: { events: ["messagePosted"] } });
+  finish({ failed: [] });
+  await flush();
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
+  if (how !== "removed") expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "event", params: expect.objectContaining({ name: "messagePosted" }) }));
+});
+
+it.each(["accepted", "refused", "link pending"] as const)("won't write or emit follow-ups for a %s send after switching machines", async (stage) => {
+  const f = setup();
+  f.newMessages([{ id: 1, role: "user", text: "prior message" }]);
+  await f.client.call(snapshot);
+  const sendResult = deferred<PilotResult>();
+  const linkResult = deferred<PilotResult>();
+  if (stage === "link pending") {
+    f.send.mockResolvedValueOnce({ ok: true, value: { id: 2 } });
+    f.link.mockReturnValueOnce(linkResult.promise);
+  } else f.send.mockReturnValueOnce(sendResult.promise);
+  const pending = f.client.request({ type: "chat.send", botId: "p1", text: "reply", replyTo: "1" });
+  await vi.waitFor(() => expect(stage === "link pending" ? f.link : f.send).toHaveBeenCalledOnce());
+  await f.use("ssh");
+  const eventStart = f.seen.length;
+  const postStart = f.posts.length;
+  if (stage === "link pending") linkResult.resolve({ ok: false, status: 503 });
+  else sendResult.resolve(stage === "refused" ? { ok: false, status: 503 } : { ok: true, value: { id: 2 } });
+  expect(await pending).toMatchObject({ ok: stage !== "refused" });
+  await flush();
+  expect(f.posts.slice(postStart)).not.toContainEqual(expect.objectContaining({ type: "messageMeta" }));
+  expect(f.posts.slice(postStart)).not.toContainEqual(expect.objectContaining({ type: "snapshot" }));
+  expect(f.seen.slice(eventStart).filter((event) => event.type === "message.removed" || event.type === "message.updated")).toEqual([]);
+});
+
+it("sends unchanged text for an empty Pin Area and falls back from unsafe plugin rewrites", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  await expect(sendChat(f, "no pins")).resolves.toMatchObject({ ok: true });
+  const held = f.hold("beforeSend");
+  const waiting = sendChat(f, "safe original");
+  const done = await held;
+  done({ text: "bad\0rewrite" });
+  await expect(waiting).resolves.toMatchObject({ ok: true });
+  expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["no pins", "safe original"]);
+});
+
+it("uses visible text for stored and optimistic reply previews", async () => {
+  const f = setup();
+  f.newMessages([
+    { id: 1, role: "user", text: "user words\n\n〔Pin 區現況〕\nprivate briefing" },
+    { id: 2, role: "coordinator", text: '<pin-say id="p-0001">answer words</pin-say>', meta: { replyTo: { version: 1, value: 1 } } },
+  ]);
+  const chat = await f.client.call(snapshot);
+  expect(chat.chat?.messages).toContainEqual(expect.objectContaining({ id: "2", text: "answer words", replyPreview: "user words" }));
+  await f.client.request({ type: "chat.send", botId: "p1", text: "follow-up", replyTo: "2" });
+  expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "message.added", message: expect.objectContaining({ text: "follow-up", replyPreview: "answer words" }),
+  }));
+});
+
+it("removes the streaming bubble when the settled reply contains only pin actions", async () => {
+  const f = setup();
+  const user = { id: 1, role: "user", text: "hello" } as const;
+  const tag = '<pin-card id="work" title="Task" state="wait">Waiting</pin-card>';
+  f.newMessages([user], { halted: false, live: { messageId: 1, text: tag, cancelling: false }, recent: [{ messageId: 1, status: "running" }] });
+  const start = await f.client.call(snapshot);
+  const id = start.chat?.running?.messageId;
+  expect(id).toBeTruthy();
+  f.newMessages([user, { id: 2, role: "coordinator", text: tag }], { halted: false, recent: [{ messageId: 1, status: "completed" }] });
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "message.removed", messageId: id })));
+  expect((await f.client.call(snapshot)).chat?.messages.some((message) => message.id === id)).toBe(false);
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "chat.pluginData", plugin: PIN_AREA_PLUGIN })));
+});
+
+it("recognizes the briefing the bundled Pin Area plugin appends without stripping a bare marker", () => {
+  const original = "User text";
+  const rewritten = PinArea.withBriefing(original, PinArea.BRIEF + "\nCard state");
+  expect(hasBriefing(rewritten)).toBe(true);
+  expect(stripBriefing(rewritten)).toBe(original);
+  for (const text of [original, original + " " + PinArea.BRIEF, rewritten]) {
+    expect(hasBriefing(text)).toBe(PinArea.hasBriefing(text));
+    expect(stripBriefing(text)).toBe(PinArea.stripBriefing(text));
+  }
+});
+
+it("includes seeded pins published after the mirror chat is built and before the first snapshot", async () => {
+  const staging = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-pin-seed-")));
+  cleanups.push(() => rmSync(staging, { recursive: true, force: true }));
+  const profile = join(staging, "profile");
+  mkdirSync(profile);
+  const book = PinArea.readBook(null);
+  expect(PinArea.addPin(book, { origin: "user", title: "Seeded card", status: "kept", state: "wait", source: "user" }, Date.now()))
+    .toMatchObject({ pin: { handle: expect.any(String) } });
+  writeFileSync(join(staging, "staged-pin-area-storage.json"), JSON.stringify({ "pins:old": book, "pins:bots": ["old"] }));
+  seedPinArea(staging, profile, [{ legacyId: "old", projectId: "p1" }]);
+  const f = setup(undefined, {
+    holdReady: true,
+    beforeStart(dataRoot) {
+      const target = join(dataRoot, PIN_AREA_PLUGIN);
+      mkdirSync(target, { recursive: true });
+      cpSync(join(profile, "v5-adapter", "plugin-data", PIN_AREA_PLUGIN, "storage.json"), join(target, "storage.json"));
+    },
+  });
+  await vi.waitFor(() => expect(f.posts).toContainEqual({ type: "snapshot", id: "p1" }));
+  await flush();
+  f.state.ready[0]!();
+  // Wait for both activation and the view re-ask. Their identical publications are deduplicated.
+  const expected = { pins: [expect.objectContaining({ title: "Seeded card" })] };
+  await expect(f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).resolves.toMatchObject({ ok: true, result: { result: expected } });
+  expect(f.seen).not.toContainEqual(expect.objectContaining({ type: "chat.pluginData" }));
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toMatchObject(expected);
+});

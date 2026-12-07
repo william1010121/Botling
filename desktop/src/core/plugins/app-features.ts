@@ -12,6 +12,9 @@
 // `ccb.call`, `ccb.panels`, and the kernel service `composer.insertQuote` (the board shows that one as an arrow).
 // Pure: no imports, so a test and the renderer-free core read it the same way.
 
+export const TERMINAL_PLUGIN = "botling.terminal";
+export const PIN_AREA_PLUGIN = "botling.pin-area";
+
 export type FeatureSide = "host" | "web";
 
 export interface FeatureArea {
@@ -141,7 +144,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
     "api.bots.list", "api.bots.send", "api.notes.outline", "api.notes.read", "api.notes.write",
   ],
   "botling.orchestration": [],
-  "botling.pin-area": [
+  [PIN_AREA_PLUGIN]: [
     "api.chat.messages", "api.chat.setData", "api.engines.cli", "api.hooks.beforeSend", "api.replyTags.on", "api.workspace.bots", "api.workspace.waiting",
     "ccb.composer.chips", "ccb.composer.mentionSource", "ccb.composer.view", "ccb.messages.afterRender", "ccb.messages.userText",
     "ccb.page.language", "ccb.page.onState", "ccb.page.openChat", "ccb.page.slots",
@@ -150,7 +153,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   "botling.routines": [
     "api.routines.change", "api.routines.list",
   ],
-  "botling.terminal": [
+  [TERMINAL_PLUGIN]: [
     "api.bots.folder",
   ],
   "botling.usage": [

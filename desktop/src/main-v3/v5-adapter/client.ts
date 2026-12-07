@@ -1,14 +1,8 @@
-// The v3 window's client to Core v5 (plan §3.2): the same public face as `ServerClient` (botlingd), so main.ts picks one
-// at start-up and the renderer, the chat page and the preload stay exactly as they are. Inside, contract commands become
-// Core v5 HTTP calls over its Unix socket (`PilotSocket`, through `pilotConnections`), and Core v5's change notices become
-// contract events: each `changed{projectIds}` (merged for 50 ms) re-reads those projects' snapshots and `sync.ts` turns
-// the differences into events, numbered under one epoch and checked by `mirror.ts`. Live frames (`/api/events?live=1`)
-// stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`). The plugin list (`PluginsBridge`,
-// read at start, on Core v5's `plugins` notice and for `plugins.list`) and the project and local settings commands
-// (`SettingsBridgeHost`, one per client) are wired here too, and Core v5's own features as virtual plugins (`v5-exclusives.ts`:
-// Event Center, surfaces, hot update, machines), whose frames alone may act in their names (`via`). Core v5's `html_render`
-// attachments reach the chat through v3's own card slot (`html-renders.ts`): the snapshot's component list carries the one
-// card that draws them, and their documents are read before a snapshot is applied.
+// The v3 window's client to Core v5 (plan §3.2), with the same public interface as ServerClient.
+// Contract commands use PilotSocket over the Unix socket. BotTrack turns refreshed Core snapshots
+// into contract events and applies live SSE frames between snapshots. Mirror checks and numbers events.
+// SettingsBridgeHost handles local settings. PluginsBridge, PluginCompat and PluginPrograms expose plugins.
+// Virtual plugin frames use the request owner (via). HtmlRenderStore keeps Core v5 document cards.
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
@@ -32,11 +26,13 @@ import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, HtmlRenderStore } from "./html
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
+import { notifyProgram, presentProgramEvent, presentProgramMessage, ProgramData, programBot } from "./plugin-data";
+import type { PluginPrograms, ProgramMethod, ProgramWorld } from "./plugin-programs";
 import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
-import { BotTrack, type SyncHost } from "./sync";
+import { BotTrack, hidesProgramMessage, type SyncHost } from "./sync";
 import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
 /** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
@@ -94,7 +90,8 @@ export interface V5CoreClientOptions {
   /** The plugin list carries Core v5's own features as virtual plugins (`createV5CoreClient` sets it; tests of other parts leave it out). */
   virtualPlugins?: boolean;
   /** Serves the v3 built-ins' web parts (`plugin-compat.ts`), told `changed` when one failed in the page; absent: none are served. */
-  compat?: (changed: () => void) => PluginCompat;
+  compat?: (changed: () => void, program: PluginPrograms["status"]) => PluginCompat;
+  programs?: (world: ProgramWorld, methods: Map<string, ProgramMethod>) => PluginPrograms;
 }
 
 const NO_BUILTINS: BuiltinScan = { plugins: [], broken: [] };
@@ -133,6 +130,8 @@ export class V5CoreClient implements CoreClientLike {
   private readonly routineBots = new Map<string, { told: string; running: boolean; again: boolean }>();
   private readonly plugins: PluginsBridge;
   private readonly exclusives: V5Exclusives;
+  private readonly programs: PluginPrograms | undefined;
+  private readonly programData: ProgramData;
   private readonly compat: PluginCompat | null;
   /** Core v5 offers surfaces and the Event Center on the machine on screen (its `ready{surfaces}`). */
   private surfacesOn = false;
@@ -140,7 +139,6 @@ export class V5CoreClient implements CoreClientLike {
   private generation = 0;
   /** The machine on screen when it is not the local one (its bots' rows carry it, `BotView.machine`). */
   private onScreen: { id: string; label: string } | null = null;
-  /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
   private readonly settingsHost: SettingsBridgeHost;
   /** `html_render` documents of the machine on screen, for every bot's track. */
   private readonly renders: HtmlRenderStore;
@@ -153,8 +151,15 @@ export class V5CoreClient implements CoreClientLike {
     }, options.audit);
     this.mirror = new Mirror({ emit: options.onEvent, audit: options.audit, ...(options.newEpoch ? { newEpoch: options.newEpoch } : {}) });
     this.sync = {
-      emit: (event) => { this.mirror.emit(this.withMachine(event)); },
-      setChat: (botId, chat) => this.mirror.setChat(botId, chat),
+      emit: (event) => {
+        const shown = this.programs ? presentProgramEvent(this.programs, event) : event;
+        if ((!shown || this.mirror.emit(this.withMachine(shown))) && this.programs) notifyProgram(this.programs, event, (id) => this.tracks.get(id));
+      },
+      setChat: (botId, chat) => this.mirror.setChat(botId, this.onScreen || !this.programs ? chat : {
+        ...chat, messages: chat.messages.flatMap((raw) => { const shown = this.sync.presentMessage!(raw); return hidesProgramMessage(raw, shown) ? [] : [shown]; }),
+        pluginData: this.programData.view(botId),
+      }),
+      presentMessage: (message) => this.programs ? presentProgramMessage(this.programs, message) : message,
       chat: (botId) => this.mirror.chats.get(botId),
       shown: () => this.shown,
       now: () => new Date(this.clock.now()).toISOString(),
@@ -181,7 +186,16 @@ export class V5CoreClient implements CoreClientLike {
       changed: () => { if (!this.stopped) this.plugins.extended(); },
       audit: options.audit,
     });
-    this.compat = options.compat?.(() => { if (!this.stopped) void this.readPlugins(); }) ?? null;
+    const changed = () => { if (!this.stopped) void this.readPlugins(); };
+    this.programData = new ProgramData({
+      track: (id) => this.tracks.get(id), tracks: () => this.tracks.values(), chat: this.sync.chat, post: (input) => this.post(input), emit: tell,
+    });
+    this.programs = options.programs?.({
+      active: () => !this.stopped && this.connection !== null && this.onScreen === null,
+      serves: (name) => this.compat?.serves(name) === true, hasBot: (id) => this.tracks.has(id),
+      emit: tell, changed, generation: () => this.generation,
+    }, this.programData.methods());
+    this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null) ?? null;
     const compat = this.compat;
     this.plugins = new PluginsBridge({
       post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell,
@@ -230,6 +244,7 @@ export class V5CoreClient implements CoreClientLike {
     if (this.noticeTimer !== undefined) this.clock.clearTimeout(this.noticeTimer);
     const connection = this.connection;
     this.connection = null;
+    try { await this.programs?.stop(); } catch (error) { this.options.audit(`Desktop plugin host did not stop cleanly: ${errorText(error)}`); }
     try { await connection?.close(); } catch (error) { this.options.audit(`Core v5 connection did not close cleanly: ${errorText(error)}`); }
   }
 
@@ -243,7 +258,15 @@ export class V5CoreClient implements CoreClientLike {
     if (this.stopped || !this.connection) return errorResponse(id, { code: "core_unavailable", message: "Core v5 is not connected." });
     let answer: Answer;
     try {
-      answer = cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd);
+      if (cmd.type === "plugins.failed" && this.programs && this.onScreen === null && this.compat?.serves(cmd.name)) {
+        this.compat.failed(cmd.name, cmd.message);
+        this.programData.revoke(cmd.name);
+        await this.programs.revoke(cmd.name);
+      }
+      const owner = cmd.type === "plugins.command" && cmd.name === undefined ? this.compat?.owner(cmd.id) : null;
+      const program = cmd.type === "plugins.call" || cmd.type === "plugins.command"
+        ? await this.programs?.call(owner ? { ...cmd, name: owner } : cmd, via?.plugin) : null;
+      answer = program ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));
     } catch (error) {
       const wire = (error as { wire?: WireError }).wire;
       answer = { ok: false, error: wire ?? { code: "core_unavailable", message: errorText(error).slice(0, 2_000) } };
@@ -419,6 +442,10 @@ export class V5CoreClient implements CoreClientLike {
         }
       },
       readFile: (path, limit) => readPicked(path, limit),
+      ...(this.programs ? {
+        beforeSend: (track: BotTrack, text: string) => this.programs!.beforeSend(programBot(track), text),
+        sent: (data: { botId: string; text: string; id: string }) => this.programs!.event("messagePosted", { role: "user", ...data }),
+      } : {}),
       watchRoutines: (botId, view) => {
         const state = this.routineBots.get(botId);
         if (state) state.told = JSON.stringify(view);
@@ -431,7 +458,6 @@ export class V5CoreClient implements CoreClientLike {
     };
     return answerCommand(cmd, host);
   }
-
   private async snapshot(botId?: string): Promise<Answer> {
     if (!this.everReady && !(await this.whenReady(this.options.firstReadyWaitMs ?? 15_000))) {
       return { ok: false, error: { code: "core_unavailable", message: "Core v5 is not connected." } };
@@ -447,9 +473,10 @@ export class V5CoreClient implements CoreClientLike {
       this.mirror.setBots([...this.tracks.values()].map((track) => { track.markTold(); return this.machineRow(track.view()); }));
     }
     const chat = id !== undefined ? this.mirror.chats.get(id) : undefined;
+    const view = chat && !this.onScreen && this.programs ? { ...chat, pluginData: this.programData.view(chat.botId) } : chat;
     const result: ResultOf<"chat.snapshot"> = {
       epoch: this.mirror.epoch, seq: this.mirror.seq, bots: this.mirror.bots, imported: null,
-      chat: chat ? chatSnapshot(chat) : null, components: { [HTML_RENDER_COMPONENT]: HTML_RENDER_INFO }, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
+      chat: view ? chatSnapshot(view) : null, components: { [HTML_RENDER_COMPONENT]: HTML_RENDER_INFO }, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
     };
     return { ok: true, result };
   }
@@ -595,6 +622,7 @@ export class V5CoreClient implements CoreClientLike {
     const projects = await this.readProjects();
     if (!projects || generation !== this.generation) return;
     for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders));
+    this.programs?.start();
     const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
     await runLimited(first, 4, (id) => this.refreshBot(id));
     // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
@@ -633,6 +661,10 @@ export class V5CoreClient implements CoreClientLike {
     }
     for (const id of [...this.tracks.keys()]) {
       if (seen.has(id)) continue;
+      if (this.onScreen === null && this.programs) {
+        this.programs.event("botRemoved", { botId: id });
+        this.programData.drop(id);
+      }
       this.tracks.delete(id);
       this.exclusives.setTabs(id, null);
       if (this.mirror.served) this.mirror.emit({ type: "bot.removed", botId: id });
@@ -742,6 +774,7 @@ function chatSnapshot(chat: ChatView): ChatSnapshot {
     botId: chat.botId, messages: chat.messages, running: chat.running, live: chat.live,
     runs: (chat.runs ?? []).map((run) => ({ turnId: run.turnId, messageId: run.messageId, live: run.live, ...(run.head ? { head: run.head } : {}) })),
     heads: null,
+    ...(chat.pluginData ? { pluginData: chat.pluginData } : {}),
     ...(chat.history ? { history: chat.history } : {}),
   };
 }

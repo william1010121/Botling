@@ -187,6 +187,24 @@ function withoutPluginTags(words: string, tags: readonly string[]): string {
   return trimAll(out);
 }
 
+/** Project just the admitted plugin tags, keeping any other markup for the caller. */
+export function stripPluginTags(reply: string, tags: readonly string[]): string {
+  const own = tags.filter(tagName);
+  if (!own.length) return reply;
+  const mask = masked(reply);
+  const matches = hits(declaredTag(own), mask);
+  let text = reply;
+  for (const hit of matches.reverse()) {
+    const name = group(reply, hit, 0);
+    const opened = hit.spans[1] ? mask.indexOf(">", hit.spans[1][1]) + 1 : 0;
+    const end = hit.index + hit.length;
+    const body = BODY_STAYS_TAGS.includes(name) && hit.spans[2]
+      ? withoutPluginTags(reply.slice(opened, end - `</${name}>`.length), own) : "";
+    text = text.slice(0, hit.index) + body + text.slice(end);
+  }
+  return matches.length ? trimAll(text) : reply;
+}
+
 /** `ReplyParser.parseAll`. */
 export function parseReply(reply: string, tags: readonly string[] = declaredTags): Parsed {
   let text = reply;

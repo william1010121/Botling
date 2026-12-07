@@ -7,8 +7,8 @@
 // itself opened with O_NOFOLLOW | O_NONBLOCK and checked on the open descriptor; once it is open, every folder on the way
 // must still be the one lstat saw and its real path must lie inside the plugin folder's), a size cap per kind, and the
 // plugin folder must still be the one first seen once the read is done.
-// A program part (`ccb.host`) does not run on Core v5 (no v3-compatible plugin host yet): `plugins.call` / `plugins.command`
-// and the other host-only requests of such a plugin answer `forbidden` saying so, never a silent drop; a plugin with no
+// The desktop plugin host handles supported program parts before these commands reach this module. The other
+// host-only requests answer `forbidden`; a plugin with no
 // program part answers `not_found`. The one exception is by capability: a built-in that declares the `routines` permission
 // (what v3's Plugin API asks before `routines.list` / `routines.change`) has its frame's `list` / `change` answered by the
 // adapter's own routines commands (`route`), as its program part would have forwarded them. A web part that throws in the page (`plugins.failed`) is not served again until the
@@ -20,7 +20,7 @@ import { BotId, type Command, type PluginsView, type WebPluginSpecView } from ".
 import { PluginName } from "../../contract/views-settings";
 import { commandSurfaces } from "../../core/plugins/commands";
 import { ofKind, type Contribution, type FolderView } from "../../core/plugins/contributions";
-import { readManifest } from "../../core/plugins/manifest";
+import { readManifest, type JSONValue } from "../../core/plugins/manifest";
 import { viewSurfaces } from "../../core/plugins/views";
 import { errorText } from "../../core/error-text";
 import { fail, ok, type Answer } from "./answer";
@@ -38,7 +38,7 @@ const FILE_TYPES = new Map<string, string>([
 ]);
 
 const HOST_ONLY = (name: string, what: string) =>
-  `${what}: host-only API of ${JSON.stringify(name)}. Its program part needs the v3-compatible plugin host, which Core v5 does not run, so it is not answered here.`;
+  `${what}: host-only API of ${JSON.stringify(name)}. Its program part needs the v3-compatible plugin host, and this operation is unavailable on Core v5.`;
 const NO_HOST = (name: string, what: string) => `${what}: ${JSON.stringify(name)} has no program part to answer it.`;
 export const HOST_ONLY_FAILURE = "Its web part runs in this window, but its program part needs the v3-compatible plugin host, which Core v5 does not run: its host-only calls answer an error.";
 export const HOST_CALLS_NOTE = "v3 web part: served in this window; calls to its v3 program part answer an error (Core v5's counterpart runs the rest).";
@@ -184,6 +184,7 @@ export function safeFolder(root: string): FolderView {
 export interface CompatPlugin {
   name: string;
   version: string;
+  host: string | null;
   hasHost: boolean;
   /** What its manifest asks to do (`ccb.permissions`). */
   permissions: string[];
@@ -191,7 +192,7 @@ export interface CompatPlugin {
   web: string[] | null;
   /** Its stylesheets as the manifest names them (each inside the folder). */
   styles: string[];
-  settings: Record<string, unknown>;
+  settings: Record<string, JSONValue>;
   commands: { id: string; title: string; key?: string }[];
   contributions: Contribution[];
 }
@@ -211,7 +212,7 @@ export function readCompatPlugin(dir: string, name: string): CompatPlugin | stri
   if (read.chat !== undefined && web === null) return `Its web part ${JSON.stringify(read.chat)} is not a path inside its folder.`;
   const styles = read.styles.filter((style) => insideParts(style) !== null).slice(0, 20);
   const contributions = read.contributions.filter((entry) => entry.plugin === name);
-  const settings: Record<string, unknown> = {};
+  const settings: CompatPlugin["settings"] = {};
   for (const entry of ofKind(contributions, "setting")) if (!entry.setting.secret) settings[entry.key] = entry.setting.default ?? null;
   const keys = new Map<string, string>();
   for (const entry of ofKind(contributions, "keybinding")) if (!keys.has(entry.command) && entry.key.length <= 40) keys.set(entry.command, entry.key);
@@ -220,7 +221,7 @@ export function readCompatPlugin(dir: string, name: string): CompatPlugin | stri
     return { id: clip(command.id, 200), title: clip(command.title, 200), ...(key ? { key } : {}) };
   });
   return {
-    name, version: clip(read.version, 100), hasHost: read.main !== undefined, permissions: read.capabilities.slice(0, 20), web, styles, settings, commands, contributions,
+    name, version: clip(read.version, 100), host: read.main ?? null, hasHost: read.main !== undefined, permissions: read.capabilities.slice(0, 20), web, styles, settings, commands, contributions,
   };
 }
 
@@ -251,6 +252,8 @@ export interface PluginCompatOptions {
   audit: (entry: string) => void;
   /** A web part failed in the page: the plugin list is read again. */
   changed?: () => void;
+  /** A local shipped program part can answer host requests for this web part. */
+  program?: (name: string) => { problem: string | null; commands: readonly string[] } | null;
 }
 
 type Scanned = { plugin: CompatPlugin; problem: null } | { plugin: null; problem: string };
@@ -308,14 +311,16 @@ export class PluginCompat {
       const failure = this.failures.get(name);
       const plugin = entry.plugin;
       if (!plugin) { rows.set(name, { served: false, problem: entry.problem, hasHost: false, routed: null, panels: [], commands: [] }); continue; }
+      const program = this.options.program?.(name);
       const views = ofKind(plugin.contributions, "view").filter((view) => view.id.length <= 100);
       rows.set(name, {
         served: failure === undefined,
-        problem: failure === undefined ? null : clip(`Its web part failed in the chat page and is off until the window restarts: ${failure}`, 2_000),
+        problem: failure === undefined ? program?.problem ?? null : clip(`Its web part failed in the chat page and is off until the window restarts: ${failure}`, 2_000),
         hasHost: plugin.hasHost,
-        routed: plugin.hasHost && plugin.permissions.includes(ROUTINES_PERMISSION) ? ROUTED_NOTE : null,
+        routed: program && !program.problem ? "Its program part runs in the desktop plugin host."
+          : plugin.hasHost && plugin.permissions.includes(ROUTINES_PERMISSION) ? ROUTED_NOTE : null,
         panels: failure === undefined ? views.slice(0, 20).map((view) => ({ id: view.id, title: clip(view.title, 200) })) : [],
-        commands: plugin.commands.map((command) => ({ id: command.id, title: command.title, registered: false })),
+        commands: plugin.commands.map((command) => ({ id: command.id, title: command.title, registered: program?.commands.includes(command.id) ?? false })),
       });
       if (failure === undefined) contributions.push(...plugin.contributions);
     }

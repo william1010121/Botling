@@ -122,7 +122,7 @@ async function runDaemon(databasePath: string, socketPath: string,
   })
   tools.set('app_routines', routineTool(routines))
   const app = createApp(database.db, workers, changes, access, plugins, coordinator,
-    sshUnix && port === null, routines, broker, surfaces)
+    sshUnix && port === null, routines, broker, surfaces, cwd)
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
