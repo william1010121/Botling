@@ -105,6 +105,8 @@ let directory: () => NoteBot[] = () => [];
 /** Where the bots are (server.ts). */
 export function setNoteBots(list: () => NoteBot[]): void { directory = list; }
 
+export class NoteFileMode extends Error {}
+
 export interface NoteToolContext { botId: string; caller: ToolCaller; readOnly?: boolean; bots?: () => NoteBot[]; service?: NoteService }
 
 const str = (args: Record<string, unknown>, key: string, required = false): string | undefined => {
@@ -170,7 +172,7 @@ export function runNoteTool(name: NoteToolName, args: Record<string, unknown>, c
   const note = open(target);
   const all = name === "app_note_search" && args.bot === "all";
   if (note.mode === "file" && !all) {
-    throw new Error(`${target.id === self.id ? "Your" : `${target.name}'s`} Note is kept as a plain file (${note.modeReason ?? "not moved into its database"}), so it has no cell ids: read${target.id === self.id ? " and edit" : ""} ${target.note} directly.`);
+    throw new NoteFileMode(`${target.id === self.id ? "Your" : `${target.name}'s`} Note is kept as a plain file (${note.modeReason ?? "not moved into its database"}), so it has no cell ids: read${target.id === self.id ? " and edit" : ""} ${target.note} directly.`);
   }
   const conflict = note.mode === "db" ? note.sync() : null;
   const kept = conflict ? { conflict_file: conflict, note: "An edit made in note.md was not taken (it changed an older copy of a cell); it is kept in conflict_file. Tell the user." } : {};

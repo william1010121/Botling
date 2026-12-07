@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 const MiB = 1024 * 1024
-const image = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.(?:png|jpe?g|gif|webp|svg)$/i
+const image = /^(?=.{1,201}$)[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|gif|webp|svg)$/i
 
 function directory(path: string) {
   const info = lstatSync(path)

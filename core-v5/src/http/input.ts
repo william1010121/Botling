@@ -28,8 +28,9 @@ export const projectPatchInput = z.strictObject({ name: projectInput.shape.name.
   .refine((input) => Object.keys(input).length > 0)
 
 export const pilotMessageInput = messageInput.extend({
-  ...selection, text: z.string().max(8_192), attachmentIds: z.array(z.uuid()).max(16).optional(),
-}).refine(validChoice).refine(({ text, attachmentIds = [] }) =>
+  ...selection, text: z.string().max(16_384), attachmentIds: z.array(z.uuid()).max(16).optional(),
+}).refine(validChoice).refine(({ text }) => text.length <= 8_192 || /^〔Note 旁註 c-\d{4,}(?: · 追問)?〕/.test(text))
+  .refine(({ text, attachmentIds = [] }) =>
   (text.length > 0 || attachmentIds.length > 0) && new Set(attachmentIds).size === attachmentIds.length)
 export const pilotWorkerInput = workerInput.extend(selection).refine((input) => !input.engine || validChoice(input))
 export const approvalInput = z.strictObject({ kind: z.enum(['reply', 'approve']), prompt: text })

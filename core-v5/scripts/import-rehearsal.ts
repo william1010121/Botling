@@ -25,7 +25,7 @@ const bundle = z.strictObject({
 })
 const MiB = 1024 * 1024
 
-function read(path: string, limit: number, checkParent?: () => void) {
+export function readRehearsalFile(path: string, limit: number, checkParent?: () => void) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const file = fstatSync(fd)
@@ -47,15 +47,15 @@ function read(path: string, limit: number, checkParent?: () => void) {
   } finally { closeSync(fd) }
 }
 
-export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string, notesDir?: string) {
+export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string, { notesDir }: { notesDir?: string } = {}) {
   const importedAt = Date.now()
-  const source = bundle.parse(JSON.parse(read(bundlePath, 128 * MiB).toString('utf8')))
+  const source = bundle.parse(JSON.parse(readRehearsalFile(bundlePath, 128 * MiB).toString('utf8')))
   if (!lstatSync(assetsDir).isDirectory()) throw new Error('Rehearsal asset root must be a real directory')
   const blobs = new Map<string, Buffer>()
   let byteCount = 0
   for (const project of source.projects) for (const message of project.messages) for (const { sha256 } of message.attachments) {
     if (!sha256 || blobs.has(sha256)) continue
-    const bytes = read(join(assetsDir, sha256), 16 * MiB)
+    const bytes = readRehearsalFile(join(assetsDir, sha256), 16 * MiB)
     byteCount += bytes.byteLength
     if (byteCount > 128 * MiB || createHash('sha256').update(bytes).digest('hex') !== sha256) {
       throw new Error('Rehearsal attachment budget or hash check failed')
@@ -88,7 +88,7 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
             }
             return { legacyId: message.id, messageId, sha256: message.attachments.map((asset) => asset.sha256) }
           })
-          const note = notesDir === undefined ? undefined : importNote(notesDir, state, projectId, read)
+          const note = notesDir === undefined ? undefined : importNote(notesDir, state, projectId, readRehearsalFile)
           const routineCount = project.routineBackup &&
             importRoutineBackup(tx, projectId, project.routineBackup, importedAt)
           return { legacyId: project.id, projectId, messageCount: ids.length, waitingCount: project.waitingCount, ids,
@@ -109,5 +109,5 @@ if (import.meta.main) {
     throw new Error('Use import-rehearsal.ts <export.json> <assets-dir> <new-state-dir> [--notes-dir=<staged-notes>]')
   }
   process.umask(0o077)
-  console.log(JSON.stringify(importRehearsal(input, assets, target, notesDir), null, 2))
+  console.log(JSON.stringify(importRehearsal(input, assets, target, { notesDir }), null, 2))
 }

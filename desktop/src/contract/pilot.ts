@@ -1,4 +1,4 @@
-import type { NoteEvent } from "./pilot-note";
+import { NOTE_ASK_MAX, NOTE_ASK_PREFIX, type NoteEvent } from "./pilot-note";
 import { z } from "zod";
 
 // The pilot refuses text SQLite cannot round-trip without changing its bytes.
@@ -90,7 +90,9 @@ const validEngineOptions = (input: { engine?: typeof pilotEngines[number]; model
   (!input.model && !input.effort) || (!!input.engine && input.engine !== "mock" &&
     (input.effort !== "max" || input.engine === "claude"));
 
-const sendText = z.string().max(8192).refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
+const sendText = z.string().max(NOTE_ASK_MAX)
+  .refine((value) => value.length <= 8192 || NOTE_ASK_PREFIX.test(value))
+  .refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value));
 
 /** Message metadata as Core v5 keeps it (core-v5 http/input.ts `messageMetaInput`): one JSON value per key, each versioned. */
 const reaction = z.strictObject({ emoji: z.string().min(1).max(16), actor: z.string().min(1).max(200) });

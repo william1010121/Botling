@@ -31,3 +31,13 @@ export class ToolImage {
     this.details = details
   }
 }
+
+/** A scoped tool can explicitly report a conflict the caller can recover from. */
+export class ToolRejection extends Error {
+  readonly details: unknown
+
+  constructor(message: string, details?: unknown) {
+    super(message)
+    this.details = details
+  }
+}

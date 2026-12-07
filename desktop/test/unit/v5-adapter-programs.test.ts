@@ -10,7 +10,7 @@ import { desktopNotes } from "../../src/main-v3/v5-note/storage";
 import { activate as terminal } from "../../builtin-plugins/botling.terminal/src/host";
 import { activate as pinArea } from "../../builtin-plugins/botling.pin-area/src/host";
 import { Command, type Event } from "../../src/contract";
-import type { PilotInput, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
+import { pilotInput, type PilotInput, type PilotResult, type PilotSnapshot } from "../../src/contract/pilot";
 import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../src/core/plugins/app-features";
 import type { HostLauncher } from "../../src/core/plugins/host-client";
 import type { HostSpec } from "../../src/core/plugins/registry";
@@ -109,10 +109,14 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   const scan = () => readBuiltinPlugins(shipped);
   const executionFolder = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder } }));
   const send = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { id: 1 } }));
+  const keep = vi.fn(() => join(root, "note-image"));
+  const noteAsset = vi.fn(async (): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> =>
+    ({ ok: true, bytes: Buffer.from("picture") }));
+  const store = new LocalStore(null, "en");
   let programs!: PluginPrograms;
   const client = new V5CoreClient({
     onEvent: ({ event }) => { seen.push(event); onEvent?.(event); }, audit: () => undefined, builtins: scan,
-    store: new LocalStore(null, "en"), virtualPlugins: true,
+    store, files: { keep }, virtualPlugins: true,
     compat: (changed, program) => new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
     programs: (world, methods) => programs = new PluginPrograms({
       shipped, dataRoot, script: "test-host", node: { command: "", launch }, grants: SHIPPED_PROGRAM_GRANTS, audit: () => undefined,
@@ -120,6 +124,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     connection: (emit) => {
       sendEvent = emit;
       return {
+        noteAsset,
         note: async ({ id, method, input }) => ({ ok: true, value: notes.call(id, method, input) }),
         connect: () => undefined, upload: async () => ({ ok: false, status: 503 }), download: async () => ({ ok: false, status: 503 }),
         close: async () => undefined, machines: () => ({
@@ -166,7 +171,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     return blocked.promise;
   };
   return {
-    notes, client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
+    notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
     newMessages: (next: PilotSnapshot["messages"]) => { messages = next; sendEvent({ type: "changed", projectIds: [project.id] }); },
     onEvent: (listener: (event: Event) => void) => { onEvent = listener; },
@@ -620,11 +625,46 @@ it("opens the shipped Note program and forwards an edit, quote anchor, live chan
     type: "plugins.emit", plugin: NOTE_PLUGIN, name: "noteChanged", forBot: "p1",
     data: { botId: "p1", mtime: expect.any(Number) },
   });
-  const ask = { rid: "q1", question: "What changed?",
-    anchor: { cell: cell.id, label: `Note #${cell.id}`, kind: "cell", scope: "cell", quote: "# A section" } };
+  f.store.setChoices("p1", { primary: "codex", codexModel: "gpt-6", efforts: { codex: "high" } });
+  f.send.mockResolvedValueOnce({ ok: true, value: null });
+  const ask = { rid: "q1", question: "問".repeat(4000),
+    anchor: { cell: cell.id, label: `Note #${cell.id}`.padEnd(400, "界"),
+      kind: "cell", scope: "cell", quote: "字\n".repeat(1999) + "字字" } };
   expect(await frame("marginAsk", ask)).toMatchObject({ ok: true });
   expect(await frame("marginAsk", ask)).toMatchObject({ ok: true, result: { result: { duplicate: true } } });
-  expect(f.posts.filter(({ type }) => type === "send")).toEqual([
-    expect.objectContaining({ id: "p1", text: expect.stringContaining(`> 〔Note #${cell.id}〕`) }),
+  const messages = f.posts.filter(({ type }) => type === "send");
+  expect(pilotInput.parse(messages[0]).type).toBe("send");
+  expect(messages[0]!.text.length).toBeGreaterThan(8192);
+  expect(messages).toEqual([
+    expect.objectContaining({ id: "p1", engine: "codex", model: "gpt-6", effort: "high",
+      text: expect.stringContaining(`> 〔Note #${cell.id}`) }),
   ]);
+});
+
+it("refuses Note events, cached image URLs and in-flight asset results across machine changes", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  const args = { botId: "p1", data: Buffer.from("picture").toString("base64"), name: "fig.v2.png" };
+  const importImage = () => f.call(NOTE_PLUGIN, "importAsset", args, "frame", NOTE_PLUGIN);
+  const image = await importImage();
+  if (!image.ok) throw new Error(image.error.message);
+  const { url } = (image.result as { result: { url: string } }).result;
+  const token = url.split("/").at(-1)!;
+  const open = () => f.client.request({ type: "card.image", token });
+  expect(await open()).toMatchObject({ ok: true });
+  vi.spyOn(f.programs(), "status").mockReturnValue({ problem: null, commands: [] });
+
+  const started = deferred();
+  const finish = deferred<{ ok: true; bytes: Buffer }>();
+  f.noteAsset.mockImplementationOnce(() => { started.resolve(); return finish.promise; });
+  const pending = importImage();
+  await started.promise;
+  await f.use("ssh");
+  finish.resolve({ ok: true, bytes: Buffer.from("other bytes") });
+  expect(await pending).toMatchObject({ ok: false });
+  expect(f.keep).toHaveBeenCalledTimes(1);
+  expect(await open()).toMatchObject({ ok: false });
+  f.sendEvent({ type: "note", note: { botId: "p1", mtime: 1999 } });
+  expect(f.seen).not.toContainEqual(expect.objectContaining({ type: "plugins.emit", plugin: NOTE_PLUGIN,
+    name: "noteChanged", data: { botId: "p1", mtime: 1999 } }));
 });

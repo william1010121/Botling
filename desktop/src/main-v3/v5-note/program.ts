@@ -9,12 +9,13 @@ import {
 } from "../../core/plugins/request-params";
 import type { PilotInput, PilotResult } from "../../contract/pilot";
 import { programMethod, type ProgramContext, type ProgramMethod } from "../v5-adapter/plugin-programs";
-import { NOTE_ASSET_NAME, NOTE_FRAME_BYTES, NOTE_PLUGIN, type NoteRequest } from "../../contract/pilot-note";
+import { NOTE_ASK_MAX, NOTE_ASK_PREFIX, NOTE_ASSET_NAME, NOTE_FRAME_BYTES, NOTE_PLUGIN, type NoteRequest } from "../../contract/pilot-note";
 
 interface NoteProgramHost {
   exists(bot: string): boolean;
   bots(): unknown;
   post(input: PilotInput): Promise<PilotResult>;
+  sendEngine(bot: string): Partial<Pick<Extract<PilotInput, { type: "send" }>, "engine" | "model" | "effort">>;
   note(input: NoteRequest): Promise<PilotResult>;
   asset(bot: string, name: string, type: string, live: () => boolean): Promise<string | null>;
 }
@@ -117,13 +118,15 @@ export function noteProgramMethods(host: NoteProgramHost, cards: NoteCardsBridge
     ["notes.runCard", method(NoteRunParams, ({ bot, key, text, force }) => cards.run(bot, key, text, force === true))],
     ["bots.list", method(PluginOnly, host.bots)],
     ["bots.send", method(SendParams, async ({ bot, text, as }, ctx) => {
-      if (as !== "plugin" || !/^〔Note 旁註 c-\d{4,}(?: · 追問)?〕/.test(text) || text.length > 8192) {
+      if (as !== "plugin" || !NOTE_ASK_PREFIX.test(text)) {
         throw new Error("Only Note margin questions can be sent by this program.");
       }
+      if (text.length > NOTE_ASK_MAX) throw new Error(`A Note margin question can contain at most ${NOTE_ASK_MAX} characters.`);
       authorize(ctx, bot);
-      const result = await host.post({ type: "send", id: bot, requestId: randomUUID(), text });
+      const result = await host.post({ type: "send", id: bot, requestId: randomUUID(), text, ...host.sendEngine(bot) });
       if (!result.ok) throw new Error("The Note question could not be sent.");
-      return { messageId: String(sent.parse(result.value).id) };
+      const stored = sent.safeParse(result.value);
+      return stored.success ? { messageId: String(stored.data.id) } : {};
     })],
   ];
 }

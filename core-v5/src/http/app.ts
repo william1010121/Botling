@@ -163,7 +163,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
 
   const chatMessage = async (c: ApiContext) => {
     const input = await body(c, pilotMessageInput)
-    if (input.engine !== undefined || input.attachmentIds?.length) socketOnly(c)
+    if (input.engine !== undefined || input.attachmentIds?.length || input.text.length > 8_192) socketOnly(c)
     const { id } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)

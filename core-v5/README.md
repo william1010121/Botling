@@ -172,6 +172,20 @@ from its own sub-bot folder. The source is a staging copy and the destination is
 created state directory. The import output includes each staged file's SHA-256 and
 reports `note: null` for a bot with no staged Note. Reconcile missing Notes before cutover.
 
+To retain existing margin threads and reading positions, stage a copy of the v3
+`plugin-data/botling.note/storage.json` file with the same rehearsal backup. Save the
+importer's JSON output as `mapping.json`, then seed the new app data directory before
+starting the window:
+
+```sh
+node core-v5/scripts/import-note-profile.ts /path/to/staged-storage.json mapping.json /path/to/staging-app-data
+```
+
+The target must be the private staging app data directory used by the v5 adapter.
+The command rekeys `view:`, `margin:`, and the pending-margin index through the
+selected bot IDs. It exclusively creates `v5-adapter/plugin-data/botling.note/storage.json`;
+an existing file causes refusal to preserve the profile's current Notes.
+
 The desktop extension preserves frozen card pictures and leaves live card commands
 unavailable until the Board bridge supplies the Note card handlers. Paste or drop
 image bytes to add them to the Note. Existing absolute image links are kept as written.

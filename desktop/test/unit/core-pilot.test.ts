@@ -855,3 +855,116 @@ it("asks a local core without live steps for no live frames", async () => {
   expect(streams).toEqual(["/api/events"]);
   expect(frames).toEqual([]);
 });
+
+it("rejects malformed Note socket paths and accepts Note events only on the local live subscription", async () => {
+  const root = directory();
+  const path = pilotSocket(root);
+  const paths: string[] = [];
+  const server = createServer((req, res) => {
+    paths.push(req.url!);
+    if (req.url?.startsWith("/api/events")) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write('event: ready\ndata: {}\n\nevent: note\ndata: {"botId":"p1","mtime":42}\n\n');
+      res.write('event: changed\ndata: {"projectIds":["p1"]}\n\n');
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(req.url === "/api/capabilities"
+      ? '{"desktopProtocol":1,"liveSteps":true,"sshUnix":true}' : '{"result":null}');
+  });
+  server.listen(path);
+  await once(server, "listening");
+  chmodSync(path, 0o600);
+  cleanups.push(() => { server.closeAllConnections(); server.close(); });
+  const client = new PilotSocket(path, 10, undefined, { onLive() {} });
+  const forwarded = new PilotSocket(path, 10, { available: () => true });
+  cleanups.push(() => { client.close(); forwarded.close(); });
+  const observe = (socket: PilotSocket) => {
+    const events: PilotEvent[] = [];
+    const seen = deferred();
+    socket.subscribe((event) => {
+      events.push(event);
+      if (event.type === "changed") seen.resolve();
+    });
+    return { events, barrier: seen.promise };
+  };
+  const local = observe(client);
+  const remote = observe(forwarded);
+  await Promise.all([local.barrier, remote.barrier]);
+  expect(local.events).toContainEqual({ type: "note", note: { botId: "p1", mtime: 42 } });
+  expect(remote.events.some(({ type }) => type === "note")).toBe(false);
+  expect(await client.note({ id: "p1", method: "read", input: {} })).toMatchObject({ ok: true });
+  expect(await client.note({ id: "../p1", method: "read", input: {} })).toMatchObject({ status: 403 });
+  expect(await forwarded.note({ id: "p1", method: "write", input: {} })).toMatchObject({ status: 403 });
+  expect(await client.noteAsset("p1", "../note.md")).toMatchObject({ status: 403 });
+  expect(await forwarded.noteAsset("p1", "fig.v2.png")).toMatchObject({ status: 403 });
+  expect(paths.filter((url) => url.includes("/note"))).toEqual(["/api/bots/p1/note"]);
+});
+
+const noteSidecarFixture = `
+import { createServer } from 'node:http';
+import { chmodSync } from 'node:fs';
+import { join } from 'node:path';
+export function runCli(factory) {
+  const stateDir = process.env.BOTLING_STATE_DIR;
+  const notes = factory?.({ stateDir, bots: () => [{ id: 'p1', name: 'One' }], changed() {} });
+  const socket = join(stateDir, 'botling.sock');
+  const server = createServer(async (req, res) => {
+    if (req.url.startsWith('/api/events')) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('event: ready\\ndata: {}\\n\\n');
+      return;
+    }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/capabilities') {
+      res.end(JSON.stringify({ desktopProtocol: 1, liveSteps: true }));
+      return;
+    }
+    if (!notes) { res.statusCode = 404; res.end('{}'); return; }
+    if (req.url.includes('note-assets')) {
+      res.setHeader('content-type', 'application/octet-stream');
+      res.end(notes.asset('p1', 'fig.v2.png'));
+      return;
+    }
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const { method, input } = JSON.parse(text);
+    res.end(JSON.stringify({ result: notes.call('p1', method, input) }));
+  });
+  server.listen(socket, () => {
+    chmodSync(socket, 0o600);
+    console.log('Botling core listening on Unix socket');
+  });
+  process.stdin.on('end', () => { notes?.close(); server.close(); server.closeAllConnections(); });
+  process.stdin.resume();
+}
+if (import.meta.main) runCli();
+`;
+
+it("boots the adapter's sidecar with the Note extension and never reads its Notes from an SSH view", async () => {
+  const root = directory();
+  const settings = pilotDirs(join(root, "profile"));
+  const fakeCore = join(root, "core");
+  mkdirSync(join(fakeCore, "src"), { recursive: true });
+  writeFileSync(join(fakeCore, "src", "daemon.ts"), noteSidecarFixture);
+  const input = { id: "p1", method: "write", input: { text: "local only" } };
+  const { sidecarConnection, machinesFile } = await import("../../src/main-v3/v5-adapter/connection");
+  const ssh = await import("../../src/main-v3/pilot/ssh");
+  const forward = vi.spyOn(ssh, "startSshForward").mockImplementation(() => { throw new Error("Fixture has no SSH tunnel."); });
+  cleanups.push(() => { forward.mockRestore(); });
+  machinesFile(settings.profile).add({
+    id: "remote", label: "Remote", host: "operator@127.0.0.1", socket: "/tmp/botling.sock", port: "22",
+  });
+  const ready = deferred();
+  const connection = sidecarConnection({
+    env: { BOTLING_CORE_V5_ROOT: fakeCore, BOTLING_CORE_V5_DATA_DIR: join(root, "profile"), BOTLING_CORE_V5_NODE: process.execPath },
+    out: resolve("out"), dataDir: root, audit() {},
+  })((event) => { if (event.type === "ready") ready.resolve(); });
+  cleanups.push(connection.close);
+  connection.connect();
+  await ready.promise;
+  expect(await connection.note?.(input)).toMatchObject({ ok: true, value: { saved: true } });
+  connection.use?.("remote");
+  expect(await connection.note?.(input)).toMatchObject({ ok: false, status: 403 });
+  expect(await connection.noteAsset?.("p1", "fig.v2.png")).toMatchObject({ ok: false, status: 403 });
+}, 15_000);

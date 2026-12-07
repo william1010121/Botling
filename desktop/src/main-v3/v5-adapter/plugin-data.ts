@@ -39,6 +39,7 @@ export interface ProgramDataHost {
   chat(botId: string): ChatView | undefined;
   post(input: PilotInput): Promise<PilotResult>;
   emit(event: Event): void;
+  noteEngine: Parameters<typeof noteProgramMethods>[0]["sendEngine"];
   note: Parameters<typeof noteProgramMethods>[0]["note"];
   noteAsset: Parameters<typeof noteProgramMethods>[0]["asset"];
 }
@@ -60,7 +61,7 @@ export class ProgramData {
     return new Map([
       ...noteProgramMethods({
         exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
-        post: host.post, note: host.note, asset: host.noteAsset,
+        post: host.post, sendEngine: host.noteEngine, note: host.note, asset: host.noteAsset,
       }),
       ["bots.folder", programMethod(BotParams, async ({ bot }, { current }) => {
         const track = host.track(bot);

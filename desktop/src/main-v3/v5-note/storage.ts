@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { NoteWatcher } from "../../core/bot-note";
 import { appTools } from "../../core/app-tools/registry";
 import { ASSET_MAX, importAssetBytes, linkedPictures, noteAssetsDir } from "../../core/note-assets";
-import { isNoteTool, NOTE_READ_TOOLS, NoteService, runNoteTool, type NoteToolName } from "../../core/note-tools";
+import { isNoteTool, NOTE_READ_TOOLS, NoteFileMode, NoteService, runNoteTool, type NoteToolName } from "../../core/note-tools";
 import { NoteAssetParams, NoteLocalizeParams, NoteModeParams, NoteOutlineParams, NoteRefsParams, NoteWriteParams } from "../../core/plugins/request-params";
+import { NoteConflict } from "../../core/note-tree";
 import { openInside } from "../v5-adapter/plugin-compat";
 import { NOTE_ASSET_NAME, NOTE_BOT_ID, NOTE_PLUGIN, type NoteEvent } from "../../contract/pilot-note";
 
@@ -14,6 +15,7 @@ export interface NoteRuntimeOptions {
   stateDir: string;
   bots(): { id: string; name: string; parentId?: string | null }[];
   changed(event: NoteEvent): void;
+  reject?(message: string, current?: unknown): never;
 }
 
 type EngineRole = "coordinator" | "worker";
@@ -70,7 +72,7 @@ function assetName(file: string, ref: string): string | null {
   return info?.isFile() && info.nlink === 1 && info.uid === process.getuid?.() && info.size <= ASSET_MAX ? name : null;
 }
 
-export function desktopNotes({ stateDir, bots, changed }: NoteRuntimeOptions) {
+export function desktopNotes({ stateDir, bots, changed, reject }: NoteRuntimeOptions) {
   const watcher = new NoteWatcher((botId, mtime) => changed({ botId, mtime }));
   const idsByFile = new Map<string, string>();
   const service = new NoteService({ conflict: (file, kept, reason) => {
@@ -96,7 +98,13 @@ export function desktopNotes({ stateDir, bots, changed }: NoteRuntimeOptions) {
       invoke(input, { projectId, role }, live) {
         if (!live?.() || (!readOnly && role !== "coordinator")) throw new Error("Note tool unavailable.");
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid Note arguments.");
-        return engineCall(name, input as Record<string, unknown>, projectId, role, readOnly);
+        try {
+          return engineCall(name, input as Record<string, unknown>, projectId, role, readOnly);
+        } catch (error) {
+          if (reject && error instanceof NoteConflict) reject(error.message, error.current);
+          if (reject && error instanceof NoteFileMode) reject(error.message);
+          throw error;
+        }
       },
     });
   }

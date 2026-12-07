@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
+import { importNoteProfile } from '../scripts/import-note-profile.ts'
 import { importRehearsal } from '../scripts/import-rehearsal.ts'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
@@ -136,7 +137,7 @@ test('carries the staged Note text, SQLite IDs, route revisions and pictures int
   mkdirSync(join(staged, 'note-assets'), { recursive: true })
   const content = '\x3c!-- cell: leaf01 -->\n# Plan\n\n\x3c!-- branch: Choice -->\n\x3c!-- route: R -->\nContent'
   writeFileSync(join(staged, 'note.md'), content)
-  writeFileSync(join(staged, 'note-assets', 'test.png'), 'image bytes')
+  writeFileSync(join(staged, 'note-assets', 'fig.v2.png'), 'image bytes')
   const db = new DatabaseSync(join(staged, 'note.db'))
   db.exec(`
     CREATE TABLE notes(id TEXT PRIMARY KEY, rev INTEGER, mode TEXT, exported_text TEXT);
@@ -147,15 +148,54 @@ test('carries the staged Note text, SQLite IDs, route revisions and pictures int
     INSERT INTO routes VALUES ('route01', 10, 'fork01', 'a');
   `)
   db.close()
-  const [first] = importRehearsal(manifest, assets, state, noteRoot)
+  const [first] = importRehearsal(manifest, assets, state, { notesDir: noteRoot })
   const copied = join(state, 'notes', id)
-  expect(first?.note?.assets).toEqual([{ name: 'test.png', sha256: createHash('sha256').update('image bytes').digest('hex') }])
-  for (const name of ['note.db', 'note.md', 'note-assets/test.png']) {
+  expect(first?.note?.assets).toEqual([{ name: 'fig.v2.png', sha256: createHash('sha256').update('image bytes').digest('hex') }])
+  for (const name of ['note.db', 'note.md', 'note-assets/fig.v2.png']) {
     expect(readFileSync(join(copied, name))).toEqual(readFileSync(join(staged, name)))
   }
   const bad = state + '-bad'
   symlinkSync(join(staged, 'note.md'), join(staged, 'note-assets', 'broken.png'))
-  expect(() => importRehearsal(manifest, assets, bad, noteRoot)).toThrow()
+  expect(() => importRehearsal(manifest, assets, bad, { notesDir: noteRoot })).toThrow()
   expect(existsSync(bad)).toBe(false)
   expect(readFileSync(join(staged, 'note.md'), 'utf8')).toBe(content)
+})
+
+test.each(['wal', 'image name', 'db', 'folder'])('refuses invalid staged Note %s', (bad) => {
+  const { state, assets, manifest, input } = fixture()
+  const id = 'v3-' + createHash('sha256').update(input.projects[0]!.id).digest('hex').slice(0, 48)
+  const notesDir = join(assets, 'notes')
+  const staged = join(notesDir, id)
+  const real = bad === 'folder' ? join(assets, 'elsewhere') : staged
+  mkdirSync(join(real, 'note-assets'), { recursive: true })
+  writeFileSync(join(real, 'note.md'), 'Text')
+  if (bad === 'wal') writeFileSync(join(real, 'note.db-wal'), 'uncheckpointed')
+  if (bad === 'image name') writeFileSync(join(real, 'note-assets', 'image.txt'), 'not an image')
+  if (bad === 'db') writeFileSync(join(real, 'note.db'), 'broken database')
+  if (bad === 'folder') { mkdirSync(notesDir); symlinkSync(real, staged) }
+  expect(() => importRehearsal(manifest, assets, state, { notesDir })).toThrow()
+  expect(existsSync(state)).toBe(false)
+  expect(readFileSync(join(real, 'note.md'), 'utf8')).toBe('Text')
+})
+
+test('rekeys the Note position and pending margin threads and never replaces a profile', () => {
+  const { state, assets, manifest } = fixture()
+  const [entry] = importRehearsal(manifest, assets, state)
+  const imported = join(assets, 'mapping.json')
+  writeFileSync(imported, JSON.stringify([entry]))
+  const storage = join(assets, 'storage.json')
+  const view = { routes: { Choice: 'A' }, pos: { line: 4 } }
+  const margin = { seq: 1, threads: [{ id: 'c-0001', turns: [{ q: 'Original question', a: null }] }] }
+  const original = { 'view:v3:first': view, 'margin:v3:first': margin, 'view:untouched': { pos: 1 },
+    'margin:bots': ['untouched', 'v3:first'] }
+  writeFileSync(storage, JSON.stringify(original))
+  const profile = join(assets, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  const { target } = importNoteProfile(storage, imported, profile)
+  const expected = { [`view:${entry!.projectId}`]: view, [`margin:${entry!.projectId}`]: margin,
+    'margin:bots': [entry!.projectId] }
+  expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(expected)
+  expect(() => importNoteProfile(storage, imported, profile)).toThrow(/EEXIST/)
+  expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual(expected)
+  expect(JSON.parse(readFileSync(storage, 'utf8'))).toEqual(original)
 })

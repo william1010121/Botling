@@ -9,6 +9,7 @@
 // be called at all) before the core acts on it; what a request may do is decided in index.ts.
 // If it dies it is started again after 300 ms and the plugins are loaded again; the plugins whose
 // code it was running are blamed (three times in ten minutes turns one off).
+import { NOTE_FRAME_BYTES, NOTE_PLUGIN } from "../../contract/pilot-note";
 import { mkdirSync } from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -425,16 +426,17 @@ export class PluginHostClient {
   }
 
   private splitterFor(connection: HostConnection): NdjsonSplitter {
+    const maxBytes = this.owner === NOTE_PLUGIN ? NOTE_FRAME_BYTES : MAX_LINE;
     return ndjsonLines({
-      maxLineBytes: MAX_LINE,
+      maxLineBytes: maxBytes,
       // A line that arrives after the connection ended is not acted on.
       onLine: (line) => { if (connection.connected) this.receive(connection, line); },
       onOversize: () => {
         if (!connection.connected) return;
         // A dropped line cannot be attributed to one request without parsing the over-limit message.
-        this.log("plugin host: a line longer than 4 MB was dropped");
+        this.log(`plugin host: a line longer than ${maxBytes / 1024 / 1024} MB was dropped`);
         // A large notification must not interrupt a valid load response on the next line.
-        connection.failPending(new Error("The plugin host sent a message larger than 4 MB."), "load");
+        connection.failPending(new Error(`The plugin host sent a message larger than ${maxBytes / 1024 / 1024} MB.`), "load");
       },
     });
   }

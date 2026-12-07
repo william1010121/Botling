@@ -18,6 +18,7 @@ export type NotesFactory = (options: {
   stateDir: string
   bots(): { id: string; name: string; parentId?: string | null }[]
   changed(event: NoteEvent): void
+  reject(message: string, current?: unknown): never
 }) => Notes
 
 const call = z.strictObject({
@@ -27,7 +28,7 @@ const call = z.strictObject({
 
 export function mountNotes(app: Api, project: ProjectLookup, notes: Notes) {
   app.post('/api/bots/:id/note', (c, next) => { socketOnly(c); return next() },
-    bodyLimit({ maxSize: 4 * 1024 * 1024 }), async (c) => {
+    bodyLimit({ maxSize: 16 * 1024 * 1024 }), async (c) => {
       const { method, input } = await body(c, call)
       const { id } = project(c)
       try { return c.json({ result: notes.call(id, method, input) }) }

@@ -19,6 +19,7 @@ import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUs
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
 import { mountNotes, type NotesFactory } from './http/notes.ts'
 import { builtinTools } from './mcp/builtin.ts'
+import { ToolRejection } from './mcp/tools.ts'
 import { BotlingMcp } from './mcp/server.ts'
 import { systemTools } from './mcp/system.ts'
 import { pluginCli } from './plugins/cli.ts'
@@ -83,6 +84,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     stateDir: dirname(databasePath),
     bots: () => database.db.select().from(projects).all(),
     changed: changes.publishNote,
+    reject: (message, current) => { throw new ToolRejection(message, current) },
   })
   let pluginsReady = false
   const plugins = new PluginHost(() => {

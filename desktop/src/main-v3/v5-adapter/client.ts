@@ -23,7 +23,7 @@ import { NOTICE_ID, noticeText } from "../adapter-types";
 import { errorText } from "../../core/error-text";
 import { Doctor, DoctorModel } from "../../core/doctor";
 import type { SkillsBotRow, SkillsService } from "../../core/skills-service";
-import { EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./commands";
+import { EMPTY_WAITING, answerCommand, sendEngine, type Answer, type CommandHost } from "./commands";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, HtmlRenderStore } from "./html-renders";
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
@@ -194,6 +194,7 @@ export class V5CoreClient implements CoreClientLike {
     const changed = () => { if (!this.stopped) void this.readPlugins(); };
     this.programData = new ProgramData({
       track: (id) => this.tracks.get(id), tracks: () => this.tracks.values(), chat: this.sync.chat, post: (input) => this.post(input), emit: tell,
+      noteEngine: (id) => sendEngine(options.store, id),
       note: (input) => this.connection?.note?.(input) ?? Promise.resolve({ ok: false, status: 503 }),
       noteAsset: async (id, name, type, live) => {
         const asset = await this.connection?.noteAsset?.(id, name);

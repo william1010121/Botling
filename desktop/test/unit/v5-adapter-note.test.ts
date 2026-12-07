@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { NOTE_PLUGIN, type NoteEvent } from "../../src/contract/pilot-note";
+import { NOTE_ASK_MAX, NOTE_FRAME_BYTES, NOTE_PLUGIN, type NoteEvent } from "../../src/contract/pilot-note";
 import { noteProgramMethods } from "../../src/main-v3/v5-note/program";
+import { deferred } from "../kernel-driver";
 import { desktopNotes } from "../../src/main-v3/v5-note/storage";
 
 const initial = "# Open\n\n<!-- branch: Choice -->\n<!-- route: A -->\nRoute A\n<!-- route: B -->\nRoute B\n<!-- end branch -->";
@@ -18,20 +20,22 @@ function fixture() {
     { id: "one", name: "One" }, { id: "child", name: "Child", parentId: "one" }, { id: "other", name: "Other" },
   ] });
   cleanups.push(() => rmSync(root, { force: true, recursive: true }), notes.close);
-  const sent = vi.fn(async () => ({ ok: true as const, value: { id: 13 } }));
   const asset = vi.fn(async (id: string, name: string, _type: string, live: () => boolean) =>
     live() && notes.asset(id, name) ? "botling-card://image/example" : null);
+  const post = vi.fn(async () => ({ ok: true as const, value: { id: 13 } }));
+  const backend = vi.fn(async ({ id, method, input }: import("../../src/contract/pilot-note").NoteRequest) =>
+    ({ ok: true as const, value: notes.call(id, method, input) }));
   const methods = noteProgramMethods({
     exists: (id) => id === "one",
     bots: () => [{ id: "one", name: "One" }],
-    post: sent,
-    note: async ({ id, method, input }) => ({ ok: true, value: notes.call(id, method, input) }),
+    post, sendEngine: () => ({ engine: "codex", model: "model", effort: "high" }),
+    note: backend,
     asset,
   });
   const table = new Map(methods);
   const call = async (method: string, args = {}, plugin = NOTE_PLUGIN, current = () => true) =>
     table.get(method)!.run({ bot: "one", plugin, ...args }, { plugin, current });
-  return { root, notes, changed, call, sent, asset };
+  return { root, notes, changed, call, sent: post, asset, backend };
 }
 
 it("shares stable branch and cell IDs across the Note tab and scoped MCP tools", async () => {
@@ -64,7 +68,9 @@ it("limits Note calls to the current plugin, existing bot, and Note-only changes
   await expect(call("notes.write", { text: "revoked" }, NOTE_PLUGIN, () => false)).rejects.toThrow(/authorized/);
   await expect(call("notes.write", { bot: "absent", text: "elsewhere" })).rejects.toThrow(/authorized/);
   expect(lstatSync(join(root, "notes"), { throwIfNoEntry: false })).toBeUndefined();
-  await expect(call("notes.write", { text: "\u0001".repeat(2_000_000) })).rejects.toThrow(/too large/);
+  const text = "界".repeat(2_000_000);
+  expect(await call("notes.write", { text })).toMatchObject({ saved: true });
+  expect((await call("notes.read") as { text: string }).text).toBe(text);
   const png = Buffer.alloc(2_500_000, 0x35);
   const imported = await call("notes.importAsset", { data: png.toString("base64"), name: "fixture.png" }) as { ref: string; url: string };
   expect(imported.url).toBe("botling-card://image/example");
@@ -81,7 +87,8 @@ it("limits Note calls to the current plugin, existing bot, and Note-only changes
   await expect(call("bots.send", { text: "〔Note 旁註 c-0001〕", as: "user" })).rejects.toThrow(/margin/);
   expect(await call("bots.send", { text: "〔Note 旁註 c-0001〕\n> 〔Note #abc123〕\nWhat changed?" }))
     .toEqual({ messageId: "13" });
-  expect(sent).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ engine: "codex", model: "model", effort: "high" }));
+  await expect(call("bots.send", { text: "〔Note 旁註 c-0002〕" + "a".repeat(NOTE_ASK_MAX) })).rejects.toThrow(/at most/);
 });
 
 it("refuses symlinked Note files, folders and asset entries", async () => {
@@ -102,4 +109,54 @@ it("refuses symlinked Note files, folders and asset entries", async () => {
   mkdirSync(assets, { mode: 0o700 });
   symlinkSync(outside, join(assets, "example.png"));
   expect(notes.asset("one", "example.png")).toBeNull();
+});
+
+it("refuses unsafe Note directories, database entries and asset deduplication", () => {
+  const { notes, root } = fixture();
+  const outside = join(root, "outside");
+  writeFileSync(outside, "unchanged");
+  chmodSync(root, 0o755);
+  expect(() => notes.call("one", "write", { text: "changed" })).toThrow(/private directory/);
+  chmodSync(root, 0o700);
+  expect(() => notes.call("..", "read", {})).toThrow(/bot ID/);
+  const dir = join(root, "notes", "one");
+  const assets = join(dir, "note-assets");
+  mkdirSync(assets, { recursive: true, mode: 0o700 });
+  symlinkSync(outside, join(dir, "note.db"));
+  expect(() => notes.call("one", "read", {})).toThrow(/Invalid file/);
+  rmSync(join(dir, "note.db"));
+  linkSync(outside, join(dir, "note.md"));
+  expect(() => notes.call("one", "write", { text: "changed" })).toThrow(/Invalid file/);
+  rmSync(join(dir, "note.md"));
+  notes.call("one", "write", { text: "inside" });
+  expect(notes.asset("one", "../note.md")).toBeNull();
+  linkSync(outside, join(assets, "linked.png"));
+  expect(notes.asset("one", "linked.png")).toBeNull();
+  const hash = createHash("sha256").update("unchanged").digest("hex").slice(0, 32);
+  symlinkSync(outside, join(assets, hash + ".png"));
+  expect(() => notes.call("one", "importAsset", {
+    data: Buffer.from("unchanged").toString("base64"), name: "a.png",
+  })).toThrow(/Invalid file/);
+  expect(readFileSync(outside, "utf8")).toBe("unchanged");
+});
+
+it("bounds unusually large responses and lets an in-flight image grant expire before use", async () => {
+  const { call, asset, backend } = fixture();
+  backend.mockResolvedValueOnce({ ok: true, value: "x".repeat(NOTE_FRAME_BYTES) });
+  await expect(call("notes.read")).rejects.toThrow(/response is too large/);
+  const requested = deferred();
+  const finish = deferred();
+  asset.mockImplementationOnce(async (_id, _name, _type, live) => {
+    requested.resolve();
+    await finish.promise;
+    return live() ? "unexpected url" : null;
+  });
+  let active = true;
+  const request = call("notes.importAsset", {
+    data: Buffer.from("picture").toString("base64"), name: "a.png",
+  }, NOTE_PLUGIN, () => active);
+  await requested.promise;
+  active = false;
+  finish.resolve();
+  expect(await request).toMatchObject({ url: null });
 });
