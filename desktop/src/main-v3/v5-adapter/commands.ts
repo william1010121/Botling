@@ -23,7 +23,7 @@ import { answerCompatCommand, type CompatHost } from "./plugin-compat";
 import type { PluginsBridge } from "./plugins-bridge";
 import { changeRoutine, listRoutines } from "./routines";
 import { answerSettingsCommand, configureWorkers, hasWorkerChoices, workerChoicesView, type SettingsBridgeHost } from "./settings-bridge";
-import type { BotTrack, PendingFile, SyncHost } from "./sync";
+import { hidesProgramMessage, type BotTrack, type PendingFile, type SyncHost } from "./sync";
 import type { V5Exclusives } from "./v5-exclusives";
 import {
   ALLOW_INDEX, DENY_INDEX, approvalIdOf, approvalView, approvalViewId, cleanFileName, type AttachmentView, fileKind, fileRefOf, numericIdOf,
@@ -172,11 +172,12 @@ async function history(cmd: Of<"chat.history">, host: CommandHost): Promise<Answ
     // Older lines' `html_render` documents, read before their lines are drawn (`html-renders.ts`).
     await track.loadRenders(snapshot.messages);
     if (host.track(cmd.botId) !== track) return fail("core_unavailable", "The bot went away while its history was read.");
-    pages.unshift(snapshot.messages.map((message) => {
+    pages.unshift(snapshot.messages.flatMap((message) => {
       const id = track.views.get(message.id) ?? String(message.id);
       track.views.set(message.id, id);
-      const view = track.lineOf(message, id, host.sync.now);
-      return host.sync.presentMessage?.(view) ?? view;
+      const view = track.lineOf(message, id, host.sync.now, host.sync.presentMessage);
+      const shown = host.sync.presentMessage?.(view) ?? view;
+      return hidesProgramMessage(view, shown) ? [] : [shown];
     }));
     hasMore = snapshot.nextBefore !== null;
     if (!found && pages[0]!.some((message) => message.id === cmd.until)) found = true;

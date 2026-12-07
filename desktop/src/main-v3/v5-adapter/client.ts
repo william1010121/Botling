@@ -32,7 +32,7 @@ import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
-import { BotTrack, type SyncHost } from "./sync";
+import { BotTrack, hidesProgramMessage, type SyncHost } from "./sync";
 import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
 /** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
@@ -139,7 +139,6 @@ export class V5CoreClient implements CoreClientLike {
   private generation = 0;
   /** The machine on screen when it is not the local one (its bots' rows carry it, `BotView.machine`). */
   private onScreen: { id: string; label: string } | null = null;
-  /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
   private readonly settingsHost: SettingsBridgeHost;
   /** `html_render` documents of the machine on screen, for every bot's track. */
   private readonly renders: HtmlRenderStore;
@@ -154,10 +153,11 @@ export class V5CoreClient implements CoreClientLike {
     this.sync = {
       emit: (event) => {
         const shown = this.programs ? presentProgramEvent(this.programs, event) : event;
-        if (this.mirror.emit(this.withMachine(shown)) && this.programs) notifyProgram(this.programs, event, (id) => this.tracks.get(id));
+        if ((!shown || this.mirror.emit(this.withMachine(shown))) && this.programs) notifyProgram(this.programs, event, (id) => this.tracks.get(id));
       },
       setChat: (botId, chat) => this.mirror.setChat(botId, this.onScreen || !this.programs ? chat : {
-        ...chat, messages: chat.messages.map((message) => this.sync.presentMessage!(message)), pluginData: this.programData.view(botId),
+        ...chat, messages: chat.messages.flatMap((raw) => { const shown = this.sync.presentMessage!(raw); return hidesProgramMessage(raw, shown) ? [] : [shown]; }),
+        pluginData: this.programData.view(botId),
       }),
       presentMessage: (message) => this.programs ? presentProgramMessage(this.programs, message) : message,
       chat: (botId) => this.mirror.chats.get(botId),

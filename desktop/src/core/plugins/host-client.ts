@@ -91,6 +91,8 @@ export class PluginHostClient {
   onNotification: (method: string, params: unknown) => void = () => {};
   /** A program part threw, or the host died while running it (`fatal`: it failed to load at all). */
   onPluginFailure: (plugin: string | null, message: string, fatal: boolean) => void = () => {};
+  /** An optional owner can retire a host whose current load request failed. */
+  onLoadError: (() => void) | null = null;
   /** Registered hooks or commands changed. */
   onRegistered: () => void = () => {};
   /**
@@ -505,6 +507,7 @@ export class PluginHostClient {
       result = await this.request("load", { plugins: asked }, null, this.timing.load);
     } catch {
       this.log("plugin host: loading failed");
+      if (connection.connected && this.loads === load && !this.stopping) this.onLoadError?.();
       return;
     }
     if (!connection.connected) return;

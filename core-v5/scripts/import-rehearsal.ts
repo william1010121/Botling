@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants, lstatSync, mkdirSync, openSync, fstatSync, readSync, closeSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { seedPinArea } from './seed-pin-area.ts'
 import { z } from 'zod'
 import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
 import { openDatabase } from '../src/db/init.ts'
@@ -99,8 +100,12 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
 }
 
 if (import.meta.main) {
-  const [input, assets, target, extra] = process.argv.slice(2)
-  if (!input || !assets || !target || extra) throw new Error('Use import-rehearsal.ts <export.json> <assets-dir> <new-state-dir>')
+  const [input, assets, target, flag, profile, extra] = process.argv.slice(2)
+  if (!input || !assets || !target || extra || (flag !== undefined && (flag !== '--seed-pin-area' || !profile))) {
+    throw new Error('Use import-rehearsal.ts <export> <assets> <new-state> [--seed-pin-area <profile>]')
+  }
   process.umask(0o077)
-  console.log(JSON.stringify(importRehearsal(input, assets, target), null, 2))
+  const mapping = importRehearsal(input, assets, target)
+  console.log(JSON.stringify(mapping, null, 2))
+  if (profile) console.error(JSON.stringify({ pinArea: seedPinArea(dirname(resolve(input)), profile, mapping) }))
 }

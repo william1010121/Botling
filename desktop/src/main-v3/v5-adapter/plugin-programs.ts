@@ -23,7 +23,7 @@ export interface ProgramGrant {
   readonly caller: "frame" | "chat";
   readonly beforeSend?: boolean;
   readonly replyTags?: boolean;
-  readonly guidance?: string;
+  readonly addGuidance?: (original: string, rewrite: string) => string;
 }
 
 interface ProgramsOptions {
@@ -63,7 +63,6 @@ export interface ProgramWorld {
 
 const Identity = z.looseObject({ plugin: z.string(), code: z.string() });
 const WebTarget = z.object({ botId: z.string().min(1).max(128).optional() });
-const guidanceSuffix = (guidance: string) => "\n\n" + guidance;
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const outputFits = (data: unknown, cap: number) => Buffer.byteLength(JSON.stringify(data ?? null)) <= cap;
 
@@ -140,10 +139,11 @@ export class PluginPrograms {
       }
     };
     client.beforeRestart = () => { if (!this.admitted(name)) client.update([]); };
+    client.onLoadError = () => client.onPluginFailure(name, "The plugin host could not load the program.", true);
     client.onPluginFailure = (_plugin, _reason, fatal) => {
       const now = Date.now();
       failures = [...failures.filter((at) => now - at < 600_000), now];
-      program.problem = "The desktop plugin host failed.";
+      program.problem = fatal ? "The desktop plugin host could not load the program and has been disabled." : "The desktop plugin host failed.";
       if (fatal || failures.length >= 3) {
         if (!fatal) program.problem = "The desktop plugin host failed three times in ten minutes and has been disabled.";
         program.disabled = true;
@@ -280,31 +280,28 @@ export class PluginPrograms {
     return tags.length ? stripPluginTags(text, tags) : text;
   }
 
-  displayUser(text: string): string {
-    for (const { guidance } of this.grants.values()) {
-      if (!guidance) continue;
-      const suffix = guidanceSuffix(guidance);
-      if (text.endsWith(suffix)) text = text.slice(0, -suffix.length);
-    }
-    return text;
-  }
-
   async beforeSend(bot: BotInfo, text: string): Promise<string | null> {
     for (const [name, program] of this.programs) {
       const grant = this.grants.get(name);
       if (!this.allowed(name) || !grant?.beforeSend) continue;
       const generation = this.world.generation();
-      await program.client.whenLoaded(name, program.client.timing.load);
+      if (!program.client.runs(name) && !program.problem) {
+        await program.client.whenLoaded(name, program.client.timing.hook);
+      }
       const current = () => this.programs.get(name) === program && this.world.generation() === generation && this.world.hasBot(bot.id);
       if (!this.allowed(name) || !current()) continue;
+      if (!program.client.runs(name)) {
+        if (!program.problem) {
+          program.problem = "The desktop plugin host did not load in time. Messages will send without it until it is ready.";
+          this.world.changed();
+        }
+        continue;
+      }
       const result = await program.client.beforeSend(bot, text);
       if (!current()) continue;
       if (!this.allowed(name)) continue;
       if ("stoppedBy" in result) return null;
-      text = result.send;
-      if (grant.guidance && program.client.runs(name) && /^[^/〔]/.test(text.trimStart())) {
-        text += guidanceSuffix(grant.guidance);
-      }
+      text = grant.addGuidance?.(text, result.send) ?? result.send;
     }
     return text;
   }

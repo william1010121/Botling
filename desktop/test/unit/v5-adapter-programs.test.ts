@@ -66,6 +66,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   let sendEvent!: (event: V5Event) => void;
   let onEvent: ((event: Event) => void) | undefined;
   let messages: PilotSnapshot["messages"] = [];
+  let coordinator: PilotSnapshot["coordinator"];
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
   const state = {
     projectPresent: true, holdReady: false, ready: [] as (() => void)[],
@@ -99,6 +100,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   const scan = () => readBuiltinPlugins(shipped);
   const executionFolder = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder } }));
   const send = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { id: 1 } }));
+  const link = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: null }));
   let programs!: PluginPrograms;
   const client = new V5CoreClient({
     onEvent: ({ event }) => { seen.push(event); onEvent?.(event); }, audit: () => undefined, builtins: scan,
@@ -118,10 +120,11 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
           posts.push(input);
           switch (input.type) {
             case "bots": return { ok: true, value: state.projectPresent ? [project] : [] };
-            case "snapshot": return { ok: true, value: { project, messages, workers: [], approvals: [], nextBefore: null } };
+            case "snapshot": return { ok: true, value: { project, messages, workers: [], approvals: [], nextBefore: null, coordinator } };
             case "executionFolder": return executionFolder();
             case "plugins": return { ok: true, value: [] };
             case "send": return send();
+            case "messageMeta": return link();
             default: return { ok: false, status: 404 };
           }
         },
@@ -155,9 +158,11 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     return blocked.promise;
   };
   return {
-    client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
+    client, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, launch, call,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
-    newMessages: (next: PilotSnapshot["messages"]) => { messages = next; sendEvent({ type: "changed", projectIds: [project.id] }); },
+    newMessages: (next: PilotSnapshot["messages"], head?: PilotSnapshot["coordinator"]) => {
+      messages = next; coordinator = head; sendEvent({ type: "changed", projectIds: [project.id] });
+    },
     onEvent: (listener: (event: Event) => void) => { onEvent = listener; },
   };
 }
@@ -333,7 +338,7 @@ it("sends the original valid text when Pin Area's briefing would exceed the Core
   f.newMessages([{ id: 1, role: "user", text: short.text }]);
   await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
     type: "message.updated", message: expect.objectContaining({
-      role: "user", text: expect.stringMatching(/^short\n\n〔Pin 區現況〕[\s\S]+（以最後一則現況為準。）$/),
+      role: "user", text: "short",
     }),
   })));
   const text = "y".repeat(8_192);
@@ -588,4 +593,144 @@ it("queues Pin Area replies during startup and strips markup while keeping the a
   expect(f.logs).toContainEqual(expect.objectContaining({
     method: "replyTag", params: expect.objectContaining({ tag: "pin-say", body: "Answer" }),
   }));
+});
+
+it("waits no longer than the hook budget for a host that never becomes ready, then sends subsequent messages immediately", async () => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const pending = sendChat(f, "first");
+    const done = vi.fn();
+    void pending.then(done);
+    await vi.advanceTimersByTimeAsync(5_020);
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(f.programs().status(PIN_AREA_PLUGIN)?.problem).toContain("did not load in time");
+    const next = sendChat(f, "second");
+    const nextDone = vi.fn();
+    void next.then(nextDone);
+    await flush();
+    expect(nextDone).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["first", "second"]);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(["RPC error", "activation failure"])("retires a host on %s and passes messages through", async (failure) => {
+  const f = setup();
+  f.state.intercept = (message, inject) => {
+    if (message.method !== "load") return false;
+    const id = message.id;
+    inject(failure === "RPC error"
+      ? { id, error: { message: "load broke" } }
+      : { id, result: { failed: [{ name: PIN_AREA_PLUGIN, message: "activation broke" }] } });
+    return true;
+  };
+  await f.client.call(snapshot);
+  await vi.waitFor(() => expect(f.hosts.get(PIN_AREA_PLUGIN)?.terminate).toHaveBeenCalledOnce());
+  expect(f.programs().status(PIN_AREA_PLUGIN)?.problem).toContain("disabled");
+  await expect(sendChat(f, "one")).resolves.toMatchObject({ ok: true });
+  await expect(sendChat(f, "two")).resolves.toMatchObject({ ok: true });
+  expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["one", "two"]);
+});
+
+it("never dispatches a beforeSend hook for a track switched away while the host was loading", async () => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  const pending = sendChat(f, "@card answer");
+  await flush();
+  await f.use("ssh");
+  await f.use("local");
+  f.state.ready[0]!();
+  await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "not_found" } });
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
+  expect(f.send).not.toHaveBeenCalled();
+});
+
+it.each(["ssh", "switched back", "revoked", "removed"] as const)("rechecks queued reply actions when %s before registration", async (how) => {
+  const f = setup();
+  f.state.holdReady = true;
+  await f.client.call(snapshot);
+  const programs = f.programs();
+  const bot = { id: "p1", role: "bot", name: "Project", awake: true } as const;
+  programs.event("messagePosted", { botId: "p1", role: "bot", text: "old queued event", id: "55" });
+  programs.replyTags(bot, '<pin-card id="old" title="Old task" state="wait">Wait</pin-card>');
+  const loaded = f.hold("load");
+  f.state.ready[0]!();
+  const finish = await loaded;
+  if (how === "ssh" || how === "switched back") await f.use("ssh");
+  if (how === "switched back") await f.use("local");
+  if (how === "revoked") f.state.denied.add(PIN_AREA_PLUGIN);
+  if (how === "removed") await f.remove();
+  const host = f.hosts.get(PIN_AREA_PLUGIN)!;
+  host.inject({ method: "registered", params: { events: ["messagePosted"] } });
+  finish({ failed: [] });
+  await flush();
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
+  if (how !== "removed") expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "event", params: expect.objectContaining({ name: "messagePosted" }) }));
+});
+
+it.each(["accepted", "refused", "link pending"] as const)("won't write or emit follow-ups for a %s send after switching machines", async (stage) => {
+  const f = setup();
+  f.newMessages([{ id: 1, role: "user", text: "prior message" }]);
+  await f.client.call(snapshot);
+  const sendResult = deferred<PilotResult>();
+  const linkResult = deferred<PilotResult>();
+  if (stage === "link pending") {
+    f.send.mockResolvedValueOnce({ ok: true, value: { id: 2 } });
+    f.link.mockReturnValueOnce(linkResult.promise);
+  } else f.send.mockReturnValueOnce(sendResult.promise);
+  const pending = f.client.request({ type: "chat.send", botId: "p1", text: "reply", replyTo: "1" });
+  await vi.waitFor(() => expect(stage === "link pending" ? f.link : f.send).toHaveBeenCalledOnce());
+  await f.use("ssh");
+  const eventStart = f.seen.length;
+  const postStart = f.posts.length;
+  if (stage === "link pending") linkResult.resolve({ ok: false, status: 503 });
+  else sendResult.resolve(stage === "refused" ? { ok: false, status: 503 } : { ok: true, value: { id: 2 } });
+  expect(await pending).toMatchObject({ ok: stage !== "refused" });
+  await flush();
+  expect(f.posts.slice(postStart)).not.toContainEqual(expect.objectContaining({ type: "messageMeta" }));
+  expect(f.posts.slice(postStart)).not.toContainEqual(expect.objectContaining({ type: "snapshot" }));
+  expect(f.seen.slice(eventStart).filter((event) => event.type === "message.removed" || event.type === "message.updated")).toEqual([]);
+});
+
+it("sends unchanged text for an empty Pin Area and falls back from unsafe plugin rewrites", async () => {
+  const f = setup();
+  await f.client.call(snapshot);
+  await expect(sendChat(f, "no pins")).resolves.toMatchObject({ ok: true });
+  const held = f.hold("beforeSend");
+  const waiting = sendChat(f, "safe original");
+  const done = await held;
+  done({ text: "bad\0rewrite" });
+  await expect(waiting).resolves.toMatchObject({ ok: true });
+  expect(f.posts.filter((post) => post.type === "send").map((post) => post.text)).toEqual(["no pins", "safe original"]);
+});
+
+it("uses visible text for stored and optimistic reply previews", async () => {
+  const f = setup();
+  f.newMessages([
+    { id: 1, role: "user", text: "user words\n\n〔Pin 區現況〕\nprivate briefing" },
+    { id: 2, role: "coordinator", text: '<pin-say id="p-0001">answer words</pin-say>', meta: { replyTo: { version: 1, value: 1 } } },
+  ]);
+  const chat = await f.client.call(snapshot);
+  expect(chat.chat?.messages).toContainEqual(expect.objectContaining({ id: "2", text: "answer words", replyPreview: "user words" }));
+  await f.client.request({ type: "chat.send", botId: "p1", text: "follow-up", replyTo: "2" });
+  expect(f.seen).toContainEqual(expect.objectContaining({
+    type: "message.added", message: expect.objectContaining({ text: "follow-up", replyPreview: "answer words" }),
+  }));
+});
+
+it("removes the streaming bubble when the settled reply contains only pin actions", async () => {
+  const f = setup();
+  const user = { id: 1, role: "user", text: "hello" } as const;
+  const tag = '<pin-card id="work" title="Task" state="wait">Waiting</pin-card>';
+  f.newMessages([user], { halted: false, live: { messageId: 1, text: tag, cancelling: false }, recent: [{ messageId: 1, status: "running" }] });
+  const start = await f.client.call(snapshot);
+  const id = start.chat?.running?.messageId;
+  expect(id).toBeTruthy();
+  f.newMessages([user, { id: 2, role: "coordinator", text: tag }], { halted: false, recent: [{ messageId: 1, status: "completed" }] });
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "message.removed", messageId: id })));
+  expect((await f.client.call(snapshot)).chat?.messages.some((message) => message.id === id)).toBe(false);
+  await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "chat.pluginData", plugin: PIN_AREA_PLUGIN })));
 });

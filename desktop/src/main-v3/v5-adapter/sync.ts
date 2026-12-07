@@ -53,6 +53,10 @@ type TurnStatus = "queued" | "running" | "completed" | "failed" | "interrupted";
 
 const FINISHED: Record<string, "done" | "failed" | "stopped"> = { completed: "done", failed: "failed", interrupted: "stopped" };
 
+export function hidesProgramMessage(raw: MessageView, shown: MessageView): boolean {
+  return raw.role === "bot" && raw.state === "done" && !!raw.text && !shown.text && !shown.displays?.length;
+}
+
 export class BotTrack {
   /** v5 message id → the id the renderer knows it by. */
   readonly views = new Map<number, string>();
@@ -124,15 +128,16 @@ export class BotTrack {
   }
 
   /** A row as its line, remembering what later lines and commands read of it (its text, files and metadata). */
-  lineOf(message: PilotMessage, viewId: string, now: () => string): MessageView {
-    this.texts.set(message.id, message.text.slice(0, 2_000));
+  lineOf(message: PilotMessage, viewId: string, now: () => string, present?: SyncHost["presentMessage"]): MessageView {
     this.metaText.set(message.id, JSON.stringify(message.meta ?? null));
     this.renderText.set(message.id, this.renders.signature(this.botId, message.htmlRenders));
     if (message.meta) this.meta.set(message.id, message.meta);
     else this.meta.delete(message.id);
-    return messageView(message, viewId, this.timeFor(message, viewId, now), {
+    const line = messageView(message, viewId, this.timeFor(message, viewId, now), {
       ...this.context(), files: this.attachments.get(message.id) ?? [], displays: this.renders.displays(this.botId, message.htmlRenders),
     });
+    this.texts.set(message.id, (present?.(line) ?? line).text.slice(0, 2_000));
+    return line;
   }
 
   /** Reads the `html_render` documents these rows name that the window does not have yet (before they are told). */
@@ -200,7 +205,7 @@ export class BotTrack {
     const messages: MessageView[] = snapshot.messages.map((message) => {
       const id = String(message.id);
       this.views.set(message.id, id);
-      return this.lineOf(message, id, host.now);
+      return this.lineOf(message, id, host.now, host.presentMessage);
     });
     const live = snapshot.coordinator?.live;
     const chat: ChatView = { botId: this.botId, messages, running: null, live: [], runs: [] };
@@ -239,12 +244,12 @@ export class BotTrack {
       if (echo >= 0) {
         const [line] = this.pending.splice(echo, 1);
         this.views.set(message.id, line!.viewId);
-        host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, line!.viewId, host.now) });
+        host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, line!.viewId, host.now, host.presentMessage) });
         continue;
       }
       const id = String(message.id);
       this.views.set(message.id, id);
-      const view = this.lineOf(message, id, host.now);
+      const view = this.lineOf(message, id, host.now, host.presentMessage);
       this.lastActivity = view.time;
       if (view.role !== "user" && host.shown() !== this.botId) this.unread += 1;
       host.emit({ type: "message.added", botId: this.botId, message: view });
@@ -265,7 +270,7 @@ export class BotTrack {
       if (id === undefined) continue;
       if (this.metaText.get(message.id) === JSON.stringify(message.meta ?? null)
         && (this.renderText.get(message.id) ?? "") === this.renders.signature(this.botId, message.htmlRenders)) continue;
-      host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, id, host.now) });
+      host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, id, host.now, host.presentMessage) });
     }
   }
 
@@ -277,14 +282,16 @@ export class BotTrack {
     if (reply) this.views.set(reply.id, id);
     host.emit({ type: "turn.finished", botId: this.botId, turnId, messageId: id, status: state, text });
     const time = reply ? this.timeFor(reply, id, host.now) : this.timeOf(id, host.now);
-    const line = reply ? this.lineOf(reply, id, host.now) : null;
+    const line = reply ? this.lineOf(reply, id, host.now, host.presentMessage) : null;
+    const final = { ...line, ...replyLine(ended.messageId, text, time), state };
+    const visible = host.presentMessage?.(final) ?? final;
     // A reply with no words but `html_render` cards is still a line (CS-14: the cards are not dropped with it).
-    if (text || line?.displays?.length) {
+    if (visible.text || visible.displays?.length) {
       // The steps Core v5 kept with the reply (settled with the turn), else the ones the stream told, settled here.
       const steps = reply?.steps?.length ? reply.steps.map(stepView).slice(-500)
         : ended.steps.map((step) => (step.done ? step : { ...step, done: true }));
       host.emit({ type: "message.updated", botId: this.botId, message: {
-        ...(line ?? {}), ...replyLine(ended.messageId, text, time), state, ...(steps.length ? { steps } : {}),
+        ...final, ...(steps.length ? { steps } : {}),
       } });
       this.lastActivity = time;
       if (host.shown() !== this.botId) this.unread += 1;

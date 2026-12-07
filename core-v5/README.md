@@ -183,6 +183,13 @@ node core-v5/scripts/import-rehearsal.ts /path/to/new-export.json /path/to/stage
 Stage approved attachment bytes in the asset directory under their plain SHA-256 filenames.
 The importer verifies the hashes and prints the project/message ID mapping, order,
 attachment hashes and archived waiting counts. Missing legacy refs appear as unavailable.
+
+For Pin Area, stage a copy of v3 `server/plugin-data/botling.pin-area/storage.json`
+as `staged-pin-area-storage.json` beside the export. Add `--seed-pin-area <isolated-desktop-profile>`
+to the import command. The profile must already exist. The seed uses the import
+mapping to write the mapped books into the adapter's plugin data and refuses to
+replace existing storage. Run the seed before the desktop opens the profile.
+
 Settings, legacy message payloads, list data and waiting state are kept in the rehearsal
 archive. Importing does not activate old grants, reopen old decisions, or start turns for
 imported messages. Connect through `BOTLING_CORE_V5_EXTERNAL_STATE` after starting a desktop

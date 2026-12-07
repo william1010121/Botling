@@ -304,7 +304,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
   const shipped = join(options.resources ?? options.out, "builtin-plugins");
   // The environment override is for web testing. Only a build's own plugin directory grants execution.
   const utility = pluginsDir === shipped ? electronUtilityOf(loadElectron()) : undefined;
-  // The cutover seed copies existing v3 plugin-data here before the isolated adapter first opens it.
+  // import-rehearsal --seed-pin-area seeds mapped Pin Area books here before the isolated adapter starts.
   const dataRoot = join(options.dataDir, "v5-adapter", "plugin-data");
   return new V5CoreClient({
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,

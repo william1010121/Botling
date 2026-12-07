@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { hasBriefing, stripBriefing } from "../../../builtin-plugins/botling.pin-area/src/model";
 import { z } from "zod";
 import type { Event, MessageView } from "../../contract";
 import type { PilotInput, PilotResult } from "../../contract/pilot";
@@ -9,24 +10,20 @@ import type { BotSummary } from "../../contract/plugin-workspace";
 import type { ChatView } from "../../contract/workspace-view";
 import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../core/plugins/app-features";
 import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } from "../../core/plugins/request-params";
-import type { BotTrack } from "./sync";
+import { hidesProgramMessage, type BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
 import { EMPTY_WAITING } from "./commands";
 
-// The v5 desktop chat forwards this with the program's existing beforeSend hook.
-const PIN_AREA_GUIDANCE = [
-  "〔Pin Area actions〕 Use these tags outside code at the end of your reply.",
-  'For work taking at least ten minutes or waiting for the user, use `<pin-card id="key" title="title" state="run|wait|done" min="25">status</pin-card>`.',
-  "Keep at most three cards open. Reuse the id to update or finish a card, or use the id of an existing card the user pinned.",
-  'Remove only your own cards with `<pin-card id="key" unpin="yes"/>`.',
-  'Answer a message sent into a card with `<pin-say id="p-0001">your answer</pin-say>`.',
-].join("\n");
+// As in v3, only the Pin Area hook's own briefing travels with a message when there are live pins.
+const PIN_AREA_GUIDANCE = 'Update a card with `<pin-card id="p-0001" state="run|wait|done">status</pin-card>`. '
+  + 'Answer a card with `<pin-say id="p-0001">answer</pin-say>`.';
 
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
   {
     name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],
-    beforeSend: true, replyTags: true, guidance: PIN_AREA_GUIDANCE,
+    beforeSend: true, replyTags: true,
+    addGuidance: (original, rewrite) => rewrite !== original && hasBriefing(rewrite) ? rewrite + "\n" + PIN_AREA_GUIDANCE : rewrite,
   },
 ];
 
@@ -112,15 +109,19 @@ export class ProgramData {
 }
 
 export function presentProgramMessage(program: PluginPrograms, message: MessageView): MessageView {
-  if (message.role === "user") return { ...message, text: program.displayUser(message.text) };
+  if (message.role === "user") return { ...message, text: stripBriefing(message.text) };
   if (message.role === "bot" && message.state === "done") return { ...message, text: program.displayReply(message.text) };
   return message;
 }
 
-export function presentProgramEvent(program: PluginPrograms, event: Event): Event {
+export function presentProgramEvent(program: PluginPrograms, event: Event): Event | null {
   switch (event.type) {
     case "message.added":
-    case "message.updated": return { ...event, message: presentProgramMessage(program, event.message) };
+    case "message.updated": {
+      const message = presentProgramMessage(program, event.message);
+      if (event.type === "message.added" && hidesProgramMessage(event.message, message)) return null;
+      return { ...event, message };
+    }
     case "turn.finished": return { ...event, text: program.displayReply(event.text) };
     default: return event;
   }
