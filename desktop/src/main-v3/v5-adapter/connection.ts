@@ -32,6 +32,7 @@ import { LocalStore, localStoreFiles } from "./local-store";
 import { electronUtilityOf, loadElectron } from "../../server/packaged-electron";
 import { createUtilityHostLauncher } from "../../server/utility-process";
 import { SHIPPED_PROGRAM_GRANTS } from "./plugin-data";
+import { InstalledPlugins } from "./installed-plugins";
 import { PluginPrograms } from "./plugin-programs";
 import { PluginCompat } from "./plugin-compat";
 import { readBuiltinPlugins, type BuiltinScan } from "./plugins-bridge";
@@ -317,18 +318,19 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
   const utility = pluginsDir === shipped ? electronUtilityOf(loadElectron()) : undefined;
   // import-rehearsal --seed-pin-area seeds mapped Pin Area books here before the isolated adapter starts.
   const dataRoot = join(options.dataDir, "v5-adapter", "plugin-data");
+  const installed = utility ? new InstalledPlugins(options.dataDir, () => new Set(builtins().plugins.map(({ name }) => name))) : undefined;
   return new V5CoreClient({
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
     builtins,
     board: boardComponents(options.dataDir, shipped, undefined, options.audit),
     // The v3 built-ins' web parts (their chat page parts, views and stylesheets), read from the same folder (Phase 4).
-    compat: (changed, program) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed, program }),
+    compat: (changed, program, local, marked) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed, program, installed, local, marked }),
     ...(utility ? {
       programs: (world, methods) => new PluginPrograms({
         shipped, dataRoot, script: join(options.out, "host", "host.mjs"),
         node: { command: "", launch: createUtilityHostLauncher({ ...utility, log: options.audit }).launch },
-        grants: SHIPPED_PROGRAM_GRANTS, audit: options.audit,
+        grants: SHIPPED_PROGRAM_GRANTS, installed, audit: options.audit,
       }, world, methods),
     } : {}),
     doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),

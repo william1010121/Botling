@@ -12,14 +12,14 @@
 // rows (Core v5's Event Center, surfaces, hot update and machines, `v5-exclusives.ts`) are added last through `extend`.
 // With `compat` (`plugin-compat.ts`, Phase 4) the v3 built-ins' web parts are served: a web-only plugin runs with no failure,
 // one with a program part says its host-only calls answer an error, and their views go into v3's slots.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import type { Event, PluginsView, PluginView } from "../../contract";
 import { PluginName } from "../../contract/views-settings";
 import { pilotPlugins, type PilotInput, type PilotPlugin, type PilotResult } from "../../contract/pilot";
 import { errorText } from "../../core/error-text";
-import { HOST_CALLS_NOTE, HOST_ONLY_FAILURE, type CompatOverlay, type CompatRow } from "./plugin-compat";
+import { HOST_CALLS_NOTE, HOST_ONLY_FAILURE, MANIFEST_BYTES, openInside, type CompatOverlay, type CompatRow } from "./plugin-compat";
 
 export type PluginPart = PluginView["parts"][number];
 type BrokenRow = PluginsView["broken"][number];
@@ -148,7 +148,7 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
   const rejected = new Set(input.rejected ?? []);
   const claimed = new Set<string>();
   const plugins: PluginView[] = [];
-  const broken: BrokenRow[] = input.builtins.broken.map((one) => ({
+  const broken: BrokenRow[] = [...input.builtins.broken, ...(input.compat?.installed?.broken ?? [])].map((one) => ({
     folder: clip(one.folder, 214), problems: one.problems.slice(0, 50).map((problem) => clip(problem, 2_000)),
   }));
 
@@ -183,6 +183,15 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
     plugins.push(row(info, refused !== undefined ? REFUSED(refused) : unbridgedReason(info, ids, web), webExtras(web)));
   }
 
+  for (const info of input.compat?.installed?.plugins ?? []) {
+    if (infos.has(info.name) || loaded.has(info.name)) continue;
+    const web = input.compat?.rows.get(info.name);
+    plugins.push(row(info, web?.problem ?? (!web?.served ? "This plugin has no compatible desktop surface." : null), {
+      builtIn: false, enabled: web?.served ?? false, hostState: !web?.hasHost ? "none" : web.served ? "running" : "held",
+      ...webExtras(web), ...web?.approval,
+    }));
+  }
+
   if (input.core.ok) {
     for (const plugin of loaded.values()) {
       if (claimed.has(plugin.pluginId)) continue;
@@ -214,7 +223,6 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
   };
 }
 
-const MANIFEST_BYTES = 256 * 1024;
 /** A decorative field that is missing or of the wrong kind reads as absent; only the name decides whether it is a plugin. */
 const optionalText = z.string().optional().catch(undefined);
 /** The fields of a built-in's `package.json` the view reads (the rest is ignored). */
@@ -252,38 +260,12 @@ export function builtinInfo(raw: unknown): BuiltinPluginInfo | null {
   };
 }
 
-const sameNode = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino;
-
-/**
- * One built-in's manifest, or why it cannot be read. The plugin folder must be a real folder (not a link); its
- * `package.json` is opened without following a link, checked on the open file (a regular file under 256 KiB) and read
- * from that same file; the folder must still be the one first seen once it is read.
- */
+/** Read shipped and installed row metadata through the same checked descriptor as plugin compatibility. */
 function readManifest(dir: string, entry: string): BuiltinPluginInfo | string {
-  const folder = join(dir, entry);
-  let before: Stats;
-  try { before = lstatSync(folder); } catch (error) { return `The plugin folder cannot be read (${errorText(error)}).`; }
-  if (!before.isDirectory()) return "The plugin folder is a link or not a folder; it is not read.";
-  let fd: number;
-  try { fd = openSync(join(folder, "package.json"), constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
-    return `Its package.json cannot be opened (${errorText(error)}).`;
-  }
-  let text: string;
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return "Its package.json is not a regular file.";
-    if (stat.size > MANIFEST_BYTES) return "Its package.json is larger than 256 KiB.";
-    text = readFileSync(fd, "utf8");
-  } catch (error) {
-    return `Its package.json cannot be read (${errorText(error)}).`;
-  } finally {
-    closeSync(fd);
-  }
-  let after: Stats;
-  try { after = lstatSync(folder); } catch (error) { return `The plugin folder changed while it was read (${errorText(error)}).`; }
-  if (!after.isDirectory() || !sameNode(before, after)) return "The plugin folder changed while it was read; it is not used.";
+  const opened = openInside(join(dir, entry), ["package.json"], MANIFEST_BYTES);
+  if (!opened.ok || !opened.bytes) return opened.ok ? "Its package.json is empty." : opened.problem;
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch (error) { return `Its package.json is not JSON (${errorText(error)}).`; }
+  try { raw = JSON.parse(opened.bytes.toString("utf8")); } catch (error) { return `Its package.json is not JSON (${errorText(error)}).`; }
   const info = builtinInfo(raw);
   if (!info) return "Its package.json has no usable plugin name.";
   if (info.name !== entry) return `Its package.json names ${JSON.stringify(info.name)}, not its folder.`;
@@ -335,6 +317,7 @@ export class PluginsBridge {
   /** The last view before the window's own rows were added (`extended` adds them again when they change). */
   private base: PluginsView;
   private rejected: readonly string[] = [];
+  private core: CorePlugins = { ok: false, problem: "not read yet" };
 
   constructor(private readonly host: PluginsBridgeHost) {
     this.base = pluginsView({ builtins: host.builtins(), core: { ok: false, problem: "not read yet" }, ...this.compat() });
@@ -350,9 +333,13 @@ export class PluginsBridge {
   async list(): Promise<PluginsView> {
     const result = await this.host.post({ type: "plugins" });
     const parsed = result.ok ? pilotPlugins.safeParse(result.value) : null;
-    const core: CorePlugins = parsed?.success ? { ok: true, plugins: parsed.data }
+    this.core = parsed?.success ? { ok: true, plugins: parsed.data }
       : { ok: false, problem: result.ok ? "an answer this window cannot read" : `Core v5 answered ${result.status}` };
-    return this.keep(pluginsView({ builtins: this.host.builtins(), core, rejected: this.rejected, ...this.compat() }));
+    return this.localChanged();
+  }
+
+  localChanged(): PluginsView {
+    return this.keep(pluginsView({ builtins: this.host.builtins(), core: this.core, rejected: this.rejected, ...this.compat() }));
   }
 
   private compat(): { compat?: CompatOverlay } {

@@ -26,6 +26,7 @@ import type { CoreClientLike } from "./core-client-like";
 import { Mirror } from "./mirror";
 import { notifyProgram, presentProgramEvent, presentProgramMessage, ProgramData, programBot } from "./plugin-data";
 import type { PluginPrograms } from "./plugin-programs";
+import { dispatchProgram } from "./plugin-dispatch";
 import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
@@ -136,9 +137,10 @@ export class V5CoreClient implements CoreClientLike {
       changed: () => { if (!this.stopped) this.plugins.extended(); },
       audit: options.audit,
     });
-    const changed = () => { if (!this.stopped) void this.readPlugins(); };
+    const changed = () => { if (!this.stopped) this.plugins.localChanged(); };
+    const local = () => !this.stopped && this.connection !== null && this.onScreen === null;
     this.programData = new ProgramData({
-      track: (id) => this.tracks.get(id), tracks: () => this.tracks.values(), chat: this.sync.chat, post: (input) => this.post(input), emit: tell,
+      track: (id) => this.tracks.get(id), tracks: () => this.tracks.values(), chat: this.sync.chat, post: (input) => this.post(input), emit: tell, changed,
       noteEngine: (id) => sendEngine(options.store, id),
       note: (input) => this.connection?.note?.(input) ?? Promise.resolve({ ok: false, status: 503 }),
       noteAsset: async (id, name, type, live) => {
@@ -159,11 +161,11 @@ export class V5CoreClient implements CoreClientLike {
       componentsChanged: () => this.programs?.event("componentsChanged", {}),
     });
     this.programs = options.programs?.({
-      active: () => !this.stopped && this.connection !== null && this.onScreen === null,
+      active: local,
       serves: (name) => this.compat?.serves(name) === true, hasBot: (id) => this.tracks.has(id),
       emit: tell, changed, generation: () => this.generation,
     }, new Map([...this.programData.methods(this.board?.noteCards()), ...(this.board?.methods() ?? [])]));
-    this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null) ?? null;
+    this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null, local, (plugin, view) => this.programData.marked(plugin, view)) ?? null;
     const compat = this.compat;
     this.plugins = new PluginsBridge({
       post: (input) => this.post(input), builtins: options.builtins ?? (() => NO_BUILTINS), emit: tell,
@@ -231,14 +233,7 @@ export class V5CoreClient implements CoreClientLike {
     }
     let answer: Answer;
     try {
-      if (cmd.type === "plugins.failed" && this.programs && this.onScreen === null && this.compat?.serves(cmd.name)) {
-        this.compat.failed(cmd.name, cmd.message);
-        this.programData.revoke(cmd.name);
-        await this.programs.revoke(cmd.name);
-      }
-      const owner = cmd.type === "plugins.command" && cmd.name === undefined ? this.compat?.owner(cmd.id) : null;
-      const program = cmd.type === "plugins.call" || cmd.type === "plugins.command"
-        ? await this.programs?.call(owner ? { ...cmd, name: owner } : cmd, via?.plugin) : null;
+      const program = await dispatchProgram(cmd, via, { compat: this.compat, programs: this.programs, data: this.programData, local: this.onScreen === null });
       const board = program ? null : this.board?.request(cmd);
       answer = program ?? (board ? await board : null)
         ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));
@@ -435,6 +430,7 @@ export class V5CoreClient implements CoreClientLike {
   private answer(cmd: Command): Promise<Answer> {
     if (cmd.type === "chat.shown") {
       this.show(cmd.botId);
+      this.programData.chatShown(cmd);
       return Promise.resolve({ ok: true, result: { shown: true } satisfies ResultOf<"chat.shown"> });
     }
     return this.subBots.once(cmd, this.generation, () => answerCommand(cmd, this.commandHost()));
@@ -688,6 +684,7 @@ export class V5CoreClient implements CoreClientLike {
       else this.mirror.dropChat(id);
     }
     tellChildren(this.tracks, this.sync, this.mirror.served);
+    this.programs?.event("workspace.changed", { stamp: String(Date.now()), botIds: [...seen], kinds: ["bots"] });
   }
 
   /** Reads one project's snapshot and tells what changed; one at a time per bot, in order. */

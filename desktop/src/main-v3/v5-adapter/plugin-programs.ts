@@ -12,6 +12,7 @@ import { PluginHostClient, type HostCommand } from "../../core/plugins/host-clie
 import { EMIT_MAX, EmitParams } from "../../core/plugins/request-params";
 import type { HostSpec } from "../../core/plugins/registry";
 import { fail, ok, type Answer } from "./answer";
+import type { InstalledPlugins } from "./installed-plugins";
 import { insideParts, openInside, readCompatPlugin, WEB_BYTES, type CompatPlugin } from "./plugin-compat";
 
 type ProgramCall = Extract<Command, { type: "plugins.call" | "plugins.command" }>;
@@ -20,7 +21,8 @@ export interface ProgramGrant {
   readonly name: string;
   /** Every capability required before starting this shipped program part. */
   readonly permissions: readonly string[];
-  readonly caller: "frame" | "chat";
+  readonly caller: "frame" | "chat" | "both";
+  readonly revision?: string;
   readonly maxLineBytes?: number;
   readonly eager?: boolean;
   readonly beforeSend?: boolean;
@@ -34,11 +36,13 @@ interface ProgramsOptions {
   script: string;
   node: HostCommand;
   grants: readonly ProgramGrant[];
+  installed?: InstalledPlugins;
   audit: (text: string) => void;
 }
 
 export interface ProgramContext {
   readonly plugin: string;
+  readonly manifest: CompatPlugin;
   /** Call again after an await, directly before any effect. */
   current(): boolean;
 }
@@ -63,6 +67,16 @@ export interface ProgramWorld {
   generation(): number;
 }
 
+function checkStorage(root: string, name: string): void {
+  for (const path of [root, join(root, name)]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw new Error("The plugin storage directory is unsafe.");
+  }
+  const file = lstatSync(join(root, name, "storage.json"), { throwIfNoEntry: false });
+  if (file && (!file.isFile() || file.nlink !== 1)) throw new Error("The plugin storage file is unsafe.");
+}
+
+const Notice = z.object({ plugin: z.string(), text: z.string() });
 const Identity = z.looseObject({ plugin: z.string(), code: z.string() });
 const WebTarget = z.object({ botId: z.string().min(1).max(128).optional() });
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -72,6 +86,7 @@ interface Program {
   readonly client: PluginHostClient;
   readonly spec: HostSpec;
   readonly manifest: CompatPlugin;
+  readonly grant: ProgramGrant;
   problem: string | null;
   disabled: boolean;
   readonly early: { at: number; generation: number; deliver: () => void }[];
@@ -92,7 +107,7 @@ export class PluginPrograms {
   }
 
   private admitted(name: string): boolean {
-    return !this.closed && this.grants.has(name) && this.world.serves(name);
+    return !this.closed && this.world.serves(name) && (this.grants.has(name) || this.options.installed?.approved(name) === true);
   }
 
   status(name: string): { problem: string | null; commands: readonly string[] } | null {
@@ -101,24 +116,41 @@ export class PluginPrograms {
     return { problem: program?.problem ?? program?.client.problem ?? null, commands: program?.client.commands ?? [] };
   }
 
+  private grant(name: string): ProgramGrant | undefined {
+    const builtin = this.grants.get(name);
+    if (builtin) return builtin;
+    const installed = this.options.installed;
+    const revision = installed?.approvedHash(name);
+    if (!installed || !revision) return undefined;
+    const manifest = readCompatPlugin(installed.dir, name);
+    return typeof manifest !== "string" && manifest.host ? {
+      name, revision, permissions: manifest.permissions, caller: "both", beforeSend: true, replyTags: true,
+    } : undefined;
+  }
+
+  private sameGrant(grant: ProgramGrant): boolean {
+    return grant.revision === undefined || this.options.installed?.approvedHash(grant.name) === grant.revision;
+  }
+
   private readSpec(grant: ProgramGrant) {
     const name = grant.name;
-    if (!lstatSync(this.options.shipped, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error("The shipped plugin directory is unavailable.");
-    }
-    const manifest = readCompatPlugin(this.options.shipped, name);
+    const root = this.grants.has(name) ? this.options.shipped : this.options.installed?.dir;
+    if (!root || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error("The plugin directory is unavailable.");
+    const manifest = readCompatPlugin(root, name);
     if (typeof manifest === "string" || !manifest.host || !manifest.web ||
       !grant.permissions.every((permission) => manifest.permissions.includes(permission))) {
-      throw new Error("The shipped program part or its required manifest permissions are unavailable.");
+      throw new Error("The plugin program part or its required manifest permissions are unavailable.");
     }
-    const dir = join(this.options.shipped, name);
+    const dir = join(root, name);
     const parts = insideParts(manifest.host);
     const entry = parts && openInside(dir, parts, WEB_BYTES);
     if (!entry?.ok || !entry.bytes) throw new Error("The shipped program entry is unavailable.");
+    const storageDir = join(this.options.dataRoot, name);
+    if (!this.grants.has(name)) checkStorage(this.options.dataRoot, name);
     const fingerprint = hash(entry.bytes);
     const spec: HostSpec = {
       name, version: manifest.version, main: entry.path, dir, fingerprint, settings: manifest.settings,
-      storageDir: join(this.options.dataRoot, name),
+      storageDir,
     };
     return { manifest, spec };
   }
@@ -126,21 +158,24 @@ export class PluginPrograms {
   private program(grant: ProgramGrant): Program {
     const name = grant.name;
     const existing = this.programs.get(name);
-    if (existing) return existing;
+    if (existing) {
+      if (existing.grant.revision !== grant.revision || existing.disabled) throw new Error("The plugin host has been disabled or is being retired.");
+      return existing;
+    }
     const { manifest, spec } = this.readSpec(grant);
     const client = new PluginHostClient(this.options.script, this.options.node, this.options.dataRoot,
       this.options.audit, undefined, undefined, name, grant.maxLineBytes);
-    const program: Program = { client, manifest, spec, problem: null, disabled: false, early: [] };
+    const program: Program = { client, manifest, spec, grant, problem: null, disabled: false, early: [] };
     let failures: number[] = [];
     this.programs.set(name, program);
-    const current = () => this.allowed(name) && this.programs.get(name) === program;
+    const current = () => !program.disabled && this.allowed(name) && this.sameGrant(grant) && this.programs.get(name) === program;
     client.beforeLoad = () => {
-      if (!this.admitted(name) || JSON.stringify(this.readSpec(grant).spec) !== JSON.stringify(spec)) {
-        program.problem = "The shipped program part has changed or is unavailable.";
+      if (!this.admitted(name) || !this.sameGrant(grant) || JSON.stringify(this.readSpec(grant).spec) !== JSON.stringify(spec)) {
+        program.problem = "The plugin program part has changed or is unavailable.";
         throw new Error(program.problem);
       }
     };
-    client.beforeRestart = () => { if (!this.admitted(name)) client.update([]); };
+    client.beforeRestart = () => { if (!this.admitted(name) || !this.sameGrant(grant)) client.update([]); };
     client.onLoadError = () => client.onPluginFailure(name, "The plugin host could not load the program.", true);
     client.onPluginFailure = (_plugin, _reason, fatal) => {
       const now = Date.now();
@@ -177,12 +212,18 @@ export class PluginPrograms {
       }
       // The authorization envelope is separate from the method schema.
       const { code: _code, ...args } = identity.data;
-      const result = await handler.run(args, { plugin: name, current: authorized });
+      const result = await handler.run(args, { plugin: name, manifest, current: authorized });
       if (!authorized()) throw new Error("The plugin host is no longer available.");
       return result;
     };
     client.onNotification = (method, params) => {
-      if (!current() || method !== "ui.emit") return;
+      if (!current()) return;
+      if (method === "notify") {
+        const notice = Notice.safeParse(params);
+        if (notice.success && notice.data.plugin === name) this.options.audit(`v3 plugin ${name}: ${JSON.stringify(notice.data.text.slice(0, 500))}`);
+        return;
+      }
+      if (method !== "ui.emit") return;
       const parsed = EmitParams.safeParse(params);
       if (!parsed.success || parsed.data.plugin !== name) return;
       const { botId, name: event, data } = parsed.data;
@@ -196,11 +237,11 @@ export class PluginPrograms {
   async call(cmd: ProgramCall, frameOwner?: string): Promise<Answer | null> {
     const name = cmd.name;
     const generation = this.world.generation();
-    const grant = name === undefined ? undefined : this.grants.get(name);
+    const grant = name === undefined ? undefined : this.grant(name);
     if (!grant) return null;
-    const available = () => this.allowed(grant.name) && this.world.generation() === generation;
+    const available = () => this.allowed(grant.name) && this.sameGrant(grant) && this.world.generation() === generation;
     if (!available()) return fail("forbidden", "This plugin's program part is unavailable on this machine.");
-    if ((cmd.type === "plugins.call" && cmd.from !== grant.caller) || (cmd.from === "frame" && frameOwner !== name)) {
+    if ((cmd.type === "plugins.call" && grant.caller !== "both" && cmd.from !== grant.caller) || (cmd.from === "frame" && frameOwner !== name)) {
       return fail("forbidden", "This surface may not call this plugin's program part.");
     }
     const target = cmd.type === "plugins.call" && cmd.params && Object.hasOwn(Object(cmd.params), "botId") ? WebTarget.safeParse(cmd.params) : null;
@@ -226,24 +267,39 @@ export class PluginPrograms {
     }
   }
 
+  async decide(cmd: Extract<Command, { type: "plugin.grant" }>): Promise<Answer | null> {
+    if (!this.world.active()) return null;
+    const answer = this.options.installed?.decide(cmd);
+    if (!answer?.ok) return answer ?? null;
+    const program = this.programs.get(cmd.plugin);
+    if (program && (cmd.tier === "none" || program.grant.revision !== cmd.codeHash)) await this.revoke(cmd.plugin);
+    this.start();
+    this.world.changed();
+    return answer;
+  }
+
   /** Revoking the web part also ends the program and its subprocesses. */
   async revoke(name: string): Promise<void> {
     const program = this.programs.get(name);
     if (!program) return;
+    program.disabled = true;
     await program.client.shutdown();
-    this.programs.delete(name);
+    if (this.programs.get(name) === program) this.programs.delete(name);
   }
 
-  event(name: PluginEvent, data: unknown): void {
+  event(name: PluginEvent | "workspace.changed", data: unknown): void {
     for (const [plugin, program] of this.programs) {
-      if (this.allowed(plugin)) this.deliver(plugin, program, () => program.client.event(name, data));
+      if (this.allowed(plugin) && this.sameGrant(program.grant)) this.deliver(plugin, program, () => program.client.event(name, data));
     }
   }
 
   /** Reply actions and events can arrive before anyone has opened the plugin's web part. */
   start(): void {
-    for (const grant of this.grants.values()) {
-      if ((!grant.eager && !grant.replyTags) || !this.allowed(grant.name)) continue;
+    if (!this.world.active()) return;
+    const names = [...this.grants.keys(), ...(this.options.installed?.scan().plugins.map(({ name }) => name) ?? [])];
+    for (const name of names) {
+      const grant = this.grant(name);
+      if ((!grant || (!grant.eager && !grant.replyTags)) || !this.allowed(name)) continue;
       try { this.program(grant); }
       catch { this.options.audit(`plugin host: failed to start ${grant.name}`); }
     }
@@ -269,7 +325,7 @@ export class PluginPrograms {
 
   replyTags(bot: BotInfo, text: string): void {
     for (const [name, program] of this.programs) {
-      if (!this.allowed(name) || !this.grants.get(name)?.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
+      if (!this.allowed(name) || !this.sameGrant(program.grant) || !program.grant.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
       this.deliver(name, program, () => {
         if (this.world.hasBot(bot.id)) this.deliverTags(name, program, bot, text);
       });
@@ -278,20 +334,20 @@ export class PluginPrograms {
 
   displayReply(text: string): string {
     const tags = [...this.programs].flatMap(([name, program]) =>
-      this.allowed(name) && this.grants.get(name)?.replyTags && !program.disabled ? this.tagNames(program) : []);
+      this.allowed(name) && this.sameGrant(program.grant) && program.grant.replyTags && !program.disabled ? this.tagNames(program) : []);
     return tags.length ? stripPluginTags(text, tags) : text;
   }
 
   async beforeSend(bot: BotInfo, text: string): Promise<string | null> {
     for (const [name, program] of this.programs) {
-      const grant = this.grants.get(name);
-      if (!this.allowed(name) || !grant?.beforeSend) continue;
+      const grant = program.grant;
+      if (!this.allowed(name) || !this.sameGrant(grant) || !grant.beforeSend || program.disabled) continue;
       const generation = this.world.generation();
       if (!program.client.runs(name) && !program.problem) {
         await program.client.whenLoaded(name, program.client.timing.hook);
       }
       const current = () => this.programs.get(name) === program && this.world.generation() === generation && this.world.hasBot(bot.id);
-      if (!this.allowed(name) || !current()) continue;
+      if (!this.allowed(name) || !this.sameGrant(grant) || !current()) continue;
       if (!program.client.runs(name)) {
         if (!program.problem) {
           program.problem = "The desktop plugin host did not load in time. Messages will send without it until it is ready.";
@@ -301,7 +357,7 @@ export class PluginPrograms {
       }
       const result = await program.client.beforeSend(bot, text);
       if (!current()) continue;
-      if (!this.allowed(name)) continue;
+      if (!this.allowed(name) || !this.sameGrant(grant)) continue;
       if ("stoppedBy" in result) return null;
       text = grant.addGuidance?.(text, result.send) ?? result.send;
     }

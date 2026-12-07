@@ -1,15 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { hasBriefing, stripBriefing } from "../../../plugin-sdk/pin-area-briefing";
 import { z } from "zod";
-import type { Event, MessageView } from "../../contract";
+import type { Command, Event, MessageView } from "../../contract";
 import type { PilotInput, PilotResult } from "../../contract/pilot";
 import { pilotProjectCwd } from "../../contract/pilot";
 import { CARDS_ACCESS } from "../../contract/plugin-api-table";
 import type { BotInfo } from "../../contract/plugin-events";
-import type { BotSummary } from "../../contract/plugin-workspace";
+import type { BotSummary, CurrentChat } from "../../contract/plugin-workspace";
 import type { ChatView } from "../../contract/workspace-view";
 import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../core/plugins/app-features";
-import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } from "../../core/plugins/request-params";
+import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly, SendParams, ShowTabParams } from "../../core/plugins/request-params";
+import { ofKind } from "../../core/plugins/contributions";
+import { MARKED_BOTS_MAX } from "../../core/plugins/views";
 import { hidesProgramMessage, type BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
 import { noteProgramMethods, type NoteCardsBridge } from "../v5-note/program";
@@ -41,6 +44,7 @@ export interface ProgramDataHost {
   noteEngine: Parameters<typeof noteProgramMethods>[0]["sendEngine"];
   note: Parameters<typeof noteProgramMethods>[0]["note"];
   noteAsset: Parameters<typeof noteProgramMethods>[0]["asset"];
+  changed?(): void;
 }
 
 const Folder = z.strictObject({ folder: pilotProjectCwd });
@@ -53,6 +57,9 @@ export function programBot(track: BotTrack): BotInfo {
 export class ProgramData {
   private readonly byBot = new Map<string, Map<string, unknown>>();
 
+  private readonly tabs = new Map<string, Set<string>>();
+  private shown: Extract<Command, { type: "chat.shown" }> | null = null;
+
   constructor(private readonly host: ProgramDataHost) {}
 
   methods(noteCards?: NoteCardsBridge): Map<string, ProgramMethod> {
@@ -62,6 +69,40 @@ export class ProgramData {
         exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
         post: host.post, sendEngine: host.noteEngine, note: host.note, asset: host.noteAsset,
       }, noteCards),
+      ["bots.list", programMethod(PluginOnly, () => [...host.tracks()].map(programBot))],
+      ["workspace.current", programMethod(PluginOnly, (): CurrentChat | null => {
+        const shown = this.shown;
+        const track = shown?.botId ? host.track(shown.botId) : undefined;
+        const engine = track?.heads[0];
+        if (!shown || !track || !engine) return null;
+        return { botId: track.botId, engine, sessionId: null, heads: [{ engine, sessionId: null }], view: shown.view, tab: shown.tab };
+      })],
+      ["ui.showTab", programMethod(ShowTabParams, ({ bot, view, on, open }, { plugin, manifest }) => {
+        const target = host.track(bot);
+        const tab = ofKind(manifest.contributions, "view").find((item) => item.id === view && item.where === "mainTab" && item.forRole === "marked");
+        if (!target || !tab || !manifest.web) throw new Error("Unknown bot or marked tab.");
+        const key = `${plugin}/${view}`;
+        const marked = this.tabs.get(key) ?? new Set<string>();
+        if (on && !marked.has(bot) && marked.size >= MARKED_BOTS_MAX) throw new Error("Too many bots are marked for this tab.");
+        if (on !== marked.has(bot)) {
+          if (on) marked.add(bot);
+          else marked.delete(bot);
+          if (marked.size) this.tabs.set(key, marked);
+          else this.tabs.delete(key);
+          host.changed?.();
+        }
+        if (on && open) host.emit({ type: "plugins.openTab", plugin, view, botId: target.botId });
+        return null;
+      })],
+      ["bots.send", programMethod(SendParams, async ({ bot, text, as }, { plugin, current }) => {
+        const target = host.track(bot);
+        if (!target || !current()) throw new Error("No such bot.");
+        const message = as === "user" ? text : `[${plugin}]
+${text}`;
+        const result = await host.post({ type: "send", id: target.botId, requestId: randomUUID(), text: message });
+        if (!current() || host.track(bot) !== target || !result.ok) throw new Error("The plugin message could not be sent.");
+        return true;
+      }, "bots")],
       ["bots.folder", programMethod(BotParams, async ({ bot }, { current }) => {
         const track = host.track(bot);
         if (!track) return null;
@@ -97,11 +138,21 @@ export class ProgramData {
     ]);
   }
 
+  chatShown(cmd: Extract<Command, { type: "chat.shown" }>): void { this.shown = cmd; }
+
+  marked(plugin: string, view: string): string[] { return [...(this.tabs.get(`${plugin}/${view}`) ?? [])]; }
+
   view(botId: string): Record<string, unknown> {
     return Object.fromEntries(this.byBot.get(botId) ?? []);
   }
 
-  drop(botId: string): void { this.byBot.delete(botId); }
+  drop(botId: string): void {
+    this.byBot.delete(botId);
+    for (const [key, bots] of this.tabs) {
+      bots.delete(botId);
+      if (!bots.size) this.tabs.delete(key);
+    }
+  }
 
   revoke(plugin: string): void {
     for (const [botId, data] of this.byBot) if (data.has(plugin)) this.set(botId, plugin, null);

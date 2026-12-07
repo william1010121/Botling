@@ -25,6 +25,7 @@ import { viewSurfaces } from "../../core/plugins/views";
 import { errorText } from "../../core/error-text";
 import { fail, ok, type Answer } from "./answer";
 import type { BuiltinScan } from "./plugins-bridge";
+import type { InstalledPlugins } from "./installed-plugins";
 
 /** Caps: a manifest or another text file a manifest names, a web part (the contract's `source` cap), a stylesheet's file. */
 export const MANIFEST_BYTES = 256 * 1024;
@@ -234,6 +235,7 @@ export interface CompatRow {
   hasHost: boolean;
   /** Its program part's calls are answered here instead (`route`): the note its row carries; null: they are not. */
   routed: string | null;
+  approval?: Pick<import("../../contract").PluginView, "grant" | "asks">;
   panels: { id: string; title: string }[];
   commands: { id: string; title: string; registered: boolean }[];
 }
@@ -241,6 +243,7 @@ export interface CompatRow {
 /** The rows and the slots (views, keys, / commands, menus) of the served web parts, for `pluginsView`. */
 export interface CompatOverlay {
   rows: ReadonlyMap<string, CompatRow>;
+  installed?: BuiltinScan;
   surfaces: Partial<PluginsView>;
 }
 
@@ -249,6 +252,9 @@ export interface PluginCompatOptions {
   dir: string;
   /** The build's v3 built-ins (the names to serve: those with a web part). */
   builtins: () => BuiltinScan;
+  installed?: InstalledPlugins;
+  local?: () => boolean;
+  marked?: (plugin: string, view: string) => string[];
   audit: (entry: string) => void;
   /** A web part failed in the page: the plugin list is read again. */
   changed?: () => void;
@@ -288,15 +294,28 @@ export class PluginCompat {
     return (this.scanned = scanned);
   }
 
+  private installed(): BuiltinScan | undefined {
+    return this.options.local?.() ? this.options.installed?.scan() : undefined;
+  }
+
+  private dir(name: string): string {
+    return !this.scan().has(name) && this.options.installed ? this.options.installed.dir : this.options.dir;
+  }
+
   /** A served plugin (its web part read and not failed in the page); null for any other name. */
   private live(name: string): CompatPlugin | null {
-    const entry = this.scan().get(name);
-    return entry?.plugin && !this.failures.has(name) ? entry.plugin : null;
+    const entry = this.known(name);
+    if (!entry?.plugin || this.failures.has(name)) return null;
+    return this.scan().has(name) || this.options.installed?.approved(name) ? entry.plugin : null;
   }
 
   /** A v3 built-in this window knows the web part of (served or not); undefined for every other name. */
   private known(name: string): Scanned | undefined {
-    return this.scan().get(name);
+    const builtin = this.scan().get(name);
+    if (builtin) return builtin;
+    if (!this.installed()?.plugins.some((info) => info.name === name && info.parts.includes("web"))) return undefined;
+    const found = readCompatPlugin(this.dir(name), name);
+    return typeof found === "string" ? { plugin: null, problem: found } : { plugin: found, problem: null };
   }
 
   /** Whether a frame of this plugin may ask about itself here (`ownRequest`). */
@@ -307,41 +326,56 @@ export class PluginCompat {
   overlay(): CompatOverlay {
     const rows = new Map<string, CompatRow>();
     const contributions: Contribution[] = [];
-    for (const [name, entry] of this.scan()) {
+    const installed = this.installed();
+    const entries = new Map(this.scan());
+    for (const info of installed?.plugins ?? []) {
+      const entry = this.known(info.name);
+      if (entry) entries.set(info.name, entry);
+    }
+    for (const [name, entry] of entries) {
       const failure = this.failures.get(name);
       const plugin = entry.plugin;
       if (!plugin) { rows.set(name, { served: false, problem: entry.problem, hasHost: false, routed: null, panels: [], commands: [] }); continue; }
+      const foreign = !this.scan().has(name);
+      const asks = foreign ? this.options.installed?.asks(name) : null;
+      const approved = !foreign || this.options.installed?.approved(name) === true;
+      if (!approved) {
+        rows.set(name, { served: false, problem: "Review this plugin in Settings → Plugins.", hasHost: plugin.hasHost,
+          routed: null, panels: [], commands: [], ...(asks ? { approval: { grant: "none", asks } } : {}) });
+        continue;
+      }
       const program = this.options.program?.(name);
       const views = ofKind(plugin.contributions, "view").filter((view) => view.id.length <= 100);
       rows.set(name, {
         served: failure === undefined,
         problem: failure === undefined ? program?.problem ?? null : clip(`Its web part failed in the chat page and is off until the window restarts: ${failure}`, 2_000),
         hasHost: plugin.hasHost,
+        ...(foreign ? { approval: { grant: asks?.tier ?? "read" } } : {}),
         routed: program && !program.problem ? "Its program part runs in the desktop plugin host."
-          : plugin.hasHost && plugin.permissions.includes(ROUTINES_PERMISSION) ? ROUTED_NOTE : null,
+          : !foreign && plugin.hasHost && plugin.permissions.includes(ROUTINES_PERMISSION) ? ROUTED_NOTE : null,
         panels: failure === undefined ? views.slice(0, 20).map((view) => ({ id: view.id, title: clip(view.title, 200) })) : [],
         commands: plugin.commands.map((command) => ({ id: command.id, title: command.title, registered: program?.commands.includes(command.id) ?? false })),
       });
       if (failure === undefined) contributions.push(...plugin.contributions);
     }
     const drawn = (name: string) => this.live(name) !== null;
-    const views = viewSurfaces(contributions, drawn);
+    const views = viewSurfaces(contributions, drawn, this.options.marked);
     const commands = commandSurfaces(contributions);
     const surfaces: Partial<PluginsView> = {};
     for (const [key, list] of Object.entries({ ...views, ...commands })) if (list.length) Object.assign(surfaces, { [key]: list });
-    return { rows, surfaces };
+    return { rows, surfaces, installed };
   }
 
   /** `plugins.web`: every served web part, each read again now (one that cannot be is left out and logged). */
   webSpecs(): WebPluginSpecView[] {
     const specs: WebPluginSpecView[] = [];
-    for (const name of this.scan().keys()) {
+    for (const name of [...this.scan().keys(), ...(this.installed()?.plugins.map(({ name }) => name) ?? [])]) {
       const plugin = this.live(name);
       if (!plugin) continue;
       const source = this.source(plugin);
       if (source === null) continue;
       specs.push({
-        name, version: plugin.version, source, builtIn: true, settings: { ...plugin.settings }, commands: plugin.commands.map((command) => ({ ...command })),
+        name, version: plugin.version, source, builtIn: this.scan().has(name), settings: { ...plugin.settings }, commands: plugin.commands.map((command) => ({ ...command })),
         styles: plugin.styles.map((style) => `botling-chat://chat/plugin-files/${name}/${style.split("/").map(encodeURIComponent).join("/")}`),
       });
     }
@@ -350,7 +384,7 @@ export class PluginCompat {
 
   /** A web part's text, or null (logged) when it cannot be read now. */
   private source(plugin: CompatPlugin): string | null {
-    const opened = openInside(join(this.options.dir, plugin.name), plugin.web!, WEB_BYTES);
+    const opened = openInside(join(this.dir(plugin.name), plugin.name), plugin.web!, WEB_BYTES);
     if (!opened.ok) { this.options.audit(`v3 web part of ${JSON.stringify(plugin.name)} not served: ${opened.problem}`); return null; }
     const text = opened.bytes!.toString("utf8");
     return text.length <= WEB_BYTES ? text : null;
@@ -376,7 +410,7 @@ export class PluginCompat {
       return folder === "." || wanted.startsWith(`${folder}/`);
     });
     if (!listed && !beside) return null;
-    const opened = openInside(join(this.options.dir, name), parts, FILE_BYTES, false);
+    const opened = openInside(join(this.dir(name), name), parts, FILE_BYTES, false);
     return opened.ok ? { path: opened.path, type } : null;
   }
 
@@ -409,7 +443,9 @@ export class PluginCompat {
 
   /** The built-in a command id belongs to (`<plugin>.<…>`, the rule v3's commands follow); null: none of them. */
   owner(id: string): string | null {
-    for (const name of this.scan().keys()) if (id.startsWith(`${name}.`)) return name;
+    for (const name of [...this.scan().keys(), ...(this.installed()?.plugins.map(({ name }) => name) ?? [])]) {
+      if (this.known(name)?.plugin?.commands.some((command) => command.id === id)) return name;
+    }
     return null;
   }
 
@@ -421,7 +457,7 @@ export class PluginCompat {
   route(cmd: Command): Command | Answer | null {
     if (cmd.type !== "plugins.call" || (cmd.method !== "list" && cmd.method !== "change")) return null;
     const plugin = this.live(cmd.name);
-    if (!plugin || !plugin.permissions.includes(ROUTINES_PERMISSION)) return null;
+    if (!plugin || !this.scan().has(cmd.name) || !plugin.permissions.includes(ROUTINES_PERMISSION)) return null;
     if (cmd.method === "list") {
       const params = RoutineCalls.list.safeParse(cmd.params);
       return params.success ? { type: "routines.list", botId: params.data.botId } : fail("bad_request", `${cmd.name}.list: the bot is missing or not a bot id.`);

@@ -1,0 +1,23 @@
+{
+  "name": "component-board",
+  "displayName": "組件白板",
+  "version": "0.1.4",
+  "description": "A 組件白板 tab on Maintainer: a whiteboard you zoom and pan with every component of the shared library (ccb-components) and every other plugin tab as a live tile (components drawn as the app draws them, sandboxed, with about.md's example data, never running a Command; tabs as their outer shell). Select a tile to preview it at any Board size 1x1..4x4 or chat width, light or dark, or with your own edited JSON data, and write feedback for that one component or tab: 送出意見 sends Maintainer a change request in the app's own 'request for the component' form (with a screenshot of the component), and 套用此格式 sends the previewed format as the wanted one. Each tile shows a badge: draft, being handled, or updated. The tab never writes a template itself: every change goes through Maintainer.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "ccb": "^2.7.0" },
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test test/library.test.mjs test/request.test.mjs test/mocks.test.mjs"
+  },
+  "ccb": {
+    "permissions": ["files", "bots"],
+    "web": "dist/web.js",
+    "host": "dist/host.mjs",
+    "contributes": {
+      "views": [
+        { "id": "component-board.tab", "title": "組件白板", "icon": "square.grid.2x2", "where": "mainTab", "forRole": "marked", "chat": "float" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "card-bench",
+  "displayName": "Bench 白板",
+  "version": "0.6.0",
+  "description": "A Bench tab on the bot botling (its chat floating over it) that lists all the benches: sections by score.json `category`, inside each a row per `group` (the rounds of one bench, `round`) newest first: group name, newest round's headline value vs target, status, round count, total cost, updated, ▾ rounds; clicking a multi-round group opens a rounds × scores comparison built from the score.json files (best per row marked, ✓/✗ vs target); a round / single bench opens its board.html inside the tab (sandboxed iframe, relative assets folded in, the shared stylesheet src/board-theme.css injected before the page's own <style>: classes .bench-page, .bench-head, .bench-kpi, .bench-table, .bench-bar … in light / dark, old boards with their own CSS unchanged) with ‹ back to the list (or to the comparison it was opened from). The drawing benchmark (results-v2.json) is one of the rows and opens as the zoomable whiteboard: a model × metric heat matrix (pass, component, numbers, median seconds, median cost, outcome bar; merge / split card and direct), cost × pass scatter, easy-vs-hard dots and a question × model grid; filters for difficulty, mode and model; a question opens a floating window with its input (<card> wish, data, script, expected component / result / numbers) and every run side by side (picture, <show> JSON, validate errors, component, seconds, cost, wrong or missing numbers marked). 💬 sends feedback to Maintainer as a change request for the plugin. It reads <bot folder>/.bot/card-scripts/card-bench/results-v2.json (results.json when there is no v2 file; field names live in src/schema.js): a cheap stat every ~4 s (30 s while hidden), a re-read only when the file changed or on refresh, backing off and retrying forever when the app rate-limits it, keeping the last good data. The list polls a cheap directory scan + stat (benchStat) and re-reads only when it changed. A second sub-tab 用量 reads usage-week.json (same stat-first polling and back-off) and shows token use and cost per project and per model and task durations; its refresh button runs python3 .bot/card-scripts/token-week/usage_week.py --days 7 in the bot folder. The skill card-bench:bench tells the bot where to write the files and their exact format.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "ccb": "^2.7.0"
+  },
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test test/shared.test.mjs test/usage.test.mjs test/bench.test.mjs test/benches.test.mjs test/host.test.mjs"
+  },
+  "ccb": {
+    "permissions": [
+      "files",
+      "exec",
+      "bots"
+    ],
+    "web": "dist/web.js",
+    "host": "dist/host.mjs",
+    "claude": "claude",
+    "contributes": {
+      "views": [
+        {
+          "id": "card-bench.tab",
+          "title": "Bench",
+          "icon": "chart.bar",
+          "where": "mainTab",
+          "forRole": "marked",
+          "chat": "float"
+        }
+      ],
+      "commands": [
+        {
+          "id": "card-bench.open",
+          "title": "Bench：打開 Bench 分頁"
+        }
+      ]
+    }
+  }
+}

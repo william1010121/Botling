@@ -290,11 +290,11 @@ test('links archived workflows and attachment history even when the child preced
 test('parses every rehearsal option interleaved with the import paths', () => {
   expect(rehearsalArgs([
     '--board-main', 'old-main', 'export.json', '--defer-sub-bots', 'assets',
-    '--seed-pin-area', '/isolated/profile', '--notes-dir=/isolated/notes',
+    '--seed-pin-area', '/isolated/profile', '--notes-dir=/isolated/notes', '--seed-plugin-data=/isolated/profile',
     '--link-sub-bots', 'state', 'state', '--seed-board', '/isolated/profile',
   ])).toEqual({
     input: 'export.json', assets: 'assets', target: 'state', pinArea: '/isolated/profile',
-    board: '/isolated/profile', boardMain: 'old-main', notesDir: '/isolated/notes', deferSubBots: true, linkSubBots: 'state',
+    pluginData: '/isolated/profile', board: '/isolated/profile', boardMain: 'old-main', notesDir: '/isolated/notes', deferSubBots: true, linkSubBots: 'state',
   })
   expect(rehearsalArgs(['--link-sub-bots', 'merged'])).toEqual({ linkOnly: 'merged' })
   expect(() => rehearsalArgs(['export.json', 'assets', 'state', '--link-sub-bots', 'existing'])).toThrow()

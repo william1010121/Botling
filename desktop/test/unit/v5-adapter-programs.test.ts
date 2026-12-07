@@ -21,6 +21,7 @@ import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../src/core/plugins/app-fea
 import type { HostLauncher } from "../../src/core/plugins/host-client";
 import type { HostSpec } from "../../src/core/plugins/registry";
 import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
+import { InstalledPlugins } from "../../src/main-v3/v5-adapter/installed-plugins";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 import { PluginCompat } from "../../src/main-v3/v5-adapter/plugin-compat";
 import { SHIPPED_PROGRAM_GRANTS } from "../../src/main-v3/v5-adapter/plugin-data";
@@ -42,6 +43,7 @@ interface Outgoing { id?: number; method?: string; params: unknown }
 function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: {
   beforeStart?(dataRoot: string): void;
   cardRunner?: Runner;
+  installed?: readonly string[];
 }) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-programs-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -63,6 +65,18 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
     if (name === PIN_AREA_PLUGIN || name === NOTE_PLUGIN) {
       cpSync(join(source, "skills"), join(dir, "skills"), { recursive: true });
       if (name === PIN_AREA_PLUGIN) writeFileSync(join(dir, "dist", "pin-area.css"), "");
+    }
+  }
+
+  const installed = new InstalledPlugins(root, () => new Set([TERMINAL_PLUGIN, PIN_AREA_PLUGIN, NOTE_PLUGIN]));
+  if (options?.installed?.length) {
+    mkdirSync(join(root, "v5-adapter"));
+    for (const name of options.installed) {
+      const dir = join(installed.dir, name);
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      cpSync(join(__dirname, "../fixtures/v5-installed-plugins", name + ".json"), join(dir, "package.json"));
+      writeFileSync(join(dir, "dist", "web.js"), "export default function activate() {}");
+      writeFileSync(join(dir, "dist", "host.mjs"), "// synthetic host");
     }
   }
 
@@ -105,7 +119,21 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
       if (spec.name === TERMINAL_PLUGIN) {
         return async (api) => { await terminal(api, { spawnPty: spawn as never, fontFile }); };
       }
-      return spec.name === NOTE_PLUGIN ? note : pinArea;
+      if (spec.name === NOTE_PLUGIN) return note;
+      if (spec.name === PIN_AREA_PLUGIN) return pinArea;
+      return (api) => {
+        const manifest = JSON.parse(readFileSync(join(installed.dir, spec.name, "package.json"), "utf8"));
+        const view: string = manifest.ccb.contributes.views[0].id;
+        const open = async () => {
+          const bot = (await api.workspace.current())?.botId;
+          if (!bot) throw new Error("No active chat.");
+          await api.ui.showTab(bot, view, true, { open: true });
+          return view;
+        };
+        for (const { id } of manifest.ccb.contributes.commands ?? []) api.commands.register(id, open);
+        api.web.handle("open", open);
+        api.web.handle("crossPluginTab", () => api.ui.showTab("p1", "another.tab", true, { open: true }));
+      };
     });
     const ready = () => host.notify("ready", { pid: 1 });
     if (nextReady) {
@@ -150,9 +178,10 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
     onEvent: ({ event }) => { seen.push(event); onEvent?.(event); }, audit: () => undefined, builtins: scan,
     store, files: { keep }, virtualPlugins: true,
     board: options?.cardRunner && boardComponents(root, shipped, options.cardRunner),
-    compat: (changed, program) => new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
+    compat: (changed, program, local, marked) =>
+      new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program, local, marked, installed }),
     programs: (world, methods) => programs = new PluginPrograms({
-      shipped, dataRoot, script: "test-host", node: { command: "", launch }, grants: SHIPPED_PROGRAM_GRANTS, audit: () => undefined,
+      shipped, dataRoot, script: "test-host", node: { command: "", launch }, grants: SHIPPED_PROGRAM_GRANTS, installed, audit: () => undefined,
     }, { ...world, serves: (name) => !state.denied.has(name) && world.serves(name) }, methods),
     connection: (emit) => {
       sendEvent = emit;
@@ -216,7 +245,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
     return () => gate.resolve();
   };
   return {
-    holdActivation, holdNextReady, notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, call,
+    holdActivation, holdNextReady, notes, store, sendEvent, noteAsset, keep, client, installed, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, call,
     launches, activationGates,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
     newMessages: (next: PilotSnapshot["messages"], head?: PilotSnapshot["coordinator"]) => {
@@ -942,4 +971,81 @@ it("uses Board state and the native approval for commands requested by the shipp
   await f.use("ssh");
   expect(await frame("runCard", { key, text })).toMatchObject({ ok: false });
   expect(runner).toHaveBeenCalledOnce();
+});
+
+const installedViews = [
+  ["card-bench", "card-bench.tab", "card-bench.open"],
+  ["component-board", "component-board.tab", null],
+  ["design-duel", "design-duel.arena", "design-duel.open"],
+  ["local-whiteboard", "local-whiteboard.tab", null],
+  ["progress-tab", "progress-tab.tab", "progress-tab.open"],
+] as const;
+
+it("holds installed manifests for user approval, then serves their actual tab declarations and dispatches commands", async () => {
+  const f = setup(undefined, { installed: installedViews.map(([name]) => name) });
+  await f.client.call(snapshot);
+  await f.client.call({ type: "chat.shown", botId: "p1", view: "chat", tab: null });
+  for (const [name, view, command] of installedViews) {
+    const before = await f.client.call({ type: "plugins.list" });
+    const row = before.plugins.find((item) => item.name === name);
+    expect(row).toMatchObject({ builtIn: false, enabled: false, grant: "none" });
+    expect(row?.asks?.reads).toContain("native code with your OS account's file, process and network access");
+    expect(f.hosts.has(name)).toBe(false);
+    expect(before.mainTabs?.some((tab) => tab.plugin === name) ?? false).toBe(false);
+    await expect(f.client.request({ type: "plugins.panel", name, panel: view })).resolves.toMatchObject({ ok: false });
+    const grant = { type: "plugin.grant", plugin: name, ...row!.asks! } as const;
+    await expect(f.client.request(grant, undefined, { plugin: name })).resolves.toMatchObject({ ok: false });
+    await expect(f.client.request({ ...grant, reads: [] })).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+    await expect(f.client.request(grant)).resolves.toMatchObject({ ok: true });
+    const panel = await f.client.call({ type: "plugins.panel", name, panel: view });
+    expect(panel.source).toContain("activate()");
+    await expect(f.call(name, "open", { botId: "p1" }, "frame", "another")).resolves.toMatchObject({ ok: false });
+    const opened = command
+      ? await f.client.request({ type: "plugins.command", id: command })
+      : await f.call(name, "open", { botId: "p1" }, "frame", name);
+    expect(opened).toMatchObject({ ok: true, result: { result: view } });
+    expect(f.seen).toContainEqual({ type: "plugins.openTab", plugin: name, view, botId: "p1" });
+    expect(await f.client.call({ type: "plugins.list" })).toMatchObject({
+      mainTabs: expect.arrayContaining([expect.objectContaining({ plugin: name, id: view, bots: ["p1"] })]),
+    });
+    expect(f.hosts.get(name)?.spec.storageDir).toBe(join(f.dataRoot, name));
+    await expect(f.call(name, "crossPluginTab", {}, "frame", name)).resolves.toMatchObject({ ok: false });
+  }
+});
+
+it("refuses stale approvals, linked packages and linked program storage", async () => {
+  const name = "card-bench";
+  const f = setup(undefined, { installed: [name] });
+  await f.client.call(snapshot);
+  const old = f.installed.asks(name)!;
+  const dir = join(f.installed.dir, name);
+  writeFileSync(join(dir, "dist", "host.mjs"), "// changed");
+  await expect(f.client.request({ type: "plugin.grant", plugin: name, ...old })).resolves.toMatchObject({ ok: false, error: { code: "conflict" } });
+  symlinkSync(join(dir, "dist", "host.mjs"), join(dir, "helper.mjs"));
+  expect(f.installed.asks(name)).toBeNull();
+  rmSync(join(dir, "helper.mjs"));
+  mkdirSync(f.dataRoot, { recursive: true });
+  symlinkSync(f.folder, join(f.dataRoot, name), "dir");
+  const approved = f.installed.asks(name)!;
+  await expect(f.client.request({ type: "plugin.grant", plugin: name, ...approved })).resolves.toMatchObject({ ok: true });
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("storage") } });
+  expect(f.hosts.has(name)).toBe(false);
+});
+
+it("refuses calls when approved code changes and retires the host when approval is revoked", async () => {
+  const name = "progress-tab";
+  const f = setup(undefined, { installed: [name] });
+  await f.client.call(snapshot);
+  await f.client.call({ type: "chat.shown", botId: "p1", view: "chat", tab: null });
+  const asks = f.installed.asks(name)!;
+  await f.client.request({ type: "plugin.grant", plugin: name, ...asks });
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: true });
+  const entry = join(f.installed.dir, name, "dist", "host.mjs");
+  writeFileSync(entry, "// replacement");
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false });
+  writeFileSync(entry, "// synthetic host");
+  await expect(f.client.request({ type: "plugin.grant", plugin: name, codeHash: asks.codeHash, tier: "none", reads: [], requests: [] }))
+    .resolves.toMatchObject({ ok: true });
+  expect(f.hosts.get(name)?.terminate).toHaveBeenCalledTimes(1);
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false });
 });

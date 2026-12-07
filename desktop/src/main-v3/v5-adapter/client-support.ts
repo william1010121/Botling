@@ -11,6 +11,7 @@ import type { SkillsBotRow, SkillsService } from "../../core/skills-service";
 import type { Clock } from "../../fe-link/link-types";
 import type { BoardComponents } from "./board-components";
 import type { LocalStore } from "./local-store";
+import type { ProgramData } from "./plugin-data";
 import type { PluginCompat } from "./plugin-compat";
 import type { PluginPrograms, ProgramMethod, ProgramWorld } from "./plugin-programs";
 import type { BuiltinScan } from "./plugins-bridge";
@@ -73,7 +74,7 @@ export interface V5CoreClientOptions {
   /** The plugin list carries Core v5's own features as virtual plugins (`createV5CoreClient` sets it; tests of other parts leave it out). */
   virtualPlugins?: boolean;
   /** Serves the v3 built-ins' web parts (`plugin-compat.ts`), told `changed` when one failed in the page; absent: none are served. */
-  compat?: (changed: () => void, program: PluginPrograms["status"]) => PluginCompat;
+  compat?: (changed: () => void, program: PluginPrograms["status"], active: () => boolean, marked: ProgramData["marked"]) => PluginCompat;
   board?: BoardComponents;
   programs?: (world: ProgramWorld, methods: Map<string, ProgramMethod>) => PluginPrograms;
 }

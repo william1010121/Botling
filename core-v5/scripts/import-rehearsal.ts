@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { rehearsalArgs } from './rehearsal-args.ts'
 import { seedBoardLibrary, seedBoardPins } from './seed-board-pins.ts'
 import { seedPinArea } from './seed-pin-area.ts'
+import { seedPluginData } from './seed-plugin-data.ts'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
@@ -150,10 +151,11 @@ if (import.meta.main) {
 }
 
 function runImport(args: Extract<ReturnType<typeof rehearsalArgs>, { input: string }>) {
-  const { input, assets, target, pinArea: profile, board, boardMain, notesDir, deferSubBots, linkSubBots } = args
+  const { input, assets, target, pinArea: profile, pluginData, board, boardMain, notesDir, deferSubBots, linkSubBots } = args
   const mapping = importRehearsal(input, assets, target, { notesDir, deferSubBots: deferSubBots && !linkSubBots })
   console.log(JSON.stringify(mapping, null, 2))
   const staging = dirname(resolve(input))
+  if (pluginData) console.error(JSON.stringify({ pluginData: seedPluginData(staging, pluginData, mapping) }))
   if (profile) {
     const pinArea = seedPinArea(staging, profile, mapping)
     console.error(JSON.stringify({ pinArea }))
