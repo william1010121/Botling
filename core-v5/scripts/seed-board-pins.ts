@@ -5,6 +5,8 @@ import { z } from 'zod'
 
 const MAX_BYTES = 16 * 1024 * 1024
 const STAGED_NAME = 'staged-board-storage.json'
+// Botling 2's MAIN_BOT_ID is still used by older Board books. The import owns the actual Main identity.
+const BOARD_MAIN_ALIAS = '6a0b0000-0000-4000-8000-000000000002'
 const botId = /^[A-Za-z0-9_-]{1,64}$/
 const Pin = z.looseObject({
   id: z.string().regex(/^[A-Za-z0-9-]{1,100}$/), name: z.string().min(1).max(200),
@@ -51,24 +53,38 @@ export function seedBoardPins(staging: string, isolatedProfile: string, mapping:
     ids.set(key, projectId)
     targets.add(projectId)
   }
-  const storage = new Map<string, unknown>()
-  let pins = 0
-  let needsApproval = 0
+  const historicalMain = !ids.has(BOARD_MAIN_ALIAS) && targets.has('main') ? BOARD_MAIN_ALIAS : null
+  const storage = new Map<string, z.infer<typeof Pin>[]>()
   let unmapped = 0
-  for (const [key, value] of Object.entries(source)) {
-    if (!key.startsWith('pins:') || key === 'pins:bots') continue
-    const project = ids.get(key.slice('pins:'.length).toLowerCase())
+  let superseded = 0
+  const projectOf = (id: string) => ids.get(id.toLowerCase()) ?? (id.toLowerCase() === historicalMain ? 'main' : undefined)
+  const books = Object.entries(source).filter(([key]) => key.startsWith('pins:') && key !== 'pins:bots')
+  const direct = books.filter(([key]) => key.slice('pins:'.length).toLowerCase() !== historicalMain)
+  const aliases = books.filter(([key]) => key.slice('pins:'.length).toLowerCase() === historicalMain)
+  for (const [key, value] of [...direct, ...aliases]) {
+    const id = key.slice('pins:'.length)
+    const project = projectOf(id)
     if (!project) { unmapped += Array.isArray(value) ? value.length : 0; continue }
     const target = `pins:${project}`
-    if (storage.has(target)) throw new Error('Multiple staged Board books map to one bot')
+    const prior = storage.get(target) ?? []
+    if (storage.has(target) && id.toLowerCase() !== historicalMain) throw new Error('Multiple staged Board books map to one bot')
     const book = z.array(Pin).max(200).parse(value)
-    storage.set(target, book.map(({ linkAuthor, ...pin }) => ({
-      ...pin, ...(linkAuthor === undefined ? {} : { linkAuthor: ids.get(linkAuthor.toLowerCase()) ?? project }),
-    })))
-    pins += book.length
-    needsApproval += book.filter((pin) => pin.command?.trim()).length
+    const seen = new Set(prior.map((pin) => pin.id.toUpperCase()))
+    for (const { linkAuthor, ...pin } of book) {
+      const pinId = pin.id.toUpperCase()
+      if (seen.has(pinId)) { superseded++; continue }
+      seen.add(pinId)
+      prior.push({ ...pin, ...(linkAuthor === undefined ? {} : { linkAuthor: projectOf(linkAuthor) ?? project }) })
+    }
+    if (prior.length > 200) throw new Error('A mapped Board book contains more than 200 pins')
+    storage.set(target, prior)
   }
-  storage.set('pins:bots', [...storage.keys()].map((key) => key.slice('pins:'.length)))
+  const pins = [...storage.values()].flat()
+  const needsApproval = pins.filter((pin) => pin.command?.trim()).length
+  const result = JSON.stringify({
+    ...Object.fromEntries(storage),
+    'pins:bots': [...storage.keys()].map((key) => key.slice('pins:'.length)),
+  })
 
   let dir = realDirectory(isolatedProfile)
   for (const part of ['v5-adapter', 'plugin-data', 'botling.board']) {
@@ -78,11 +94,10 @@ export function seedBoardPins(staging: string, isolatedProfile: string, mapping:
     if (realDirectory(child) !== child) throw new Error('The isolated Board profile moved')
     dir = child
   }
-  const result = JSON.stringify(Object.fromEntries(storage))
   if (Buffer.byteLength(result) > MAX_BYTES) throw new Error('The new Board storage exceeds its byte cap')
   const temporary = join(dir, `.board-${randomUUID()}.tmp`)
   writeFileSync(temporary, result, { flag: 'wx', mode: 0o600, flush: true })
   try { linkSync(temporary, join(dir, 'storage.json')) }
   finally { unlinkSync(temporary) }
-  return { pins, needsApproval, unmapped }
+  return { pins: pins.length, needsApproval, unmapped, superseded }
 }
