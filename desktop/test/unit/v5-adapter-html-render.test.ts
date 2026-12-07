@@ -537,9 +537,9 @@ describe("the html_render card", () => {
     expect(frame.style.height).toBe("1px");
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 80_000 });
     expect(frame.style.height).toBe(`${HTML_MAX_HEIGHT}px`);
-    // Once the frame is gone its window is null: a message with no source is not taken for it.
-    frame.remove();
-    expect(frame.contentWindow).toBeNull();
+    // A frame with no window (not attached, or gone): a message with no source is not taken for it. jsdom cannot tear an
+    // iframe's window down and close the page after, so its window is made null here.
+    Object.defineProperty(frame, "contentWindow", { configurable: true, get: () => null });
     send(null, "null", { type: "botling-html-height", height: 300 });
     expect(frame.style.height).toBe(`${HTML_MAX_HEIGHT}px`);
     window.close();
