@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, lt } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, lt, or, sql } from 'drizzle-orm'
 import type { Database, Transaction } from '../db/init.ts'
-import { coordinatorTurns, messages, routines, routineOccurrences as occurrences } from '../db/schema.ts'
+import { executionSettings } from '../db/project-settings.ts'
+import { coordinatorTurns, messages, projects, routines, routineOccurrences as occurrences } from '../db/schema.ts'
 import type { CoordinatorTurns } from '../coordinator/turns.ts'
 import { latestToday, parseCron, zoneFormatter } from './cron.ts'
 import { scheduleValues, type Control, type ScheduleValues } from './input.ts'
@@ -15,6 +16,7 @@ type Options = {
   coordinator?: Coordinator
   watchEnabled?: boolean
   watchWorkspaces?: ReadonlyMap<string, string>
+  watchRequireProjectCwd?: boolean
   watchTimeoutMs?: number
   now?: () => number
   watch?: Watch
@@ -63,6 +65,21 @@ export class Routines {
     this.#changed = changed
     this.#options = options
     this.#now = options.now ?? Date.now
+  }
+
+  pauseBeforeStart() {
+    this.#db.transaction((tx) => {
+      const claim = tx.select({ id: occurrences.routineId }).from(occurrences)
+        .where(inArray(occurrences.state, ['pending', 'running'])).get()
+      const turn = tx.select({ id: messages.id }).from(coordinatorTurns)
+        .innerJoin(messages, eq(messages.id, coordinatorTurns.messageId))
+        .where(and(eq(messages.source, 'routine'), or(
+          inArray(coordinatorTurns.status, ['queued', 'running']), eq(coordinatorTurns.exitPending, true),
+        ))).get()
+      if (claim || turn) throw new Error('Cannot pause routines at startup while routine delivery is unresolved')
+      tx.update(routines).set({ status: 'paused', controlVersion: sql`${routines.controlVersion} + 1` })
+        .where(eq(routines.status, 'active')).run()
+    }, immediate)
   }
 
   start() {
@@ -154,8 +171,18 @@ export class Routines {
   }
 
   #watchWorkspace(projectId: string) {
-    if (this.#options.watchEnabled) {
-      return this.#options.watchWorkspaces ? this.#options.watchWorkspaces.get(projectId) : this.#options.cwd
+    const { watchEnabled, watchRequireProjectCwd, watchWorkspaces, cwd } = this.#options
+    if (!watchEnabled) return
+    if (!watchRequireProjectCwd) return watchWorkspaces ? watchWorkspaces.get(projectId) : cwd
+    const approved = watchWorkspaces?.get(projectId)
+    if (!approved) return
+    const project = this.#db.select({ role: projects.role }).from(projects).where(eq(projects.id, projectId)).get()
+    if (project?.role !== 'project') return
+    try {
+      // An empty fallback requires an explicit or imported workspace for this project.
+      if (executionSettings(this.#db, projectId, '').cwd === approved) return approved
+    } catch {
+      // A missing or changed directory does not authorize a check.
     }
   }
 
@@ -170,6 +197,10 @@ export class Routines {
             eq(routines.id, occurrences.routineId))).where(eq(occurrences.state, 'pending'))
           .orderBy(occurrences.dueAt).limit(100).all()
         for (const { job, occurrence } of pending) {
+          if (job.kind === 'watch' && this.#options.watchRequireProjectCwd && !this.#watchWorkspace(job.projectId)) {
+            tx.update(occurrences).set({ state: 'quiet' }).where(ref(occurrence)).run()
+            continue
+          }
           notify(tx, job, occurrence, coordinator)
           delivered.add(job.projectId)
         }
@@ -237,6 +268,7 @@ export class Routines {
         const now = this.#now()
         const wake = !signal.aborted && !result.ok && current.status === 'active' &&
           current.controlVersion === job.controlVersion &&
+          (!this.#options.watchRequireProjectCwd || this.#watchWorkspace(job.projectId) === workspace) &&
           (current.lastWake === null || now - current.lastWake >= job.cooldownMs!)
         const occurrence = tx.update(occurrences).set({
           state: wake ? 'pending' : 'quiet', outcome: signal.aborted ? 'interrupted' : result.ok ? 'passed' : 'failed',

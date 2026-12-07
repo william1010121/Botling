@@ -225,6 +225,26 @@ directory is `BOTLING_WORKSPACE` or daemon cwd. Set `BOTLING_WATCH_PROJECTS_JSON
 to a JSON object mapping project IDs to existing absolute directories to restrict
 watch execution to those projects and give each its own cwd.
 
+For the v3 window with an app-managed Core v5 daemon, set both `BOTLING_ENABLE_WATCH=1`
+and `BOTLING_WATCH_PROJECTS_JSON` in the window's launch environment. Build the map from
+the approved projects in the staged import, using their v5 IDs and canonical workspace
+paths. This launch path requires each entry to match the project's current configured
+or imported workspace. System bots, unlisted projects and projects without a matching
+directory cannot run watches. Use an isolated checkout or directory as the configured
+workspace during rehearsal. The workspace sets the process's cwd. Checks run with
+the daemon user's filesystem permissions.
+
+For cutover, keep the imported state offline while saving a copy and exporting its
+active routine list by project ID, routine ID, kind, and scheduled time. Start the
+v5 adapter (or Core daemon directly) with `BOTLING_PAUSE_ROUTINES_ON_START=1`.
+Before routine scheduling or turn recovery starts, Core pauses all active routines
+in one transaction. Startup refuses if there are pending or running occurrences,
+queued or running routine turns, or routine turns with an unconfirmed exit. Confirm
+the source scheduler has stopped and verify the paused list in the window or through
+the Routines API. Resume approved IDs individually using the saved list. Remove the
+flag on the next launch to preserve those choices. A launch with the flag applies
+the hold again, including an app-managed sidecar restart in that window.
+
 For one-way v3 schedule import, add a `routineBackup` field to each chosen project in a
 staged rehearsal JSON file. Supply `scheduled` as the version-1 `scheduled-routines.json`
 object. Supply `cron` as the text of `routines.cron` and `timezone` as the file's original

@@ -12,19 +12,25 @@ export function pilotRuntime(out: string, resources?: string) {
 }
 
 export function sidecarSpec(
-  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string; profile?: string }, bundledNode?: string,
+  env: NodeJS.ProcessEnv, coreRoot: string, dirs: { state: string; workspace: string; profile?: string; adapter?: true }, bundledNode?: string,
 ) {
   const program = bundledNode ?? (env.BOTLING_CORE_V5_NODE || "node");
   const entry = dirs.profile && pilotCoreOverride(dirs.profile);
   const script = entry || resolve(bundledNode ? coreRoot : (env.BOTLING_CORE_V5_ROOT || coreRoot), "src", "daemon.ts");
   const childEnv = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] =>
     entry[1] !== undefined && !/^(BOTLING_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)/i.test(entry[0])));
+  const watchProjects = env.BOTLING_WATCH_PROJECTS_JSON;
+  const managedWatch = dirs.adapter && env.BOTLING_ENABLE_WATCH === "1" && watchProjects;
   return {
     program, args: [script, "--desktop"],
     cwd: dirs.workspace,
     env: {
       ...executableEnvironment(childEnv), BOTLING_STATE_DIR: dirs.state, BOTLING_WORKSPACE: dirs.workspace, BOTLING_ENABLE_SURFACES: "1",
       ...(env.BOTLING_HTML_CHROMIUM && { BOTLING_HTML_CHROMIUM: env.BOTLING_HTML_CHROMIUM }),
+      ...(managedWatch && {
+        BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: watchProjects, BOTLING_WATCH_REQUIRE_PROJECT_CWD: "1",
+      }),
+      ...(dirs.adapter && env.BOTLING_PAUSE_ROUTINES_ON_START === "1" && { BOTLING_PAUSE_ROUTINES_ON_START: "1" }),
       ...(env.BOTLING_CORE_V5_ENGINE && { BOTLING_COORDINATOR_ENGINE: env.BOTLING_CORE_V5_ENGINE }),
     },
   };

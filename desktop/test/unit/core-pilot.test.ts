@@ -10,7 +10,8 @@ import { runMainV3 } from "../../src/main-v3/main";
 import { localPilotConnection, pilotConnections } from "../../src/main-v3/pilot/connections";
 import { pilotIpc } from "../../src/main-v3/pilot/ipc";
 import { claimPilotProfile, pilotDirs, pilotSocket } from "../../src/main-v3/pilot/paths";
-import { sidecarSpec } from "../../src/main-v3/pilot/sidecar";
+import { sidecarSpec, startSidecar } from "../../src/main-v3/pilot/sidecar";
+import { sidecarConnection } from "../../src/main-v3/v5-adapter/connection";
 import { PilotSocket } from "../../src/main-v3/pilot/socket";
 import { PilotModel, PilotWrites } from "../../src/renderer/pilot/model";
 import { deferred, flush } from "../kernel-driver";
@@ -20,10 +21,15 @@ vi.mock("node:http", async (load) => {
   return { ...http, request: vi.fn(http.request) };
 });
 
+vi.mock("../../src/main-v3/pilot/sidecar", async (load) => ({
+  ...await load<typeof import("../../src/main-v3/pilot/sidecar")>(), startSidecar: vi.fn(),
+}));
+
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   vi.mocked(request).mockClear();
+  vi.mocked(startSidecar).mockReset();
 });
 
 function directory() {
@@ -92,6 +98,41 @@ it("isolates bundle, profile, singleton, socket, workspace and sidecar environme
       BOTLING_HTML_CHROMIUM: "/some/chromium" },
   });
   expect(readFileSync(serverDb, "utf8")).toBe("sentinel");
+});
+
+it("forwards routine startup settings only for the adapter's managed daemon", () => {
+  const dirs = { state: "/state", workspace: "/workspace", adapter: true } as const;
+  const env = {
+    BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: '{"alpha":"/workspace/alpha"}',
+    BOTLING_WATCH_REQUIRE_PROJECT_CWD: "0", BOTLING_PAUSE_ROUTINES_ON_START: "1",
+  };
+  const withEnv = (input: NodeJS.ProcessEnv, paths: typeof dirs | { state: string; workspace: string } = dirs) => {
+    const spec = sidecarSpec(input, "/bundled", paths, "/bundled/bin/node");
+    return Object.fromEntries(Object.entries(spec.env).filter(([key]) => Object.hasOwn(env, key)));
+  };
+  expect(withEnv(env)).toEqual({ ...env, BOTLING_WATCH_REQUIRE_PROJECT_CWD: "1" });
+  expect(withEnv(env, { state: dirs.state, workspace: dirs.workspace })).toEqual({});
+  expect(withEnv({ ...env, BOTLING_ENABLE_WATCH: "0" })).toEqual({ BOTLING_PAUSE_ROUTINES_ON_START: "1" });
+  expect(withEnv({ BOTLING_ENABLE_WATCH: "1", BOTLING_PAUSE_ROUTINES_ON_START: "0" })).toEqual({});
+});
+
+it("starts the adapter's packaged local daemon with the approved watch map and startup hold", async () => {
+  const dataDir = directory();
+  const watchProjects = JSON.stringify({ alpha: dataDir });
+  vi.mocked(startSidecar).mockReturnValue({ ready: Promise.resolve(false), stop: vi.fn(async () => {}) });
+  const connection = sidecarConnection({
+    dataDir, out: join(dataDir, "out"), resources: join(dataDir, "resources"), audit: vi.fn(),
+    env: { BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: watchProjects, BOTLING_PAUSE_ROUTINES_ON_START: "1" },
+  })(vi.fn());
+  cleanups.push(() => connection.close());
+  connection.connect();
+  expect(startSidecar).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    program: join(dataDir, "resources/core-runtime/bin/node"),
+    env: expect.objectContaining({
+      BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: watchProjects,
+      BOTLING_WATCH_REQUIRE_PROJECT_CWD: "1", BOTLING_PAUSE_ROUTINES_ON_START: "1",
+    }),
+  }));
 });
 
 it("adds GUI executable paths while preserving absolute PATH order and removing duplicates", () => {

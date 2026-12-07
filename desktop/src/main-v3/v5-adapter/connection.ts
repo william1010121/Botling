@@ -91,7 +91,7 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         const runtime = pilotRuntime(options.out, options.resources);
         const client = socket = new PilotSocket(pilotSocket(local.state), 500, undefined, live);
         return localPilotConnection(client, () => startSidecar(sidecarSpec(options.env, runtime.root, {
-          state: local.state, workspace: local.workspace, profile: local.profile,
+          state: local.state, workspace: local.workspace, profile: local.profile, adapter: true,
         }, runtime.node)));
       } catch (error) {
         options.audit(`Core v5 on ${JSON.stringify(machineId)} could not be opened: ${errorText(error)}`);
