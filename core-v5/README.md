@@ -196,6 +196,14 @@ imported messages. Connect through `BOTLING_CORE_V5_EXTERNAL_STATE` after starti
 daemon on that new state with a separate approved workspace. An operator must keep v3
 and v5 writes separate. Each import uses a new destination.
 
+To seed the Pin Bar, place a read-only copy of v3 Board's `storage.json` beside
+the export as `staged-board-storage.json`. Append `--seed-board <isolated-profile>`
+to the import command and point the desktop window at that profile. The importer
+uses its project ID mapping, writes the Board storage once, and prints pin,
+unmapped pin, and command re-approval counts. The destination's existing Board
+storage is protected against overwrite. Command approvals are granted through
+the desktop ApprovalSheet after import.
+
 ### Built-in routines
 
 The daemon reads its schedule on startup and every 15 seconds. Use coordinator MCP

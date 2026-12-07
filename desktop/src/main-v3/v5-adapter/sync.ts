@@ -98,7 +98,8 @@ export class BotTrack {
   readonly turns = new Map<number, TurnStatus>();
 
   /** `renders`: the window's `html_render` documents (one store for all bots; absent: none are read, the cards say so). */
-  constructor(public project: PilotProject, public heads: HeadEngine[] = ["claude"], readonly renders: HtmlRenderStore = new HtmlRenderStore(null)) {}
+  constructor(public project: PilotProject, public heads: HeadEngine[] = ["claude"], readonly renders: HtmlRenderStore = new HtmlRenderStore(null),
+    private readonly projectLine: (track: BotTrack, line: MessageView) => MessageView = (_track, line) => line) {}
 
   get botId(): string { return this.project.id; }
 
@@ -133,9 +134,9 @@ export class BotTrack {
     this.renderText.set(message.id, this.renders.signature(this.botId, message.htmlRenders));
     if (message.meta) this.meta.set(message.id, message.meta);
     else this.meta.delete(message.id);
-    const line = messageView(message, viewId, this.timeFor(message, viewId, now), {
+    const line = this.projectLine(this, messageView(message, viewId, this.timeFor(message, viewId, now), {
       ...this.context(), files: this.attachments.get(message.id) ?? [], displays: this.renders.displays(this.botId, message.htmlRenders),
-    });
+    }));
     this.texts.set(message.id, (present?.(line) ?? line).text.slice(0, 2_000));
     return line;
   }
@@ -283,7 +284,7 @@ export class BotTrack {
     host.emit({ type: "turn.finished", botId: this.botId, turnId, messageId: id, status: state, text });
     const time = reply ? this.timeFor(reply, id, host.now) : this.timeOf(id, host.now);
     const line = reply ? this.lineOf(reply, id, host.now, host.presentMessage) : null;
-    const final = { ...line, ...replyLine(ended.messageId, text, time), state };
+    const final = { ...line, ...replyLine(ended.messageId, line?.text ?? text, time), state };
     const visible = host.presentMessage?.(final) ?? final;
     // A reply with no words but `html_render` cards is still a line (CS-14: the cards are not dropped with it).
     if (visible.text || visible.displays?.length) {
