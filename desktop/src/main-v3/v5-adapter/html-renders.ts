@@ -43,15 +43,24 @@ export function htmlRenderPath(projectId: string, id: string): string | null {
   return renderProjectOk(projectId) && renderIdOk(id) ? `/api/bots/${projectId}/html-renders/${id}` : null;
 }
 
-const FETCH_DIRECTIVE = /-src$/;
+/** Fetch directives (CSP3's `-elem`/`-attr` forms too): each source must be one of OFFLINE_SOURCES. */
+const FETCH_DIRECTIVE = /^[a-z]+(?:-[a-z]+)*-src(?:-(?:elem|attr))?$/;
 const OFFLINE_SOURCES = new Set(["'none'", "'unsafe-inline'", "data:"]);
-const HEAD_POLICY = /^<!doctype html><html(?:\s[^>]*)?><head>(?:\s*<meta\s[^>]*>)*?\s*<meta http-equiv="Content-Security-Policy" content="([^"]*)">/;
+/** Non-fetch directives the policy may name, each only as `'none'`. Any other directive refuses the policy. */
+const NONE_ONLY = new Set(["default-src", "base-uri", "form-action"]);
+/** Core v5's trusted head: only its charset and viewport `<meta>` may come before the policy (no refresh, no other `http-equiv`). */
+const HEAD_POLICY = new RegExp("^<!doctype html><html(?:\\s[^>]*)?><head>"
+  + "(?:\\s*<meta charset=\"utf-8\">)?(?:\\s*<meta name=\"viewport\" content=\"[^\"<>]*\">)?"
+  + "\\s*<meta http-equiv=\"Content-Security-Policy\" content=\"([^\"]*)\">");
 
 /**
- * Whether a Content-Security-Policy keeps a document offline: `default-src 'none'`, and every fetch directive it names takes
- * only `'none'`, `'unsafe-inline'` or `data:` (no scheme, host, `'self'`, nonce, hash, `*` or `'unsafe-eval'`).
+ * Whether a Content-Security-Policy keeps a document offline: `default-src 'none'`; `base-uri`/`form-action`, when named, only
+ * `'none'`; every fetch directive only `'none'`, `'unsafe-inline'` or `data:` (no scheme, host, `'self'`, nonce, hash, `*` or
+ * `'unsafe-eval'`); no other directive. A policy with `&` or `,` is refused whole (an HTML entity such as `&#x3b;` in the
+ * attribute would split it differently in the browser; a comma starts a second policy).
  */
 export function offlinePolicy(policy: string): boolean {
+  if (/[&,]/.test(policy)) return false;
   const directives = new Map<string, string[]>();
   for (const part of policy.split(";")) {
     const [name, ...sources] = part.trim().toLowerCase().split(/\s+/);
@@ -59,17 +68,18 @@ export function offlinePolicy(policy: string): boolean {
     if (directives.has(name)) return false;
     directives.set(name, sources);
   }
-  const fallback = directives.get("default-src");
-  if (!fallback || fallback.length !== 1 || fallback[0] !== "'none'") return false;
+  if (!directives.has("default-src")) return false;
   for (const [name, sources] of directives) {
-    if (FETCH_DIRECTIVE.test(name) && (!sources.length || sources.some((source) => !OFFLINE_SOURCES.has(source)))) return false;
+    if (NONE_ONLY.has(name)) {
+      if (sources.length !== 1 || sources[0] !== "'none'") return false;
+    } else if (!FETCH_DIRECTIVE.test(name) || !sources.length || sources.some((source) => !OFFLINE_SOURCES.has(source))) return false;
   }
   return true;
 }
 
 /**
- * A render document as the card may show it: UTF-8 within Core v5's size cap whose head opens with Core v5's own tags (only
- * `<meta>`, which Core v5 strips from authors) up to an offline policy, so no author markup runs before that policy. Else null.
+ * A render document as the card may show it: UTF-8 within Core v5's size cap whose head opens with Core v5's own tags (its
+ * charset and viewport `<meta>`, nothing else) up to an offline policy, so no author markup runs before that policy. Else null.
  */
 export function offlineDocument(bytes: Buffer): string | null {
   if (!bytes.length || bytes.length > HTML_DOCUMENT_LIMIT) return null;
@@ -251,7 +261,7 @@ const TEMPLATE = [
   "  paint();",
   "  look.addEventListener('change', paint);",
   "  window.addEventListener('message', (event) => {",
-  "    if (event.source !== frame.contentWindow || event.origin !== 'null') return;",
+  "    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== 'null') return;",
   "    const message = event.data;",
   "    if (!message || message.type !== 'botling-html-height') return;",
   "    const height = message.height;",

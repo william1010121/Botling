@@ -63,6 +63,23 @@ describe("which documents the card may show", () => {
     ]) expect(offlinePolicy(policy), policy).toBe(false);
   });
 
+  it("allows only known directives, CSP3's -elem/-attr forms held to the same sources, and no entity or second policy (CS-03)", () => {
+    for (const policy of [
+      CORE_CSP + "; script-src-elem https://example.invalid", CORE_CSP + "; style-src-elem https:", CORE_CSP + "; script-src-attr *",
+      CORE_CSP + "; style-src-attr 'self'", CORE_CSP.replace("base-uri 'none'", "base-uri https:"),
+      CORE_CSP.replace("form-action 'none'", "form-action https://example.invalid"), CORE_CSP.replace("default-src 'none'", "default-src 'none' data:"),
+      CORE_CSP + "; report-uri https://example.invalid", CORE_CSP + "; report-to x", CORE_CSP + "; sandbox allow-same-origin",
+      CORE_CSP + "; upgrade-insecure-requests", CORE_CSP + "; navigate-to https:",
+      // An entity in the attribute is decoded by the browser (`&#x3b;` is ";"), and a comma starts a second policy.
+      CORE_CSP.replace("img-src data:", "img-src data:&#x3b; connect-src https://example.invalid"), CORE_CSP + "&#59", CORE_CSP + "&amp;",
+      CORE_CSP + ", connect-src https:",
+    ]) expect(offlinePolicy(policy), policy).toBe(false);
+    for (const policy of [
+      CORE_CSP + "; script-src-elem 'unsafe-inline'", CORE_CSP + "; style-src-attr 'unsafe-inline'", CORE_CSP + "; connect-src 'none'",
+      CORE_CSP + "; frame-src 'none'; worker-src 'none'",
+    ]) expect(offlinePolicy(policy), policy).toBe(true);
+  });
+
   it("refuses a document whose head does not open with that policy, that is not UTF-8, or that is over Core v5's cap", () => {
     const refused = [
       "", "<svg></svg>",
@@ -72,6 +89,11 @@ describe("which documents the card may show", () => {
       // The policy only in the body.
       `<!doctype html><html><head></head><body><meta http-equiv="Content-Security-Policy" content="${CORE_CSP}"></body></html>`,
       coreDocument("<p>x</p>", CORE_CSP.replace("img-src data:", "img-src https:")),
+      // Only Core v5's charset and viewport <meta> may come before the policy: no refresh, no other http-equiv (CS-03).
+      coreDocument("<p>x</p>").replace('<meta name="viewport"', '<meta http-equiv="refresh" content="0;url=https://example.invalid">\n<meta name="viewport"'),
+      coreDocument("<p>x</p>").replace("<meta charset=\"utf-8\">", '<meta http-equiv="refresh" content="0;url=https://example.invalid">'),
+      coreDocument("<p>x</p>").replace('<meta name="viewport"', '<meta name="referrer" content="unsafe-url">\n<meta name="viewport"'),
+      coreDocument("<p>x</p>").replace('content="width=device-width,initial-scale=1"', 'content="x" http-equiv="refresh"'),
       // An attribute with ">" in <html> makes the head unreadable: refused, never guessed.
       coreDocument("<p>x</p>", CORE_CSP, '<html data-x=">">'),
     ];
@@ -230,6 +252,8 @@ function rig(docs: Map<string, string>, snapshots: Map<string, PilotSnapshot>) {
   const reads: string[] = [];
   let emit: (event: { type: string; projectIds?: string[] }) => void = () => undefined;
   const answers: Partial<Record<PilotInput["type"], (input: PilotInput) => PilotResult | undefined>> = {};
+  /** History pages (`snapshot` with `before`) and document reads wait for these before they answer. */
+  const hold: { history: Promise<void> | null; html: Promise<void> | null } = { history: null, html: null };
   const client = new V5CoreClient({
     onEvent: (envelope) => envelopes.push(envelope),
     audit: () => undefined,
@@ -238,6 +262,7 @@ function rig(docs: Map<string, string>, snapshots: Map<string, PilotSnapshot>) {
       return {
         connect: () => undefined,
         post: async (input) => {
+          if (input.type === "snapshot" && input.before !== undefined && hold.history) await hold.history;
           const custom = answers[input.type]?.(input);
           if (custom) return custom;
           if (input.type === "bots") return { ok: true, value: [...snapshots.values()].map((snapshot) => snapshot.project) };
@@ -251,6 +276,7 @@ function rig(docs: Map<string, string>, snapshots: Map<string, PilotSnapshot>) {
         download: async () => ({ ok: false, status: 404 }),
         html: async (projectId, renderId) => {
           reads.push(`${projectId}/${renderId}`);
+          if (hold.html) await hold.html;
           const doc = docs.get(`${projectId}/${renderId}`);
           return doc === undefined ? { ok: false, status: 404 } : { ok: true, bytes: Buffer.from(doc) };
         },
@@ -281,7 +307,7 @@ function rig(docs: Map<string, string>, snapshots: Map<string, PilotSnapshot>) {
     expect(EventEnvelope.safeParse(envelope).success).toBe(true);
     return envelope.event;
   });
-  return { client, reads, answers, ask, start, changed, events };
+  return { client, reads, answers, hold, ask, start, changed, events };
 }
 
 const chatOf = (result: unknown) => result as { chat: { messages: MessageView[] } | null; components: Record<string, ComponentInfoView> };
@@ -399,6 +425,35 @@ describe("V5CoreClient html_render cards", () => {
     await again.client.stop();
   });
 
+  for (const wait of ["history", "html"] as const) {
+    it(`answers chat.history with core_unavailable when the bot goes while its ${wait === "history" ? "page" : "documents"} are read (CS-02)`, async () => {
+      const docs = new Map([[`p1/${REF_A.id}`, DOC_A], [`p1/${REF_B.id}`, DOC_B]]);
+      const all: PilotMessage[] = [
+        { id: 1, role: "user", text: "old" }, { id: 2, role: "coordinator", text: "older", htmlRenders: [REF_B] },
+        { id: 3, role: "user", text: "new" }, { id: 4, role: "coordinator", text: "newer", htmlRenders: [REF_A] },
+      ];
+      const snapshots = new Map([["main", snapshotOf(MAIN)], ["p1", snapshotOf(P1, { messages: all.slice(2), nextBefore: 3 })]]);
+      const t = rig(docs, snapshots);
+      t.answers.snapshot = (input) => input.type === "snapshot" && input.id === "p1" && input.before !== undefined
+        ? { ok: true, value: snapshotOf(P1, { messages: all.slice(0, 2), nextBefore: null }) } : undefined;
+      await t.start();
+      await t.ask({ type: "chat.snapshot", botId: "p1" });
+      let release!: () => void;
+      t.hold[wait] = new Promise<void>((done) => { release = done; });
+      const answer = t.client.request({ type: "chat.history", botId: "p1", before: "3" });
+      await settle();
+      // p1 is deleted on Core v5 meanwhile: the list is read again and its track goes.
+      snapshots.delete("p1");
+      await t.changed("not-a-track-yet");
+      expect(t.events().some((event) => event.type === "bot.removed" && event.botId === "p1")).toBe(true);
+      release();
+      const response = await answer;
+      expect(ResponseEnvelope.safeParse(response).success).toBe(true);
+      expect(response).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+      await t.client.stop();
+    });
+  }
+
   it("never fills one project's line with another project's document", async () => {
     // p2 owns REF_A; p1's row names the same id. Core v5 answers p1's read with 404.
     const docs = new Map([[`p2/${REF_A.id}`, DOC_A]]);
@@ -481,6 +536,11 @@ describe("the html_render card", () => {
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 0 });
     expect(frame.style.height).toBe("1px");
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 80_000 });
+    expect(frame.style.height).toBe(`${HTML_MAX_HEIGHT}px`);
+    // Once the frame is gone its window is null: a message with no source is not taken for it.
+    frame.remove();
+    expect(frame.contentWindow).toBeNull();
+    send(null, "null", { type: "botling-html-height", height: 300 });
     expect(frame.style.height).toBe(`${HTML_MAX_HEIGHT}px`);
     window.close();
   });
