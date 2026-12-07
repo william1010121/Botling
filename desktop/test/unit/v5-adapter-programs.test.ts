@@ -77,15 +77,25 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   let onEvent: ((event: Event) => void) | undefined;
   let messages: PilotSnapshot["messages"] = [];
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
+  const launches: { plugin?: string }[] = [];
+  const activationGates = new Map<string, Promise<void>>();
   const state = {
     projectPresent: true, holdReady: false, ready: [] as (() => void)[],
     denied: new Set<string>(), intercept: (_message: Outgoing, _inject: Inject) => false,
   };
-  const launch = vi.fn<HostLauncher>((_script, _cwd, _env, handlers) => {
+  const launch: HostLauncher = (_script, _cwd, _env, handlers) => {
+    // Count the process before its load arrives, so an extra unregistered host still fails.
+    const started: { plugin?: string } = {};
+    launches.push(started);
     const inject = (message: unknown) => handlers.data(JSON.stringify(message) + "\n");
-    const host = new Host(inject, async (spec) => spec.name === TERMINAL_PLUGIN
-      ? async (api) => { await terminal(api, { spawnPty: spawn as never, fontFile }); }
-      : spec.name === NOTE_PLUGIN ? note : pinArea);
+    const host = new Host(inject, async (spec) => {
+      const gate = activationGates.get(spec.name);
+      if (gate) await gate;
+      if (spec.name === TERMINAL_PLUGIN) {
+        return async (api) => { await terminal(api, { spawnPty: spawn as never, fontFile }); };
+      }
+      return spec.name === NOTE_PLUGIN ? note : pinArea;
+    });
     const ready = () => host.notify("ready", { pid: 1 });
     if (state.holdReady) state.ready.push(ready);
     else queueMicrotask(ready);
@@ -97,6 +107,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
         logs.push(message);
         if (message.method === "load") {
           const spec: HostSpec = message.params.plugins[0];
+          started.plugin = spec.name;
           hosts.set(spec.name, { spec, inject, terminate, crash: () => handlers.exit(1, null) });
           beforeLoad?.(spec, inject);
         }
@@ -104,7 +115,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
       },
       terminate,
     };
-  });
+  };
   let active = "local";
   const scan = () => readBuiltinPlugins(shipped);
   const executionFolder = vi.fn(async (): Promise<PilotResult> => ({ ok: true, value: { folder } }));
@@ -171,11 +182,16 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     return blocked.promise;
   };
   return {
-    notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, launch, call,
+    notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, shipped, dataRoot, call,
+    launches, activationGates,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
     newMessages: (next: PilotSnapshot["messages"]) => { messages = next; sendEvent({ type: "changed", projectIds: [project.id] }); },
     onEvent: (listener: (event: Event) => void) => { onEvent = listener; },
   };
+}
+
+function expectProgramLaunches(f: ReturnType<typeof setup>, ...onDemand: string[]) {
+  expect(f.launches.map(({ plugin }) => plugin).sort()).toEqual([NOTE_PLUGIN, PIN_AREA_PLUGIN, ...onDemand].sort());
 }
 
 const snapshot = { type: "chat.snapshot", botId: "p1" } as const;
@@ -243,7 +259,7 @@ it("denies cross-owner and unauthenticated frame calls before starting a host", 
   for (const [from, owner] of [["chat", undefined], ["frame", undefined], ["frame", PIN_AREA_PLUGIN]] as const) {
     await expect(f.call(TERMINAL_PLUGIN, "terminal", open, from, owner)).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
   }
-  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+  expectProgramLaunches(f);
 });
 
 it("requires the shipped manifest permissions and refuses a linked program entry", async () => {
@@ -256,12 +272,13 @@ it("requires the shipped manifest permissions and refuses a linked program entry
   writeFileSync(manifestPath, JSON.stringify(manifest));
   const call = () => f.call(TERMINAL_PLUGIN, "terminal", open, "frame", TERMINAL_PLUGIN);
   expect(await call()).toMatchObject({ ok: false, error: { message: expect.stringContaining("permissions") } });
+  expectProgramLaunches(f);
   manifest.ccb.permissions = ["exec"];
   writeFileSync(manifestPath, JSON.stringify(manifest));
   rmSync(join(root, "main.js"));
   symlinkSync(join(f.shipped, PIN_AREA_PLUGIN, "dist", "host.mjs"), join(root, "main.js"));
-  expect(await call()).toMatchObject({ ok: false });
-  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+  expect(await call()).toMatchObject({ ok: false, error: { message: expect.stringContaining("program entry") } });
+  expectProgramLaunches(f);
 });
 
 it("binds host RPC to its owner and code, denies missing capability and missing method", async () => {
@@ -306,7 +323,8 @@ it("does not open a local PTY from the SSH machine's view", async () => {
   expect(await f.call(TERMINAL_PLUGIN, "terminal", open, "frame", TERMINAL_PLUGIN)).toMatchObject({
     ok: false, error: { code: "forbidden", message: expect.stringContaining("this machine") },
   });
-  expect(f.launch).toHaveBeenCalledTimes(1); // Only the eager Pin Area host.
+  expectProgramLaunches(f);
+  expect(f.spawn).not.toHaveBeenCalled();
 });
 
 it("updates an open Pin Area task card when a real bot reply names it", async () => {
@@ -388,7 +406,7 @@ it("refuses a symlink at the shipped root even when its plugin entries are regul
   renameSync(f.shipped, f.shipped + "-contents");
   symlinkSync(f.shipped + "-contents", f.shipped);
   await expect(terminalCall(f)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("shipped plugin directory") } });
-  expect(f.launch).toHaveBeenCalledTimes(1);
+  expectProgramLaunches(f);
 });
 
 it.each(["changed", "revoked"])("never loads the program when its entry is %s before the host is ready", async (how) => {
@@ -419,7 +437,8 @@ it("checks the grant before a crash restart", async () => {
   try {
     f.state.denied.add(TERMINAL_PLUGIN);
     await crashTerminal(f);
-    expect(f.launch).toHaveBeenCalledTimes(2);
+    expect(await terminalCall(f, { type: "font" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expectProgramLaunches(f, TERMINAL_PLUGIN);
   } finally { vi.useRealTimers(); }
 });
 
@@ -430,7 +449,7 @@ it("disables a host that crashes three times in ten minutes", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     for (let number = 0; number < 3; number += 1) await crashTerminal(f);
-    expect(f.launch).toHaveBeenCalledTimes(4);
+    expectProgramLaunches(f, TERMINAL_PLUGIN, TERMINAL_PLUGIN, TERMINAL_PLUGIN);
     expect(f.programs().status(TERMINAL_PLUGIN)).toMatchObject({ problem: expect.stringContaining("disabled") });
   } finally { vi.useRealTimers(); }
 });
@@ -584,18 +603,21 @@ it("never delivers events or reply tags from SSH to a running local program", as
   expect(f.logs.slice(sshStart)).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
 });
 
-it("queues Pin Area replies during startup and strips markup while keeping the answer in chat", async () => {
+it("queues Pin Area replies during startup and strips markup while keeping the answer in chat", { repeats: 9 }, async () => {
   const f = setup();
-  f.state.holdReady = true;
+  const pinReady = deferred();
+  f.activationGates.set(PIN_AREA_PLUGIN, pinReady.promise);
+  cleanups.push(() => pinReady.resolve());
   await f.client.call(snapshot);
-  expect(f.state.ready).toHaveLength(1);
+  await vi.waitFor(() => expectProgramLaunches(f));
   const content = 'Hi. <pin-card id="work" title="Local task" state="wait">Wait</pin-card> <pin-say id="work">Answer</pin-say>';
   f.newMessages([{ id: 2, role: "coordinator", text: content }]);
   await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
     type: "message.added", message: expect.objectContaining({ text: "Hi.  Answer" }),
   })));
   expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "web" }));
-  f.state.ready[0]!();
+  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
+  pinReady.resolve();
   await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({
     type: "chat.pluginData", plugin: PIN_AREA_PLUGIN, data: expect.objectContaining({
       pins: expect.arrayContaining([expect.objectContaining({ title: "Local task", state: "wait" })]),
