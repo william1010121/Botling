@@ -92,7 +92,8 @@ export class PinBook {
     const known = this.ids.get(botId);
     if (known) return known;
     const library = await this.libraryOf(botId, true);
-    const id = library?.botId ?? botId;
+    if (!library) return botId;
+    const id = library.botId;
     this.ids.set(botId, id);
     this.ids.set(id, id);
     return id;
@@ -102,7 +103,7 @@ export class PinBook {
     const cached = this.libraries.get(botId);
     if (!fresh && cached && this.now() - cached.at < 30_000) return cached.library;
     const library = await this.host.cards.library(botId);
-    this.libraries.set(botId, { at: this.now(), library });
+    if (library) this.libraries.set(botId, { at: this.now(), library });
     return library;
   }
 
@@ -201,6 +202,7 @@ export class PinBook {
     await this.syncCommands(id, pins, library);
     const floating = pins.filter((pin) => pin.float).length;
     const states = pins.length ? await this.host.cards.states(id, pins.map((pin) => ({ card: cardOf(pin), command: pin.command ?? null, name: pin.name, data: pin.data }))) : [];
+    if (states.length !== pins.length) throw new Error("The pin states are temporarily unavailable.");
     const views = pins.map((pin, index) => pinView(pin, states[index]!, floating));
     return { pins: views, floating: views.filter((view) => view.float).slice(0, 10), pinChoices: this.choices(library, pins, await this.host.cards.shown(id)) };
   }
@@ -395,6 +397,7 @@ export class PinBook {
     const withCommand = pins.filter((pin) => pin.command);
     if (!withCommand.length) return 0;
     const states = await this.host.cards.states(bot, withCommand.map((pin) => ({ card: cardOf(pin), command: pin.command!, name: pin.name })));
+    if (states.length !== withCommand.length) return 0;
     let count = 0;
     for (const [index, pin] of withCommand.entries()) {
       const last = states[index]!.lastRan ?? (pin.ranAt !== undefined ? SWIFT_EPOCH + pin.ranAt * 1000 : null);

@@ -25,6 +25,7 @@ import { Doctor, DoctorModel } from "../../core/doctor";
 import { errorText } from "../../core/error-text";
 import { readSettings } from "../../core/settings";
 import { SkillsService } from "../../core/skills-service";
+import { boardComponents } from "./board-components";
 import { V5CoreClient, type FileCache, type V5Connection, type V5Event } from "./client";
 import { htmlRenderPath } from "./html-renders";
 import { LocalStore, localStoreFiles } from "./local-store";
@@ -310,6 +311,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
     builtins,
+    board: boardComponents(options.dataDir, shipped),
     // The v3 built-ins' web parts (their chat page parts, views and stylesheets), read from the same folder (Phase 4).
     compat: (changed, program) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed, program }),
     ...(utility ? {

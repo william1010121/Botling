@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { constants, lstatSync, mkdirSync, openSync, fstatSync, readSync, closeSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { rehearsalArgs } from './rehearsal-args.ts'
+import { seedBoardLibrary, seedBoardPins } from './seed-board-pins.ts'
 import { seedPinArea } from './seed-pin-area.ts'
 import { z } from 'zod'
 import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
@@ -100,16 +102,20 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
 }
 
 if (import.meta.main) {
-  const [input, assets, target, flag, profile, extra] = process.argv.slice(2)
-  if (!input || !assets || !target || extra || (flag !== undefined && (flag !== '--seed-pin-area' || !profile))) {
-    throw new Error('Use import-rehearsal.ts <export> <assets> <new-state> [--seed-pin-area <profile>]')
-  }
+  const { input, assets, target, pinArea: profile, board, boardMain } = rehearsalArgs(process.argv.slice(2))
   process.umask(0o077)
   const mapping = importRehearsal(input, assets, target)
   console.log(JSON.stringify(mapping, null, 2))
+  const staging = dirname(resolve(input))
   if (profile) {
-    const pinArea = seedPinArea(dirname(resolve(input)), profile, mapping)
+    const pinArea = seedPinArea(staging, profile, mapping)
     console.error(JSON.stringify({ pinArea }))
     if (pinArea.skipped) console.warn(`Pin Area skipped ${pinArea.skipped} book(s) without an imported bot.`)
+  }
+  if (board) {
+    console.error(JSON.stringify({
+      library: seedBoardLibrary(staging, board),
+      board: seedBoardPins(staging, board, mapping, boardMain),
+    }))
   }
 }

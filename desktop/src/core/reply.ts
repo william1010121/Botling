@@ -205,26 +205,26 @@ export function stripPluginTags(reply: string, tags: readonly string[]): string 
   return matches.length ? trimAll(text) : reply;
 }
 
-/** `ReplyParser.parseAll`. */
-export function parseReply(reply: string, tags: readonly string[] = declaredTags): Parsed {
-  let text = reply;
-  let mask = masked(reply);
-  const replace = (index: number, length: number, inText: string, inMask = inText) => {
-    text = text.slice(0, index) + inText + text.slice(index + length);
-    mask = mask.slice(0, index) + inMask + mask.slice(index + length);
-  };
-  const requests: BotRequest[] = [];
-  /** Matches outside code, last first; each is taken out of the reply. */
-  const take = (pattern: () => RegExp, found: (groups: string[]) => void, firstOnly = false) => {
-    let matches = hits(pattern(), mask);
-    if (firstOnly) matches = matches.slice(0, 1);
-    for (const hit of matches.reverse()) {
-      found(hit.spans.map((_, i) => group(text, hit, i)));
-      replace(hit.index, hit.length, "");
-    }
-  };
+/** Project only show tags outside code. Other reply controls stay available to their owner. */
+export function projectShows(reply: string): { body: string; displays: Display[] } {
+  const removed: { index: number; length: number }[] = [];
+  const displays = takeShows(reply, masked(reply), (index, length) => { removed.push({ index, length }); }, true);
+  if (!displays.length) return { body: reply, displays };
+  let visible = "";
+  let start = 0;
+  const offsets = removed.reverse().map(({ index, length }) => {
+    visible += reply.slice(start, index);
+    start = index + length;
+    return visible.length;
+  });
+  visible += reply.slice(start);
+  const body = trimAll(visible);
+  const lead = visible.length - visible.trimStart().length;
+  displays.forEach((display, index) => { display.at = Math.min(body.length, Math.max(0, offsets[index]! - lead)); });
+  return { body, displays };
+}
 
-  // Every <show> with good JSON is kept, its place marked until the rest is taken out.
+function takeShows(text: string, mask: string, replace: (index: number, length: number, marker: string) => void, keepInvalid: boolean): Display[] {
   const displays: Display[] = [];
   for (const hit of hits(showTag(), mask).reverse()) {
     const found = attributes(group(text, hit, 0));
@@ -246,8 +246,33 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
       displays.unshift(display);
       marker = MARKER;
     }
-    replace(hit.index, hit.length, marker);
+    if (marker || !keepInvalid) replace(hit.index, hit.length, marker);
   }
+
+  return displays;
+}
+
+/** `ReplyParser.parseAll`. */
+export function parseReply(reply: string, tags: readonly string[] = declaredTags): Parsed {
+  let text = reply;
+  let mask = masked(reply);
+  const replace = (index: number, length: number, inText: string, inMask = inText) => {
+    text = text.slice(0, index) + inText + text.slice(index + length);
+    mask = mask.slice(0, index) + inMask + mask.slice(index + length);
+  };
+  const requests: BotRequest[] = [];
+  /** Matches outside code, last first; each is taken out of the reply. */
+  const take = (pattern: () => RegExp, found: (groups: string[]) => void, firstOnly = false) => {
+    let matches = hits(pattern(), mask);
+    if (firstOnly) matches = matches.slice(0, 1);
+    for (const hit of matches.reverse()) {
+      found(hit.spans.map((_, i) => group(text, hit, i)));
+      replace(hit.index, hit.length, "");
+    }
+  };
+
+  // Every <show> with good JSON is kept, its place marked until the rest is taken out.
+  const displays = takeShows(text, mask, replace, false);
 
   // Plugins' tags: every one leaves the text and is handed on, in order.
   const pluginTags: PluginTag[] = [];

@@ -12,6 +12,7 @@ import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../core/plugins/app-feature
 import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } from "../../core/plugins/request-params";
 import { hidesProgramMessage, type BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
+import { BOARD_GRANT } from "./board-cards";
 import { EMPTY_WAITING } from "./commands";
 
 // As in v3, only the Pin Area hook's own briefing travels with a message when there are live pins.
@@ -19,6 +20,7 @@ const PIN_AREA_GUIDANCE = 'Update a card with `<pin-card id="p-0001" state="run|
   + 'Answer a card with `<pin-say id="p-0001">answer</pin-say>`.';
 
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
+  BOARD_GRANT,
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
   {
     name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],
