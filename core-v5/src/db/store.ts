@@ -10,6 +10,7 @@ import {
   projects, pluginTabs, pluginWorkers, rehearsalAttachments, rehearsalProjects, slashReceipts, workerMessages, workers,
 } from './schema.ts'
 
+const workerOwner = sql`coalesce(${workers.ownerProjectId}, ${workers.projectId})`
 const active = and(inArray(workers.status, ['queued', 'running']),
   sql`NOT EXISTS (SELECT 1 FROM ${pluginWorkers} WHERE ${pluginWorkers.workerId} = ${workers.id})`)
 const pending = isNull(approvals.response)
@@ -33,14 +34,15 @@ export function createProject(db: Database, input: Omit<typeof projects.$inferIn
 const projectStatus = {
   id: projects.id,
   name: projects.name,
-  activeWorkers: sql`(SELECT count(*) FROM workers WHERE project_id = projects.id AND ${active})`.mapWith(Number),
+  activeWorkers: sql`(SELECT count(*) FROM workers WHERE ${workerOwner} = projects.id AND ${active})`.mapWith(Number),
   pendingApprovals: sql`(SELECT count(*) FROM approvals
     WHERE project_id = projects.id AND ${pending})`.mapWith(Number),
 }
 
 export function projectOverview(db: Database, after?: string) {
   const rows = db.select(projectStatus).from(projects)
-    .where(and(eq(projects.role, 'project'), after === undefined ? undefined : gt(projects.id, after)))
+    .where(and(eq(projects.role, 'project'), eq(projects.closed, false),
+      after === undefined ? undefined : gt(projects.id, after)))
     .orderBy(projects.id).limit(101).all()
   return { projects: rows.slice(0, 100), nextAfter: rows.length > 100 ? rows[99].id : null }
 }
@@ -48,12 +50,13 @@ export function projectOverview(db: Database, after?: string) {
 export function listProjects(db: Database, readableIds?: readonly string[]) {
   return db.select({
     ...projectStatus,
-    role: projects.role,
+    role: projects.role, parentId: projects.parentId, subBotKind: projects.subBotKind,
+    coordinatorEngine: projects.coordinatorEngine,
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
     latestAt: sql<number | null>`(SELECT created_at FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`.mapWith(Number),
-  }).from(projects).where(readableIds && inArray(projects.id, readableIds))
+  }).from(projects).where(and(eq(projects.closed, false), readableIds && inArray(projects.id, readableIds)))
     .orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
 }
 
@@ -106,6 +109,7 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       return { ...message, ...(source && { source }),
         ...((source || coordinator !== null) && { role: 'coordinator' as const }),
         ...(visual && replyId === null && { htmlRenders: visual }),
+        ...(includeLocal && coordinator !== null && { coordinatorMessageId: coordinator }),
         ...(shown && { steps: shown }), ...(meta.has(message.id) && { meta: meta.get(message.id) }) }
     })
     const refs = (clause: ReturnType<typeof and>) => tx.select().from(frameRefs)
@@ -151,7 +155,7 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       messages: recent,
       nextBefore: after === undefined && page.length > pageSize ? recent[0].id : null,
       ...(after !== undefined && { nextAfter: page.length > pageSize ? recent[pageSize - 1].id : null }),
-      workers: tx.select().from(workers).where(and(eq(workers.projectId, project.id), active)).all()
+      workers: tx.select().from(workers).where(and(eq(workerOwner, project.id), active)).all()
         .map(({ requestedChoice: _requestedChoice, ...worker }) => worker),
       approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id), pending)).all(),
     }

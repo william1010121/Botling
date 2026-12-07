@@ -48,7 +48,8 @@ test('reserves IDs before seeding and rolls back a seed that would promote a pre
   expect(() => seedSystemBots(db)).toThrow('Existing project uses reserved bot ID: maintainer')
   expect(db.select().from(projects).all()).toEqual([
     { id: 'maintainer', name: 'Existing private project', role: 'project', cwd: null, permissionMode: 'workspace-write',
-      defaultWorkerEngine: null, defaultWorkerModel: null, defaultWorkerEffort: null },
+      defaultWorkerEngine: null, defaultWorkerModel: null, defaultWorkerEffort: null,
+      coordinatorEngine: null, parentId: null, subBotKind: null, subBotRequest: null, closed: false },
   ])
 })
 

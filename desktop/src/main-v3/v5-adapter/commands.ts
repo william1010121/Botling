@@ -23,6 +23,7 @@ import { answerCompatCommand, type CompatHost } from "./plugin-compat";
 import type { PluginsBridge } from "./plugins-bridge";
 import { changeRoutine, listRoutines } from "./routines";
 import { answerSettingsCommand, configureWorkers, hasWorkerChoices, workerChoicesView, type SettingsBridgeHost } from "./settings-bridge";
+import { subBotCommand } from "./sub-bots";
 import type { BotTrack, PendingFile, SyncHost } from "./sync";
 import type { V5Exclusives } from "./v5-exclusives";
 import {
@@ -39,6 +40,7 @@ export interface CommandHost {
   readonly store: LocalStore;
   readonly sync: SyncHost;
   refresh(botId: string): Promise<void>;
+  refreshList(): Promise<void>;
   /** Resolves with the turn's status once it is no longer queued or running (undefined: Core v5 does not know it). */
   awaitTurn(botId: string, messageId: number): Promise<string | undefined>;
   newId(): string;
@@ -132,6 +134,9 @@ export async function answerCommand(cmd: Command, host: CommandHost): Promise<An
     case "files.remove": return removeFile(cmd, host);
     case "attachment.file": return attachmentFile(cmd, host);
     case "chat.react": return react(cmd, host);
+    case "subbot.discuss": case "subbot.close": case "agent.targets": case "agent.move": case "agent.group":
+      return subBotCommand(cmd, host);
+    case "agent.message": return messageWorker(cmd, host);
     case "agent.stop": return stopWorker(cmd, host);
     case "subagent.view": return viewWorker(cmd, host);
     case "subagent.settle": return settleWorker(cmd, host);
@@ -196,6 +201,7 @@ export function engineChoice(choices: BotChoices, engine: HeadEngine): { model?:
 async function send(cmd: Of<"chat.send">, host: CommandHost): Promise<Answer> {
   const track = trackOr(cmd.botId, host);
   if (isAnswer(track)) return track;
+  if (track.project.subBotKind === "workflow") return fail("forbidden", "Imported workflow history is read-only.");
   if (cmd.to === "both") return fail("forbidden", "Answering with both heads is not wired to Core v5 yet (Phase 2b, C12).");
   const files = track.files.slice(0, FILES_PER_MESSAGE);
   if (!cmd.text.trim() && !files.length) return fail("bad_request", "Nothing to send.");
@@ -732,6 +738,18 @@ async function stopWorker(cmd: Of<"agent.stop">, host: CommandHost): Promise<Ans
   } finally {
     host.answering.delete(key);
   }
+}
+
+async function messageWorker(cmd: Of<"agent.message">, host: CommandHost): Promise<Answer> {
+  const found = workerOr(cmd, host);
+  if (isAnswer(found)) return found;
+  const text = cmd.text.trim();
+  if (!text || text.length > CORE_TEXT_LIMIT || SQLITE_UNSAFE.test(text)) {
+    return fail("bad_request", "Give the worker a message of at most 8,192 characters.");
+  }
+  const result = await host.post({ type: "workerMessage", id: cmd.botId, workerId: cmd.subagentId, text });
+  return result.ok ? ok({ agentId: cmd.subagentId, how: "queued", run: null } satisfies ResultOf<"agent.message">)
+    : statusError(result.status, "Sending to a worker");
 }
 
 function viewWorker(cmd: Of<"subagent.view">, host: CommandHost): Answer {

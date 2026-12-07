@@ -12,6 +12,7 @@ import { engines as engineNames, type Engine, type EngineAdapter } from './engin
 import { engineRegistry } from './engines/registry.ts'
 import { EffectBroker } from './host/broker.ts'
 import { TurnHooks } from './host/hooks.ts'
+import { subBotTool } from './http/sub-bots.ts'
 import { createApp } from './http/app.ts'
 import { Changes } from './http/events.ts'
 import { identifier } from './http/input.ts'
@@ -117,6 +118,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     engine: coordinatorEngine, hooks, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
     approve: (project, input) => workers.approve(project, input), live: changes.publishLive,
   })
+  if (coordinator) tools.set('app_create_sub_bot', subBotTool(database.db, changes, workers, coordinator))
   const routines = new Routines(database.db, changes.publish, {
     coordinator, cwd: cwd ?? process.cwd(), watchEnabled, watchWorkspaces,
   })

@@ -80,7 +80,9 @@ export function botView(project: PilotProject, state: BotState, rows: SubagentRo
     // The name as v3 keeps a bot's (one line, no quotes or @, at most 40 characters).
     name: botName(project.name) || project.id,
     // Maintainer is a manager with the flag, as v3 core sends it (core/maintainer.ts).
-    role: main ? "main" : "manager",
+    role: main ? "main" : project.parentId ? "bot" : "manager",
+    ...(project.parentId && { parent: project.parentId }),
+    ...(project.subBotKind === "discussion" && { ephemeral: true as const }),
     ...(maintainer ? { maintainer: true as const } : {}),
     avatar: main ? "circle" : maintainer ? "diamond" : "square",
     folder: (project.cwd ?? "").slice(0, 4_000),
@@ -91,7 +93,7 @@ export function botView(project: PilotProject, state: BotState, rows: SubagentRo
     subagents: state.subagents,
     problem: null,
     heads: state.heads.length ? state.heads : ["claude"],
-    job: null,
+    job: project.subBotKind === "workflow" ? "Workflow history" : null,
     subagentRows: rows,
     lastActivity: state.lastActivity,
   };
@@ -275,11 +277,12 @@ export interface WorkerState {
 
 export const workerTitle = (task: string): string => oneLine(task.split("\n")[0] ?? "", 400) || "Worker";
 
-export function workerRow(worker: WorkerState): SubagentRowView {
+export function workerRow(worker: WorkerState, move = false): SubagentRowView {
   return {
     id: worker.id, title: workerTitle(worker.task), status: worker.status, head: worker.engine,
     startedAt: worker.startedAt, endedAt: worker.endedAt, unsettledAt: null, settled: worker.settled,
     prompt: worker.task.slice(0, 200),
+    ...(move && worker.status === "running" && { agentId: worker.id, movable: { ok: true, reason: null } }),
   };
 }
 

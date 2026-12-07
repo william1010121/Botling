@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, lt } from 'drizzle-orm'
+import { and, count, desc, eq, lt, sql } from 'drizzle-orm'
 import type { Database, Transaction } from '../db/init.ts'
-import { coordinatorTurns, messages, routines, routineOccurrences as occurrences } from '../db/schema.ts'
+import { coordinatorTurns, messages, projects, routines, routineOccurrences as occurrences } from '../db/schema.ts'
 import type { CoordinatorTurns } from '../coordinator/turns.ts'
 import { latestToday, parseCron, zoneFormatter } from './cron.ts'
 import { scheduleValues, type Control, type ScheduleValues } from './input.ts'
@@ -9,6 +9,8 @@ import { runWatch, type Watch } from './watch.ts'
 
 type Routine = typeof routines.$inferSelect
 type Occurrence = typeof occurrences.$inferSelect
+const runnable = sql`EXISTS (SELECT 1 FROM projects WHERE id = ${routines.projectId}
+  AND closed = 0 AND sub_bot_kind IS NOT 'workflow')`
 type Coordinator = Readonly<Pick<CoordinatorTurns, 'engine' | 'schedule'>>
 type Options = {
   cwd: string
@@ -104,7 +106,13 @@ export class Routines {
     return { runs: rows.slice(0, 50), nextBefore: rows.length > 50 ? rows[49].dueAt : null }
   }
 
+  #requireRunnable(projectId: string) {
+    const project = this.#db.select().from(projects).where(eq(projects.id, projectId)).get()
+    if (!project || project.closed || project.subBotKind === 'workflow') throw new RoutineDenied()
+  }
+
   create(projectId: string, input: Parameters<typeof scheduleValues>[0]) {
+    this.#requireRunnable(projectId)
     const value = scheduleValues(input, this.#zone)
     const { row, created } = this.#db.transaction((tx) => {
       const existing = tx.select().from(routines).where(and(eq(routines.projectId, projectId),
@@ -132,6 +140,7 @@ export class Routines {
     if (row.status === status || (row.status === 'fired' && operation === 'cancel')) return view(row)
     if (row.status !== 'active' && row.status !== 'paused') throw new RoutineConflict()
     if (status === 'active') {
+      this.#requireRunnable(projectId)
       this.#allowWatch(projectId, row)
       if (!this.#hasCapacity(this.#db, projectId)) throw new RoutineConflict()
     }
@@ -167,7 +176,7 @@ export class Routines {
       this.#db.transaction((tx) => {
         const pending = tx.select({ job: routines, occurrence: occurrences }).from(occurrences)
           .innerJoin(routines, and(eq(routines.projectId, occurrences.projectId),
-            eq(routines.id, occurrences.routineId))).where(eq(occurrences.state, 'pending'))
+            eq(routines.id, occurrences.routineId))).where(and(eq(occurrences.state, 'pending'), runnable))
           .orderBy(occurrences.dueAt).limit(100).all()
         for (const { job, occurrence } of pending) {
           notify(tx, job, occurrence, coordinator)
@@ -176,7 +185,7 @@ export class Routines {
       }, immediate)
       for (const projectId of delivered) this.#publish(projectId)
     }
-    const active = this.#db.select().from(routines).where(eq(routines.status, 'active')).all()
+    const active = this.#db.select().from(routines).where(and(eq(routines.status, 'active'), runnable)).all()
     const patterns = new Set<string>()
     for (const job of active) {
       const workspace = job.kind === 'watch' ? this.#watchWorkspace(job.projectId) : undefined

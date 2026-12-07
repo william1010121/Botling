@@ -181,6 +181,11 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
   // Socket-only POST /api/bots/:id/messages/:messageId/meta: compare-and-set one key of a message's metadata.
   z.strictObject({ type: z.literal("messageMeta"), id: pilotId, messageId: z.int().positive(), meta: pilotMetaWrite }),
+  z.strictObject({ type: z.literal("subBotCreate"), id: pilotId, childId: pilotId, name: sqliteText(128),
+    kind: z.enum(["chat", "discussion"]), task: text.optional(), workerIds: z.array(pilotId).max(20).optional(),
+    engine: z.enum(pilotEngines).optional() }),
+  z.strictObject({ type: z.literal("subBotClose"), id: pilotId }),
+  z.strictObject({ type: z.literal("workerMessage"), id: pilotId, workerId: pilotId, text }),
   z.strictObject({ type: z.literal("workerCancel"), id: pilotId, workerId: pilotId }),
   z.strictObject({ type: z.literal("routineList"), id: pilotId, before: pilotId.optional() }),
   z.strictObject({ type: z.literal("routineCreate"), id: pilotId, schedule: pilotRoutineSchedule }),
@@ -193,6 +198,8 @@ export type PilotResult = { ok: true; value: unknown } | { ok: false; status: nu
 
 const project = z.object({
   id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(), ...workerDefaults,
+  parentId: pilotId.nullish(), subBotKind: z.enum(["chat", "discussion", "workflow"]).nullish(),
+  coordinatorEngine: z.enum(pilotEngines).nullish(),
   permissionMode: z.enum(pilotPermissionModes).optional(), cwd: z.string().max(4096).nullable().optional(),
   /** When its newest message was written (ms since 1970); null or absent from a core without message times. */
   latestAt: z.number().nullable().optional(),
@@ -214,6 +221,7 @@ const message = z.object({
   createdAt: z.number().nullable().optional(),
   /** A worker's report row: the worker it came from. */
   workerId: z.string().max(64).nullable().optional(),
+  coordinatorMessageId: z.int().positive().optional(),
   /** A reply's tool calls (local socket only). */
   steps: z.array(pilotStep).max(500).nullable().optional(),
   meta: pilotMessageMeta.optional(),

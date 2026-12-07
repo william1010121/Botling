@@ -30,7 +30,7 @@ export interface PilotSocketOptions { onLive?: (frame: PilotLiveFrame) => void }
 
 /** These reach Core v5 only over the local socket, never through an SSH forward. */
 const LOCAL_ONLY: ReadonlySet<PilotInput["type"]> = new Set([
-  "messageMeta", "workerCancel", "routineList", "routineCreate", "routineHistory",
+  "messageMeta", "workerCancel", "workerMessage", "subBotCreate", "subBotClose", "routineList", "routineCreate", "routineHistory",
 ]);
 const reload = z.object({ rejected: z.array(z.string()) });
 const changed = z.object({ projectIds: z.array(z.string()).max(128) });
@@ -68,6 +68,12 @@ function route(input: PilotInput): [path: string, data?: object, method?: "PATCH
     }
     case "decide": return [`/api/approvals/${input.id}`, input.decision];
     case "messageMeta": return [`/api/bots/${input.id}/messages/${input.messageId}/meta`, input.meta];
+    case "subBotCreate": {
+      const { type: _type, id, childId, ...payload } = input;
+      return [`/api/bots/${id}/sub-bots`, { id: childId, ...payload }];
+    }
+    case "subBotClose": return [`/api/bots/${input.id}/sub-bots/close`, {}];
+    case "workerMessage": return [`/api/bots/${input.id}/workers/${input.workerId}/messages`, { text: input.text }];
     case "workerCancel": return [`/api/bots/${input.id}/workers/${input.workerId}/cancel`, {}];
     case "routineList": return [`/api/bots/${input.id}/routines${input.before ? `?before=${input.before}` : ""}`];
     case "routineCreate": {
@@ -110,6 +116,7 @@ function readResult(input: PilotInput, result: PilotResult, local: boolean): Pil
     const parsed = pilotRoutineRow.safeParse(result.value);
     return parsed.success && parsed.data.task === input.schedule.task.trim() ? { ok: true, value: parsed.data } : { ok: false, status: 502 };
   }
+  if (input.type === "subBotCreate" || input.type === "subBotClose") return result;
   const schema = input.type === "plugins" ? pilotPlugins
     : input.type === "reloadPlugins" ? reload : input.type === "engineModels" ? pilotEngineModels
       : input.type === "messageMeta" ? metaVersion : input.type === "routineHistory" ? pilotRoutineRuns

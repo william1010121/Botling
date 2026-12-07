@@ -18,7 +18,7 @@
 // `seq`: a frame applies only when it is the next one after what this track holds; one that does not fit is kept (at most
 // 256) and the snapshot is read again, after which the kept frames above its `coordinator.live.seq` apply in order. A
 // snapshot whose `seq` is not above the frames already applied changes nothing of the live line, so it never goes back.
-import type { Event, MessageView, StepView } from "../../contract";
+import type { Event, MessageView, StepView, SubagentRowView } from "../../contract";
 import type { PilotApproval, PilotAttachment, PilotLiveFrame, PilotMessage, PilotProject, PilotSnapshot } from "../../contract/pilot";
 import type { ChatView } from "../../contract/workspace-view";
 import { HtmlRenderStore } from "./html-renders";
@@ -83,6 +83,7 @@ export class BotTrack {
   private frames: PilotLiveFrame[] = [];
   live: LiveTurn | null = null;
   nextBefore: number | null = null;
+  childRows: SubagentRowView[] = [];
   working = false;
   subagents = 0;
   unread = 0;
@@ -151,7 +152,8 @@ export class BotTrack {
     return botView(this.project, {
       working: this.working, approvals: this.approvals.size, subagents: this.subagents, unread: this.unread,
       lastActivity: this.lastActivity, heads: this.heads,
-    }, [...this.workers.values()].map(workerRow).slice(-500));
+    }, [...this.childRows, ...[...this.workers.values()].map((worker) =>
+      workerRow(worker, !this.project.parentId && (this.project.role ?? "project") === "project"))].slice(0, 100));
   }
 
   /** `bot.updated` when the row differs from the one last told (or `force`, for a row the list does not have yet). */

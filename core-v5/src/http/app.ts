@@ -26,6 +26,7 @@ import {
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
 import { mountRemote } from './remote/assets.ts'
 import { body, local, socketOnly, type ApiContext, type Env } from './request.ts'
+import { mountSubBots } from './sub-bots.ts'
 import { mountRoutines } from './routines.ts'
 import { mountPluginHost, pluginError } from './plugin-host.ts'
 import { mountSurfaces } from './surfaces.ts'
@@ -67,12 +68,15 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     if (!id.success) throw new HTTPException(400)
     if (!canRead(c.get('principal'), id.data)) throw new HTTPException(404)
     const row = db.select().from(projects).where(eq(projects.id, id.data)).get()
-    if (!row) throw new HTTPException(404)
+    if (!row || row.closed) throw new HTTPException(404)
+    if (row.subBotKind === 'workflow' && c.req.method !== 'GET') throw new HTTPException(403)
     return row
   }
 
   mountAttachments(app, db, project)
   app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }))
+
+  mountSubBots(app, db, changes, workers, coordinator)
 
   app.get('/api/capabilities', (c) => {
     if (c.env.transport !== 'socket') throw new HTTPException(404)
@@ -124,7 +128,8 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return c.json({ ...snapshot(db, row, before, socket, after), halted: workers.isHalted(row.id),
       ...(workerLive.length && { workerLive }),
       ...(coordinator && { coordinator: coordinator.view(row.id, socket) }),
-      permissions: { reply: canAct(principal, row.id, 'reply'), approve: canAct(principal, row.id, 'approve') },
+      permissions: { reply: row.subBotKind !== 'workflow' && canAct(principal, row.id, 'reply'),
+        approve: canAct(principal, row.id, 'approve') },
     })
   })
 
@@ -155,7 +160,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
   const chatMessage = async (c: ApiContext) => {
     const input = await body(c, pilotMessageInput)
     if (input.engine !== undefined || input.attachmentIds?.length) socketOnly(c)
-    const { id } = project(c)
+    const { id, coordinatorEngine } = project(c)
     const principal = c.get('principal')
     if (!canAct(principal, id, 'reply')) throw new HTTPException(403)
     if (!input.attachmentIds?.length && plugins && broker &&
@@ -174,7 +179,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     }
     if (input.engine && (!coordinator || !workers.engineFor(input.engine))) throw new HTTPException(409)
     const result = sendMessage(db, id, principal.actor, input.requestId, input.text,
-      input.engine ?? coordinator?.engine, input, input.engine !== undefined, input.attachmentIds)
+      input.engine ?? coordinatorEngine ?? coordinator?.engine, input, input.engine !== undefined, input.attachmentIds)
     if (!result) throw new HTTPException(409)
     if (result.created) changes.publish(id)
     coordinator?.schedule(id)
@@ -216,6 +221,16 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     if (!result) throw new HTTPException(409)
     const { model, effort, requestedChoice: _requestedChoice, ...worker } = result.worker
     return c.json({ ...worker, ...(model && { model }), ...(effort && { effort }) }, result.created ? 202 : 200)
+  })
+
+  app.post('/api/bots/:id/workers/:workerId/messages', async (c) => {
+    socketOnly(c)
+    const { text } = await body(c, z.strictObject({ text: z.string().trim().min(1).max(8192)
+      .refine(value => !/[\u0000\uD800-\uDFFF]/u.test(value)) }))
+    const workerId = identifier.safeParse(c.req.param('workerId'))
+    if (!workerId.success) throw new HTTPException(400)
+    if (!workers.sendMessage(project(c).id, workerId.data, text)) throw new HTTPException(409)
+    return c.json({ queued: true })
   })
 
   app.post('/api/bots/:id/workers/:workerId/cancel', (c) => {

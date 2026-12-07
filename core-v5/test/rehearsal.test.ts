@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { importRehearsal } from '../scripts/import-rehearsal.ts'
+import { importRehearsal, linkRehearsalSubBots } from '../scripts/import-rehearsal.ts'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { rehearsalMessages, rehearsalProjects } from '../src/db/schema.ts'
+import { projects, rehearsalMessages, rehearsalProjects } from '../src/db/schema.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -125,4 +125,36 @@ test('duplicate IDs roll back the entire rehearsal and clean up the exclusively 
   writeFileSync(manifest, JSON.stringify(input))
   expect(() => importRehearsal(manifest, assets, state)).toThrow()
   expect(existsSync(state)).toBe(false)
+})
+
+test('links archived workflows and attachment history even when the child preceded its parent', async () => {
+  const { state, assets, manifest, input, sha256 } = fixture()
+  const [original] = input.projects
+  const parent = { ...original, id: 'v3:parent', messages: [] }
+  const child = { ...original, archived: { ...original.archived, sourceProfile: { parent: parent.id, workflow: {} } } }
+  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child] }))
+  expect(() => importRehearsal(manifest, assets, state)).toThrow(/top-level parent/)
+  expect(existsSync(state)).toBe(false)
+  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child, parent] }))
+  const [a, b] = importRehearsal(manifest, assets, state, true)
+  expect(linkRehearsalSubBots(state)).toBe(1)
+  expect(linkRehearsalSubBots(state)).toBe(1)
+  const db = openDatabase(join(state, 'core.sqlite'))
+  try {
+    expect(db.db.select().from(projects).all()).toContainEqual(expect.objectContaining({
+      id: a.projectId, parentId: b.projectId, subBotKind: 'workflow',
+    }))
+  } finally { db.close() }
+  const daemon = await startDaemon({ stateDir: state, port: null, coordinatorEngine: 'mock' })
+  try {
+    const path = '/api/bots/' + a.projectId
+    const view = JSON.parse((await socket(daemon.socketPath, path + '/snapshot')).body)
+    expect(view).toMatchObject({
+      project: { parentId: b.projectId }, messages: [{ text: 'first' }, { text: 'second' }],
+      coordinator: { recent: [] }, permissions: { reply: false },
+    })
+    const download = await socket(daemon.socketPath, path + '/attachments/' + a.ids[0].messageId + '/0')
+    expect(download.status).toBe(200)
+    expect(createHash('sha256').update(download.body).digest('hex')).toBe(sha256)
+  } finally { await daemon.close() }
 })

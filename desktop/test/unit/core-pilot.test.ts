@@ -795,6 +795,9 @@ async function coreV5Fixture(forwarded: boolean, liveSteps = true) {
 const localOnlyInputs = [
   { type: "messageMeta", id: "p1", messageId: 2, meta: { key: "reactions", version: 0, value: [{ emoji: "👍", actor: "user" }] } },
   { type: "workerCancel", id: "p1", workerId: "w1" },
+  { type: "workerMessage", id: "p1", workerId: "w1", text: "Follow up" },
+  { type: "subBotCreate", id: "p1", childId: "child", name: "Discuss", kind: "discussion" },
+  { type: "subBotClose", id: "child" },
   { type: "routineList", id: "p1" },
   { type: "routineCreate", id: "p1", schedule: { kind: "once", requestId: "r1", task: "Remind me", at: "2030-01-01T01:00:00.000Z" } },
   { type: "routineHistory", id: "p1", routineId: "r1" },
@@ -817,10 +820,13 @@ it("routes Core v5's local-only inputs, streams live frames when the core has th
   expect(frames).toEqual([{ projectId: "p1", lane: "coordinator", id: 5, seq: 1, textDelta: "Hi" }]);
   for (const input of localOnlyInputs) await client.post(input);
   expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual([
-    "POST /api/bots/p1/messages/2/meta", "POST /api/bots/p1/workers/w1/cancel", "GET /api/bots/p1/routines",
+    "POST /api/bots/p1/messages/2/meta", "POST /api/bots/p1/workers/w1/cancel", "POST /api/bots/p1/workers/w1/messages",
+    "POST /api/bots/p1/sub-bots", "POST /api/bots/child/sub-bots/close", "GET /api/bots/p1/routines",
     "POST /api/bots/p1/routines", "GET /api/bots/p1/routines/r1/history",
   ]);
-  expect(JSON.parse(seen[3]!.body)).toMatchObject({ kind: "once", request_id: "r1", task: "Remind me" });
+  expect(JSON.parse(seen[3]!.body)).toEqual({ id: "child", name: "Discuss", kind: "discussion" });
+  expect(JSON.parse(seen[4]!.body)).toEqual({});
+  expect(JSON.parse(seen[6]!.body)).toMatchObject({ kind: "once", request_id: "r1", task: "Remind me" });
   seen.length = 0;
   for (const [projectId, file] of [
     ["../x", upload], ["p1", { ...upload, name: "a/b.txt" }], ["p1", { ...upload, name: "a\"b" }], ["p1", { ...upload, name: "a\nb" }],
@@ -836,6 +842,16 @@ it("routes Core v5's local-only inputs, streams live frames when the core has th
   expect(seen[0]!.body).toContain('Content-Disposition: form-data; name="file"; filename="筆記 1.txt"\r\nContent-Type: text/plain\r\n\r\nhello\r\n');
   state.upload = { ...answer, id: "not-a-uuid" };
   await expect(client.upload("p1", upload)).resolves.toEqual({ ok: false, status: 502 });
+});
+
+it("keeps the sub bot operation receipt and rejects invalid path IDs before sending", async () => {
+  const { client, seen, state } = await coreV5Fixture(false);
+  await expect(client.post({ type: "subBotClose", id: ".." })).resolves.toEqual({ ok: false, status: 400 });
+  expect(seen).toEqual([]);
+  state.upload = { id: "child", created: true };
+  await expect(client.post(localOnlyInputs[3])).resolves.toEqual({ ok: true, value: state.upload });
+  state.upload = { closed: true, parentBotId: "p1", returned: 0, stopped: 0 };
+  await expect(client.post(localOnlyInputs[4])).resolves.toEqual({ ok: true, value: state.upload });
 });
 
 it("asks a local core without live steps for no live frames", async () => {
