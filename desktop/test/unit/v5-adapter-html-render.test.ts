@@ -3,6 +3,7 @@
 // they keep an offline policy at the top of their head, a reload (snapshot, history) brings every card back, and the card
 // puts the document in an `allow-scripts`-only frame whose height and look it alone controls. A fake Core v5 and a
 // hand-driven clock; every envelope that leaves is checked with the renderer's own schemas. Nothing opens a window.
+// @ts-expect-error jsdom ships without .d.ts
 import { JSDOM, VirtualConsole } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { EventEnvelope, MessageView, PROTOCOL_VERSION, ResponseEnvelope, type Command, type ComponentInfoView, type Event } from "../../src/contract";
@@ -428,7 +429,7 @@ function runCard(data: unknown, dark = true) {
   const page = `<!doctype html><html><head><script>window.ccb = { data: ${JSON.stringify(data)} };</script></head><body>${HTML_RENDER_INFO.template}</body></html>`;
   const dom = new JSDOM(page, {
     runScripts: "dangerously", virtualConsole: new VirtualConsole(),
-    beforeParse(window) {
+    beforeParse(window: Window) {
       const media = { get matches() { return dark; }, addEventListener: (_: string, fn: () => void) => { looks.push(fn); } };
       Object.assign(window, { matchMedia: () => media });
       if (!("TextDecoder" in window)) Object.assign(window, { TextDecoder });
@@ -453,7 +454,9 @@ describe("the html_render card", () => {
     expect(frame.hasAttribute("title")).toBe(false);
     expect(frame.hasAttribute("src")).toBe(false);
     expect(frame.getAttribute("srcdoc")).toBe(doc);
-    expect(frame.style.height).toBe("160px");
+    // 160 px until the document says its height (the card's style; nothing inline yet).
+    expect(frame.style.height).toBe("");
+    expect(HTML_RENDER_INFO.template).toContain("height:160px");
     // The card page's own policy, which the frame inherits besides the document's: no network, no other frames, no workers.
     expect(COMPONENT_CSP.split("; ")).toEqual(expect.arrayContaining(["default-src 'none'", "connect-src 'none'", "child-src 'none'", "worker-src 'none'", "form-action 'none'"]));
     expect(offlineDocument(Buffer.from(frame.getAttribute("srcdoc")!))).not.toBeNull();
@@ -472,7 +475,7 @@ describe("the html_render card", () => {
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 1.5 });
     send(frame.contentWindow, "null", { type: "botling-html-height", height: -1 });
     send(frame.contentWindow, "null", { type: "other", height: 800 });
-    expect(frame.style.height).toBe("160px");
+    expect(frame.style.height).toBe("");
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 300 });
     expect(frame.style.height).toBe("300px");
     send(frame.contentWindow, "null", { type: "botling-html-height", height: 0 });
