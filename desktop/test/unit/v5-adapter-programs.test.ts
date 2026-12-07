@@ -6,6 +6,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Host } from "../../../Web/host/src/host";
 import { activate as terminal } from "../../builtin-plugins/botling.terminal/src/host";
 import { activate as pinArea } from "../../builtin-plugins/botling.pin-area/src/host";
+import * as PinArea from "../../builtin-plugins/botling.pin-area/src/model";
+import { hasBriefing, stripBriefing } from "../../plugin-sdk/pin-area-briefing";
+import { seedPinArea } from "../../../core-v5/scripts/seed-pin-area";
 import { Command, type Event } from "../../src/contract";
 import type { PilotInput, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
 import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../src/core/plugins/app-features";
@@ -30,7 +33,10 @@ afterEach(async () => {
 type Inject = (message: Record<string, unknown>) => void;
 interface Outgoing { id?: number; method?: string; params: unknown }
 
-function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
+function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: {
+  holdReady?: boolean;
+  beforeStart?(dataRoot: string): void;
+}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-programs-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const shipped = join(root, "builtin-plugins");
@@ -69,7 +75,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
   let coordinator: PilotSnapshot["coordinator"];
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
   const state = {
-    projectPresent: true, holdReady: false, ready: [] as (() => void)[],
+    projectPresent: true, holdReady: options?.holdReady ?? false, ready: [] as (() => void)[],
     denied: new Set<string>(), intercept: (_message: Outgoing, _inject: Inject) => false,
   };
   const launch = vi.fn<HostLauncher>((_script, _cwd, _env, handlers) => {
@@ -132,6 +138,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void) {
     },
   });
   cleanups.push(() => client.stop());
+  options?.beforeStart?.(dataRoot);
   client.start();
   sendEvent({ type: "ready" });
 
@@ -733,4 +740,43 @@ it("removes the streaming bubble when the settled reply contains only pin action
   await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "message.removed", messageId: id })));
   expect((await f.client.call(snapshot)).chat?.messages.some((message) => message.id === id)).toBe(false);
   await vi.waitFor(() => expect(f.seen).toContainEqual(expect.objectContaining({ type: "chat.pluginData", plugin: PIN_AREA_PLUGIN })));
+});
+
+it("recognizes the briefing the bundled Pin Area plugin appends without stripping a bare marker", () => {
+  const original = "User text";
+  const rewritten = PinArea.withBriefing(original, PinArea.BRIEF + "\nCard state");
+  expect(hasBriefing(rewritten)).toBe(true);
+  expect(stripBriefing(rewritten)).toBe(original);
+  for (const text of [original, original + " " + PinArea.BRIEF, rewritten]) {
+    expect(hasBriefing(text)).toBe(PinArea.hasBriefing(text));
+    expect(stripBriefing(text)).toBe(PinArea.stripBriefing(text));
+  }
+});
+
+it("includes seeded pins published after the mirror chat is built and before the first snapshot", async () => {
+  const staging = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-pin-seed-")));
+  cleanups.push(() => rmSync(staging, { recursive: true, force: true }));
+  const profile = join(staging, "profile");
+  mkdirSync(profile);
+  const book = PinArea.readBook(null);
+  expect(PinArea.addPin(book, { origin: "user", title: "Seeded card", status: "kept", state: "wait", source: "user" }, Date.now()))
+    .toMatchObject({ pin: { handle: expect.any(String) } });
+  writeFileSync(join(staging, "staged-pin-area-storage.json"), JSON.stringify({ "pins:old": book, "pins:bots": ["old"] }));
+  seedPinArea(staging, profile, [{ legacyId: "old", projectId: "p1" }]);
+  const f = setup(undefined, {
+    holdReady: true,
+    beforeStart(dataRoot) {
+      const target = join(dataRoot, PIN_AREA_PLUGIN);
+      mkdirSync(target, { recursive: true });
+      cpSync(join(profile, "v5-adapter", "plugin-data", PIN_AREA_PLUGIN, "storage.json"), join(target, "storage.json"));
+    },
+  });
+  await vi.waitFor(() => expect(f.posts).toContainEqual({ type: "snapshot", id: "p1" }));
+  await flush();
+  f.state.ready[0]!();
+  // Wait for both activation and the view re-ask. Their identical publications are deduplicated.
+  const expected = { pins: [expect.objectContaining({ title: "Seeded card" })] };
+  await expect(f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).resolves.toMatchObject({ ok: true, result: { result: expected } });
+  expect(f.seen).not.toContainEqual(expect.objectContaining({ type: "chat.pluginData" }));
+  expect((await f.client.call(snapshot)).chat?.pluginData?.[PIN_AREA_PLUGIN]).toMatchObject(expected);
 });

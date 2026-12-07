@@ -64,6 +64,7 @@ export function seedPinArea(staging: string, profile: string, mapping: readonly 
     }
     books.set(projectId, book)
   }
+  const skipped = Object.keys(source).filter((key) => key.startsWith(prefix) && key !== index && !legacy.has(key.slice(prefix.length))).length
   const result = JSON.stringify({
     ...Object.fromEntries([...books].map(([id, book]) => [prefix + id, book])),
     [index]: [...books.keys()],
@@ -84,5 +85,5 @@ export function seedPinArea(staging: string, profile: string, mapping: readonly 
     realDirectory(temp)
     linkSync(file, join(dir, 'storage.json'))
   } finally { rmSync(temp, { recursive: true, force: true }) }
-  return { books: books.size }
+  return { books: books.size, skipped }
 }

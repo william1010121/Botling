@@ -2,6 +2,10 @@
 // it, and how a message that starts with @handle is routed into a card's own thread. No Botling API, no clock of its own (`now` is
 // passed in), no DOM: host.ts keeps the books and the web part draws the view. Design and limits: ../DESIGN.md.
 
+import { BRIEF } from "../../../plugin-sdk/pin-area-briefing";
+
+export { BRIEF, hasBriefing, stripBriefing } from "../../../plugin-sdk/pin-area-briefing";
+
 export type State = "run" | "wait" | "done";
 /** Who vouches for a card's status line: the bot itself, the app (a worker's own report: Phase 2) or the user (a card they pinned by hand). */
 export type Source = "bot" | "app" | "user";
@@ -695,7 +699,6 @@ export function markPosted(book: Book, id: string, now: number): boolean {
 // ---- the note of the cards that a plain message carries ----
 
 /** The note appended to a plain message of a chat that has cards: the cards as they stand, so the bot can update them. */
-export const BRIEF = "〔Pin 區現況〕";
 const STATE_WORD: Record<State, string> = { wait: "等你", run: "進行中", done: "完成" };
 const FIX_WORD = (book: Book, id: string): string => `${id}「${book.pins.find((p) => p.id === id)?.title ?? book.removed.find((r) => r.pin.id === id)?.pin.title ?? "?"}」`;
 /** The briefing for a bot's next plain message: one line per card (id, title, state, status) and the last lines the user took out of a card. "" with no cards. */
@@ -712,12 +715,6 @@ export function briefing(book: Book, now: number): string {
 export function withBriefing(text: string, brief: string): string {
   return `${text.split(BRIEF).join("〔 Pin 區現況 〕")}\n\n${brief}`;
 }
-/** The user's own words of a message that carries a briefing (the whole text when it has none). */
-export function stripBriefing(text: string): string {
-  const at = text.lastIndexOf(`\n\n${BRIEF}`);
-  return at >= 0 ? text.slice(0, at) : text;
-}
-export const hasBriefing = (text: string): boolean => text.includes(`\n\n${BRIEF}`);
 /** Messages that are not routed or briefed: a slash command or another plugin's 〔header〕 would break with words after it. */
 export function briefable(text: string): boolean {
   const t = text.trim();

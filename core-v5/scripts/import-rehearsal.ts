@@ -107,5 +107,9 @@ if (import.meta.main) {
   process.umask(0o077)
   const mapping = importRehearsal(input, assets, target)
   console.log(JSON.stringify(mapping, null, 2))
-  if (profile) console.error(JSON.stringify({ pinArea: seedPinArea(dirname(resolve(input)), profile, mapping) }))
+  if (profile) {
+    const pinArea = seedPinArea(dirname(resolve(input)), profile, mapping)
+    console.error(JSON.stringify({ pinArea }))
+    if (pinArea.skipped) console.warn(`Pin Area skipped ${pinArea.skipped} book(s) without an imported bot.`)
+  }
 }

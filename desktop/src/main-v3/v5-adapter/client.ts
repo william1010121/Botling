@@ -458,7 +458,6 @@ export class V5CoreClient implements CoreClientLike {
     };
     return answerCommand(cmd, host);
   }
-
   private async snapshot(botId?: string): Promise<Answer> {
     if (!this.everReady && !(await this.whenReady(this.options.firstReadyWaitMs ?? 15_000))) {
       return { ok: false, error: { code: "core_unavailable", message: "Core v5 is not connected." } };
@@ -474,9 +473,10 @@ export class V5CoreClient implements CoreClientLike {
       this.mirror.setBots([...this.tracks.values()].map((track) => { track.markTold(); return this.machineRow(track.view()); }));
     }
     const chat = id !== undefined ? this.mirror.chats.get(id) : undefined;
+    const view = chat && !this.onScreen && this.programs ? { ...chat, pluginData: this.programData.view(chat.botId) } : chat;
     const result: ResultOf<"chat.snapshot"> = {
       epoch: this.mirror.epoch, seq: this.mirror.seq, bots: this.mirror.bots, imported: null,
-      chat: chat ? chatSnapshot(chat) : null, components: { [HTML_RENDER_COMPONENT]: HTML_RENDER_INFO }, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
+      chat: view ? chatSnapshot(view) : null, components: { [HTML_RENDER_COMPONENT]: HTML_RENDER_INFO }, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
     };
     return { ok: true, result };
   }

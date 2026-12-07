@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { hasBriefing, stripBriefing } from "../../../builtin-plugins/botling.pin-area/src/model";
+import { hasBriefing, stripBriefing } from "../../../plugin-sdk/pin-area-briefing";
 import { z } from "zod";
 import type { Event, MessageView } from "../../contract";
 import type { PilotInput, PilotResult } from "../../contract/pilot";
