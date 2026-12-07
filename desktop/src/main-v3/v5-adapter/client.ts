@@ -119,6 +119,8 @@ export class V5CoreClient implements CoreClientLike {
   private stopped = false;
   private online = false;
   private everReady = false;
+  private firstSnapshotFailed = false;
+  private offlineReason: string | undefined;
   private loading: Promise<void> | null = null;
   private readonly readyWaiters = new Set<(ready: boolean) => void>();
   private readonly turnWaiters = new Set<() => void>();
@@ -372,6 +374,8 @@ export class V5CoreClient implements CoreClientLike {
     this.hideNotice();
     this.online = false;
     this.everReady = false;
+    this.firstSnapshotFailed = false;
+    this.offlineReason = undefined;
     this.surfacesOn = false;
     this.loading = null;
     this.tracks.clear();
@@ -498,7 +502,8 @@ export class V5CoreClient implements CoreClientLike {
   }
   private async snapshot(botId?: string): Promise<Answer> {
     if (!this.everReady && !(await this.whenReady(this.options.firstReadyWaitMs ?? 15_000))) {
-      return { ok: false, error: { code: "core_unavailable", message: "Core v5 is not connected." } };
+      this.firstSnapshotFailed = true;
+      return { ok: false, error: { code: "core_unavailable", message: this.offlineReason ?? "Core v5 is not connected." } };
     }
     await this.loading;
     if (this.stopped) return { ok: false, error: { code: "core_unavailable", message: "The window is closing." } };
@@ -531,7 +536,7 @@ export class V5CoreClient implements CoreClientLike {
 
   private whenReady(ms: number): Promise<boolean> {
     if (this.online) return Promise.resolve(true);
-    if (this.stopped) return Promise.resolve(false);
+    if (this.stopped || this.offlineReason) return Promise.resolve(false);
     return new Promise((resolve) => {
       const done = (ready: boolean) => {
         this.readyWaiters.delete(done);
@@ -590,7 +595,10 @@ export class V5CoreClient implements CoreClientLike {
       return;
     }
     if (event.type === "ready") {
+      const retryFirstSnapshot = this.firstSnapshotFailed;
+      this.firstSnapshotFailed = false;
       this.online = true;
+      this.offlineReason = undefined;
       this.surfacesOn = event.surfaces === true;
       this.hideNotice();
       for (const done of [...this.readyWaiters]) done(true);
@@ -600,6 +608,7 @@ export class V5CoreClient implements CoreClientLike {
         const loading = this.loading = Promise.all([this.loadAll(), this.readPlugins()]).then(() => undefined)
           .finally(() => { if (this.loading === loading) this.loading = null; });
         void this.readSurfaces();
+        if (retryFirstSnapshot) this.mirror.bumpEpoch();
       } else {
         void this.readPlugins();
         void this.readSurfaces();
@@ -612,6 +621,12 @@ export class V5CoreClient implements CoreClientLike {
     }
     if (event.type === "offline") {
       this.online = false;
+      if (event.reason && event.reason !== this.offlineReason) {
+        this.offlineReason = event.reason;
+        this.hideNotice();
+        for (const done of [...this.readyWaiters]) done(false);
+        if (this.firstSnapshotFailed) this.mirror.bumpEpoch();
+      }
       this.scheduleNotice();
       this.retellMachine();
       return;
@@ -810,7 +825,7 @@ export class V5CoreClient implements CoreClientLike {
     const botId = this.shown;
     if (!botId || !this.mirror.served || !this.mirror.chats.has(botId)) return;
     const model = { ...initialConn(this.clock.now()), ...(this.everReady ? { state: "offline" as const, offline: true } : {}) };
-    const text = noticeText(model);
+    const text = this.offlineReason ?? noticeText(model);
     if (!text) return;
     this.notice = { botId };
     this.mirror.emit({ type: "message.added", botId, message: { id: NOTICE_ID, role: "notice", text, time: this.sync.now() } });

@@ -1,12 +1,22 @@
 import { addAbortListener } from 'node:events'
+import { homedir } from 'node:os'
 import { processGroup, within } from '../engines/process.ts'
 
 export type WatchResult = { ok: boolean; reason?: string }
 export type Watch = (command: string, cwd: string, timeoutMs: number, signal: AbortSignal) => Promise<WatchResult>
 
+function watchEnvironment() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(BOTLING_|ELECTRON_|CLAUDECODE$|CLAUDE_CODE_MESSAGING_(SOCKET|TOKEN)$)/i.test(key)))
+  const extra = [`${homedir()}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin']
+  const path = (env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean)
+  return { ...env, HOME: env.HOME ?? homedir(), PATH: [...extra, ...path.filter((p) => !extra.includes(p))].join(':'),
+    NO_COLOR: '1' }
+}
+
 export const runWatch: Watch = async (command, cwd, timeoutMs, signal) => {
   signal.throwIfAborted()
-  const group = processGroup('/bin/sh', ['-c', command], { cwd, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } })
+  const group = processGroup('/bin/sh', ['-c', command], { cwd, env: watchEnvironment() })
   const { child } = group
   let alert = false
   let timedOut = false

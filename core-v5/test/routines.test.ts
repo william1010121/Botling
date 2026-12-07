@@ -1,11 +1,11 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { coordinatorTurns, messages, projects, routineOccurrences, routines as rows } from '../src/db/schema.ts'
+import { coordinatorTurns, messages, projects, rehearsalProjects, routineOccurrences, routines as rows } from '../src/db/schema.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
 import { ExitUnconfirmed } from '../src/engines/process.ts'
 import { latestToday, parseCron, zoneFormatter } from '../src/routines/cron.ts'
@@ -29,7 +29,8 @@ function temp() {
   return path
 }
 
-function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>) {
+function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>, watchRequireProjectCwd = false,
+  cwd = '/tmp') {
   const state = openDatabase(':memory:')
   cleanups.push(state.close)
   const { db } = state
@@ -38,7 +39,7 @@ function setup(watch?: Watch, watchWorkspaces?: ReadonlyMap<string, string>) {
   const wake = vi.fn()
   const changed = vi.fn()
   const service = new Routines(db, changed, {
-    watch, watchEnabled: !!watch, watchWorkspaces, cwd: '/tmp', now: () => now,
+    watch, watchEnabled: !!watch, watchWorkspaces, watchRequireProjectCwd, cwd, now: () => now,
     coordinator: { engine: 'mock', schedule: wake },
   })
   cleanups.push(() => service.close())
@@ -400,4 +401,203 @@ test('imported workflow timers and pending occurrences stay frozen; live sub bot
   expect(db.select().from(coordinatorTurns).all()).toMatchObject([{ projectId: 'child', engine: 'agy' }])
   expect(service.history('history', 'active')?.runs).toEqual([])
   expect(service.history('history', 'pending')?.runs).toMatchObject([{ state: 'pending', messageId: null }])
+})
+
+test('managed watch authority requires an approved project and its current explicit or imported directory', async () => {
+  const workspace = realpathSync.native(temp())
+  const outside = realpathSync.native(temp())
+  const settled = Promise.withResolvers<{ ok: boolean; reason: string }>()
+  const runner = vi.fn<Watch>(() => settled.promise)
+  const approved = new Map([['alpha', workspace], ['beta', workspace], ['main', workspace]])
+  const { db, service, wake, jump } = setup(runner, approved, true, workspace)
+  db.insert(projects).values([
+    { id: 'main', name: 'Main', role: 'main', cwd: workspace },
+    { id: 'constructor', name: 'Unlisted', cwd: workspace },
+  ]).run()
+  db.insert(rehearsalProjects).values({
+    projectId: 'alpha', legacyId: 'legacy', archived: { sourceProfile: { folder: workspace } }, waitingCount: 0,
+  }).run()
+  expect(() => service.create('beta', watchSchedule())).toThrow(RoutineDenied) // no workspace fallback
+  expect(() => service.create('main', watchSchedule())).toThrow(RoutineDenied)
+  expect(() => service.create('constructor', watchSchedule())).toThrow(RoutineDenied)
+  db.update(projects).set({ cwd: outside }).where(eq(projects.id, 'beta')).run()
+  expect(() => service.create('beta', watchSchedule())).toThrow(RoutineDenied)
+
+  const { routine: { id } } = service.create('alpha', watchSchedule())
+  jump(epoch + minute)
+  expect(runner).toHaveBeenCalledWith('fixture', workspace, 120_000, expect.any(AbortSignal))
+  db.update(projects).set({ cwd: outside }).where(eq(projects.id, 'alpha')).run()
+  settled.resolve({ ok: false, reason: 'exit code 2' })
+  await vi.waitFor(() => expect(service.history('alpha', id)?.runs[0]).toMatchObject({ state: 'quiet' }))
+  expect(wake).not.toHaveBeenCalled()
+  db.update(projects).set({ cwd: null }).where(eq(projects.id, 'alpha')).run()
+  rmSync(workspace, { recursive: true })
+  symlinkSync(outside, workspace)
+  // A watch failure retained by an earlier coordinator-less daemon also checks authority before waking.
+  db.insert(routineOccurrences).values({
+    projectId: 'alpha', routineId: id, dueAt: epoch, state: 'pending', outcome: 'failed',
+  }).run()
+  const ordinary = service.create('alpha', recurring()).routine.id
+  db.insert(routineOccurrences).values({
+    projectId: 'alpha', routineId: ordinary, dueAt: epoch, state: 'pending',
+  }).run()
+  jump(epoch + 2 * minute)
+  expect(runner).toHaveBeenCalledTimes(1)
+  expect(service.history('alpha', id)?.runs).toMatchObject([{ state: 'quiet' }, { state: 'quiet' }])
+  expect(service.history('alpha', ordinary)?.runs).toMatchObject([{ state: 'queued' }])
+  expect(wake).toHaveBeenCalledExactlyOnceWith('alpha')
+  service.control('alpha', { id, operation: 'pause' })
+  expect(() => service.control('alpha', { id, operation: 'resume' })).toThrow(RoutineDenied)
+})
+
+test('safe startup pauses an imported active list and resumes only selected routines, including real watches', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(epoch)
+  const root = temp()
+  const workspace = realpathSync.native(temp())
+  writeFileSync(join(workspace, 'marker'), '')
+  const input = join(root, 'export.json')
+  const stateDir = join(root, 'state')
+  const baseline = (epoch - minute - Date.UTC(2001, 0, 1)) / 1000
+  const saved = [
+    { id: 'pass', task: 'Pass: !test -f marker' },
+    { id: 'fail', task: 'Fail: !exit 7' },
+    { id: 'recurring', task: 'Keep paused' },
+  ].map((row) => ({ ...row, requestID: row.id, kind: 'recurring', state: 'pending',
+    cron: '* * * * *', timezone: 'UTC', baseline, createdAt: baseline }))
+  writeFileSync(input, JSON.stringify({
+    format: 'botling-v3-rehearsal-1', projects: [{ id: 'legacy', name: 'Legacy', waitingCount: 0,
+      archived: { sourceProfile: { folder: workspace } }, messages: [],
+      routineBackup: { scheduled: { version: 1, routines: saved } },
+    }],
+  }))
+  const [{ projectId }] = importRehearsal(input, root, stateDir)
+  const options = {
+    stateDir, port: null, coordinatorEngine: 'mock' as const, pauseRoutinesOnStart: true, watchEnabled: true,
+    watchRequireProjectCwd: true, watchWorkspaces: new Map([[projectId, workspace]]),
+  }
+  const daemon = await startDaemon(options)
+  cleanups.push(daemon.close)
+  const base = '/api/bots/' + projectId
+  const api = (path: string, value?: unknown) => socketJson(daemon.socketPath, base + path, value)
+  const history = (id: string) => api('/routines/' + id + '/history')
+  const expectHistory = async (id: string, runs: unknown[]) => {
+    await vi.waitFor(async () => expect((await history(id)).body.runs).toMatchObject(runs))
+  }
+  const snapshot = () => api('/snapshot')
+  expect((await api('/routines')).body.routines.map(({ id, status }: { id: string; status: string }) =>
+    [id, status])).toEqual([['recurring', 'paused'], ['pass', 'paused'], ['fail', 'paused']])
+  for (const { id } of saved) expect((await history(id)).body.runs).toEqual([])
+  await vi.advanceTimersByTimeAsync(minute)
+  expect((await snapshot()).body.messages).toEqual([])
+
+  for (const id of ['pass', 'fail']) {
+    expect(await api('/routines/control', { id, operation: 'resume' })).toMatchObject({
+      status: 200, body: { id, status: 'active' },
+    })
+  }
+  await vi.advanceTimersByTimeAsync(minute)
+  await expectHistory('pass', [{ state: 'quiet', outcome: 'passed' }])
+  await expectHistory('fail', [{ state: 'queued', outcome: 'failed', reason: 'exit code 7' }])
+  await vi.waitFor(async () => expect((await snapshot()).body.coordinator.recent).toMatchObject([{ status: 'completed' }]))
+  await vi.advanceTimersByTimeAsync(minute)
+  await expectHistory('fail', [{ state: 'quiet', outcome: 'failed' }, { state: 'queued', outcome: 'failed' }])
+  await expectHistory('pass', [{ state: 'quiet', outcome: 'passed' }, { state: 'quiet', outcome: 'passed' }])
+  expect((await history('recurring')).body.runs).toEqual([])
+  expect((await snapshot()).body.messages.filter(({ source }: { source: string }) => source === 'routine'))
+    .toMatchObject([{ text: expect.stringContaining('"Fail" failed (exit code 7)') }])
+  await daemon.close()
+
+  // Without the launch flag, the individually resumed statuses survive the next startup.
+  const reopened = await startDaemon({ ...options, pauseRoutinesOnStart: false })
+  cleanups.push(reopened.close)
+  expect((await api('/routines')).body.routines.map(({ status }: { status: string }) =>
+    status)).toEqual(['paused', 'active', 'active'])
+})
+
+test.each(['pending', 'running', 'queued-turn', 'running-turn', 'unconfirmed-exit'] as const)(
+  'safe startup refuses unresolved routine work (%s) before changing statuses or recovering turns', async (state) => {
+    const stateDir = temp()
+    const { db, close } = openDatabase(join(stateDir, 'core.sqlite'))
+    db.insert(projects).values({ id: 'alpha', name: 'Alpha' }).run()
+    db.insert(rows).values({ projectId: 'alpha', id: 'due', request_id: 'due', kind: 'once',
+      task: 'Due', timezone: 'UTC', at: epoch, createdAt: epoch - minute, baseline: epoch - minute, status: 'active' }).run()
+    if (state === 'pending' || state === 'running') {
+      db.insert(routineOccurrences).values({ projectId: 'alpha', routineId: 'due', dueAt: epoch, state }).run()
+    } else {
+      const { id } = db.insert(messages).values({ projectId: 'alpha', role: 'user', source: 'routine', text: 'Due' })
+        .returning({ id: messages.id }).get()
+      db.insert(coordinatorTurns).values({ projectId: 'alpha', messageId: id, engine: 'mock',
+        status: state === 'queued-turn' ? 'queued' : state === 'running-turn' ? 'running' : 'interrupted',
+        exitPending: state === 'unconfirmed-exit' }).run()
+    }
+    const previousTurns = db.select().from(coordinatorTurns).all()
+    close()
+    await expect(startDaemon({ stateDir, port: null, coordinatorEngine: 'mock', pauseRoutinesOnStart: true }))
+      .rejects.toThrow('Cannot pause routines at startup while routine delivery is unresolved')
+    const after = openDatabase(join(stateDir, 'core.sqlite'))
+    cleanups.push(after.close)
+    expect(after.db.select().from(rows).get()?.status).toBe('active')
+    expect(after.db.select().from(coordinatorTurns).all()).toEqual(previousTurns)
+  },
+)
+
+test('non-strict mode delivers a retained watch failure even when the project cannot start another check', () => {
+  const approved = new Map([['alpha', temp()]])
+  const runner = vi.fn<Watch>()
+  const { service, db, jump, wake } = setup(runner, approved)
+  const { routine: { id } } = service.create('alpha', watchSchedule())
+  db.insert(routineOccurrences).values({
+    projectId: 'alpha', routineId: id, dueAt: epoch, state: 'pending', outcome: 'failed', reason: 'exit code 2',
+  }).run()
+  approved.clear()
+  jump(epoch + minute)
+  expect(service.history('alpha', id)?.runs).toMatchObject([{ state: 'queued' }])
+  expect(wake).toHaveBeenCalledExactlyOnceWith('alpha')
+  expect(runner).not.toHaveBeenCalled()
+})
+
+test('safe startup preserves non-active statuses and does not refuse an ordinary queued turn', async () => {
+  const stateDir = temp()
+  const { db, close } = openDatabase(join(stateDir, 'core.sqlite'))
+  db.insert(projects).values({ id: 'alpha', name: 'Alpha' }).run()
+  const { id } = db.insert(messages).values({ projectId: 'alpha', role: 'user', text: 'Ordinary queued chat' })
+    .returning({ id: messages.id }).get()
+  db.insert(coordinatorTurns).values({ projectId: 'alpha', messageId: id, engine: 'mock', status: 'queued' }).run()
+  const statuses = ['active', 'paused', 'cancelled', 'fired', 'delivery_uncertain'] as const
+  db.insert(rows).values(statuses.map((status) => ({
+    projectId: 'alpha', id: status, request_id: status, kind: 'once', task: 'Routine', status,
+    timezone: 'UTC', at: epoch, createdAt: epoch - minute, baseline: epoch - minute,
+  }))).run()
+  close()
+  const daemon = await startDaemon({ stateDir, port: null, pauseRoutinesOnStart: true })
+  cleanups.push(daemon.close)
+  const { status, body } = await socketJson(daemon.socketPath, '/api/bots/alpha/routines')
+  expect(status).toBe(200)
+  expect(Object.fromEntries(body.routines.map(({ id, status }: { id: string; status: string }) => [id, status])))
+    .toEqual({ active: 'paused', paused: 'paused', cancelled: 'cancelled', fired: 'fired',
+      delivery_uncertain: 'delivery_uncertain' })
+})
+
+test('the shell sees the command environment and Homebrew PATH, with Botling and engine tokens filtered', async () => {
+  vi.stubEnv('HOME', temp())
+  vi.stubEnv('PATH', '/usr/bin:/bin')
+  vi.stubEnv('BOTLING_TEST_TOKEN', 'watch-fixture-secret')
+  vi.stubEnv('botling_test_token', 'watch-fixture-secret')
+  vi.stubEnv('CLAUDECODE', '1')
+  vi.stubEnv('CLAUDE_CODE_MESSAGING_SOCKET', '/test/watch-fixture.sock')
+  vi.stubEnv('CLAUDE_CODE_MESSAGING_TOKEN', 'watch-fixture-secret')
+  vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
+  try {
+    const result = await runWatch([
+      'test -d "$HOME"',
+      'test "$PATH" = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"',
+      'test "$NO_COLOR" = 1',
+      'test -z "${BOTLING_TEST_TOKEN+x}${botling_test_token+x}${ELECTRON_RUN_AS_NODE+x}"',
+      'test -z "${CLAUDECODE+x}${CLAUDE_CODE_MESSAGING_SOCKET+x}${CLAUDE_CODE_MESSAGING_TOKEN+x}"',
+    ].join(' && '), temp(), 2000, new AbortController().signal)
+    expect(result).toEqual({ ok: true })
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })

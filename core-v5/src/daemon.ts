@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, statSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { CoordinatorTurns } from './coordinator/turns.ts'
 import { openDatabase, tryLockState } from './db/init.ts'
+import { canonicalDirectory } from './db/project-settings.ts'
 import { projects } from './db/schema.ts'
 import { seedSystemBots } from './db/store.ts'
 import { engines as engineNames, type Engine, type EngineAdapter } from './engines/adapter.ts'
@@ -50,6 +51,8 @@ type Options = {
   access?: AccessVerifier
   watchEnabled?: boolean
   watchWorkspaces?: ReadonlyMap<string, string>
+  watchRequireProjectCwd?: boolean
+  pauseRoutinesOnStart?: boolean
   pluginRoots?: PluginRoots
   surfacePilot?: SurfacePilot
 }
@@ -74,8 +77,8 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 
 async function runDaemon(databasePath: string, socketPath: string,
   { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
-    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot, workerConcurrency,
-    notes: createNotes }: Omit<Options, 'stateDir'>) {
+    pluginRoots, watchEnabled, watchWorkspaces, watchRequireProjectCwd, pauseRoutinesOnStart,
+    surfacePilot, workerConcurrency, notes: createNotes }: Omit<Options, 'stateDir'>) {
   const pilot = sshUnix ? undefined : surfacePilot
   const scopedEngine = pilotEngine(pilot, cwd ?? process.cwd(), dirname(databasePath))
   const database = openDatabase(databasePath)
@@ -133,7 +136,7 @@ async function runDaemon(databasePath: string, socketPath: string,
   })
   if (coordinator) tools.set('app_create_sub_bot', subBotTool(database.db, changes, workers, coordinator))
   const routines = new Routines(database.db, changes.publish, {
-    coordinator, cwd: cwd ?? process.cwd(), watchEnabled, watchWorkspaces,
+    coordinator, cwd: cwd ?? process.cwd(), watchEnabled, watchWorkspaces, watchRequireProjectCwd,
   })
   tools.set('app_routines', routineTool(routines))
   const app = createApp(database.db, workers, changes, access, plugins, coordinator,
@@ -160,6 +163,7 @@ async function runDaemon(databasePath: string, socketPath: string,
     })()
   }
   try {
+    if (pauseRoutinesOnStart) routines.pauseBeforeStart()
     seedSystemBots(database.db)
     const stateDir = dirname(databasePath)
     const warn = () => console.error('Plugin reload rejected one or more candidates')
@@ -217,19 +221,38 @@ function accessFromEnv() {
   return cloudflareAccess(config)
 }
 
-function watchWorkspacesFromEnv() {
+function watchWorkspacesFromEnv(requireProjectCwd: boolean) {
   const raw = process.env.BOTLING_WATCH_PROJECTS_JSON
   if (raw === undefined) return
+  let config: Record<string, unknown>
   try {
-    const config = z.record(identifier, z.string().max(4096).refine(isAbsolute)).parse(JSON.parse(raw))
-    return new Map(Object.entries(config).map(([id, folder]) => {
-      const path = realpathSync.native(folder)
-      if (!statSync(path).isDirectory()) throw new Error('Not a directory')
-      return [id, path]
-    }))
+    config = z.record(identifier, z.unknown()).parse(JSON.parse(raw))
   } catch {
     throw new Error('Invalid BOTLING_WATCH_PROJECTS_JSON configuration')
   }
+  const workspaces = new Map<string, string>()
+  const workspacePath = z.string().max(4096).refine(isAbsolute)
+  for (const [id, folder] of Object.entries(config)) {
+    const parsed = workspacePath.safeParse(folder)
+    const skip = (reason: string) => console.error(`Core v5 watch skipped for ${id}: ${reason}`)
+    if (!parsed.success) {
+      skip('expected an absolute workspace path')
+      continue
+    }
+    let path: string
+    try {
+      path = canonicalDirectory(parsed.data)
+    } catch {
+      skip('workspace is unavailable or not a directory')
+      continue
+    }
+    if (requireProjectCwd && path !== parsed.data) {
+      skip('workspace path is not canonical')
+      continue
+    }
+    workspaces.set(id, path)
+  }
+  return workspaces
 }
 
 export async function runCli(notes?: NotesFactory) {
@@ -245,6 +268,11 @@ export async function runCli(notes?: NotesFactory) {
       if (desktop && !process.env.BOTLING_STATE_DIR) throw new Error('Desktop mode requires a state directory')
       const port = desktop ? null : Number(process.env.BOTLING_PORT ?? '4177')
       const access = desktop ? undefined : accessFromEnv()
+      const selected = process.env.BOTLING_COORDINATOR_ENGINE ?? 'mock'
+      const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
+      if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
+      const watchRequireProjectCwd = process.env.BOTLING_WATCH_REQUIRE_PROJECT_CWD === '1'
+      const watchWorkspaces = watchWorkspacesFromEnv(watchRequireProjectCwd)
       let stopping = false
       let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined
       const close = () => {
@@ -258,13 +286,10 @@ export async function runCli(notes?: NotesFactory) {
         process.stdin.once('end', close)
         process.stdin.resume()
       }
-      const selected = process.env.BOTLING_COORDINATOR_ENGINE ?? 'mock'
-      const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
-      if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
       daemon = await startDaemon({
-        stateDir, port, sshUnix, access, coordinatorEngine, notes,
-        watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
-        cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces: watchWorkspacesFromEnv(),
+        stateDir, port, sshUnix, access, coordinatorEngine, notes, watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
+        cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces,
+        watchRequireProjectCwd, pauseRoutinesOnStart: process.env.BOTLING_PAUSE_ROUTINES_ON_START === '1',
         surfacePilot: desktop && !sshUnix && process.env.BOTLING_ENABLE_SURFACES === '1' ? true : undefined,
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR },
       }).catch((error) => {

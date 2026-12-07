@@ -97,10 +97,10 @@ export function sidecarConnection(options: SidecarOptions): (emit: (event: V5Eve
         const client = socket = new PilotSocket(pilotSocket(local.state), 500, undefined, live);
         return localPilotConnection(client, () => {
           const spec = sidecarSpec(options.env, runtime.root, {
-            state: local.state, workspace: local.workspace, profile: local.profile,
+            state: local.state, workspace: local.workspace, profile: local.profile, adapter: true,
           }, runtime.node);
           const launch = options.resources ? join(runtime.root, "note-launch.mjs") : join(options.out, "notes", "launch.mjs");
-          return startSidecar({ ...spec, args: [launch, ...spec.args] });
+          return startSidecar({ ...spec, args: [launch, ...spec.args] }, options.audit);
         });
       } catch (error) {
         options.audit(`Core v5 on ${JSON.stringify(machineId)} could not be opened: ${errorText(error)}`);
@@ -268,6 +268,7 @@ function machineEvent(event: PilotMachineEvent): PilotEvent {
   if (event.type === "note") return { type: "note", note: event.note };
   if (event.type === "changed") return { type: "changed", projectIds: event.projectIds };
   if (event.type === "ready") return event.surfaces ? { type: "ready", surfaces: true } : { type: "ready" };
+  if (event.type === "offline") return event.reason ? { type: "offline", reason: event.reason } : { type: "offline" };
   return { type: event.type };
 }
 

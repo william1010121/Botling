@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,7 +13,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterEach, expect, test, vi } from 'vitest'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { approvals, coordinatorTurns, frameRefs, messages, projects, workerCheckpoints, workers } from '../src/db/schema.ts'
+import { approvals, coordinatorTurns, frameRefs, messages, projects, routines, workerCheckpoints, workers } from '../src/db/schema.ts'
 import type { EngineAdapter, SessionOptions } from '../src/engines/adapter.ts'
 import { MockEngineAdapter } from '../src/engines/mock.ts'
 import * as registry from '../src/engines/registry.ts'
@@ -332,6 +332,83 @@ test('runs the desktop CLI sidecar until its parent closes stdin', async () => {
   expect(await closed).toEqual([0, null])
   expect(existsSync(join(dir, 'botling.sock'))).toBe(false)
 })
+
+test('the managed CLI skips unusable grants, enforces project cwd and holds existing routines', async () => {
+  const dir = realpathSync.native(stateDir())
+  const workspace = join(dir, 'workspace')
+  const other = join(dir, 'other')
+  const alias = join(dir, 'alias')
+  mkdirSync(workspace)
+  mkdirSync(other)
+  symlinkSync(workspace, alias)
+  const grants = { alpha: workspace, beta: alias, gamma: join(dir, 'missing'), delta: other, epsilon: 'relative' }
+  const { db, close } = openDatabase(join(dir, 'core.sqlite'))
+  db.insert(projects).values(Object.keys(grants).map((id) => ({ id, name: id, cwd: workspace }))).run()
+  db.insert(routines).values({ id: 'due', projectId: 'alpha', request_id: 'due', status: 'active',
+    kind: 'once', task: 'Hold', at: 1, baseline: 0, createdAt: 0, timezone: 'UTC' }).run()
+  close()
+  const child = spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
+    cwd: new URL('../', import.meta.url),
+    env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_ENABLE_WATCH: '1',
+      BOTLING_WATCH_PROJECTS_JSON: JSON.stringify(grants), BOTLING_WATCH_REQUIRE_PROJECT_CWD: '1',
+      BOTLING_PAUSE_ROUTINES_ON_START: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const closed = once(child, 'close')
+  cleanups.push(async () => { child.kill('SIGKILL'); await closed })
+  const output = createInterface({ input: child.stdout })
+  const warnings: string[] = []
+  createInterface({ input: child.stderr }).on('line', (line) => warnings.push(line))
+  expect(await Promise.race([once(output, 'line'), closed])).toEqual(['Botling core listening on Unix socket'])
+  const daemon = { socketPath: join(dir, 'botling.sock') }
+  const base = '/api/bots'
+  expect(await socket(daemon, base + '/alpha/routines'))
+    .toMatchObject({ body: { routines: [{ id: 'due', status: 'paused' }] } })
+  const watch = { kind: 'watch', request_id: 'check', task: 'Check', cron: '* * * * *', command: 'true' }
+  expect(await socket(daemon, base + '/alpha/routines', watch)).toMatchObject({ status: 201 })
+  for (const id of ['beta', 'gamma', 'delta', 'epsilon']) {
+    expect(await socket(daemon, `${base}/${id}/routines`, watch)).toMatchObject({ status: 403 })
+  }
+  child.stdin.end()
+  expect(await closed).toEqual([0, null])
+  expect(warnings).toEqual([
+    'Core v5 watch skipped for beta: workspace path is not canonical',
+    'Core v5 watch skipped for gamma: workspace is unavailable or not a directory',
+    'Core v5 watch skipped for epsilon: expected an absolute workspace path',
+  ])
+})
+
+test.each(['malformed', 'relative', 'missing'] as const)(
+  'a non-strict CLI allowlist fails closed for a %s configuration', async (kind) => {
+    const dir = realpathSync.native(stateDir())
+    const { db, close } = openDatabase(join(dir, 'core.sqlite'))
+    db.insert(projects).values({ id: 'alpha', name: 'Alpha', cwd: dir }).run()
+    close()
+    const raw = kind === 'malformed' ? '{' : JSON.stringify({ alpha: kind === 'relative' ? 'relative' : join(dir, 'missing') })
+    const child = spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
+      cwd: new URL('../', import.meta.url),
+      env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_ENABLE_WATCH: '1', BOTLING_WATCH_PROJECTS_JSON: raw },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const closed = once(child, 'close')
+    cleanups.push(async () => { child.kill('SIGKILL'); await closed })
+    const output = createInterface({ input: child.stdout })
+    const warnings: string[] = []
+    createInterface({ input: child.stderr }).on('line', (line) => warnings.push(line))
+    const first = await Promise.race([once(output, 'line'), closed])
+    if (kind === 'malformed') {
+      expect(first).toEqual([1, null])
+      expect(warnings).toContain('Botling core command failed: "Invalid BOTLING_WATCH_PROJECTS_JSON configuration"')
+      return
+    }
+    expect(first).toEqual(['Botling core listening on Unix socket'])
+    const daemon = { socketPath: join(dir, 'botling.sock') }
+    const watch = { kind: 'watch', request_id: 'check', task: 'Check', cron: '* * * * *', command: 'true' }
+    expect(await socket(daemon, '/api/bots/alpha/routines', watch)).toMatchObject({ status: 403 })
+    child.stdin.end()
+    expect(await closed).toEqual([0, null])
+  },
+)
 
 test('serves the SSH CLI over a private Unix socket after stdin closes and removes it on SIGTERM', async () => {
   const dir = stateDir()

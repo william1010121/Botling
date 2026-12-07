@@ -53,7 +53,9 @@ export { BotRow, focusComposer, railMatches, RailStrip, rowTarget, runPluginComm
 import { useMinuteClock } from "./Rail";
 import { useApprovalSheet } from "./ApprovalSheet";
 
-export function App({ client, store, web }: { client: Client; store: WorkspaceStore; web?: WebChrome }) {
+export function App({ client, store, web, startupError }: {
+  client: Client; store: WorkspaceStore; web?: WebChrome; startupError?: string;
+}) {
   const view = useSyncExternalStore(store.subscribe, store.getView);
   const chatSlots = useChatSlotsVersion(); // the main tabs come from the kernel's `main/tab` slot (chat-slot.ts `chatMainTabs`): draw again when it changes
   useBrowserSlotsVersion(); // the pane's toolbar buttons come from the kernel's `browser/tab` slot (browser-slot.ts): draw again when it changes
@@ -141,7 +143,9 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const workerBar = bot && shownWorker && view.subagent ? <WorkerBar key={shownWorker.id} client={client} bot={bot} worker={shownWorker} subagent={view.subagent} onAsk={askOwner}
     fail={fail} /> : null;
   const storagePage = storageOn && bot ? <StoragePage client={client} bot={bot} lang={view.settings?.effectiveLanguage} onError={fail} /> : null;
-  const errorBar = error && error !== bot?.problem ? <div className="banner bottom" role="alert">{error}</div> : null;
+  const visibleError = error ?? (!view.ready ? startupError : undefined);
+  const errorBar = visibleError && visibleError !== bot?.problem
+    ? <div className="banner bottom" role="alert">{visibleError}</div> : null;
   const botCardButton = (bare: boolean) => panel ? (
     <BotCardTrigger {...panel} bare={bare} lang={lang} open={botCard} onPin={web ? undefined : () => pinPanel(true)}
       onOpenChange={(open) => { setBotCard(open); if (!open && !rightPinned) setBotSettings(false); }} />

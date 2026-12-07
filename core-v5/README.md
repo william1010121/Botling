@@ -267,17 +267,22 @@ A `once` schedule takes a future ISO-8601 `at` with seconds and an explicit offs
 `recurring` schedule takes a five-field numeric `cron`. The scheduler stores the IANA
 `timezone` and coalesces missed recurring occurrences to the latest due local minute
 that day. Once schedules catch up across days. Pause and cancel stop future occurrences,
-and resuming a recurring schedule starts from the resume time. Reuse the same
-`request_id` to retry a create. If a coordinator is unavailable, the occurrence waits
+and resuming a recurring schedule starts from the resume time. Resuming an overdue
+`once` routine makes it due immediately, so it fires on the next scheduler tick.
+Reuse the same `request_id` to retry a create. If a coordinator is unavailable, the occurrence waits
 in SQLite. Queueing the coordinator turn and marking the occurrence delivered share
 one transaction. A scheduled chat entry carries `source: "routine"`.
 
 A `watch` takes `cron` and a one-line shell `command`. Its first failure wakes the
 coordinator. Further failures wake it after the stored cooldown (six hours by default),
 and a passing check re-arms it. Nonzero exit, a timeout, or a line starting with
-`ALERT` on either stream constitutes failure. The runner uses `/bin/sh`, a two-minute
-timeout, and a fixed system PATH. It records the outcome and reason. Shell output
-stays out of the stored prompt. A crash during a shell claim leaves the routine
+`ALERT` on either stream constitutes failure. The runner uses `/bin/sh` and a
+two-minute timeout. It runs a non-login shell, so settings only in files such as
+`~/.zprofile` are unavailable unless exported to the daemon before launch. The
+runner inherits the daemon's command environment, prepends the
+local and Homebrew bin directories to PATH, and filters out `BOTLING_*` settings
+and private engine transport variables. It records the outcome and reason. Shell
+output stays out of the stored prompt. A crash during a shell claim leaves the routine
 `delivery_uncertain` so the operator can inspect the previous run before replacing it.
 
 Watch execution is opt-in via `BOTLING_ENABLE_WATCH=1`. This authorizes the project's
@@ -285,6 +290,27 @@ coordinator to register local commands running as the daemon user. The default w
 directory is `BOTLING_WORKSPACE` or daemon cwd. Set `BOTLING_WATCH_PROJECTS_JSON`
 to a JSON object mapping project IDs to existing absolute directories to restrict
 watch execution to those projects and give each its own cwd.
+
+For the v3 window with an app-managed Core v5 daemon, set both `BOTLING_ENABLE_WATCH=1`
+and `BOTLING_WATCH_PROJECTS_JSON` in the window's launch environment. Build the map from
+the approved projects in the staged import, using their v5 IDs and canonical workspace
+paths. This launch path requires each entry to match the project's current configured
+or imported workspace. System bots, unlisted projects and projects without a matching
+directory cannot run watches. An invalid workspace entry is logged and skipped
+while Core starts with the remaining projects. Use an isolated checkout or directory as the configured
+workspace during rehearsal. The workspace sets the process's cwd. Checks run with
+the daemon user's filesystem permissions.
+
+For cutover, keep the imported state offline while saving a copy and exporting its
+active routine list by project ID, routine ID, kind, and scheduled time. Start the
+v5 adapter (or Core daemon directly) with `BOTLING_PAUSE_ROUTINES_ON_START=1`.
+Before routine scheduling or turn recovery starts, Core pauses all active routines
+in one transaction. Startup refuses if there are pending or running occurrences,
+queued or running routine turns, or routine turns with an unconfirmed exit. Confirm
+the source scheduler has stopped and verify the paused list in the window or through
+the Routines API. Resume approved IDs individually using the saved list. Remove the
+flag on the next launch to preserve those choices. A launch with the flag applies
+the hold again, including an app-managed sidecar restart in that window.
 
 For one-way v3 schedule import, add a `routineBackup` field to each chosen project in a
 staged rehearsal JSON file. Supply `scheduled` as the version-1 `scheduled-routines.json`

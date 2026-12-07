@@ -1,14 +1,22 @@
 import type { PilotEvent, PilotMachineEvent } from "../../contract/pilot";
 import type { PilotSocket } from "./socket";
 
+type RestartSignals = { subscribe: () => void; offline: () => void };
+
 type Connection = {
   client: Pick<PilotSocket, "post" | "asset" | "attachment" | "html" | "subscribe" | "close">;
   ready?: Promise<boolean>;
+  failure?: () => string | undefined;
   stop?: () => Promise<void>;
-  restart?: (authorized: () => boolean) => Promise<void>;
+  restart?: (authorized: () => boolean, signals?: RestartSignals) => Promise<void>;
 };
 
-type Sidecar = { ready: Promise<boolean>; stop: () => Promise<void> };
+type Sidecar = {
+  ready: Promise<boolean>;
+  listening?: Promise<boolean>;
+  stop: () => Promise<void>;
+  failure?: () => string | undefined;
+};
 
 export function localPilotConnection(client: Connection["client"] & Pick<PilotSocket, "reconnect">, start: () => Sidecar): Connection {
   let sidecar = start();
@@ -21,18 +29,33 @@ export function localPilotConnection(client: Connection["client"] & Pick<PilotSo
   });
   return {
     client,
+    ...(sidecar.failure && { ready: sidecar.listening ?? sidecar.ready, failure: () => sidecar.failure?.() }),
     stop: () => {
       closing = true;
       return retire();
     },
-    restart: (authorized) => restarting ??= (async () => {
+    restart: (authorized, signals) => restarting ??= (async () => {
       await retire();
       if (closing || !authorized()) throw new Error("Pilot core restart is unavailable.");
-      sidecar = start();
+      const replacement = sidecar = start();
       retiring = undefined;
-      if (!await sidecar.ready || closing) throw new Error("Pilot core could not restart.");
+      const ready = await replacement.ready;
+      if (closing) throw new Error("Pilot core could not restart.");
+      if (!ready) {
+        const reason = replacement.failure?.();
+        if (!reason && replacement.failure) void replacement.listening?.then((late) => {
+          if (closing || sidecar !== replacement) return;
+          if (late) signals?.subscribe();
+          else signals?.offline();
+        });
+        throw new Error(reason ?? "Pilot core could not restart.");
+      }
+      signals?.subscribe();
       if (!await client.reconnect() || closing) throw new Error("Pilot core did not reconnect.");
-    })().finally(() => { restarting = undefined; }),
+    })().catch((error: unknown) => {
+      if (sidecar.failure?.()) signals?.offline();
+      throw error;
+    }).finally(() => { restarting = undefined; }),
   };
 }
 
@@ -59,12 +82,25 @@ export function pilotConnections(
     const current = () => !closed && connections.get(machineId) === connection;
     const notify = (event: PilotEvent) => {
       if (!current()) return;
+      if (event.type === "offline") {
+        const reason = connection.failure?.();
+        if (reason) event = { type: "offline", reason };
+      }
       if (event.type === "ready" || event.type === "offline") connection.status = event;
       emit({ ...event, machineId });
     };
+    let subscribed = false;
+    const subscribe = () => {
+      if (subscribed || !current()) return;
+      subscribed = true;
+      connection.client.subscribe(notify);
+    };
+    const restart = connection.restart;
+    if (restart) connection.restart = (authorized) => restart(authorized, {
+      subscribe, offline: () => notify({ type: "offline" }),
+    });
     void (connection.ready ?? Promise.resolve(true)).then((ready) => {
-      if (!current()) return;
-      if (ready) connection.client.subscribe(notify);
+      if (ready) subscribe();
       else notify({ type: "offline" });
     });
   }

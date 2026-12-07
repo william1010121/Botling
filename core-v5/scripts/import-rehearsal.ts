@@ -145,7 +145,7 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
 if (import.meta.main) {
   const args = rehearsalArgs(process.argv.slice(2))
   process.umask(0o077)
-  if (args.linkOnly) console.log(JSON.stringify({ subBots: linkRehearsalSubBots(args.linkOnly) }))
+  if ("linkOnly" in args) console.log(JSON.stringify({ subBots: linkRehearsalSubBots(args.linkOnly) }))
   else runImport(args)
 }
 

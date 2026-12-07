@@ -328,6 +328,46 @@ it("coalesces core restarts until both the old leader and its process group are 
   await pool.close();
 });
 
+it("subscribes to the managed Core after a late listening announcement", async () => {
+  vi.useFakeTimers();
+  const client = socket();
+  const child = daemon(41001);
+  mocks.spawn.mockReturnValueOnce(child);
+  const audit = vi.fn();
+  const emit = vi.fn();
+  const sidecar = startSidecar(daemonSpec, audit);
+  const pool = pilotConnections(() => localPilotConnection(client, () => sidecar), emit);
+  pool.connect("local");
+
+  await vi.advanceTimersByTimeAsync(15_001);
+  expect(await sidecar.ready).toBe(false);
+  expect(client.subscribe).not.toHaveBeenCalled();
+  expect(audit).not.toHaveBeenCalled();
+  expect(emit).not.toHaveBeenCalled();
+  child.stdout.write(readyLine);
+  expect(await sidecar.listening).toBe(true);
+  expect(client.subscribe).toHaveBeenCalledOnce();
+  Object.assign(child, { exitCode: 0 });
+  child.emit("exit", 0, null);
+  child.emit("close", 0, null);
+  await pool.close();
+});
+
+it("reports an unclean exit for a standalone Core that started after the wait deadline", async () => {
+  vi.useFakeTimers();
+  const child = daemon(41001);
+  mocks.spawn.mockReturnValueOnce(child);
+  const sidecar = startSidecar(daemonSpec);
+  await vi.advanceTimersByTimeAsync(15_001);
+  expect(await sidecar.ready).toBe(false);
+
+  child.stdout.write(readyLine);
+  expect(await sidecar.listening).toBe(true);
+  Object.assign(child, { exitCode: 1 });
+  child.emit("exit", 1, null);
+  await expect(sidecar.stop()).rejects.toThrow("Pilot core shutdown did not confirm worker cleanup.");
+});
+
 it.each(uncleanExits)("reports $reason once and lets Core restart on retry", async ({ code, signal }) => {
   const child = daemon(41001);
   const replacement = daemon(41002);

@@ -17,7 +17,7 @@ export function rehearsalArgs(args: string[]) {
   const [input, assets, target] = positionals
   const { 'seed-pin-area': pinArea, 'seed-board': board, 'board-main': boardMain,
     'notes-dir': notesDir, 'defer-sub-bots': deferSubBots, 'link-sub-bots': linkSubBots } = values
-  if (positionals.length === 0 && linkSubBots && Object.keys(values).length === 1) return { linkOnly: linkSubBots } as const
+  if (positionals.length === 0 && linkSubBots && Object.keys(values).length === 1) return { linkOnly: linkSubBots }
   if (positionals.length !== 3 || !input || !assets || !target || pinArea === '' || board === '' || notesDir === ''
     || (boardMain !== undefined && (!boardMain || !board))
     || (linkSubBots !== undefined && (!linkSubBots || resolve(linkSubBots) !== resolve(target)))) {
