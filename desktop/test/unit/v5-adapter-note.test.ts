@@ -38,7 +38,7 @@ it("shares stable branch and cell IDs across the Note tab and scoped MCP tools",
   const { notes, call, changed } = fixture();
   const { mtime } = await call("notes.read") as { mtime: number };
   expect(await call("notes.write", { text: initial, base: mtime })).toMatchObject({ saved: true });
-  const outline = await call("notes.outline") as { cells: { id: string }[]; forks: { id: string }[]; mtime: number };
+  const outline = await call("notes.outline") as { cells: { id: string; rev: number }[]; forks: { id: string }[]; mtime: number };
   expect(outline.forks[0]?.id).toBeTruthy();
   const [cell] = outline.cells;
   const invoke = (tool: string, args: unknown, role: "coordinator" | "worker" = "coordinator", live = () => true) =>
@@ -55,7 +55,7 @@ it("shares stable branch and cell IDs across the Note tab and scoped MCP tools",
   expect(changed).toHaveBeenCalledExactlyOnceWith({ botId: "one", mtime: expect.any(Number) });
   expect(await call("notes.write", { text: initial, base: outline.mtime })).toMatchObject({ saved: false });
   expect(await call("notes.read")).toMatchObject({ text: expect.stringContaining("# Edited") });
-  expect(await call("notes.outline")).toMatchObject({ cells: expect.arrayContaining([cell]), forks: outline.forks });
+  expect(await call("notes.outline")).toMatchObject({ cells: expect.arrayContaining([{ ...cell, rev: cell.rev + 1 }]), forks: outline.forks });
 });
 
 it("limits Note calls to the current plugin, existing bot, and Note-only changes", async () => {
