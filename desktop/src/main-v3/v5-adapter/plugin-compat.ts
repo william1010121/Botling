@@ -313,9 +313,9 @@ export class PluginCompat {
   private known(name: string): Scanned | undefined {
     const builtin = this.scan().get(name);
     if (builtin) return builtin;
-    if (!this.installed()?.plugins.some((info) => info.name === name && info.parts.includes("web"))) return undefined;
-    const found = readCompatPlugin(this.dir(name), name);
-    return typeof found === "string" ? { plugin: null, problem: found } : { plugin: found, problem: null };
+    if (!this.options.local?.()) return undefined;
+    const found = this.options.installed?.manifest(name);
+    return found?.web ? { plugin: found, problem: null } : undefined;
   }
 
   /** Whether a frame of this plugin may ask about itself here (`ownRequest`). */
@@ -384,7 +384,11 @@ export class PluginCompat {
 
   /** A web part's text, or null (logged) when it cannot be read now. */
   private source(plugin: CompatPlugin): string | null {
+    const builtin = this.scan().has(plugin.name);
+    const approved = builtin ? undefined : this.options.installed?.approvedHash(plugin.name);
+    if (!builtin && !approved) return null;
     const opened = openInside(join(this.dir(plugin.name), plugin.name), plugin.web!, WEB_BYTES);
+    if (!builtin && this.options.installed?.approvedHash(plugin.name) !== approved) return null;
     if (!opened.ok) { this.options.audit(`v3 web part of ${JSON.stringify(plugin.name)} not served: ${opened.problem}`); return null; }
     const text = opened.bytes!.toString("utf8");
     return text.length <= WEB_BYTES ? text : null;
@@ -443,8 +447,9 @@ export class PluginCompat {
 
   /** The built-in a command id belongs to (`<plugin>.<…>`, the rule v3's commands follow); null: none of them. */
   owner(id: string): string | null {
-    for (const name of [...this.scan().keys(), ...(this.installed()?.plugins.map(({ name }) => name) ?? [])]) {
-      if (this.known(name)?.plugin?.commands.some((command) => command.id === id)) return name;
+    for (const name of this.scan().keys()) if (id.startsWith(`${name}.`)) return name;
+    for (const { name } of this.installed()?.plugins ?? []) {
+      if (id.startsWith(`${name}.`) && this.known(name)?.plugin?.commands.some((command) => command.id === id)) return name;
     }
     return null;
   }

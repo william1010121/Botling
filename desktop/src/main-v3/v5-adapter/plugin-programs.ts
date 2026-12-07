@@ -111,7 +111,7 @@ export class PluginPrograms {
   }
 
   status(name: string): { problem: string | null; commands: readonly string[] } | null {
-    if (!this.allowed(name)) return null;
+    if (!this.grant(name) || !this.allowed(name)) return null;
     const program = this.programs.get(name);
     return { problem: program?.problem ?? program?.client.problem ?? null, commands: program?.client.commands ?? [] };
   }
@@ -122,8 +122,8 @@ export class PluginPrograms {
     const installed = this.options.installed;
     const revision = installed?.approvedHash(name);
     if (!installed || !revision) return undefined;
-    const manifest = readCompatPlugin(installed.dir, name);
-    return typeof manifest !== "string" && manifest.host ? {
+    const manifest = installed.manifest(name);
+    return manifest?.host ? {
       name, revision, permissions: manifest.permissions, caller: "both", beforeSend: true, replyTags: true,
     } : undefined;
   }
@@ -135,7 +135,9 @@ export class PluginPrograms {
   private readSpec(grant: ProgramGrant) {
     const name = grant.name;
     const root = this.grants.has(name) ? this.options.shipped : this.options.installed?.dir;
-    if (!root || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error("The plugin directory is unavailable.");
+    if (!root || !lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(this.grants.has(name) ? "The shipped plugin directory is unavailable." : "The installed plugin directory is unavailable.");
+    }
     const manifest = readCompatPlugin(root, name);
     if (typeof manifest === "string" || !manifest.host || !manifest.web ||
       !grant.permissions.every((permission) => manifest.permissions.includes(permission))) {
@@ -220,7 +222,7 @@ export class PluginPrograms {
       if (!current()) return;
       if (method === "notify") {
         const notice = Notice.safeParse(params);
-        if (notice.success && notice.data.plugin === name) this.options.audit(`v3 plugin ${name}: ${JSON.stringify(notice.data.text.slice(0, 500))}`);
+        if (notice.success && notice.data.plugin === name) this.options.audit(`v3 plugin ${name} sent a notification.`);
         return;
       }
       if (method !== "ui.emit") return;
@@ -289,7 +291,7 @@ export class PluginPrograms {
 
   event(name: PluginEvent | "workspace.changed", data: unknown): void {
     for (const [plugin, program] of this.programs) {
-      if (this.allowed(plugin) && this.sameGrant(program.grant)) this.deliver(plugin, program, () => program.client.event(name, data));
+      if (!program.disabled && this.allowed(plugin) && this.sameGrant(program.grant)) this.deliver(plugin, program, () => program.client.event(name, data));
     }
   }
 
@@ -325,7 +327,8 @@ export class PluginPrograms {
 
   replyTags(bot: BotInfo, text: string): void {
     for (const [name, program] of this.programs) {
-      if (!this.allowed(name) || !this.sameGrant(program.grant) || !program.grant.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
+      if (!program.grant.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
+      if (!this.allowed(name) || !this.sameGrant(program.grant)) continue;
       this.deliver(name, program, () => {
         if (this.world.hasBot(bot.id)) this.deliverTags(name, program, bot, text);
       });
@@ -334,7 +337,8 @@ export class PluginPrograms {
 
   displayReply(text: string): string {
     const tags = [...this.programs].flatMap(([name, program]) =>
-      this.allowed(name) && this.sameGrant(program.grant) && program.grant.replyTags && !program.disabled ? this.tagNames(program) : []);
+      program.grant.replyTags && !program.disabled && this.tagNames(program).length && this.allowed(name) && this.sameGrant(program.grant)
+        ? this.tagNames(program) : []);
     return tags.length ? stripPluginTags(text, tags) : text;
   }
 

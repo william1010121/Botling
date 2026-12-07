@@ -186,7 +186,7 @@ describe("readBuiltinPlugins / builtinInfo", () => {
     const why = Object.fromEntries(scan.broken.map((one) => [one.folder, one.problems.join(" ")]));
     expect(Object.keys(why).sort()).toEqual(["broken", "huge", "linkdir", "linked", "misnamed"]);
     expect(why.broken).toMatch(/not JSON/);
-    expect(why.huge).toMatch(/larger than 256 KiB/);
+    expect(why.huge).toMatch(/larger than 262144 bytes/);
     expect(why.linkdir).toMatch(/link or not a folder/);
     expect(why.linked).toMatch(/cannot be opened/);
     expect(why.misnamed).toMatch(/names "other"/);

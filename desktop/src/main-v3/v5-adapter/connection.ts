@@ -334,7 +334,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
       }, world, methods),
     } : {}),
     doctor: (changed) => new DoctorModel(new Doctor({ agy: () => agyRuntimeStatus(readSettings(settingsFile), options.dataDir) }), changed),
-    // Core v5's plugins bring no skill folders to this window yet: only the user's, the common and the special skills show.
-    skills: (bots) => new SkillsService({ dataDir: options.dataDir, settingsFile, bots, pluginRoots: () => [], log: options.audit }),
+    // Show approved plugin skills in the window. Engine discovery is owned by the Core v5 daemon.
+    skills: (bots) => new SkillsService({ dataDir: options.dataDir, settingsFile, bots, pluginRoots: () => installed?.skillRoots() ?? [], log: options.audit }),
   });
 }
