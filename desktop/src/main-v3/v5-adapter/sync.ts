@@ -8,6 +8,9 @@
 //   - pending approvals → `ap.<id>` cards; an answered one stays in the chat with its answer (CS-14).
 //   - the bot's row (working, approvals, workers, unread) → `bot.updated` when it changed.
 //   - a told row whose metadata changed (reactions, the line it answers, a question's buttons) → `message.updated`.
+//   - a row's `html_render` refs (`htmlRenders`) → its `displays`, one `HTML_RENDER_COMPONENT` card each, after its text
+//     (`html-renders.ts`; the documents are read before the snapshot is applied, `loadRenders`). Core v5 hangs them on the
+//     turn's user row until its reply row lands, then on the reply: a told row whose cards changed goes out again whole.
 //   - workers: Core v5 lists only queued and running ones; a worker that leaves the list ends `completed` when its report
 //     row came, `stopped` when this window stopped it, and is dropped otherwise (its end is not known until C7). Changes
 //     go out as the bot's `subagentRows` and `subagent.updated`.
@@ -18,6 +21,7 @@
 import type { Event, MessageView, StepView } from "../../contract";
 import type { PilotApproval, PilotAttachment, PilotLiveFrame, PilotMessage, PilotProject, PilotSnapshot } from "../../contract/pilot";
 import type { ChatView } from "../../contract/workspace-view";
+import { HtmlRenderStore } from "./html-renders";
 import {
   approvalView, approvalViewId, botView, isoTime, mergeSteps, messageView, nextSteps, replyLine, replyViewId, stepView, turnViewId,
   workerRow, workerView, type ApprovalOutcome, type HeadEngine, type LineContext, type WorkerState,
@@ -66,6 +70,8 @@ export class BotTrack {
   readonly attachments = new Map<number, PilotAttachment[]>();
   /** Each told row's metadata as last told (JSON), and the values (`chat.react` and replies build on them). */
   readonly metaText = new Map<number, string>();
+  /** Each told row's `html_render` cards as last told (`HtmlRenderStore.signature`). */
+  readonly renderText = new Map<number, string>();
   readonly meta = new Map<number, NonNullable<PilotMessage["meta"]>>();
   /** The start of each told row's text (a reply's preview of the line it answers). */
   readonly texts = new Map<number, string>();
@@ -86,7 +92,8 @@ export class BotTrack {
   /** Turn statuses by user message id, as last seen (for `turn.await`). */
   readonly turns = new Map<number, TurnStatus>();
 
-  constructor(public project: PilotProject, public heads: HeadEngine[] = ["claude"]) {}
+  /** `renders`: the window's `html_render` documents (one store for all bots; absent: none are read, the cards say so). */
+  constructor(public project: PilotProject, public heads: HeadEngine[] = ["claude"], readonly renders: HtmlRenderStore = new HtmlRenderStore(null)) {}
 
   get botId(): string { return this.project.id; }
 
@@ -119,9 +126,18 @@ export class BotTrack {
   lineOf(message: PilotMessage, viewId: string, now: () => string): MessageView {
     this.texts.set(message.id, message.text.slice(0, 2_000));
     this.metaText.set(message.id, JSON.stringify(message.meta ?? null));
+    this.renderText.set(message.id, this.renders.signature(this.botId, message.htmlRenders));
     if (message.meta) this.meta.set(message.id, message.meta);
     else this.meta.delete(message.id);
-    return messageView(message, viewId, this.timeFor(message, viewId, now), { ...this.context(), files: this.attachments.get(message.id) ?? [] });
+    return messageView(message, viewId, this.timeFor(message, viewId, now), {
+      ...this.context(), files: this.attachments.get(message.id) ?? [], displays: this.renders.displays(this.botId, message.htmlRenders),
+    });
+  }
+
+  /** Reads the `html_render` documents these rows name that the window does not have yet (before they are told). */
+  loadRenders(messages: readonly PilotMessage[]): Promise<void> {
+    const refs = messages.flatMap((message) => message.htmlRenders ?? []);
+    return refs.length ? this.renders.load(this.botId, refs) : Promise.resolve();
   }
 
   /** Keeps a file's local copy; the oldest go past `KEPT_FILES` (they are read again when asked for). */
@@ -240,12 +256,14 @@ export class BotTrack {
     this.tellRow(host);
   }
 
-  /** Told rows whose metadata changed (a reaction, the line answered, a question answered elsewhere) go out again whole. */
+  /** Told rows whose metadata or `html_render` cards changed (a reaction, the line answered, a question answered elsewhere, a render) go out again whole. */
   private metaDiff(messages: readonly PilotMessage[], fresh: ReadonlySet<number>, host: SyncHost): void {
     for (const message of messages) {
       if (fresh.has(message.id)) continue;
       const id = this.views.get(message.id);
-      if (id === undefined || this.metaText.get(message.id) === JSON.stringify(message.meta ?? null)) continue;
+      if (id === undefined) continue;
+      if (this.metaText.get(message.id) === JSON.stringify(message.meta ?? null)
+        && (this.renderText.get(message.id) ?? "") === this.renders.signature(this.botId, message.htmlRenders)) continue;
       host.emit({ type: "message.updated", botId: this.botId, message: this.lineOf(message, id, host.now) });
     }
   }
@@ -258,11 +276,12 @@ export class BotTrack {
     if (reply) this.views.set(reply.id, id);
     host.emit({ type: "turn.finished", botId: this.botId, turnId, messageId: id, status: state, text });
     const time = reply ? this.timeFor(reply, id, host.now) : this.timeOf(id, host.now);
-    if (text) {
+    const line = reply ? this.lineOf(reply, id, host.now) : null;
+    // A reply with no words but `html_render` cards is still a line (CS-14: the cards are not dropped with it).
+    if (text || line?.displays?.length) {
       // The steps Core v5 kept with the reply (settled with the turn), else the ones the stream told, settled here.
       const steps = reply?.steps?.length ? reply.steps.map(stepView).slice(-500)
         : ended.steps.map((step) => (step.done ? step : { ...step, done: true }));
-      const line = reply ? this.lineOf(reply, id, host.now) : null;
       host.emit({ type: "message.updated", botId: this.botId, message: {
         ...(line ?? {}), ...replyLine(ended.messageId, text, time), state, ...(steps.length ? { steps } : {}),
       } });

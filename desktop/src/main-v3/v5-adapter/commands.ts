@@ -163,8 +163,13 @@ async function history(cmd: Of<"chat.history">, host: CommandHost): Promise<Answ
   for (let page = 0; page < HISTORY_PAGES; page += 1) {
     const result = await host.post({ type: "snapshot", id: cmd.botId, before });
     if (!result.ok) return statusError(result.status, "chat.history");
+    // The bot or the machine went while Core v5 answered, or while the documents were read (CS-02): nothing of it is drawn.
+    if (host.track(cmd.botId) !== track) return fail("core_unavailable", "The bot went away while its history was read.");
     const snapshot = result.value as PilotSnapshot;
     track.takeAttachments(snapshot.attachments ?? []);
+    // Older lines' `html_render` documents, read before their lines are drawn (`html-renders.ts`).
+    await track.loadRenders(snapshot.messages);
+    if (host.track(cmd.botId) !== track) return fail("core_unavailable", "The bot went away while its history was read.");
     pages.unshift(snapshot.messages.map((message) => {
       const id = track.views.get(message.id) ?? String(message.id);
       track.views.set(message.id, id);

@@ -6,7 +6,9 @@
 // stream a running turn's text and tool steps between snapshots (`BotTrack.applyLive`). The plugin list (`PluginsBridge`,
 // read at start, on Core v5's `plugins` notice and for `plugins.list`) and the project and local settings commands
 // (`SettingsBridgeHost`, one per client) are wired here too, and Core v5's own features as virtual plugins (`v5-exclusives.ts`:
-// Event Center, surfaces, hot update, machines), whose frames alone may act in their names (`via`).
+// Event Center, surfaces, hot update, machines), whose frames alone may act in their names (`via`). Core v5's `html_render`
+// attachments reach the chat through v3's own card slot (`html-renders.ts`): the snapshot's component list carries the one
+// card that draws them, and their documents are read before a snapshot is applied.
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
@@ -26,6 +28,7 @@ import { errorText } from "../../core/error-text";
 import { Doctor, DoctorModel } from "../../core/doctor";
 import type { SkillsBotRow, SkillsService } from "../../core/skills-service";
 import { EMPTY_WAITING, answerCommand, type Answer, type CommandHost } from "./commands";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, HtmlRenderStore } from "./html-renders";
 import type { CoreClientLike } from "./core-client-like";
 import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
@@ -45,6 +48,8 @@ export interface V5Connection {
   post(input: PilotInput): Promise<PilotResult>;
   upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult>;
   download(projectId: string, messageId: number, position: number): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
+  /** An `html_render` document (GET /api/bots/:id/html-renders/:render); absent: none are read, the cards say so. */
+  html?(projectId: string, renderId: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
   close(): Promise<void>;
   /** The machines it can show and the one it shows (absent: the local machine only). */
   machines?(): { machines: readonly MachineRow[]; active: string };
@@ -137,9 +142,15 @@ export class V5CoreClient implements CoreClientLike {
   private onScreen: { id: string; label: string } | null = null;
   /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
   private readonly settingsHost: SettingsBridgeHost;
+  /** `html_render` documents of the machine on screen, for every bot's track. */
+  private readonly renders: HtmlRenderStore;
 
   constructor(private readonly options: V5CoreClientOptions) {
     this.clock = options.clock ?? systemClock;
+    this.renders = new HtmlRenderStore((projectId, renderId) => {
+      const connection = this.connection;
+      return connection?.html && !this.stopped ? connection.html(projectId, renderId) : Promise.resolve({ ok: false as const, status: 503 });
+    }, options.audit);
     this.mirror = new Mirror({ emit: options.onEvent, audit: options.audit, ...(options.newEpoch ? { newEpoch: options.newEpoch } : {}) });
     this.sync = {
       emit: (event) => { this.mirror.emit(this.withMachine(event)); },
@@ -310,6 +321,7 @@ export class V5CoreClient implements CoreClientLike {
     this.dirty.clear();
     this.listDirty = false;
     this.chains.clear();
+    this.renders.clear();
     this.routineBots.clear();
     this.answering.clear();
     if (this.mergeTimer !== undefined) { this.clock.clearTimeout(this.mergeTimer); this.mergeTimer = undefined; }
@@ -437,7 +449,7 @@ export class V5CoreClient implements CoreClientLike {
     const chat = id !== undefined ? this.mirror.chats.get(id) : undefined;
     const result: ResultOf<"chat.snapshot"> = {
       epoch: this.mirror.epoch, seq: this.mirror.seq, bots: this.mirror.bots, imported: null,
-      chat: chat ? chatSnapshot(chat) : null, components: {}, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
+      chat: chat ? chatSnapshot(chat) : null, components: { [HTML_RENDER_COMPONENT]: HTML_RENDER_INFO }, plugins: this.plugins.view(), settings: this.options.store.settings(), waiting: EMPTY_WAITING,
     };
     return { ok: true, result };
   }
@@ -582,7 +594,7 @@ export class V5CoreClient implements CoreClientLike {
     const generation = this.generation;
     const projects = await this.readProjects();
     if (!projects || generation !== this.generation) return;
-    for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine]));
+    for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders));
     const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
     await runLimited(first, 4, (id) => this.refreshBot(id));
     // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
@@ -612,7 +624,7 @@ export class V5CoreClient implements CoreClientLike {
         if (this.mirror.served) track.tellRow(this.sync);
         continue;
       }
-      const fresh = new BotTrack(project, [this.options.store.primaryOf(project.id).engine]);
+      const fresh = new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders);
       this.tracks.set(project.id, fresh);
       await this.refreshBot(project.id);
       if (generation !== this.generation) return;
@@ -642,7 +654,11 @@ export class V5CoreClient implements CoreClientLike {
         else this.options.audit(`Core v5 snapshot of ${JSON.stringify(botId)} not read (${result.status})`);
         return;
       }
-      track.applySnapshot(result.value as PilotSnapshot, this.sync);
+      const snapshot = result.value as PilotSnapshot;
+      await track.loadRenders(snapshot.messages);
+      // The bot or the machine went while its documents were read (CS-02): this snapshot is not to be told.
+      if (this.tracks.get(botId) !== track || this.stopped || generation !== this.generation) return;
+      track.applySnapshot(snapshot, this.sync);
       for (const wake of [...this.turnWaiters]) wake();
       if (this.routineBots.has(botId)) void this.refreshRoutines(botId);
     });

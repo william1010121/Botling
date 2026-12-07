@@ -5,7 +5,7 @@
 //   a turn             → `t.<user message id>`
 //   an approval card   → `ap.<approval id>`, a `role: "bot"` line with buttons (approve) or an answer box (reply)
 import {
-  MESSAGE_TEXT_LIMIT, type BotView, type ChoiceView, type MessageView, type RoutineView, type StepView,
+  MESSAGE_TEXT_LIMIT, type BotView, type ChoiceView, type DisplayView, type MessageView, type RoutineView, type StepView,
   type SubagentRowView, type SubagentView,
 } from "../../contract";
 import { attachmentURL } from "../../contract/attachment-url";
@@ -105,6 +105,8 @@ export interface LineContext {
   files?: readonly PilotAttachment[];
   /** The view id and text of the line `meta.replyTo` names, when this chat has it. */
   replied?: (v5Id: number) => { id: string; text: string } | null;
+  /** Its `html_render` cards (`html-renders.ts`), drawn after its text. */
+  displays?: readonly DisplayView[];
 }
 
 export function messageView(message: PilotMessage, id: string, time: string, context?: LineContext): MessageView {
@@ -116,6 +118,7 @@ export function messageView(message: PilotMessage, id: string, time: string, con
     ...(role === "bot" ? { state: "done" as const } : {}),
     ...(steps.length ? { steps: steps.slice(-500) } : {}),
     ...(files.length ? { attachments: files.slice(0, 50) } : {}),
+    ...(context?.displays?.length ? { displays: context.displays.slice(0, 20) } : {}),
     ...metaFields(message.meta, context),
   };
 }
