@@ -1,4 +1,4 @@
-import { blob, integer, primaryKey, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core'
+import { blob, integer, primaryKey, sqliteTable, text, unique, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { efforts, engines, permissionModes, type Step } from '../engines/adapter.ts'
 
 export const projects = sqliteTable('projects', {
@@ -9,6 +9,11 @@ export const projects = sqliteTable('projects', {
   defaultWorkerEngine: text('default_worker_engine', { enum: engines }),
   defaultWorkerModel: text('default_worker_model'),
   defaultWorkerEffort: text('default_worker_effort', { enum: efforts }),
+  parentId: text('parent_id').references((): AnySQLiteColumn => projects.id),
+  subBotRequest: text('sub_bot_request'),
+  subBotKind: text('sub_bot_kind', { enum: ['chat', 'discussion', 'workflow'] }),
+  closed: integer({ mode: 'boolean' }).notNull().default(false),
+  coordinatorEngine: text('coordinator_engine', { enum: engines }),
   role: text({ enum: ['main', 'maintainer', 'project'] }).notNull().default('project'),
 })
 
@@ -16,6 +21,7 @@ export const workers = sqliteTable('workers', {
   id: text().primaryKey().notNull(),
   projectId: text('project_id').notNull().references(() => projects.id),
   requestId: text('request_id').notNull(),
+  ownerProjectId: text('owner_project_id').references(() => projects.id),
   requestedChoice: text('requested_choice'),
   task: text().notNull(),
   status: text({ enum: ['queued', 'running', 'completed', 'interrupted', 'failed'] }).notNull(),

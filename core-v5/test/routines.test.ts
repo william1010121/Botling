@@ -381,3 +381,23 @@ test('probe R11: runWatch reaps background descendants before it resolves', asyn
   await expect(runWatch(startDescendant + '; exit 0', dir, 10_000, signal)).resolves.toEqual({ ok: true })
   expectDescendantGone()
 }, 15_000)
+
+test('imported workflow timers and pending occurrences stay frozen; live sub bots use their coordinator engine', () => {
+  const { db, service, jump, wake } = setup()
+  db.insert(projects).values([
+    { id: 'history', name: 'Workflow', parentId: 'alpha', subBotKind: 'workflow' },
+    { id: 'child', name: 'Child', parentId: 'alpha', subBotKind: 'chat', coordinatorEngine: 'agy' },
+  ]).run()
+  const at = epoch + minute
+  db.insert(rows).values([
+    { projectId: 'history', id: 'active', request_id: 'active', status: 'active' as const },
+    { projectId: 'history', id: 'pending', request_id: 'pending', status: 'pending_delivery' as const },
+    { projectId: 'child', id: 'live', request_id: 'live', status: 'active' as const },
+  ].map(row => ({ ...row, kind: 'once', task: row.id, timezone: 'UTC', at, baseline: epoch, createdAt: epoch } as const))).run()
+  db.insert(routineOccurrences).values({ projectId: 'history', routineId: 'pending', dueAt: at, state: 'pending' }).run()
+  jump(at)
+  expect(wake.mock.calls).toEqual([['child']])
+  expect(db.select().from(coordinatorTurns).all()).toMatchObject([{ projectId: 'child', engine: 'agy' }])
+  expect(service.history('history', 'active')?.runs).toEqual([])
+  expect(service.history('history', 'pending')?.runs).toMatchObject([{ state: 'pending', messageId: null }])
+})

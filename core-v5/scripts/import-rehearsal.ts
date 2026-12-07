@@ -4,10 +4,11 @@ import { dirname, join, resolve } from 'node:path'
 import { rehearsalArgs } from './rehearsal-args.ts'
 import { seedBoardLibrary, seedBoardPins } from './seed-board-pins.ts'
 import { seedPinArea } from './seed-pin-area.ts'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { importRoutineBackup, routineBackupSchema } from '../src/routines/backup.ts'
 import { importNote } from './import-notes.ts'
-import { openDatabase } from '../src/db/init.ts'
+import { openDatabase, type Transaction } from '../src/db/init.ts'
 import {
   messages, projects, rehearsalAttachments, rehearsalBlobs, rehearsalMessages, rehearsalProjects,
 } from '../src/db/schema.ts'
@@ -15,6 +16,10 @@ import {
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 const id = z.string().min(1).max(200)
 const text = z.string().refine((value) => !/[\u0000\uD800-\uDFFF]/u.test(value))
+const profile = z.object({
+  parent: id.nullish(), ephemeral: z.boolean().optional(), workflow: z.object({}).nullish(),
+})
+const archivedProfile = z.object({ sourceProfile: profile.nullish() })
 const bundle = z.strictObject({
   format: z.literal('botling-v3-rehearsal-1'),
   projects: z.array(z.strictObject({
@@ -50,7 +55,37 @@ export function readRehearsalFile(path: string, limit: number, checkParent?: () 
   } finally { closeSync(fd) }
 }
 
-export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string, { notesDir }: { notesDir?: string } = {}) {
+/** Resolve the v3 registry relationships after all projects (and any remapped system IDs) exist. */
+function linkSubBots(tx: Transaction) {
+  const rows = tx.select().from(rehearsalProjects).all()
+  const ids = new Map(rows.map(row => [row.legacyId, row.projectId]))
+  const children = new Map(rows.flatMap(row => {
+    const archive = row.archived
+    const parsed = archive && typeof archive === 'object' && 'sourceProfile' in archive
+      ? archivedProfile.parse(archive).sourceProfile : undefined
+    return parsed?.parent ? [[row.legacyId, { row, parent: parsed.parent,
+      kind: parsed.workflow ? 'workflow' as const : parsed.ephemeral ? 'discussion' as const : 'chat' as const }]] : []
+  }))
+  for (const { row, parent, kind } of children.values()) {
+    const parentId = ids.get(parent)
+    if (!parentId || parentId === row.projectId || children.has(parent)) {
+      throw new Error('Expected a selected top-level parent for sub bot ' + row.legacyId)
+    }
+    tx.update(projects).set({ parentId, subBotKind: kind }).where(eq(projects.id, row.projectId)).run()
+  }
+  return children.size
+}
+
+export function linkRehearsalSubBots(stateDir: string) {
+  const path = join(stateDir, 'core.sqlite')
+  if (!lstatSync(path).isFile()) throw new Error('Expected an existing rehearsal database')
+  const database = openDatabase(path)
+  try {
+    return database.db.transaction(linkSubBots, { behavior: 'immediate' })
+  } finally { database.close() }
+}
+
+export function importRehearsal(bundlePath: string, assetsDir: string, stateDir: string, { notesDir, deferSubBots = false }: { notesDir?: string; deferSubBots?: boolean } = {}) {
   const importedAt = Date.now()
   const source = bundle.parse(JSON.parse(readRehearsalFile(bundlePath, 128 * MiB).toString('utf8')))
   if (!lstatSync(assetsDir).isDirectory()) throw new Error('Rehearsal asset root must be a real directory')
@@ -74,7 +109,7 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
     try {
       return database.db.transaction((tx) => {
         for (const [sha256, bytes] of blobs) tx.insert(rehearsalBlobs).values({ sha256, bytes }).run()
-        return source.projects.map((project) => {
+        const result = source.projects.map((project) => {
           const projectId = 'v3-' + createHash('sha256').update(project.id).digest('hex').slice(0, 48)
           tx.insert(projects).values({ id: projectId, name: project.name }).run()
           tx.insert(rehearsalProjects).values({
@@ -97,6 +132,8 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
           return { legacyId: project.id, projectId, messageCount: ids.length, waitingCount: project.waitingCount, ids,
             ...(routineCount !== undefined && { routineCount }), ...(note !== undefined && { note }) }
         })
+        if (!deferSubBots) linkSubBots(tx)
+        return result
       }, { behavior: 'immediate' })
     } finally { database.close() }
   } catch (error) {
@@ -106,9 +143,15 @@ export function importRehearsal(bundlePath: string, assetsDir: string, stateDir:
 }
 
 if (import.meta.main) {
-  const { input, assets, target, pinArea: profile, board, boardMain, notesDir } = rehearsalArgs(process.argv.slice(2))
+  const args = rehearsalArgs(process.argv.slice(2))
   process.umask(0o077)
-  const mapping = importRehearsal(input, assets, target, { notesDir })
+  if (args.linkOnly) console.log(JSON.stringify({ subBots: linkRehearsalSubBots(args.linkOnly) }))
+  else runImport(args)
+}
+
+function runImport(args: Extract<ReturnType<typeof rehearsalArgs>, { input: string }>) {
+  const { input, assets, target, pinArea: profile, board, boardMain, notesDir, deferSubBots, linkSubBots } = args
+  const mapping = importRehearsal(input, assets, target, { notesDir, deferSubBots: deferSubBots && !linkSubBots })
   console.log(JSON.stringify(mapping, null, 2))
   const staging = dirname(resolve(input))
   if (profile) {

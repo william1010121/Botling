@@ -36,6 +36,7 @@ import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
+import { SubBotRequests, subBotHead, tellChildren } from "./sub-bots";
 import { BotTrack, hidesProgramMessage, type SyncHost } from "./sync";
 import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
@@ -146,6 +147,8 @@ export class V5CoreClient implements CoreClientLike {
   private surfacesOn = false;
   /** Bumped when another machine goes on screen: a read of the old one that settles late is dropped. */
   private generation = 0;
+  private listQueue = Promise.resolve();
+  private readonly subBots = new SubBotRequests();
   /** The machine on screen when it is not the local one (its bots' rows carry it, `BotView.machine`). */
   private onScreen: { id: string; label: string } | null = null;
   private readonly settingsHost: SettingsBridgeHost;
@@ -238,7 +241,7 @@ export class V5CoreClient implements CoreClientLike {
       tellRow: (botId) => {
         const track = this.tracks.get(botId);
         if (!track) return;
-        track.heads = [store.primaryOf(botId).engine];
+        track.heads = [subBotHead(track.project, store.primaryOf(botId))];
         track.tellRow(this.sync);
       },
       keepJob: (botId, job) => {
@@ -441,18 +444,15 @@ export class V5CoreClient implements CoreClientLike {
     return this.connection.post(input);
   }
 
-  private answer(cmd: Command): Promise<Answer> {
-    if (cmd.type === "chat.shown") {
-      this.show(cmd.botId);
-      return Promise.resolve({ ok: true, result: { shown: true } satisfies ResultOf<"chat.shown"> });
-    }
-    const host: CommandHost = {
+  private commandHost(): CommandHost {
+    return {
       post: (input) => this.post(input),
-      track: (botId) => this.tracks.get(botId),
+      track: (botId) => this.stopped ? undefined : this.tracks.get(botId),
       tracks: () => this.tracks.values(),
       store: this.options.store,
       sync: this.sync,
       refresh: (botId) => this.refreshBot(botId),
+      refreshList: () => this.refreshList(),
       awaitTurn: (botId, messageId) => this.awaitTurn(botId, messageId),
       newId: () => (this.options.newId ?? (() => randomBytes(8).toString("hex")))(),
       tellRow: (botId) => this.tracks.get(botId)?.tellRow(this.sync),
@@ -487,7 +487,14 @@ export class V5CoreClient implements CoreClientLike {
       exclusives: this.exclusives,
       ...(this.compat ? { compat: this.compat } : {}),
     };
-    return answerCommand(cmd, host);
+  }
+
+  private answer(cmd: Command): Promise<Answer> {
+    if (cmd.type === "chat.shown") {
+      this.show(cmd.botId);
+      return Promise.resolve({ ok: true, result: { shown: true } satisfies ResultOf<"chat.shown"> });
+    }
+    return this.subBots.once(cmd, this.generation, () => answerCommand(cmd, this.commandHost()));
   }
   private async snapshot(botId?: string): Promise<Answer> {
     if (!this.everReady && !(await this.whenReady(this.options.firstReadyWaitMs ?? 15_000))) {
@@ -664,13 +671,19 @@ export class V5CoreClient implements CoreClientLike {
     const generation = this.generation;
     const projects = await this.readProjects();
     if (!projects || generation !== this.generation) return;
-    for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders, (track, line) => this.board?.project(track, line) ?? line));
+    for (const project of projects) this.tracks.set(project.id, this.newTrack(project));
     this.programs?.start();
-    const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
-    await runLimited(first, 4, (id) => this.refreshBot(id));
+    const first = projects.filter((project, index) => index < (this.options.startLimit ?? 64) || project.pendingSubBotReplies);
+    await runLimited(first.map(({ id }) => id), 4, (id) => this.refreshBot(id));
     // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
     if (generation !== this.generation) return;
+    tellChildren(this.tracks, this.sync, this.mirror.served);
     if (this.mirror.served) for (const track of this.tracks.values()) track.tellRow(this.sync, true);
+  }
+
+  private newTrack(project: PilotProject): BotTrack {
+    const head = subBotHead(project, this.options.store.primaryOf(project.id));
+    return new BotTrack(project, [head], this.renders, (track, line) => this.board?.project(track, line) ?? line);
   }
 
   private async readProjects(): Promise<PilotProject[] | null> {
@@ -683,8 +696,15 @@ export class V5CoreClient implements CoreClientLike {
   }
 
   /** The bot list again: new projects come in (with their first snapshot), gone ones go out. */
-  private async refreshList(): Promise<void> {
+  private refreshList(): Promise<void> {
     const generation = this.generation;
+    const next = this.listQueue.then(() => this.readList(generation));
+    this.listQueue = next.catch((error: unknown) => this.options.audit(`Core v5 list refresh failed: ${errorText(error)}`));
+    return this.listQueue;
+  }
+
+  private async readList(generation: number): Promise<void> {
+    if (this.stopped || generation !== this.generation) return;
     const projects = await this.readProjects();
     if (!projects || this.stopped || generation !== this.generation) return;
     const seen = new Set(projects.map((project) => project.id));
@@ -695,7 +715,7 @@ export class V5CoreClient implements CoreClientLike {
         if (this.mirror.served) track.tellRow(this.sync);
         continue;
       }
-      const fresh = new BotTrack(project, [this.options.store.primaryOf(project.id).engine], this.renders, (track, line) => this.board?.project(track, line) ?? line);
+      const fresh = this.newTrack(project);
       this.tracks.set(project.id, fresh);
       await this.refreshBot(project.id);
       if (generation !== this.generation) return;
@@ -713,6 +733,7 @@ export class V5CoreClient implements CoreClientLike {
       if (this.mirror.served) this.mirror.emit({ type: "bot.removed", botId: id });
       else this.mirror.dropChat(id);
     }
+    tellChildren(this.tracks, this.sync, this.mirror.served);
   }
 
   /** Reads one project's snapshot and tells what changed; one at a time per bot, in order. */
@@ -725,7 +746,10 @@ export class V5CoreClient implements CoreClientLike {
       const track = this.tracks.get(botId);
       if (!track || this.stopped || generation !== this.generation) return;
       if (!result.ok) {
-        if (result.status === 404) this.listDirty = true;
+        if (result.status === 404) {
+          this.listDirty = true;
+          if (track.project.parentId) this.scheduleMerge();
+        }
         else this.options.audit(`Core v5 snapshot of ${JSON.stringify(botId)} not read (${result.status})`);
         return;
       }
@@ -734,6 +758,8 @@ export class V5CoreClient implements CoreClientLike {
       // The bot or the machine went while its documents were read (CS-02): this snapshot is not to be told.
       if (this.tracks.get(botId) !== track || this.stopped || generation !== this.generation) return;
       track.applySnapshot(snapshot, this.sync);
+      if (track.project.parentId) tellChildren(this.tracks, this.sync, this.mirror.served);
+      if (snapshot.subBotReplies?.length) this.subBots.apply(snapshot, track, this.commandHost(), this.options.audit);
       for (const wake of [...this.turnWaiters]) wake();
       if (this.routineBots.has(botId)) void this.refreshRoutines(botId);
     });

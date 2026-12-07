@@ -4,7 +4,7 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import { messageFiles } from '../db/attachments.ts'
 import { executionSettings } from '../db/project-settings.ts'
 import type { Database } from '../db/init.ts'
-import { coordinatorTurns as turns, messages, workers } from '../db/schema.ts'
+import { coordinatorTurns as turns, messages, projects, workers } from '../db/schema.ts'
 import type {
   Engine, EngineAdapter, EngineEvent, EngineSession, SessionOptions, Step, TurnResult,
 } from '../engines/adapter.ts'
@@ -233,8 +233,11 @@ export class CoordinatorTurns {
       const resumeId = previous?.cwd === settings.cwd && previous.permissionMode === settings.permissionMode
         ? previous.sessionId : null
       if (native) grant = this.#options.grant(projectId, live, messageId)
+      const project = this.#db.select().from(projects).where(eq(projects.id, projectId)).get()!
+      const room = project.subBotKind === 'discussion'
+        ? 'This is a discussion room. Discuss with the user. Edit project files only when asked.' : ''
       const options: SessionOptions = { projectId, role: 'coordinator', ...settings,
-        systemAppend: additions?.().systemAppend || undefined,
+        systemAppend: [room, additions?.().systemAppend].filter(Boolean).join('\n\n') || undefined,
         mcp: grant?.connection, model: turn.model ?? undefined, effort: turn.effort ?? undefined,
         approve: (input) =>
           this.#options.approve(projectId, { ...input, signal: AbortSignal.any([signal, input.signal]) }),

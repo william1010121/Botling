@@ -4,10 +4,10 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { importNoteProfile } from '../scripts/import-note-profile.ts'
-import { importRehearsal } from '../scripts/import-rehearsal.ts'
+import { importRehearsal, linkRehearsalSubBots } from '../scripts/import-rehearsal.ts'
 import { startDaemon } from '../src/daemon.ts'
 import { openDatabase } from '../src/db/init.ts'
-import { rehearsalMessages, rehearsalProjects } from '../src/db/schema.ts'
+import { projects, rehearsalMessages, rehearsalProjects } from '../src/db/schema.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -246,4 +246,41 @@ test('validates the Note profile is a directory even when its permissions are pr
   writeFileSync(profile, 'Private file', { mode: 0o600 })
   expect(importProfile).toThrow(/private, real directory/)
   expect(readFileSync(profile, 'utf8')).toBe('Private file')
+})
+
+test('links archived workflows and attachment history even when the child preceded its parent', async () => {
+  const { state, assets, manifest, input, sha256 } = fixture()
+  const [original] = input.projects
+  const parent = { ...original, id: 'v3:parent', messages: [] }
+  const child = { ...original, archived: { ...original.archived, sourceProfile: { parent: parent.id, workflow: {} } } }
+  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child] }))
+  expect(() => importRehearsal(manifest, assets, state)).toThrow(/top-level parent/)
+  expect(existsSync(state)).toBe(false)
+  const discussion = { ...original, id: 'v3:discussion',
+    archived: { ...original.archived, sourceProfile: { parent: parent.id, ephemeral: true } } }
+  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child, parent, discussion] }))
+  const [a, b, room] = importRehearsal(manifest, assets, state, { deferSubBots: true })
+  expect(linkRehearsalSubBots(state)).toBe(2)
+  expect(linkRehearsalSubBots(state)).toBe(2)
+  const db = openDatabase(join(state, 'core.sqlite'))
+  try {
+    expect(db.db.select().from(projects).all()).toContainEqual(expect.objectContaining({
+      id: a.projectId, parentId: b.projectId, subBotKind: 'workflow',
+    }))
+    expect(db.db.select().from(projects).all()).toContainEqual(expect.objectContaining({
+      id: room.projectId, parentId: b.projectId, subBotKind: 'discussion',
+    }))
+  } finally { db.close() }
+  const daemon = await startDaemon({ stateDir: state, port: null, coordinatorEngine: 'mock' })
+  try {
+    const path = '/api/bots/' + a.projectId
+    const view = JSON.parse((await socket(daemon.socketPath, path + '/snapshot')).body)
+    expect(view).toMatchObject({
+      project: { parentId: b.projectId }, messages: [{ text: 'first' }, { text: 'second' }],
+      coordinator: { recent: [] }, permissions: { reply: false },
+    })
+    const download = await socket(daemon.socketPath, path + '/attachments/' + a.ids[0].messageId + '/0')
+    expect(download.status).toBe(200)
+    expect(createHash('sha256').update(download.body).digest('hex')).toBe(sha256)
+  } finally { await daemon.close() }
 })

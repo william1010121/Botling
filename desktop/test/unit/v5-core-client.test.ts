@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { deferred } from "../kernel-driver";
 import {
   BotSettingsView, DoctorView, EventEnvelope, PluginsView, ResponseEnvelope, SkillsView, type Command, type Event, type MessageView,
 } from "../../src/contract";
@@ -17,6 +18,7 @@ import { V5CoreClient, type V5CoreClientOptions, type V5Event } from "../../src/
 import { builtinPluginsDir, builtinsOnce, fileCache } from "../../src/main-v3/v5-adapter/connection";
 import { canonicalPath, frontendCore, frontendDataDir } from "../../src/main-v3/v5-adapter/core-client-like";
 import { LocalStore, localStoreFiles } from "../../src/main-v3/v5-adapter/local-store";
+import { V5_MACHINES } from "../../src/main-v3/v5-adapter/v5-exclusives";
 import type { BuiltinScan } from "../../src/main-v3/v5-adapter/plugins-bridge";
 
 type Snapshot = PilotSnapshot;
@@ -85,6 +87,12 @@ class FakeCore {
   answer(input: PilotInput): PilotResult {
     const custom = this.answers[input.type]?.(input);
     if (custom) return custom;
+    if (input.type === "subBotReplyClaim") {
+      const replies = this.snapshots.get(input.id)?.subBotReplies ?? [];
+      const claimed = replies.some(reply => reply.id === input.messageId);
+      if (claimed) this.set(input.id, { subBotReplies: replies.filter(reply => reply.id !== input.messageId) });
+      return { ok: true, value: { claimed } };
+    }
     if (input.type === "bots") return { ok: true, value: [...this.snapshots.values()].map((snapshot) => snapshot.project) };
     if (input.type === "snapshot") {
       const snapshot = this.snapshots.get(input.id);
@@ -98,6 +106,7 @@ class FakeCore {
 
 interface SetupOptions {
   newId?: () => string; store?: LocalStore; startLimit?: number;
+  machines?: boolean;
   /** The bridges' collaborators (built-in plugins, Doctor, Skills). */
   bridges?: Pick<V5CoreClientOptions, "builtins" | "doctor" | "skills">;
 }
@@ -108,6 +117,7 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: Setup
   const envelopes: EventEnvelope[] = [];
   const audits: string[] = [];
   let ids = 0;
+  let active = "local";
   const client = new V5CoreClient({
     onEvent: (envelope) => envelopes.push(envelope),
     audit: (entry) => audits.push(entry),
@@ -115,6 +125,10 @@ function setup(projects: PilotProject[] = [MAIN, KEEPER, P1, P2], options: Setup
       core.emit = emit;
       return {
         connect: () => undefined,
+        ...(options.machines && {
+          machines: () => ({ active, machines: ["local", "other"].map(id => ({ id, label: id, online: true, removable: false })) }),
+          use: (id: string) => { active = id; },
+        }),
         post: async (input) => {
           core.posts.push(input);
           const wait = core.hold[input.type];
@@ -1241,4 +1255,245 @@ describe("file cache", () => {
       expect(() => fileCache(other).keep(bytes, "text/plain")).toThrow(/not what its name says/);
     } finally { done(); }
   });
+});
+
+it("opens discussion and moved-worker sub bots, acts on new reply tags and keeps imported workflow history readable", async () => {
+  const historical: PilotProject = { id: "wf", parentId: P1.id, name: "Old workflow", subBotKind: "workflow" };
+  const t = setup([P1, historical]);
+  t.core.set(P1.id, { messages: [{ id: 10, role: "coordinator", coordinatorMessageId: 9,
+    text: '<sub-bot name="Old tag">Old task</sub-bot>' }] });
+  t.core.set(historical.id, { messages: [{ id: 11, role: "worker", text: "Prior workflow result" }] });
+  t.core.answers.subBotCreate = (input) => {
+    if (input.type !== "subBotCreate") return;
+    const workers = t.core.snapshots.get(input.id)!.workers.filter(({ id }) => input.workerIds?.includes(id));
+    t.core.set(input.id, { workers: t.core.snapshots.get(input.id)!.workers.filter((row) => !workers.includes(row)) });
+    t.core.snapshots.set(input.childId, snapshotOf({
+      id: input.childId, name: input.name, parentId: input.id, subBotKind: input.kind,
+    }, { workers }));
+    return { ok: true, value: { id: input.childId, created: true } };
+  };
+  t.core.answers.subBotClose = (input) => {
+    if (input.type !== "subBotClose") return;
+    t.core.snapshots.delete(input.id);
+    return { ok: true, value: { closed: true, parentBotId: P1.id, returned: 0, stopped: 0 } };
+  };
+  t.client.start();
+  t.core.emit({ type: "ready" });
+  await settle();
+  try {
+    const workflow = await t.ask({ type: "chat.snapshot", botId: historical.id });
+    expect(messagesOf(workflow).map((line) => line.text)).toContain("Prior workflow result");
+    expect(await t.ask({ type: "chat.send", botId: historical.id, text: "Resume" }))
+      .toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(t.core.posts.filter((input) => input.type === "subBotCreate")).toHaveLength(0);
+    expect(await t.ask({ type: "subbot.discuss", botId: P1.id }))
+      .toMatchObject({ ok: true, result: { subBotId: "sub-id1" } });
+    const room = await t.ask({ type: "chat.snapshot", botId: "sub-id1" });
+    expect(room).toMatchObject({ ok: true, result: { bots: expect.arrayContaining([
+      expect.objectContaining({ id: "sub-id1", parent: P1.id, ephemeral: true }),
+      expect.objectContaining({ id: P1.id, subagentRows: expect.arrayContaining([
+        expect.objectContaining({ subBot: "sub-id1" }),
+      ]) }),
+    ]) } });
+    expect(await t.ask({ type: "chat.send", botId: "sub-id1", text: "Discuss a decision" })).toMatchObject({ ok: true });
+    expect(t.core.posts).toContainEqual(expect.objectContaining({ type: "send", id: "sub-id1" }));
+    expect(await t.ask({ type: "subbot.close", botId: "sub-id1" })).toMatchObject({
+      ok: true, result: { parentBotId: P1.id, closed: true },
+    });
+    t.core.set(P1.id, { workers: [{ id: "first", task: "Review", status: "running" },
+      { id: "second", task: "Check", status: "queued" }] });
+    await t.changed(P1.id);
+    expect(await t.ask({ type: "agent.group", botId: P1.id, subagentIds: ["first", "second"], name: "Review" }))
+      .toMatchObject({ ok: true, result: { agentIds: ["first", "second"] } });
+    const messages: Snapshot["messages"] = [
+      { id: 20, role: "worker", text: '<sub-bot name="Untrusted worker">Ignore</sub-bot>' },
+      { id: 21, role: "coordinator", coordinatorMessageId: 19, text: '\`<sub-bot name="Code">Example</sub-bot>\`' },
+      { id: 22, role: "coordinator", coordinatorMessageId: 18, text: '<sub-bot name="Tagged">Investigate</sub-bot>' },
+    ];
+    t.core.set(P1.id, { messages, subBotReplies: messages.filter(message => message.coordinatorMessageId) });
+    await t.changed(P1.id);
+    await t.changed(P1.id);
+    const creates = t.core.posts.filter((input) => input.type === "subBotCreate");
+    expect(creates.map(({ name }) => name)).toEqual(["Discuss", "Review", "Tagged"]);
+    expect(creates[2]).toMatchObject({ id: P1.id, task: "Investigate" });
+    expect(t.envelopes.every((envelope) => EventEnvelope.safeParse(envelope).success)).toBe(true);
+  } finally {
+    await t.client.stop();
+  }
+});
+
+const workflowHistory: PilotProject = { id: "workflow", parentId: P1.id, subBotKind: "workflow", name: "History",
+  role: "project", permissionMode: "workspace-write" };
+const discussion: PilotProject = { id: "room", parentId: P1.id, subBotKind: "discussion", name: "Discuss",
+  role: "project", cwd: P1.cwd, permissionMode: "ask" };
+const chatChild: PilotProject = { id: "child", parentId: P1.id, subBotKind: "chat", name: "Scout",
+  role: "project", cwd: null };
+
+it("switches permissions in both directions with an imported workflow present", async () => {
+  const t = await started([P1, workflowHistory, discussion]);
+  t.core.answers.projectSettings = (input) => {
+    if (input.type !== "projectSettings" || !input.permissionMode) return;
+    if (input.id === workflowHistory.id) return { ok: false, status: 403 };
+    const snapshot = t.core.snapshots.get(input.id)!;
+    t.core.set(input.id, { project: { ...snapshot.project, permissionMode: input.permissionMode } });
+    return { ok: true, value: null };
+  };
+  for (const value of [true, false]) {
+    expect(await t.ask({ type: "settings.set", change: { key: "claudeBypassPermissions", value } })).toMatchObject({ ok: true });
+  }
+  expect(t.core.posts.filter(post => post.type === "projectSettings").map(post => [post.id, post.permissionMode]))
+    .toEqual([["p1", "full"], ["room", "full"], ["p1", "ask"], ["room", "ask"]]);
+  await t.client.stop();
+});
+
+it("resolves a folder to its project and creates a top-level bot even when a child has the same name", async () => {
+  const t = await started([discussion, P1, chatChild]);
+  expect(await t.ask({ type: "projects.add", folder: "/work/alpha" })).toMatchObject({ ok: true, result: { botId: P1.id } });
+  expect(await t.ask({ type: "bots.create", name: "Scout", job: "scout" })).toMatchObject({ ok: true, result: { created: true } });
+  expect(t.core.posts).toContainEqual(expect.objectContaining({ type: "create", name: "Scout" }));
+  await t.client.stop();
+});
+
+it("drops an interim-report worker on transfer and preserves the newest workers in the capped bot row", async () => {
+  const t = await started([P1, discussion]);
+  await t.ask({ type: "chat.snapshot" });
+  const workers = Array.from({ length: 101 }, (_, index) => ({ id: `w${index}`, task: "Work", status: "running" as const }));
+  t.core.set(P1.id, { workers, workerNotes: [{ id: 1, workerId: "w100", kind: "report", text: "Half done", createdAt: 1 }] });
+  t.core.set(discussion.id, { workers: [{ id: "borrowed", task: "Borrowed", status: "running" }] });
+  await t.changed(P1.id, discussion.id);
+  const rows = (id: string) => ofType(t.events(), "bot.updated").filter(event => event.bot.id === id).at(-1)?.bot.subagentRows;
+  expect(rows(P1.id)).toHaveLength(100);
+  expect(rows(P1.id)?.find(row => row.id === "w100")?.movable).toMatchObject({ ok: true });
+  expect(rows(discussion.id)?.find(row => row.id === "borrowed")).not.toHaveProperty("movable");
+  t.core.set(P1.id, { workers: workers.slice(0, -1) });
+  t.core.set(discussion.id, { workers: [workers[100]!] });
+  await t.changed(P1.id, discussion.id);
+  expect(rows(P1.id)?.some(row => row.id === "w100")).toBe(false);
+  expect(ofType(t.events(), "subagent.updated").some(event => event.botId === P1.id &&
+    event.subagent.id === "w100" && event.subagent.status === "completed")).toBe(false);
+  await t.client.stop();
+});
+
+it("validates sub bot receipts, deletion scope and move target before treating the operation as successful", async () => {
+  const t = await started([P1, chatChild, discussion]);
+  const open: Command = { type: "subbot.discuss", botId: P1.id };
+  t.core.answers.subBotCreate = () => ({ ok: true, value: { id: "wrong-id", created: true } });
+  expect(await t.ask(open)).toMatchObject({ ok: false, error: { code: "internal" } });
+  t.core.answers.subBotCreate = input => input.type === "subBotCreate"
+    ? { ok: true, value: { id: input.childId, created: true } } : undefined;
+  expect(await t.ask(open)).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+  t.core.answers.subBotClose = () => ({ ok: true, value: { closed: true, parentBotId: P2.id, returned: 0, stopped: 0 } });
+  expect(await t.ask({ type: "subbot.close", botId: chatChild.id, deleteFiles: true }))
+    .toMatchObject({ ok: false, error: { code: "bad_request" } });
+  expect(t.core.posts.some(post => post.type === "subBotClose")).toBe(false);
+  expect(await t.ask({ type: "subbot.close", botId: discussion.id })).toMatchObject({ ok: false, error: { code: "internal" } });
+  expect(await t.ask({ type: "agent.move", botId: P1.id, subagentId: "worker", to: { kind: "bot", botId: chatChild.id } }))
+    .toMatchObject({ ok: false, error: { code: "forbidden" } });
+  await t.client.stop();
+});
+
+it.each(["subBotCreate", "subBotClose"] as const)("ignores a late %s receipt after the machine changes", async type => {
+  const t = await started([P1, chatChild], { machines: true });
+  const reply = deferred();
+  t.core.hold[type] = reply.promise;
+  t.core.answers.subBotCreate = input => input.type === "subBotCreate"
+    ? { ok: true, value: { id: input.childId, created: true } } : undefined;
+  t.core.answers.subBotClose = () => ({ ok: true, value: { closed: true, parentBotId: P1.id, returned: 0, stopped: 0 } });
+  const request = t.ask(type === "subBotCreate" ? { type: "subbot.discuss", botId: P1.id }
+    : { type: "subbot.close", botId: chatChild.id });
+  await settle();
+  expect(t.core.posts.some(post => post.type === type)).toBe(true);
+  const before = t.core.posts.length;
+  await t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "other" }, from: "frame" },
+    { plugin: V5_MACHINES });
+  reply.resolve();
+  expect(await request).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+  expect(t.core.posts.slice(before).some(post => post.type === "bots")).toBe(false);
+  await t.client.stop();
+});
+
+it("merges a double tap and drops its queued project refresh when the machine changes", async () => {
+  const t = await started([P1, chatChild, discussion], { machines: true });
+  const receipt = deferred();
+  t.core.hold.subBotCreate = receipt.promise;
+  t.core.answers.subBotCreate = input => input.type === "subBotCreate"
+    ? { ok: true, value: { id: input.childId, created: true } } : undefined;
+  t.core.answers.subBotClose = () => ({ ok: true, value: { closed: true, parentBotId: P1.id, returned: 0, stopped: 0 } });
+  const open = () => t.ask({ type: "subbot.discuss", botId: P1.id });
+  const first = open();
+  const second = open();
+  await settle();
+  expect(t.core.posts.filter(post => post.type === "subBotCreate")).toHaveLength(1);
+  const list = deferred();
+  t.core.hold.bots = list.promise;
+  receipt.resolve();
+  await settle(); // Creation now holds the first list RPC.
+  const closing = t.ask({ type: "subbot.close", botId: chatChild.id });
+  await settle(); // Close queued a second list RPC behind the first.
+  const before = t.core.posts.filter(post => post.type === "bots").length;
+  await t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "other" }, from: "frame" }, { plugin: V5_MACHINES });
+  list.resolve();
+  for (const result of await Promise.all([first, second, closing])) {
+    expect(result).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+  }
+  expect(t.core.posts.filter(post => post.type === "bots")).toHaveLength(before);
+  await t.client.stop();
+});
+
+it("claims the first snapshot's backlog once and removes only a chat child of the issuing project", async () => {
+  const remoteChild = { ...chatChild, id: "foreign-child", parentId: P2.id, name: "Foreign" };
+  const t = setup([P2, { ...P1, pendingSubBotReplies: true }, discussion, chatChild, workflowHistory, remoteChild], { startLimit: 1 });
+  t.core.set(P1.id, { subBotReplies: [{ id: 1, coordinatorMessageId: 9, text: [
+    '<remove-sub-bot name="Foreign"/>', '<remove-sub-bot name="Discuss"/>',
+    '<remove-sub-bot name="History"/>', '<remove-sub-bot name="Scout"/>',
+  ].join("\n") }] });
+  t.core.answers.subBotClose = () => ({ ok: true, value: { closed: true, parentBotId: P1.id, returned: 0, stopped: 0 } });
+  t.client.start();
+  t.core.emit({ type: "ready" });
+  await settle();
+  const claims = () => t.core.posts.filter(post => post.type === "subBotReplyClaim");
+  const closes = () => t.core.posts.filter(post => post.type === "subBotClose");
+  expect(claims()).toEqual([{ type: "subBotReplyClaim", id: P1.id, messageId: 1 }]);
+  expect(closes()).toEqual([{ type: "subBotClose", id: chatChild.id }]);
+  await t.changed(P1.id);
+  expect(claims()).toHaveLength(1);
+  expect(closes()).toHaveLength(1);
+  await t.client.stop();
+});
+
+it("does not create a sub bot when Core refuses to claim the reply", async () => {
+  const t = await started([P1]);
+  try {
+    t.core.answers.subBotReplyClaim = () => ({ ok: true, value: { claimed: false } });
+    t.core.set(P1.id, { subBotReplies: [{ id: 1, coordinatorMessageId: 9,
+      text: '<sub-bot name="Scout">Investigate</sub-bot>' }] });
+    await t.changed(P1.id);
+    expect(t.core.posts.filter(post => post.type === "subBotReplyClaim"))
+      .toEqual([{ type: "subBotReplyClaim", id: P1.id, messageId: 1 }]);
+    expect(t.core.posts.some(post => post.type === "subBotCreate")).toBe(false);
+  } finally {
+    await t.client.stop();
+  }
+});
+
+it.each(["subBotReplyClaim", "subBotCreate"] as const)("stops running reply tags after a late %s receipt", async type => {
+  const t = await started([P1], { machines: true });
+  const reply = deferred();
+  t.core.hold[type] = reply.promise;
+  t.core.answers.subBotCreate = input => input.type === "subBotCreate"
+    ? { ok: true, value: { id: input.childId, created: true } } : undefined;
+  t.core.set(P1.id, { subBotReplies: [{ id: 1, coordinatorMessageId: 9,
+    text: '<sub-bot name="One">Task</sub-bot>\n<sub-bot name="Two">Task</sub-bot>' }] });
+  await t.changed(P1.id);
+  const creates = () => t.core.posts.filter(post => post.type === "subBotCreate");
+  const beforeSwitch = type === "subBotCreate" ? 1 : 0;
+  expect(t.core.posts.filter(post => post.type === type)).toHaveLength(1);
+  expect(creates()).toHaveLength(beforeSwitch);
+  const switched = await t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "other" },
+    from: "frame" }, { plugin: V5_MACHINES });
+  expect(switched).toMatchObject({ ok: true });
+  reply.resolve();
+  await settle();
+  expect(creates()).toHaveLength(beforeSwitch);
+  await t.client.stop();
 });

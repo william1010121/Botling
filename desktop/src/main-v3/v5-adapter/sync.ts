@@ -18,7 +18,7 @@
 // `seq`: a frame applies only when it is the next one after what this track holds; one that does not fit is kept (at most
 // 256) and the snapshot is read again, after which the kept frames above its `coordinator.live.seq` apply in order. A
 // snapshot whose `seq` is not above the frames already applied changes nothing of the live line, so it never goes back.
-import type { Event, MessageView, StepView } from "../../contract";
+import type { Event, MessageView, StepView, SubagentRowView } from "../../contract";
 import type { PilotApproval, PilotAttachment, PilotLiveFrame, PilotMessage, PilotProject, PilotSnapshot } from "../../contract/pilot";
 import type { ChatView } from "../../contract/workspace-view";
 import { HtmlRenderStore } from "./html-renders";
@@ -88,6 +88,7 @@ export class BotTrack {
   private frames: PilotLiveFrame[] = [];
   live: LiveTurn | null = null;
   nextBefore: number | null = null;
+  childRows: SubagentRowView[] = [];
   working = false;
   subagents = 0;
   unread = 0;
@@ -155,10 +156,13 @@ export class BotTrack {
   }
 
   view() {
+    const children = this.childRows.slice(0, 100);
+    const workers = [...this.workers.values()].reverse().slice(0, 100 - children.length).reverse();
     return botView(this.project, {
       working: this.working, approvals: this.approvals.size, subagents: this.subagents, unread: this.unread,
       lastActivity: this.lastActivity, heads: this.heads,
-    }, [...this.workers.values()].map(workerRow).slice(-500));
+    }, [...children, ...workers.map((worker) =>
+      workerRow(worker, !this.project.parentId && (this.project.role ?? "project") === "project"))]);
   }
 
   /** `bot.updated` when the row differs from the one last told (or `force`, for a row the list does not have yet). */
@@ -388,7 +392,6 @@ export class BotTrack {
     const live = new Map((snapshot.workerLive ?? []).map((row) => [row.workerId, row]));
     const reports = new Map<string, string>();
     for (const message of snapshot.messages) if (message.workerId) reports.set(message.workerId, message.text);
-    for (const note of snapshot.workerNotes ?? []) if (note.kind === "report" && !reports.has(note.workerId)) reports.set(note.workerId, note.text);
     const listed = new Set<string>();
     for (const row of snapshot.workers) {
       listed.add(row.id);

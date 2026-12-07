@@ -58,6 +58,7 @@ export class WorkerManager {
     this.#options = options
   }
 
+  get cwd() { return this.#options.cwd }
   get halted() { return this.#haltedProjects.size > 0 }
   isHalted(projectId: string) { return this.#haltedProjects.has(projectId) }
 
@@ -97,7 +98,7 @@ export class WorkerManager {
     const requested = JSON.stringify([requestedEngine ?? null, choice.model ?? null, choice.effort ?? null])
     const result = this.#db.transaction((tx) => {
       const project = tx.select().from(projects).where(eq(projects.id, projectId)).get()
-      if (!project) return
+      if (!project || project.closed || project.subBotKind === 'workflow') return
       const preferred = project.defaultWorkerEngine ?? this.#options.defaultEngine ?? 'mock'
       const engine = requestedEngine ?? preferred
       const model = choice.model ?? (engine === preferred ? project.defaultWorkerModel : null)
@@ -139,14 +140,21 @@ export class WorkerManager {
   }
 
   #publicWorker(projectId: string, id?: string) {
-    return and(eq(workers.projectId, projectId), id === undefined ? undefined : eq(workers.id, id),
+    return and(eq(sql`coalesce(${workers.ownerProjectId}, ${workers.projectId})`, projectId),
+      id === undefined ? undefined : eq(workers.id, id),
       sql`NOT EXISTS (SELECT 1 FROM ${pluginWorkers} WHERE ${pluginWorkers.workerId} = ${workers.id})`)
   }
 
   live(projectId: string) {
-    return [...this.#active].flatMap(([workerId, active]) => active.projectId === projectId && !active.owner
-      ? [{ workerId, tool: active.liveTool, text: active.liveText, cancelling: active.controller.signal.aborted }]
-      : [])
+    return [...this.#active].flatMap(([workerId, active]) =>
+      !active.owner && this.#reportOwner(workerId, active.projectId) === projectId
+        ? [{ workerId, tool: active.liveTool, text: active.liveText, cancelling: active.controller.signal.aborted }]
+        : [])
+  }
+
+  #reportOwner(workerId: string, projectId: string) {
+    return this.#db.select({ owner: workers.ownerProjectId }).from(workers)
+      .where(eq(workers.id, workerId)).get()?.owner ?? projectId
   }
 
   list(projectId: string) {
@@ -184,7 +192,8 @@ export class WorkerManager {
     const canReceive = row.status === 'queued' ||
       (row.status === 'running' && active?.accepting && !active.controller.signal.aborted)
     if (!canReceive || this.#inbox(row).length >= workerMessageLimit) return false
-    this.#db.insert(workerMessages).values({ projectId, workerId, kind: 'steer', text, createdAt: Date.now() }).run()
+    this.#db.insert(workerMessages).values({ projectId: row.projectId, workerId, kind: 'steer',
+      text, createdAt: Date.now() }).run()
     this.#changed(projectId)
     return true
   }
@@ -196,8 +205,11 @@ export class WorkerManager {
   }
 
   #queueOwner(tx: Transaction, projectId: string, messageId: number) {
-    if (this.#options.ownerEngine) tx.insert(coordinatorTurns)
-      .values({ projectId, messageId, engine: this.#options.ownerEngine, status: 'queued' }).run()
+    if (!this.#options.ownerEngine) return
+    const project = tx.select({ engine: projects.coordinatorEngine }).from(projects)
+      .where(eq(projects.id, projectId)).get()
+    tx.insert(coordinatorTurns)
+      .values({ projectId, messageId, engine: project?.engine ?? this.#options.ownerEngine, status: 'queued' }).run()
   }
 
   notifyOwner(projectId: string, workerId: string, kind: 'report' | 'question', message: string, files?: string[]) {
@@ -206,20 +218,21 @@ export class WorkerManager {
       active.notesSent >= workerMessageLimit) {
       return false
     }
+    const destination = this.#reportOwner(workerId, projectId)
     this.#db.transaction((tx) => {
       const now = Date.now()
-      tx.insert(workerMessages).values({ projectId, workerId, kind, text: message, files, createdAt: now,
+      tx.insert(workerMessages).values({ projectId: destination, workerId, kind, text: message, files, createdAt: now,
         deliveredAt: this.#options.ownerEngine ? now : null }).run()
       if (this.#options.ownerEngine) {
-        const { id } = tx.insert(messages).values({ projectId, role: 'worker',
+        const { id } = tx.insert(messages).values({ projectId: destination, role: 'worker',
           text: '[Worker ' + workerId + ' ' + kind + ']\n' + JSON.stringify(message) +
             (files?.length ? '\nFiles: ' + JSON.stringify(files) : '') }).returning({ id: messages.id }).get()
-        this.#queueOwner(tx, projectId, id)
+        this.#queueOwner(tx, destination, id)
       }
     }, { behavior: 'immediate' })
     active.notesSent++
-    this.#changed(projectId)
-    this.#options.wakeOwner?.(projectId)
+    this.#changed(destination)
+    this.#options.wakeOwner?.(destination)
     return true
   }
 
@@ -272,7 +285,7 @@ export class WorkerManager {
         .where(and(eq(workers.id, worker.id), eq(workers.status, 'queued'))).run()
       if (!claimed.changes) continue
       if (!permitted) {
-        this.#notify(worker.projectId, owner ?? undefined)
+        this.#notify(this.#reportOwner(worker.id, worker.projectId), owner ?? undefined)
         continue
       }
       const active: Active = { projectId: worker.projectId, controller: new AbortController(),
@@ -283,10 +296,10 @@ export class WorkerManager {
         this.#haltedProjects.add(worker.projectId)
       }).finally(() => {
         this.#active.delete(worker.id)
-        this.#notify(worker.projectId, active.owner)
+        this.#notify(this.#reportOwner(worker.id, worker.projectId), active.owner)
         this.#schedule()
       })
-      this.#notify(worker.projectId, active.owner)
+      this.#notify(this.#reportOwner(worker.id, worker.projectId), active.owner)
     }
   }
 
@@ -365,7 +378,7 @@ export class WorkerManager {
         } else return
         refresh ??= setTimeout(() => {
           refresh = undefined
-          this.#changed(worker.projectId)
+          this.#changed(this.#reportOwner(worker.id, worker.projectId))
         }, 100)
       }
       const prefix = additions?.().promptPrefix
@@ -403,6 +416,7 @@ export class WorkerManager {
     } else if (signal.aborted) result = interrupted
 
     if (result.status === 'completed') reports.push(result.text)
+    const destination = this.#reportOwner(worker.id, worker.projectId)
     const wakeOwner = this.#db.transaction((tx) => {
       const settled = tx.update(workers).set({ status: result.status, exitPending: !safeToReplace })
         .where(running).run()
@@ -412,12 +426,12 @@ export class WorkerManager {
         tx.update(pluginWorkers).set({ report: text.slice(0, 8192) }).where(eq(pluginWorkers.workerId, worker.id)).run()
         return false
       }
-      const report = tx.insert(messages).values({ projectId: worker.projectId, role: 'worker',
+      const report = tx.insert(messages).values({ projectId: destination, role: 'worker',
         text, workerId: worker.id }).returning({ id: messages.id }).get()
-      if (safeToReplace) this.#queueOwner(tx, worker.projectId, report.id)
+      if (safeToReplace) this.#queueOwner(tx, destination, report.id)
       return safeToReplace
     }, { behavior: 'immediate' })
     hooks?.afterTurn(context, result, reports.length ? reports.join('\n\n') : undefined)
-    if (wakeOwner) this.#options.wakeOwner?.(worker.projectId)
+    if (wakeOwner) this.#options.wakeOwner?.(destination)
   }
 }

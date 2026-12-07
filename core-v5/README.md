@@ -472,3 +472,34 @@ work for visuals that do not use a chart recipe.
 Pilot loads references from the local socket through its dedicated iframe protocol. The document has an
 opaque origin and offline CSP. It reports its height to the parent and can use `prefers-color-scheme` to
 follow the Pilot theme.
+
+### Sub bots on the v3 frontend
+
+The desktop adapter lists sub bots under their parent. They have independent
+chat and workers. `POST /api/bots/:parent/sub-bots` on the local socket creates a
+discussion or a chat sub bot. A chat can take a first task or active public
+workers owned by the parent. Moving a worker keeps its execution session and
+approval prompts on the original bot and routes its new reports and questions to
+the sub bot. The coordinator can also call `app_create_sub_bot`.
+
+`POST /api/bots/:id/sub-bots/close` archives the sub bot, preserves its data and
+returns borrowed workers to their original bot. Stop its own active work and
+pause its routines before closing. Imported workflows are available as history.
+Finish or stop running workflows in v3 before cutover. The workflow planner,
+review and execution lifecycle stay in v3.
+
+For a staged v3 rebuild, use `desktop/scripts/select-rehearsal-projects.py`
+in place of the previous `export-selected.py`. It takes the staged backup
+directory as its first argument. Keep the existing attachment reconciliation and
+bundle preparation, including `archived.sourceProfile` on each exported bot.
+A single bundle resolves its parent links automatically. For the existing
+multi-batch rebuild, point the import runner at this checkout's importer and
+append `--defer-sub-bots` to each import invocation. After merging the batches
+and remapping the system IDs, run the following on the new staging DB.
+
+```sh
+node core-v5/scripts/import-rehearsal.ts --link-sub-bots "$work/v5-rebuilt-state"
+```
+
+The command validates that every imported child has a selected top-level parent.
+Verify the resulting parent links and workflow history before switching data dirs.
