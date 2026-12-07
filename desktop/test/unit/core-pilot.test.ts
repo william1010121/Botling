@@ -119,7 +119,8 @@ it("forwards routine startup settings only for the adapter's managed daemon", ()
 it("starts the adapter's packaged local daemon with the approved watch map and startup hold", async () => {
   const dataDir = directory();
   const watchProjects = JSON.stringify({ alpha: dataDir });
-  vi.mocked(startSidecar).mockReturnValue({ ready: Promise.resolve(false), stop: vi.fn(async () => {}) });
+  const ready = Promise.resolve(false);
+  vi.mocked(startSidecar).mockReturnValue({ ready, listening: ready, stop: vi.fn(async () => {}) });
   const connection = sidecarConnection({
     dataDir, out: join(dataDir, "out"), resources: join(dataDir, "resources"), audit: vi.fn(),
     env: { BOTLING_ENABLE_WATCH: "1", BOTLING_WATCH_PROJECTS_JSON: watchProjects, BOTLING_PAUSE_ROUTINES_ON_START: "1" },
@@ -147,9 +148,9 @@ it("reports a managed daemon's safe startup reason in the first offline snapshot
   const secret = "private exception text";
   writeFileSync(join(fixture, "daemon.ts"), [
     `console.error(${JSON.stringify(warning)})`,
-    `console.error(${JSON.stringify(`Botling core command failed: "${secret}"`)})`,
     `console.error(${JSON.stringify(`Botling core command failed: "${reason}"`)})`,
-    `console.error(${JSON.stringify(secret)})`,
+    `console.error(${JSON.stringify(`Botling core command failed: "${secret}"`)})`,
+    `console.error(${JSON.stringify(`Core v5 watch skipped for alpha: ${secret}`)})`,
     "process.exitCode = 1",
   ].join("\n"));
   const audit = vi.fn();

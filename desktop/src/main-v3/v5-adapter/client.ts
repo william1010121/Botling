@@ -114,6 +114,7 @@ export class V5CoreClient implements CoreClientLike {
   private stopped = false;
   private online = false;
   private everReady = false;
+  private firstSnapshotFailed = false;
   private offlineReason: string | undefined;
   private loading: Promise<void> | null = null;
   private readonly readyWaiters = new Set<(ready: boolean) => void>();
@@ -316,6 +317,7 @@ export class V5CoreClient implements CoreClientLike {
     this.hideNotice();
     this.online = false;
     this.everReady = false;
+    this.firstSnapshotFailed = false;
     this.offlineReason = undefined;
     this.surfacesOn = false;
     this.loading = null;
@@ -436,6 +438,7 @@ export class V5CoreClient implements CoreClientLike {
 
   private async snapshot(botId?: string): Promise<Answer> {
     if (!this.everReady && !(await this.whenReady(this.options.firstReadyWaitMs ?? 15_000))) {
+      this.firstSnapshotFailed = true;
       return { ok: false, error: { code: "core_unavailable", message: this.offlineReason ?? "Core v5 is not connected." } };
     }
     await this.loading;
@@ -515,7 +518,8 @@ export class V5CoreClient implements CoreClientLike {
       return;
     }
     if (event.type === "ready") {
-      const retryFirstSnapshot = this.offlineReason !== undefined && !this.everReady;
+      const retryFirstSnapshot = this.firstSnapshotFailed;
+      this.firstSnapshotFailed = false;
       this.online = true;
       this.offlineReason = undefined;
       this.surfacesOn = event.surfaces === true;
@@ -544,6 +548,7 @@ export class V5CoreClient implements CoreClientLike {
         this.offlineReason = event.reason;
         this.hideNotice();
         for (const done of [...this.readyWaiters]) done(false);
+        if (this.firstSnapshotFailed) this.mirror.bumpEpoch();
       }
       this.scheduleNotice();
       this.retellMachine();

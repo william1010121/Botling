@@ -92,23 +92,21 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics: 
   let started = false;
   child.once("exit", () => { exited = true; });
   child.stdin.on("error", () => child.stdin.destroy());
-  const ready = new Promise<boolean>((done) => {
+  const listening = new Promise<boolean>((done) => {
     const output = createInterface({ input: child.stdout });
     let settled = false;
     const finish = (ready: boolean) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
       if (!ready && audit) {
         const reason = failures.at(-1);
-        startupFailure = CORE_STARTUP_FAILED + (reason ?? "stopped or timed out before it was ready.");
+        startupFailure = CORE_STARTUP_FAILED + (reason ?? "stopped before it was ready.");
         audit(startupFailure);
       }
       done(ready);
       output.close();
       child.stdout.resume();
     };
-    const timer = setTimeout(() => finish(false), 15_000);
     child.once("error", () => finish(false));
     // 'close' follows stderr drain, whereas 'exit' can arrive before the final error line.
     child.once(audit ? "close" : "exit", () => finish(false));
@@ -119,7 +117,13 @@ export function startSidecar(spec: ReturnType<typeof sidecarSpec>, diagnostics: 
       finish(true);
     });
   });
-  return { ready, stop, ...(audit && { failure: () => startupFailure }) };
+  // The smoke and restart commands have a wait budget. A live child can still
+  // announce its socket later, which the managed connection and stop() both need.
+  const ready = new Promise<boolean>((done) => {
+    const timer = setTimeout(() => done(false), 15_000);
+    void listening.then((value) => { clearTimeout(timer); done(value); });
+  });
+  return { ready, listening, stop, ...(audit && { failure: () => startupFailure }) };
 
   async function stop() {
     if (!pid || groupExited) return;

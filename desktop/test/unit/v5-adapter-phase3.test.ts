@@ -406,6 +406,36 @@ function clientSetup(machines: Record<string, PilotProject[]> = { local: [MAIN, 
 }
 
 describe("V5CoreClient: the virtual plugins on the real v3 window", () => {
+  it("resyncs the renderer if the first snapshot timed out before Core became ready", async () => {
+    const t = clientSetup();
+    t.client.start();
+    const first = t.ask({ type: "chat.snapshot" });
+    t.clock.advance(15_001);
+    expect(await first).toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+
+    t.core.emit({ type: "ready" });
+    expect(t.events()).toContainEqual({ type: "core.swap", phase: null });
+    expect(await t.ask({ type: "chat.snapshot" })).toMatchObject({ ok: true, result: { bots: [
+      expect.objectContaining({ id: "main" }), expect.objectContaining({ id: "p1" }),
+    ] } });
+    await t.client.stop();
+  });
+
+  it("resyncs the renderer with a startup refusal that arrives after the first snapshot timed out", async () => {
+    const t = clientSetup();
+    t.client.start();
+    const first = t.ask({ type: "chat.snapshot" });
+    t.clock.advance(15_001);
+    expect(await first).toMatchObject({ ok: false });
+    const reason = "Core v5 startup failed: State socket is already in use";
+    t.core.emit({ type: "offline", reason });
+    expect(t.events()).toContainEqual({ type: "core.swap", phase: null });
+    expect(await t.ask({ type: "chat.snapshot" })).toMatchObject({
+      ok: false, error: { code: "core_unavailable", message: reason },
+    });
+    await t.client.stop();
+  });
+
   it("the snapshot's plugin list carries the virtual rows; only their own frames may act in their names (via)", async () => {
     const t = clientSetup();
     t.client.start();

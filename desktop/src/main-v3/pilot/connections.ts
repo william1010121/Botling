@@ -11,7 +11,12 @@ type Connection = {
   restart?: (authorized: () => boolean, signals?: RestartSignals) => Promise<void>;
 };
 
-type Sidecar = { ready: Promise<boolean>; stop: () => Promise<void>; failure?: () => string | undefined };
+type Sidecar = {
+  ready: Promise<boolean>;
+  listening?: Promise<boolean>;
+  stop: () => Promise<void>;
+  failure?: () => string | undefined;
+};
 
 export function localPilotConnection(client: Connection["client"] & Pick<PilotSocket, "reconnect">, start: () => Sidecar): Connection {
   let sidecar = start();
@@ -24,7 +29,7 @@ export function localPilotConnection(client: Connection["client"] & Pick<PilotSo
   });
   return {
     client,
-    ...(sidecar.failure && { ready: sidecar.ready, failure: () => sidecar.failure?.() }),
+    ...(sidecar.failure && { ready: sidecar.listening ?? sidecar.ready, failure: () => sidecar.failure?.() }),
     stop: () => {
       closing = true;
       return retire();
@@ -32,10 +37,19 @@ export function localPilotConnection(client: Connection["client"] & Pick<PilotSo
     restart: (authorized, signals) => restarting ??= (async () => {
       await retire();
       if (closing || !authorized()) throw new Error("Pilot core restart is unavailable.");
-      sidecar = start();
+      const replacement = sidecar = start();
       retiring = undefined;
-      const ready = await sidecar.ready;
-      if (closing || !ready) throw new Error(sidecar.failure?.() ?? "Pilot core could not restart.");
+      const ready = await replacement.ready;
+      if (closing) throw new Error("Pilot core could not restart.");
+      if (!ready) {
+        const reason = replacement.failure?.();
+        if (!reason && replacement.failure) void replacement.listening?.then((late) => {
+          if (closing || sidecar !== replacement) return;
+          if (late) signals?.subscribe();
+          else signals?.offline();
+        });
+        throw new Error(reason ?? "Pilot core could not restart.");
+      }
       signals?.subscribe();
       if (!await client.reconnect() || closing) throw new Error("Pilot core did not reconnect.");
     })().catch((error: unknown) => {

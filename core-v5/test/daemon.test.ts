@@ -378,6 +378,38 @@ test('the managed CLI skips unusable grants, enforces project cwd and holds exis
   ])
 })
 
+test.each(['malformed', 'relative', 'missing'] as const)(
+  'a non-strict CLI allowlist fails closed for a %s configuration', async (kind) => {
+    const dir = realpathSync.native(stateDir())
+    const { db, close } = openDatabase(join(dir, 'core.sqlite'))
+    db.insert(projects).values({ id: 'alpha', name: 'Alpha', cwd: dir }).run()
+    close()
+    const raw = kind === 'malformed' ? '{' : JSON.stringify({ alpha: kind === 'relative' ? 'relative' : join(dir, 'missing') })
+    const child = spawn(process.execPath, ['src/daemon.ts', '--desktop'], {
+      cwd: new URL('../', import.meta.url),
+      env: { PATH: process.env.PATH, BOTLING_STATE_DIR: dir, BOTLING_ENABLE_WATCH: '1', BOTLING_WATCH_PROJECTS_JSON: raw },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const closed = once(child, 'close')
+    cleanups.push(async () => { child.kill('SIGKILL'); await closed })
+    const output = createInterface({ input: child.stdout })
+    const warnings: string[] = []
+    createInterface({ input: child.stderr }).on('line', (line) => warnings.push(line))
+    const first = await Promise.race([once(output, 'line'), closed])
+    if (kind === 'malformed') {
+      expect(first).toEqual([1, null])
+      expect(warnings).toContain('Botling core command failed: "Invalid BOTLING_WATCH_PROJECTS_JSON configuration"')
+      return
+    }
+    expect(first).toEqual(['Botling core listening on Unix socket'])
+    const daemon = { socketPath: join(dir, 'botling.sock') }
+    const watch = { kind: 'watch', request_id: 'check', task: 'Check', cron: '* * * * *', command: 'true' }
+    expect(await socket(daemon, '/api/bots/alpha/routines', watch)).toMatchObject({ status: 403 })
+    child.stdin.end()
+    expect(await closed).toEqual([0, null])
+  },
+)
+
 test('serves the SSH CLI over a private Unix socket after stdin closes and removes it on SIGTERM', async () => {
   const dir = stateDir()
   const socketPath = join(dir, 'botling.sock')

@@ -216,7 +216,9 @@ A `watch` takes `cron` and a one-line shell `command`. Its first failure wakes t
 coordinator. Further failures wake it after the stored cooldown (six hours by default),
 and a passing check re-arms it. Nonzero exit, a timeout, or a line starting with
 `ALERT` on either stream constitutes failure. The runner uses `/bin/sh` and a
-two-minute timeout. It inherits the daemon's command environment, prepends the
+two-minute timeout. It runs a non-login shell, so settings only in files such as
+`~/.zprofile` are unavailable unless exported to the daemon before launch. The
+runner inherits the daemon's command environment, prepends the
 local and Homebrew bin directories to PATH, and filters out `BOTLING_*` settings
 and private engine transport variables. It records the outcome and reason. Shell
 output stays out of the stored prompt. A crash during a shell claim leaves the routine

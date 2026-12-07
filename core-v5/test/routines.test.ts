@@ -564,6 +564,8 @@ test('the shell sees the command environment and Homebrew PATH, with Botling and
   vi.stubEnv('PATH', '/usr/bin:/bin')
   vi.stubEnv('BOTLING_TEST_TOKEN', 'watch-fixture-secret')
   vi.stubEnv('botling_test_token', 'watch-fixture-secret')
+  vi.stubEnv('CLAUDECODE', '1')
+  vi.stubEnv('CLAUDE_CODE_MESSAGING_SOCKET', '/test/watch-fixture.sock')
   vi.stubEnv('CLAUDE_CODE_MESSAGING_TOKEN', 'watch-fixture-secret')
   vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
   try {
@@ -571,7 +573,8 @@ test('the shell sees the command environment and Homebrew PATH, with Botling and
       'test -d "$HOME"',
       'test "$PATH" = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"',
       'test "$NO_COLOR" = 1',
-      'test -z "${BOTLING_TEST_TOKEN+x}${botling_test_token+x}${CLAUDE_CODE_MESSAGING_TOKEN+x}${ELECTRON_RUN_AS_NODE+x}"',
+      'test -z "${BOTLING_TEST_TOKEN+x}${botling_test_token+x}${ELECTRON_RUN_AS_NODE+x}"',
+      'test -z "${CLAUDECODE+x}${CLAUDE_CODE_MESSAGING_SOCKET+x}${CLAUDE_CODE_MESSAGING_TOKEN+x}"',
     ].join(' && '), temp(), 2000, new AbortController().signal)
     expect(result).toEqual({ ok: true })
   } finally {
