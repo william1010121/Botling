@@ -1448,26 +1448,37 @@ it("claims the first snapshot's backlog once and removes only a chat child of th
     '<remove-sub-bot name="History"/>', '<remove-sub-bot name="Scout"/>',
   ].join("\n") }] });
   t.core.answers.subBotClose = () => ({ ok: true, value: { closed: true, parentBotId: P1.id, returned: 0, stopped: 0 } });
-  t.client.start(); t.core.emit({ type: "ready" }); await settle();
+  t.client.start();
+  t.core.emit({ type: "ready" });
+  await settle();
+  const claims = () => t.core.posts.filter(post => post.type === "subBotReplyClaim");
+  const closes = () => t.core.posts.filter(post => post.type === "subBotClose");
+  expect(claims()).toEqual([{ type: "subBotReplyClaim", id: P1.id, messageId: 1 }]);
+  expect(closes()).toEqual([{ type: "subBotClose", id: chatChild.id }]);
   await t.changed(P1.id);
-  expect(t.core.posts.filter(post => post.type === "subBotReplyClaim")).toEqual([{ type: "subBotReplyClaim", id: P1.id, messageId: 1 }]);
-  expect(t.core.posts.filter(post => post.type === "subBotClose")).toEqual([{ type: "subBotClose", id: chatChild.id }]);
+  expect(claims()).toHaveLength(1);
+  expect(closes()).toHaveLength(1);
   await t.client.stop();
 });
 
-it("does not run a following reply tag after its project goes away", async () => {
+it.each(["subBotReplyClaim", "subBotCreate"] as const)("stops running reply tags after a late %s receipt", async type => {
   const t = await started([P1], { machines: true });
   const reply = deferred();
-  t.core.hold.subBotCreate = reply.promise;
+  t.core.hold[type] = reply.promise;
   t.core.answers.subBotCreate = input => input.type === "subBotCreate"
     ? { ok: true, value: { id: input.childId, created: true } } : undefined;
   t.core.set(P1.id, { subBotReplies: [{ id: 1, coordinatorMessageId: 9,
     text: '<sub-bot name="One">Task</sub-bot>\n<sub-bot name="Two">Task</sub-bot>' }] });
   await t.changed(P1.id);
-  expect(t.core.posts.filter(post => post.type === "subBotCreate")).toHaveLength(1);
-  await t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "other" }, from: "frame" }, { plugin: V5_MACHINES });
+  const creates = () => t.core.posts.filter(post => post.type === "subBotCreate");
+  const beforeSwitch = type === "subBotCreate" ? 1 : 0;
+  expect(t.core.posts.filter(post => post.type === type)).toHaveLength(1);
+  expect(creates()).toHaveLength(beforeSwitch);
+  const switched = await t.ask({ type: "plugins.call", name: V5_MACHINES, method: "use", params: { id: "other" },
+    from: "frame" }, { plugin: V5_MACHINES });
+  expect(switched).toMatchObject({ ok: true });
   reply.resolve();
   await settle();
-  expect(t.core.posts.filter(post => post.type === "subBotCreate")).toHaveLength(1);
+  expect(creates()).toHaveLength(beforeSwitch);
   await t.client.stop();
 });
