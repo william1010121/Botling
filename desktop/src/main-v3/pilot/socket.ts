@@ -9,6 +9,7 @@ import {
 } from "../../contract/pilot";
 
 import { privateDirectory } from "./paths";
+import { NOTE_ASSET_NAME, NOTE_BOT_ID, NOTE_FRAME_BYTES, noteEvent, type NoteRequest } from "../../contract/pilot-note";
 import { surfaceRequest } from "./surfaces";
 
 const timeout = 10_000;
@@ -275,6 +276,26 @@ export class PilotSocket {
     catch { return { ok: false, status: 502 }; }
   }
 
+  async note({ id, method, input }: NoteRequest): Promise<PilotResult> {
+    if (!this.#ready || this.forwarded || !NOTE_BOT_ID.test(id)) return { ok: false, status: 403 };
+    const bytes = Buffer.from(JSON.stringify({ method, input }));
+    if (bytes.length > NOTE_FRAME_BYTES) return { ok: false, status: 413 };
+    const body = { bytes, type: "application/json" };
+    const result = await this.#read(`/api/bots/${id}/note`, "application/json", NOTE_FRAME_BYTES, undefined, timeout, undefined, body);
+    if (!result.ok) return result;
+    try {
+      const parsed = z.strictObject({ result: z.json() }).safeParse(JSON.parse(result.bytes.toString("utf8")));
+      return parsed.success ? { ok: true, value: parsed.data.result } : { ok: false, status: 502 };
+    } catch { return { ok: false, status: 502 }; }
+  }
+
+  async noteAsset(id: string, name: string) {
+    if (!this.#ready || this.forwarded || !NOTE_BOT_ID.test(id) || !NOTE_ASSET_NAME.test(name)) {
+      return { ok: false, status: 403 } as const;
+    }
+    return this.#read(`/api/bots/${id}/note-assets/${name}`, "application/octet-stream", 20 * 1024 * 1024);
+  }
+
   async asset(path: string, mime: string) {
     if (!this.#ready) return { ok: false, status: 503 } as const;
     return this.#read(path, mime, 4 * 1024 * 1024);
@@ -372,6 +393,12 @@ function readEvents(res: IncomingMessage, emit: (event: PilotEvent) => void, onL
       pending = pending.slice(boundary.index + boundary[0].length);
       const event = /^event: ?(\w+)$/m.exec(frame)?.[1];
       if (event === "ready" || event === "refresh" || event === "plugins") emit({ type: event });
+      if (event === "note" && onLive) {
+        try {
+          const note = noteEvent.safeParse(JSON.parse(/^data: ?(.*)$/m.exec(frame)?.[1] ?? ""));
+          if (note.success) emit({ type: "note", note: note.data });
+        } catch { continue; }
+      }
       if (event === "live" && onLive) {
         try {
           const live = pilotLiveFrame.safeParse(JSON.parse(/^data: ?(.*)$/m.exec(frame)?.[1] ?? ""));

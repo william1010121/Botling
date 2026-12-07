@@ -25,14 +25,15 @@ import {
 } from './input.ts'
 import { canAct, canRead, type AccessVerifier } from './remote/access.ts'
 import { mountRemote } from './remote/assets.ts'
-import { body, local, socketOnly, type ApiContext, type Env } from './request.ts'
+import { body, local, socketOnly, type Api, type ApiContext, type Env, type ProjectLookup } from './request.ts'
 import { mountRoutines } from './routines.ts'
 import { mountPluginHost, pluginError } from './plugin-host.ts'
 import { mountSurfaces } from './surfaces.ts'
 
 export function createApp(db: Database, workers: WorkerManager, changes: Changes,
   access?: AccessVerifier, plugins?: PluginHost, coordinator?: CoordinatorTurns, sshUnix = false,
-  routines?: Routines, broker?: EffectBroker, surfaces?: SurfaceRuntime, cwd?: string) {
+  routines?: Routines, broker?: EffectBroker, surfaces?: SurfaceRuntime, cwd?: string,
+  mountDesktopNotes?: (app: Api, project: ProjectLookup) => void) {
   const app = new Hono<Env>()
   app.onError((error, c) => {
     const status = error instanceof HTTPException ? error.status : 500
@@ -71,6 +72,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     return row
   }
 
+  mountDesktopNotes?.(app, project)
   mountAttachments(app, db, project)
   app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }))
 

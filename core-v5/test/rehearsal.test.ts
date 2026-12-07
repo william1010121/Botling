@@ -126,3 +126,36 @@ test('duplicate IDs roll back the entire rehearsal and clean up the exclusively 
   expect(() => importRehearsal(manifest, assets, state)).toThrow()
   expect(existsSync(state)).toBe(false)
 })
+
+test('carries the staged Note text, SQLite IDs, route revisions and pictures into a fresh state', async () => {
+  const { state, assets, manifest, input } = fixture()
+  const { DatabaseSync } = await import('node:sqlite')
+  const noteRoot = join(assets, 'notes')
+  const id = 'v3-' + createHash('sha256').update(input.projects[0]!.id).digest('hex').slice(0, 48)
+  const staged = join(noteRoot, id)
+  mkdirSync(join(staged, 'note-assets'), { recursive: true })
+  const content = '\x3c!-- cell: leaf01 -->\n# Plan\n\n\x3c!-- branch: Choice -->\n\x3c!-- route: R -->\nContent'
+  writeFileSync(join(staged, 'note.md'), content)
+  writeFileSync(join(staged, 'note-assets', 'test.png'), 'image bytes')
+  const db = new DatabaseSync(join(staged, 'note.db'))
+  db.exec(`
+    CREATE TABLE notes(id TEXT PRIMARY KEY, rev INTEGER, mode TEXT, exported_text TEXT);
+    CREATE TABLE blocks(id TEXT PRIMARY KEY, rev INTEGER, parent TEXT, sort_key TEXT);
+    CREATE TABLE routes(id TEXT PRIMARY KEY, rev INTEGER, branch_id TEXT, sort_key TEXT);
+    INSERT INTO notes VALUES ('note', 10, 'db', '');
+    INSERT INTO blocks VALUES ('leaf01', 9, 'route01', 'a');
+    INSERT INTO routes VALUES ('route01', 10, 'fork01', 'a');
+  `)
+  db.close()
+  const [first] = importRehearsal(manifest, assets, state, noteRoot)
+  const copied = join(state, 'notes', id)
+  expect(first?.note?.assets).toEqual([{ name: 'test.png', sha256: createHash('sha256').update('image bytes').digest('hex') }])
+  for (const name of ['note.db', 'note.md', 'note-assets/test.png']) {
+    expect(readFileSync(join(copied, name))).toEqual(readFileSync(join(staged, name)))
+  }
+  const bad = state + '-bad'
+  symlinkSync(join(staged, 'note.md'), join(staged, 'note-assets', 'broken.png'))
+  expect(() => importRehearsal(manifest, assets, bad, noteRoot)).toThrow()
+  expect(existsSync(bad)).toBe(false)
+  expect(readFileSync(join(staged, 'note.md'), 'utf8')).toBe(content)
+})

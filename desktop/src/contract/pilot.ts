@@ -1,3 +1,4 @@
+import type { NoteEvent } from "./pilot-note";
 import { z } from "zod";
 
 // The pilot refuses text SQLite cannot round-trip without changing its bytes.
@@ -289,6 +290,7 @@ export const pilotLiveFrame = z.object({
 export type PilotLiveFrame = z.infer<typeof pilotLiveFrame>;
 
 export type PilotEvent =
+  | { type: "note"; note: NoteEvent }
   | { type: "ready"; surfaces?: true }
   | { type: "offline" | "refresh" | "plugins" }
   | { type: "changed"; projectIds: string[] };

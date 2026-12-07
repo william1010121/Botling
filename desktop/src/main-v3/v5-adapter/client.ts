@@ -3,6 +3,8 @@
 // into contract events and applies live SSE frames between snapshots. Mirror checks and numbers events.
 // SettingsBridgeHost handles local settings. PluginsBridge, PluginCompat and PluginPrograms expose plugins.
 // Virtual plugin frames use the request owner (via). HtmlRenderStore keeps Core v5 document cards.
+import { NOTE_PLUGIN, type NoteRequest } from "../../contract/pilot-note";
+import { ImageRegistry } from "../../core/components/service";
 import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
@@ -42,6 +44,8 @@ export type V5Event = PilotEvent | { type: "live"; frame: PilotLiveFrame };
 export interface V5Connection {
   connect(): void;
   post(input: PilotInput): Promise<PilotResult>;
+  note?(input: NoteRequest): Promise<PilotResult>;
+  noteAsset?(id: string, name: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
   upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult>;
   download(projectId: string, messageId: number, position: number): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
   /** An `html_render` document (GET /api/bots/:id/html-renders/:render); absent: none are read, the cards say so. */
@@ -132,6 +136,7 @@ export class V5CoreClient implements CoreClientLike {
   private readonly exclusives: V5Exclusives;
   private readonly programs: PluginPrograms | undefined;
   private readonly programData: ProgramData;
+  private readonly noteImages = new ImageRegistry();
   private readonly compat: PluginCompat | null;
   /** Core v5 offers surfaces and the Event Center on the machine on screen (its `ready{surfaces}`). */
   private surfacesOn = false;
@@ -189,6 +194,12 @@ export class V5CoreClient implements CoreClientLike {
     const changed = () => { if (!this.stopped) void this.readPlugins(); };
     this.programData = new ProgramData({
       track: (id) => this.tracks.get(id), tracks: () => this.tracks.values(), chat: this.sync.chat, post: (input) => this.post(input), emit: tell,
+      note: (input) => this.connection?.note?.(input) ?? Promise.resolve({ ok: false, status: 503 }),
+      noteAsset: async (id, name, type, live) => {
+        const asset = await this.connection?.noteAsset?.(id, name);
+        if (!live() || !asset?.ok || !options.files) return null;
+        return this.noteImages.register(options.files.keep(asset.bytes, type), type);
+      },
     });
     this.programs = options.programs?.({
       active: () => !this.stopped && this.connection !== null && this.onScreen === null,
@@ -256,6 +267,10 @@ export class V5CoreClient implements CoreClientLike {
       return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
     }
     if (this.stopped || !this.connection) return errorResponse(id, { code: "core_unavailable", message: "Core v5 is not connected." });
+    if (cmd.type === "card.image" && this.onScreen === null && this.programs?.status(NOTE_PLUGIN)) {
+      const image = this.noteImages.file(cmd.token);
+      if (image) return okResponse(id, image);
+    }
     let answer: Answer;
     try {
       if (cmd.type === "plugins.failed" && this.programs && this.onScreen === null && this.compat?.serves(cmd.name)) {
@@ -530,6 +545,16 @@ export class V5CoreClient implements CoreClientLike {
 
   private onCoreEvent(event: V5Event): void {
     if (this.stopped) return;
+    if (event.type === "note") {
+      const { note } = event;
+      if (this.onScreen === null && this.tracks.has(note.botId) && this.programs?.status(NOTE_PLUGIN)) {
+        this.tell({
+          type: "plugins.emit", plugin: NOTE_PLUGIN, name: "mtime" in note ? "noteChanged" : "noteConflict",
+          forBot: note.botId, data: note,
+        });
+      }
+      return;
+    }
     if (event.type === "live") {
       const track = this.tracks.get(event.frame.projectId);
       if (!track || !this.mirror.chats.has(track.botId)) return;

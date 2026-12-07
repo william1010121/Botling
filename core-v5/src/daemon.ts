@@ -17,6 +17,7 @@ import { Changes } from './http/events.ts'
 import { identifier } from './http/input.ts'
 import { checkPrivateDirectory, closeListener, listen, prepareSocket, socketInUse } from './http/listen.ts'
 import { accessConfig, cloudflareAccess, type AccessVerifier } from './http/remote/access.ts'
+import { mountNotes, type NotesFactory } from './http/notes.ts'
 import { builtinTools } from './mcp/builtin.ts'
 import { BotlingMcp } from './mcp/server.ts'
 import { systemTools } from './mcp/system.ts'
@@ -35,6 +36,7 @@ import { bindSurfaceWorker, chatSurfaceTools } from './surfaces/tools.ts'
 
 type Options = {
   stateDir: string
+  notes?: NotesFactory
   port: number | null
   sshUnix?: boolean
   engine?: EngineAdapter
@@ -70,19 +72,25 @@ export async function startDaemon({ stateDir, ...options }: Options) {
 
 async function runDaemon(databasePath: string, socketPath: string,
   { port, sshUnix, engine, engines = [], defaultEngine = engine?.engine, coordinatorEngine, cwd, access,
-    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot, workerConcurrency }: Omit<Options, 'stateDir'>) {
+    pluginRoots, watchEnabled, watchWorkspaces, surfacePilot, workerConcurrency,
+    notes: createNotes }: Omit<Options, 'stateDir'>) {
   const pilot = sshUnix ? undefined : surfacePilot
   const scopedEngine = pilotEngine(pilot, cwd ?? process.cwd(), dirname(databasePath))
   const database = openDatabase(databasePath)
   const changes = new Changes()
   const preview = new HtmlPreview()
+  const notes = createNotes?.({
+    stateDir: dirname(databasePath),
+    bots: () => database.db.select().from(projects).all(),
+    changed: changes.publishNote,
+  })
   let pluginsReady = false
   const plugins = new PluginHost(() => {
     if (pluginsReady) broker.discardInactiveGrants()
     workers.refreshPluginAuthority()
     changes.publish()
   })
-  const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools()]))
+  const mcp = new BotlingMcp(() => new Map([...tools, ...plugins.tools(), ...(notes?.tools ?? [])]))
   const registry = engineRegistry([...engines, ...(engine ? [engine] : [])])
   const surfaceAdapter = pilot && pilot !== true ? pilot.verifiedAdapter : undefined
   const workers = new WorkerManager(database.db, registry, changes.publish, {
@@ -99,7 +107,9 @@ async function runDaemon(databasePath: string, socketPath: string,
     changes, workers, { engine: scopedEngine })
   workers.setPluginAuthority((owner) => owner.executionScope === surfaceWorkerScope
     ? !!surfaces?.workerBinding(owner) : broker.workerAllowed(owner))
-  const tools = new Map([...builtinTools(workers), ...visualTools(database.db, preview, changes.publish)])
+  const tools = new Map([
+    ...builtinTools(workers), ...(notes?.tools ?? []), ...visualTools(database.db, preview, changes.publish),
+  ])
   if (surfaces) for (const [id, tool] of chatSurfaceTools(surfaces)) tools.set(id, tool)
   let closed: Promise<void> | undefined
   const system = systemTools(database.db, plugins, changes.publish)
@@ -111,7 +121,8 @@ async function runDaemon(databasePath: string, socketPath: string,
     const scopedTools = role === 'main' ? system.main : role === 'maintainer' ? system.maintainer : undefined
     if (scopedTools && projectId !== role) throw new Error('MCP scope unavailable')
     return mcp.issue({ role: 'coordinator', projectId, messageId },
-      () => !closed && live() && botRole(projectId) === role, scopedTools && (() => scopedTools))
+      () => !closed && live() && botRole(projectId) === role,
+      scopedTools && (() => new Map([...scopedTools, ...(notes?.tools ?? [])])))
   }
   const coordinator = coordinatorEngine && new CoordinatorTurns(database.db, registry, changes.publish, {
     engine: coordinatorEngine, hooks, cwd: cwd ?? process.cwd(), grant: coordinatorMcp,
@@ -122,11 +133,13 @@ async function runDaemon(databasePath: string, socketPath: string,
   })
   tools.set('app_routines', routineTool(routines))
   const app = createApp(database.db, workers, changes, access, plugins, coordinator,
-    sshUnix && port === null, routines, broker, surfaces, cwd)
+    sshUnix && port === null, routines, broker, surfaces, cwd,
+    notes && ((app, project) => mountNotes(app, project, notes)))
   const servers: Awaited<ReturnType<typeof listen>>[] = []
   function close() {
     return closed ??= (async () => {
       mcp.close()
+      notes?.close()
       surfaces?.close()
       try {
         const results = await Promise.allSettled([
@@ -215,7 +228,7 @@ function watchWorkspacesFromEnv() {
   }
 }
 
-if (import.meta.main) {
+export async function runCli(notes?: NotesFactory) {
   try {
     process.umask(0o077)
     const stateDir = process.env.BOTLING_STATE_DIR ?? join(homedir(), '.botling-core-v5')
@@ -245,7 +258,8 @@ if (import.meta.main) {
       const coordinatorEngine = desktop ? engineNames.find((name) => name === selected) : undefined
       if (desktop && !coordinatorEngine) throw new Error('Unknown desktop coordinator engine')
       daemon = await startDaemon({
-        stateDir, port, sshUnix, access, coordinatorEngine, watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
+        stateDir, port, sshUnix, access, coordinatorEngine, notes,
+        watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
         cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces: watchWorkspacesFromEnv(),
         surfacePilot: desktop && !sshUnix && process.env.BOTLING_ENABLE_SURFACES === '1' ? true : undefined,
         pluginRoots: { dev: process.env.BOTLING_PLUGIN_DEV_DIR },
@@ -262,3 +276,5 @@ if (import.meta.main) {
     process.exitCode = 1
   }
 }
+
+if (import.meta.main) await runCli()

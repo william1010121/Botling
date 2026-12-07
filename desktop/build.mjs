@@ -39,6 +39,8 @@ const web = join(here, "..", "Web");
 const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
   buildMainV3(),
+  build({ ...node, format: "esm", target: "node24",
+    entryPoints: [join(here, "src/main-v3/v5-note/launch.ts")], outfile: join(out, "notes/launch.mjs") }),
   build({ ...node, entryPoints: [join(here, "src/main-v3/pilot/entry.ts")],
     outfile: join(out, "main-v3/pilot.cjs"), external: ["electron"] }),
   build({ bundle: true, platform: "browser", format: "iife", target: "chrome130", jsx: "automatic", minify: true,

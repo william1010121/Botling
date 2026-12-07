@@ -11,6 +11,8 @@ import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../core/plugins/app-feature
 import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } from "../../core/plugins/request-params";
 import type { BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
+import { noteProgramMethods } from "../v5-note/program";
+import { NOTE_PLUGIN } from "../../contract/pilot-note";
 import { EMPTY_WAITING } from "./commands";
 
 // The v5 desktop chat forwards this with the program's existing beforeSend hook.
@@ -23,6 +25,7 @@ const PIN_AREA_GUIDANCE = [
 ].join("\n");
 
 export const SHIPPED_PROGRAM_GRANTS: readonly ProgramGrant[] = [
+  { name: NOTE_PLUGIN, caller: "frame", permissions: ["files"] },
   { name: TERMINAL_PLUGIN, caller: "frame", permissions: ["exec"] },
   {
     name: PIN_AREA_PLUGIN, caller: "chat", permissions: ["cards", "messages", "composer"],
@@ -36,6 +39,8 @@ export interface ProgramDataHost {
   chat(botId: string): ChatView | undefined;
   post(input: PilotInput): Promise<PilotResult>;
   emit(event: Event): void;
+  note: Parameters<typeof noteProgramMethods>[0]["note"];
+  noteAsset: Parameters<typeof noteProgramMethods>[0]["asset"];
 }
 
 const Folder = z.strictObject({ folder: pilotProjectCwd });
@@ -53,6 +58,10 @@ export class ProgramData {
   methods(): Map<string, ProgramMethod> {
     const { host } = this;
     return new Map([
+      ...noteProgramMethods({
+        exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
+        post: host.post, note: host.note, asset: host.noteAsset,
+      }),
       ["bots.folder", programMethod(BotParams, async ({ bot }, { current }) => {
         const track = host.track(bot);
         if (!track) return null;
