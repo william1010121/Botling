@@ -109,7 +109,7 @@ export function createBot(rawName: string, rawJob: string, host: SettingsBridgeH
 }
 
 async function makeBot(name: string, job: string, host: SettingsBridgeHost, make: () => string): Promise<SettingsAnswer> {
-  const projects = host.projects();
+  const projects = host.projects().filter(({ project }) => !project.parentId);
   const existing = projects.find(({ project }) => (project.role ?? "project") === "project" && !project.cwd && same(project.name, name));
   if (existing) return ok({ botId: existing.project.id, created: false } satisfies ResultOf<"bots.create">);
   const others = [...RESERVED_NAMES, ...projects.filter(({ project }) => project.role !== "project" || !!project.cwd).map(({ project }) => project.name)];
@@ -147,7 +147,7 @@ export function addProject(folder: string, host: SettingsBridgeHost, make: () =>
 }
 
 async function placeProject(folder: string, wanted: string, host: SettingsBridgeHost, make: () => string): Promise<SettingsAnswer> {
-  const existing = host.projects().find(({ project }) => project.cwd && canonicalPath(project.cwd) === wanted);
+  const existing = host.projects().find(({ project }) => !project.parentId && project.cwd && canonicalPath(project.cwd) === wanted);
   if (existing) return ok({ botId: existing.project.id, added: false } satisfies ResultOf<"projects.add">);
   const id = newProjectId(make);
   if (id === null) return fail("internal", "No project was made: the new id would not be a Core v5 id.");

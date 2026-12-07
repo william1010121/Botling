@@ -36,7 +36,7 @@ import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
-import { applySubBotTags, childRow, subBotHead } from "./sub-bots";
+import { SubBotRequests, subBotHead, tellChildren } from "./sub-bots";
 import { BotTrack, type SyncHost } from "./sync";
 import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
@@ -140,7 +140,7 @@ export class V5CoreClient implements CoreClientLike {
   /** Bumped when another machine goes on screen: a read of the old one that settles late is dropped. */
   private generation = 0;
   private listQueue = Promise.resolve();
-  private readonly pendingSubBotCommands = new Map<string, Promise<Answer>>();
+  private readonly subBots = new SubBotRequests();
   /** The machine on screen when it is not the local one (its bots' rows carry it, `BotView.machine`). */
   private onScreen: { id: string; label: string } | null = null;
   /** One for the client's life: `settings-bridge.ts` matches a double tap's creations on it (CS-11). */
@@ -393,7 +393,7 @@ export class V5CoreClient implements CoreClientLike {
   private commandHost(): CommandHost {
     return {
       post: (input) => this.post(input),
-      track: (botId) => this.tracks.get(botId),
+      track: (botId) => this.stopped ? undefined : this.tracks.get(botId),
       tracks: () => this.tracks.values(),
       store: this.options.store,
       sync: this.sync,
@@ -436,15 +436,7 @@ export class V5CoreClient implements CoreClientLike {
       this.show(cmd.botId);
       return Promise.resolve({ ok: true, result: { shown: true } satisfies ResultOf<"chat.shown"> });
     }
-    if (cmd.type !== "subbot.discuss" && cmd.type !== "agent.move" && cmd.type !== "agent.group") {
-      return answerCommand(cmd, this.commandHost());
-    }
-    const key = JSON.stringify([this.generation, cmd]);
-    const pending = this.pendingSubBotCommands.get(key);
-    if (pending) return pending;
-    const answer = answerCommand(cmd, this.commandHost()).finally(() => this.pendingSubBotCommands.delete(key));
-    this.pendingSubBotCommands.set(key, answer);
-    return answer;
+    return this.subBots.once(cmd, this.generation, () => answerCommand(cmd, this.commandHost()));
   }
 
   private async snapshot(botId?: string): Promise<Answer> {
@@ -610,11 +602,11 @@ export class V5CoreClient implements CoreClientLike {
     const projects = await this.readProjects();
     if (!projects || generation !== this.generation) return;
     for (const project of projects) this.tracks.set(project.id, new BotTrack(project, [subBotHead(project, this.options.store.primaryOf(project.id))], this.renders));
-    const first = projects.slice(0, this.options.startLimit ?? 64).map((project) => project.id);
-    await runLimited(first, 4, (id) => this.refreshBot(id));
+    const first = projects.filter((project, index) => index < (this.options.startLimit ?? 64) || project.pendingSubBotReplies);
+    await runLimited(first.map(({ id }) => id), 4, (id) => this.refreshBot(id));
     // Another machine went on screen meanwhile (CS-02): its rows are not this read's to tell.
     if (generation !== this.generation) return;
-    this.tellChildren();
+    tellChildren(this.tracks, this.sync, this.mirror.served);
     if (this.mirror.served) for (const track of this.tracks.values()) track.tellRow(this.sync, true);
   }
 
@@ -661,16 +653,7 @@ export class V5CoreClient implements CoreClientLike {
       if (this.mirror.served) this.mirror.emit({ type: "bot.removed", botId: id });
       else this.mirror.dropChat(id);
     }
-    this.tellChildren();
-  }
-
-  private tellChildren(): void {
-    for (const parent of this.tracks.values()) parent.childRows = [];
-    for (const child of this.tracks.values()) {
-      const parent = child.project.parentId && this.tracks.get(child.project.parentId);
-      if (parent) parent.childRows.push(childRow(child));
-    }
-    if (this.mirror.served) for (const parent of this.tracks.values()) parent.tellRow(this.sync);
+    tellChildren(this.tracks, this.sync, this.mirror.served);
   }
 
   /** Reads one project's snapshot and tells what changed; one at a time per bot, in order. */
@@ -694,11 +677,9 @@ export class V5CoreClient implements CoreClientLike {
       await track.loadRenders(snapshot.messages);
       // The bot or the machine went while its documents were read (CS-02): this snapshot is not to be told.
       if (this.tracks.get(botId) !== track || this.stopped || generation !== this.generation) return;
-      const replies = track.initialized && !track.project.parentId && (track.project.role ?? "project") === "project"
-        ? snapshot.messages.filter((message) => message.coordinatorMessageId && !track.views.has(message.id)) : [];
       track.applySnapshot(snapshot, this.sync);
-      if (track.project.parentId) this.tellChildren();
-      if (replies.length) void this.applySubBotReplies(replies, track);
+      if (track.project.parentId) tellChildren(this.tracks, this.sync, this.mirror.served);
+      if (snapshot.subBotReplies?.length) this.subBots.apply(snapshot, track, this.commandHost(), this.options.audit);
       for (const wake of [...this.turnWaiters]) wake();
       if (this.routineBots.has(botId)) void this.refreshRoutines(botId);
     });
@@ -706,15 +687,6 @@ export class V5CoreClient implements CoreClientLike {
     this.chains.set(botId, settled);
     void settled.finally(() => { if (this.chains.get(botId) === settled) this.chains.delete(botId); });
     return settled;
-  }
-
-  private async applySubBotReplies(replies: PilotSnapshot["messages"], track: BotTrack): Promise<void> {
-    const host = this.commandHost();
-    try {
-      for (const reply of replies) await applySubBotTags(reply, track, host);
-    } catch (error) {
-      this.options.audit(`Core v5 sub-bot request failed: ${errorText(error)}`);
-    }
   }
 
   /** The bot's routines again (one read at a time; a change during it reads once more): `routines.updated` when they differ. */

@@ -135,14 +135,19 @@ test('links archived workflows and attachment history even when the child preced
   writeFileSync(manifest, JSON.stringify({ ...input, projects: [child] }))
   expect(() => importRehearsal(manifest, assets, state)).toThrow(/top-level parent/)
   expect(existsSync(state)).toBe(false)
-  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child, parent] }))
-  const [a, b] = importRehearsal(manifest, assets, state, true)
-  expect(linkRehearsalSubBots(state)).toBe(1)
-  expect(linkRehearsalSubBots(state)).toBe(1)
+  const discussion = { ...original, id: 'v3:discussion',
+    archived: { ...original.archived, sourceProfile: { parent: parent.id, ephemeral: true } } }
+  writeFileSync(manifest, JSON.stringify({ ...input, projects: [child, parent, discussion] }))
+  const [a, b, room] = importRehearsal(manifest, assets, state, true)
+  expect(linkRehearsalSubBots(state)).toBe(2)
+  expect(linkRehearsalSubBots(state)).toBe(2)
   const db = openDatabase(join(state, 'core.sqlite'))
   try {
     expect(db.db.select().from(projects).all()).toContainEqual(expect.objectContaining({
       id: a.projectId, parentId: b.projectId, subBotKind: 'workflow',
+    }))
+    expect(db.db.select().from(projects).all()).toContainEqual(expect.objectContaining({
+      id: room.projectId, parentId: b.projectId, subBotKind: 'discussion',
     }))
   } finally { db.close() }
   const daemon = await startDaemon({ stateDir: state, port: null, coordinatorEngine: 'mock' })

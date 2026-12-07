@@ -490,6 +490,7 @@ async function changeSetting(change: SettingsChange, host: CommandHost): Promise
 async function projectModes(host: CommandHost): Promise<ProjectMode[] | Answer> {
   const projects: ProjectMode[] = [];
   for (const track of [...host.tracks()]) {
+    if (track.project.subBotKind === "workflow") continue;
     if (track.project.role !== "project" && track.project.role !== undefined) continue;
     const result = await host.post({ type: "snapshot", id: track.botId });
     const mode = result.ok ? (result.value as PilotSnapshot).project.permissionMode : undefined;

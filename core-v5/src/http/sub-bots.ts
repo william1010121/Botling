@@ -6,8 +6,9 @@ import type { CoordinatorTurns } from '../coordinator/turns.ts'
 import type { Database } from '../db/init.ts'
 import { executionSettings } from '../db/project-settings.ts'
 import {
-  coordinatorTurns, messages, pluginWorkers, projects, routineOccurrences, routines, workers,
+  coordinatorTurns, messageMeta, messages, pluginWorkers, projects, routineOccurrences, routines, workers,
 } from '../db/schema.ts'
+import { pendingSubBotReply, subBotReceiptKey } from '../db/store.ts'
 import { defineTool } from '../mcp/tools.ts'
 import { engines } from '../engines/adapter.ts'
 import type { WorkerManager } from '../workers/manager.ts'
@@ -85,6 +86,21 @@ export function createSubBot(db: Database, changes: Changes, manager: WorkerMana
 
 export function mountSubBots(app: Api, db: Database, changes: Changes, manager: WorkerManager,
   coordinator?: CoordinatorTurns) {
+  app.post('/api/bots/:id/sub-bot-replies/claim', async (c) => {
+    socketOnly(c)
+    const { messageId } = await body(c, z.strictObject({ messageId: z.int().positive() }))
+    const id = botId(c.req.param('id'))
+    const claimed = db.transaction((tx) => {
+      const parent = tx.select().from(projects).where(eq(projects.id, id)).get()
+      if (!parent || parent.closed || parent.parentId || parent.role !== 'project') throw new HTTPException(404)
+      if (!pendingSubBotReply(tx, id, messageId).get()) return false
+      tx.insert(messageMeta).values({ messageId, key: subBotReceiptKey, value: 'true', version: 1 }).run()
+      return true
+    }, { behavior: 'immediate' })
+    if (claimed) changes.publish(id)
+    return c.json({ claimed })
+  })
+
   app.post('/api/bots/:id/sub-bots', async (c) => {
     socketOnly(c)
     const input = await body(c, createInput)

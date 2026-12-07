@@ -149,11 +149,13 @@ export class BotTrack {
   }
 
   view() {
+    const children = this.childRows.slice(0, 100);
+    const workers = [...this.workers.values()].reverse().slice(0, 100 - children.length).reverse();
     return botView(this.project, {
       working: this.working, approvals: this.approvals.size, subagents: this.subagents, unread: this.unread,
       lastActivity: this.lastActivity, heads: this.heads,
-    }, [...this.childRows, ...[...this.workers.values()].map((worker) =>
-      workerRow(worker, !this.project.parentId && (this.project.role ?? "project") === "project"))].slice(0, 100));
+    }, [...children, ...workers.map((worker) =>
+      workerRow(worker, !this.project.parentId && (this.project.role ?? "project") === "project"))]);
   }
 
   /** `bot.updated` when the row differs from the one last told (or `force`, for a row the list does not have yet). */
@@ -381,7 +383,6 @@ export class BotTrack {
     const live = new Map((snapshot.workerLive ?? []).map((row) => [row.workerId, row]));
     const reports = new Map<string, string>();
     for (const message of snapshot.messages) if (message.workerId) reports.set(message.workerId, message.text);
-    for (const note of snapshot.workerNotes ?? []) if (note.kind === "report" && !reports.has(note.workerId)) reports.set(note.workerId, note.text);
     const listed = new Set<string>();
     for (const row of snapshot.workers) {
       listed.add(row.id);

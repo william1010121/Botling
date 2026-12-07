@@ -181,6 +181,7 @@ export const pilotInput = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("decide"), id: pilotId, decision }),
   // Socket-only POST /api/bots/:id/messages/:messageId/meta: compare-and-set one key of a message's metadata.
   z.strictObject({ type: z.literal("messageMeta"), id: pilotId, messageId: z.int().positive(), meta: pilotMetaWrite }),
+  z.strictObject({ type: z.literal("subBotReplyClaim"), id: pilotId, messageId: z.int().positive() }),
   z.strictObject({ type: z.literal("subBotCreate"), id: pilotId, childId: pilotId, name: sqliteText(128),
     kind: z.enum(["chat", "discussion"]), task: text.optional(), workerIds: z.array(pilotId).max(20).optional(),
     engine: z.enum(pilotEngines).optional() }),
@@ -199,7 +200,7 @@ export type PilotResult = { ok: true; value: unknown } | { ok: false; status: nu
 const project = z.object({
   id: pilotId, name: z.string(), role: z.enum(["main", "maintainer", "project"]).optional(), ...workerDefaults,
   parentId: pilotId.nullish(), subBotKind: z.enum(["chat", "discussion", "workflow"]).nullish(),
-  coordinatorEngine: z.enum(pilotEngines).nullish(),
+  coordinatorEngine: z.enum(pilotEngines).nullish(), pendingSubBotReplies: z.boolean().optional(),
   permissionMode: z.enum(pilotPermissionModes).optional(), cwd: z.string().max(4096).nullable().optional(),
   /** When its newest message was written (ms since 1970); null or absent from a core without message times. */
   latestAt: z.number().nullable().optional(),
@@ -261,6 +262,7 @@ const coordinator = z.object({
 export const pilotSnapshot = z.object({
   project,
   messages: z.array(message),
+  subBotReplies: z.array(message.pick({ id: true, text: true, coordinatorMessageId: true })).max(8).optional(),
   nextBefore: z.number().int().positive().nullable(),
   workers: z.array(z.object({
     id: pilotId, task: z.string(), status: z.enum(["queued", "running"]),

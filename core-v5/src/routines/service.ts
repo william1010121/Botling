@@ -43,7 +43,10 @@ function notify(tx: Transaction, job: Routine, occurrence: Occurrence, coordinat
     : `[Scheduled routine]\n${job.task}`
   const { id } = tx.insert(messages).values({ projectId: job.projectId, role: 'user', source: 'routine', text })
     .returning({ id: messages.id }).get()
-  tx.insert(coordinatorTurns).values({ messageId: id, projectId: job.projectId, engine: coordinator.engine,
+  const project = tx.select({ engine: projects.coordinatorEngine }).from(projects)
+    .where(eq(projects.id, job.projectId)).get()
+  tx.insert(coordinatorTurns).values({ messageId: id, projectId: job.projectId,
+    engine: project?.engine ?? coordinator.engine,
     status: 'queued' }).run()
   tx.update(occurrences).set({ state: 'queued', messageId: id }).where(ref(occurrence)).run()
   if (job.kind === 'once') tx.update(routines).set({ status: 'fired' }).where(scope(job.projectId, job.id)).run()

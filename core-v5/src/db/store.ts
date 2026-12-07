@@ -13,6 +13,17 @@ import {
 const workerOwner = sql`coalesce(${workers.ownerProjectId}, ${workers.projectId})`
 const active = and(inArray(workers.status, ['queued', 'running']),
   sql`NOT EXISTS (SELECT 1 FROM ${pluginWorkers} WHERE ${pluginWorkers.workerId} = ${workers.id})`)
+export const subBotReceiptKey = 'subBotReply'
+const subBotReply = sql`(instr(${messages.text}, '<sub-bot') > 0 OR instr(${messages.text}, '<remove-sub-bot') > 0)
+  AND NOT EXISTS (SELECT 1 FROM message_meta WHERE message_id = ${messages.id} AND key = ${subBotReceiptKey})`
+export function pendingSubBotReply(db: Database | Transaction, projectId: string, id?: number) {
+  return db.select({ id: messages.id, text: messages.text, coordinatorMessageId: coordinatorTurns.messageId })
+    .from(coordinatorTurns).innerJoin(messages, eq(messages.id, coordinatorTurns.replyId))
+    .where(and(eq(coordinatorTurns.projectId, projectId), eq(messages.projectId, projectId),
+      eq(coordinatorTurns.status, 'completed'), id === undefined ? undefined : eq(messages.id, id), subBotReply))
+    .orderBy(messages.id)
+}
+
 const pending = isNull(approvals.response)
 
 export function seedSystemBots(db: Database) {
@@ -47,17 +58,26 @@ export function projectOverview(db: Database, after?: string) {
   return { projects: rows.slice(0, 100), nextAfter: rows.length > 100 ? rows[99].id : null }
 }
 
-export function listProjects(db: Database, readableIds?: readonly string[]) {
+export function listProjects(db: Database, readableIds?: readonly string[], includeLocal = false) {
   return db.select({
     ...projectStatus,
-    role: projects.role, parentId: projects.parentId, subBotKind: projects.subBotKind,
-    coordinatorEngine: projects.coordinatorEngine,
+    role: projects.role,
+    ...(includeLocal && { parentId: projects.parentId, subBotKind: projects.subBotKind,
+      coordinatorEngine: projects.coordinatorEngine,
+      pendingSubBotReplies: sql<boolean>`projects.parent_id IS NULL AND projects.role = 'project' AND EXISTS (
+        SELECT 1 FROM coordinator_turns JOIN messages ON messages.id = coordinator_turns.reply_id
+        WHERE coordinator_turns.project_id = projects.id AND coordinator_turns.status = 'completed'
+          AND ${subBotReply})`.mapWith(Boolean) }),
     latestMessage: sql<string | null>`(SELECT substr(text, 1, 160) FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`,
     latestAt: sql<number | null>`(SELECT created_at FROM messages
       WHERE project_id = projects.id ORDER BY id DESC LIMIT 1)`.mapWith(Number),
   }).from(projects).where(and(eq(projects.closed, false), readableIds && inArray(projects.id, readableIds)))
     .orderBy(sql`${projects.name} COLLATE NOCASE`, projects.id).all()
+    .map(({ parentId, subBotKind, coordinatorEngine, pendingSubBotReplies, ...row }) => ({
+      ...row, ...(parentId && { parentId, subBotKind, coordinatorEngine }),
+      ...(pendingSubBotReplies && { pendingSubBotReplies }),
+    }))
 }
 
 export function recordEngineUsage(db: Database,
@@ -96,12 +116,15 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
     if (includeLocal) {
       for (const row of tx.select().from(messageMeta)
         .where(inArray(messageMeta.messageId, rows.map(({ message }) => message.id))).all()) {
+        if (row.key === subBotReceiptKey) continue
         // A null-prototype record keeps a stored key such as "__proto__" an own property (CS-01).
         const entries: MetaRecord = meta.get(row.messageId) ?? Object.create(null)
         entries[row.key] = { value: JSON.parse(row.value), version: row.version }
         meta.set(row.messageId, entries)
       }
     }
+    const subBotReplies = includeLocal && before === undefined && after === undefined &&
+      !project.parentId && project.role === 'project' ? pendingSubBotReply(tx, project.id).limit(8).all() : []
     const recent = rows.map(({ message: { source, ...message }, coordinator, replyId, steps, turnSteps }) => {
       const visual = renders?.get(String(coordinator ?? message.id))
       // A reply carries its turn's steps; a user line whose turn ended without a reply carries them itself.
@@ -153,10 +176,11 @@ export function snapshot(db: Database, project: typeof projects.$inferSelect, be
       ...attachments.length && { attachments },
       ...rehearsal && { rehearsal },
       messages: recent,
+      ...subBotReplies.length && { subBotReplies },
       nextBefore: after === undefined && page.length > pageSize ? recent[0].id : null,
       ...(after !== undefined && { nextAfter: page.length > pageSize ? recent[pageSize - 1].id : null }),
-      workers: tx.select().from(workers).where(and(eq(workerOwner, project.id), active)).all()
-        .map(({ requestedChoice: _requestedChoice, ...worker }) => worker),
+      workers: tx.select().from(workers).where(and(eq(workerOwner, project.id), active))
+        .orderBy(sql`workers.rowid`).all().map(({ requestedChoice: _requestedChoice, ...worker }) => worker),
       approvals: tx.select().from(approvals).where(and(eq(approvals.projectId, project.id), pending)).all(),
     }
   })

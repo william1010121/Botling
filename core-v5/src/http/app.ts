@@ -89,7 +89,7 @@ export function createApp(db: Database, workers: WorkerManager, changes: Changes
     const principal = c.get('principal')
     const ids = principal.kind === 'remote'
       ? principal.grant.projectIds.filter((id) => canRead(principal, id)) : undefined
-    return c.json(listProjects(db, ids))
+    return c.json(listProjects(db, ids, c.env.transport === 'socket'))
   })
 
   app.post('/api/bots', async (c) => {

@@ -2,12 +2,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { type Command, type ResultOf, type SubagentRowView } from "../../contract";
-import { pilotComposerEngines, pilotId, type PilotInput, type PilotMessage, type PilotProject } from "../../contract/pilot";
+import { pilotComposerEngines, pilotId, type PilotInput, type PilotSnapshot, type PilotProject } from "../../contract/pilot";
 import { botName } from "../../core/projects";
+import { errorText } from "../../core/error-text";
 import { parseReply } from "../../core/reply";
 import { fail, isAnswer, ok, SQLITE_UNSAFE, statusError, trackOr, type Answer } from "./answer";
 import type { CommandHost } from "./commands";
-import type { BotTrack } from "./sync";
+import type { BotTrack, SyncHost } from "./sync";
 import { type HeadEngine } from "./views";
 
 type Host = Pick<CommandHost, "track" | "tracks" | "post" | "newId" | "refresh" | "refreshList" | "store" | "sync">;
@@ -100,9 +101,14 @@ export async function subBotCommand(cmd: SubBotCommand, host: Host): Promise<Ans
     : ok({ ownerBotId: result.result, agentIds: workerIds } as ResultOf<"agent.group">);
 }
 
-/** Only a newly landed coordinator reply can act. Imported rows, paged history, worker text and streaming drafts are inert. */
-export async function applySubBotTags(message: PilotMessage, parent: BotTrack, host: Host): Promise<void> {
-  if (!message.coordinatorMessageId || !/<(?:remove-)?sub-bot[\s>]/.test(message.text)) return;
+type Reply = NonNullable<PilotSnapshot["subBotReplies"]>[number];
+const claimed = z.object({ claimed: z.boolean() });
+
+/** The daemon claims a finalized coordinator reply once across window restarts. */
+async function applySubBotTags(message: Reply, parent: BotTrack, host: Host): Promise<void> {
+  if (!message.coordinatorMessageId || host.track(parent.botId) !== parent) return;
+  const receipt = await host.post({ type: "subBotReplyClaim", id: parent.botId, messageId: message.id });
+  if (!receipt.ok || !claimed.safeParse(receipt.value).data?.claimed) return;
   const tags = parseReply(message.text, []).requests.filter((tag) => tag.kind === "subBot" || tag.kind === "removeSubBot");
   for (const [index, tag] of tags.entries()) {
     if (host.track(parent.botId) !== parent) return;
@@ -140,4 +146,38 @@ export function childRow(child: BotTrack): SubagentRowView {
 export function subBotHead(project: PilotProject, chosen: { engine: HeadEngine; chosen: boolean }): HeadEngine {
   const saved = engine.safeParse(project.coordinatorEngine);
   return chosen.chosen || !saved.success ? chosen.engine : saved.data;
+}
+
+export function tellChildren(tracks: ReadonlyMap<string, BotTrack>, sync: SyncHost, served: boolean): void {
+  for (const parent of tracks.values()) parent.childRows = [];
+  for (const child of tracks.values()) {
+    const parent = child.project.parentId && tracks.get(child.project.parentId);
+    if (parent) parent.childRows.push(childRow(child));
+  }
+  if (served) for (const parent of tracks.values()) parent.tellRow(sync);
+}
+
+export class SubBotRequests {
+  private readonly commands = new Map<string, Promise<Answer>>();
+  private readonly replies = new WeakMap<BotTrack, Promise<void>>();
+
+  once(cmd: Command, generation: number, run: () => Promise<Answer>): Promise<Answer> {
+    if (cmd.type !== "subbot.discuss" && cmd.type !== "agent.move" && cmd.type !== "agent.group") return run();
+    const key = JSON.stringify([generation, cmd]);
+    const pending = this.commands.get(key);
+    if (pending) return pending;
+    const answer = run().finally(() => this.commands.delete(key));
+    this.commands.set(key, answer);
+    return answer;
+  }
+
+  apply(snapshot: PilotSnapshot, parent: BotTrack, host: Host, audit: (message: string) => void): void {
+    const replies = snapshot.subBotReplies;
+    if (!replies?.length || parent.project.parentId || (parent.project.role ?? "project") !== "project") return;
+    const last = this.replies.get(parent) ?? Promise.resolve();
+    const next = last.then(async () => {
+      for (const reply of replies) await applySubBotTags(reply, parent, host);
+    }).catch((error: unknown) => audit(`Core v5 sub-bot request failed: ${errorText(error)}`));
+    this.replies.set(parent, next);
+  }
 }
