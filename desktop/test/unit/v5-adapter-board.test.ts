@@ -584,5 +584,6 @@ it("reaps a card command left by a dead app when Board starts", async () => {
   writeFileSync(f.file, JSON.stringify([{ ...f.entry, core: 2_000_000_000 }]));
   boardComponents(f.root, f.shipped);
   await f.done;
+  expect(f.board.commands.runOf("card", f.command, f.root)?.status).toBe("failed");
   await vi.waitFor(() => expect(processAlive(f.entry.pgid)).toBe(false));
 });
