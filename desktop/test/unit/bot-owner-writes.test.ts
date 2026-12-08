@@ -1,6 +1,6 @@
 // M7-S60b (S59 review F1): the collection writes that callers made straight on another collaborator's field are named transitions on the
 // owner now: `BotSubagentRows.queueNote` -> `BotDelivery.queueNote`, `BotWorkers.endTaskHandoff` / `takeManagedHandback`,
-// `BotGuests.offerPicks` / `forgetPicks`, `BotGroup.dropPartner`, `BotSubagentRows.markDirty`. Each writes its one field and no other.
+// `BotGroup.dropPartner`, `BotSubagentRows.markDirty`. Each writes its one field and no other.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -81,16 +81,6 @@ describe("BotWorkers: endTaskHandoff and takeManagedHandback", () => {
 });
 
 describe("the other owners", () => {
-  it("BotGuests.offerPicks keeps the card's picks; forgetPicks takes back that card only", () => {
-    const g = make().guests;
-    g.offerPicks("m1", [{ goWith: "claude" }]); g.offerPicks("m2", [{ goWith: "codex" }]);
-    expect([...g.cardPicks.keys()]).toEqual(["m1", "m2"]);
-    g.offerPicks("m1", [{ oneMoreRound: true }]);
-    expect(g.cardPicks.get("m1")).toEqual([{ oneMoreRound: true }]);
-    g.forgetPicks("m1"); g.forgetPicks("never-there");
-    expect([...g.cardPicks.keys()]).toEqual(["m2"]);
-  });
-
   it("BotGroup.dropPartner forgets that engine's partner only", () => {
     const g = make().group;
     const claude = {} as Bot, codex = {} as Bot;

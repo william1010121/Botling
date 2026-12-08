@@ -136,12 +136,12 @@ describe("prompts: what each engine is told", () => {
 
   it("gives agy both app-managed delegation and, in a multi-engine bot, the peer handoff protocol", () => {
     const profile = { name: "Probe", role: "bot" as const, folder: "/fixture", memoryPath: ".bot/memory.md", job: null };
-    const heads = { engines: ["claude", "codex", "agy"] as const, handoffs: true, limits: { discussion: 2, review: 3, handoffs: 7 } };
+    const heads = { engines: ["claude", "codex", "agy"] as const, handoffs: true };
     const multi = botPrompts({ profile, engine: "agy", heads: { ...heads, engines: [...heads.engines] } });
     expect(multi.system).toContain("app_task_checkpoint");
     expect(multi.system).toContain("coordinator");
     expect(multi.system).toContain("<handoff to=");
-    expect(multi.system).toContain("7 hand-offs, 3 of them reviews and 2 discussion rounds");
+    expect(multi.system).not.toContain("Per user message at most");
     expect(multi.system).not.toContain("peer handoff tags are unavailable");
     expect(multi.headsRule).toContain("<handoff to=");
     const single = botPrompts({ profile, engine: "agy" });
@@ -159,22 +159,22 @@ describe("prompts: what each engine is told", () => {
     }
   });
 
-  it("tells every engine to respect the primary, peer scope, decisions and handoff budget", () => {
+  it("tells every engine to respect the primary, peer scope, decisions and handoff routing", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
-      const rule = headsRule({engines:["claude","codex","agy"],handoffs:true,limits:{discussion:1,review:4,handoffs:9}},engine);
+      const rule = headsRule({engines:["claude","codex","agy"],handoffs:true},engine);
       expect(rule).toContain("one primary recipient");
       expect(rule).toContain("authorized phase, exact scope");
       expect(rule).toContain("Never delegate a denied action");
       expect(rule).toContain('decision="QUESTION-MESSAGE-UUID"');
-      expect(rule).toContain("9 hand-offs, 4 of them reviews and 1 discussion rounds");
+      expect(rule).not.toContain("Per user message at most");
       expect(rule).not.toContain("Each user message reaches both");
-      expect(headsRule({handoffs:false,limits:DEFAULT_HEADS.limits},engine)).not.toContain('<handoff to=');
+      expect(headsRule({handoffs:false},engine)).not.toContain('<handoff to=');
     }
   });
 
   it("routes an explicit request for a peer engine through the handoff tag, not a subagent or CLI", () => {
     const profile = { name: "Probe", role: "bot" as const, folder: "/fixture", memoryPath: ".bot/memory.md", job: null };
-    const heads = { engines: ["claude", "agy"] as ("claude" | "agy")[], handoffs: true, limits: DEFAULT_HEADS.limits };
+    const heads = { engines: ["claude", "agy"] as ("claude" | "agy")[], handoffs: true };
     const system = botPrompts({ profile, engine: "claude", heads }).system;
     expect(system).toContain('<handoff to="agy" kind="task">');
     expect(system).toContain('When the user asks you to call, use or ask Antigravity, end your reply with <handoff to="agy"');

@@ -32,9 +32,9 @@ export const KINDS: Kind[] = [
 
 const HEADS: (HeadsSettings | null)[] = [
   null,
-  { handoffs: true, limits: { discussion: 3, review: 2, handoffs: 6 } },
-  { handoffs: false, engines: ["claude", "codex", "agy"], limits: { discussion: 1, review: 1, handoffs: 2 } },
-  { handoffs: true, engines: ["codex", "agy"], limits: { discussion: 2, review: 2, handoffs: 4 } },
+  { handoffs: true },
+  { handoffs: false, engines: ["claude", "codex", "agy"] },
+  { handoffs: true, engines: ["codex", "agy"] },
 ];
 
 type PluginEntry = SlotEntry & { plugin: string };

@@ -13,7 +13,7 @@ const WORKER_PATHS = /full absolute paths|full paths/;
 
 const ENGINES = ["claude", "codex", "agy"] as const;
 const KINDS = ["main", "manager", "bot", "sub"] as const;
-const heads = { handoffs: true, limits: { handoffs: 3, review: 2, discussion: 2 } };
+const heads = { handoffs: true };
 
 function render(engine: typeof ENGINES[number], kind: typeof KINDS[number], tree: string | null, h: typeof heads | null) {
   const role = kind === "sub" ? "bot" as const : kind;

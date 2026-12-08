@@ -87,7 +87,6 @@ export class BotGroup {
   private markSeen(ids: string[], head: Engine) { return this.host.recordsBook.markSeen(ids, head); }
   private identifyDecision(id: string) { return this.host.identifyDecision(id); }
   private decisionContext(ids: Set<string>) { return this.host.decisions.decisionContext(ids); }
-  private bumpUnread() { return this.host.bumpUnread(); }
   private headsChanged() { return this.host.views.headsChanged(); }
   private forgetReturnRoutes(handoffId?: string) { return this.host.workers.forgetReturnRoutes(handoffId); }
 
@@ -398,7 +397,7 @@ export class BotGroup {
     this.conduct(actions);
   }
 
-  /** Does what the conductor says: work for a head, lines and cards in the chat, the rounds line. */
+  /** Does what the conductor says: work for a head, lines in the chat and the rounds line. */
   conduct(actions: ConductorAction[]): void {
     if (this.options.primary) return this.options.primary.conduct(actions);
     for (const action of actions) {
@@ -421,13 +420,6 @@ export class BotGroup {
           const record: ChatRecord = { id: newId(), role: "divider", text: action.text, date: toSwiftDate() };
           this.add(record, { archive: !action.archive });
           if (action.archive) archiveLine(this.paths.archive, { ...record, text: action.archive });
-          break;
-        }
-        case "card": {
-          const record: ChatRecord = { id: newId(), role: "notice", text: action.text, date: toSwiftDate(), choices: action.choices.map((choice, index) => ({ label: choice.label, recommended: index === 0 })) };
-          this.host.guests.offerPicks(record.id, action.choices.map((choice) => choice.pick));
-          this.add(record);
-          this.bumpUnread();
           break;
         }
         case "progress":

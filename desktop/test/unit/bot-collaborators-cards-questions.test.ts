@@ -3,7 +3,6 @@ import { BotCards, type CardsHost } from "../../src/core/bot/cards";
 import type { BotContext } from "../../src/core/bot/context";
 import { BotQuestions, type QuestionsHost } from "../../src/core/bot/questions";
 import { BotRecords, type RecordsHost } from "../../src/core/bot/records";
-import { Conductor, readHeads } from "../../src/core/heads";
 import { parseReply } from "../../src/core/reply";
 import type { ChatRecord } from "../../src/core/store/records";
 import { fake } from "../helpers/typed-fakes";
@@ -62,10 +61,10 @@ describe("Cards, Records and Questions with collaborator hosts", () => {
     prompt.choices = parsed.choices ?? undefined;
     const host: QuestionsHost = {
       records: [prompt], head: null, problem: null, turn: null, shuttingDown: false, commandFolder: "/unused",
-      conductor: new Conductor(readHeads(undefined, "claude")), appQuestions: new Map(), appAnswers: new Map(), cardPicks: new Map(),
+      appQuestions: new Map(), appAnswers: new Map(),
       workers: { hostFacts() { throw new Error("No worker in this question"); } },
-      decisions: { resolveDecision: () => null }, guests: { forgetPicks() {} },
-      log: vi.fn(), add: vi.fn(), changed: vi.fn(), updated: vi.fn(), conduct: vi.fn(), tellHead: vi.fn(),
+      decisions: { resolveDecision: () => null },
+      log: vi.fn(), add: vi.fn(), changed: vi.fn(), updated: vi.fn(), tellHead: vi.fn(),
       line: (id) => id === prompt.id ? prompt : null,
       send: vi.fn<QuestionsHost["send"]>(() => ({ messageId: "reply", turnId: "turn" })),
     };

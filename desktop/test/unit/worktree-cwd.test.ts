@@ -3,7 +3,7 @@ import { botPrompts, codexWorkerInstructions } from "../../src/core/prompts";
 import { DevBuilds } from "../../builtin-plugins/botling.dev/src/desk";
 
 const FOLDER = "/p/repo", TREE = "/w/repo-fix";
-const heads = { handoffs: true, limits: { handoffs: 3, review: 2, discussion: 2 } };
+const heads = { handoffs: true };
 const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: FOLDER, memoryPath: ".bot/memory.md", job: role === "bot" ? "Read news" : null, instructions: "X" });
 
 // The bytes of every prompt without a worktree are hash-pinned by prompt-matrix.test.ts (tree "none"); what is checked here is the

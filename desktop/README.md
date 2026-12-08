@@ -310,7 +310,7 @@ three messages; `FAKE_CODEX_EXEC_LOG`, `FAKE_CODEX_EXEC_FAIL=1`, `FAKE_CODEX_EXE
 │   or CodexHead (agent/codex.ts): one `codex app-server` per bot (CodexSession = the protocol),    │
 │   a coordinator with app_handoff workers; codex-threads/<session> keeps the thread and workers   │
 │   two heads: the primary Bot + a partner Bot (partner-<engine>/), lines mirrored into one chat;  │
-│   heads.ts: hand-off tags, the Conductor (budgets, hand-backs, the limit card), notes            │
+│   heads.ts: hand-off tags, the Conductor (rounds, hand-backs and Stop), notes                │
 │ routines.ts (routines.cron + scheduled-routines.json, the 15 s clock)                            │
 │ components/ (library, commands after Allow, pins, pictures by token) · agent/monitors.ts         │
 │ ProcessLedger: ends heads a crashed core left · durable/ (atomic files, locks)  │

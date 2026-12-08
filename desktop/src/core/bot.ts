@@ -46,7 +46,7 @@ import type { CommandMonitor } from "./agent/monitors";
 // - A conversation has one storage owner and app-owned Claude/Codex/Antigravity peers.
 //   Each peer has its own process, turns, approvals and partner-<engine>/ files.
 //   A user message goes once to the selected primary; peer commentary never broadcasts work.
-//   Explicit handoff tags use the conductor's budgets and correlated return routes. A shared
+//   Explicit handoff tags use the conductor's correlated return routes. A shared
 //   decision retains one owner, and a pick on any copy is applied exactly once.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -128,9 +128,6 @@ export class Bot {
   set claimHold(v) { this.group.claimHold = v; }
   get pendingNote() { return this.delivery.pendingNote; }
   set pendingNote(v) { this.delivery.pendingNote = v; }
-  /** The conductor's cards waiting for a pick: what each button does. */
-  get cardPicks() { return this.guests.cardPicks; }
-  private set cardPicks(v) { this.guests.cardPicks = v; }
   get handoffDecisions() { return this.group.handoffDecisions; }
   private set handoffDecisions(v) { this.group.handoffDecisions = v; }
   get rounds() { return this.group.rounds; }

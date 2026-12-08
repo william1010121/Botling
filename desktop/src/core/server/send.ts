@@ -201,7 +201,7 @@ export class CoreSend {
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
       results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
       engine,
-      heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
+      heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
     }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, !!profile.workflow || claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);

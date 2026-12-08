@@ -118,14 +118,14 @@ describe("chat state for the Web/src page", () => {
     ];
     const heads = {
       engines: ["claude", "codex"] as ("claude" | "codex")[], answerWith: "both" as const, handoffsOn: true,
-      rounds: { kind: "review" as const, round: 1, limit: 2, text: "Review round 1 of 2" },
-      handoffs: [{ id: "H1", from: "claude" as const, to: "codex" as const, kind: "review" as const, task: "Check it", origin: null, round: 1, limit: 2, state: "running" as const, lines: [{ who: "claude" as const, text: "Check it" }] }],
+      rounds: { kind: "review" as const, round: 1, limit: 0, text: "Review round 1" },
+      handoffs: [{ id: "H1", from: "claude" as const, to: "codex" as const, kind: "review" as const, task: "Check it", origin: null, round: 1, limit: 0, state: "running" as const, lines: [{ who: "claude" as const, text: "Check it" }] }],
     };
     const runs = [{ turnId: "t3", messageId: "r3", live: [] }, { turnId: "t4", messageId: "r4", live: [] }];
     const { state, extras } = chatState(two, { botId: "B", messages, running: { turnId: "t3", messageId: "r3" }, live: [], runs, heads });
     expect(state.answerWith).toEqual({ options: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }], chosen: "claude" });
-    expect(state.rounds).toEqual({ text: "Review round 1 of 2", stop: "Stop now", kind: "review", round: 1, limit: 2 });
-    expect(state.handoffs).toEqual([{ id: "H1", from: "claude", to: "codex", fromName: "Claude", toName: "Codex", kind: "review", task: "Check it", origin: null, round: 1, limit: 2, state: "running", lines: [{ who: "claude", name: "Claude", text: "Check it" }] }]);
+    expect(state.rounds).toEqual({ text: "Review round 1", stop: "Stop now", kind: "review", round: 1, limit: 0 });
+    expect(state.handoffs).toEqual([{ id: "H1", from: "claude", to: "codex", fromName: "Claude", toName: "Codex", kind: "review", task: "Check it", origin: null, round: 1, limit: 0, state: "running", lines: [{ who: "claude", name: "Claude", text: "Check it" }] }]);
     expect(state.messages.map((m) => [m.id, m.speaker, m.sourceEngine])).toEqual([["u1", "to Codex", null], ["r1", "blog · Codex", "codex"], ["r2", "blog · Claude", "claude"], ["r3", "blog · Codex", "codex"]]);
     expect(state.messages[0]!.seen).toEqual([{ mark: "C", name: "Claude", seen: false, recipient: false }, { mark: "X", name: "Codex", seen: true, recipient: true }]);
     expect(state.messages[2]!.seen).toEqual([{ mark: "C", name: "Claude", seen: true }, { mark: "X", name: "Codex", seen: true }]);

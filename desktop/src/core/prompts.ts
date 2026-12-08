@@ -60,7 +60,7 @@ export function preferredLanguage(languages: string[]): AppLanguage {
   return "en";
 }
 
-export const DEFAULT_HEADS: HeadsSettings = { handoffs: true, limits: { discussion: 3, review: 2, handoffs: 6 } };
+export const DEFAULT_HEADS: HeadsSettings = { handoffs: true };
 
 /** The words of every app note are in prompt-arch/notes.ts (family N); the leads are re-exported for the code that tests for them. */
 export { APP_LEAD, TIDY_LEAD, WAKE_LEAD } from "./prompt-arch/notes";

@@ -3,7 +3,6 @@
 // The second constructor argument, the shared BotContext, is a stand-in with only the members the behavior reads.
 import { describe, expect, it } from "vitest";
 import { ContractError, type Event, type MessageView } from "../../src/contract";
-import { Conductor, readHeads } from "../../src/core/heads";
 import { BotContext } from "../../src/core/bot/context";
 import { BotCards } from "../../src/core/bot/cards";
 import { BotQuestions } from "../../src/core/bot/questions";
@@ -78,12 +77,11 @@ describe("BotQuestions over a QuestionsHost", () => {
     const changed: string[] = [];
     const host: QuestionsHost = {
       records, head: null, problem: null, turn: null, shuttingDown: false,
-      conductor: new Conductor(readHeads(undefined, "claude")), commandFolder: "/work",
-      appQuestions: new Map(), appAnswers: new Map(), cardPicks: new Map(),
+      commandFolder: "/work",
+      appQuestions: new Map(), appAnswers: new Map(),
       workers: { hostFacts() { throw new Error("not needed here"); } },
       decisions: { resolveDecision: () => null },
-      guests: { forgetPicks() {} },
-      log() {}, add() {}, updated() {}, conduct() {}, tellHead() {},
+      log() {}, add() {}, updated() {}, tellHead() {},
       changed(record) { changed.push(record.id); },
       line: (id) => records.find((record) => record.id === id) ?? null,
       send(text, opts) { sent.push({ text, replyTo: opts?.replyTo }); return { messageId: "m2", turnId: "t2" }; },

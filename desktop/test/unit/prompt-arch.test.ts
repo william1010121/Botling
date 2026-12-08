@@ -92,7 +92,7 @@ function makeMatrixCtx(opts: {
     language: "en",
     results: "artifactUnlessSensitive",
     engine: opts.engine,
-    heads: opts.withHeads ? { engines: ["claude", "codex"], handoffs: true, limits: { discussion: 2, review: 2, handoffs: 4 } } : null,
+    heads: opts.withHeads ? { engines: ["claude", "codex"], handoffs: true } : null,
     workingFolder: opts.kind === "projectHead" && opts.withHeads ? `/tmp/wt-${opts.suffix ?? "1"}` : null,
     parentName: opts.kind === "subBot" ? `Proj${opts.suffix ?? "1"}` : null,
     rules,

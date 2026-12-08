@@ -37,7 +37,6 @@ const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
   siteToolsFolder: "/data/browser-tools",
 };
 
-const DEFAULT_HEADS_LIMITS = { discussion: 3, review: 2, handoffs: 6 };
 interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
@@ -45,9 +44,9 @@ function context(name: string, options: Options = {}) {
 
   const profile = { name: options.name ?? (k.maintainer ? "Maintainer" : k.name), role: k.role, folder: options.folder ?? k.folder, memoryPath: k.memoryPath, job: options.job !== undefined ? options.job : k.job, instructions: options.instructions !== undefined ? options.instructions : "Prefer small diffs.", ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}) };
   const heads: HeadsSettings | undefined = options.heads === true
-    ? { handoffs: true, engines: ["claude", "codex"], limits: DEFAULT_HEADS_LIMITS }
+    ? { handoffs: true, engines: ["claude", "codex"] }
     : Array.isArray(options.heads)
-      ? { handoffs: true, engines: options.heads, limits: DEFAULT_HEADS_LIMITS }
+      ? { handoffs: true, engines: options.heads }
       : options.heads || undefined;
   const input: NormalInput = normalize({
     profile, engine, parentName: k.parent ? "botling" : null,
@@ -932,14 +931,14 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     const withClaude = textOf("manager", { engine: "codex", heads: ["claude", "codex"] });
     expect(section("engine", withClaude)).toContain(`<handoff to="claude">`);
     expect(section("work", withClaude)).toContain("<handoff");
-    const withOmittedEngines = textOf("manager", { engine: "codex", heads: { handoffs: true, limits: DEFAULT_HEADS_LIMITS } });
+    const withOmittedEngines = textOf("manager", { engine: "codex", heads: { handoffs: true } });
     expect(section("engine", withOmittedEngines)).toContain(`<handoff to="claude">`);
     expect(section("work", withOmittedEngines)).toContain("<handoff");
     const withAgyOnly = textOf("manager", { engine: "codex", heads: ["codex", "agy"] });
     expect(section("engine", withAgyOnly)).not.toContain(`<handoff to="claude">`);
     expect(section("work", withAgyOnly)).toContain("<handoff");
     // M4a: handoffs: false suppresses <handoff> even when Claude is a configured peer.
-    const codexHandoffsOff = textOf("manager", { engine: "codex", heads: { handoffs: false, engines: ["codex", "claude"], limits: DEFAULT_HEADS_LIMITS } });
+    const codexHandoffsOff = textOf("manager", { engine: "codex", heads: { handoffs: false, engines: ["codex", "claude"] } });
     expect(section("engine", codexHandoffsOff)).not.toContain("<handoff");
     expect(section("work", codexHandoffsOff)).not.toContain("<handoff");
 
@@ -998,7 +997,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("engine", twoHead)).toContain("peer handoffs use the <handoff> protocol in <work>");
     expect(section("engine", twoHead)).not.toContain("peer handoff tags are unavailable");
     expect(section("work", twoHead)).toContain("<handoff");
-    const agyHandoffsOff = textOf("manager", { engine: "agy", heads: { handoffs: false, engines: ["claude", "agy"], limits: DEFAULT_HEADS_LIMITS } });
+    const agyHandoffsOff = textOf("manager", { engine: "agy", heads: { handoffs: false, engines: ["claude", "agy"] } });
     expect(section("engine", agyHandoffsOff)).not.toContain("<handoff");
     expect(section("engine", agyHandoffsOff)).toContain("peer handoff tags are unavailable");
     expect(section("work", agyHandoffsOff)).not.toContain("<handoff");

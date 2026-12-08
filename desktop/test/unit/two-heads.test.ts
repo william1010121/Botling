@@ -224,11 +224,11 @@ describe("two heads in one chat", () => {
       ["bot", "codex", "Did it: Check the diff"],
       ["bot", "claude", "Done: Did it: Check the diff"],
     ]);
-    expect(codexInputs(dir).at(-1)).toContain("(App: Claude, this bot's other head, asks you to review this (hand-off 1 of 6 for the user's latest message):\nCheck the diff\n\nDo it, then reply with the result; the app gives your reply back to Claude.)");
+    expect(codexInputs(dir).at(-1)).toContain("(App: Claude, this bot's other head, asks you to review this:\nCheck the diff\n\nDo it, then reply with the result; the app gives your reply back to Claude.)");
     const heads = (await c.chat()).heads;
     expect(heads).toMatchObject({ answerWith: "claude", rounds: null });
-    expect(heads.handoffs).toMatchObject([{ from: "claude", to: "codex", kind: "review", task: "Check the diff", round: 1, limit: 2, state: "done", lines: [{ who: "claude" }, { who: "codex" }, { who: "claude" }] }]);
-    expect(c.of("heads.updated").some((e) => (e.event as any).heads?.rounds?.text === "Review round 1 of 2")).toBe(true);
+    expect(heads.handoffs).toMatchObject([{ from: "claude", to: "codex", kind: "review", task: "Check the diff", round: 1, limit: 0, state: "done", lines: [{ who: "claude" }, { who: "codex" }, { who: "claude" }] }]);
+    expect(c.of("heads.updated").some((e) => (e.event as any).heads?.rounds?.text === "Review round 1")).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "main", "bot.json"), "utf8")).heads.answerWith).toBe("claude");
   });
 
@@ -318,20 +318,31 @@ describe("two heads in one chat", () => {
     expect(codexInputs(dir).at(-1)).toContain("(App: Now carry on with what you were doing before the user's message, where you left off.)");
   });
 
-  it("at the hand-off budget a card asks; One more round lets it go on", async () => {
+  it("hands off again without a card past a saved hand-off limit", async () => {
     const dir = tempDir("heads");
     mkdirSync(join(dir, "main"), { recursive: true });
-    writeFileSync(join(dir, "main", "bot.json"), JSON.stringify({ engine: "claude", heads: { engines: ["claude", "codex"], answerWith: "claude", limits: { handoffs: 1 } } }));
+    writeFileSync(join(dir, "main", "bot.json"), JSON.stringify({
+      engine: "claude",
+      heads: { engines: ["claude", "codex"], answerWith: "claude", limits: { handoffs: 1 } },
+    }));
     const c = core(dir);
     await c.call({ type: "chat.send", botId: MAIN, text: `/say Part one. <handoff to="codex">/handoff:claude part three</handoff>` });
-    const card = await until(async () => (await c.chat()).messages.find((m: any) => m.role === "notice" && m.choices), { timeout: 10_000 });
-    expect(card.text).toBe("1 hand-offs for this message: the limit.\n\nClaude: Part one.\nCodex: Over to you.");
-    expect(card.choices.map((choice: any) => choice.label)).toEqual(["Go with Claude's", "Go with Codex's", "One more round"]);
-    await until(async () => !(await bots(c))[0].working, { timeout: 10_000 });
-    expect(await c.call({ type: "chat.choose", botId: MAIN, messageId: card.id, index: 2 })).toEqual({ accepted: true });
     const done = await until(async () => (await c.chat()).messages.find((m: any) => m.engine === "claude" && m.text === "Did it: part three"), { timeout: 10_000 });
     expect(done).toBeTruthy();
-    expect((await c.chat()).heads.handoffs.map((h: any) => [h.from, h.to, h.round, h.limit])).toEqual([["claude", "codex", 1, 1], ["codex", "claude", 2, 2]]);
+    const chat = await c.chat();
+    expect(chat.messages).not.toContainEqual(expect.objectContaining({ role: "notice", choices: expect.any(Array) }));
+    expect(chat.heads.handoffs.map((h: any) => [h.from, h.to, h.round, h.limit])).toEqual([["claude", "codex", 1, 0], ["codex", "claude", 2, 0]]);
+  });
+
+  it("offers Stop now while a temporary peer has work in a single-head chat", async () => {
+    const c = core(tempDir("heads"));
+    await c.call({ type: "chat.send", botId: MAIN, text: `/say On it. <handoff to="codex">/slow check the tests</handoff>` });
+    await until(() => c.of("turn.steps").some((e) => JSON.stringify(e.event).includes("working on it 1")), { timeout: 10_000 });
+    expect((await c.chat()).heads).toMatchObject({ engines: ["claude"], rounds: { text: "Hand-off 1", limit: 0 } });
+    expect(await c.call({ type: "rounds.stop", botId: MAIN })).toEqual({ stopped: true });
+    const stopped = await c.chat();
+    expect(stopped.heads).toBeNull();
+    expect(stopped.messages).toContainEqual(expect.objectContaining({ role: "divider", text: "Stopped by you" }));
   });
 
   it("a question handed over with decision= shows as the same decision; a pick on either copy goes once, to the head that asked", async () => {

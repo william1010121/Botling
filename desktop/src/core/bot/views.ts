@@ -193,15 +193,16 @@ export class BotViews {
   /** The two-head parts of the chat: who new messages go to, the rounds line and the hand-offs. */
   headsView(): HeadsView | null {
     const heads = this.headsSettings;
-    if (!hasTwo(heads)) return null;
+    if (!hasTwo(heads) && !this.rounds) return null;
+    // The wire views still require a numeric limit. Zero represents unlimited rounds.
     return {
       engines: heads.engines,
       answerWith: resolvePrimary(heads, this.appPrimary()),
       handoffsOn: heads.handoffs,
-      rounds: this.rounds ? { kind: this.rounds.kind, round: this.rounds.round, limit: this.rounds.limit, text: roundsText(this.rounds) } : null,
+      rounds: this.rounds ? { kind: this.rounds.kind, round: this.rounds.round, limit: 0, text: roundsText(this.rounds) } : null,
       handoffs: this.conductor.records.slice(-12).map((record) => ({
         id: record.id, from: record.from, to: record.to, kind: record.kind, task: clip(firstLine(record.task), 400) ?? "",
-        origin: clip(record.origin, 400), round: record.round, limit: record.limit, state: record.state,
+        origin: clip(record.origin, 400), round: record.round, limit: 0, state: record.state,
         lines: record.lines.slice(-20).map((line) => ({ who: line.who, text: clip(line.text, 2_000) ?? "" })),
       })),
     };

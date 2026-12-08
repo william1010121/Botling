@@ -73,7 +73,7 @@ describe("Alerts", () => {
   it("draws the core swap, the problem and the rounds line, and Stop now asks the core to stop the rounds", async () => {
     const client = fakeClient();
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
-    const chat = { botId: BOT, messages: [], running: null, live: [], heads: { rounds: { text: "Review round 1 of 2" } } } as unknown as WorkspaceView["chat"];
+    const chat = { botId: BOT, messages: [], running: null, live: [], heads: { rounds: { text: "Review round 1" } } } as unknown as WorkspaceView["chat"];
     const view: WorkspaceView = { ...defaults, coreSwap: "draining" };
     const host = document.createElement("div");
     document.body.append(host);
@@ -83,7 +83,7 @@ describe("Alerts", () => {
     await act(async () => root.render(createElement(Alerts, { client, view, bot: { ...bot, problem: "Offline" }, chat, fail: () => {} })));
     expect(host.querySelector(".core-swap")?.getAttribute("data-phase")).toBe("draining");
     expect(host.querySelector(".banner")?.textContent).toBe("Offline");
-    expect(host.querySelector(".rounds-bar span")?.textContent).toBe("Review round 1 of 2");
+    expect(host.querySelector(".rounds-bar span")?.textContent).toBe("Review round 1");
     await act(async () => { host.querySelector<HTMLButtonElement>(".rounds-bar button")!.click(); });
     expect(client.request).toHaveBeenCalledWith({ type: "rounds.stop", botId: BOT });
   });
