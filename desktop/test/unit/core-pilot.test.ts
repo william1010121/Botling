@@ -136,10 +136,14 @@ it("starts the adapter's packaged local daemon with the approved watch map and s
   }), expect.any(Function));
 });
 
-it("reports a managed daemon's safe startup reason in the first offline snapshot and the audit log", async () => {
+async function useRealSidecar() {
   const { startSidecar: actual } = await vi.importActual<typeof import("../../src/main-v3/pilot/sidecar")>(
     "../../src/main-v3/pilot/sidecar");
   vi.mocked(startSidecar).mockImplementation(actual);
+}
+
+it("reports a managed daemon's safe startup reason in the first offline snapshot and the audit log", async () => {
+  await useRealSidecar();
   const dataDir = directory();
   const fixture = join(dataDir, "src");
   mkdirSync(fixture);
@@ -147,17 +151,19 @@ it("reports a managed daemon's safe startup reason in the first offline snapshot
   const warning = "Core v5 watch skipped for alpha: workspace is unavailable or not a directory";
   const secret = "private exception text";
   writeFileSync(join(fixture, "daemon.ts"), [
-    `console.error(${JSON.stringify(warning)})`,
-    `console.error(${JSON.stringify(`Botling core command failed: "${reason}"`)})`,
-    `console.error(${JSON.stringify(`Botling core command failed: "${secret}"`)})`,
-    `console.error(${JSON.stringify(`Core v5 watch skipped for alpha: ${secret}`)})`,
-    "process.exitCode = 1",
+    "export function runCli() {",
+    `  console.error(${JSON.stringify(warning)})`,
+    `  console.error(${JSON.stringify(`Botling core command failed: "${reason}"`)})`,
+    `  console.error(${JSON.stringify(`Botling core command failed: "${secret}"`)})`,
+    `  console.error(${JSON.stringify(`Core v5 watch skipped for alpha: ${secret}`)})`,
+    "  process.exitCode = 1",
+    "}",
   ].join("\n"));
   const audit = vi.fn();
   const subscribe = vi.spyOn(PilotSocket.prototype, "subscribe");
   cleanups.push(() => { subscribe.mockRestore(); });
   const client = createV5CoreClient({
-    dataDir, out: join(dataDir, "out"), audit, onEvent: vi.fn(),
+    dataDir, out: resolve("out"), audit, onEvent: vi.fn(),
     env: { BOTLING_CORE_V5_ROOT: dataDir, BOTLING_CORE_V5_NODE: process.execPath },
   });
   cleanups.push(() => client.stop());
@@ -1035,6 +1041,7 @@ if (import.meta.main) runCli();
 `;
 
 it("boots the adapter's sidecar with the Note extension and never reads its Notes from an SSH view", async () => {
+  await useRealSidecar();
   const root = directory();
   const settings = pilotDirs(join(root, "profile"));
   const fakeCore = join(root, "core");
@@ -1052,7 +1059,10 @@ it("boots the adapter's sidecar with the Note extension and never reads its Note
   const connection = sidecarConnection({
     env: { BOTLING_CORE_V5_ROOT: fakeCore, BOTLING_CORE_V5_DATA_DIR: join(root, "profile"), BOTLING_CORE_V5_NODE: process.execPath },
     out: resolve("out"), dataDir: root, audit() {},
-  })((event) => { if (event.type === "ready") ready.resolve(); });
+  })((event) => {
+    if (event.type === "ready") ready.resolve();
+    if (event.type === "offline" && event.reason) ready.reject(new Error(event.reason));
+  });
   cleanups.push(connection.close);
   connection.connect();
   await ready.promise;

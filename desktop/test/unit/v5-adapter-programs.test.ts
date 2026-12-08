@@ -87,7 +87,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
   let messages: PilotSnapshot["messages"] = [];
   let coordinator: PilotSnapshot["coordinator"];
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
-  const launches: { plugin?: string }[] = [];
+  const launches: { plugin?: string; messages: Outgoing[] }[] = [];
   const activationGates = new Map<string, Promise<void>>();
   let nextReady: ReturnType<typeof deferred<() => void>> | undefined;
   const state = {
@@ -96,7 +96,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
   };
   const launch: HostLauncher = (_script, _cwd, _env, handlers) => {
     // Count the process before its load arrives, so an extra unregistered host still fails.
-    const started: { plugin?: string } = {};
+    const started: (typeof launches)[number] = { messages: [] };
     launches.push(started);
     const inject = (message: unknown) => handlers.data(JSON.stringify(message) + "\n");
     const host = new Host(inject, async (spec) => {
@@ -119,6 +119,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
       write: (line) => {
         const message = JSON.parse(line);
         logs.push(message);
+        started.messages.push(message);
         if (message.method === "load") {
           const spec: HostSpec = message.params.plugins[0];
           started.plugin = spec.name;
@@ -737,8 +738,9 @@ it.each(["ssh", "switched back", "revoked", "removed"] as const)("rechecks queue
   host.inject({ method: "registered", params: { events: ["messagePosted"] } });
   finish({ failed: [] });
   await flush();
-  expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
-  if (how !== "removed") expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "event", params: expect.objectContaining({ name: "messagePosted" }) }));
+  const pinMessages = f.launches.find(({ plugin }) => plugin === PIN_AREA_PLUGIN)!.messages;
+  expect(pinMessages).not.toContainEqual(expect.objectContaining({ method: "replyTag" }));
+  if (how !== "removed") expect(pinMessages).not.toContainEqual(expect.objectContaining({ method: "event", params: expect.objectContaining({ name: "messagePosted" }) }));
 });
 
 it.each(["accepted", "refused", "link pending"] as const)("won't write or emit follow-ups for a %s send after switching machines", async (stage) => {

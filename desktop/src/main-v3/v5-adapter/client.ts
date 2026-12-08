@@ -239,7 +239,9 @@ export class V5CoreClient implements CoreClientLike {
       const owner = cmd.type === "plugins.command" && cmd.name === undefined ? this.compat?.owner(cmd.id) : null;
       const program = cmd.type === "plugins.call" || cmd.type === "plugins.command"
         ? await this.programs?.call(owner ? { ...cmd, name: owner } : cmd, via?.plugin) : null;
-      answer = program ?? await this.board?.request(cmd) ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));
+      const board = program ? null : this.board?.request(cmd);
+      answer = program ?? (board ? await board : null)
+        ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));
     } catch (error) {
       const wire = (error as { wire?: WireError }).wire;
       answer = { ok: false, error: wire ?? { code: "core_unavailable", message: errorText(error).slice(0, 2_000) } };

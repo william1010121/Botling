@@ -239,8 +239,8 @@ test('v3 backup imports Swift dates and legacy IDs, catches up once in its zone,
   cleanups.push(close)
   const service = new Routines(db, () => {}, { cwd: root, coordinator: { engine: 'mock', schedule() {} } })
   cleanups.push(() => service.close())
-  service.tick(now + 1)
-  service.tick(now + 1)
+  service.tick(Date.now())
+  service.tick(Date.now())
   expect(service.list(projectId).routines).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: 'once', timezone: 'Asia/Taipei', status: 'fired' }),
     expect.objectContaining({ id: 'claimed', sourceId: 'claimed', status: 'delivery_uncertain' }),

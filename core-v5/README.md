@@ -186,9 +186,9 @@ The command rekeys `view:`, `margin:`, and the pending-margin index through the
 selected bot IDs. It exclusively creates `v5-adapter/plugin-data/botling.note/storage.json`;
 an existing file causes refusal to preserve the profile's current Notes.
 
-The desktop extension preserves frozen card pictures and leaves live card commands
-unavailable until the Board bridge supplies the Note card handlers. Paste or drop
-image bytes to add them to the Note. Existing absolute image links are kept as written.
+The desktop extension preserves frozen card pictures. The v5 adapter uses the Board
+library and the desktop ApprovalSheet for live Note cards. Paste or drop image bytes
+to add them to the Note. Existing absolute image links are kept as written.
 
 ## Desktop M2 pilot
 
