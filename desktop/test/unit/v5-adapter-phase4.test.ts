@@ -569,3 +569,10 @@ it.each(["before", "after"] as const)("rechecks web source approval %s reading",
   if (when === "after") approval.mockReturnValueOnce(hash);
   try { expect(f.compat.panel(f.name, f.view)).toMatchObject({ ok: false }); } finally { approval.mockRestore(); }
 });
+
+it("refuses stylesheet bytes when approval changes during the checked read", () => {
+  const f = installedStyleFixture();
+  f.approve();
+  const approval = vi.spyOn(f.installed, "approved").mockReturnValue(false).mockReturnValueOnce(true);
+  try { expect(f.compat.file(f.name, "theme.css")).toBeNull(); } finally { approval.mockRestore(); }
+});

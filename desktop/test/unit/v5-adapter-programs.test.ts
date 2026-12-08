@@ -1186,3 +1186,14 @@ it("refuses hard-linked installed storage.json before launching the host", async
   await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("storage") } });
   expect(f.hosts.has(name)).toBe(false);
 });
+
+it("retires a running host on a direct tier-none grant and clears its marked tabs", async () => {
+  const { f, name, host } = await approvedProgram();
+  const grant = { ...installGrant(f, name), tier: "none" as const, reads: [], requests: [] };
+  await expect(f.client.request({ ...grant, reads: ["unexpected"] })).resolves.toMatchObject({ ok: false });
+  expect(f.installed.approved(name)).toBe(true);
+  await expect(f.client.request(grant)).resolves.toMatchObject({ ok: true });
+  expect(host.terminate).toHaveBeenCalledTimes(1);
+  await expect(f.client.request(installGrant(f, name))).resolves.toMatchObject({ ok: true });
+  expect((await f.client.call({ type: "plugins.list" })).mainTabs?.find((tab) => tab.plugin === name)?.bots).toEqual([]);
+});
