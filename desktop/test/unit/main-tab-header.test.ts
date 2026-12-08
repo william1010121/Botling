@@ -27,11 +27,12 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 async function render(botId: string, extra: Partial<WorkspaceView> = {}, whiteboard = false) {
   // The whiteboard off unless asked, as after picking Chat: this test is about the plugin tabs.
   localStorage.setItem("botling.mainWhiteboard", whiteboard ? "1" : "0");
-  const defaults = new WorkspaceStore(async () => { throw Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   let view: WorkspaceView = { ...defaults, ready: true, bots: [bot(MAIN, "main", "Main bot"), bot(PROJECT, "manager", "Site")], settings: settingsView({}), plugins, chat: { botId, messages: [], running: null, live: [] }, ...extra };
   const listeners = new Set<() => void>();
   const subscribe = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); };
-  const store = { getView: () => view, getChatView: () => view, subscribe, subscribeChat: subscribe } as unknown as WorkspaceStore;
+  const store = { getView: () => view, getChatView: () => view, subscribe, subscribeChat: subscribe, chatPane: () => backingStore.chatPane() } as unknown as WorkspaceStore;
   const requests: any[] = [];
   const client = { request: vi.fn(async (command: any) => { requests.push(command); return command.type === "plugins.panel" ? { title: "Wall", source: "", settings: {} } : command.type === "card.page" ? { url: "botling-card://page/t" } : command.type === "storage.list" ? { items: [], artifacts: null } : command.type === "plugins.list" ? { plugins: [] } : { specs: [] }; }), onEvent: () => () => {} } as unknown as Client;
   const host = document.createElement("div");

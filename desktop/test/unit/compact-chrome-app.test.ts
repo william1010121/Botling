@@ -27,11 +27,12 @@ let lastRequest: ReturnType<typeof vi.fn> = vi.fn();
 let setView: (change: Partial<WorkspaceView>) => Promise<void> = async () => {};
 async function page(settings: SettingsView, { bots = [bot], botId = BOT, web, waiting }: { bots?: BotView[]; botId?: string; web?: WebChrome; waiting?: WorkspaceView["waiting"] } = {}): Promise<HTMLElement> {
   localStorage.setItem("botling.mainWhiteboard", "0");
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   let view: WorkspaceView = { ...defaults, ready: true, bots, settings, plugins: null, chat: { botId, messages: [], running: null, live: [] }, ...(waiting ? { waiting } : {}) };
   const listeners = new Set<() => void>();
   const store = { getView: () => view, getChatView: () => view, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+    subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() } as unknown as WorkspaceStore;
   setView = (change) => act(async () => { view = { ...view, ...change }; for (const listener of listeners) listener(); });
   // A bot's own settings page asks for `bot.settings`: refused here, so the page draws only its problem line (no engine rows to fake).
   lastRequest = vi.fn(async (command: { type: string }) => { if (command.type === "bot.settings") throw new Error("no bot settings in this test"); return { result: null, plugins: [], specs: [] }; });

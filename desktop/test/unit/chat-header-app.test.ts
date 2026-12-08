@@ -36,9 +36,10 @@ afterEach(async () => {
 
 async function page(web: boolean): Promise<HTMLElement> {
   localStorage.setItem("botling.mainWhiteboard", "0");
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({}), plugins: plugins(), chat: { botId: BOT, messages: [], running: null, live: [] } };
-  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() } as unknown as WorkspaceStore;
   const client = {
     request: vi.fn(async (command: any) => {
       if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
