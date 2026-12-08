@@ -219,3 +219,24 @@ it.each([{ pattern: "^(a+)+$" }, { patternProperties: { "^(a+)+$": {} } }])(
     expect(tabInputValidator(inputSchema)).not.toBeNull();
   },
 );
+
+it("checks a referenced definition under the own JSON key __proto__", () => {
+  const schema = {
+    type: "object",
+    properties: { page: { $ref: "#/$defs/__proto__" } },
+    $defs: { ["__proto__"]: { type: "string", pattern: "^safe$" } },
+  };
+  expect(tabInputValidator(schema)).toBeNull();
+});
+
+it("allows pattern as a property or definition name", () => {
+  const validator = tabInputValidator({
+    type: "object",
+    properties: { pattern: { type: "string" }, page: { $ref: "#/$defs/pattern" } },
+    required: ["pattern", "page"],
+    $defs: { pattern: { type: "string" } },
+    definitions: { patternProperties: { type: "number" } },
+  });
+  expect(validator?.safeParse({ pattern: "text", page: "index" }).success).toBe(true);
+  expect(validator?.safeParse({ pattern: 123, page: "index" }).success).toBe(false);
+});

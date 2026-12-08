@@ -14,6 +14,7 @@ const OWNER = "7A7A0000-0000-4000-8000-000000000001";
 const OTHER = "7A7A0000-0000-4000-8000-000000000002";
 const PLUGIN = "progress-tab";
 const source = { kind: "view", plugin: PLUGIN, view: "progress-tab.tab" } as const;
+const personalSource = { ...source, view: "progress-tab.personal" };
 
 async function openFixture() {
   const dir = tempDir("tab-bind");
@@ -25,10 +26,15 @@ async function openFixture() {
     ccb: {
       permissions: ["tools"], host: "host.mjs", web: "web.js",
       contributes: {
-        views: [{ id: source.view, title: "Progress", where: "mainTab", forRole: "marked", chat: "float",
-          bot: { default: "own", engine: "any", instructions: "instructions.md" } }],
-        tools: [{ name: "progress_overview", effect: "read", description: "Read progress", views: [source.view], workers: true,
-          inputSchema: { type: "object", properties: {}, additionalProperties: false } }],
+        views: [
+          { id: source.view, title: "Progress", where: "mainTab", forRole: "marked", chat: "float",
+            bot: { default: "own", engine: "any", instructions: "instructions.md" } },
+          { id: personalSource.view, title: "Personal", where: "mainTab", forRole: "marked", chat: "float" },
+        ],
+        tools: [["progress_overview", source.view], ["personal_overview", personalSource.view]].map(([name, view]) => ({
+          name, effect: "read", description: "Read progress", views: [view], workers: true,
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        })),
       },
     },
   };
@@ -49,10 +55,12 @@ async function openFixture() {
         sent.push(message);
         handlers.data(JSON.stringify(message) + "\n");
       }, async () => api => {
-        api.tools.handle("progress_overview", (args, ctx) => {
-          handled(args, ctx);
-          return { tabId: ctx.tabId, owner: ctx.owner };
-        });
+        for (const name of ["progress_overview", "personal_overview"]) {
+          api.tools.handle(name, (args, ctx) => {
+            handled(args, ctx);
+            return { tabId: ctx.tabId, owner: ctx.owner };
+          });
+        }
       });
       programs.push(program);
       queueMicrotask(() => handlers.data('{"method":"ready","params":{}}\n'));
@@ -150,6 +158,28 @@ describe("dedicated tab bot core and host binding", () => {
       mkdirSync(path);
       await expect(core.corePluginWorld.tabs.bind(bind("own"))).rejects.toThrow(/unsafe/);
       expect(core.corePluginWorld.tabs.list(OWNER)).toEqual([]);
+    } finally { await core.shutdown(); }
+  });
+
+  it("offers a former dedicated bot only the tools of its own bound tab", async () => {
+    const { core, handled } = await openFixture();
+    try {
+      const tabs = core.corePluginWorld.tabs;
+      const home = await tabs.bind(bind("own"));
+      if (home.bot.mode !== "own") throw new Error("Expected dedicated tab bot");
+      const child = core.bots.get(home.bot.botId)!;
+      await tabs.bind(bind("owner"));
+      expect(child.profile.tab).toMatchObject({ owner: OWNER, tabId: home.id });
+
+      core.plugins.markedTabs.set(PLUGIN, personalSource.view, child.id, true);
+      const personal = await tabs.bind({ ...bind("owner", child.id), source: personalSource });
+      expect(tabs.tools.forBot(child.id).map(tool => tool.name)).toEqual(["tab_personal_overview"]);
+      expect(tabs.tools.forBot(OWNER).map(tool => tool.name)).toEqual(["tab_progress_overview"]);
+      expect(tabs.tools.forBot(OTHER)).toEqual([]);
+      await expect(child.botTool("tab_progress_overview", {}, "worker")).rejects.toThrow("unavailable");
+      expect(handled).not.toHaveBeenCalled();
+      await expect(child.botTool("tab_personal_overview", {}, "worker")).resolves.toEqual({ tabId: personal.id, owner: child.id });
+      expect(handled).toHaveBeenCalledOnce();
     } finally { await core.shutdown(); }
   });
 });

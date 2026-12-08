@@ -23,17 +23,29 @@ export const TabToolDeclaration = z.strictObject({
 export type TabBotDeclaration = z.infer<typeof TabBotDeclaration>;
 export type TabToolDeclaration = z.infer<typeof TabToolDeclaration>;
 
-// Reject schemas beyond the converter's supported dialect before they can reach an engine.
-export function tabInputValidator(schema: Record<string, unknown>): z.ZodType | null {
-  if (Buffer.byteLength(JSON.stringify(schema)) > 8 * 1024) return null;
-  const nodes: unknown[] = [schema];
-  const container = z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]);
+const NAMED_SCHEMAS = new Set(["properties", "$defs", "definitions"]);
+
+function hasRegexKeyword(schema: unknown): boolean {
+  const nodes: { value: unknown; names: boolean }[] = [{ value: schema, names: false }];
   while (nodes.length) {
-    const node = container.safeParse(nodes.pop());
-    if (!node.success) continue;
-    if (Object.hasOwn(node.data, "pattern") || Object.hasOwn(node.data, "patternProperties")) return null;
-    nodes.push(...Object.values(node.data));
+    const { value, names } = nodes.pop()!;
+    if (value === null || typeof value !== "object") continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (!names && (key === "pattern" || key === "patternProperties")) return true;
+      nodes.push({ value: child, names: !names && NAMED_SCHEMAS.has(key) });
+    }
   }
-  try { return z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]); }
+  return false;
+}
+
+// Inspect the same JSON that reaches the converter, including own keys such as __proto__.
+export function tabInputValidator(schema: Record<string, unknown>): z.ZodType | null {
+  try {
+    const json = JSON.stringify(schema);
+    if (Buffer.byteLength(json) > 8 * 1024) return null;
+    const normalized: Parameters<typeof z.fromJSONSchema>[0] = JSON.parse(json);
+    if (hasRegexKeyword(normalized)) return null;
+    return z.fromJSONSchema(normalized);
+  }
   catch { return null; }
 }
