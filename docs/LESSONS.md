@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-12-08T03:01+0800 (main at `b1bf889fa`. Window: `git log --all --since='2026-12-07T03:09+0800'` = 11 commits: 7 of the `v5-adapter` `html_render` bridge and its merges, and 4 of the previous retro's own lessons commits (`a34b777e2` to `74e73d33f`), which are not evidence. Base: main, the same deviation from §1 as the previous runs (the unmerged `bot/v3-lessons-2026-11-15` was not used). Remote logs: all 6 logs in the main checkout's `.bot/remote-test-logs/` changed in the window; `.bot/remote-test-logs-review/` has none. No file under `.bot/artifacts/` changed, so review verdicts come from the commit messages and `.bot/archive/2026-12.md` lines 13978–14131. Recorded: L-008 (day 8, same date), L-009 (day 6), L-010 (day 16, same date), L-011 (day 19), L-022 (day 15, same date). Not recorded: the 2 test failures of `20261207-200706-74897-a799b377.log` (in development, fixed in `4593e90c2` before review). Not verified: any test or typecheck of `b1bf889fa`; the Mac build of the bridge (the report says the external disk was not mounted); the nested-iframe behaviour in the real app. L-010's mechanical-guard proposal (2026-11-22), L-008's (2026-11-29) and L-011's (2026-11-19) are still undecided by the coordinator.)
+Last run: 2026-12-09T03:02+0800 (main at `57ea6a90e`. Window: `git log --all --since='2026-12-08T03:01+0800'`, commits up to `57ea6a90e`: the v5 gap, integration and third-party plugin branches, the unmerged `668f398f9`, the Antigravity wait fix, hand-off limit removal, tab bots, and 3 of the previous retro's own lessons commits (not evidence). Base: main, the same deviation from §1 as earlier runs (older unmerged lessons branches not used). Review verdicts come from `.bot/archive/2026-12.md` lines 14132–16077 and the commit messages; no review `.md` file changed in the window, and the probe and mutant files under `.bot/artifacts/v5-cutover/` and most remote logs were not read one by one. Recorded: L-002, L-005, L-007, L-008, L-010, L-011, L-012, L-014, L-022, L-029, L-031; new L-034. No promotion: no `open` lesson newly reached 3 days (L-012 and L-020 stay `open` for the reasons on their status lines). Not verified: any test or typecheck of `668f398f9`; the v5 app window by eye. The mechanical-guard proposals for L-008, L-010 and L-011 are still undecided by the coordinator.)
 
 ## What goes in
 
@@ -76,7 +76,7 @@ Three kinds of mistakes, one category per evidence line:
   let a bot redirect the requester's writes outside `<dest>`, copy outside files into the trusted `imported/` area,
   and reach `server.db`.
 - Tags: fs, import
-- Status: promoted → CS-17 for the read case only (all 5 dates of the lesson: 2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07; the read case, a file under a folder another party can change checked by path and then read by path, has 3 days: 2026-11-30, 2026-12-06, 2026-12-07). The write cases of 2026-11-15 and the stale-cache case of 2026-11-16 stay as evidence of this lesson and are not covered by CS-17. `8a3a29c70` (a 0700 and uid check of the Core v5 file cache) is a different mistake and is no longer counted here; it is recorded under L-010
+- Status: promoted → CS-17 for the read case only (all 5 dates of the lesson: 2026-11-15, 2026-11-16, 2026-11-30, 2026-12-06, 2026-12-07; the read case, a file under a folder another party can change checked by path and then read by path, has 3 days: 2026-11-30, 2026-12-06, 2026-12-07). The write cases of 2026-11-15 and the stale-cache case of 2026-11-16 stay as evidence of this lesson and are not covered by CS-17. `8a3a29c70` (a 0700 and uid check of the Core v5 file cache) is a different mistake and is no longer counted here; it is recorded under L-010. Seen after promotion on 1 day: 2026-12-08 (read case; 6 dates in all)
 - Evidence:
   - 2026-11-15 | rework | `M5-07a-review.md` M5 (dev:ino anchor taken without checking the opened file is at the checked path), L1 (symlink loop, unbounded recursion) | fix `86f6347f`
   - 2026-11-15 | rework | `M5-07b-review.md` R1a R1b (a symlinked staging folder or `<dest>/sub` sends writes outside `<dest>`) | fix `3ed7e622`
@@ -88,6 +88,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-30 | thin-check | (no review file) `.bot/remote-test-logs/20261130-011549-91122-b50661de.log` lines 4728–4734 (fix-round batch on `bab05cab9`): R1 (regular-file check removed) and R6 were killed, but R2 (re-resolve error ignored), R3 (path/dev:ino re-check removed) and R5 (reads the path again, not the open file) survived with all 7 tests passing; no later commit on main probes R2, R3 or R5 (`git log bab05cab9..main` on `build-report.ts` and `report-build.test.ts`) | no fix found
   - 2026-12-06 | rework | (no review file; commit message `17e5e6335`, Phase 2B review findings) the plugins bridge read plugin manifests with `JSON.parse(readFileSync(path))` after a path check; it now requires a real folder (lstat), opens `package.json` with `O_NOFOLLOW` and checks and reads through the same fd | fix `17e5e6335`, merge `89e5a3b7f`; the Gemini review of 2026-12-06 22:44 named it (archive line 13857: a symlinked directory and `O_NOFOLLOW`)
   - 2026-12-07 | rework | (no review file; commit message `4baf9846e`, Phase 4 review fixes) `openInside` for v3 web files opened a FIFO without `O_NONBLOCK` (it could block) and did not re-check the folders on the way after the open; it now opens with `O_NONBLOCK` and checks every folder, the plugin folder's real path and the open node before a byte is read | fix `4baf9846e`, merge `927c56147`; the review of 2026-12-07 00:41 named it (archive line 13939: `O_NONBLOCK` and re-checking the folders on the way by dev:ino after the open, against a swap)
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` line 15010) third-party plugin files in the v5 adapter were checked by path and then read again by the same path (read from the code, not reproduced) | fix `eb4b65991`, merge `bb6f85d5d`
 
 ## L-003 · Look up keys that come from data with `Object.hasOwn`
 - Rule: before `obj[key]` with a key from a peer, device, plugin, row or file, check `Object.hasOwn(obj, key)`, or use
@@ -121,7 +122,7 @@ Three kinds of mistakes, one category per evidence line:
   the origin's queue; a 64 KiB chunk with a long path did not fit the bulk lane; a 500 MiB limit was checked against a
   2 GiB constant.
 - Tags: wire
-- Status: proposed → CS-10 (days 4: 2026-11-15, 2026-11-18, 2026-11-27, 2026-12-06)
+- Status: proposed → CS-10 (days 5: 2026-11-15, 2026-11-18, 2026-11-27, 2026-12-06, 2026-12-08)
 - Evidence:
   - 2026-11-15 | rework | `M5-01-review.md` F1 (a schema-valid call-in can be larger than one frame) | fix `0d52c396`, merge `55c6cd6e`
   - 2026-11-15 | thin-check | `M5-07b-review.md` R3 (a 64 KiB chunk with a path over ~870 bytes does not fit the direct bulk lane; the wire test used a 4-byte payload) | fix `3ed7e622`
@@ -129,6 +130,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | thin-check | (no review file; commit message) `chat.feedback` carried a full-size PNG (about 410 KB), past `FRAME_LIMIT`; `FeLink.send` refused to encode it and the item blocked its queue for ever, with every later message to that bot | fix `0a766178`
   - 2026-11-27 | thin-check | `20261127-020455-36110-5bf8aa53.log` (the purported largest legal chat.send had 102,400 characters and failed schema validation before the frame check; the corrected probe sends the 100,000-character maximum) | fix `1b77ad35c`
   - 2026-12-06 | thin-check | (no review file; coordinator archive `.bot/archive/2026-12.md` lines 12208–12220 and 12668–12678) Phase B review: five CS-10 quota and byte-limit probes missing; 8A review B2: `framePin.text` was limited to 1,024 characters, which in Chinese passes the core's 2,048-byte JSON limit, so a byte check, a front-end message and two boundary tests were added | fix `b7412f8ee`, merge `c82c60d42`; fix `155a558bc`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 14390, 14526) the Pin Area text added to a send used up the message's character quota, so a normal message could be refused; a Note side question with a 4,000-character quote and a 4,000-character question was refused | fixes `48d6a8b6e`, `45a4b73c1`, merge `57c6aa5d8`
 
 ## L-006 · An id from outside passes a strict pattern before it becomes a path part
 - Rule: test `/^[A-Za-z0-9_-]{1,64}$/` (or a stricter id type) before building a path from an outside id; `.` and
@@ -147,13 +149,15 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a double tap sent two grants per machine; after the first fix, Done → Review re-ticked the old tier and sent
   a second grant at a different tier; a duplicate `slot conflict` notified the caller twice.
 - Tags: ui, wire
-- Status: proposed → CS-11 (days 4: 2026-11-15, 2026-11-16, 2026-11-26, 2026-12-04)
+- Status: proposed → CS-11 (days 6: 2026-11-15, 2026-11-16, 2026-11-26, 2026-12-04, 2026-12-08, 2026-12-09)
 - Evidence:
   - 2026-11-15 | rework | `M5-14b-review.md` F2, then re-review R1 (the F2 fix `291f0d84` still resent after Done → Review) | fix `b8f48dda`, merge `bb212ac7`
   - 2026-11-15 | rework | `M5-04a-review.md` re-review N1 (a duplicate slot conflict notifies twice; introduced by the F3 fix in `358dbdc6`) | fix in merge `e2f4ba62`
   - 2026-11-16 | thin-check | `plugins-ui-review.md` F1 (one Allow sent twice across Cancel → reopen; the in-flight key now lives in a ref, checked and set synchronously) | fix `b482790a`
   - 2026-11-26 | rework | native Claude lifecycle replay (once its UUID was consumed, a duplicate could enter the formal command queue; the fixture replays the consumed UUID across commands) | fix `861731d92`
   - 2026-12-04 | rework | (no review file; commit `67e91021b` diff and tests) a retry of the finish tool from the original caller, after a follow-up reopened the workflow, would have run the finish again; `Turn.workflowFinish` now makes the retry await the first finish and return its result; the "Late retry" call in `workflow-start.test.ts` line 579 drives it (the test at line 710, "excludes worker starts and shares the finish result while cancellation is pending", checks a different case: a retry during cancellation) | fix `67e91021b`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` line 14384) v5 plugin host: switching machines during a send left the text in the composer although Core had taken it, so pressing again sent it twice | fix `48d6a8b6e`, merge `57c6aa5d8`
+  - 2026-12-09 | rework | (no review file; `.bot/archive/2026-12.md` lines 15849–15850) tab bots: switching a tab between shared and dedicated made a new sub bot each time; a write whose confirmation step failed could be written again | fix `681112fd2`, merge `9fb823c32`
 
 ## L-008 · Check authority and state again at the moment of use
 - Rule: grants, code hashes, membership and cached state are checked where they are used: before each chunk, on a
@@ -163,7 +167,7 @@ Three kinds of mistakes, one category per evidence line:
   revoked module kept running, a removed requester kept receiving chunks, the window showed a stale grant, and a
   reload put a removed secret back.
 - Tags: grant, wire
-- Status: promoted → CS-02 (days 8: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-25, 2026-11-26, 2026-11-27, 2026-12-06, 2026-12-07); seen on 5 more days after promotion on 2026-11-18 (2026-11-25, 2026-11-26, 2026-11-27, 2026-12-06, 2026-12-07); a mechanical guard is proposed in the 2026-11-29 report, the coordinator has not decided yet
+- Status: promoted → CS-02 (days 9: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-25, 2026-11-26, 2026-11-27, 2026-12-06, 2026-12-07, 2026-12-08); seen on 6 more days after promotion on 2026-11-18 (2026-11-25, 2026-11-26, 2026-11-27, 2026-12-06, 2026-12-07, 2026-12-08); a mechanical guard is proposed in the 2026-11-29 report, the coordinator has not decided yet
 - Evidence:
   - 2026-11-15 | thin-check | `M5-18a-review.md` F1 F2 (a crash restart loads code changed after the grant check; a revoke does not stop the module) | fix `1e4f4f30`, merge `be8be56b`
   - 2026-11-15 | thin-check | `M5-14d-review.md` F1 (the shown grant goes stale after a hot swap) | fix `6887f7cc`
@@ -184,6 +188,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-06 | rework | (no review file; commit messages `8a3a29c70`, `cafde5647`) Core v5 adapter: `attachment.file` kept a download for a bot that went away (CS-02); a plugin read that settled after `stop()` still emitted `plugins.updated`/`doctor.updated`; a bot removed while Core v5 took its workers' change kept a local choice (F1) | fix `8a3a29c70`, `cafde5647`, merge `87425660d`, `e9ecd1b07`
   - 2026-12-07 | rework | (no review file; commit message `5ad8f12cc`, Phase 3 review fixes) `refreshRoutines` and `loadAll` did not check the machine generation after their reads, so a read of the old machine that landed after a switch showed its routines on the new machine; a removed machine's tunnel stayed open | fix `5ad8f12cc`, merge `7691d0aec`
   - 2026-12-07 | rework | (no review file; commit message `04cbd7af6`, `html_render` review fixes) Core v5 adapter `history()` drew a page after its two `await`s (the snapshot and the document reads) without checking that the bot's track was still the same (CS-02) | fix `04cbd7af6`, merge `5f9ce1951`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 15008–15009) third-party plugins in the v5 adapter: disable and remove were refused once a plugin was approved, and after its content changed the old process kept running | fix `eb4b65991`, merge `bb6f85d5d`
 
 ## L-009 · A check that errors, or meets a missing value, refuses
 - Rule: a check that throws, a null, unknown or missing value, a missing config, a timeout or a failed send refuses
@@ -219,7 +224,7 @@ Three kinds of mistakes, one category per evidence line:
   related test files only, records pass/fail, then restores with `git checkout -- <file>`. The review's whole budget is this one connection: related tests and the mutation batch together. No commit and no separate
   queue entry per mutant. A mutant whose tests still pass is a finding (a guard no test protects).
 - Tags: test
-- Status: promoted → CS-03 (days 16: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07; seen on 12 more days after promotion (2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07); mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
+- Status: promoted → CS-03 (days 18: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07, 2026-12-08, 2026-12-09; seen on 14 more days after promotion (2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07, 2026-12-08, 2026-12-09); mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-07b-review.md` F2 (nine guards survive mutation, the wrong-peer guard included) | tests in `3ed7e622`
   - 2026-11-15 | thin-check | `M5-15-review.md` F3 (mutants M1 and M9 survive; test 5's assertion is vacuous) | fix `912d34c5`
@@ -273,6 +278,9 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-06 | thin-check | (no review file; archive lines 13468–13475 and 13531) cutover polish: three CS-03 mutants survived (`socket.ts:128`, `socket.ts:138`, `overrides.ts:96`); Wave 0A: no test for a plugin worker forced to `'ask'` in a `full` project, none for the 404 of `PATCH /api/bots/:id` and a worker cancel | fix `35ac9c517` and `fb6ece249`, no separate merge identified
   - 2026-12-07 | thin-check | (no review file; commit message `4baf9846e`) Phase 4 web parts: the CS-03 boundaries of the v3 web file route (an undeclared stylesheet beside a declared one, fonts outside the stylesheet's folder or in a sibling-prefix folder, a folder and a FIFO target, `.`, `./` and an over-long path, a mismatched frame `plugins.command` name, extra fields on routines calls) had no tests until the review fix | fix `4baf9846e`, merge `927c56147`
   - 2026-12-07 | thin-check | (no review file; coordinator archive `.bot/archive/2026-12.md`, the `v5-adapter` hand-off of 19:48 and report of 20:17) the `html_render` bridge is a sandbox boundary and its hand-off asked for a CS-03 mutation batch at review; the six remote logs of the window hold no mutation run and the report names none. The review fix added tests marked CS-03, not shown to fail without their guards | fix `04cbd7af6`, merge `5f9ce1951`
+  - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 14385, 14447–14449, 14485, 14525, 14590, 15012) first reviews of the six v5 gap branches: 22 plugin-host guards, 3 watch guards, 33 non-equivalent of 51 Board mutants, 37 of 49 Note, 48 of 64 sub-bot and 28 of 61 third-party mutants survived | fixes `48d6a8b6e`, `4dac3f93c`, `b6aee6ef9`, `45a4b73c1`, `4435b21ea`, `eb4b65991`, merges `57c6aa5d8`, `bb6f85d5d`
+  - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` line 14719) the Board test for clearing a previous app's card commands used a command that ended by itself, so it passed with the clean-up broken | fix `1f8ae58c0`, merge `57c6aa5d8`
+  - 2026-12-09 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 15845, 16042) tab bots: over ten permission checks had no test; at the host run one mutant survived and 11 could not be judged because their test files were red (`.bot/remote-test-logs/20261209-021628-16543-1c453686.log`) | fix `681112fd2`, `2eb76e7b3`, merge `9fb823c32`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
@@ -283,7 +291,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 19: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26, 2026-11-27, 2026-11-28, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-07; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
+- Status: promoted → CS-04 (days 21: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26, 2026-11-27, 2026-11-28, 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-05, 2026-12-07, 2026-12-08, 2026-12-09; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -315,6 +323,10 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-04 | rework | `.bot/artifacts/workflow-6CCC257A-107F-8C2A-82F5-F7A346367914/s3-impl-summary.md` lines 154–156 (the plugin-host branch moved Report and Note files into the shared SDK; its first related run on the Linux host had 1,062 passed and 11 failed: two Report fixtures lacked the standard manifest and guide, the manifest diagnostics golden of four plugins changed, and an M7 fixture lacked `chatPane()`; the second run passed 1,074 with 98 test files passed and 1 skipped; day already counted, stays 17) | failing revision `0d1f179e3` (a test-run revision on no branch), fix in `64196254c` (branch `b4d/s3-plugin-host`, integration branch `1c824a168`, not on main)
   - 2026-12-05 | rework | `.bot/remote-test-logs/20261205-225709-64731-3f2a8e22.log` (commit `3f2a8e223` added `pilot.cjs` to `desktop/build-preloads.mjs` and `src/preload/pilot.ts`; `preload-build.test.ts`'s temporary fixture had no `src/preload/pilot.ts`, so esbuild could not resolve it: 1 of 23 tests failed) and archive line 11234 (Claude Sonnet review of 22:59, blocker 1, CS-04, reproduced on the host); the same test's passing run is `20261205-230647-75459-c18ee581.log` | fix `c18ee5813` (on main; it changes `preload-build.test.ts` by 8 lines)
   - 2026-12-07 | bad-merge | (no review file) a jsdom test fix `92f49fbe9`, committed after the run on `04cbd7af6` failed (`.bot/remote-test-logs/20261207-201508-85756-04cbd7af.log`, 1 failed), was merged as `5f9ce1951`. No pre-merge run was found for 92f49fbe9. The post-merge run failed on the same test (`.bot/remote-test-logs/20261207-201546-86595-5f9ce195.log`, 75 passed, 1 failed: `window.close()` after the faked `contentWindow`). The second fix `4df3605c1` was merged as `b1bf889fa`. No post-merge run was found for b1bf889fa. | fix `4df3605c1`, merge `b1bf889fa` (not verified)
+  - 2026-12-08 | bad-merge | (no review file; `.bot/archive/2026-12.md` lines 15027, 15063) the first confirmation after the five v5 branches were merged into main had 7 failures in test wording and timing | fix `8d93c0140`, merge `57c6aa5d8`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 14949–14951, 15483) starting Note with the app broke 7 older tests that counted launches; removing the hand-off limit left `agy-core.test.ts` using the removed limit card | fixes `29540e24b`, `90b81f8a0`
+  - 2026-12-09 | bad-merge | (no review file; `.bot/archive/2026-12.md` lines 15993, 16011) main was already red: `file-link-rule.test.ts` (48 cases) still expected the link wording that `6f466bf39` replaced, and 2 cases of `app-regions.test.ts` had a fake store without `chatPane()` | fix `0f9cfc546`, merge `872762c3f`
+  - 2026-12-09 | bad-merge | (no review file; `.bot/archive/2026-12.md` line 16064) the final confirmation after the three merges had 39 failures: four more App tests had the same fake store without `chatPane()` that `0f9cfc546` had fixed in one file | fix `57ea6a90e`, merge `9fb823c32`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -322,7 +334,7 @@ Three kinds of mistakes, one category per evidence line:
   result and the diff; the mutation batch (L-010) is not repeated unless the coordinator asks for one more run.
 - Why: fixes brought new findings or were only half done, so cards needed a second or third review.
 - Tags: test
-- Status: open · days 10 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-12-04); CS-05 proposal dropped at the second review
+- Status: open · days 11 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27, 2026-12-04, 2026-12-08); CS-05 proposal dropped at the second review
   (2026-11-18): 8 of the 9 reworked fixes already carried tests, so "a probe per fix" would not have prevented them.
   The repeated mistake is a fix that is wrong or half done although tested; it needs a narrower rule before it is
   proposed again. Not re-proposed in the 2026-11-23 retro: the new rework cases are again mostly a missing end state (see L-031) or a missing entity kind,
@@ -346,6 +358,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-27 | rework | (no review file; commit messages) routine routing across engines and handover: reproduction `218a46be1` and fix `6191b9a19` (persist the creating head) were followed by three more reproduce-then-fix rounds (handover recipients and watch wakes; creator through cold wake and journal recovery; queued routine after persisted heads change) | fixes `6191b9a19`, `c27a55bce`, `6e0ed1fe6`, `0c0c64c3d`; every round already carried its reproduction test, so a probe per fix would not have prevented it (the reason CS-05 was dropped on 2026-11-18)
   - 2026-12-04 | rework | `.bot/artifacts/workflow-6CCC257A-107F-8C2A-82F5-F7A346367914/s1-review-report.md`, `s1-rereview-r1-report.md` (C24e–C24i BLOCKED: P2b a refused staged save left a committed partial delete, P2 one D1 rejection failed the store until restart, P9 canonical `chat.send` lost its refusal, F3 a tap rollback dropped unrelated events; the fix round added a savepoint, its typecheck then failed once, TS2352; the first re-review passed) | fix `9ea9df2f9`, `8121d77bb` (branch `b4d/s1-messages-truth`, integration branch `1c824a168`, not on main)
   - 2026-12-04 | rework | `.bot/artifacts/workflow-6CCC257A-107F-8C2A-82F5-F7A346367914/s2-review-report.md`, `s2-rereview-r1-report.md`, `s2-rereview-r2-report.md` (mobile slice reviewed three times: F1 authorization bypass and F2 flake; then the fix round's tests left 33 of 72 mutants predicted to survive and no HTTP test for a partner `cardPicks` card; then the test round `da5ad8669` had one failing cutover test, wrong expected value, 501 rows against the 500-row cap, fixed in `b961c9960` without a rerun, so the replay stayed unevaluated) | fixes `3e1f7cdcf`, `af77cea3a`, `da5ad8669`, `b961c9960` (branch `b4d/s2-core-mobile`, integration branch `1c824a168`, not on main)
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 14608, 14610) the watch fix round gave up on Core after 15 s, so a slow start never connected, and left 7 checks without tests | fix `ab338d954`, from `4dac3f93c`, merge `57c6aa5d8`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 14545, 15096, 15121) later rounds again: new plugin-host and hash-cache guards had no test, and the third-party rebase made snapshot requests wait one step more, which broke late-start reconnection | fixes `6c9f5cdeb`, `e500a4bed`, `bb6f85d5d`
 
 ## L-013 · A branch that runs only in the packaged app gets a test that simulates packaged mode
 - Rule: when code behaves differently when packaged (`app.isPackaged`, Electron fuses, `ELECTRON_RUN_AS_NODE`,
@@ -367,7 +381,7 @@ Three kinds of mistakes, one category per evidence line:
   of several runs.
 - Why: the M5-04c two-server test failed in 2 of 16 runs because of one wrong assertion, which cost a re-review round.
 - Tags: test
-- Status: proposed → CS-08 (days 7: 2026-11-15, 2026-11-19, 2026-11-21, 2026-11-26, 2026-12-02, 2026-12-04, 2026-12-06)
+- Status: proposed → CS-08 (days 8: 2026-11-15, 2026-11-19, 2026-11-21, 2026-11-26, 2026-12-02, 2026-12-04, 2026-12-06, 2026-12-08)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-04c-review.md` re-review (two-server test flaky, 2 of 16 runs) | fix `43cbda13`
   - 2026-11-19 | thin-check | (no review file; commit messages) CI runs after the merge: `background-work-output` fake task ended after 0.6 s and a loaded runner overran it, `two-servers-peer` counted once instead of waiting for the log line, the perf gate took one slow run (263 ms against 113-167 ms) | fix `46f4bf8d6`, `826ee854c`
@@ -379,6 +393,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-04 | thin-check | `.bot/artifacts/workflow-6CCC257A-107F-8C2A-82F5-F7A346367914/s2-fix-r1-summary.md` and `s2-rereview-r1-report.md` §2.4 (a future-cursor test used the snapshot `seq + 1`; a background event committed between snapshot and POST made it valid and the first run got 200 instead of 409; now uses the largest allowed seq) | fix `af77cea3a` (branch `b4d/s2-core-mobile`, integration branch `1c824a168`, not on main)
   - 2026-12-04 | thin-check | `.bot/artifacts/workflow-6CCC257A-107F-8C2A-82F5-F7A346367914/s2-impl-summary.md` (the startup-time measurement sent SIGTERM at the `ready` line, which the CLI printed before registering its shutdown handlers, so the child died; ready is now printed after the handlers) | fix `bf00e5c9c` (branch `b4d/s2-core-mobile`, integration branch `1c824a168`, not on main)
   - 2026-12-06 | bad-merge | (no review file; archive lines 12155–12164) after Phase A was fast-forwarded to main (`29c6dde7e`, 02:41) the full core-v5 run was 123 of 124: `core-v5/test/plugin-runtime.test.ts` threw `Plugin execution rejected` at `src/plugins/dev.ts:38`; the worker reproduced it on Node v26.14.0 in 4 of 5 runs (the dynamic-import rejection callback arrived after the runner had read its reply, so the test did not get the JSON it expected; runner behavior unchanged), split the test into a plain-Promise case and a dynamic-import-refusal case, and reports 5 passing rounds and 124 of 124 (read from the archive, not re-run here). | fix `ca49814e1` (on main)
+  - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 14630, 15070) a Core import test ticked at `now+1` taken before the import, so it fired only 2 rows when the clock had moved; it had been failing on and off | fix `8d93c0140`
 
 ## L-015 · Secret bytes never reach error text, reports, logs or a durable queue
 - Rule: an error about a secrets file names the file, not its contents (no raw parser message); a secret typed in a
@@ -504,7 +519,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 15: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27, 2026-11-28, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-06, 2026-12-07) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
+- Status: promoted → CS-06 (days 17: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27, 2026-11-28, 2026-12-01, 2026-12-02, 2026-12-04, 2026-12-06, 2026-12-07, 2026-12-08, 2026-12-09) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -532,6 +547,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-06 | thin-check | (no review file) `.bot/remote-test-logs/20261206-134640-38851-3b3df409.log` (typecheck on `3b3df4096`, on branch `design-duel/20261206-bc7b90` and not on main: 8 errors in `renderer/pilot/index.tsx` and `rail.tsx`, string where `Mark` is wanted, an `undefined` target) | fix `ac842e6e4` (log `20261206-134717-39400-ac842e6e.log`: typecheck PASS)
   - 2026-12-07 | thin-check | (no review file) `.bot/remote-test-logs/20261207-000129-80164-1c279090.log` (typecheck on `1c279090`: 6 errors in `v5-adapter/v5-exclusives.ts` lines 144–146, virtual-plugin lists whose object types did not match the declared list types); caught by the pre-merge typecheck, before merge | fix not identified (the next run on the same feature, `feea418eb`, log `20261207-000315-82655-feea418e.log`, is a test run; no later typecheck log was read)
   - 2026-12-07 | thin-check | (no review file) `.bot/remote-test-logs/20261207-200641-74346-a799b377.log` (typecheck on `a799b377e`: 2 errors in `v5-adapter-html-render.test.ts`, an untyped `jsdom` import and an implicit `any`; L-022 already names the repo's way for an untyped test dependency); caught before merge | fix `4593e90c2` (log `20261207-200906-77600-4593e90c.log`: typecheck PASS)
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 14602, 15114) the one typecheck of the v5 Note and third-party fix rounds found 3 and 8 errors in test fixtures | fixes `fd00773a9`, `4b6afce48`
+  - 2026-12-09 | rework | (no review file; `.bot/archive/2026-12.md` lines 15992, 16000) with the test host unreachable, two branches passed read-only review and then failed typecheck: 20 errors on `616537af6`, 1 on `90b81f8a0` | fixes `2eb76e7b3`, `6a1c19a63`, merges `9fb823c32`, `c8db482f1`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -629,9 +646,10 @@ Three kinds of mistakes, one category per evidence line:
   about 214 000; `nativeChat.post` returned false, the frame never got a page and stayed a blank box that the chat page
   counted as built. Failure paths then needed two more fixes (a failed reload dropped the page, two hand-overs at once).
 - Tags: wire, ui, components, test
-- Status: open · days 1 of 3 (2026-11-20)
+- Status: open · days 2 of 3 (2026-11-20, 2026-12-08)
 - Evidence:
   - 2026-11-20 | thin-check | (no review file; commit messages) component pages over 200 000 chars refused and never loaded, no retry, blank frame; then a frame that could not be handed over showed nothing, and a failed reload dropped the old page | tests `39fd24870`, fixes `fcf9b4fd9`, `56d33d2ba`, `277eaa11d`, merge `aa603388a`
+  - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 14150–14153, 14386) a plugin page too large to hand over stayed at the loading text with no error | fix `48d6a8b6e` (the over-size request alone fails), merge `57c6aa5d8`
 
 ## L-030 · UI code that relies on a CSS token, class or event checks that it exists on the surface where it runs
 - Rule: a style or script that reads a custom property (`--hover`), toggles on a class (`.hovered`), waits for an
@@ -657,7 +675,7 @@ Three kinds of mistakes, one category per evidence line:
   nothing; a worker that ended its turn with a background command running was reported done and its real report went
   to nobody.
 - Tags: ui, test
-- Status: proposed → CS-13 (days 7: 2026-11-18, 2026-11-22, 2026-11-26, 2026-11-28, 2026-12-04, 2026-12-05, 2026-12-06)
+- Status: proposed → CS-13 (days 8: 2026-11-18, 2026-11-22, 2026-11-26, 2026-11-28, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-08)
 - Evidence:
   - 2026-11-18 | rework | (no review file; commit messages) the Monitor report fix: a timer cut off a wake turn that was still working, then a held report was lost to a failed turn or an API retry | fixes `0ea2a290`, `2e1bba6b`, `128a112a`, merge `99d59ba5`
   - 2026-11-22 | rework | (no review file; commit messages) a worker's background command ended the turn as completed and the wake turn went to nobody; the live row said "not delivered yet" for a command | fixes `52b31cefc`, `a473b01fa`, merge `4381b1fc7`
@@ -669,6 +687,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-12-05 | rework | (no review file; commit `e6727ba24` diff, tests in `core-v5/test/daemon.test.ts` and `fixtures/engine.mjs`) the Antigravity ACP adapter awaited `session/prompt` with no end for "the process exited during the turn", so a dead engine left the turn pending; it now races the request against the process group's exit and fails the turn | fix `e6727ba24` (on main)
   - 2026-12-06 | rework | (no review file; commit messages `0ca6fe4d8`, `8ec3a989a`) Core v5 permission switch: the first fix put changed projects back only after a known failure; the next round listed a project for rollback before its change goes out, so an uncertain end (502, dropped socket) is put back too; an approval card closed by a change notice is corrected to "Answered elsewhere" when Core v5 then refuses the decision (409/404) | fix `8ec3a989a`, from `0ca6fe4d8`
   - 2026-12-06 | rework | (no review file; archive lines 12927–12939) hot-reload review B1: a local Core that had exited non-zero made `stop()` rethrow the same error each time, and `pool.close()` cached its rejected promise for ever, so "restart Core" and "restart app" stayed dead; the test log of an earlier state of the fix (`20261206-162946-82536-bae8db4e.log`, 1 test failed: the rejected shutdown promise was not reused) is for a commit that is on no branch | fix `186f6c459`, merge `d1d77914b`
+  - 2026-12-08 | rework | (no review file; `.bot/archive/2026-12.md` lines 15482, 15486) after "Stop now" every later hand-off was silently dropped until restart; a hand-off whose result turn failed left the progress row on screen | fix `90b81f8a0`, merge `c8db482f1`
 
 ## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
 - Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
@@ -693,6 +712,18 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-25 | rework | Claude SDK stop (the direct child could close first; the fix keeps the group in the ledger and the next turn queued until exit is confirmed) | fix `9d68e902b`
   - 2026-11-26 | rework | Codex T3 engine handoff (switching engines needed to wait for the retiring Codex group; the handoff test exercises this path) | fix `f8fd79af4`
   - 2026-12-04 | rework | (no review file; commit `e4f74a793` diff and its tests, branch only) Antigravity Workflow planner handover: Start waited only `terminate(1_000)` and `planner.running`, so the execution turn could start while the planner's ACP group was still exiting; it now waits for the exit notification and `groupConfirmedGone`, refuses `ensureHead` while the planner retires, and tests hold execution until ACP reports exit and keep a plan revisable after a timed-out Start once the group is confirmed gone | fix `e4f74a793`, merge `cca2a1d9a` (`bot/board-snapshot-workflow-m1`, not on main)
+
+## L-034 · A new command or stored field is tested through the real entry: the dispatch table, a reload from disk, the real producer of its input
+- Rule: a new command is sent through the table that routes it (scopes and routes), not by calling the core method; a
+  new stored field is read back by a store rebuilt from disk; a migration step that needs a map or a file from an
+  earlier step is tested with that step's real output.
+- Why: tests that called the core directly passed while the tab-bot menu would fail in the app and the tab binding was
+  lost on restart; the Board migration's Main-bot merge did nothing because the real importer's map had no such id.
+- Tags: wire, import, test
+- Status: open · days 2 of 3 (2026-12-08, 2026-12-09)
+- Evidence:
+  - 2026-12-08 | thin-check | (no review file; `.bot/archive/2026-12.md` line 14482) the 5 old Main pin cards would not have been merged by a real import: the importer's map did not contain the new Main bot id | fix `b6aee6ef9`, merge `57c6aa5d8`
+  - 2026-12-09 | thin-check | (no review file; `.bot/archive/2026-12.md` lines 16000, 16036–16037) `tabs.list` and `tabs.bind` were in neither `COMMAND_SCOPES` nor `COMMAND_ROUTES`, and the binding was not written on save; two read-only reviews passed both over | fix `2eb76e7b3`, merge `9fb823c32`
 
 ## Watch list (seen once, not a lesson yet)
 
@@ -733,3 +764,5 @@ Three kinds of mistakes, one category per evidence line:
 - Two spellings of one id must not collide: step ids were cut at 200 characters and collided (`461fa987f`), then hashed (`01a728fe8`, Codex review of 2026-12-06 22:12), then a raw id that looked like an encoded one (`#` plus a hash) could still equal it, and the short and long namespaces had to be told apart (`31e008c39`, review of 22:17; archive lines 13827–13831). Three rounds on one day (2026-12-06). Becomes a lesson if a second encoding scheme lets raw and encoded values collide on another day.
 - A test that pins a default or a behaviour is updated with the change, and one that relies on a default pins it: `core-pilot.test.ts` expected a PATCH body without `permissionMode` after `8ac123aa3` made `workspace-write` the default (`.bot/remote-test-logs/20261206-210142-14085-8ac123aa.log`, 1 failed; the next run `20261206-210202-14631-e41a8c96.log` passes); `core-pilot-surfaces-ui.test.ts` expected three links where the sidebar commit (log `20261206-191426-29189-19dfd2a9.log`, 1 failed; the fix is in `d91c871bb`, whose log `20261206-191502-30517-d91c871b.log` passes) adds a fourth; three single-slot worker tests had to be pinned with `maxConcurrency: 1` after a review (`3247e8b28`, archive line 13531; no failing log was read). All 2026-12-06; the failing runs were caught before merge. Becomes a lesson on a second day.
 - A grant wider than it needs: `workspace-fs` effects could write `.bot/routines.cron` and so leave the plugin's own folder; narrowed to `.bot/plugins/<pluginId>/` after review (`097718458`, archive line 13560, 2026-12-06). Also in the same review round: a `Notification` object not kept, so a click did nothing after garbage collection (`5b1c57482`, archive line 13543). Each seen once; become lessons on a second case.
+- A mutation-check harness committed into the product branch (v5 Note, removed in `29540e24b`, 2026-12-08). A second one makes it a lesson.
+- An identity compare of an object that a refresh replaces refused a valid approval (v5 Board, fix `b6aee6ef9`, 2026-12-08).
