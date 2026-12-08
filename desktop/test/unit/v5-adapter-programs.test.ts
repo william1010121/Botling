@@ -1166,7 +1166,7 @@ it("requires an exact tier, empty request list and current hash, then limits bot
   expect(f.send).toHaveBeenCalledTimes(1);
 });
 
-it("keeps the dispatcher grant gate at the local user boundary", async () => {
+it("keeps the dispatcher grant gate at the local user boundary", () => {
   const f = setup(undefined, { installed: ["progress-tab"] });
   const programs = f.programs();
   const decide = vi.spyOn(programs, "decide");
@@ -1175,8 +1175,8 @@ it("keeps the dispatcher grant gate at the local user boundary", async () => {
     noteEngine: () => ({}), note: async () => ({ ok: false, status: 404 }), noteAsset: async () => null,
   }), local: true, plugins: () => { throw new Error("Unexpected view read"); } };
   const cmd = installGrant(f, "progress-tab");
-  await expect(dispatchProgram(cmd, { plugin: cmd.plugin }, host)).resolves.toBeNull();
-  await expect(dispatchProgram(cmd, undefined, { ...host, local: false })).resolves.toBeNull();
+  expect(dispatchProgram(cmd, { plugin: cmd.plugin }, host)).toBeNull();
+  expect(dispatchProgram(cmd, undefined, { ...host, local: false })).toBeNull();
   expect(decide).not.toHaveBeenCalled();
 });
 

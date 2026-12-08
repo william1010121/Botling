@@ -232,9 +232,11 @@ export class V5CoreClient implements CoreClientLike {
     }
     let answer: Answer;
     try {
-      const program = await dispatchProgram(cmd, via, {
+      const pendingProgram = dispatchProgram(cmd, via, {
         compat: this.compat, programs: this.programs, data: this.programData, local: this.onScreen === null, plugins: () => this.plugins.view(),
       });
+      // Keep unrelated requests in this tick so startup snapshots arm their timeout immediately.
+      const program = pendingProgram ? await pendingProgram : null;
       const board = program ? null : this.board?.request(cmd);
       answer = program ?? (board ? await board : null)
         ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));
