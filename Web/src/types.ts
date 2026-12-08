@@ -404,7 +404,7 @@ export interface ChatState {
   lang?: string | null;
   /** A bot with two heads (Claude and Codex): who the next message goes to. */
   answerWith?: AnswerWithView | null;
-  /** A loop between the two heads under way: "Round 2 of 3", and the Stop now button's words. */
+  /** A loop between the two heads under way: "Round 2", and the Stop now button's words. */
   rounds?: RoundsView | null;
   /** The hand-offs between the heads (the latest message's, and older ones still under way): the chip and panel over the input box. */
   handoffs?: HandoffView[] | null;
@@ -414,7 +414,7 @@ export interface ChatState {
   decorations?: DecorationView[];
 }
 
-/** Where a loop between the heads stands: its line ("Hand-off 1 of 6"), Stop now's words, and the numbers for the meter. */
+/** Where a loop between the heads stands: its line ("Hand-off 1"), Stop now's words, and the round count. */
 export interface RoundsView {
   text: string;
   stop: string;

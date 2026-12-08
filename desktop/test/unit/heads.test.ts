@@ -65,8 +65,8 @@ describe("the conductor", () => {
     const out = conductor.replied("claude", "Over to you", handoff, false);
     const id = out.find(action => action.type === "ask")!.handoffId;
     expect(conductor.replied("codex", "Looks good", null, true, id)).toEqual([
-      { type: "ask", head: "claude", text: handBackNote("codex", "Looks good"), handoffId: id },
       { type: "progress", progress: { kind: "review", round: 1 } },
+      { type: "ask", head: "claude", text: handBackNote("codex", "Looks good"), handoffId: id },
     ]);
     expect(conductor.stopAll()).toEqual([{ type: "progress", progress: null }, { type: "line", text: "Stopped by you" }]);
     expect(conductor.replied("claude", "Late reply", handoff, true, id)).toEqual([]);

@@ -2,7 +2,7 @@
 // app-server: a Codex reply, its approvals, an app-managed worker and its report, Stop, the tidy;
 // then Claude and Codex in one chat — who reads a message first and what the other hears
 // (claim, hold, release on words or on the wait), <no-reply/> from the head with nothing to add,
-// a message for one head, hand-offs and their budget card, a shared decision answered once.
+// a message for one head, hand-offs and Stop now, a shared decision answered once.
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -334,15 +334,27 @@ describe("two heads in one chat", () => {
     expect(chat.heads.handoffs.map((h: any) => [h.from, h.to, h.round, h.limit])).toEqual([["claude", "codex", 1, 0], ["codex", "claude", 2, 0]]);
   });
 
-  it("offers Stop now while a temporary peer has work in a single-head chat", async () => {
-    const c = core(tempDir("heads"));
+  it("stops a temporary peer's hand-offs and starts counting from one on the next user message", async () => {
+    const dir = tempDir("heads");
+    const c = core(dir);
     await c.call({ type: "chat.send", botId: MAIN, text: `/say On it. <handoff to="codex">/slow check the tests</handoff>` });
-    await until(() => c.of("turn.steps").some((e) => JSON.stringify(e.event).includes("working on it 1")), { timeout: 10_000 });
+    const firstWork = await until(() => c.of("turn.steps").find(e => JSON.stringify(e.event).includes("working on it 1")), { timeout: 10_000 });
     expect((await c.chat()).heads).toMatchObject({ engines: ["claude"], rounds: { text: "Hand-off 1", limit: 0 } });
     expect(await c.call({ type: "rounds.stop", botId: MAIN })).toEqual({ stopped: true });
     const stopped = await c.chat();
     expect(stopped.heads).toBeNull();
     expect(stopped.messages).toContainEqual(expect.objectContaining({ role: "divider", text: "Stopped by you" }));
+    // Stop now ends the rounds. Stop the fake peer's indefinitely running turn too to free its queue.
+    const { turnId } = firstWork.event as { turnId: string };
+    expect(await c.call({ type: "turn.stop", botId: MAIN, turnId })).toMatchObject({ stopped: true });
+
+    const updateCount = c.of("heads.updated").length;
+    await turn(c, '/say Try again. <handoff to="codex">Review the updated tests</handoff>');
+    await until(() => codexInputs(dir).find(text => text.includes("Review the updated tests")), { what: "the next hand-off to reach Codex" });
+    const updates = c.of("heads.updated").slice(updateCount).map(({ event }) => event);
+    expect(updates).toContainEqual(expect.objectContaining({
+      heads: expect.objectContaining({ rounds: expect.objectContaining({ text: "Hand-off 1", round: 1 }) }),
+    }));
   });
 
   it("a question handed over with decision= shows as the same decision; a pick on either copy goes once, to the head that asked", async () => {

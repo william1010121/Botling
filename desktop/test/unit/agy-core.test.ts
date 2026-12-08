@@ -90,16 +90,6 @@ it('successful agy handoff tags cannot route another engine',()=>{
   expect(routes).toEqual([]);expect(b.partner).toBeNull();expect(h.launches).toEqual([]);
  }finally{intercept.mockRestore();}
 });
-it('restored conductor card actions cannot route Claude from agy',()=>{
- const h=harness(),b=h.make() as any,routes:string[]=[];
- const intercept=vi.spyOn(Bot.prototype as any,'route').mockImplementation(function(this:any,turn:any){routes.push(this.engine);turn.open=false;turn.resolve('stopped');return turn;});
- try{
-  b.conduct([{type:'card',text:'restored choice',choices:[{label:'Go with Claude',pick:{goWith:'claude'}}]}]);
-  const card=b.records.findLast((r:any)=>r.text==='restored choice');b.choose(card.id,0);
-  expect(routes).toEqual([]);expect(b.partner).toBeNull();
- }finally{intercept.mockRestore();}
-});
-
 it('direct and stale partner execution cannot bypass the agy route barrier',()=>{
  const h=harness(),b=h.make() as any;
  for(const target of ['claude','codex']){

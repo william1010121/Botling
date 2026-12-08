@@ -221,6 +221,15 @@ export class Conductor {
     return [{ type: "progress", progress: this.remainingProgress() }, { type: "line", text: "Stopped by you" }];
   }
 
+  /** Close the assignment for an interrupted turn without stopping its other active hops. */
+  interrupt(id: string): ConductorAction[] {
+    const record = this.records.find(candidate => candidate.id === id && isActive(candidate));
+    if (!record) return [];
+    record.state = "stopped";
+    this.removeReturnRoute(id, record.to);
+    return [{ type: "progress", progress: this.remainingProgress() }];
+  }
+
   private remainingProgress(): RoundsProgress | null {
     const record = this.records.findLast(isActive);
     if (!record) return null;
@@ -257,7 +266,8 @@ export class Conductor {
       const chain = handoffId ? this.records.find((record) => record.id === handoffId)?.chainId ?? null : null;
       out.push(...this.handOff(head, handoff, chain));
     } else {
-      out.push({ type: "progress", progress: this.remainingProgress() });
+      // Delivery can fail synchronously and publish its own progress update.
+      out.unshift({ type: "progress", progress: this.remainingProgress() });
     }
     return out;
   }

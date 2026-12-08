@@ -163,6 +163,7 @@ export class BotGroup {
     if (words) lines.push(words);
     if (kept.length) lines.push(attachmentList(kept.map((file) => file.path)));
     const message = lines.join("\n\n");
+    const actions = this.conductor.userMessage(words);
     if (!two) {
       const made = this.host.newTurn("user", message, user.id, ids);
       if (from) made.plugin = from;
@@ -170,7 +171,7 @@ export class BotGroup {
       const turn = this.route(this.watchDelivery(made, onDelivery));
       return { messageId: turn.messageId, turnId: turn.id };
     }
-    this.conduct(this.conductor.userMessage(words));
+    this.conduct(actions);
     if (decisionOwner) {
       // A shared decision has one owner: no copy goes to the other head as context.
       const turn = this.deliverTo(decisionOwner, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
@@ -430,6 +431,15 @@ export class BotGroup {
     const kept = new Set(this.conductor.records.map((record) => record.id));
     for (const id of [...this.handoffDecisions.keys()]) if (!kept.has(id)) this.handoffDecisions.delete(id);
     this.headsChanged();
+  }
+
+  /** A failed or stopped turn cannot complete its hand-off. */
+  interruptHandoff(id: string): void {
+    const owner = this.owner;
+    const actions = owner.conductor.interrupt(id);
+    if (!actions.length) return;
+    this.forgetReturnRoutes(id);
+    owner.conduct(actions);
   }
 
   /** "Stop now" on the rounds line: no more hand-offs for this message. */

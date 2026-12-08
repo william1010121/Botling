@@ -479,8 +479,10 @@ export class HeadEvents {
       this.afterTurn();
       // Handed work done with nothing to say still goes back to the head that handed it.
       if (this.sharesChat) {
-        const owner = this.owner;
-        owner.conduct(owner.conductor.replied(this.engine, "", null, this.takeHandback(turn), turn.handoffId));
+        if (status === "done") {
+          const owner = this.owner;
+          owner.conduct(owner.conductor.replied(this.engine, "", null, this.takeHandback(turn), turn.handoffId));
+        }
         this.headStopped(this.engine);
       }
       // A finished subagent's result always reaches the user: ask once, then say it ourselves.
