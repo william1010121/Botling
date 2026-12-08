@@ -64,6 +64,7 @@ export interface ProgramWorld {
   hasBot(id: string): boolean;
   emit(event: Event): void;
   changed(): void;
+  revoked?(name: string): void;
   generation(): number;
 }
 
@@ -89,6 +90,7 @@ interface Program {
   readonly grant: ProgramGrant;
   problem: string | null;
   disabled: boolean;
+  retiring?: Promise<void>;
   readonly early: { at: number; generation: number; deliver: () => void }[];
 }
 
@@ -111,7 +113,7 @@ export class PluginPrograms {
   }
 
   status(name: string): { problem: string | null; commands: readonly string[] } | null {
-    if (!this.grant(name) || !this.allowed(name)) return null;
+    if (!this.checkRevision(name) || !this.grant(name) || !this.allowed(name)) return null;
     const program = this.programs.get(name);
     return { problem: program?.problem ?? program?.client.problem ?? null, commands: program?.client.commands ?? [] };
   }
@@ -128,9 +130,20 @@ export class PluginPrograms {
     } : undefined;
   }
 
-  private sameGrant(grant: ProgramGrant): boolean {
-    return grant.revision === undefined || this.options.installed?.approvedHash(grant.name) === grant.revision;
+  private sameGrant(grant: ProgramGrant, fresh = false): boolean {
+    return grant.revision === undefined || this.options.installed?.approvedHash(grant.name, fresh) === grant.revision;
   }
+
+  /** Close the host even when the web part has already lost its approval. */
+  checkRevision(name: string, fresh = false): boolean {
+    const program = this.programs.get(name);
+    if (!program || this.sameGrant(program.grant, fresh)) return true;
+    if (program.retiring) return false;
+    void this.revoke(name).then(() => this.world.changed(), () => this.options.audit(`plugin host: failed to retire ${name}`));
+    return false;
+  }
+
+  checkRevisions(): void { for (const name of this.programs.keys()) this.checkRevision(name); }
 
   private readSpec(grant: ProgramGrant) {
     const name = grant.name;
@@ -164,20 +177,21 @@ export class PluginPrograms {
       if (existing.grant.revision !== grant.revision || existing.disabled) throw new Error("The plugin host has been disabled or is being retired.");
       return existing;
     }
+    if (!this.sameGrant(grant, true)) throw new Error("The installed plugin changed before launch.");
     const { manifest, spec } = this.readSpec(grant);
     const client = new PluginHostClient(this.options.script, this.options.node, this.options.dataRoot,
       this.options.audit, undefined, undefined, name, grant.maxLineBytes);
     const program: Program = { client, manifest, spec, grant, problem: null, disabled: false, early: [] };
     let failures: number[] = [];
     this.programs.set(name, program);
-    const current = () => !program.disabled && this.allowed(name) && this.sameGrant(grant) && this.programs.get(name) === program;
+    const current = () => this.checkRevision(name) && !program.disabled && this.allowed(name) && this.programs.get(name) === program;
     client.beforeLoad = () => {
-      if (!this.admitted(name) || !this.sameGrant(grant) || JSON.stringify(this.readSpec(grant).spec) !== JSON.stringify(spec)) {
+      if (!this.checkRevision(name, true) || !this.admitted(name) || JSON.stringify(this.readSpec(grant).spec) !== JSON.stringify(spec)) {
         program.problem = "The plugin program part has changed or is unavailable.";
         throw new Error(program.problem);
       }
     };
-    client.beforeRestart = () => { if (!this.admitted(name) || !this.sameGrant(grant)) client.update([]); };
+    client.beforeRestart = () => { if (!this.checkRevision(name, true) || !this.admitted(name)) client.update([]); };
     client.onLoadError = () => client.onPluginFailure(name, "The plugin host could not load the program.", true);
     client.onPluginFailure = (_plugin, _reason, fatal) => {
       const now = Date.now();
@@ -238,10 +252,11 @@ export class PluginPrograms {
 
   async call(cmd: ProgramCall, frameOwner?: string): Promise<Answer | null> {
     const name = cmd.name;
+    if (name !== undefined && !this.checkRevision(name)) return fail("forbidden", "The installed plugin changed.");
     const generation = this.world.generation();
     const grant = name === undefined ? undefined : this.grant(name);
     if (!grant) return null;
-    const available = () => this.allowed(grant.name) && this.sameGrant(grant) && this.world.generation() === generation;
+    const available = () => this.checkRevision(grant.name) && this.allowed(grant.name) && this.sameGrant(grant) && this.world.generation() === generation;
     if (!available()) return fail("forbidden", "This plugin's program part is unavailable on this machine.");
     if ((cmd.type === "plugins.call" && grant.caller !== "both" && cmd.from !== grant.caller) || (cmd.from === "frame" && frameOwner !== name)) {
       return fail("forbidden", "This surface may not call this plugin's program part.");
@@ -274,24 +289,38 @@ export class PluginPrograms {
     const answer = this.options.installed?.decide(cmd);
     if (!answer?.ok) return answer ?? null;
     const program = this.programs.get(cmd.plugin);
-    if (program && (cmd.tier === "none" || program.grant.revision !== cmd.codeHash)) await this.revoke(cmd.plugin);
+    if (cmd.tier === "none" || (program && program.grant.revision !== cmd.codeHash)) await this.revoke(cmd.plugin);
     this.start();
     this.world.changed();
     return answer;
   }
 
-  /** Revoking the web part also ends the program and its subprocesses. */
+  async revokeApproval(name: string): Promise<Answer | null> {
+    if (!this.world.active()) return null;
+    const answer = this.options.installed?.revoke(name);
+    if (!answer?.ok) return answer ?? null;
+    await this.revoke(name);
+    this.world.changed();
+    return answer;
+  }
+
+  /** Keep the retired instance in the table until its process has exited. */
   async revoke(name: string): Promise<void> {
     const program = this.programs.get(name);
-    if (!program) return;
+    if (!program) { this.world.revoked?.(name); return; }
+    if (program.retiring) return program.retiring;
     program.disabled = true;
-    await program.client.shutdown();
-    if (this.programs.get(name) === program) this.programs.delete(name);
+    program.early.length = 0;
+    program.retiring = program.client.shutdown().then(() => {
+      if (this.programs.get(name) === program) this.programs.delete(name);
+    });
+    this.world.revoked?.(name);
+    return program.retiring;
   }
 
   event(name: PluginEvent | "workspace.changed", data: unknown): void {
     for (const [plugin, program] of this.programs) {
-      if (!program.disabled && this.allowed(plugin) && this.sameGrant(program.grant)) this.deliver(plugin, program, () => program.client.event(name, data));
+      if (this.checkRevision(plugin) && !program.disabled && this.allowed(plugin)) this.deliver(plugin, program, () => program.client.event(name, data));
     }
   }
 
@@ -328,7 +357,7 @@ export class PluginPrograms {
   replyTags(bot: BotInfo, text: string): void {
     for (const [name, program] of this.programs) {
       if (!program.grant.replyTags || !this.tagNames(program).some((tag) => text.includes("<" + tag))) continue;
-      if (!this.allowed(name) || !this.sameGrant(program.grant)) continue;
+      if (!this.checkRevision(name) || !this.allowed(name)) continue;
       this.deliver(name, program, () => {
         if (this.world.hasBot(bot.id)) this.deliverTags(name, program, bot, text);
       });
@@ -337,7 +366,7 @@ export class PluginPrograms {
 
   displayReply(text: string): string {
     const tags = [...this.programs].flatMap(([name, program]) =>
-      program.grant.replyTags && !program.disabled && this.tagNames(program).length && this.allowed(name) && this.sameGrant(program.grant)
+      program.grant.replyTags && !program.disabled && this.tagNames(program).length && this.checkRevision(name) && this.allowed(name)
         ? this.tagNames(program) : []);
     return tags.length ? stripPluginTags(text, tags) : text;
   }
@@ -345,13 +374,13 @@ export class PluginPrograms {
   async beforeSend(bot: BotInfo, text: string): Promise<string | null> {
     for (const [name, program] of this.programs) {
       const grant = program.grant;
-      if (!this.allowed(name) || !this.sameGrant(grant) || !grant.beforeSend || program.disabled) continue;
+      if (!this.checkRevision(name) || !this.allowed(name) || !grant.beforeSend || program.disabled) continue;
       const generation = this.world.generation();
       if (!program.client.runs(name) && !program.problem) {
         await program.client.whenLoaded(name, program.client.timing.hook);
       }
       const current = () => this.programs.get(name) === program && this.world.generation() === generation && this.world.hasBot(bot.id);
-      if (!this.allowed(name) || !this.sameGrant(grant) || !current()) continue;
+      if (!this.checkRevision(name) || !this.allowed(name) || !current()) continue;
       if (!program.client.runs(name)) {
         if (!program.problem) {
           program.problem = "The desktop plugin host did not load in time. Messages will send without it until it is ready.";
@@ -361,7 +390,7 @@ export class PluginPrograms {
       }
       const result = await program.client.beforeSend(bot, text);
       if (!current()) continue;
-      if (!this.allowed(name) || !this.sameGrant(grant)) continue;
+      if (!this.checkRevision(name) || !this.allowed(name)) continue;
       if ("stoppedBy" in result) return null;
       text = grant.addGuidance?.(text, result.send) ?? result.send;
     }

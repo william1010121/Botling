@@ -188,7 +188,7 @@ export function pluginsView(input: PluginsViewInput): PluginsView {
     const web = input.compat?.rows.get(info.name);
     plugins.push(row(info, web?.problem ?? (!web?.served ? "This plugin has no compatible desktop surface." : null), {
       builtIn: false, enabled: web?.served ?? false, hostState: !web?.hasHost ? "none" : web.served ? "running" : "held",
-      ...webExtras(web), ...web?.approval,
+      ...webExtras(web), ...web?.approval, ...(web?.approval ? { approvalScope: "package" as const } : {}),
     }));
   }
 

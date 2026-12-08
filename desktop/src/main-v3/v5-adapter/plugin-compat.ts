@@ -339,12 +339,12 @@ export class PluginCompat {
       const foreign = !this.scan().has(name);
       const asks = foreign ? this.options.installed?.asks(name) : null;
       const approved = !foreign || this.options.installed?.approved(name) === true;
+      const program = this.options.program?.(name);
       if (!approved) {
         rows.set(name, { served: false, problem: "Review this plugin in Settings → Plugins.", hasHost: plugin.hasHost,
           routed: null, panels: [], commands: [], ...(asks ? { approval: { grant: "none", asks } } : {}) });
         continue;
       }
-      const program = this.options.program?.(name);
       const views = ofKind(plugin.contributions, "view").filter((view) => view.id.length <= 100);
       rows.set(name, {
         served: failure === undefined,
@@ -398,7 +398,7 @@ export class PluginCompat {
    * `plugins.file`: a stylesheet a served web part names, or a font or picture in the folder of one (registry.ts `webFile`'s
    * rule), as a link-free regular file under the cap; null for anything else.
    */
-  file(name: string, path: string): { path: string; type: string } | null {
+  file(name: string, path: string): { data: string; type: string } | null {
     const plugin = this.live(name);
     if (!plugin) return null;
     const parts = insideParts(path);
@@ -414,8 +414,9 @@ export class PluginCompat {
       return folder === "." || wanted.startsWith(`${folder}/`);
     });
     if (!listed && !beside) return null;
-    const opened = openInside(join(this.dir(name), name), parts, FILE_BYTES, false);
-    return opened.ok ? { path: opened.path, type } : null;
+    const opened = openInside(join(this.dir(name), name), parts, FILE_BYTES);
+    if (!opened.ok || !opened.bytes || !this.live(name)) return null;
+    return { data: opened.bytes.toString("base64"), type };
   }
 
   /** `plugins.panel`: a served plugin's view's frame (its web part and non-secret settings); null for a name not a built-in's. */

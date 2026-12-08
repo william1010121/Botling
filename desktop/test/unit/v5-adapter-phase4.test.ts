@@ -6,13 +6,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Command, PluginsView, WebPluginSpecView } from "../../src/contract";
 import type { PilotInput, PilotPlugin, PilotResult } from "../../src/contract/pilot";
 import { V5CoreClient, ownRequest, type V5Connection } from "../../src/main-v3/v5-adapter/client";
 import {
   CORE_V3_FLAG, CORE_V5_FRONTEND_FLAG, FRONTEND_DEFAULT_FIELD, frontendCore, frontendCoreDefault, frontendDataDir,
 } from "../../src/main-v3/v5-adapter/core-client-like";
+import { InstalledPlugins } from "../../src/main-v3/v5-adapter/installed-plugins";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 import {
   FILE_BYTES, HOST_CALLS_NOTE, HOST_ONLY_FAILURE, MANIFEST_BYTES, PluginCompat, ROUTED_NOTE, WEB_BYTES, answerCompatCommand, insideParts,
@@ -183,7 +184,7 @@ describe("plugin-compat: plugins.web, plugins.file, plugins.panel", () => {
   it("serves only a stylesheet the manifest names or a font beside one, never a link, a dot-path or another file", () => {
     const { dir, scan } = fixture();
     const { compat } = compatOf(dir, scan);
-    expect(compat.file(WEB_ONLY, "dist/extras.css")).toEqual({ path: join(dir, WEB_ONLY, "dist", "extras.css"), type: "text/css; charset=utf-8" });
+    expect(compat.file(WEB_ONLY, "dist/extras.css")).toEqual({ data: Buffer.from("body{}").toString("base64"), type: "text/css; charset=utf-8" });
     expect(compat.file(WEB_ONLY, "dist/fonts/a.woff2")).toMatchObject({ type: "font/woff2" });
     expect(compat.file(WEB_ONLY, "dist/secret.txt")).toBeNull();
     expect(compat.file(WEB_ONLY, "package.json")).toBeNull();
@@ -509,4 +510,62 @@ describe("which core the window runs on: rollback precedence", () => {
     expect(frontendDataDir({ ...options, env: { BOTLING_FRONTEND_CORE: "v5" }, core: "v3" })).toBe("/Users/u/Library/Application Support/Botling 3");
     expect(() => frontendDataDir({ ...options, env: { BOTLING_DATA_DIR: "/d/b3", BOTLING_FRONTEND_V5_DATA_DIR: "/d/b3" }, core: "v5" })).toThrow(/botlingd's data folder/);
   });
+});
+
+function installedStyleFixture() {
+  const { dir, scan } = fixture();
+  const profile = tempDir();
+  const name = "installed-style";
+  const view = `${name}.panel`;
+  const path = join(profile, "plugins", name);
+  write(join(path, "package.json"), JSON.stringify({
+    name, version: "1", ccb: { web: "web.js", styles: ["theme.css"], permissions: ["routines"],
+      contributes: { views: [{ id: view, title: "Preview", where: "mainTab" }] } },
+  }));
+  write(join(path, "web.js"), "export const x = 1;");
+  write(join(path, "theme.css"), "body{}");
+  mkdirSync(join(profile, "v5-adapter"));
+  const installed = new InstalledPlugins(profile, () => new Set());
+  const active = { local: true };
+  const compat = new PluginCompat({ dir, builtins: scan, installed, local: () => active.local, audit: () => undefined });
+  const approve = () => expect(installed.decide({ type: "plugin.grant", plugin: name, ...installed.asks(name)! })).toMatchObject({ ok: true });
+  return { name, view, path, installed, compat, active, approve };
+}
+
+it("allows an installed web-only plugin's styles only while locally approved, with no routines privilege", () => {
+  const f = installedStyleFixture();
+  expect(f.compat.serves(f.name)).toBe(false);
+  expect(f.compat.file(f.name, "theme.css")).toBeNull();
+  f.approve();
+  expect(f.compat.serves(f.name)).toBe(true);
+  expect(f.compat.route({ type: "plugins.call", name: f.name, method: "list", params: { botId: "b" }, from: "frame" })).toBeNull();
+  f.active.local = false;
+  expect(f.compat.overlay().installed).toBeUndefined();
+  expect(f.compat.serves(f.name)).toBe(false);
+  expect(f.compat.panel(f.name, f.view)).toBeNull();
+});
+
+it.each(["symlink", "directory", "FIFO"] as const)("keeps the checked stylesheet bytes and refuses a replacement %s", (kind) => {
+  const f = installedStyleFixture();
+  f.approve();
+  const checked = f.compat.file(f.name, "theme.css");
+  const asset = join(f.path, "theme.css");
+  rmSync(asset);
+  if (kind === "symlink") symlinkSync(join(f.path, "web.js"), asset);
+  else if (kind === "directory") mkdirSync(asset);
+  else execFileSync("mkfifo", [asset]);
+  expect(checked).toEqual({ type: "text/css; charset=utf-8", data: Buffer.from("body{}").toString("base64") });
+  // Model the replacement between the approval's package check and the descriptor read.
+  const approval = vi.spyOn(f.installed, "approved").mockReturnValue(true);
+  try { expect(f.compat.file(f.name, "theme.css")).toBeNull(); } finally { approval.mockRestore(); }
+});
+
+it.each(["before", "after"] as const)("rechecks web source approval %s reading", (when) => {
+  const f = installedStyleFixture();
+  f.approve();
+  const hash = f.installed.approvedHash(f.name);
+  expect(hash).toBeDefined();
+  const approval = vi.spyOn(f.installed, "approvedHash").mockReturnValue(undefined).mockReturnValueOnce(hash);
+  if (when === "after") approval.mockReturnValueOnce(hash);
+  try { expect(f.compat.panel(f.name, f.view)).toMatchObject({ ok: false }); } finally { approval.mockRestore(); }
 });

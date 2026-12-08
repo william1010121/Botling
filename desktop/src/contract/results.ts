@@ -210,7 +210,7 @@ export interface Results {
   "plugins.loaded": Record<string, never>;
   "plugins.failed": Record<string, never>;
   "plugins.notice": Record<string, never>;
-  "plugins.file": { path: string; type: string };
+  "plugins.file": { path: string; type: string } | { data: string; type: string };
   "project.files": { files: { path: string; url: string }[]; limited: boolean };
   "project.preview": { text: string; status: "text" | "truncated" | "binary" | "unavailable" };
   "files.pick": { files: PendingFileView[] };

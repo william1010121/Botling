@@ -47,6 +47,7 @@ export interface ProgramDataHost {
   changed?(): void;
 }
 
+const Sent = z.object({ id: z.int().positive() });
 const Folder = z.strictObject({ folder: pilotProjectCwd });
 
 export function programBot(track: BotTrack): BotInfo {
@@ -101,7 +102,9 @@ export class ProgramData {
 ${text}`;
         const result = await host.post({ type: "send", id: target.botId, requestId: randomUUID(), text: message });
         if (!current() || host.track(bot) !== target || !result.ok) throw new Error("The plugin message could not be sent.");
-        return true;
+        const sent = Sent.safeParse(result.value);
+        if (!sent.success) throw new Error("Core v5 did not return the message ID.");
+        return { messageId: target.views.get(sent.data.id) ?? String(sent.data.id) };
       }, "bots")],
       ["bots.folder", programMethod(BotParams, async ({ bot }, { current }) => {
         const track = host.track(bot);
@@ -155,6 +158,7 @@ ${text}`;
   }
 
   revoke(plugin: string): void {
+    for (const key of this.tabs.keys()) if (key.startsWith(`${plugin}/`)) this.tabs.delete(key);
     for (const [botId, data] of this.byBot) if (data.has(plugin)) this.set(botId, plugin, null);
   }
 

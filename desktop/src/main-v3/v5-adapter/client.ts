@@ -163,7 +163,7 @@ export class V5CoreClient implements CoreClientLike {
     this.programs = options.programs?.({
       active: local,
       serves: (name) => this.compat?.serves(name) === true, hasBot: (id) => this.tracks.has(id),
-      emit: tell, changed, generation: () => this.generation,
+      emit: tell, changed, revoked: (name) => this.programData.revoke(name), generation: () => this.generation,
     }, new Map([...this.programData.methods(this.board?.noteCards()), ...(this.board?.methods() ?? [])]));
     this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null, local, (plugin, view) => this.programData.marked(plugin, view)) ?? null;
     const compat = this.compat;
@@ -223,7 +223,7 @@ export class V5CoreClient implements CoreClientLike {
   async request(cmd: Command, id = `main.${++this.counter}`, via?: RequestVia): Promise<ResponseEnvelope> {
     // A plugin's commands come with `via`: only a virtual plugin's frame, or a served v3 built-in's (`plugin-compat.ts`), about
     // its own panel, call or command, may act in its name; no other plugin runs against Core v5 here yet.
-    if (via !== undefined && !ownRequest(cmd, via, (name) => this.compat?.serves(name) === true)) {
+    if (via !== undefined && !ownRequest(cmd, via, (name) => this.programs?.checkRevision(name) !== false && this.compat?.serves(name) === true)) {
       return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
     }
     if (this.stopped || !this.connection) return errorResponse(id, { code: "core_unavailable", message: "Core v5 is not connected." });
@@ -233,7 +233,9 @@ export class V5CoreClient implements CoreClientLike {
     }
     let answer: Answer;
     try {
-      const program = await dispatchProgram(cmd, via, { compat: this.compat, programs: this.programs, data: this.programData, local: this.onScreen === null });
+      const program = await dispatchProgram(cmd, via, {
+        compat: this.compat, programs: this.programs, data: this.programData, local: this.onScreen === null, plugins: () => this.plugins.view(),
+      });
       const board = program ? null : this.board?.request(cmd);
       answer = program ?? (board ? await board : null)
         ?? (cmd.type === "chat.snapshot" ? await this.snapshot(cmd.botId) : await this.answer(cmd));

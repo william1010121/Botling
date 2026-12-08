@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, utimesSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -24,7 +24,8 @@ import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client"
 import { InstalledPlugins } from "../../src/main-v3/v5-adapter/installed-plugins";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
 import { PluginCompat } from "../../src/main-v3/v5-adapter/plugin-compat";
-import { SHIPPED_PROGRAM_GRANTS } from "../../src/main-v3/v5-adapter/plugin-data";
+import { ProgramData, SHIPPED_PROGRAM_GRANTS } from "../../src/main-v3/v5-adapter/plugin-data";
+import { dispatchProgram } from "../../src/main-v3/v5-adapter/plugin-dispatch";
 import { PluginPrograms } from "../../src/main-v3/v5-adapter/plugin-programs";
 import { V5_MACHINES } from "../../src/main-v3/v5-adapter/v5-exclusives";
 import { readBuiltinPlugins } from "../../src/main-v3/v5-adapter/plugins-bridge";
@@ -132,6 +133,8 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
         };
         for (const { id } of manifest.ccb.contributes.commands ?? []) api.commands.register(id, open);
         api.web.handle("open", open);
+        api.web.handle("send", () => api.bots.send("p1", "plugin message"));
+        api.hooks.beforeSend(({ text }) => text);
         api.web.handle("crossPluginTab", () => api.ui.showTab("p1", "another.tab", true, { open: true }));
       };
     });
@@ -1048,4 +1051,135 @@ it("refuses calls when approved code changes and retires the host when approval 
     .resolves.toMatchObject({ ok: true });
   expect(f.hosts.get(name)?.terminate).toHaveBeenCalledTimes(1);
   await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false });
+});
+
+const installGrant = (f: ReturnType<typeof setup>, name: string) =>
+  ({ type: "plugin.grant" as const, plugin: name, ...f.installed.asks(name)! });
+
+async function approvedProgram(name = "progress-tab") {
+  const f = setup(undefined, { installed: [name] });
+  await f.client.call(snapshot);
+  await f.client.call({ type: "chat.shown", botId: "p1", view: "chat", tab: null });
+  await expect(f.client.request(installGrant(f, name))).resolves.toMatchObject({ ok: true });
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: true });
+  return { f, name, host: f.hosts.get(name)!, dir: join(f.installed.dir, name) };
+}
+
+it.each(["plugins.enable", "plugins.remove"] as const)("revokes approval and the marked tab through %s", async (type) => {
+  const { f, name, host } = await approvedProgram();
+  const cmd = type === "plugins.enable" ? { type, name, enabled: false } : { type, name };
+  await expect(f.client.request(cmd, undefined, { plugin: name })).resolves.toMatchObject({ ok: false });
+  expect(f.installed.approved(name)).toBe(true);
+  await expect(f.client.request(cmd)).resolves.toMatchObject({ ok: true, result: { plugins: expect.arrayContaining([
+    expect.objectContaining({ name, grant: "none", enabled: false, approvalScope: "package" }),
+  ]) } });
+  expect(f.installed.approved(name)).toBe(false);
+  expect(host.terminate).toHaveBeenCalledTimes(1);
+  await expect(f.client.request(cmd)).resolves.toMatchObject({ ok: true });
+  expect(host.terminate).toHaveBeenCalledTimes(1);
+  expect((await f.client.call({ type: "plugins.list" })).mainTabs?.some((tab) => tab.plugin === name)).not.toBe(true);
+});
+
+it.each(["call", "event", "beforeSend", "status"] as const)("retires a stale host on %s after an installed helper changes", async (entry) => {
+  const { f, name, host, dir } = await approvedProgram();
+  writeFileSync(join(dir, "dist", "helper.mjs"), "// new helper");
+  if (entry === "call") await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false });
+  if (entry === "event") f.programs().event("workspace.changed", {});
+  if (entry === "beforeSend") await expect(f.programs().beforeSend({ id: "p1", name: "Test", role: "manager", awake: true }, "original")).resolves.toBe("original");
+  if (entry === "status") expect(f.programs().status(name)).toBeNull();
+  await vi.waitFor(() => expect(host.terminate).toHaveBeenCalledTimes(1));
+});
+
+it("requires an exact tier, empty request list and current hash, then limits bots.send by permission", async () => {
+  const restricted = "local-whiteboard", allowed = "card-bench";
+  const f = setup(undefined, { installed: [restricted, allowed] });
+  await f.client.call(snapshot);
+  const grant = installGrant(f, restricted);
+  await expect(f.client.request({ ...grant, tier: "read" })).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+  await expect(f.client.request({ ...grant, requests: ["chat.send"] })).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+  await expect(f.client.request(grant)).resolves.toMatchObject({ ok: true });
+  await expect(f.call(restricted, "send", {}, "frame", restricted)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("permission") } });
+  expect(f.send).not.toHaveBeenCalled();
+  await expect(f.client.request(installGrant(f, allowed))).resolves.toMatchObject({ ok: true });
+  await expect(f.call(allowed, "send", {}, "frame", allowed)).resolves.toMatchObject({ ok: true, result: { result: { messageId: "1" } } });
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the dispatcher grant gate at the local user boundary", async () => {
+  const f = setup(undefined, { installed: ["progress-tab"] });
+  const programs = f.programs();
+  const decide = vi.spyOn(programs, "decide");
+  const host = { programs, compat: null, data: new ProgramData({
+    track: () => undefined, tracks: () => [], chat: () => undefined, post: async () => ({ ok: false, status: 404 }), emit: () => undefined,
+  }), local: true, plugins: () => { throw new Error("Unexpected view read"); } };
+  const cmd = installGrant(f, "progress-tab");
+  await expect(dispatchProgram(cmd, { plugin: cmd.plugin }, host)).resolves.toBeNull();
+  await expect(dispatchProgram(cmd, undefined, { ...host, local: false })).resolves.toBeNull();
+  expect(decide).not.toHaveBeenCalled();
+});
+
+it("hides unapproved skills and refuses both reserved namespaces", async () => {
+  const name = "card-bench";
+  const f = setup(undefined, { installed: [name] });
+  const root = join(f.installed.dir, name);
+  const skill = join(root, "claude", "skills", "bench");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "# Bench");
+  for (const alias of ["botling.unlisted", "reserved-name"]) {
+    const dir = join(f.installed.dir, alias);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "web.js"), "// test");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: alias, version: "1.0.0", ccb: { web: "web.js" } }));
+  }
+  const installed = new InstalledPlugins(join(f.installed.dir, ".."), () => new Set(["reserved-name"]));
+  expect(installed.scan().plugins.map((plugin) => plugin.name)).toEqual([name]);
+  expect(installed.asks("botling.unlisted")).toBeNull();
+  expect(installed.asks("reserved-name")).toBeNull();
+  expect(f.installed.skillRoots()).toEqual([]);
+  await expect(f.client.request(installGrant(f, name))).resolves.toMatchObject({ ok: true });
+  expect(f.installed.skillRoots()).toEqual([{ plugin: name, root: join(root, "claude", "skills") }]);
+});
+
+it("invalidates cached approval on same-size content and hashes dotfiles", async () => {
+  const { f, name, dir } = await approvedProgram();
+  const entry = join(dir, "dist", "host.mjs");
+  const before = f.installed.approvedHash(name);
+  expect(before).toBeDefined();
+  writeFileSync(entry, "// synthetic HOST");
+  utimesSync(entry, 1, 1);
+  expect(f.installed.approvedHash(name)).toBeUndefined();
+  expect(f.installed.asks(name)?.codeHash).not.toBe(before);
+  writeFileSync(entry, "// synthetic host");
+  expect(f.installed.approvedHash(name)).toBe(before);
+  writeFileSync(join(dir, ".helper"), "new");
+  expect(f.installed.approvedHash(name)).toBeUndefined();
+});
+
+it.each(["hard link", "entries", "depth", "bytes"] as const)("denies a package beyond the %s boundary", (kind) => {
+  const name = "card-bench";
+  const f = setup(undefined, { installed: [name] });
+  const root = join(f.installed.dir, name);
+  if (kind === "hard link") linkSync(join(root, "dist", "host.mjs"), join(root, "alias.mjs"));
+  if (kind === "entries") for (let i = 0; i < 2_000; ++i) mkdirSync(join(root, String(i)));
+  if (kind === "depth") mkdirSync(join(root, ...Array<string>(25).fill("d")), { recursive: true });
+  if (kind === "bytes") for (let i = 0; i < 7; ++i) {
+    const file = join(root, `large-${i}`);
+    writeFileSync(file, "");
+    truncateSync(file, 5_000_000);
+  }
+  expect(f.installed.asks(name)).toBeNull();
+});
+
+it("refuses hard-linked installed storage.json before launching the host", async () => {
+  const name = "card-bench";
+  const f = setup(undefined, { installed: [name] });
+  await f.client.call(snapshot);
+  const dir = join(f.dataRoot, name);
+  mkdirSync(dir, { recursive: true });
+  const outside = join(f.folder, "outside");
+  writeFileSync(outside, "{}");
+  linkSync(outside, join(dir, "storage.json"));
+  await expect(f.client.request(installGrant(f, name))).resolves.toMatchObject({ ok: true });
+  await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("storage") } });
+  expect(f.hosts.has(name)).toBe(false);
 });

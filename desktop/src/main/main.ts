@@ -49,7 +49,7 @@ import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
-import { PROTOCOL_VERSION, type EventEnvelope, type UpdateView } from "../contract";
+import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
 import { createPostHandler } from "./commands/post";
 import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
@@ -581,8 +581,11 @@ async function chatFile(url: URL, request: Request): Promise<Response | null> {
   if (style) {
     const answer = await core.request({ type: "plugins.file", name: style[1]!, path: decodeURIComponent(style[2]!) });
     if (!answer.ok) return null;
-    const { path: file, type } = answer.result as { path: string; type: string };
-    try { return new Response(readFileSync(file), { headers: { "Content-Type": type, ...NO_SNIFF, "Cache-Control": "no-store" } }); } catch { return null; }
+    const file = answer.result as ResultOf<"plugins.file">;
+    const headers = { "Content-Type": file.type, ...NO_SNIFF, "Cache-Control": "no-store" };
+    if ("data" in file) return new Response(Buffer.from(file.data, "base64"), { headers });
+    if (onCoreV5) return null;
+    try { return new Response(readFileSync(file.path), { headers }); } catch { return null; }
   }
   // A component card's picture opened full size (the lightbox): only one some component's data named,
   // by the token its card already loads it with (`botling-card://image/<token>`), never by path.

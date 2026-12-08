@@ -271,7 +271,7 @@ function PluginRow({ plugin, lang, catalog, selected, updating, updated, onPick,
 /**
  * Botling 3: the install card, drawn over Settings. A plugin that is not installed yet (a bot wrote it, or a folder was copied in) waits at
  * "not installed" until the user taps [Install and allow]: one `plugin.grant` at the shown hash with the shown asks. After it the
- * plugin and its new versions are fully allowed. One tap sends once (an in-flight guard in a ref, L-007); a refused
+ * v3 plugin and its new versions are fully allowed. v5 approval applies to the shown package. One tap sends once (L-007); a refused
  * install shows why and can be tried again.
  */
 function InstallCard({ plugin, lang, inFlight, onClose, onGrant }: {
@@ -317,7 +317,7 @@ function InstallCard({ plugin, lang, inFlight, onClose, onGrant }: {
               {can.length > 0 && <ul className="plugin-card-can">{can.map((line) => <li key={line}>{line}</li>)}</ul>}
               <div className="plugin-meta plugin-asks">{asksLine(plugin.asks)}</div>
             </div>
-            <div className="plugin-meta plugin-card-note">{w("plugins.cardNote")}</div>
+            <div className="plugin-meta plugin-card-note">{w(plugin.approvalScope === "package" ? "plugins.cardNotePackage" : "plugins.cardNote")}</div>
           </>
         )}
         {done && <div className="plugin-card-done" role="status">{w("plugins.cardDone")}</div>}
@@ -415,7 +415,9 @@ function PluginDetail({ plugin, lang, catalog, updating, updated, busy, onAllow,
           {plugin.description && <div className="plugin-description">{plugin.description}</div>}
           {plugin.builtIn && <div className="plugin-meta">Built into Botling{plugin.ignoredLibraryVersion !== undefined ? " (in use)" : ""}</div>}
           {plugin.grant !== undefined && !plugin.builtIn && (
-            <div className="plugin-meta">{plugin.grant === "none" ? "Not installed on this machine" : "Installed on this machine: allowed, and so are its new versions"}</div>
+            <div className="plugin-meta">{plugin.approvalScope === "package"
+              ? w(plugin.grant === "none" ? "plugins.packageHeld" : "plugins.packageApproved")
+              : plugin.grant === "none" ? "Not installed on this machine" : "Installed on this machine: allowed, and so are its new versions"}</div>
           )}
           {/* Which copy runs when the library has one too (core/plugins/versions.ts): the library's at the built-in's version or newer. */}
           {plugin.ignoredLibraryVersion !== undefined && <div className="plugin-meta plugin-copy-ignored">Your plugin library's copy ({plugin.ignoredLibraryVersion}) is older and is ignored</div>}

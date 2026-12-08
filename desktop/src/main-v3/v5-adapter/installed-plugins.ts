@@ -4,6 +4,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Command, PluginView } from "../../contract";
+import { PluginName } from "../../contract/views-settings";
 import { ofKind } from "../../core/plugins/contributions";
 import { stateFile } from "../../core/state-file";
 import { fail, ok, type Answer } from "./answer";
@@ -17,6 +18,7 @@ const saved = z.array(z.strictObject({ name: z.string(), hash: z.string().regex(
 export class InstalledPlugins {
   readonly dir: string;
   private readonly state;
+  private readonly hashes = new Map<string, Map<string, FileHash>>();
 
   constructor(profile: string, private readonly reserved: () => ReadonlySet<string>) {
     this.dir = join(profile, "plugins");
@@ -52,11 +54,11 @@ export class InstalledPlugins {
     });
   }
 
-  asks(name: string): Asks | null {
+  asks(name: string, fresh = false): Asks | null {
     const manifest = this.manifest(name);
     if (!manifest || (!manifest.host && !manifest.web)) return null;
     try {
-      const codeHash = packageHash(join(this.dir, name));
+      const codeHash = this.hash(name, fresh);
       const reads = manifest.permissions.map((permission) => `plugin capability: ${permission.slice(0, 160)}`);
       if (manifest.host) reads.unshift(
         "native code with your OS account's file, process and network access",
@@ -66,23 +68,50 @@ export class InstalledPlugins {
     } catch { return null; }
   }
 
-  approvedHash(name: string): string | undefined {
+  private hash(name: string, fresh: boolean): string {
+    const prior = fresh ? undefined : this.hashes.get(name);
+    const next = new Map<string, FileHash>();
+    try {
+      const digest = packageHash(join(this.dir, name), prior, next);
+      if (!this.hashes.has(name) && this.hashes.size >= 200) this.hashes.clear();
+      this.hashes.set(name, next);
+      return digest;
+    } catch (error) {
+      this.hashes.delete(name);
+      throw error;
+    }
+  }
+
+  approvedHash(name: string, fresh = false): string | undefined {
+    if (this.isReserved(name) || !PluginName.safeParse(name).success) return undefined;
+    if (!lstatSync(this.dir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
     const hash = this.state.read().find((row) => row.name === name)?.hash;
-    return hash !== undefined && this.asks(name)?.codeHash === hash ? hash : undefined;
+    if (hash === undefined) return undefined;
+    try { return this.hash(name, fresh) === hash ? hash : undefined; }
+    catch { return undefined; }
   }
 
   approved(name: string): boolean { return this.approvedHash(name) !== undefined; }
 
+  revoke(name: string): Answer | null {
+    if (this.isReserved(name) || !PluginName.safeParse(name).success) return null;
+    const rows = this.state.read();
+    const others = rows.filter((row) => row.name !== name);
+    if (rows.length === others.length && !this.manifest(name)) return null;
+    if (rows.length !== others.length) this.state.write(others);
+    this.hashes.delete(name);
+    return ok({});
+  }
+
   decide(cmd: Grant): Answer | null {
-    const asks = this.asks(cmd.plugin);
+    const asks = this.asks(cmd.plugin, true);
     if (!asks) return null;
     if (asks.codeHash !== cmd.codeHash) return fail("conflict", "The installed plugin changed. Review its new permission request.");
     const rows = this.state.read();
     const others = rows.filter(({ name }) => name !== cmd.plugin);
     if (cmd.tier === "none") {
       if (cmd.reads.length || cmd.requests.length) return fail("bad_request", "Revocation carries no permissions.");
-      if (rows.length !== others.length) this.state.write(others);
-      return ok({});
+      return this.revoke(cmd.plugin);
     }
     if (cmd.tier !== asks.tier || cmd.requests.length || JSON.stringify(cmd.reads) !== JSON.stringify(asks.reads)) {
       return fail("forbidden", "The approval must match the installed plugin's permission request.");
@@ -95,14 +124,19 @@ export class InstalledPlugins {
   }
 }
 
+interface FileHash { stamp: string; digest: string }
+
+const fileStat = (path: string) => lstatSync(path, { bigint: true });
+const stampOf = (stat: ReturnType<typeof fileStat>): string => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+
 /** Grant changes to executable assets (including helpers) independently of the installed version string. */
-function packageHash(root: string): string {
+function packageHash(root: string, prior: ReadonlyMap<string, FileHash> | undefined, next: Map<string, FileHash>): string {
   const hash = createHash("sha256");
   let remaining = 32 * 1024 * 1024;
   let entries = 0;
   const visit = (parts: string[]) => {
     const path = join(root, ...parts);
-    const stat = lstatSync(path);
+    const stat = fileStat(path);
     if (++entries > 2_000 || parts.length > 24) throw new Error("Plugin package is too large.");
     if (stat.isDirectory()) {
       for (const name of readdirSync(path).sort()) {
@@ -110,11 +144,21 @@ function packageHash(root: string): string {
       }
       return;
     }
-    if (!stat.isFile() || stat.nlink !== 1 || /[\\]/.test(parts.join("/"))) throw new Error("Plugin package contains an unsafe file.");
-    const file = openInside(root, parts, Math.min(remaining, WEB_BYTES, stat.size));
-    if (!file.ok || !file.bytes) throw new Error("Plugin package changed while read.");
-    remaining -= file.size;
-    hash.update(JSON.stringify([parts, file.size])).update(file.bytes);
+    if (!stat.isFile() || stat.nlink !== 1n || /[\\]/.test(parts.join("/"))) throw new Error("Plugin package contains an unsafe file.");
+    const size = Number(stat.size);
+    const cap = Math.min(remaining, WEB_BYTES, size);
+    if (size > cap) throw new Error("Plugin package is too large.");
+    const stamp = stampOf(stat);
+    let entry = prior?.get(path);
+    if (entry?.stamp !== stamp) {
+      const file = openInside(root, parts, cap);
+      if (!file.ok || !file.bytes || file.size !== size || stampOf(fileStat(path)) !== stamp) throw new Error("Plugin package changed while read.");
+      entry = { stamp, digest: createHash("sha256").update(file.bytes).digest("hex") };
+    }
+    next.set(path, entry);
+    remaining -= size;
+    hash.update(JSON.stringify([parts, size, entry.digest]));
+
   };
   visit([]);
   return hash.digest("hex");
