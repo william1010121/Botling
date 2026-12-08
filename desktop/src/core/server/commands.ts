@@ -303,12 +303,12 @@ export class CoreCommands {
       case "chat.shown": {
         if (cmd.botId) this.host.checkBot(cmd.botId);
         // The main window says what it shows; plugins watching the workspace hear it (kind "current").
+        this.shownChat = cmd.botId ? { botId: cmd.botId, view: cmd.view, tab: cmd.tab } : null;
+        this.host.checkWorkspaceSoon();
         if (this.host.activated && cmd.botId && cmd.view === "tab" && cmd.tab) {
           const tab = this.host.plugins.view().mainTabs?.find(view => `${view.plugin}/${view.id}` === cmd.tab);
           if (tab) this.host.corePluginWorld.tabs.ensure(cmd.botId, { kind: "view", plugin: tab.plugin, view: tab.id });
         }
-        this.shownChat = cmd.botId ? { botId: cmd.botId, view: cmd.view, tab: cmd.tab } : null;
-        this.host.checkWorkspaceSoon();
         return { shown: true };
       }
       case "chat.read": {

@@ -26,7 +26,7 @@ export function pluginGuideIndex(builtIns = "(no built-in plugins this time)"): 
     "| The `ccb` API of the program part (hooks, bots, routines, storage, workspace and the chat open now) | `" + GUIDE_FOLDER + "/reference/program-part.md` |",
     "| The Claude part (skills, agents, validation) | `" + GUIDE_FOLDER + "/reference/claude-part.md` |",
     "| A bot's own main tab (`ui.showTab`, floating chat), browser toolbar buttons, buttons beside links in the chat, a plugin's sub bots, opening a chat at one message (all need engines `^2.7.0`) | `" + GUIDE_FOLDER + "/reference/extension-points.md` |",
-    "| A dedicated tab bot and its tools on Claude, Codex and Antigravity (engines `^2.8.0`) | `" + GUIDE_FOLDER + "/reference/tab-bots.md` |",
+    "| A dedicated tab bot and its tools on Claude, Codex and Antigravity (engines `^2.10.0`) | `" + GUIDE_FOLDER + "/reference/tab-bots.md` |",
     "| Components: template.html, about.md, answers, Command, Refresh, live data | `" + GUIDE_FOLDER + "/reference/components.md` |",
     "| Components: Board sizes, surfaces (board, chat, pinned), the pin chip | `" + GUIDE_FOLDER + "/reference/components-layout.md` |",
     "| Components: `ccb.save`/`ccb.load`, updating a card with `<show id>` | `" + GUIDE_FOLDER + "/reference/components-state.md` |",

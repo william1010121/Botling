@@ -132,8 +132,8 @@ export type ContributionKind = Contribution["kind"];
  */
 export function contributionApi(contribution: Contribution): { minor: number; feature: string } {
   const c = contribution;
-  if (c.kind === "tool") return { minor: 8, feature: `tool ${c.name}` };
-  if (c.kind === "view" && c.bot) return { minor: 8, feature: `view ${c.id}: bot` };
+  if (c.kind === "tool") return { minor: 10, feature: `tool ${c.name}` };
+  if (c.kind === "view" && c.bot) return { minor: 10, feature: `view ${c.id}: bot` };
   if (c.kind === "menu" && (c.menu === "browser/tab" || c.menu === "chat/link")) return { minor: 7, feature: `menus["${c.menu}"] ${c.command}` };
   if (c.kind === "view" && c.forRole === "marked") return { minor: 7, feature: `view ${c.id}: forRole "marked"` };
   if (c.kind === "view" && c.chat) return { minor: 7, feature: `view ${c.id}: chat "${c.chat}"` };

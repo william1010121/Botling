@@ -438,17 +438,17 @@ export class AgyAcpProtocol {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: chart ? allow.optionId : deny.optionId } } });
       return;
     }
-    if (isTabTool(bName)) {
+    if (isTabTool(chartTool)) {
       // ACP permission opens the bridge route. Core checks the binding and owns the user-facing write grant.
-      const registered = tabMcpTools(this.config.extraTools, this.config.worker === true).some(tool => tool.name === bName);
+      const registered = tabMcpTools(this.config.extraTools, this.config.worker === true).some(tool => tool.name === chartTool);
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: registered ? allow.optionId : deny.optionId } } });
       return;
     }
     if (this.acpVersion === "1.5") {
       const action = agy15PermissionAction({
         toolName,
-        botlingName: bName,
-        autoApp: !!bName && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"),
+        botlingName: isTabTool(bName) ? chartTool : bName,
+        autoApp: !!bName && !isTabTool(bName) && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"),
         isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName),
         worker: this.config.worker === true,
         full: this.mode === "yolo",

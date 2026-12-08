@@ -114,7 +114,7 @@ export function App({ client, store, web, startupError }: {
   useShownReport(client, web, view, bot, watching, tab, storageOn, fail);
   const pane = useBrowserPane(web, bot, chat, collapsed, toggleRight);
   const { rightFolded, toggleRightHere } = pane;
-  const { noteKey, noteOpen, noteDocked, openNoteChat, noteArea, quoteNow } = useNoteDock(web, bot, tab, watching, pane.browserFull, pane.floatMemory);
+  const { noteKey, noteOpen, noteDocked, openNoteChat, noteArea, quoteNow } = useNoteDock(web, bot, view.bots, tab, watching, pane.browserFull, pane.floatMemory);
   useReadUnread(client, bot);
 
   const lang = view.settings?.effectiveLanguage ?? null;

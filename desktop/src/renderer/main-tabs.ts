@@ -23,7 +23,7 @@ export type MainTab = NonNullable<PluginsView["mainTabs"]>[number];
 /** How a tab is remembered: "<plugin>/<view id>". */
 export const tabKey = (tab: MainTab) => `${tab.plugin}/${tab.id}`;
 
-export function tabChild(bots: BotView[], owner: string | undefined, tab: MainTab | null) {
+export function tabChild(bots: readonly BotView[], owner: string | undefined, tab: MainTab | null) {
   return tab && owner ? bots.find(bot => bot.tab?.owner === owner && bot.tab.source.plugin === tab.plugin && bot.tab.source.view === tab.id) : undefined;
 }
 

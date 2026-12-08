@@ -7,6 +7,7 @@
 //   head.json        2.0 only: the claude session its head resumes
 // Every write is atomic. A file that exists but cannot be read is never replaced: the bot is
 // reported as broken instead, and the file stays for the user (or 1.x) to look at.
+import { z } from "zod";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
@@ -18,6 +19,8 @@ export class StoreError extends Error {
     super(`${file}: ${reason}`);
   }
 }
+
+const HeadToolStamp = z.object({ tabToolStamp: z.string().optional().catch(undefined) });
 
 export const CHAT_FILES = ["chat.json", "subagents.json", "pins.json", "specs.json", "tasks.json"] as const;
 
@@ -174,7 +177,7 @@ export class FileBotStore implements BotStore {
   loadHead(): HeadState | null {
     try {
       const value = readJSON(this.path("head.json")) as Partial<HeadState> | undefined;
-      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...(typeof value.tabToolStamp === "string" ? { tabToolStamp: value.tabToolStamp } : {}), ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}) };
+      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...HeadToolStamp.parse(value), ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}) };
     } catch { /* a new session then */ }
     return null;
   }

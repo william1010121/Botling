@@ -6,7 +6,7 @@ import { postToChat } from "../editor-surface";
 import type { NoteDockNow } from "../app-hooks";
 import type { useFloatMemory } from "../FloatingChat";
 import type { MainTab } from "../main-tabs";
-import { dockKey, docked as dockShown, keepDock, toggleDock } from "../note-dock";
+import { dockChatBot, dockKey, docked as dockShown, keepDock, toggleDock } from "../note-dock";
 import { focusComposer } from "../rail-parts";
 import { shellOverlayActive } from "../ShellOverlay";
 
@@ -15,7 +15,7 @@ import { shellOverlayActive } from "../ShellOverlay";
  * beside it when that was chosen in the panel's header; another tab or bot closes it. `quoteNow` is what a plugin frame's
  * `ccb.composer.insertQuote` reads (the Note's "ask about this block", composer-quote.ts).
  */
-export function useNoteDock(web: WebChrome | undefined, bot: BotView | null, tab: MainTab | null, watching: string | null, browserFull: boolean, floatMemory: ReturnType<typeof useFloatMemory>) {
+export function useNoteDock(web: WebChrome | undefined, bot: BotView | null, bots: readonly BotView[], tab: MainTab | null, watching: string | null, browserFull: boolean, floatMemory: ReturnType<typeof useFloatMemory>) {
   const noteKey = web || browserFull ? null : dockKey(bot?.id, tab, !!watching);
   const [noteDockAt, setNoteDockAt] = useState<string | null>(null);
   const noteOpen = dockShown(noteDockAt, noteKey);
@@ -29,8 +29,9 @@ export function useNoteDock(web: WebChrome | undefined, bot: BotView | null, tab
   // A plugin frame's `ccb.composer.insertQuote` (the Note's "ask about this block", composer-quote.ts): the text goes into
   // the bot's input box in the chat page; to focus it while the Note fills the chat column, its floating (or docked) chat
   // opens first.
-  const quoteNow = useRef<NoteDockNow>({ botId: bot?.id ?? null, noteKey, noteOpen, openNoteChat });
-  quoteNow.current = { botId: bot?.id ?? null, noteKey, noteOpen, openNoteChat };
+  const chatBotId = dockChatBot(bots, bot?.id, tab, noteKey);
+  const quoteNow = useRef<NoteDockNow>({ botId: chatBotId, noteKey, noteOpen, openNoteChat });
+  quoteNow.current = { botId: chatBotId, noteKey, noteOpen, openNoteChat };
   useEffect(() => setComposerQuoter(async (botId, text, focus) => {
     const now = quoteNow.current;
     const opening = focus && !!now.noteKey && now.botId === botId && !now.noteOpen;

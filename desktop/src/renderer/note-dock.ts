@@ -3,7 +3,8 @@
 // without going back to Chat. The dock belongs to one bot's Note: switching to another tab or bot closes it, and
 // coming back shows the Note alone again.
 import { NOTE_PLUGIN } from "../contract/pilot-note";
-import { tabKey, type MainTab } from "./main-tabs";
+import type { BotView } from "../contract";
+import { tabChild, tabKey, type MainTab } from "./main-tabs";
 
 /** The first-party plugin whose tab (the Note) offers the docked chat. */
 export { NOTE_PLUGIN };
@@ -16,6 +17,11 @@ export function dockable(tab: (Pick<MainTab, "plugin"> & Partial<Pick<MainTab, "
 /** What the dock is open for: "<bot>/<plugin>/<view>" while a dockable tab shows (not a worker's page); null: no bubble. */
 export function dockKey(botId: string | null | undefined, tab: MainTab | null | undefined, watching: boolean): string | null {
   return botId && tab && dockable(tab) && !watching ? `${botId}/${tabKey(tab)}` : null;
+}
+
+/** The chat a tab can open in place. The tab's owner still supplies its page context. */
+export function dockChatBot(bots: readonly BotView[], owner: string | undefined, tab: MainTab | null, key: string | null): string | null {
+  return (key && tabChild(bots, owner, tab)?.id) || owner || null;
 }
 
 /** Whether the chat is docked: it was opened for exactly what shows now. */

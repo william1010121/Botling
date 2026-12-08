@@ -1,6 +1,7 @@
 // The Note tab's quick chat (note-dock.ts): which tab offers the bubble, and when the docked chat stays open.
 import { describe, expect, it } from "vitest";
-import { dockable, docked, dockKey, jumpInPlace, keepDock, NOTE_PLUGIN, toggleDock } from "../../src/renderer/note-dock";
+import type { BotView } from "../../src/contract";
+import { dockChatBot, dockable, docked, dockKey, jumpInPlace, keepDock, NOTE_PLUGIN, toggleDock } from "../../src/renderer/note-dock";
 import type { MainTab } from "../../src/renderer/main-tabs";
 
 const tab = (plugin: string, id = "note"): MainTab => ({ plugin, id, title: "Note", forRole: "any" } as MainTab);
@@ -48,6 +49,13 @@ describe("going to a chat line from a tab", () => {
   const key = dockKey("b1", note, false);
   it("stays on the bot's own tab that offers the floating chat", () => {
     expect(jumpInPlace("b1", "b1", key, "m1")).toBe(true);
+  });
+  it("jumps to bound bot lines in place and opens Chat for an owner line", () => {
+    const source = { kind: "view", plugin: note.plugin, view: note.id } as const;
+    const child = { id: "child", parent: "b1", tab: { owner: "b1", tabId: "T-577eddda-d24a-4050-b958-4265e6ef7fd2", source } } as BotView;
+    const shown = dockChatBot([child], "b1", note, key);
+    expect(jumpInPlace(shown, "child", key, "child-line")).toBe(true);
+    expect(jumpInPlace(shown, "b1", key, "owner-line")).toBe(false);
   });
   it("shows Chat for another bot, a tab without the floating chat, or no line", () => {
     expect(jumpInPlace("b2", "b1", key, "m1")).toBe(false);

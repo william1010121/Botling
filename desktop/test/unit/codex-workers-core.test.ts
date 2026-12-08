@@ -1,7 +1,7 @@
 // Codex's app-managed workers and the Maintainer's component editor on the shared worker core (shared-core spec S3):
 // CodexSession keeps the protocol and its coordinator's report turns (its CoordinatorPort); the workers' state, runs,
 // reports and approvals are the WorkerCore's. Replayed with built JSON-RPC lines, as test/unit/codex.test.ts does.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { until } from "../helpers";
 import { CodexSession, type CodexConfig, type CodexOutput, type WorkerRecord } from "../../src/core/agent/codex";
 import { deniedNote, NO_REPORT, STOPPED_REPORT, UNRESOLVED_REPORT } from "../../src/core/worker-core";
@@ -445,4 +445,36 @@ describe("the component editor on the shared core", () => {
     const ended = new Out(s.componentEditorItem(task, 1, { kind: "result", ok: true, text: " ", error: "", subtype: "success", how: "normal" }));
     expect(ended.of("subagentEnded")).toEqual([{ kind: "subagentEnded", id: task, status: "failed", summary: NO_REPORT }]);
   });
+});
+
+
+it("checks Codex tab tool calls against the caller turn, role and advertised inventory", async () => {
+  const asyncOutput: CodexOutput[] = [];
+  const h = session({
+    asyncOutput: output => { asyncOutput.push(...output); },
+    extraTools: [
+      { name: "tab_read", description: "Read", inputSchema: {}, workers: true, effect: "read" },
+      { name: "tab_write", description: "Write", inputSchema: {}, effect: "write" },
+    ],
+  });
+  h.coordinatorTurn();
+  const invoke = (threadId: string, turnId: string, tool: string) => h.take(h.s.receive(JSON.stringify({
+    method: "item/tool/call", id: ++rpc, params: { threadId, turnId, tool, arguments: {}, callId: `tab-${rpc}` },
+  })));
+  const refused = (out: Out) => expect(out.writes[0].result.success).toBe(false);
+  expect(invoke(COORD, "t1", "tab_write").all[0]).toMatchObject({ kind: "browser", worker: false });
+  refused(invoke(COORD, "old", "tab_read"));
+  refused(invoke(COORD, "t1", "tab_unknown"));
+
+  h.worker();
+  expect(invoke("w1", "wt1", "tab_read").all[0]).toMatchObject({ kind: "browser", worker: true });
+  refused(invoke("w1", "old", "tab_read"));
+  refused(invoke("w1", "wt1", "tab_write"));
+  await h.s.core.handoff("codex-thread", { instructions: "Plugin work" }, { plugin: "demo", hash: "abcd1234" });
+  await vi.waitFor(() => expect(new Out(asyncOutput).method("thread/start")).toBeDefined());
+  const start = new Out(asyncOutput).method("thread/start");
+  expect(start.params.dynamicTools.map((tool: { name: string }) => tool.name)).not.toContain("tab_read");
+  const next = h.answer(start.id, { thread: { id: "plugin-thread" } }).method("turn/start");
+  h.answer(next.id, { turn: { id: "pt1" } });
+  refused(invoke("plugin-thread", "pt1", "tab_read"));
 });

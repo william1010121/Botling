@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Command, Engine } from "../../contract";
@@ -11,8 +12,9 @@ import type { Core } from "../server";
 import type { BotProfile } from "../store/workspace";
 import { boundBot, TabStore } from "./tab-store";
 
-export type TabHost = Readonly<Pick<Core, "bots" | "removed" | "maintainerId" | "options" | "plugins" | "makeSubBot" | "writeInstructions">>;
+export type TabHost = Readonly<Pick<Core, "bots" | "removed" | "maintainerId" | "options" | "plugins" | "makeSubBot" | "writeInstructions" | "log">>;
 type Bind = Extract<Command, { type: "tabs.bind" }>;
+const InstructionsPage = z.object({ text: z.string(), next_offset: z.null() });
 
 export class CoreTabs {
   readonly store: TabStore;
@@ -25,6 +27,7 @@ export class CoreTabs {
     this.store = new TabStore(host.options.dataDir);
     this.tools = new TabTools(host.options.dataDir, {
       offered: botId => this.offered(botId),
+      log: line => host.log(line),
       installed: name => host.plugins.shipped(name) || (host.options.pluginCapability
         ? host.options.pluginCapability(name, "installed") === true
         : !!host.plugins.registry.plugin(name)?.installedFrom),
@@ -111,11 +114,11 @@ export class CoreTabs {
     if (file) {
       const plugin = this.host.plugins.registry.plugin(source.plugin);
       const page = plugin && workspaceRead(plugin.folder)({ path: file, limit: 4096 });
-      const payload = page?.payload as { text?: string; next_offset?: number | null } | undefined;
-      if (!page?.success || payload?.next_offset !== null || typeof payload.text !== "string") {
+      const payload = InstructionsPage.safeParse(page?.payload);
+      if (!page?.success || !payload.success) {
         throw new ContractError("conflict", "The tab’s instructions file is missing, unsafe, or longer than 4096 characters.");
       }
-      text = payload.text;
+      text = payload.data.text;
     }
     const memory = join(owner.profile.folder, owner.profile.memoryPath);
     return `The owner’s memory at ${JSON.stringify(memory)} is read-only. Write durable notes to your own memory.\n\n${text}`;
@@ -126,7 +129,12 @@ export class CoreTabs {
     const owner = this.bot(ownerId);
     const view = owner && this.view(owner, source);
     const existing = this.store.find(ownerId, source);
-    if (existing || !owner || view?.kind !== "view") return existing;
+    if (!owner || view?.kind !== "view") return existing;
+    if (existing) {
+      if (existing.bot.mode !== "own" || this.target(ownerId, this.store.list(ownerId), existing)) return existing;
+      if (!this.eligible(owner)) return existing;
+      return this.save(owner, source, "own", undefined, existing, view);
+    }
     const tools = this.host.plugins.contributions().some(entry =>
       entry.kind === "tool" && entry.plugin === source.plugin && entry.views.includes(source.view));
     if (!view.bot && !tools) return;
@@ -174,24 +182,32 @@ export class CoreTabs {
     if (mode === "own" && owner.profile.problem) throw new ContractError("conflict", "The tab owner’s folder is unavailable.");
     const previousBot = previous?.bot.mode === "own" ? previous.bot.botId : undefined;
     const row: TabRow = previous ? { ...previous } : { id: `T-${randomUUID()}`, source, bot: { mode: "owner" }, createdAt: Date.now(), hidden: false, pinned: false };
+    let reused: Bot | undefined;
     if (mode === "own") {
       const oldChild = row.bot.mode === "own" && this.target(owner.id, this.store.list(owner.id), row);
       if (oldChild) return row;
-      const chosen = engine ?? owner.engine;
+      const former = row.formerBotId ? this.bot(row.formerBotId) : undefined;
+      if (former?.profile.parent === owner.id && former.profile.tab?.owner === owner.id && former.profile.tab.tabId === row.id) reused = former;
+      const chosen = engine ?? reused?.engine ?? owner.engine;
       this.checkEngine(chosen);
       const instructions = this.instructions(owner, source, view.bot?.instructions);
       const job = `Answer questions about ${JSON.stringify(botName(view.title))}.`;
-      const botId = this.host.makeSubBot(owner.profile, view.bot?.name ?? view.title, job, undefined, chosen, {
+      const botId = reused?.id ?? this.host.makeSubBot(owner.profile, view.bot?.name ?? view.title, job, undefined, chosen, {
         tab: { owner: owner.id, tabId: row.id }, instructions,
       });
+      if (reused) this.host.writeInstructions(owner.profile.folder, botId, true, instructions);
       this.instructionsLoaded.set(botId, instructions);
       row.bot = { mode, botId };
-    } else row.bot = { mode: "owner" };
+      delete row.formerBotId;
+    } else {
+      row.bot = { mode: "owner" };
+      if (previousBot) row.formerBotId = previousBot;
+    }
     this.store.put(owner.id, row);
+    reused?.reloadPlugins();
     owner.reloadPlugins();
     const former = previousBot && this.bot(previousBot);
     if (former && row.bot.mode === "owner") {
-      delete former.profile.tab;
       this.instructionsLoaded.delete(former.id);
       former.reloadPlugins();
       former.refresh();

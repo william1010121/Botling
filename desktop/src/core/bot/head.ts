@@ -166,9 +166,11 @@ export class BotHead {
   sessionRenamed(sessionId: string) { this.session.sessionId = sessionId; }
   /** An earlier session goes on as it was (a conversation saved, or the one a lost network cut off): it is resumed, so no wake briefing. */
   sessionResumed(session: string | Readonly<HeadState>) {
-    this.session = typeof session === "string"
-      ? { sessionId: session, started: true, ...this.host.restarts.savedPromptHash(session), ...(this.session.lastModelAt !== undefined ? { lastModelAt: this.session.lastModelAt } : {}) }
-      : { ...session };
+    if (typeof session === "string") {
+      const { tabToolStamp } = this.host.restarts.savedPromptHash(session);
+      const { lastModelAt } = this.session;
+      this.session = { sessionId: session, started: true, ...(tabToolStamp ? { tabToolStamp } : {}), ...(lastModelAt !== undefined ? { lastModelAt } : {}) };
+    } else this.session = { ...session };
     this.briefing = false;
   }
   /** An earlier session goes on as `session` says (a restart or a core swap handed it over). */
@@ -246,7 +248,7 @@ export class BotHead {
     const toolsChanged = tabToolStamp !== this.session.tabToolStamp;
     const capability = capabilitiesOf(this.engine);
     if (this.session.started && toolsChanged && !capability.toolInventoryKeepsSession && !this.restartRecovery) {
-      this.owner.appNotice("分頁工具已更新。這則訊息會開啟新對話，舊對話仍可在聊天記錄查看。");
+      this.owner.appNotice("Tab tools changed. This message will start a new conversation. The previous conversation is still in your chat history.");
       if (capability.toolTransport === "dynamicTools") {
         // Keep the app session key so CodexThreads.save records the replaced provider thread in its lineage.
         this.briefing = true;

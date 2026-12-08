@@ -370,14 +370,14 @@ export class BotWorkers {
         if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
         return new AgyAcpHead({
           ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)),
-          extraTools: this.options.tabTools?.(), skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs,
+          extraTools: worker.extraTools, skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs,
         }, handlers);
       }
       const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
       if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
-        workerNotify: worker.workerNotify, browser: worker.browser, extraTools: this.options.tabTools?.(),
+        workerNotify: worker.workerNotify, browser: worker.browser, extraTools: worker.extraTools,
       }, { ...handlers,
         onItem: item => {
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);

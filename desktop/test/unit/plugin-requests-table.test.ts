@@ -60,7 +60,7 @@ const A = "botling.all";
 const L = "lib";
 /** A library plugin with every permission: what a request meant for shipped plugins only is refused for. */
 const F = "libfull";
-const ALL_PERMISSIONS = ["bots", "exec", "files", "routines", "sessions", "app", "cards", "messages", "studio"];
+const ALL_PERMISSIONS = ["bots", "exec", "files", "routines", "sessions", "app", "cards", "messages", "studio", "tools"];
 const CONTRIBUTES = {
   panels: [{ id: "botling.all.panel", title: "The panel" }],
   views: [
@@ -730,4 +730,11 @@ describe("what holds for every request", () => {
     expect(env.calls).toEqual([]);
     expect(existsSync(env.note)).toBe(false);
   });
+});
+
+it("checks the tools capability before looking up the plugin's tab bot", async () => {
+  const env = await setup();
+  const tabId = "T-577eddda-d24a-4050-b958-4265e6ef7fd2";
+  await expect(env.ask("tabs.bot", { plugin: L, tabId })).rejects.toThrow(needs("Looking up a tab bot", "tools"));
+  await expect(env.ask("tabs.bot", { plugin: A, tabId })).resolves.toBeNull();
 });

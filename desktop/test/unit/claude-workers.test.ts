@@ -1169,3 +1169,21 @@ describe("workerExtraDirs: a worktree folder outside the project stays a working
     expect(launchSettings({}).workerExtraDirs).toEqual([]);
   });
 });
+
+
+it("isolates plugin-started workers and rejects a live worker's stale tab inventory", async () => {
+  let description = "Read this tab";
+  const browser = vi.fn(async () => ({ ok: true }));
+  const h = harness(undefined, { browser, tabTools: () => [
+    { name: "tab_read", description, inputSchema: {}, workers: true, effect: "read" },
+  ] });
+  await h.workers.core.handoff("claude-process", { instructions: "Read" });
+  await h.workers.core.handoff("claude-process", { instructions: "Plugin work" }, { plugin: "demo", hash: "abcd1234" });
+  const [user, plugin] = h.heads;
+  expect(user!.config.appMcp?.tools.map(tool => tool.name)).toContain("tab_read");
+  expect(plugin!.config.appMcp?.tools.map(tool => tool.name)).not.toContain("tab_read");
+  await expect(user!.handlers.onAppTool!("tab_read", {})).resolves.toEqual({ ok: true });
+  description = "Updated tool inventory";
+  await expect(user!.handlers.onAppTool!("tab_read", {})).rejects.toThrow("no longer current");
+  expect(browser).toHaveBeenCalledOnce();
+});

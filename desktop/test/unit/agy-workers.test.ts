@@ -14,9 +14,9 @@ const toolUse=(id:string,tool:string,title:string,detail:string):StreamItem=>({k
 const toolResult=(id:string,output:string,failed:boolean):StreamItem=>({kind:'toolResult',id,output,failed,parent:null,launch:null});
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();});
-function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void, workerEngine?: AgyConfig["workerEngine"]){
+function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void, workerEngine?: AgyConfig["workerEngine"], extraTools?: AgyConfig["extraTools"]){
  const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,terminations:number,cleanup?:Promise<void>,cleanupError?:boolean,offered:{id:string,text:string}[],deliver():void}[]=[];
- const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,workerEngine,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
+ const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,workerEngine,extraTools,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
   const state:(typeof starts)[number]={config,h,sent:[],answers:[],stopped:false,terminations:0,offered:[],deliver(){}};starts.push(state);
   const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;state.terminations++;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
  });managers.push(m);return {m,events,reports,starts,home};
@@ -569,4 +569,14 @@ it('keeps another active report hosted after a continuation fails and its origin
  h.m.finishReport(second!, 1, false);
  expect(h.m.hostedLive).toEqual([]);
  expect(h.events.filter(event => event.kind === 'managedPending').at(-1)?.pending).toBe(false);
+});
+
+
+it("passes tab tools to an ordinary worker and strips them from plugin-started workers", async () => {
+ const extras = [{ name: "tab_read", description: "Read", inputSchema: {}, workers: true, effect: "read" as const }];
+ const h = harness(undefined, false, undefined, undefined, extras);
+ await h.m.tool("app_handoff", { instructions: "Ordinary work" });
+ await h.m["core"].handoff("agy-acp", { instructions: "Plugin work" }, { plugin: "demo", hash: "abcd1234" });
+ expect(h.starts[0]?.config.extraTools).toEqual(extras);
+ expect(h.starts[1]?.config.extraTools).toEqual([]);
 });

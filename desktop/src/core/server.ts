@@ -257,7 +257,8 @@ export class Core {
     for (const profile of loaded.profiles) {
       if (!profile.tab) continue;
       const row = this.corePluginWorld.tabs.store.list(profile.tab.owner).find(candidate => candidate.id === profile.tab?.tabId);
-      if (row?.bot.mode !== "own" || row.bot.botId !== profile.id) delete profile.tab;
+      const linked = row?.bot.mode === "own" ? row.bot.botId : row?.formerBotId;
+      if (linked !== profile.id) delete profile.tab;
     }
     fine.lap("load project profiles");
     if (loaded.problem) this.log(`projects: ${loaded.problem}`);

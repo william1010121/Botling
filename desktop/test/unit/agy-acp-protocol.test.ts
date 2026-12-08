@@ -1,6 +1,7 @@
 import { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
+import type { AgyConfig } from "../../src/core/agent/agy";
 import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { AGY_CONVERSATION_GONE } from "../../src/core/agent/agy-acp-wire";
@@ -154,13 +155,13 @@ it.each([
   }
 });
 
-function pendingPrompt(worker = false) {
+function pendingPrompt(worker = false, extraTools?: AgyConfig["extraTools"]) {
   let promptIssued!: (id: number) => void;
   const prompt = new Promise<number>(resolve => { promptIssued = resolve; });
   const write = vi.fn();
   const emit = vi.fn();
   const fatal = vi.fn();
-  const client = new AgyAcpProtocol({ ...config, worker }, frame => {
+  const client = new AgyAcpProtocol({ ...config, worker, extraTools }, frame => {
     write(frame);
     switch (frame.method) {
       case "initialize":
@@ -369,4 +370,29 @@ it.each([
   await head.exited;
   expect(write).toHaveBeenCalledOnce();
   expect(exit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stderr: reason }));
+});
+
+
+it("opens the permission route only for a tab tool registered for this ACP session", async () => {
+  const { client, prompt, turn, write } = pendingPrompt(true, [
+    { name: "tab_read", description: "Read", inputSchema: {}, workers: true, effect: "read" },
+    { name: "tab_write", description: "Write", inputSchema: {}, effect: "write" },
+  ]);
+  try {
+    const id = await prompt;
+    const ask = (request: number, name: string) => {
+      client.receive({ jsonrpc: "2.0", method: "session/request_permission", id: request, params: {
+        sessionId: config.sessionId, toolCall: { name, title: "Run mcp_botling_tab_read", toolCallId: String(request) },
+        options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }],
+      } });
+    };
+    ask(301, "mcp_botling_tab_read");
+    ask(302, "mcp_botling_tab_write");
+    ask(303, "mcp_botling_tab_unknown");
+    for (const [request, optionId] of [[301, "allow"], [302, "deny"], [303, "deny"]] as const) {
+      expect(write).toHaveBeenCalledWith(reply(request, { outcome: { outcome: "selected", optionId } }));
+    }
+    client.receive(reply(id, { stopReason: "end_turn" }));
+    await turn;
+  } finally { client.close(); }
 });

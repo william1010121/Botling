@@ -27,7 +27,7 @@ export const PERMISSIONS: Record<string, string> = {
   exec: "run programs on your computer",
   bots: "talk to bots on your behalf and make new ones",
   claude: "give the bots new tools",
-  tools: "offer tools to the bots bound to this plugin’s tabs",
+  tools: "offer tools to bound tab bots, including tools that change files or data with your approval",
   sessions: "decide the folder a bot's session works in (built-in plugins only)",
   routines: "see a bot's routines and pause, resume or cancel them (built-in plugins only)",
   cards: "read the components a chat shows and run their commands once allowed, and keep what the chat page draws (built-in plugins only)",
@@ -45,11 +45,11 @@ const PERMISSION_NAMES = Object.keys(PERMISSIONS);
  * `botling.openChat(botId, messageId)`, menus `browser/tab` and `chat/link` (with `when`); and from 2.7 on an app skips a
  * contribution it does not know (a slot, a `where` or `forRole` value) with a warning instead of quietly (`contributionApi`).
  * 2.8: `workers.start`, `workers.send`, `workers.cancel` and the event `workerReport` behind the permission `orchestrate` (M7-O03a);
- * v3 also exposes mainTab bot bindings, contributes.tools, tools.handle and tabs.bot under this minimum.
  * A plugin that uses these APIs says `"^2.8.0"` in `engines`, so an older Botling refuses it at load instead of failing at the first call.
  * 2.9: chatEdges.register and messages.previewCard in chat web parts.
+ * 2.10: mainTab bot bindings, contributes.tools, tools.handle and tabs.bot.
  */
-export const API_VERSION = { major: 2, minor: 9 } as const;
+export const API_VERSION = { major: 2, minor: 10 } as const;
 /** The range a plugin that needs nothing newer declares (what Maintainer's new plugins and the library's own manifests say). */
 export const ENGINE_RANGE = `^${API_VERSION.major}.0.0`;
 

@@ -108,7 +108,7 @@ export default {
     containsIn("note-dock", appG, [
       "<ChatBody docked={noteDocked}>",
       "const noteDocked = noteOpen && floatMemory.note.docked;",
-      '<FloatingChat place="note" bot={bot}',
+      '<FloatingChat place={child ? "tab" : "note"} bot={child ?? bot}',
       "const noteKey = web || browserFull ? null : dockKey(bot?.id, tab, !!watching);",
       /event\.key !== "Escape"[^\n]*\n\s*event\.preventDefault\(\);\n\s*setNoteDockAt\(null\)/,
     ]);

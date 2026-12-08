@@ -7,6 +7,7 @@ import { managedSignature } from "../../src/core/agent/codex-types";
 import { headArguments } from "../../src/core/agent/head";
 import { RoutedWorkerTools } from "../../src/core/bot/routed-tools";
 import type { BotOptions } from "../../src/core/bot/types";
+import { tabInputValidator } from "../../src/core/plugins/tab-declarations";
 import { tabMcpTools, TabTools } from "../../src/core/app-tools/tab-tools";
 import type { TabRow } from "../../src/contract/tabs";
 import { tempDir } from "../helpers";
@@ -28,6 +29,7 @@ function fixture(installed = true) {
     ].map(declaration => ({ owner: "owner", row, plugin, revision: state.revision, declaration })) : [],
     installed: () => state.installed,
     invoke,
+    log: vi.fn(),
   };
   return { dir, state, invoke, options, tools: new TabTools(dir, options) };
 }
@@ -112,6 +114,9 @@ describe("Botling MCP tab tools", () => {
     await write();
     await write();
     expect(approve).toHaveBeenCalledTimes(4);
+    expect(approve).toHaveBeenNthCalledWith(1, expect.stringContaining("all write tools"));
+    expect(approve).toHaveBeenNthCalledWith(2, expect.stringContaining("until the plugin is updated"));
+    expect(approve).toHaveBeenNthCalledWith(3, expect.stringContaining("this time only"));
     expect(invoke).toHaveBeenCalledTimes(5);
   });
 
@@ -152,3 +157,65 @@ describe("Botling MCP tab tools", () => {
     await expect(tools.call("child", "tab_show", args, "coordinator", current, async () => true)).rejects.toThrow("changed");
   });
 });
+
+
+it("the coordinator of a plugin turn cannot use its bot's tab tool", async () => {
+  const { tools, invoke } = fixture();
+  const route = new RoutedWorkerTools({
+    turn: { open: true, plugin: "plugin" }, shuttingDown: false,
+    options: { tabTool: (name, args, caller, current, approve) => tools.call("child", name, args, caller, current, approve) },
+  } as ConstructorParameters<typeof RoutedWorkerTools>[0]);
+  await expect(route.tab("tab_overview", args, "coordinator")).rejects.toThrow("unavailable");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("refuses to remember an installed grant if the plugin becomes uninstalled during the approval", async () => {
+  const { tools, invoke, state } = fixture();
+  const write = (approve: () => Promise<boolean>) => tools.call("child", "tab_write", args, "coordinator", current, approve);
+  await expect(write(async () => { state.installed = false; return true; })).rejects.toThrow("installation changed");
+  expect(invoke).not.toHaveBeenCalled();
+  state.installed = true;
+  const approve = vi.fn(async () => true);
+  await write(approve);
+  expect(approve).toHaveBeenCalledOnce();
+});
+
+it("reports a write that already completed even when its binding changed, and logs host failures", async () => {
+  const { tools, invoke, state, options } = fixture();
+  invoke.mockImplementationOnce(async () => { state.bound = false; return { ok: true }; });
+  await expect(tools.call("child", "tab_write", args, "coordinator", current, async () => true)).resolves.toEqual({ completed: true });
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(options.log).toHaveBeenCalledWith(expect.stringContaining("completed after"));
+  state.bound = true;
+  invoke.mockRejectedValueOnce(new Error("private plugin error"));
+  await expect(tools.call("child", "tab_overview", args, "coordinator", current, async () => true)).rejects.toThrow("could not complete");
+  expect(options.log).toHaveBeenLastCalledWith(expect.stringContaining("failed in the plugin host"));
+});
+
+it("ignores display changes in the stamp, and disambiguates colliding names within Claude's wire limit", () => {
+  const { dir, options } = fixture();
+  let display = { title: "Progress", pinned: false, createdAt: 1 };
+  const declaration = tool("a".repeat(40), "read");
+  const offered = { declaration, revision: "first", owner: "owner" };
+  const tools = new TabTools(dir, { ...options, offered: () => [
+    { ...offered, plugin: "first", row: { ...row, ...display } },
+    { ...offered, plugin: "second", row: { ...row, ...display } },
+  ] });
+  const names = tools.forBot("child").map(tool => tool.name);
+  expect(new Set(names).size).toBe(2);
+  expect(names[0]).toBe(`tab_${declaration.name}`);
+  expect(`mcp__botling__${names[1]}`).toHaveLength(64);
+  const before = tools.stamp("child");
+  display = { title: "Updated", pinned: true, createdAt: 2 };
+  expect(tools.stamp("child")).toBe(before);
+  expect(tools.forBot("child").map(tool => tool.name)).toEqual(names);
+  offered.revision = "second";
+  expect(tools.stamp("child")).not.toBe(before);
+});
+
+it.each([{ pattern: "^(a+)+$" }, { patternProperties: { "^(a+)+$": {} } }])(
+  "rejects regex keywords at any depth in a tab tool schema", (regex) => {
+    expect(tabInputValidator({ type: "object", properties: { page: { type: "string", ...regex } } })).toBeNull();
+    expect(tabInputValidator(inputSchema)).not.toBeNull();
+  },
+);

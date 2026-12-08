@@ -72,8 +72,8 @@ describe("reading the kernel fields", () => {
 });
 
 describe("what does not change", () => {
-  it("the Plugin API includes chat edges and source card previews in 2.9", () => {
-    expect(API_VERSION).toEqual({ major: 2, minor: 9 });
+  it("the Plugin API includes tab bot bindings and tools in 2.10", () => {
+    expect(API_VERSION).toEqual({ major: 2, minor: 10 });
   });
 
   it("a third-party plugin with the fields loads as before, with them ignored", () => {

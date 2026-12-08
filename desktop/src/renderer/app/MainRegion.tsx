@@ -48,8 +48,8 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
   const column = useRef<HTMLDivElement>(null);
   const workflowArea = useCallback(() => column.current, []);
   const workflow = useWorkflowChat(client, store, view, fail);
-  const child = noteKey && !workflow.bot ? tabChild(view.bots, bot?.id, tab) : undefined;
-  const tabChat = useSecondChat(client, store, noteOpen ? child : null, fail);
+  const child = noteKey ? tabChild(view.bots, bot?.id, tab) : undefined;
+  const tabChat = useSecondChat(client, store, noteOpen && !workflow.bot ? child : null, fail);
   const active = workflow.bot ? workflow : tabChat;
   const noteDocked = workflow.bot ? floatMemory.workflow.docked
     : child ? noteOpen && floatMemory.tab.docked : parentNoteDocked;
@@ -64,7 +64,7 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
       {alerts}
       <ChatBody docked={noteDocked}>
       {tab && bot ? <MainTabFrame key={`${bot.id}/${tabKey(tab)}`} client={client} plugin={tab.plugin} view={tab.id} title={tab.title} botId={bot.id} onBuiltin={runBuiltin}
-        components={view.components} bots={view.bots} ask={ask}
+        components={view.components} bots={view.bots} ask={ask} quoteBotId={child?.id}
         overlay={noteKey && !workflow.bot ? <FloatingChat place={child ? "tab" : "note"} bot={child ?? bot} look={view.settings?.botLook ?? "original"}
           open={noteOpen && (!child || !!tabChat.bot)} onOpen={openNoteChat} line={child ? "" : stripLine} area={noteArea} /> : null} />
         : storagePage}

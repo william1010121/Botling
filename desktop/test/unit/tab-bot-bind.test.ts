@@ -21,7 +21,7 @@ async function openFixture() {
   const packageDir = join(dir, "plugins", PLUGIN);
   mkdirSync(packageDir, { recursive: true });
   const manifest = {
-    name: PLUGIN, version: "0.3.0", engines: { ccb: "^2.8.0" },
+    name: PLUGIN, version: "0.3.0", engines: { ccb: "^2.10.0" },
     ccb: {
       permissions: ["tools"], host: "host.mjs", web: "web.js",
       contributes: {
@@ -39,15 +39,22 @@ async function openFixture() {
   saveProjectRow(dir, { id: OWNER, name: "EEG", folder, avatar: "triangle" });
   saveProjectRow(dir, { id: OTHER, name: "Other", folder, avatar: "circle" });
   const handled = vi.fn();
+  const allowed = vi.fn(() => true);
+  const programs: Host[] = [];
+  const sent: unknown[] = [];
   const node: HostCommand = {
     command: "",
     launch: (_script, _cwd, _env, handlers) => {
-      const program = new Host(message => handlers.data(JSON.stringify(message) + "\n"), async () => api => {
+      const program = new Host(message => {
+        sent.push(message);
+        handlers.data(JSON.stringify(message) + "\n");
+      }, async () => api => {
         api.tools.handle("progress_overview", (args, ctx) => {
           handled(args, ctx);
           return { tabId: ctx.tabId, owner: ctx.owner };
         });
       });
+      programs.push(program);
       queueMicrotask(() => handlers.data('{"method":"ready","params":{}}\n'));
       return {
         pid: 0,
@@ -58,14 +65,14 @@ async function openFixture() {
   };
   const open = () => new Core({
     dataDir: dir, headConfig() { throw new Error("No provider needed."); }, emit() {}, deferStartup: true,
-    plugins: { node, hostScript: "host.mjs", sealer: null }, approvalTimeoutMs: 50, quitTidyMs: 0,
+    mayRunServerPart: allowed, plugins: { node, hostScript: "host.mjs", sealer: null }, approvalTimeoutMs: 50, quitTidyMs: 0,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0,
   });
   const core = open();
   core.plugins.markedTabs.set(PLUGIN, source.view, OWNER, true);
   core.activate();
   await vi.waitFor(() => expect(core.plugins.hostFor(PLUGIN).runs(PLUGIN)).toBe(true));
-  return { core, dir, packageDir, handled, open };
+  return { core, dir, packageDir, handled, open, allowed, programs, sent };
 }
 
 const signal = new AbortController().signal;
@@ -109,8 +116,18 @@ describe("dedicated tab bot core and host binding", () => {
       await core.shutdown();
       reopened = open();
       expect(reopened.bots.get(childId)?.profile.parent).toBe(OWNER);
-      expect(reopened.bots.get(childId)?.profile.tab).toBeUndefined();
+      expect(reopened.bots.get(childId)?.view().tab).toBeUndefined();
       expect(reopened.corePluginWorld.tabs.list(OWNER)[0]?.bot).toEqual({ mode: "owner" });
+      reopened.plugins.markedTabs.set(PLUGIN, source.view, OWNER, true);
+      const rebound = await reopened.corePluginWorld.tabs.bind(bind("own"));
+      expect(rebound.bot).toEqual({ mode: "own", botId: childId });
+      await reopened.removeBot(childId, { quiet: true });
+      reopened.activate();
+      await reopened.handle({ type: "chat.shown", botId: OWNER, view: "tab", tab: `${PLUGIN}/${source.view}` }, signal);
+      const replaced = reopened.corePluginWorld.tabs.list(OWNER)[0]!;
+      expect(replaced.id).toBe(row.id);
+      expect(replaced.bot).toMatchObject({ mode: "own", botId: expect.any(String) });
+      expect(replaced.bot).not.toEqual(rebound.bot);
     } finally {
       if (reopened) await reopened.shutdown();
       else await core.shutdown();
@@ -135,4 +152,53 @@ describe("dedicated tab bot core and host binding", () => {
       expect(core.corePluginWorld.tabs.list(OWNER)).toEqual([]);
     } finally { await core.shutdown(); }
   });
+});
+
+
+it("records the visible tab even when its dedicated bot cannot be initialized", async () => {
+  const { core, packageDir } = await openFixture();
+  try {
+    unlinkSync(join(packageDir, "instructions.md"));
+    const tab = `${PLUGIN}/${source.view}`;
+    await expect(core.handle({ type: "chat.shown", botId: OWNER, view: "tab", tab }, signal)).rejects.toThrow("instructions file");
+    expect(core.shownChat).toEqual({ botId: OWNER, view: "tab", tab });
+  } finally { await core.shutdown(); }
+});
+
+it("refuses a dedicated bot for Main and Maintainer even when the plugin marks the tab there", async () => {
+  const { core } = await openFixture();
+  try {
+    for (const id of [core.mainBotId, core.maintainerId]) {
+      core.plugins.markedTabs.set(PLUGIN, source.view, id, true);
+      await expect(core.corePluginWorld.tabs.bind(bind("own", id))).rejects.toThrow("Only a project or standalone bot");
+      expect(core.corePluginWorld.tabs.ensure(id, source)?.bot).toEqual({ mode: "owner" });
+    }
+  } finally { await core.shutdown(); }
+});
+
+it("refuses stale or unauthorized tool calls before the host and rejects stale fingerprints inside it", async () => {
+  const { core, allowed, handled, programs, sent } = await openFixture();
+  try {
+    const plugins = core.plugins;
+    const revision = plugins.tabToolPart(PLUGIN)!.revision;
+    const host = plugins.hostFor(PLUGIN);
+    const request = vi.spyOn(host, "request");
+    await expect(plugins.tabToolCall(PLUGIN, "progress_overview", "stale", {}, {})).rejects.toThrow("host changed");
+    expect(request).not.toHaveBeenCalled();
+    const loaded = vi.spyOn(plugins, "loaded").mockReturnValueOnce(null);
+    expect(plugins.tabToolPart(PLUGIN)).toBeUndefined();
+    loaded.mockRestore();
+    allowed.mockReturnValue(false);
+    expect(plugins.tabToolPart(PLUGIN)).toBeUndefined();
+    allowed.mockReturnValue(true);
+    expect(plugins.tabToolPart(PLUGIN)).toMatchObject({ revision });
+
+    const program = programs.at(-1)!;
+    const params = { plugin: PLUGIN, code: "stale", tool: "progress_overview", args: {}, ctx: {} };
+    await program.receive({ method: "tools.call", id: 440, params });
+    expect(sent).toContainEqual({ id: 440, error: { message: "Tab tool handler unavailable." } });
+    expect(handled).not.toHaveBeenCalled();
+    await program.receive({ method: "tools.call", id: 441, params: { ...params, code: revision } });
+    expect(handled).toHaveBeenCalledOnce();
+  } finally { await core.shutdown(); }
 });

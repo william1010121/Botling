@@ -132,10 +132,12 @@ export interface PluginFrame {
   rate?: { burst: number; perSecond: number };
   /** The bot the frame was opened for (a main-area tab's, the Note's): the only input box it may quote into. */
   bot?: string;
+  /** Trusted chat destination for a main tab with a dedicated bot. */
+  quoteBot?: () => string | undefined;
 }
 
 /** Hears a plugin's frame; who it is comes from here, never from its messages. */
-export function registerPluginFrame(broker: FrameBroker, host: PluginFrameHost, { frame, plugin, onNotice, onError, onResize, onReady, onPanel, onKey, rate, bot }: PluginFrame): () => void {
+export function registerPluginFrame(broker: FrameBroker, host: PluginFrameHost, { frame, plugin, onNotice, onError, onResize, onReady, onPanel, onKey, rate, bot, quoteBot }: PluginFrame): () => void {
   const target: FrameTarget = {
     frame,
     label: plugin,
@@ -197,7 +199,7 @@ export function registerPluginFrame(broker: FrameBroker, host: PluginFrameHost, 
             reply(id, true, { inserted: false });
             return;
           }
-          const answer = host.composerQuote?.(plugin, ask) ?? Promise.resolve({ inserted: false });
+          const answer = host.composerQuote?.(plugin, { ...ask, botId: quoteBot?.() ?? bot }) ?? Promise.resolve({ inserted: false });
           answer.then((value) => reply(id, true, { inserted: value.inserted === true }), () => reply(id, true, { inserted: false }));
           return;
         }

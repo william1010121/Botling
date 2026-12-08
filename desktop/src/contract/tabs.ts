@@ -18,6 +18,7 @@ export const Binding = z.discriminatedUnion("mode", [
 ]);
 export const TabRow = z.strictObject({
   id: TabId, source: TabSource, bot: Binding, createdAt: z.number(),
+  formerBotId: BotId.optional(),
   title: z.string().max(80).optional(), icon: z.string().max(40).optional(),
   pinned: z.boolean(), hidden: z.boolean(),
   config: z.record(z.string(), z.json()).refine(value =>

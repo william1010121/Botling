@@ -22,6 +22,7 @@ interface OfferedTool {
 interface TabToolsOptions {
   offered(botId: string): OfferedTool[];
   installed(plugin: string): boolean;
+  log?(line: string): void;
   invoke(tool: OfferedTool, args: Record<string, unknown>, context: TabToolContext): Promise<unknown>;
 }
 
@@ -36,6 +37,8 @@ export interface TabToolContext {
 const GrantRows = z.array(z.tuple([z.string(), z.string()]));
 const MAX_INPUT = 64 * 1024;
 const MAX_RESULT = 30_000;
+const MAX_WIRE_NAME = 64 - "mcp__botling__".length;
+const Arguments = z.record(z.string(), z.unknown());
 
 export class TabTools {
   private readonly grants;
@@ -54,9 +57,12 @@ export class TabTools {
       a.plugin.localeCompare(b.plugin) || a.row.id.localeCompare(b.row.id));
     for (const tool of tools) {
       const base: TabToolName = `tab_${tool.declaration.name}`;
-      const name: TabToolName = inventory.has(base)
-        ? `${base}_${createHash("sha256").update(tool.plugin).update(tool.row.id).digest("hex").slice(0, 12)}`
-        : base;
+      let name = base;
+      if (inventory.has(base) || base.length > MAX_WIRE_NAME) {
+        const suffix = createHash("sha256").update(JSON.stringify([tool.plugin, tool.row.id, base])).digest("hex").slice(0, 12);
+        const prefix = tool.declaration.name.slice(0, MAX_WIRE_NAME - "tab_".length - suffix.length - 1);
+        name = `tab_${prefix}_${suffix}`;
+      }
       if (inventory.has(name)) continue;
       inventory.set(name, tool);
     }
@@ -74,7 +80,7 @@ export class TabTools {
   }
 
   stamp(botId: string): string | undefined {
-    const entries = [...this.inventory(botId, "coordinator")];
+    const entries = [...this.inventory(botId, "coordinator")].map(([name, { plugin, revision, declaration }]) => [name, plugin, revision, declaration]);
     return entries.length ? createHash("sha256").update(JSON.stringify(entries)).digest("hex") : undefined;
   }
 
@@ -88,13 +94,16 @@ export class TabTools {
       if (JSON.stringify(find()) !== signature) throw new Error("The tab binding or plugin changed during this call.");
     };
     const validator = tabInputValidator(tool.declaration.inputSchema);
-    if (!args || Array.isArray(args) || typeof args !== "object" ||
+    if (!Arguments.safeParse(args).success ||
         Buffer.byteLength(JSON.stringify(args)) > MAX_INPUT || !validator?.safeParse(args).success) {
       throw new Error("The tab tool input does not match its schema or exceeds 64 KiB.");
     }
     if (tool.declaration.effect === "write") {
-      const label = `Allow ${JSON.stringify(tool.declaration.name)} from ${JSON.stringify(tool.plugin)} to change files or data?`;
       const installed = this.options.installed(tool.plugin);
+      const plugin = JSON.stringify(tool.plugin);
+      const label = installed
+        ? `Allow all write tools from ${plugin} to change files or data until the plugin is updated?`
+        : `Allow ${JSON.stringify(tool.declaration.name)} from ${plugin} to change files or data, this time only?`;
       const key = JSON.stringify([tool.plugin, tool.revision]);
       const remember = () => {
         const rows = this.grants.read();
@@ -123,8 +132,16 @@ export class TabTools {
       result = await this.options.invoke(tool, args, {
         tabId: tool.row.id, botId, owner: tool.owner, config: tool.row.config ?? {}, caller,
       });
-    } catch { throw new Error("The plugin could not complete the tab tool."); }
-    recheck();
+    } catch {
+      this.options.log?.(`Tab tool ${JSON.stringify(name)} from ${JSON.stringify(tool.plugin)} failed in the plugin host.`);
+      throw new Error("The plugin could not complete the tab tool.");
+    }
+    try { recheck(); }
+    catch (error) {
+      if (tool.declaration.effect !== "write") throw error;
+      this.options.log?.(`Tab tool ${JSON.stringify(name)} from ${JSON.stringify(tool.plugin)} completed after its authorization changed.`);
+      return { completed: true };
+    }
     const json = JSON.stringify(result ?? null);
     if (Buffer.byteLength(json) <= MAX_RESULT) return result ?? null;
     // Slice the escaped JSON, then count its bytes again as the returned strings.
