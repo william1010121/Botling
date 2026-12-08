@@ -10,8 +10,12 @@
 // free text, so `state.messages.find` or `spec.bots.map` are not mistaken for the app's. What is left out on purpose is a plugin's own
 // plumbing, which is not "the app": storage, its own settings, `ui.expose` / `ui.emit`, commands it registers, events it listens to,
 // `ccb.call`, `ccb.panels`, and the kernel service `composer.insertQuote` (the board shows that one as an arrow).
-// Pure: no imports, so a test and the renderer-free core read it the same way.
+// Shared by the tests and the renderer-free core.
 
+import { NOTE_PLUGIN } from "../../contract/pilot-note";
+
+export const BOARD_PLUGIN = "botling.board";
+export const CARDS_PLUGIN = "botling.cards";
 export const TERMINAL_PLUGIN = "botling.terminal";
 export const PIN_AREA_PLUGIN = "botling.pin-area";
 
@@ -98,7 +102,7 @@ export function scanFeatures(text: string, side: FeatureSide): string[] {
  * `ccb` surface). A plugin that calls nothing is listed with an empty list: the test fails for a built-in plugin that is not here.
  */
 export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
-  "botling.board": [
+  [BOARD_PLUGIN]: [
     "api.bots.list",
     "api.cards.ask", "api.cards.legacyPins", "api.cards.library", "api.cards.run", "api.cards.setNotes", "api.cards.shown", "api.cards.states",
     "api.chat.setData",
@@ -106,7 +110,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
     "ccb.page.onState", "ccb.page.onWindowVisible", "ccb.page.slots",
     "ccb.studio.specButton",
   ],
-  "botling.cards": [],
+  [CARDS_PLUGIN]: [],
   "botling.catchup": [
     "api.chat.decorate", "api.chat.messages",
     "api.engines.cli",
@@ -140,7 +144,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
     "api.sessions.bots", "api.sessions.setFolder", "api.sessions.syncFolders",
     "api.settings.app",
   ],
-  "botling.note": [
+  [NOTE_PLUGIN]: [
     "api.bots.list", "api.bots.send", "api.notes.outline", "api.notes.read", "api.notes.write",
   ],
   "botling.orchestration": [],

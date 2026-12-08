@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
+import { rehearsalArgs } from '../scripts/rehearsal-args.ts'
 import { importNoteProfile } from '../scripts/import-note-profile.ts'
 import { importRehearsal, linkRehearsalSubBots } from '../scripts/import-rehearsal.ts'
 import { startDaemon } from '../src/daemon.ts'
@@ -283,4 +284,18 @@ test('links archived workflows and attachment history even when the child preced
     expect(download.status).toBe(200)
     expect(createHash('sha256').update(download.body).digest('hex')).toBe(sha256)
   } finally { await daemon.close() }
+})
+
+
+test('parses every rehearsal option interleaved with the import paths', () => {
+  expect(rehearsalArgs([
+    '--board-main', 'old-main', 'export.json', '--defer-sub-bots', 'assets',
+    '--seed-pin-area', '/isolated/profile', '--notes-dir=/isolated/notes',
+    '--link-sub-bots', 'state', 'state', '--seed-board', '/isolated/profile',
+  ])).toEqual({
+    input: 'export.json', assets: 'assets', target: 'state', pinArea: '/isolated/profile',
+    board: '/isolated/profile', boardMain: 'old-main', notesDir: '/isolated/notes', deferSubBots: true, linkSubBots: 'state',
+  })
+  expect(rehearsalArgs(['--link-sub-bots', 'merged'])).toEqual({ linkOnly: 'merged' })
+  expect(() => rehearsalArgs(['export.json', 'assets', 'state', '--link-sub-bots', 'existing'])).toThrow()
 })

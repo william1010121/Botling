@@ -2,10 +2,11 @@
 // of the Note, and clicking it docks the bot's real chat beside the Note, so you can ask while you read or edit it
 // without going back to Chat. The dock belongs to one bot's Note: switching to another tab or bot closes it, and
 // coming back shows the Note alone again.
+import { NOTE_PLUGIN } from "../contract/pilot-note";
 import { tabKey, type MainTab } from "./main-tabs";
 
 /** The first-party plugin whose tab (the Note) offers the docked chat. */
-export const NOTE_PLUGIN = "botling.note";
+export { NOTE_PLUGIN };
 
 /** Whether a main-area tab offers the bubble and the docked chat: the Note's, and any plugin tab declared with `"chat": "float"`. */
 export function dockable(tab: (Pick<MainTab, "plugin"> & Partial<Pick<MainTab, "chat">>) | null | undefined): boolean {

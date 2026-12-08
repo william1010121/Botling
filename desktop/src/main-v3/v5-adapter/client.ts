@@ -3,104 +3,40 @@
 // into contract events and applies live SSE frames between snapshots. Mirror checks and numbers events.
 // SettingsBridgeHost handles local settings. PluginsBridge, PluginCompat and PluginPrograms expose plugins.
 // Virtual plugin frames use the request owner (via). HtmlRenderStore keeps Core v5 document cards.
-import { NOTE_PLUGIN, type NoteRequest } from "../../contract/pilot-note";
+import { NOTE_PLUGIN } from "../../contract/pilot-note";
 import { ImageRegistry } from "../../core/components/service";
 import { randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
 import {
   errorResponse, okResponse,
   type BotView, type Command, type CommandType, type DoctorView, type Event, type EventEnvelope, type PluginsView, type ResponseEnvelope, type ResultOf,
   type WireError,
 } from "../../contract";
-import type { PilotEvent, PilotInput, PilotLiveFrame, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
-import type { ChatSnapshot } from "../../contract/results";
-import type { ChatView } from "../../contract/workspace-view";
+import type { PilotInput, PilotProject, PilotResult, PilotSnapshot } from "../../contract/pilot";
 import type { RequestVia } from "../../contract/request-via";
 import { initialConn } from "../../fe-link/connection-state";
 import { systemClock, type Clock } from "../../fe-link/link-types";
 import { NOTICE_ID, noticeText } from "../adapter-types";
 import { errorText } from "../../core/error-text";
 import { Doctor, DoctorModel } from "../../core/doctor";
-import type { SkillsBotRow, SkillsService } from "../../core/skills-service";
+import type { SkillsBotRow } from "../../core/skills-service";
 import { EMPTY_WAITING, answerCommand, sendEngine, type Answer, type CommandHost } from "./commands";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO, HtmlRenderStore } from "./html-renders";
 import { BOARD, BoardCards } from "./board-cards";
-import type { BoardComponents } from "./board-components";
 import type { CoreClientLike } from "./core-client-like";
-import type { LocalStore } from "./local-store";
 import { Mirror } from "./mirror";
 import { notifyProgram, presentProgramEvent, presentProgramMessage, ProgramData, programBot } from "./plugin-data";
-import type { PluginPrograms, ProgramMethod, ProgramWorld } from "./plugin-programs";
+import type { PluginPrograms } from "./plugin-programs";
 import type { PluginCompat } from "./plugin-compat";
 import { PluginsBridge, type BuiltinScan } from "./plugins-bridge";
 import { readRoutines } from "./routines";
 import type { SettingsBridgeHost } from "./settings-bridge";
 import { SubBotRequests, subBotHead, tellChildren } from "./sub-bots";
 import { BotTrack, hidesProgramMessage, type SyncHost } from "./sync";
-import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
+import { Refused, V5_EVENTS, V5_SURFACES, V5Exclusives, type MachineRow } from "./v5-exclusives";
 
-/** Core v5's events as the client takes them: the change notices, and live frames of running turns. */
-export type V5Event = PilotEvent | { type: "live"; frame: PilotLiveFrame };
-
-/** What the client needs of a Core v5 connection: post, files up and down, and its events. */
-export interface V5Connection {
-  connect(): void;
-  post(input: PilotInput): Promise<PilotResult>;
-  note?(input: NoteRequest): Promise<PilotResult>;
-  noteAsset?(id: string, name: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
-  upload(projectId: string, file: { name: string; mimeType: string; bytes: Buffer }): Promise<PilotResult>;
-  download(projectId: string, messageId: number, position: number): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
-  /** An `html_render` document (GET /api/bots/:id/html-renders/:render); absent: none are read, the cards say so. */
-  html?(projectId: string, renderId: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }>;
-  close(): Promise<void>;
-  /** The machines it can show and the one it shows (absent: the local machine only). */
-  machines?(): { machines: readonly MachineRow[]; active: string };
-  /** Shows another machine: only its events come from now on (`Refused` for one it does not know). */
-  use?(machineId: string): void;
-  addMachine?(input: MachineInput): void;
-  removeMachine?(machineId: string): void;
-  /** How to restart the app-managed local Core v5 now, or why it cannot be. */
-  restartCore?(): (() => Promise<void>) | string;
-}
-
-/** Where the window keeps local copies of files (the chat origin serves them by path); content-addressed. */
-export interface FileCache { keep(bytes: Buffer, type: string): string }
-
-export interface V5CoreClientOptions {
-  onEvent: (envelope: EventEnvelope) => void;
-  audit: (entry: string) => void;
-  /** Opens the connection; its events go to `emit`. */
-  connection: (emit: (event: V5Event) => void) => V5Connection;
-  store: LocalStore;
-  /** The file cache (null or absent: files of lines cannot be shown, files in the box show no picture). */
-  files?: FileCache | null;
-  clock?: Clock;
-  newEpoch?: () => string;
-  newId?: () => string;
-  /** How long `changed` notices are merged before the snapshots are read (default 50 ms). */
-  mergeMs?: number;
-  /** Before Core v5 first answers, how long a snapshot waits for it (default 15 s). */
-  firstReadyWaitMs?: number;
-  /** "Connecting" / "Offline" show only after this long (default 400 ms). */
-  noticeDelayMs?: number;
-  /** Most projects whose snapshots are read at start (default 64; the rest when they change). */
-  startLimit?: number;
-  /** The build's v3 built-in plugins (`readBuiltinPlugins`); absent: none. */
-  builtins?: () => BuiltinScan;
-  /** v3's machine check (Settings → Doctor), told `changed` as it runs; absent: v3's own `DoctorModel`. */
-  doctor?: (changed: (view: DoctorView) => void) => Readonly<Pick<DoctorModel, "view" | "run">>;
-  /** v3's Settings → Skills over these bots; absent: `skills.view` says it is not set up. */
-  skills?: (bots: () => readonly SkillsBotRow[]) => Readonly<Pick<SkillsService, "readView">>;
-  /** Reloads the window's page (the hot update's Reload UI); absent: it is not offered. */
-  reloadUi?: () => Promise<boolean>;
-  /** The plugin list carries Core v5's own features as virtual plugins (`createV5CoreClient` sets it; tests of other parts leave it out). */
-  virtualPlugins?: boolean;
-  /** Serves the v3 built-ins' web parts (`plugin-compat.ts`), told `changed` when one failed in the page; absent: none are served. */
-  compat?: (changed: () => void, program: PluginPrograms["status"]) => PluginCompat;
-  board?: BoardComponents;
-  programs?: (world: ProgramWorld, methods: Map<string, ProgramMethod>) => PluginPrograms;
-}
+import { chatSnapshot, ownRequest, readPicked, runLimited, type V5Connection, type V5CoreClientOptions, type V5Event } from "./client-support";
+export { ownRequest } from "./client-support";
+export type { FileCache, V5Connection, V5CoreClientOptions, V5Event } from "./client-support";
 
 const NO_BUILTINS: BuiltinScan = { plugins: [], broken: [] };
 
@@ -213,6 +149,7 @@ export class V5CoreClient implements CoreClientLike {
     });
     this.board = options.board && new BoardCards(options.board, {
       active: () => !this.stopped && this.online && this.onScreen === null,
+      servesNote: () => this.programs?.status(NOTE_PLUGIN)?.problem === null && this.compat?.serves(NOTE_PLUGIN) === true,
       servesBoard: () => this.programs?.status(BOARD)?.problem === null && this.compat?.serves(BOARD) === true,
       generation: () => this.generation,
       track: (id) => this.tracks.get(id), post: (input) => this.post(input), emit: tell,
@@ -225,7 +162,7 @@ export class V5CoreClient implements CoreClientLike {
       active: () => !this.stopped && this.connection !== null && this.onScreen === null,
       serves: (name) => this.compat?.serves(name) === true, hasBot: (id) => this.tracks.has(id),
       emit: tell, changed, generation: () => this.generation,
-    }, new Map([...this.programData.methods(), ...(this.board?.methods() ?? [])]));
+    }, new Map([...this.programData.methods(this.board?.noteCards()), ...(this.board?.methods() ?? [])]));
     this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null) ?? null;
     const compat = this.compat;
     this.plugins = new PluginsBridge({
@@ -841,44 +778,3 @@ export class V5CoreClient implements CoreClientLike {
 }
 
 const LOCAL = "local";
-
-/**
- * A virtual plugin's frame, or a v3 built-in's whose web part this window serves (`served`), asking about its own panel, call
- * or command: the only requests made in a plugin's name here.
- */
-export function ownRequest(cmd: Command, via: RequestVia, served: (name: string) => boolean = () => false): boolean {
-  if (!isVirtual(via.plugin) && !served(via.plugin)) return false;
-  if (cmd.type === "plugins.call" || cmd.type === "plugins.panel") return cmd.name === via.plugin;
-  if (cmd.type === "plugins.command") return cmd.name === via.plugin && cmd.id.startsWith(`${via.plugin}.`);
-  return false;
-}
-
-function chatSnapshot(chat: ChatView): ChatSnapshot {
-  return {
-    botId: chat.botId, messages: chat.messages, running: chat.running, live: chat.live,
-    runs: (chat.runs ?? []).map((run) => ({ turnId: run.turnId, messageId: run.messageId, live: run.live, ...(run.head ? { head: run.head } : {}) })),
-    heads: null,
-    ...(chat.pluginData ? { pluginData: chat.pluginData } : {}),
-    ...(chat.history ? { history: chat.history } : {}),
-  };
-}
-
-/** A file the main process's picker chose: an absolute path to a regular file of at most `limit` bytes. */
-function readPicked(path: string, limit: number): { name: string; bytes: Buffer } {
-  if (!isAbsolute(path)) throw new Error("Not a file path.");
-  const name = basename(path);
-  const stat = statSync(path);
-  if (!stat.isFile()) throw new Error(`${name} is not a file.`);
-  if (stat.size > limit) throw new Error(`${name} is larger than Core v5 takes (16 MB).`);
-  const bytes = readFileSync(path);
-  if (bytes.length > limit) throw new Error(`${name} is larger than Core v5 takes (16 MB).`);
-  return { name, bytes };
-}
-
-async function runLimited<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) await work(items[next++]!);
-  });
-  await Promise.all(lanes);
-}

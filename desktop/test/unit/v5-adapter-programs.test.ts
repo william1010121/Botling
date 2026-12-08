@@ -12,6 +12,9 @@ import { activate as pinArea } from "../../builtin-plugins/botling.pin-area/src/
 import * as PinArea from "../../builtin-plugins/botling.pin-area/src/model";
 import { hasBriefing, stripBriefing } from "../../plugin-sdk/pin-area-briefing";
 import { seedPinArea } from "../../../core-v5/scripts/seed-pin-area";
+import type { Runner } from "../../src/core/components/commands";
+import { noteCards } from "../../src/core/note-format";
+import { boardComponents } from "../../src/main-v3/v5-adapter/board-components";
 import { Command, type Event } from "../../src/contract";
 import { pilotInput, type PilotInput, type PilotResult, type PilotSnapshot } from "../../src/contract/pilot";
 import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../src/core/plugins/app-features";
@@ -37,8 +40,8 @@ type Inject = (message: Record<string, unknown>) => void;
 interface Outgoing { id?: number; method?: string; params: unknown }
 
 function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: {
-  holdReady?: boolean;
   beforeStart?(dataRoot: string): void;
+  cardRunner?: Runner;
 }) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "adapter-programs-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -86,9 +89,10 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
   const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
   const launches: { plugin?: string }[] = [];
   const activationGates = new Map<string, Promise<void>>();
+  let nextReady: ReturnType<typeof deferred<() => void>> | undefined;
   const state = {
-    projectPresent: true, holdReady: options?.holdReady ?? false, ready: [] as (() => void)[],
-    denied: new Set<string>(), intercept: (_message: Outgoing, _inject: Inject) => false,
+    projectPresent: true,
+    denied: new Set<string>(), intercept: (_message: Outgoing, _inject: Inject, _plugin?: string) => false,
   };
   const launch: HostLauncher = (_script, _cwd, _env, handlers) => {
     // Count the process before its load arrives, so an extra unregistered host still fails.
@@ -104,8 +108,11 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
       return spec.name === NOTE_PLUGIN ? note : pinArea;
     });
     const ready = () => host.notify("ready", { pid: 1 });
-    if (state.holdReady) state.ready.push(ready);
-    else queueMicrotask(ready);
+    if (nextReady) {
+      const held = nextReady;
+      nextReady = undefined;
+      held.resolve(ready);
+    } else queueMicrotask(ready);
     const terminate = vi.fn(async () => { await host.receive({ method: "load", params: { plugins: [] } }); });
     return {
       pid: 1,
@@ -118,7 +125,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
           hosts.set(spec.name, { spec, inject, terminate, crash: () => handlers.exit(1, null) });
           beforeLoad?.(spec, inject);
         }
-        if (!state.intercept(message, inject)) void host.receive(message);
+        if (!state.intercept(message, inject, started.plugin)) void host.receive(message);
       },
       terminate,
     };
@@ -132,10 +139,16 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
   const noteAsset = vi.fn(async (): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: number }> =>
     ({ ok: true, bytes: Buffer.from("picture") }));
   const store = new LocalStore(null, "en");
+  const component = join(root, "plugins", "ccb-components", "components", "report-test");
+  if (options?.cardRunner) {
+    mkdirSync(component, { recursive: true });
+    writeFileSync(join(component, "template.html"), "<p>Test card</p>");
+  }
   let programs!: PluginPrograms;
   const client = new V5CoreClient({
     onEvent: ({ event }) => { seen.push(event); onEvent?.(event); }, audit: () => undefined, builtins: scan,
     store, files: { keep }, virtualPlugins: true,
+    board: options?.cardRunner && boardComponents(root, shipped, options.cardRunner),
     compat: (changed, program) => new PluginCompat({ dir: shipped, builtins: scan, audit: () => undefined, changed, program }),
     programs: (world, methods) => programs = new PluginPrograms({
       shipped, dataRoot, script: "test-host", node: { command: "", launch }, grants: SHIPPED_PROGRAM_GRANTS, audit: () => undefined,
@@ -182,17 +195,27 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
     sendEvent({ type: "refresh" });
     await vi.waitFor(() => expect(seen).toContainEqual(expect.objectContaining({ type: "bot.removed", botId: "p1" })));
   };
-  const hold = (method: string) => {
+  const hold = (method: string, plugin?: string) => {
     const blocked = deferred<(result: unknown) => void>();
-    state.intercept = (message, inject) => {
-      if (message.method !== method) return false;
+    state.intercept = (message, inject, name) => {
+      if (message.method !== method || (plugin !== undefined && name !== plugin)) return false;
       blocked.resolve((result) => inject({ id: message.id, result }));
       return true;
     };
     return blocked.promise;
   };
+  const holdNextReady = () => {
+    nextReady = deferred<() => void>();
+    return nextReady.promise;
+  };
+  const holdActivation = (plugin: string) => {
+    const gate = deferred();
+    activationGates.set(plugin, gate.promise);
+    cleanups.push(() => gate.resolve());
+    return () => gate.resolve();
+  };
   return {
-    notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, call,
+    holdActivation, holdNextReady, notes, store, sendEvent, noteAsset, keep, client, programs: () => programs, hosts, state, use, remove, hold, send, link, shipped, dataRoot, call,
     launches, activationGates,
     logs, posts, seen, pty, spawn, folder, executionFolder, output: (data: string) => output(data),
     newMessages: (next: PilotSnapshot["messages"], head?: PilotSnapshot["coordinator"]) => {
@@ -424,12 +447,13 @@ it("refuses a symlink at the shipped root even when its plugin entries are regul
 it.each(["changed", "revoked"])("never loads the program when its entry is %s before the host is ready", async (how) => {
   const f = setup();
   await f.client.call(snapshot);
-  f.state.holdReady = true;
+  await vi.waitFor(() => expectProgramLaunches(f));
+  const held = f.holdNextReady();
   const pending = terminalCall(f);
-  await vi.waitFor(() => expect(f.state.ready).toHaveLength(1));
+  const ready = await held;
   if (how === "changed") writeFileSync(join(f.shipped, TERMINAL_PLUGIN, "main.js"), "/* replacement */");
   else f.state.denied.add(TERMINAL_PLUGIN);
-  f.state.ready[0]!();
+  ready();
   expect(await pending).toMatchObject({ ok: false });
   expect(f.hosts.has(TERMINAL_PLUGIN)).toBe(false);
 });
@@ -500,11 +524,12 @@ it("discards a web reply delivered after switching away and back to the same bot
 it("checks authorization after waiting for load, before writing the web call", async () => {
   const f = setup();
   await f.client.call(snapshot);
-  f.state.holdReady = true;
+  await vi.waitFor(() => expectProgramLaunches(f));
+  const held = f.holdNextReady();
   const pending = terminalCall(f, { type: "font" });
-  await vi.waitFor(() => expect(f.state.ready).toHaveLength(1));
+  const ready = await held;
   await f.use("ssh");
-  f.state.ready[0]!();
+  ready();
   expect(await pending).toMatchObject({ ok: false });
   expect(f.hosts.has(TERMINAL_PLUGIN)).toBe(true);
   expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "web" }));
@@ -642,8 +667,9 @@ it("queues Pin Area replies during startup and strips markup while keeping the a
 
 it("waits no longer than the hook budget for a host that never becomes ready, then sends subsequent messages immediately", async () => {
   const f = setup();
-  f.state.holdReady = true;
+  f.holdActivation(PIN_AREA_PLUGIN);
   await f.client.call(snapshot);
+  await vi.waitFor(() => expectProgramLaunches(f));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     const pending = sendChat(f, "first");
@@ -663,8 +689,8 @@ it("waits no longer than the hook budget for a host that never becomes ready, th
 
 it.each(["RPC error", "activation failure"])("retires a host on %s and passes messages through", async (failure) => {
   const f = setup();
-  f.state.intercept = (message, inject) => {
-    if (message.method !== "load") return false;
+  f.state.intercept = (message, inject, plugin) => {
+    if (message.method !== "load" || plugin !== PIN_AREA_PLUGIN) return false;
     const id = message.id;
     inject(failure === "RPC error"
       ? { id, error: { message: "load broke" } }
@@ -681,13 +707,14 @@ it.each(["RPC error", "activation failure"])("retires a host on %s and passes me
 
 it("never dispatches a beforeSend hook for a track switched away while the host was loading", async () => {
   const f = setup();
-  f.state.holdReady = true;
+  const activate = f.holdActivation(PIN_AREA_PLUGIN);
   await f.client.call(snapshot);
+  await vi.waitFor(() => expectProgramLaunches(f));
   const pending = sendChat(f, "@card answer");
   await flush();
   await f.use("ssh");
   await f.use("local");
-  f.state.ready[0]!();
+  activate();
   await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "not_found" } });
   expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
   expect(f.send).not.toHaveBeenCalled();
@@ -695,15 +722,13 @@ it("never dispatches a beforeSend hook for a track switched away while the host 
 
 it.each(["ssh", "switched back", "revoked", "removed"] as const)("rechecks queued reply actions when %s before registration", async (how) => {
   const f = setup();
-  f.state.holdReady = true;
+  const loaded = f.hold("load", PIN_AREA_PLUGIN);
   await f.client.call(snapshot);
+  const finish = await loaded;
   const programs = f.programs();
   const bot = { id: "p1", role: "bot", name: "Project", awake: true } as const;
   programs.event("messagePosted", { botId: "p1", role: "bot", text: "old queued event", id: "55" });
   programs.replyTags(bot, '<pin-card id="old" title="Old task" state="wait">Wait</pin-card>');
-  const loaded = f.hold("load");
-  f.state.ready[0]!();
-  const finish = await loaded;
   if (how === "ssh" || how === "switched back") await f.use("ssh");
   if (how === "switched back") await f.use("local");
   if (how === "revoked") f.state.denied.add(PIN_AREA_PLUGIN);
@@ -802,16 +827,16 @@ it("includes seeded pins published after the mirror chat is built and before the
   writeFileSync(join(staging, "staged-pin-area-storage.json"), JSON.stringify({ "pins:old": book, "pins:bots": ["old"] }));
   seedPinArea(staging, profile, [{ legacyId: "old", projectId: "p1" }]);
   const f = setup(undefined, {
-    holdReady: true,
     beforeStart(dataRoot) {
       const target = join(dataRoot, PIN_AREA_PLUGIN);
       mkdirSync(target, { recursive: true });
       cpSync(join(profile, "v5-adapter", "plugin-data", PIN_AREA_PLUGIN, "storage.json"), join(target, "storage.json"));
     },
   });
+  const activate = f.holdActivation(PIN_AREA_PLUGIN);
   await vi.waitFor(() => expect(f.posts).toContainEqual({ type: "snapshot", id: "p1" }));
   await flush();
-  f.state.ready[0]!();
+  activate();
   // Wait for both activation and the view re-ask. Their identical publications are deduplicated.
   const expected = { pins: [expect.objectContaining({ title: "Seeded card" })] };
   await expect(f.call(PIN_AREA_PLUGIN, "view", { botId: "p1" }, "chat")).resolves.toMatchObject({ ok: true, result: { result: expected } });
@@ -881,4 +906,38 @@ it("refuses Note events, cached image URLs and in-flight asset results across ma
   f.sendEvent({ type: "note", note: { botId: "p1", mtime: 1999 } });
   expect(f.seen).not.toContainEqual(expect.objectContaining({ type: "plugins.emit", plugin: NOTE_PLUGIN,
     name: "noteChanged", data: { botId: "p1", mtime: 1999 } }));
+});
+
+it("uses Board state and the native approval for commands requested by the shipped Note", async () => {
+  const runner = vi.fn<Runner>(async () => ({ data: '{"value":7}', ranAt: Date.now() }));
+  const f = setup(undefined, { cardRunner: runner });
+  await f.client.call(snapshot);
+  const text = '<show name="report-test" command="printf test"></show>';
+  const [{ key }] = noteCards(text).cards;
+  const frame = (method: string, params: Record<string, unknown> = {}) =>
+    f.call(NOTE_PLUGIN, method, { botId: "p1", ...params }, "frame", NOTE_PLUGIN);
+  const approve = { type: "plugins.approve", name: NOTE_PLUGIN, botId: "p1", folder: f.folder, command: "printf test" } as const;
+  const ask = { ...approve, type: "plugins.approvalAsk", card: "report-test" } as const;
+  const via = { plugin: NOTE_PLUGIN };
+  expect(await frame("components")).toMatchObject({ ok: true, result: { result: {
+    components: [expect.objectContaining({ name: "report-test" })],
+  } } });
+  expect(await f.client.request(ask, undefined, via)).toMatchObject({ ok: false });
+  expect(await frame("runCard", { key, text })).toMatchObject({ ok: true, result: { result: {
+    started: false, needsApproval: { command: approve.command, folder: f.folder, card: "report-test" },
+  } } });
+  expect(runner).not.toHaveBeenCalled();
+  expect(await f.client.request({ ...ask, folder: "/" }, undefined, via)).toMatchObject({ ok: false });
+  expect(await f.client.request(ask, undefined, via)).toMatchObject({ ok: true });
+  expect(await f.client.request(approve, undefined, via)).toMatchObject({ ok: false });
+  expect(await f.client.call(approve)).toEqual({ accepted: true });
+  expect(await f.client.request(approve)).toMatchObject({ ok: false });
+  expect(await frame("runCard", { key, text })).toMatchObject({ ok: true, result: { result: { started: true } } });
+  await vi.waitFor(async () => expect(await frame("cards", { text })).toMatchObject({ ok: true, result: { result: [
+    expect.objectContaining({ key, status: "done", data: '{"value":7}' }),
+  ] } }));
+  expect(runner).toHaveBeenCalledExactlyOnceWith(approve.command, f.folder);
+  await f.use("ssh");
+  expect(await frame("runCard", { key, text })).toMatchObject({ ok: false });
+  expect(runner).toHaveBeenCalledOnce();
 });

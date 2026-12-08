@@ -321,7 +321,7 @@ export function createV5CoreClient(options: CreateV5Options): V5CoreClient {
     onEvent: options.onEvent, audit: options.audit, connection: sidecarConnection(options), store, reloadUi: options.reloadUi ?? reloadWindows, virtualPlugins: true,
     files: fileCache(join(options.dataDir, "v5-adapter", "files")),
     builtins,
-    board: boardComponents(options.dataDir, shipped),
+    board: boardComponents(options.dataDir, shipped, undefined, options.audit),
     // The v3 built-ins' web parts (their chat page parts, views and stylesheets), read from the same folder (Phase 4).
     compat: (changed, program) => new PluginCompat({ dir: pluginsDir, builtins, audit: options.audit, changed, program }),
     ...(utility ? {

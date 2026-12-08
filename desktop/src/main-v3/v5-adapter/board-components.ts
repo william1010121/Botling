@@ -4,9 +4,11 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ComponentInfoView, DisplayView, type MessageView } from "../../contract";
-import { ComponentCommands } from "../../core/components/commands";
+import { errorText } from "../../core/error-text";
+import { ComponentCommands, type Runner } from "../../core/components/commands";
 import { ComponentLibrary } from "../../core/components/library";
 import { displayView, ImageRegistry } from "../../core/components/service";
+import { CARDS_PLUGIN } from "../../core/plugins/app-features";
 import { projectShows } from "../../core/reply";
 import { ProcessLedger } from "../../core/process/ledger";
 import { killTree } from "../../core/process/kill-tree";
@@ -31,7 +33,7 @@ export function cardFolder(path: string): string | null {
 class CardCommands extends ComponentCommands {
   private readonly grants;
 
-  constructor(root: string, runner?: ConstructorParameters<typeof ComponentCommands>[1]) {
+  constructor(root: string, runner?: Runner) {
     // This adapter uses its own grants, with distinct namespaces for commands and Detail templates.
     super("", runner);
     this.grants = stateFile({ path: join(root, "v5-adapter", "card-approvals.json"), dataDir: root,
@@ -104,10 +106,13 @@ function fileStamp(path: string): string | null {
   } catch { return null; }
 }
 
-export function boardComponents(root: string, shipped: string, runner?: ConstructorParameters<typeof ComponentCommands>[1]) {
+export function boardComponents(root: string, shipped: string, runner?: Runner, audit?: (entry: string) => void) {
   const commands = new CardCommands(root, runner);
   const ledger = new ProcessLedger(join(root, "v5-adapter", "card-children.json"));
-  const close = () => { try { ledger.endLeftovers(); } catch { /* the next startup can retry */ } };
+  const close = () => {
+    try { ledger.endLeftovers(); }
+    catch (error) { audit?.(`Card command cleanup could not finish: ${errorText(error)}`); }
+  };
   close();
   commands.onPid = (pid, alive) => {
     try { if (alive) ledger.record(pid); else ledger.forget(pid); }
@@ -116,7 +121,7 @@ export function boardComponents(root: string, shipped: string, runner?: Construc
   return {
     root,
     close,
-    library: new CardLibrary([join(root, "plugins", "ccb-components", "components"), join(shipped, "botling.cards", "components")]),
+    library: new CardLibrary([join(root, "plugins", "ccb-components", "components"), join(shipped, CARDS_PLUGIN, "components")]),
     commands,
     images: new ImageRegistry(),
   };

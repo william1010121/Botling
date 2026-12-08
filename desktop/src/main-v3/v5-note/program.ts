@@ -23,9 +23,9 @@ interface NoteProgramHost {
 // Board can provide the component inventory, card states and approved command runner here.
 // The fallback keeps the source in the Note and lets the existing frame show its static fallback.
 export interface NoteCardsBridge {
-  components(bot: string): unknown;
-  cards(bot: string, text: string | undefined): unknown;
-  run(bot: string, key: string, text: string | undefined, force: boolean): unknown;
+  components(bot: string, current: () => boolean): unknown;
+  cards(bot: string, text: string, current: () => boolean): unknown;
+  run(bot: string, key: string, text: string, force: boolean, current: () => boolean): unknown;
 }
 const staticCards: NoteCardsBridge = {
   components: () => ({ components: [] }),
@@ -75,6 +75,12 @@ export function noteProgramMethods(host: NoteProgramHost, cards: NoteCardsBridge
     return host.asset(bot, name, ASSET_TYPES[ext]!, () => ctx.current() && host.exists(bot));
   }
 
+  async function cardText(data: { bot: string; plugin: string; text?: string }, ctx: ProgramContext): Promise<string> {
+    if (data.text !== undefined) return data.text;
+    const loaded = await call("read", { bot: data.bot, plugin: data.plugin }, ctx);
+    return z.object({ text: z.string() }).parse(loaded).text;
+  }
+
   return [
     ["notes.read", method(BotParams, (data, ctx) => call("read", data, ctx))],
     ["notes.write", method(NoteWriteParams, (data, ctx) => call("write", data, ctx))],
@@ -113,9 +119,9 @@ export function noteProgramMethods(host: NoteProgramHost, cards: NoteCardsBridge
         }),
       };
     })],
-    ["notes.components", method(BotParams, ({ bot }) => cards.components(bot))],
-    ["notes.cards", method(NoteCardsParams, ({ bot, text }) => cards.cards(bot, text))],
-    ["notes.runCard", method(NoteRunParams, ({ bot, key, text, force }) => cards.run(bot, key, text, force === true))],
+    ["notes.components", method(BotParams, ({ bot }, ctx) => cards.components(bot, ctx.current))],
+    ["notes.cards", method(NoteCardsParams, async (data, ctx) => cards.cards(data.bot, await cardText(data, ctx), ctx.current))],
+    ["notes.runCard", method(NoteRunParams, async (data, ctx) => cards.run(data.bot, data.key, await cardText(data, ctx), data.force === true, ctx.current))],
     ["bots.list", method(PluginOnly, host.bots)],
     ["bots.send", method(SendParams, async ({ bot, text, as }, ctx) => {
       if (as !== "plugin" || !NOTE_ASK_PREFIX.test(text)) {

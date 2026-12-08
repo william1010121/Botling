@@ -1,11 +1,16 @@
 import { z } from "zod";
 import type { ApprovalAskView, Command, Event, MessageView } from "../../contract";
+import { NOTE_PLUGIN } from "../../contract/pilot-note";
 import { pilotProjectCwd } from "../../contract/pilot";
 import { CARDS_ACCESS } from "../../contract/plugin-api-table";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "./html-renders";
 import { detailValues } from "../../core/components/commands";
 import { displayCommand } from "../../core/components/service";
 import { cardsHandlers } from "../../core/plugins/handlers/cards";
+import { BOARD_PLUGIN } from "../../core/plugins/app-features";
+import { cardData, PAGE_COMPONENT } from "../../core/page-preview";
+import { noteCards, type NoteCard } from "../../core/note-format";
+import type { NoteCardsBridge } from "../v5-note/program";
 import { projectShows } from "../../core/reply";
 import { fail, ok } from "./answer";
 import { cardFolder, componentInfos, componentLine, type BoardComponents } from "./board-components";
@@ -13,12 +18,13 @@ import type { ProgramDataHost } from "./plugin-data";
 import { programMethod, type ProgramContext, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
 import type { BotTrack } from "./sync";
 
-export const BOARD = "botling.board";
+export const BOARD = BOARD_PLUGIN;
 export const BOARD_GRANT: ProgramGrant = { name: BOARD, caller: "chat", permissions: ["messages", CARDS_ACCESS.permission] };
 
 type BoardHost = Pick<ProgramDataHost, "track" | "post" | "emit"> & {
   active(): boolean;
   servesBoard(): boolean;
+  servesNote(): boolean;
   generation(): number;
   published(bot: string): unknown;
   message(bot: string, id: string): MessageView | undefined;
@@ -40,6 +46,10 @@ export class BoardCards {
   private readonly folders = new WeakMap<BotTrack, string>();
   private readonly lines = new WeakMap<BotTrack, Map<string, MessageView>>();
   private readonly pending = new Map<string, { pin: string; track: BotTrack; generation: number; expires: number }>();
+
+  private readonly notePending = new Map<string, {
+    ask: ApprovalAskView; track: BotTrack; generation: number; expires: number; current(): boolean;
+  }>();
 
   constructor(private readonly components: BoardComponents, private readonly host: BoardHost) {
     components.commands.onChange = (key) => {
@@ -135,7 +145,9 @@ export class BoardCards {
         const names = library.names.filter((name) => library.template(name) !== null);
         const pinOnly = names.filter((name) => library.pinOnly(name));
         return { botId: track.botId, folder, readOnly: false, names, pinOnly, offered: names.filter((name) => !pinOnly.includes(name)),
-          entries: Object.fromEntries(names.map((name) => [name, { command: library.command(name), detail: library.detailCommand(name), every: library.refreshInterval(name), sizes: library.sizes(name) }])) };
+          entries: Object.fromEntries(names.map((name) => [name, {
+            command: library.command(name), detail: library.detailCommand(name), every: library.refreshInterval(name), sizes: library.sizes(name),
+          }])) };
       })],
       ["cards.shown", method(cardsHandlers["cards.shown"].params, (_data, track) =>
         [...(this.lines.get(track)?.values() ?? [])].reverse().flatMap((line) => this.shown(line).map((display, index) => ({
@@ -166,10 +178,82 @@ export class BoardCards {
     ];
   }
 
+  noteCards(): NoteCardsBridge {
+    const { library, commands, images } = this.components;
+    const inNote = async <T>(bot: string, current: () => boolean, effect: (track: BotTrack, folder: string) => T): Promise<T> => {
+      const result = await this.withFolder(bot, () => current() && this.host.servesNote(), effect);
+      if (result === null) throw new Error("This bot's Note cards are unavailable.");
+      return result;
+    };
+    const commandOf = (card: NoteCard) => library.template(card.name) === null ? null
+      : displayCommand({ name: card.name, data: card.data, ...(card.command ? { command: card.command } : {}) }, "bot", library);
+    return {
+      components: (bot, current) => inNote(bot, current, (_track, folder) => ({
+        folder, readOnly: false, components: library.names.filter((name) => library.template(name) !== null).map((name) => ({
+          name, title: library.shortTitle(name), summary: (library.about(name).trim().split("\n")[0] ?? "").slice(0, 300),
+          offered: !library.pinOnly(name), command: library.command(name), every: library.refreshInterval(name),
+          sizes: library.sizes(name), icon: library.icon(name), chatData: null,
+        })),
+      })),
+      cards: (bot, text, current) => inNote(bot, current, (_track, folder) => noteCards(text).cards.map((card) => {
+        const command = commandOf(card);
+        const state = command ? commands.state(keyOf(bot, card.key), command, null, folder) : null;
+        const shown = state?.data ?? card.data;
+        const data = card.name === PAGE_COMPONENT ? cardData(shown) : shown;
+        return {
+          key: card.key, name: card.name, exists: library.template(card.name) !== null, command, folder,
+          every: command ? card.refresh ?? library.refreshInterval(card.name) : null,
+          status: state?.status ?? "static", data, error: state?.error ?? null, ranAt: state?.ranAt ?? null,
+          images: images.urls(data), chatData: null,
+        };
+      })),
+      run: (bot, key, text, force, current) => inNote(bot, current, (track, folder) => {
+        const card = noteCards(text).cards.find((entry) => entry.key === key);
+        if (!card) throw new Error("No such card in the Note.");
+        const command = commandOf(card);
+        if (!command) return { started: false, needsApproval: null };
+        if (!commands.isApproved(command, folder)) {
+          const ask = { command, folder, detail: null, card: card.name };
+          const generation = this.host.generation();
+          const now = Date.now();
+          for (const [id, pending] of this.notePending) {
+            if (pending.expires <= now || pending.generation !== generation || !pending.current()) this.notePending.delete(id);
+          }
+          this.notePending.set(keyOf(bot, command), { ask, track, generation, expires: now + APPROVAL_TTL_MS, current });
+          if (this.notePending.size > 256) this.notePending.delete(this.notePending.keys().next().value!);
+          return { started: false, needsApproval: ask };
+        }
+        const runKey = keyOf(bot, key);
+        const previous = commands.runOf(runKey, command, folder);
+        const started = !previous || (previous.status !== "running" && force && previous.ranAt !== null && Date.now() - previous.ranAt >= 2_000);
+        if (started) void commands.run(runKey, command, folder, true);
+        return { started, needsApproval: null };
+      }),
+    };
+  }
+
+  private noteApproval(cmd: Extract<Command, { type: "plugins.approvalAsk" | "plugins.approve" }>) {
+    const stale = () => fail("forbidden", "This Note card, its command or its folder has changed.");
+    return this.withFolder(cmd.botId, this.host.servesNote, (track, folder) => {
+      const key = keyOf(cmd.botId, cmd.command);
+      const pending = this.notePending.get(key);
+      if (!pending || !pending.current() || pending.track !== track || pending.generation !== this.host.generation() ||
+        pending.expires <= Date.now() || cmd.folder !== folder || pending.ask.folder !== folder || cmd.detail != null) return stale();
+      if (cmd.type === "plugins.approvalAsk") {
+        if (cmd.card !== pending.ask.card) return stale();
+        return ok({ needsApproval: this.components.commands.isApproved(cmd.command, folder) ? null : pending.ask });
+      }
+      this.notePending.delete(key);
+      this.components.commands.allow(cmd.command, null, folder);
+      return ok({ accepted: true });
+    }).then((answer) => answer ?? stale());
+  }
+
   request(cmd: Command) {
     const { library, commands, images } = this.components;
     switch (cmd.type) {
       case "plugins.approvalAsk": case "plugins.approve": {
+        if (cmd.name === NOTE_PLUGIN) return this.noteApproval(cmd);
         if (cmd.name !== BOARD) return null;
         const { botId, command, component } = cmd;
         return this.withFolder(botId, this.host.servesBoard, (track, folder) => {

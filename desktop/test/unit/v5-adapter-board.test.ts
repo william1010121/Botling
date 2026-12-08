@@ -320,6 +320,7 @@ function boundary() {
   const shown = vi.fn<() => ReturnType<BoardCards["project"]> | undefined>();
   const cardChanged = vi.fn();
   const service = new BoardCards(f.board, {
+    servesNote: () => false,
     active: () => state.active, servesBoard: () => state.served, generation: () => state.generation,
     post: posted, track: () => state.track, emit: emitted, message: shown,
     published: () => ({ pins: state.pinned ? [{ id: "TEST-PIN", name: COMPONENT, display: { command: state.command } }] : [] }),

@@ -287,7 +287,8 @@ export async function runCli(notes?: NotesFactory) {
         process.stdin.resume()
       }
       daemon = await startDaemon({
-        stateDir, port, sshUnix, access, coordinatorEngine, notes, watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
+        stateDir, port, sshUnix, access, coordinatorEngine, notes,
+        watchEnabled: process.env.BOTLING_ENABLE_WATCH === '1',
         cwd: process.env.BOTLING_WORKSPACE, watchWorkspaces,
         watchRequireProjectCwd, pauseRoutinesOnStart: process.env.BOTLING_PAUSE_ROUTINES_ON_START === '1',
         surfacePilot: desktop && !sshUnix && process.env.BOTLING_ENABLE_SURFACES === '1' ? true : undefined,

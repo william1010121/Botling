@@ -12,7 +12,7 @@ import { PIN_AREA_PLUGIN, TERMINAL_PLUGIN } from "../../core/plugins/app-feature
 import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly } from "../../core/plugins/request-params";
 import { hidesProgramMessage, type BotTrack } from "./sync";
 import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
-import { noteProgramMethods } from "../v5-note/program";
+import { noteProgramMethods, type NoteCardsBridge } from "../v5-note/program";
 import { NOTE_FRAME_BYTES, NOTE_PLUGIN } from "../../contract/pilot-note";
 import { BOARD_GRANT } from "./board-cards";
 import { EMPTY_WAITING } from "./commands";
@@ -55,13 +55,13 @@ export class ProgramData {
 
   constructor(private readonly host: ProgramDataHost) {}
 
-  methods(): Map<string, ProgramMethod> {
+  methods(noteCards?: NoteCardsBridge): Map<string, ProgramMethod> {
     const { host } = this;
     return new Map([
       ...noteProgramMethods({
         exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
         post: host.post, sendEngine: host.noteEngine, note: host.note, asset: host.noteAsset,
-      }),
+      }, noteCards),
       ["bots.folder", programMethod(BotParams, async ({ bot }, { current }) => {
         const track = host.track(bot);
         if (!track) return null;
