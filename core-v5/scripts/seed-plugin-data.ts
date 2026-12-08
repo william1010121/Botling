@@ -12,7 +12,7 @@ const keyed = new Map([
 ])
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
-function remapPluginStorage(plugin: string, source: unknown, mapping: ReadonlyMap<string, string>) {
+export function remapPluginStorage(plugin: string, source: unknown, mapping: ReadonlyMap<string, string>) {
   if (!record(source)) throw new Error('Plugin storage must be a JSON object')
   let skipped = 0
   const output = new Map<string, unknown>()

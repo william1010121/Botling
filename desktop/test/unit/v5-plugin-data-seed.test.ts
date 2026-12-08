@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { rehearsalArgs } from "../../../core-v5/scripts/rehearsal-args";
-import { seedPluginData } from "../../../core-v5/scripts/seed-plugin-data";
+import { remapPluginStorage, seedPluginData } from "../../../core-v5/scripts/seed-plugin-data";
 
 const overrides = vi.hoisted(() => ({ file: "", resolved: "" }));
 vi.mock("node:fs", async (original) => {
@@ -141,4 +141,10 @@ it("checks the staging depth before processing the tree", () => {
   const f = fixture();
   mkdirSync(join(f.stage, "design-duel", ...Array<string>(33).fill("d")), { recursive: true });
   expect(f.seed).toThrow(/^Staged plugin data has too many entries$/);
+});
+
+it("refuses a remap that would overwrite another storage key", () => {
+  const ids = new Map([["a", "same"], ["b", "same"]]);
+  expect(() => remapPluginStorage("design-duel", { "current:a": "first", "current:b": "second" }, ids))
+    .toThrow(/^Plugin storage keys collide after import$/);
 });

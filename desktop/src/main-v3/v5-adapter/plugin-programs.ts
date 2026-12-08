@@ -378,9 +378,10 @@ export class PluginPrograms {
       const generation = this.world.generation();
       if (!program.client.runs(name) && !program.problem) {
         await program.client.whenLoaded(name, program.client.timing.hook);
+        if (!this.checkRevision(name) || !this.allowed(name)) continue;
       }
       const current = () => this.programs.get(name) === program && this.world.generation() === generation && this.world.hasBot(bot.id);
-      if (!this.checkRevision(name) || !this.allowed(name) || !current()) continue;
+      if (!current()) continue;
       if (!program.client.runs(name)) {
         if (!program.problem) {
           program.problem = "The desktop plugin host did not load in time. Messages will send without it until it is ready.";

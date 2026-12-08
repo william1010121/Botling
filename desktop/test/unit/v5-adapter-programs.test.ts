@@ -1085,7 +1085,10 @@ it.each(["call", "event", "beforeSend", "status"] as const)("retires a stale hos
   writeFileSync(join(dir, "dist", "helper.mjs"), "// new helper");
   if (entry === "call") await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false });
   if (entry === "event") f.programs().event("workspace.changed", {});
-  if (entry === "beforeSend") await expect(f.programs().beforeSend({ id: "p1", name: "Test", role: "manager", awake: true }, "original")).resolves.toBe("original");
+  if (entry === "beforeSend") {
+    await expect(f.programs().beforeSend({ id: "p1", name: "Test", role: "manager", awake: true }, "original")).resolves.toBe("original");
+    expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
+  }
   if (entry === "status") expect(f.programs().status(name)).toBeNull();
   await vi.waitFor(() => expect(host.terminate).toHaveBeenCalledTimes(1));
 });
