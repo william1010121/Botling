@@ -1,3 +1,4 @@
+import { TabReference, TabViewSource } from "./tabs";
 import { z } from "zod";
 import { WorkflowRun } from "./workflow";
 import { Effort, ModelId } from "./model-discovery";
@@ -11,6 +12,7 @@ const id = ContractId;
 const botId = BotId;
 
 export const BotView = z.strictObject({
+  tab: TabReference.extend({ source: TabViewSource, icon: z.string().max(40).optional() }).optional(),
   /** The head turn's token speed (core/token-speed.ts), from the head that last finished a request; null: nothing timed yet. */
   tokenSpeed: z.strictObject({ tokPerSec: z.number().positive(), estimated: z.boolean(), engine: z.enum(["claude", "codex", "agy"]) }).nullable().optional(),
   delegationRows: z.array(DelegationRowView).max(500).optional(),

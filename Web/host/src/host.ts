@@ -158,6 +158,12 @@ export class Host {
         if (!owner) throw new Error(`No command "${params.id}".`);
         return this.runAsync(owner.spec.name, () => owner.commands.get(params.id)!(...(params.args ?? [])));
       }
+      case "tools.call": {
+        const plugin = this.plugins.get(params.plugin);
+        const handler = plugin?.tools?.get(params.tool);
+        if (!plugin || plugin.spec.fingerprint !== params.code || !handler) throw new Error("Tab tool handler unavailable.");
+        return this.runAsync(plugin.spec.name, () => handler(params.args, params.ctx));
+      }
       case "web": {
         const plugin = this.plugins.get(params.plugin);
         const handler = plugin?.web.get(params.method);

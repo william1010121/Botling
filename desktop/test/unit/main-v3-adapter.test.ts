@@ -821,6 +821,18 @@ describe("pending lines → delivered by slot", () => {
     expect(reads.filter((type) => !READ_COMMANDS.has(type))).toEqual([]);
   });
 
+  it("sends the tab menu's list as a request and its binding to the server's command stream", async () => {
+    const r = await rig();
+    await openLiveChat(r);
+    const list = { type: "tabs.list", owner: "b1", requestId: "list-tabs" } as const;
+    const bind = { type: "tabs.bind", owner: "b1", mode: "own", requestId: "bind-tab",
+      source: { kind: "view", plugin: "progress", view: "progress.tab" } } as const;
+    expect(await r.adapter.request(list)).toEqual({ ok: true, result: { read: list.type } });
+    expect(await r.adapter.request(bind)).toEqual({ ok: true, result: { n: 1 } });
+    expect(r.reqs).toContainEqual(list);
+    expect(r.server.copies).toEqual([expect.objectContaining({ cmd: bind, slot: expect.objectContaining({ target: SRV_STREAM }) })]);
+  });
+
   it("pending line ids are stable per slot and valid message ids", () => {
     const slot = { origin: "desktop", originEpoch: "0".repeat(32), target: BOT, n: 7 };
     expect(pendingLineId(slot)).toBe(pendingLineId({ ...slot }));

@@ -169,7 +169,13 @@ export class CoreWatch {
    */
   followClaudeParts() {
     const now = JSON.stringify(agentStamp(this.host.plugins.registry));
-    if (now === this.loadedClaudeParts) return;
+    if (now === this.loadedClaudeParts) {
+      // Plugin tool inventories can change independently of the shared skill/agent parts.
+      for (const bot of this.host.bots.values()) {
+        if (bot.options.tabToolStamp?.() !== bot.headRun.session.tabToolStamp) bot.reloadPlugins();
+      }
+      return;
+    }
     this.loadedClaudeParts = now;
     for (const bot of this.host.bots.values()) bot.reloadPlugins();
   }

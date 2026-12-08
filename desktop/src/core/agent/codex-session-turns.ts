@@ -1,3 +1,4 @@
+import { isTabTool } from "../app-tools/tab-tools";
 // The turn and tool half of `CodexSession` (codex.ts): the coordinator's turns (start, learn, complete, next), report delivery,
 // command monitors, the app-managed tools (`managedTool`), worker follow-ups and restart checks, and the items a turn is made of.
 // Moved out of codex.ts as it was (M7-S73). `CodexSession` keeps the state both halves share and the views over its workers;
@@ -17,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
-import { WORKER_TOOLS } from "./codex-types";
+import { codexWorkerTools } from "./codex-types";
 import { isProjectWorkflowTool, isWorkflowTool } from "../../contract/workflow";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
@@ -493,7 +494,7 @@ export class CodexSessionTurns {
         this.toolReplies.set(cacheKey, { intent, response });
         return [{ kind: "write", value: response }];
       }
-      if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
+      if (tool && isBotTool(tool) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
     if (this.config.workflowPlanning && params.threadId === this.threadId && tool && !workflowPlanningTool(tool)) {
@@ -509,6 +510,13 @@ export class CodexSessionTurns {
     if (workflowCall && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
       return [{ kind: "write", value: reply({ error: "Workflow tools require the current coordinator turn." }, false) }];
+    }
+    if (tool && isTabTool(tool)) {
+      const worker = params.threadId !== this.threadId;
+      const allowed = worker ? this.threads.tabToolAllowed(params.threadId, params.turnId) && codexWorkerTools(this.config.extraTools).some(entry => entry.name === tool)
+        : this.turn?.id && this.turn.id === params.turnId && !this.turn.interruptAsked && this.config.extraTools?.some(entry => entry.name === tool);
+      if (!allowed || this.stopped || this.finishing) return [{ kind: "write", value: reply({ error: "Inactive tab tool call." }, false) }];
+      return [{ kind: "browser", rpcId, tool, args, worker }];
     }
     if (tool && tool !== LIST_MODELS_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.

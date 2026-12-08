@@ -1,3 +1,4 @@
+import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Built-in, loopback-only tool transport. No external plugin installation or credentials.
 import type { ChartResources } from "../chart-skill";
 import type { StreamItem } from './stream';
@@ -103,14 +104,15 @@ export class AgyMcpBridge {
     private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false,
     private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown,
     private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown,
-    appToolOptions: AppToolOptions = {},
+    appToolOptions: AppToolOptions = {}, extraTools: readonly TabMcpTool[] = [], isWorker = false,
   ) {
     // The project's .bot when the session starts in an app worktree (the same extra folder Claude and Codex get).
     this.extra = extraRoots.flatMap(dir => { try { return [{ raw: resolve(dir), real: realpathSync(dir) }]; } catch { return []; } });
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
-    this.tools = delegate && agyWorkerRuntimeEnabled()
+    const baseTools = delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy', appToolOptions)
-      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : [...AGY_LOCAL_TOOLS];
+      : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
+    this.tools = [...baseTools, ...tabMcpTools(extraTools, isWorker)];
     this.base = realpathSync(cwd);
     const root = statSync(this.base, {bigint:true}), profile = statSync(protectedPath, {bigint:true});
     this.rootIdentity = [String(root.dev), String(root.ino)];

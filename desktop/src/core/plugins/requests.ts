@@ -1,3 +1,4 @@
+import { TabId } from "../../contract/tabs";
 // The request switch of the plugin host (M7-S75): what the plugin host process may ask of the core, one `case` per
 // method, each checked first (the plugin it names must be loaded and may act for the host that asked; a capability
 // needs the permission in the plugin's package.json). Moved out of `Plugins` in index.ts unchanged; `Plugins` keeps a
@@ -115,6 +116,11 @@ export async function requested(this: RequestHost, method: string, params: unkno
   const row = apiMethod(method);
   if (row) return tabled(this, method as ApiMethodName, row, params, owner);
   switch (method) {
+    case "tabs.bot": {
+      const { plugin, data } = this.asked(PluginOnly.extend({ tabId: TabId }), params, owner);
+      this.needs(plugin, "tools", "Looking up a tab bot");
+      return world.tabBot?.(plugin.manifest.name, data.tabId) ?? null;
+    }
     case "bots.list":
       return world.bots();
     case "bots.send": {

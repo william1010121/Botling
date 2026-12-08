@@ -16,14 +16,14 @@ const BOT = "6A0B0000-0000-4000-8000-000000000030";
 const OTHER = "6A0B0000-0000-4000-8000-000000000031";
 const BOTS = [{ id: BOT, role: "manager", name: "Site" }, { id: OTHER, role: "manager", name: "Other" }] as BotView[];
 
-function setup(bot?: string) {
+function setup(bot?: string, quoteBot?: () => string | undefined) {
   const client = new Client({ protocol: PROTOCOL_VERSION, subscribe() { return () => {}; }, post() {} });
   const element = document.createElement("iframe");
   document.body.append(element);
   const posted: any[] = [];
   element.contentWindow!.postMessage = ((message: unknown) => { posted.push(message); }) as Window["postMessage"];
   const broker = new FrameBroker(window, { name: "quote test broker" });
-  registerPluginFrame(broker, pluginFrameHost({ client, components: () => ({}), bots: () => BOTS, ask: (_v, _a, done) => done(false) }), { frame: element, plugin: "botling.note", ...(bot ? { bot } : {}) });
+  registerPluginFrame(broker, pluginFrameHost({ client, components: () => ({}), bots: () => BOTS, ask: (_v, _a, done) => done(false) }), { frame: element, plugin: "botling.note", ...(bot ? { bot } : {}), quoteBot });
   const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, origin: "null", source: element.contentWindow as MessageEventSource }));
   return { posted, send, broker };
 }
@@ -51,6 +51,25 @@ describe("ccb.composer.insertQuote", () => {
     await until(() => posted.length === 1);
     expect(posted).toEqual([{ ccb: "reply", id: 7, ok: true, value: { inserted: true } }]);
     expect(calls).toEqual([[BOT, "> a block", true]]);
+  });
+
+  it("writes the owner's Note quote into the currently bound bot's composer", async () => {
+    const drafts = new Map([[BOT, "owner draft"], [OTHER, "tab draft"]]);
+    let bound: string | undefined = OTHER;
+    stop = setComposerQuoter((botId, text, focus) => askChatToQuote(message => {
+      drafts.set(message.botID, (drafts.get(message.botID) ?? "") + "\n" + message.text);
+      chatQuoteAnswered(message.requestID, true);
+    }, botId, text, focus));
+    const frame = setup(BOT, () => bound);
+    frame.send({ ccb: "composerQuote", id: 8, text: "> a block", botId: BOT, focus: true });
+    await until(() => frame.posted.length === 1);
+    expect(frame.posted[0].value).toEqual({ inserted: true });
+    expect(drafts.get(BOT)).toBe("owner draft");
+    expect(drafts.get(OTHER)).toBe("tab draft\n> a block");
+    bound = undefined;
+    frame.send({ ccb: "composerQuote", id: 9, text: "> back to owner", botId: BOT, focus: true });
+    await until(() => frame.posted.length === 2);
+    expect(drafts.get(BOT)).toBe("owner draft\n> back to owner");
   });
 
   it("never writes into another bot's box, nor from a frame opened for no bot", async () => {

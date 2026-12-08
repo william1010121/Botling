@@ -50,6 +50,7 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
 | `forkContext` | Start a Workflow from the parent’s native session with the coordinator’s own tools and instructions. | Claude: yes · Codex: no · Antigravity: no | Use the parent chat tail. |
+| `toolInventoryKeepsSession` | Keep the native conversation when the tab’s tool inventory changes. | Claude: yes · Codex: no · Antigravity: no (conservative until a live ACP check) | Create a new provider conversation and keep the old chat history. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
 The Workflow coordinator picker stores its context preference per project on this device. Recent chat is the default.

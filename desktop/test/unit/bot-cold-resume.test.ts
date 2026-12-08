@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 
 const fixture = vi.hoisted(() => {
   const heads: any[] = [];
+  const workerPidBase = 2_000_000_000;
   class Head {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = [];
     sent: string[] = [];
@@ -18,21 +19,35 @@ const fixture = vi.hoisted(() => {
     steer(_text: string) { return true; }
     offerInsert() { return false; }
     withdrawInsert() { return true; }
+    answer() {}
     interrupt() {}
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
   }
-  return { heads, Head };
+  return { heads, Head, workerPidBase };
 });
 vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
-vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/codex", async (original) => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  class CodexHead extends fixture.Head {
+    readonly engine = "codex" as const;
+    readonly capabilities = HEAD_CAPABILITIES.codex;
+    start() {
+      super.start();
+      if (this.config.workerNotify) this.pid = fixture.workerPidBase + fixture.heads.indexOf(this);
+    }
+  }
+  return { ...await original<typeof import("../../src/core/agent/codex")>(), CodexHead };
+});
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
+import type { BotOptions } from "../../src/core/bot/types";
 import { CACHE_TTL_MS, WARM_WINDOW_MS } from "../../src/core/network-resume";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexThreads } from "../../src/core/agent/codex";
+import * as processTree from "../../src/core/process/kill-tree";
 import { tempDir } from "../helpers";
 
 const bots: Bot[] = [];
@@ -48,7 +63,7 @@ async function waitFor(what: string, ok: () => unknown) {
   throw new Error(`gave up waiting for ${what}`);
 }
 
-function rig(engine: "claude" | "codex" = "claude", sameFolder?: string) {
+function rig(engine: "claude" | "codex" = "claude", sameFolder?: string, extra: Partial<BotOptions> = {}) {
   const folder = sameFolder ?? tempDir("bot-cold-resume"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", agyModel: "m", heads: { engines: [engine], answerWith: engine, codexModel: "m" } }));
   const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
@@ -56,7 +71,7 @@ function rig(engine: "claude" | "codex" = "claude", sameFolder?: string) {
     agyConfig(_p, c) { return { ...c, transport: "acp", command: "/never-spawn" }; },
     codexConfig(_p, c) { return { command: "/never-spawn", cwd: folder, threads: new CodexThreads(join(folder, "threads")), sessionId: c.sessionId, resume: c.resume, model: c.codexModel, effort: c.effort, instructions: c.systemPrompt, workerInstructions: null }; },
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }),
-    emit() {}, log() {}, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10, tidyTimeoutMs: 30 });
+    emit() {}, log() {}, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10, tidyTimeoutMs: 30, ...extra });
   bots.push(b);
   return { b, peek: b as any, folder };
 }
@@ -445,4 +460,97 @@ describe("a cold cache is never reused, on every path a new turn takes", () => {
       expect(r.peek.headRun.cacheCold(true)).toBe(true);
     });
   });
+});
+
+
+it("resuming a session id keeps only tab inventory from disk, with the existing in-memory clock", () => {
+  const r = rig();
+  const sessionId = randomUUID();
+  r.b.headRun.sessionAdopted({ sessionId, started: true, lastModelAt: 42 });
+  r.b.store.saveHead({ sessionId, started: true, promptHash: "stored prompt", lastModelAt: 17 });
+  r.b.headRun.sessionResumed(sessionId);
+  expect(r.b.headRun.session).toEqual({ sessionId, started: true, lastModelAt: 42 });
+
+  r.b.store.saveHead({ sessionId, started: true, promptHash: "stored prompt", lastModelAt: 17, tabToolStamp: "tab revision" });
+  r.b.headRun.sessionResumed(sessionId);
+  expect(r.b.headRun.session).toEqual({ sessionId, started: true, lastModelAt: 42, tabToolStamp: "tab revision" });
+});
+
+it("refuses tab tool calls from a coordinator whose advertised inventory changed", async () => {
+  let stamp = "first";
+  const tabTool = vi.fn(async () => ({ ok: true }));
+  const r = rig("claude", undefined, { tabToolStamp: () => stamp, tabTool });
+  r.b.send("work");
+  await waitFor("the first turn", () => fixture.heads[0]?.sent.length === 1);
+  const call = fixture.heads[0]!.handlers.onAppTool;
+  await expect(call("tab_read", {})).resolves.toEqual({ ok: true });
+  stamp = "second";
+  await expect(call("tab_read", {})).rejects.toThrow("inventory changed");
+  expect(tabTool).toHaveBeenCalledOnce();
+  r.peek.finishTurn(r.peek.turn, "done");
+});
+
+it.each([false, true])("tab tool changes wait until the previous process group exits (retry=%s)", async (retry) => {
+  let stamp = "first";
+  const r = rig("claude", undefined, { tabToolStamp: () => stamp, pluginStamp: () => [stamp] });
+  await answered(r);
+  const old = fixture.heads[0]!;
+  let gone = false;
+  Object.assign(old, { gone: () => gone });
+  let release!: () => void;
+  const groupExit = new Promise<void>(resolve => { release = resolve; });
+  let terminating!: () => void;
+  const terminationRequested = new Promise<void>(resolve => { terminating = resolve; });
+  const terminate = vi.spyOn(old, "terminate").mockImplementation(async () => {
+    terminating();
+    await groupExit;
+    return { killed: [], forced: false };
+  });
+  if (retry) terminate.mockResolvedValueOnce({ killed: [], forced: false });
+  stamp = "second";
+  r.b.reloadPlugins();
+  try {
+    r.b.send("after update");
+    if (retry) {
+      await waitFor("retirement refusal", () => terminate.mock.calls.length === 1 && !r.peek.turn);
+      expect(fixture.heads).toHaveLength(1);
+      r.b.send("retry");
+    }
+    // At this point the leader has exited and terminate was called, but the group is still alive.
+    await terminationRequested;
+    expect(old.running).toBe(false);
+    expect(gone).toBe(false);
+    expect(fixture.heads).toHaveLength(1);
+  } finally {
+    gone = true;
+    release();
+  }
+  await waitFor("the replacement turn", () => fixture.heads[1]?.sent.length === 1);
+  expect(fixture.heads[1]!.sent[0]).toContain(retry ? "retry" : "after update");
+  r.peek.finishTurn(r.peek.turn, "done");
+});
+
+it.each(["agy", "codex"] as const)("passes the filtered inventory to a cross-engine %s worker factory", async (engine) => {
+  // The Codex worker wrapper registers its process synchronously. Keep the fixture entirely in memory.
+  if (engine === "codex") {
+    const { processStartTime, groupAlive } = processTree;
+    vi.spyOn(processTree, "processStartTime").mockImplementation((pid, deps) => {
+      if (pid < fixture.workerPidBase) return processStartTime(pid, deps);
+      return fixture.heads.some(head => head.pid === pid && head.running) ? String(pid) : null;
+    });
+    vi.spyOn(processTree, "groupAlive").mockImplementation((pid, deps) => pid < fixture.workerPidBase && groupAlive(pid, deps));
+  }
+  const tabs = [{ name: "tab_read", description: "Read", inputSchema: {}, effect: "read" as const, workers: true }];
+  const folder = tempDir("tab-worker");
+  const r = rig("claude", folder, {
+    tabTools: () => tabs,
+    agyConfig(_profile, config) { return { ...config, command: "agy", acpHome: folder, transport: "acp" }; },
+  });
+  // Construct the Claude worker core as normal and start the other engine through its shared admission entry point.
+  const core = r.b.ensureClaudeWorkers().core;
+  const adapter = engine === "agy" ? "agy-acp" : "codex-thread";
+  await core.handoff(adapter, { instructions: "Read" });
+  await core.handoff(adapter, { instructions: "Plugin work" }, { plugin: "demo", hash: "abcd1234" });
+  expect(fixture.heads[0]!.config.extraTools).toEqual(tabs);
+  expect(fixture.heads[1]!.config.extraTools).toEqual([]);
 });

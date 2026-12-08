@@ -116,12 +116,14 @@ export class BotViews {
   }
 
   view(): BotView {
+    const tab = this.options.tabReference?.();
     const phases = this.members.map(bot => bot.phase);
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
     const forkEngine = this.workflowForkEngine();
     return {
       ...(forkEngine ? { workflowForkEngine: forkEngine } : {}),
       id: this.id,
+      ...(tab ? { tab } : {}),
       name: this.profile.name.slice(0, 200),
       role: this.profile.role,
       avatar: this.profile.avatar.slice(0, 40),

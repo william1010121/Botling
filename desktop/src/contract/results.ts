@@ -1,3 +1,4 @@
+import type { TabRow } from "./tabs";
 // Results, storage rows, result links and the error types (moved out of index.ts, M7-S02a), and the events, envelopes and
 // `parseInbound` (moved out of index.ts, M7-S02c).
 import { z } from "zod";
@@ -16,7 +17,7 @@ import type { CommandType, WebPluginSpecView } from "./commands";
 /** Commands the renderer may send. */
 export const RENDERER_COMMANDS = new Set<CommandType>([
   "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
-  "workflow.start", "workflow.control",
+  "workflow.start", "workflow.control", "tabs.list", "tabs.bind",
   "heads.set", "heads.answerWith", "handoff.stop", "rounds.stop", "routines.list", "routines.change",
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
@@ -110,6 +111,8 @@ export interface Results {
   "subbot.close": { closed: boolean; parentBotId: string; returned: number; stopped: number; filesDeleted?: boolean };
   /** The new room's bot id: the caller selects it (`store.select`), as it does after `subbot.close`. */
   "subbot.discuss": { subBotId: string };
+  "tabs.list": { tabs: TabRow[] };
+  "tabs.bind": { tab: TabRow };
   "bots.create": { botId: string; created: boolean };
   "bots.remove": { removed: boolean };
   "results.list": { results: ResultView[] };

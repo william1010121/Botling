@@ -169,6 +169,7 @@ describe("CorePluginWorld on PluginWorldHost", () => {
       ledger: { record: calls.record, forget: calls.forget },
       log: vi.fn(),
       mainBot: () => null,
+      makeSubBot: vi.fn(),
       maintainer: {},
       maintainerId: "maintainer",
       markPluginsShown: calls.markPluginsShown,
@@ -185,6 +186,7 @@ describe("CorePluginWorld on PluginWorldHost", () => {
       usage: {},
       watchWorkspace: vi.fn(),
       workspaceSource: () => ({}),
+      writeInstructions: vi.fn(),
     });
     const order = host.order as string[];
     return { host, bots, plugins, profiles, order, calls, world: () => new CorePluginWorld(host).pluginOptions() };

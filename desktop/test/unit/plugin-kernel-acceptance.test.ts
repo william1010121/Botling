@@ -118,8 +118,8 @@ describe("check 1: no visible change", () => {
     }
   });
 
-  it("the Plugin API includes chat edges and source card previews in 2.9", () => {
-    expect(API_VERSION).toEqual({ major: 2, minor: 9 });
+  it("the Plugin API includes tab bot bindings and tools in 2.10", () => {
+    expect(API_VERSION).toEqual({ major: 2, minor: 10 });
   });
 });
 

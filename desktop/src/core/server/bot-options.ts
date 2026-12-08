@@ -33,6 +33,7 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "options"
   | "plugins"
   | "profiles"
+  | "corePluginWorld"
   | "usage"
   // Core's own functions
   | "event"
@@ -151,7 +152,12 @@ export class CoreBotOptions {
       },
       plugins: () => this.host.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
+      tabTools: () => this.host.corePluginWorld.tabs.tools.forBot(profile.id),
+      tabToolStamp: () => this.host.corePluginWorld.tabs.tools.stamp(profile.id),
+      tabReference: () => this.host.corePluginWorld.tabs.reference(profile),
+      tabTool: (name, args, caller, current, approve) => this.host.corePluginWorld.tabs.tools.call(profile.id, name, args, caller, current, approve),
       pluginStamp: () => [
+        ...[this.host.corePluginWorld.tabs.tools.stamp(profile.id)].filter((stamp): stamp is string => !!stamp),
         ...agentStamp(this.host.plugins.registry),
         ...commonSkillsStamp(join(this.host.options.dataDir, "common-skills")),
         ...specialSkillsStamp(this.host.specialSkills(profile)),

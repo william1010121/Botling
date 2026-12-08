@@ -527,6 +527,7 @@ export interface FrameExtras {
   onPanel?(visible: boolean): void;
   onKey?(key: Extract<FrameRequest, { ccb: "key" }>): void;
   rate?: { burst: number; perSecond: number };
+  quoteBotId?: string;
 }
 
 function usePluginFrame(client: Client, plugin: string, panel: string, onBuiltin?: BuiltinRunner, services: FrameServices = {}, fit?: PanelFit, context?: Record<string, string>, extras: FrameExtras = {}) {
@@ -598,7 +599,7 @@ function usePluginFrame(client: Client, plugin: string, panel: string, onBuiltin
       onKey: (key) => more.current.onKey?.(key),
       ...(hasRate ? { rate: more.current.rate } : {}),
       // A main-area tab's (the Note's) bot: the one input box it may quote into (`ccb.composer.insertQuote`).
-      ...(botKey ? { bot: botKey } : {}),
+      ...(botKey ? { bot: botKey, quoteBot: () => more.current.quoteBotId } : {}),
     });
   }, [client, plugin, url, runsBuiltins, !!fit, hasRate, botKey]);
   return { frame, url, problem, note, height };
@@ -621,10 +622,10 @@ export function PanelFrame({ client, plugin, panel, title, onClose, onBuiltin, .
 }
 
 /** A plugin's main-area tab (`where: "mainTab"`, plan W2): the same frame, in the chat's place. */
-export function MainTabFrame({ client, plugin, view, title, onBuiltin, botId, overlay, ...services }: { client: Client; plugin: string; view: string; title: string; onBuiltin: BuiltinRunner; botId?: string;
+export function MainTabFrame({ client, plugin, view, title, onBuiltin, botId, quoteBotId, overlay, ...services }: { client: Client; plugin: string; view: string; title: string; onBuiltin: BuiltinRunner; botId?: string; quoteBotId?: string;
   /** Drawn over the tab's frame (the Note's bot bubble, NoteDock.tsx). */
   overlay?: ReactNode } & FrameServices) {
-  const { frame, url, problem, note } = usePluginFrame(client, plugin, view, onBuiltin, services, undefined, botId ? { botId } : undefined);
+  const { frame, url, problem, note } = usePluginFrame(client, plugin, view, onBuiltin, services, undefined, botId ? { botId } : undefined, { quoteBotId });
   return (
     <div className="main-tab" role="region" aria-label={title} data-plugin={plugin}>
       {problem && <p className="plugins-problem">{problem}</p>}

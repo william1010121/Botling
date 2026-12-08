@@ -269,7 +269,8 @@ export class CoreSubBots {
 
   /** Makes the hidden sub bot: a Bot of its own (head, chat.json, subagents.json) under `parent`, in the same folder, no worktree. */
   makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine,
-    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"]; coordinator?: WorkflowCoordinator; id?: string } = {}): string {
+    extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean; workflow?: BotProfile["workflow"];
+      coordinator?: WorkflowCoordinator; id?: string; tab?: BotProfile["tab"] } = {}): string {
     const taken = new Set(this.host.profiles.filter((profile) => profile.parent === parent.id).map((profile) => profile.name.toLowerCase()));
     let name = botName(rawName) || "Sub bot";
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${botName(rawName) || "Sub bot"} ${n}`;
@@ -281,7 +282,7 @@ export class CoreSubBots {
     const instructionsFile = extras.workflow ? undefined : this.host.writeInstructions(parent.folder, id, true, extras.instructions);
     const row = { id, name, folder: parent.folder, avatar: parent.avatar, job, parent: parent.id, createdAt: Date.now(), ...(handoff ? { handoff } : {}),
       ...(extras.plugin ? { plugin: extras.plugin } : {}), ...(extras.delegation ? { delegation: extras.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}), ...(extras.ephemeral ? { ephemeral: true } : {}),
-      ...(extras.workflow ? { workflow: extras.workflow } : {}) };
+      ...(extras.tab ? { tab: extras.tab } : {}), ...(extras.workflow ? { workflow: extras.workflow } : {}) };
     saveProjectRow(this.host.options.dataDir, row);
     this.host.attach(projectProfile(this.host.options.dataDir, { ...row, folder: folderURLText(parent.folder) }));
     // The project bot's subagent list gains the row.
@@ -292,7 +293,7 @@ export class CoreSubBots {
   /** A sub bot's reply showed: when its progress file says it is done, its project bot hears of it once. */
   subBotReplied(bot: Bot) {
     const sub = bot.profile;
-    if (!sub.parent || sub.ephemeral || sub.workflow || this.subBotsReported.has(sub.id)) return;
+    if (!sub.parent || sub.tab || sub.ephemeral || sub.workflow || this.subBotsReported.has(sub.id)) return;
     let status: string | null = null;
     try { status = progressStatus(readFileSync(progressFile(sub.folder, sub.handoff ?? sub.id), "utf8")); } catch { return; }
     if (!status?.startsWith("done")) return;

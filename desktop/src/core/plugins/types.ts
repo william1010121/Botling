@@ -47,6 +47,7 @@ export interface PluginWorld {
   ask(question: AppQuestion): Promise<AppAnswer>;
   /** Opens a plugin's panel on the app page. */
   openPanel(plugin: string, panel: string, title: string): void;
+  tabBot?(plugin: string, tabId: string): string | null;
   /** A plugin's `ui.showTab(…, { open: true })`: the main window shows that bot (the core's id) with that `mainTab` view. Absent: no window. */
   openTab?(plugin: string, view: string, botId: string): void;
   /** A plugin's push to its frames (`ui.emit`), on its way to the app page; never part of a snapshot, and no other client hears it. */

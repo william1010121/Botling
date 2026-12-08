@@ -265,6 +265,16 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     engines: {
       cli: async (engine) => (await ask("engines.cli", { engine })) as EngineCli | null,
     },
+    tools: {
+      handle: (key, handler) => {
+        if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || typeof handler !== "function") throw new Error("Invalid tab tool handler.");
+        const handlers = plugin.tools ??= new Map();
+        if (handlers.has(key)) throw new Error("A tab tool handler is already registered.");
+        handlers.set(key, handler);
+        return own(() => { if (handlers.get(key) === handler) handlers.delete(key); });
+      },
+    },
+    tabs: { bot: async tabId => (await ask("tabs.bot", { tabId })) as string | null },
     web: { handle: expose },
     notify: (text) => notify(text),
   }, calls);

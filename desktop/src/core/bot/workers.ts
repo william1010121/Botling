@@ -1,3 +1,5 @@
+import { RoutedWorkerTools } from "./routed-tools";
+import { isTabTool } from "../app-tools/tab-tools";
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
 import { defaultWorkerModel } from "../../contract/worker-default-model";
@@ -42,7 +44,10 @@ import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, t
 import { subagentView } from "./view-functions";
 
 export class BotWorkers {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {}
+  private readonly routedTools: RoutedWorkerTools;
+  constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {
+    this.routedTools = new RoutedWorkerTools(host);
+  }
 
   // ---- Bridge: shared names forwarded to `BotContext` (one line each) ----
   private get options(): BotOptions { return this.ctx.options; }
@@ -249,7 +254,7 @@ export class BotWorkers {
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
-      advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
+      advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
         const choices = this.owner.choices();
@@ -331,6 +336,7 @@ export class BotWorkers {
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       siteToolsFolder: () => this.options.siteToolsFolder,
+      tabTools: this.options.tabTools,
       browser: (name, args, caller) => this.botTool(name, args, caller),
     };
   }
@@ -355,6 +361,7 @@ export class BotWorkers {
         return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
       },
       workerInstructionsFor: () => engine === "codex" ? this.options.codexWorkerInstructions?.() ?? this.prompts().codexWorkerSystem ?? "" : this.options.agyWorkerInstructions?.(this.options.orchestrationRules?.()) ?? "",
+      extraTools: this.options.tabTools?.(),
       browser: (name,args) => this.botTool(name,args,"worker"),
     }, (worker,handlers) => {
       const start = this.sessionStart(worker.resume, this.prompts());
@@ -363,14 +370,14 @@ export class BotWorkers {
         if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
         return new AgyAcpHead({
           ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)),
-          skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs,
+          extraTools: worker.extraTools, skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs,
         }, handlers);
       }
       const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
       if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
-        workerNotify: worker.workerNotify, browser: worker.browser,
+        workerNotify: worker.workerNotify, browser: worker.browser, extraTools: worker.extraTools,
       }, { ...handlers,
         onItem: item => {
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
@@ -393,32 +400,14 @@ export class BotWorkers {
     });
   }
 
-  // Exact IDs for subsequent handoff validation only. Each tool call queries the runtime.
-  private readonly advertisedModels = new Map<Engine, Set<string>>();
-
   /**
    * A bot tool call from this bot's head or one of its workers (core/bot-tools.ts): the browser tools read the user's
    * pane beside this bot's chat (saved data goes to the bot's own `.bot/browser/`); the Note tools read this project's
    * Notes and change this bot's own (a worker only reads).
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
-    if (name === LIST_MODELS_TOOL) {
-      if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
-      const engine = args?.engine;
-      if (!args || !Object.hasOwn(args, "engine") || Object.keys(args).length !== 1 || !isEngine(engine)) {
-        throw new Error("Supply only engine (agy, claude or codex).");
-      }
-      if (!this.options.engineModels) throw new Error("Model discovery is unavailable in this runtime.");
-      const turn = this.turn;
-      const result = await this.options.engineModels(engine, this.owner.profile);
-      if (this.turn !== turn || this.turn?.plugin) throw new Error("The coordinator turn changed during model discovery.");
-      if (result.status !== "ready") {
-        this.advertisedModels.delete(engine);
-        throw new Error(`${engine} model discovery (${result.status}): ${result.message}`);
-      }
-      this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
-      return { engine, ...result };
-    }
+    if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
+    if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller);
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);

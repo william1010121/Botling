@@ -60,7 +60,7 @@ const A = "botling.all";
 const L = "lib";
 /** A library plugin with every permission: what a request meant for shipped plugins only is refused for. */
 const F = "libfull";
-const ALL_PERMISSIONS = ["bots", "exec", "files", "routines", "sessions", "app", "cards", "messages", "studio"];
+const ALL_PERMISSIONS = ["bots", "exec", "files", "routines", "sessions", "app", "cards", "messages", "studio", "tools"];
 const CONTRIBUTES = {
   panels: [{ id: "botling.all.panel", title: "The panel" }],
   views: [
@@ -74,6 +74,7 @@ const CONTRIBUTES = {
 
 const known = (botId: string) => { if (botId !== "main") throw new Error("No such bot."); };
 const HASH = `sha256:${"ab".repeat(32)}`;
+const TAB_ID = "T-577eddda-d24a-4050-b958-4265e6ef7fd2";
 const REF = { owner: "srvaaaaaaaaaaaaaaaaaaaaaaa", id: HASH, entry: { stream: "bot:b1", seq: 1 } };
 const BOT = { id: "main", name: "Main bot", role: "main" as const, awake: true };
 const INSTALL = (dir: string) => ["/usr/bin/nohup", "/bin/bash", join(dir, "core", "self-update", "install.sh"), "4242", "/Applications/Botling.app", "/dist/Botling.app", "/b.app", "/h", "/r", "90", "/data", "/Applications/Botling.app"];
@@ -141,6 +142,10 @@ async function setup(): Promise<Env> {
     ask: (question) => { calls.push(["ask", question]); return Promise.resolve(answers.shift() as never); },
     openPanel: (plugin, panel, title) => { calls.push(["openPanel", plugin, panel, title]); },
     openTab: (plugin, view, botId) => { calls.push(["openTab", plugin, view, botId]); },
+    tabBot: (plugin, tabId) => {
+      calls.push(["tabBot", plugin, tabId]);
+      return plugin === A && tabId === TAB_ID ? "TAB-BOT" : null;
+    },
     botFolder: (botId) => (botId === "main" ? "/home/main" : null),
     botNote: (botId) => (botId === "main" ? note : null),
     imageUrl: (path, type) => `botling-card://image/${type}`,
@@ -349,6 +354,9 @@ const ROWS: Row[] = [
     ok: { params: { plugin: A, bot: "main", view: "botling.all.tab", on: true, open: true }, reply: null, calls: [["openTab", A, "botling.all.tab", "MAIN-ID"]],
       after: (env) => { expect(env.plugins.view().mainTabs!.find((tab) => tab.id === "botling.all.tab")).toMatchObject({ bots: ["MAIN-ID"] }); } },
     refuse: { params: { plugin: A, bot: "main", view: "botling.all.any", on: true }, error: 'The view "botling.all.any" is not forRole "marked": it shows for its role\'s bots already.' } },
+  { method: "tabs.bot",
+    ok: { params: { plugin: A, tabId: TAB_ID }, reply: "TAB-BOT", calls: [["tabBot", A, TAB_ID]] },
+    refuse: { params: { plugin: L, tabId: TAB_ID }, error: needs("Looking up a tab bot", "tools") } },
   { method: "ui.takeover",
     ok: { params: { plugin: A, view: "botling.all.take", bot: "main", wide: true }, reply: null,
       after: (env) => { expect(env.plugins.view().takeover).toEqual({ plugin: A, view: "botling.all.take", botId: "MAIN-ID", wide: true }); } },
@@ -593,7 +601,10 @@ describe("every plugin request: one accepted call and one refused call", () => {
     const before = env.calls.length;
     await expect(env.ask(row.method, resolve(row.refuse.params, env), row.refuse.owner)).rejects.toThrow(row.refuse.error instanceof RegExp ? row.refuse.error : exactly(row.refuse.error));
     // A refused call reached the world only up to the check that refused it: nothing a plugin may not do was done.
-    expect(env.calls.slice(before).filter((call) => ["send", "interrupt", "createBot", "addRoutine", "routinesChange", "installAndRestart", "cards.run", "dataChanged", "decorated", "noteCards.run"].includes(call[0] as string))).toEqual([]);
+    expect(env.calls.slice(before).filter((call) => [
+      "send", "interrupt", "createBot", "addRoutine", "routinesChange", "installAndRestart", "cards.run",
+      "dataChanged", "decorated", "noteCards.run", "tabBot",
+    ].includes(call[0] as string))).toEqual([]);
   });
 });
 

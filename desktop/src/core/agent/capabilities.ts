@@ -33,6 +33,8 @@ export interface EngineCapabilities {
   drawsComponents: boolean;
   /** How the app's tools reach the engine. */
   toolTransport: ToolTransport;
+  /** Changing the advertised tab inventory can keep the provider conversation. */
+  toolInventoryKeepsSession: boolean;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
   appWorkers: boolean;
   /**
@@ -90,6 +92,7 @@ export interface EngineCapabilities {
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
   claude: {
+    toolInventoryKeepsSession: true,
     forkContext: true, // head.ts: fork source and a separately registered SDK MCP server
     inTurnSteer: true, // claude-workers.ts:557 (ClaudeWorkers), prompts/delegation.ts:27 (steerWorkerRun)
     workerAdapterSteers: true, // claude-workers.ts:116 (ClaudeWorkerAdapter)
@@ -122,6 +125,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
   },
   codex: {
+    toolInventoryKeepsSession: false,
     forkContext: false, // 0.172 thread/fork cannot replace inherited dynamic tools
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
     workerAdapterSteers: true, // codex-thread.ts:146 (CodexThreadAdapter)
@@ -154,6 +158,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
+    toolInventoryKeepsSession: false, // Conservative pending validation of changed MCP tools on session/load.
     forkContext: false, // ACP has no session fork
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
     workerAdapterSteers: true, // agy-workers.ts:72 (AgyAcpAdapter)

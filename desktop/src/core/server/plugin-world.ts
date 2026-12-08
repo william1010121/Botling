@@ -11,6 +11,7 @@ import { readSettings, settingsView } from "../settings";
 import { Layout } from "../store/workspace";
 import { usageView } from "../usage";
 import type { Plugins } from "../plugins";
+import { CoreTabs, type TabHost } from "../tabs/service";
 
 /**
  * The plugins that may start workers on Maintainer (the plugin library's bot). Every other plugin is refused there: its worker could rewrite plugins.
@@ -19,7 +20,7 @@ import type { Plugins } from "../plugins";
  */
 export const MAINTAINER_WORKER_PLUGINS: ReadonlySet<string> = new Set(["design-duel"]);
 
-/** What `CorePluginWorld` borrows from `Core`: exactly these 31 members (`Core` passes itself; the type is the narrow interface). */
+/** What `CorePluginWorld` borrows from `Core`. */
 export type PluginWorldHost = Readonly<Pick<Core,
   | "activePluginWriter"
   | "botInfo"
@@ -52,10 +53,12 @@ export type PluginWorldHost = Readonly<Pick<Core,
   | "usage"
   | "watchWorkspace"
   | "workspaceSource"
->>;
+>> & TabHost;
 
 export class CorePluginWorld {
   constructor(private readonly host: PluginWorldHost) {}
+  private madeTabs?: CoreTabs;
+  get tabs(): CoreTabs { return (this.madeTabs ??= new CoreTabs(this.host)); }
 
   /** What `new Plugins(...)` is given: read at the one point of the constructor where `Core` made it before this card. */
   pluginOptions(): ConstructorParameters<typeof Plugins>[0] {
@@ -111,6 +114,7 @@ export class CorePluginWorld {
           } : {});
         }),
         openPanel: (plugin, panel, title) => this.host.event({ type: "plugins.open", plugin, panel, title }),
+        tabBot: (plugin, tabId) => this.tabs.pluginBot(plugin, tabId),
         openTab: (plugin, view, botId) => this.host.event({ type: "plugins.openTab", plugin, view, botId }),
         // Straight to the app page, not through `event()`: no plugin, workspace or phone listener has anything to do with it.
         frameEvent: (plugin, name, botId, data) => this.host.options.emit({ v: PROTOCOL_VERSION, epoch: this.host.epoch, seq: this.host.nextSeq(), event: { type: "plugins.emit", plugin, name, ...(botId ? { forBot: botId === "main" ? (this.host.mainBot()?.id ?? botId) : botId } : {}), data } }),
@@ -169,6 +173,7 @@ export class CorePluginWorld {
           return bot ? bot.changeRoutine({ operation, id }) : null;
         },
         changed: (view) => {
+          this.tabs.refreshInstructions();
           this.host.followClaudeParts();
           // A built-in plugin turned on or off brings or takes away its cards (botling.cards).
           if (this.host.components.library.rescan()) for (const bot of this.host.bots.values()) bot.cards.componentsChanged();

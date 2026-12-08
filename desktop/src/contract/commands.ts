@@ -1,3 +1,4 @@
+import { TabViewSource } from "./tabs";
 // Commands: the request schemas (`Command`, `CommandType`) and the views the plugin and machine commands carry (moved out of index.ts, M7-S02c).
 import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
@@ -150,7 +151,7 @@ export const PluginsView = z.strictObject({
   /** Plugin views that are tabs beside Chat / Storage (`where: "mainTab"`), for the main bot, project bots or any (plan W2). */
   // forRole "marked": only the bots in `bots` (the plugin's `ui.showTab`); chat "float": the bot's chat floats over the tab (as the Note tab's).
   mainTabs: z.array(z.strictObject({ plugin: PluginName, id: z.string().max(100), title: z.string().max(200), icon: z.string().max(40).optional(), forRole: z.enum(["main", "project", "bots", "any", "marked"]),
-    chat: z.literal("float").optional(), bots: z.array(z.string().max(100)).max(500).optional() })).max(50).optional(),
+    chat: z.literal("float").optional(), tabBot: z.boolean().optional(), bots: z.array(z.string().max(100)).max(500).optional() })).max(50).optional(),
   /** Plugin views that are pages of Settings (`where: "settings.section"`): `after` names the core page it follows, `link` the sidebar popover's link that opens it. */
   settingsSections: z.array(z.strictObject({ plugin: PluginName, id: z.string().max(100), title: z.string().max(200), terms: z.string().max(1_000), after: z.string().max(40).optional(), link: z.string().max(100).optional() })).max(20).optional(),
   /** Plugin views that are blocks in a bot's right panel overview, under its tasks (`where: "rightPanel.section"`), for the bots its `forRole` names. */
@@ -254,6 +255,9 @@ const BASE_COMMANDS = [
   /** /discuss: a throw-away sub bot (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Only for a project bot: refused for the main bot, Maintainer, a sub bot and a bot of its own, and for a project whose folder is missing. */
   z.strictObject({ type: z.literal("subbot.discuss"), botId }),
   /** "New bot": a bot of its own with a name and a job; it sets up its own routines (`createBot`, setUp). */
+  z.strictObject({ type: z.literal("tabs.list"), owner: BotId, requestId: id }),
+  z.strictObject({ type: z.literal("tabs.bind"), owner: BotId, source: TabViewSource,
+    mode: z.enum(["owner", "own"]), engine: Engine.optional(), requestId: id }),
   z.strictObject({ type: z.literal("bots.create"), name: z.string().min(1).max(400), job: z.string().min(1).max(4_000) }),
   /** Removes a bot of its own or a project from the left column and stops it. Its folders stay on disk. */
   z.strictObject({ type: z.literal("bots.remove"), botId }),

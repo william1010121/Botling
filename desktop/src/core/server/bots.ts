@@ -131,7 +131,7 @@ export class CoreBots {
       if (!name || !input.job.trim()) throw new Error("A bot needs a name and a job.");
       const existing = this.profiles.find((profile) => profile.parent === parent.id && !this.removed.has(profile.id) && profile.name.toLowerCase() === name.toLowerCase());
       if (existing) {
-        if (existing.plugin !== plugin) throw new Error(`The name "${name}" is taken by another sub bot of "${parent.name}".`);
+        if (existing.tab || existing.plugin !== plugin) throw new Error(`The name "${name}" is taken by another sub bot of "${parent.name}".`);
         this.setPluginBotExtras(existing, input.instructions, input.delegation);
         return info(existing.id, false);
       }

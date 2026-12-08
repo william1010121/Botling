@@ -48,6 +48,7 @@ import { writeFileAtomic } from "../durable/atomic";
 import { isRegularFile, type BotInfo, type LineContentRef, type MessageDecoration, type PluginStatusItem, type PluginsOptions, type SnapshotFile } from "./types";
 import { materializeSnapshot, snapshotIntact, pruneSnapshots, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
 import type { PluginEventName } from "./request-params";
+import { tabPartDeclarations, tabPartRevision } from "./tab-parts";
 import type { StartedBy } from "../worker-core/started-by";
 
 // Moved out in M7-S12; every name still comes from here.
@@ -62,6 +63,7 @@ export class Plugins {
   private readonly hostMeta = new Map<string, { main: string; dir: string; fingerprint: string }>();
   /** The fingerprint of each plugin's code in the shared host, as last given to it (`codeOf`). */
   private sharedCode = new Map<string, string>();
+  private tabParts = new Map<string, { revision: string; tools: Extract<Contribution, { kind: "tool" }>[] }>();
   private readonly retiring = new Set<Promise<void>>();
   readonly secrets: SealedSecretStore;
   readonly dataRoot: string;
@@ -106,7 +108,7 @@ export class Plugins {
         // The server's live approval, the official install record, and the copy's own bytes must all name the same revision.
         const revision = this.options.separateHosts ? this.options.approvedReportRevision?.() : null;
         if (!revision || !this.registry.reportInstallMatches(revision)) return null;
-        const dir = this.reportSnapshot(revision);
+        const dir = hostEvents.reportSnapshot.call(this, this.snapshotRoot, revision);
         if (!dir || !shipsCommand(dir, "botling.report.build", "--build-report")) return null;
         const root = join(dir, "skills");
         return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "guide.md")) ? root : null;
@@ -174,9 +176,15 @@ export class Plugins {
 
   /** The plugin library and pushed built-ins are checked again. */
   scan() {
-    this.registry.rescan();
+    if (this.registry.rescan()) return;
+    // A tab package may change a helper or instructions file without changing its entry point.
+    for (const [name, part] of this.tabParts) {
+      const folder = this.registry.plugin(name)?.folder;
+      if (!folder || tabPartRevision(folder) === part.revision) continue;
+      this.sync();
+      break;
+    }
   }
-
   private createHostClient(owner?: string): PluginHostClient {
     const { options } = this;
     const client = new PluginHostClient(
@@ -262,35 +270,8 @@ export class Plugins {
     }
   }
 
-  /**
-   * The verified copy of the approved report package at `revision` (`<snapshotRoot>/<revision>`). A package with no program part
-   * gets no copy from `sync`, so it is made here from the library folder, only when that folder hashes to `revision` now; null:
-   * no folder, a different hash, or a copy that does not verify.
-   */
-  private reportSnapshot(revision: string): string | null {
-    const name = "botling.report";
-    const dir = join(this.snapshotRoot, revision);
-    if (this.registry.revisionVerified(name, dir, true, revision)) return dir;
-    const folder = this.registry.plugin(name)?.folder;
-    if (!folder) return null;
-    const snapshot = readPluginSnapshot(folder);
-    if (snapshot.codeHash !== revision) return null;
-    materializeSnapshot(this.snapshotRoot, revision, snapshot.files);
-    return this.registry.revisionVerified(name, dir, true, revision) ? dir : null;
-  }
-
-  whiteboardRevision(): string | null {
-    const name = "botling.whiteboard";
-    if (!this.loaded(name) || !this.hosts.has(name)) return null;
-    try {
-      const approval = this.options.whiteboardApproval?.();
-      if (!approval || !/^[0-9a-f]{64}$/.test(approval.codeHash)) return null;
-      const revision = approval.codeHash;
-      const dir = join(this.snapshotRoot, revision);
-      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.revisionVerified(name, dir, true, revision)) return null;
-      const enabled = this.registry.whiteboardInstallGeneration(revision);
-      return enabled === null ? null : JSON.stringify([revision, approval.logId, approval.rowRev, enabled]);
-    } catch { return null; }
+  whiteboardRevision() {
+    return hostEvents.whiteboardRevision.call(this, this.snapshotRoot, this.hostMeta.get("botling.whiteboard")?.dir);
   }
 
   private syncReplyTags() {
@@ -312,16 +293,18 @@ export class Plugins {
     const sharedSpecs: HostSpec[] = [];
     const separateSpecs = new Map<string, HostSpec>();
     const activeSnapshots = new Set<string>();
+    const tabParts = new Map<string, { revision: string; tools: Extract<Contribution, { kind: "tool" }>[] }>();
     /** Plugins whose snapshot folder had changed in place: what their host imported from it may not be what was hashed. */
     const repaired = new Set<string>();
     for (const spec of this.registry.hostSpecs(this.dataRoot)) {
       const plugin = this.registry.plugin(spec.name);
       const isSeparate = !!this.options.separateHosts && !!plugin && !plugin.builtIn;
-      if (isSeparate) {
+      const tabPart = plugin?.manifest.ccb?.permissions?.includes("tools") === true;
+      if (plugin && (isSeparate || tabPart)) {
         let snapshot: { codeHash: string; files: SnapshotFile[] };
         const readBegan = performance.now();
         try {
-          snapshot = readPluginSnapshot(plugin.folder);
+          snapshot = readPluginSnapshot(plugin.folder, tabPart);
           tally.add("read plugin folder (every file, sync)", `${spec.name} (${snapshot.files.length} files, ${snapshot.files.reduce((sum, file) => sum + file.data.length, 0)} bytes)`, performance.now() - readBegan);
         } catch {
           nextHeldBack.add(spec.name);
@@ -334,7 +317,7 @@ export class Plugins {
         let snapDir: string;
         const materializeBegan = performance.now();
         try {
-          const made = materializeSnapshot(this.snapshotRoot, snapshot.codeHash, snapshot.files);
+          const made = materializeSnapshot(this.snapshotRoot, snapshot.codeHash, snapshot.files, tabPart);
           tally.add("snapshot copy check or write (reads the copy again)", spec.name, performance.now() - materializeBegan);
           snapDir = made.dir;
           if (made.repaired) repaired.add(spec.name);
@@ -345,6 +328,15 @@ export class Plugins {
         activeSnapshots.add(snapshot.codeHash);
         const snapMain = join(snapDir, relative(plugin.folder, spec.main));
         const ready = { ...spec, dir: snapDir, main: snapMain, app };
+        if (tabPart) {
+          try {
+            tabParts.set(spec.name, tabPartDeclarations(spec, plugin.folder, snapshot));
+            ready.fingerprint = snapshot.codeHash;
+          } catch {
+            nextHeldBack.add(spec.name);
+            continue;
+          }
+        }
         if (spec.name === "botling.catchup") {
           try { this.registry.prepareCatchup(ready, snapshot.codeHash); } catch {
             this.options.world.log("Catch-up data upgrade incomplete. The next host sync will retry.");
@@ -352,7 +344,8 @@ export class Plugins {
             continue;
           }
         }
-        separateSpecs.set(spec.name, ready);
+        if (isSeparate) separateSpecs.set(spec.name, ready);
+        else sharedSpecs.push(ready);
       } else {
         if (plugin && !this.serverPartAllowed(plugin)) {
           nextHeldBack.add(spec.name);
@@ -361,6 +354,7 @@ export class Plugins {
         sharedSpecs.push({ ...spec, app });
       }
     }
+    this.tabParts = tabParts;
     this.heldBack = nextHeldBack;
     marks.lap("host specs and snapshots");
     tally.report(this.options.phaseLog, "plugins sync");
@@ -369,7 +363,7 @@ export class Plugins {
     this.workersReconcile();
     this.sharedCode = new Map(sharedSpecs.map((spec) => [spec.name, spec.fingerprint]));
     // M5-18a: a plugin the shared host still runs lost its grant (or its granted code): a fresh host, not an unload (§18.3).
-    if ([...nextHeldBack].some((name) => this.host.runs(name))) this.host.replace(sharedSpecs);
+    if ([...nextHeldBack, ...repaired].some((name) => this.host.runs(name))) this.host.replace(sharedSpecs);
     else this.host.update(sharedSpecs);
     for (const [name, client] of [...this.hosts.entries()]) {
       if (!separateSpecs.has(name)) {
@@ -399,8 +393,8 @@ export class Plugins {
         const report = this.options.approvedReportRevision?.();
         if (report && this.registry.reportInstallMatches(report)) activeSnapshots.add(report);
       } catch { /* not approved now: its copy goes */ }
-      pruneSnapshots(this.snapshotRoot, activeSnapshots);
     }
+    if (this.options.separateHosts || this.tabParts.size) pruneSnapshots(this.snapshotRoot, activeSnapshots);
     marks.lap("prune snapshots");
     for (const name of [...this.status.keys()]) if (!this.loaded(name)) this.status.delete(name);
     if (this.takeover && !this.drawing(this.takeover.plugin)) this.takeover = null;
@@ -760,16 +754,7 @@ export class Plugins {
     return file;
   }
 
-  /** A panel's (or another view's: a main-area tab) web part and settings, for its sandboxed frame. */
-  panel(name: string, id: string) {
-    const entry = this.registry.panels().find((candidate) => candidate.plugin.manifest.name === name && candidate.panel.id === id)
-      ?? ofKind(this.registry.contributions(), "view").find((view) => view.plugin === name && view.id === id);
-    const part = entry ? this.registry.webPart(name) : null;
-    if (!entry || !part) throw new ContractError("not_found", `No panel "${id}" of plugin "${name}".`);
-    const settings: Record<string, boolean | number | string | null> = {};
-    for (const [key, value] of Object.entries(part.settings)) settings[key] = value === null || typeof value !== "object" ? value : null;
-    return { title: ("panel" in entry ? entry.panel.title : entry.title).slice(0, 200), source: part.source, settings };
-  }
+  panel(name: string, id: string) { return hostEvents.panel.call(this, name, id); }
 
   async call(name: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> { return hostEvents.call.call(this, name, method, params, from); }
   async beforeSend(bot: BotInfo, text: string): Promise<{ send: string } | { stoppedBy: string }> { return hostEvents.beforeSend.call(this, bot, text); }
@@ -845,6 +830,20 @@ export class Plugins {
   /** The unload hook for workers (plugin-workers.ts `reconcile`); never throws into the host's sync. */
   private workersReconcile() {
     try { if (this.options.world.orchestration) this.workers().reconcile(); } catch (error) { this.options.world.log(`plugin workers not handed back: ${(error as Error).message}`); }
+  }
+
+  /** Tab contracts come from the same bytes as their program part. */
+  tabToolPart(name: string) {
+    const part = this.tabParts.get(name);
+    if (!part || !this.loaded(name) || !this.mayRunHash(name, part.revision)) return undefined;
+    return part;
+  }
+
+  async tabToolCall(name: string, tool: string, revision: string, args: unknown, ctx: unknown): Promise<unknown> {
+    const host = this.hostFor(name);
+    const part = this.tabToolPart(name);
+    if (!part || part.revision !== revision || !part.tools.some(entry => entry.name === tool) || !host.runs(name)) throw new Error("The plugin tool host changed.");
+    return host.request("tools.call", { plugin: name, code: revision, tool, args, ctx }, name, this.options.timing?.call ?? DEFAULT_TIMING.call);
   }
 
   codeOf(plugin: string): string | undefined { return this.hostMeta.get(plugin)?.fingerprint ?? this.sharedCode.get(plugin); }
