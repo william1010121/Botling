@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 
 const fixture = vi.hoisted(() => {
   const heads: any[] = [];
+  const workerPidBase = 2_000_000_000;
   class Head {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = [];
     sent: string[] = [];
@@ -23,10 +24,21 @@ const fixture = vi.hoisted(() => {
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
   }
-  return { heads, Head };
+  return { heads, Head, workerPidBase };
 });
 vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
-vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
+vi.mock("../../src/core/agent/codex", async (original) => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  class CodexHead extends fixture.Head {
+    readonly engine = "codex" as const;
+    readonly capabilities = HEAD_CAPABILITIES.codex;
+    start() {
+      super.start();
+      if (this.config.workerNotify) this.pid = fixture.workerPidBase + fixture.heads.indexOf(this);
+    }
+  }
+  return { ...await original<typeof import("../../src/core/agent/codex")>(), CodexHead };
+});
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
@@ -35,6 +47,7 @@ import { CACHE_TTL_MS, WARM_WINDOW_MS } from "../../src/core/network-resume";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexThreads } from "../../src/core/agent/codex";
+import * as processTree from "../../src/core/process/kill-tree";
 import { tempDir } from "../helpers";
 
 const bots: Bot[] = [];
@@ -518,6 +531,15 @@ it.each([false, true])("tab tool changes wait until the previous process group e
 });
 
 it.each(["agy", "codex"] as const)("passes the filtered inventory to a cross-engine %s worker factory", async (engine) => {
+  // The Codex worker wrapper registers its process synchronously. Keep the fixture entirely in memory.
+  if (engine === "codex") {
+    const { processStartTime, groupAlive } = processTree;
+    vi.spyOn(processTree, "processStartTime").mockImplementation((pid, deps) => {
+      if (pid < fixture.workerPidBase) return processStartTime(pid, deps);
+      return fixture.heads.some(head => head.pid === pid && head.running) ? String(pid) : null;
+    });
+    vi.spyOn(processTree, "groupAlive").mockImplementation((pid, deps) => pid < fixture.workerPidBase && groupAlive(pid, deps));
+  }
   const tabs = [{ name: "tab_read", description: "Read", inputSchema: {}, effect: "read" as const, workers: true }];
   const folder = tempDir("tab-worker");
   const r = rig("claude", folder, {
