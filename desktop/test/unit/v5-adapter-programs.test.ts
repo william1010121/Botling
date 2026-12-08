@@ -101,7 +101,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
   let onEvent: ((event: Event) => void) | undefined;
   let messages: PilotSnapshot["messages"] = [];
   let coordinator: PilotSnapshot["coordinator"];
-  const hosts = new Map<string, { spec: HostSpec; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
+  const hosts = new Map<string, { spec: HostSpec; logs: Outgoing[]; inject: Inject; crash: () => void; terminate: () => Promise<void> }>();
   const launches: { plugin?: string; messages: Outgoing[] }[] = [];
   const activationGates = new Map<string, Promise<void>>();
   let nextReady: ReturnType<typeof deferred<() => void>> | undefined;
@@ -154,7 +154,7 @@ function setup(beforeLoad?: (spec: HostSpec, inject: Inject) => void, options?: 
         if (message.method === "load") {
           const spec: HostSpec = message.params.plugins[0];
           started.plugin = spec.name;
-          hosts.set(spec.name, { spec, inject, terminate, crash: () => handlers.exit(1, null) });
+          hosts.set(spec.name, { spec, logs: started.messages, inject, terminate, crash: () => handlers.exit(1, null) });
           beforeLoad?.(spec, inject);
         }
         if (!state.intercept(message, inject, started.plugin)) void host.receive(message);
@@ -1087,7 +1087,7 @@ it.each(["call", "event", "beforeSend", "status"] as const)("retires a stale hos
   if (entry === "event") f.programs().event("workspace.changed", {});
   if (entry === "beforeSend") {
     await expect(f.programs().beforeSend({ id: "p1", name: "Test", role: "manager", awake: true }, "original")).resolves.toBe("original");
-    expect(f.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
+    expect(host.logs).not.toContainEqual(expect.objectContaining({ method: "beforeSend" }));
   }
   if (entry === "status") expect(f.programs().status(name)).toBeNull();
   await vi.waitFor(() => expect(host.terminate).toHaveBeenCalledTimes(1));
