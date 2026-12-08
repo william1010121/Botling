@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { BotView, Engine } from "../../contract";
+import type { z } from "zod";
+import type { BotView, Engine as EngineSchema } from "../../contract";
 import type { Client } from "../client";
 import { Icon } from "../icons";
 import type { MainTab } from "../main-tabs";
 import { EngineMark, engineNames } from "../pilot/composer";
 import { ShellOverlay } from "../ShellOverlay";
 
+type Engine = z.infer<typeof EngineSchema>;
 const engines: Engine[] = ["claude", "codex", "agy"];
 
 export function TabBotMenu({ client, owner, tab, child, chinese, fail }: {

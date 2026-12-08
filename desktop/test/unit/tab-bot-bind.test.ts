@@ -8,6 +8,7 @@ import { Command } from "../../src/contract";
 import { Core } from "../../src/core/server";
 import { saveProjectRow } from "../../src/core/projects";
 import type { HostCommand } from "../../src/core/plugins/host-client";
+import { TabBotDeclaration } from "../../src/core/plugins/tab-declarations";
 import { tempDir } from "../helpers";
 
 const OWNER = "7A7A0000-0000-4000-8000-000000000001";
@@ -142,9 +143,32 @@ describe("dedicated tab bot core and host binding", () => {
     }
   });
 
+  it("restores a dedicated bot's sidebar link, tools and plugin lookup after restarting Core", async () => {
+    const { core, open } = await openFixture();
+    let reopened: Core | undefined;
+    try {
+      const row = await core.corePluginWorld.tabs.bind(bind("own"));
+      if (row.bot.mode !== "own") throw new Error("Expected dedicated tab bot");
+      const { botId } = row.bot;
+      await core.shutdown();
+      reopened = open();
+      const restarted = reopened;
+      restarted.activate();
+      await vi.waitFor(() => expect(restarted.plugins.hostFor(PLUGIN).runs(PLUGIN)).toBe(true));
+      expect(restarted.bots.get(botId)?.view()).toMatchObject({ parent: OWNER, tab: { owner: OWNER, tabId: row.id, source } });
+      expect(restarted.corePluginWorld.tabs.tools.forBot(botId).map(tool => tool.name)).toEqual(["tab_progress_overview"]);
+      const world = restarted.corePluginWorld.pluginOptions().world;
+      expect(world.tabBot?.(PLUGIN, row.id)).toBe(botId);
+      expect(world.tabBot?.("different-plugin", row.id)).toBeNull();
+    } finally {
+      await (reopened ?? core).shutdown();
+    }
+  });
+
   it("rejects external links, directories and FIFOs as plugin instructions", async () => {
     const { core, packageDir, dir } = await openFixture();
     try {
+      expect(TabBotDeclaration.safeParse({ default: "own", instructions: "../outside.md" }).success).toBe(false);
       writeFileSync(join(dir, "outside.md"), "Private");
       // Replace the name of the declared instructions file with a symlink.
       const path = join(packageDir, "instructions.md");
@@ -195,10 +219,12 @@ it("records the visible tab even when its dedicated bot cannot be initialized", 
   } finally { await core.shutdown(); }
 });
 
-it("refuses a dedicated bot for Main and Maintainer even when the plugin marks the tab there", async () => {
+it("refuses a dedicated bot for Main, Maintainer and child bots even when the plugin marks the tab there", async () => {
   const { core } = await openFixture();
   try {
-    for (const id of [core.mainBotId, core.maintainerId]) {
+    const home = await core.corePluginWorld.tabs.bind(bind("own"));
+    if (home.bot.mode !== "own") throw new Error("Expected dedicated tab bot");
+    for (const id of [core.mainBotId, core.maintainerId, home.bot.botId]) {
       core.plugins.markedTabs.set(PLUGIN, source.view, id, true);
       await expect(core.corePluginWorld.tabs.bind(bind("own", id))).rejects.toThrow("Only a project or standalone bot");
       expect(core.corePluginWorld.tabs.ensure(id, source)?.bot).toEqual({ mode: "owner" });

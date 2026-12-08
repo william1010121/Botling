@@ -15,7 +15,7 @@ import { tempDir } from "../helpers";
 const plugin = "progress-tab";
 const source = { kind: "view", plugin, view: "progress-tab.tab" } as const;
 const row: TabRow = { id: "T-577eddda-d24a-4050-b958-4265e6ef7fd2", source, bot: { mode: "own", botId: "child" }, createdAt: 1, pinned: false, hidden: false };
-const inputSchema = { type: "object", properties: { page: { type: "string" } }, required: ["page"], additionalProperties: false };
+const inputSchema = { type: "object" as const, properties: { page: { type: "string" } }, required: ["page"], additionalProperties: false };
 const tool = (name: string, effect: "read" | "ui" | "write", workers?: boolean) =>
   ({ name, effect, description: name, views: [source.view], inputSchema, workers });
 
@@ -46,7 +46,9 @@ describe("Botling MCP tab tools", () => {
       const names = (entries: readonly { name?: unknown }[]) => entries.map(entry => entry.name).filter(name => typeof name === "string" && name.startsWith("tab_"));
       const claude = [...CLAUDE_APP_TOOLS, ...tabMcpTools(extras)];
       expect(names(claude)).toEqual(expected);
-      const cli = headArguments({ cwd: dir, sessionId: "se", appMcp: { server: "app", tools: claude }, allowedTools: [] } as Parameters<typeof headArguments>[0]);
+      const cli = headArguments({
+        command: "claude", cwd: dir, sessionId: "se", resume: false, appMcp: { server: "app", tools: claude }, allowedTools: [],
+      });
       expect(cli.filter(arg => arg.includes("mcp__app__tab_")).flatMap(arg => arg.split(",").filter(name => name.startsWith("mcp__app__tab_")))).toEqual(expected.map(name => "mcp__app__" + name));
       const agy = new AgyMcpBridge(dir, dir, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, undefined, {}, extras);
       expect(names(agy.tools)).toEqual(expected);

@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => {
     steer(_text: string) { return true; }
     offerInsert() { return false; }
     withdrawInsert() { return true; }
+    answer() {}
     interrupt() {}
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }

@@ -44,6 +44,7 @@ describe("tab bindings on disk", () => {
 
   it("rejects path fragments, oversized UTF-8 JSON, and cycles in shared bindings", () => {
     expect(TabRow.safeParse({ ...row, id: "../../other" }).success).toBe(false);
+    expect(TabRow.safeParse({ ...row, id: "T-../../other" }).success).toBe(false);
     const config = { text: '字'.repeat(2727) };
     expect(Buffer.byteLength(JSON.stringify(config))).toBe(8192);
     expect(TabRow.safeParse({ ...row, config }).success).toBe(true);

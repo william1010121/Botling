@@ -36,6 +36,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   // Reading a chat and its views.
   "chat.snapshot": read,
   "chat.history": read,
+  "tabs.list": read,
   "task.output": read,
   "subagent.view": read,
   "agent.targets": read,
@@ -87,6 +88,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   // Bots, routines, settings, plugins (§11.7 `manage`).
   "bots.create": manage,
   "bots.remove": manage,
+  "tabs.bind": manage,
   "settings.set": manage,
   "engineDefaults.applyAll": manage,
   "bot.configure": manage,

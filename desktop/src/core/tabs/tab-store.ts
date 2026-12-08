@@ -8,7 +8,7 @@ const TabsFile = z.strictObject({ version: z.literal(1), bots: z.record(z.string
 export class TabStore {
   private readonly file;
   constructor(dataDir: string) {
-    this.file = stateFile({
+    this.file = stateFile<z.infer<typeof TabsFile>>({
       path: join(dataDir, "tabs.json"), schema: TabsFile,
       fallback: () => ({ version: 1 as const, bots: {} }), onCorrupt: "fallback",
     });

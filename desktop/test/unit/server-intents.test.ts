@@ -5,6 +5,7 @@ import { Command } from "../../src/contract";
 import { ENTRY_BYTES_LIMIT, readSnap } from "../../src/server/log";
 import { cutNote, effectCheckpointSink, fitBody, readFullText } from "../../src/server/effects";
 import { COMMAND_ROUTES, legacyTable } from "../../src/server/intents";
+import { servedAsReq } from "../../src/server/session";
 import type { StreamId } from "../../src/protocol";
 import { cursorAt, effectRows, entriesOf, harness, kinds, outcomeOf, type Harness } from "./server-intents-harness";
 
@@ -317,6 +318,22 @@ describe("recovery at start", () => {
 });
 
 describe("legacy apply", () => {
+  it("routes tab reads as requests and applies tab bindings through the command slot", async () => {
+    const h = await start();
+    const source = { kind: "view", plugin: "progress", view: "progress.tab" } as const;
+    const list = { type: "tabs.list", owner: "B1", requestId: "list-tabs" } as const;
+    const bind = { type: "tabs.bind", owner: "B1", source, mode: "own", requestId: "bind-tab" } as const;
+    const tab = { id: "T-48815bbc-55c9-4ddf-a303-037c157e7c10", source, bot: { mode: "own", botId: "CHILD" } };
+    const run = vi.spyOn(h.engine, "run").mockResolvedValue({ tab });
+    expect(servedAsReq(list.type)).toBe(true);
+    expect(servedAsReq(bind.type)).toBe(false);
+    await expect(h.send(list, { n: 1 })).rejects.toThrow("tabs.list");
+    expect(run).not.toHaveBeenCalled();
+    expect(outcomeOf(await h.send(bind, { n: 1 }))).toMatchObject({ kind: "applied", result: { tab } });
+    expect(run).toHaveBeenCalledExactlyOnceWith(bind);
+    expect(kinds(h.db, h.serverStream)).toContain("cmd.applied");
+  });
+
   it("runs the core handler once, then stores its events and the receipt together", async () => {
     const h = await start();
     await h.runtime.idle(); // the worker's first look at the outbox

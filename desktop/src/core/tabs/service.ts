@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Command, Engine } from "../../contract";
+import type { Command } from "../../contract";
 import { ContractError } from "../../contract";
 import type { TabRow, TabViewSource } from "../../contract/tabs";
 import { workspaceRead } from "../app-tools/read";
 import { TabTools } from "../app-tools/tab-tools";
 import type { Bot } from "../bot";
+import type { Engine } from "../heads";
 import { botName } from "../projects";
 import type { Core } from "../server";
 import type { BotProfile } from "../store/workspace";
