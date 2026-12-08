@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   asNote, Conductor, forOtherNote, handBackNote, handedNote, headsFor, headsJSON, makeHeads, parseHeadTags, readHeads, roundsText,
-  saidNote, wordsNote,
+  saidNote, wordsNote, type ConductorAction,
 } from "../../src/core/heads";
 import { desktop } from "../helpers";
 
@@ -52,7 +52,9 @@ describe("the conductor", () => {
       const progress = actions.find(action => action.type === "progress")?.progress;
       expect(progress).toEqual({ kind: progressKind, round: hop + 1 });
       expect(roundsText(progress!)).toBe(`${label} ${hop + 1}`);
-      const assignment = actions.find(action => action.type === "ask" && action.head === to);
+      const assignment = actions.find(
+        (action): action is Extract<ConductorAction, { type: "ask" }> => action.type === "ask" && action.head === to,
+      );
       expect(assignment).toMatchObject({ handoffId: expect.any(String), text: handedNote(from, handoff) });
       handoffId = assignment!.handoffId;
     }
