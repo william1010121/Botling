@@ -164,7 +164,7 @@ export class V5CoreClient implements CoreClientLike {
       active: local,
       serves: (name) => this.compat?.serves(name) === true, hasBot: (id) => this.tracks.has(id),
       emit: tell, changed, revoked: (name) => this.programData.revoke(name), generation: () => this.generation,
-    }, new Map([...this.programData.methods(this.board?.noteCards()), ...(this.board?.methods() ?? [])]));
+    }, this.programData.methods(this.board?.noteCards(), this.board?.methods()));
     this.compat = options.compat?.(changed, (name) => this.programs?.status(name) ?? null, local, (plugin, view) => this.programData.marked(plugin, view)) ?? null;
     const compat = this.compat;
     this.plugins = new PluginsBridge({
@@ -221,8 +221,7 @@ export class V5CoreClient implements CoreClientLike {
 
   /** Sends a command; resolves with the response (never rejects), as `ServerClient` does. */
   async request(cmd: Command, id = `main.${++this.counter}`, via?: RequestVia): Promise<ResponseEnvelope> {
-    // A plugin's commands come with `via`: only a virtual plugin's frame, or a served v3 built-in's (`plugin-compat.ts`), about
-    // its own panel, call or command, may act in its name; no other plugin runs against Core v5 here yet.
+    // A plugin's commands come with `via`: only virtual plugins and served v3 frames can act in their own name.
     if (via !== undefined && !ownRequest(cmd, via, (name) => this.programs?.checkRevision(name) !== false && this.compat?.serves(name) === true)) {
       return errorResponse(id, { code: "forbidden", message: "not sent: plugin commands are not wired to Core v5 yet (Phase 2)" });
     }

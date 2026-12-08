@@ -24,7 +24,7 @@ function fixture(dataRoot = directory()) {
   const notes = desktopNotes({ stateDir, changed: () => {}, bots: () => [] });
   cleanups.push(notes.close);
   const sent: PilotInput[] = [];
-  const methods = noteProgramMethods({
+  const methods = new Map(noteProgramMethods({
     exists: (id) => id === "one", bots: () => [], asset: async () => null, sendEngine: () => ({}),
     note: async ({ id, method, input }) => ({ ok: true, value: notes.call(id, method, input) }),
     post: async (input) => {
@@ -33,7 +33,7 @@ function fixture(dataRoot = directory()) {
       sent.push(decoded.data);
       return { ok: true, value: { id: sent.length } };
     },
-  });
+  }));
   const programs = new PluginPrograms({
     shipped: join(process.cwd(), "out", "builtin-plugins"), dataRoot,
     script: join(process.cwd(), "out", "host", "host.mjs"), node: { command: process.execPath },
@@ -41,7 +41,7 @@ function fixture(dataRoot = directory()) {
   }, {
     active: () => true, serves: (name) => name === NOTE_PLUGIN, hasBot: (id) => id === "one",
     emit: () => {}, changed: () => {}, generation: () => 0,
-  }, new Map(methods));
+  }, (_plugin, method) => methods.get(method));
   cleanups.push(() => programs.stop());
   const frame = (method: string, params: object) =>
     programs.call({ type: "plugins.call", name: NOTE_PLUGIN, method, params, from: "frame" }, NOTE_PLUGIN);

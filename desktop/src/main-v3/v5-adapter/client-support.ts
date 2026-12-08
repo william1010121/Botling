@@ -13,7 +13,7 @@ import type { BoardComponents } from "./board-components";
 import type { LocalStore } from "./local-store";
 import type { ProgramData } from "./plugin-data";
 import type { PluginCompat } from "./plugin-compat";
-import type { PluginPrograms, ProgramMethod, ProgramWorld } from "./plugin-programs";
+import type { PluginPrograms, ProgramMethods, ProgramWorld } from "./plugin-programs";
 import type { BuiltinScan } from "./plugins-bridge";
 import { isVirtual, type MachineInput, type MachineRow } from "./v5-exclusives";
 
@@ -76,7 +76,7 @@ export interface V5CoreClientOptions {
   /** Serves the v3 built-ins' web parts (`plugin-compat.ts`), told `changed` when one failed in the page; absent: none are served. */
   compat?: (changed: () => void, program: PluginPrograms["status"], active: () => boolean, marked: ProgramData["marked"]) => PluginCompat;
   board?: BoardComponents;
-  programs?: (world: ProgramWorld, methods: Map<string, ProgramMethod>) => PluginPrograms;
+  programs?: (world: ProgramWorld, methods: ProgramMethods) => PluginPrograms;
 }
 
 /**

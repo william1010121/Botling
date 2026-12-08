@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, utimesSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, utimesSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -33,8 +33,19 @@ import { deferred, flush } from "../kernel-driver";
 
 vi.mock("node-pty", () => ({ spawn: vi.fn(() => { throw new Error("A test must supply the PTY."); }) }));
 
+const fixedStamps = vi.hoisted(() => new Map<string, BigIntStats>());
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    lstatSync: (path: string, options?: { bigint?: boolean }) =>
+      (options?.bigint ? fixedStamps.get(path) : undefined) ?? Reflect.apply(fs.lstatSync, fs, [path, options]),
+  };
+});
+
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
+  fixedStamps.clear();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -1033,6 +1044,53 @@ it("refuses stale approvals, linked packages and linked program storage", async 
   await expect(f.client.request({ type: "plugin.grant", plugin: name, ...approved })).resolves.toMatchObject({ ok: true });
   await expect(f.call(name, "open", {}, "frame", name)).resolves.toMatchObject({ ok: false, error: { message: expect.stringContaining("storage") } });
   expect(f.hosts.has(name)).toBe(false);
+});
+
+it("invalidates approval for a same-size rewrite with the original modification time restored", async () => {
+  const plugin = "card-bench";
+  const f = setup(undefined, { installed: [plugin] });
+  await f.client.call(snapshot);
+  const entry = join(f.installed.dir, plugin, "dist", "host.mjs");
+  utimesSync(entry, 1_000, 1_000);
+  const original = lstatSync(entry, { bigint: true });
+  const asks = f.installed.asks(plugin)!;
+  await expect(f.client.request({ type: "plugin.grant", plugin, ...asks })).resolves.toMatchObject({ ok: true });
+  expect(f.installed.approved(plugin)).toBe(true);
+
+  // CS-08: fixed delay kept to separate ctime on filesystems with coarse timestamp updates.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  writeFileSync(entry, "// synthetic HOST");
+  utimesSync(entry, 1_000, 1_000);
+  expect(lstatSync(entry, { bigint: true })).toMatchObject({ size: original.size, mtimeNs: original.mtimeNs, ino: original.ino });
+  expect(f.installed.approved(plugin)).toBe(false);
+});
+
+it.each(["approval", "launch"] as const)("re-hashes bytes at %s even when file metadata is unchanged", async (boundary) => {
+  const plugin = "card-bench";
+  const f = setup(undefined, { installed: [plugin] });
+  await f.client.call(snapshot);
+  await vi.waitFor(() => expectProgramLaunches(f));
+  const entry = join(f.installed.dir, plugin, "dist", "host.mjs");
+  fixedStamps.set(entry, lstatSync(entry, { bigint: true }));
+  const asks = f.installed.asks(plugin)!;
+  const grant = { type: "plugin.grant", plugin, ...asks } as const;
+  if (boundary === "launch") {
+    // Record the grant without the client's eager-start pass so the first call starts the host.
+    expect(f.installed.decide(grant)).toMatchObject({ ok: true });
+  }
+
+  writeFileSync(entry, "// synthetic HOST");
+  expect(f.installed.asks(plugin)?.codeHash).toBe(asks.codeHash);
+  if (boundary === "approval") {
+    await expect(f.client.request(grant)).resolves.toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(f.installed.approved(plugin)).toBe(false);
+  } else {
+    expect(f.installed.approved(plugin)).toBe(true);
+    await expect(f.call(plugin, "open", {}, "frame", plugin)).resolves.toMatchObject({
+      ok: false, error: { message: "The installed plugin changed before launch." },
+    });
+  }
+  expectProgramLaunches(f);
 });
 
 it("refuses calls when approved code changes and retires the host when approval is revoked", async () => {

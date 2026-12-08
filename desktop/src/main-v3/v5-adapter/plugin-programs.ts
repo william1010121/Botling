@@ -52,6 +52,8 @@ export interface ProgramMethod {
   run(params: unknown, context: ProgramContext): unknown;
 }
 
+export type ProgramMethods = (plugin: string, method: string) => ProgramMethod | undefined;
+
 export function programMethod<T extends z.ZodType>(schema: T, run: (data: z.infer<T>, context: ProgramContext) => unknown,
   permission?: string): ProgramMethod {
   return { ...(permission ? { permission } : {}), run: (params, context) => run(schema.parse(params), context) };
@@ -100,7 +102,7 @@ export class PluginPrograms {
   private closed = false;
 
   constructor(private readonly options: ProgramsOptions, private readonly world: ProgramWorld,
-    private readonly methods: ReadonlyMap<string, ProgramMethod>) {
+    private readonly methods: ProgramMethods) {
     this.grants = new Map(options.grants.map((grant) => [grant.name, grant]));
   }
 
@@ -221,7 +223,7 @@ export class PluginPrograms {
       if (!current() || !identity.success || identity.data.plugin !== name || identity.data.code !== spec.fingerprint) {
         throw new Error("The plugin host is not authorized for this request.");
       }
-      const handler = this.methods.get(method);
+      const handler = this.methods(name, method);
       if (!handler || (handler.permission &&
         (!grant.permissions.includes(handler.permission) || !manifest.permissions.includes(handler.permission)))) {
         throw new Error("The plugin host has no permission for this method.");

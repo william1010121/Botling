@@ -14,7 +14,7 @@ import { BotParams, CHAT_DATA_BYTES, ChatDataParams, ChatParams, PluginOnly, Sen
 import { ofKind } from "../../core/plugins/contributions";
 import { MARKED_BOTS_MAX } from "../../core/plugins/views";
 import { hidesProgramMessage, type BotTrack } from "./sync";
-import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod } from "./plugin-programs";
+import { programMethod, type PluginPrograms, type ProgramGrant, type ProgramMethod, type ProgramMethods } from "./plugin-programs";
 import { noteProgramMethods, type NoteCardsBridge } from "../v5-note/program";
 import { NOTE_FRAME_BYTES, NOTE_PLUGIN } from "../../contract/pilot-note";
 import { BOARD_GRANT } from "./board-cards";
@@ -63,13 +63,13 @@ export class ProgramData {
 
   constructor(private readonly host: ProgramDataHost) {}
 
-  methods(noteCards?: NoteCardsBridge): Map<string, ProgramMethod> {
+  methods(noteCards?: NoteCardsBridge, extras: ReadonlyArray<readonly [string, ProgramMethod]> = []): ProgramMethods {
     const { host } = this;
-    return new Map([
-      ...noteProgramMethods({
-        exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
-        post: host.post, sendEngine: host.noteEngine, note: host.note, asset: host.noteAsset,
-      }, noteCards),
+    const note = new Map(noteProgramMethods({
+      exists: (id) => !!host.track(id), bots: () => [...host.tracks()].map(programBot),
+      post: host.post, sendEngine: host.noteEngine, note: host.note, asset: host.noteAsset,
+    }, noteCards));
+    const shared = new Map<string, ProgramMethod>([
       ["bots.list", programMethod(PluginOnly, () => [...host.tracks()].map(programBot))],
       ["workspace.current", programMethod(PluginOnly, (): CurrentChat | null => {
         const shown = this.shown;
@@ -138,7 +138,9 @@ ${text}`;
         };
       }))],
       ["workspace.waiting", programMethod(PluginOnly, () => EMPTY_WAITING)],
+      ...extras,
     ]);
+    return (plugin, method) => (plugin === NOTE_PLUGIN ? note.get(method) : undefined) ?? shared.get(method);
   }
 
   chatShown(cmd: Extract<Command, { type: "chat.shown" }>): void { this.shown = cmd; }
