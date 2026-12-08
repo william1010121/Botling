@@ -15,7 +15,10 @@ import { shellOverlayActive } from "../ShellOverlay";
  * beside it when that was chosen in the panel's header; another tab or bot closes it. `quoteNow` is what a plugin frame's
  * `ccb.composer.insertQuote` reads (the Note's "ask about this block", composer-quote.ts).
  */
-export function useNoteDock(web: WebChrome | undefined, bot: BotView | null, bots: readonly BotView[], tab: MainTab | null, watching: string | null, browserFull: boolean, floatMemory: ReturnType<typeof useFloatMemory>) {
+export function useNoteDock(
+  web: WebChrome | undefined, bot: BotView | null, bots: readonly BotView[], tab: MainTab | null,
+  watching: string | null, browserFull: boolean, floatMemory: ReturnType<typeof useFloatMemory>,
+) {
   const noteKey = web || browserFull ? null : dockKey(bot?.id, tab, !!watching);
   const [noteDockAt, setNoteDockAt] = useState<string | null>(null);
   const noteOpen = dockShown(noteDockAt, noteKey);

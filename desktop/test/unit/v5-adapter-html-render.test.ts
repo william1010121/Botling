@@ -3,8 +3,7 @@
 // they keep an offline policy at the top of their head, a reload (snapshot, history) brings every card back, and the card
 // puts the document in an `allow-scripts`-only frame whose height and look it alone controls. A fake Core v5 and a
 // hand-driven clock; every envelope that leaves is checked with the renderer's own schemas. Nothing opens a window.
-// @ts-expect-error jsdom ships without .d.ts
-import { JSDOM, VirtualConsole } from "jsdom";
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { EventEnvelope, MessageView, PROTOCOL_VERSION, ResponseEnvelope, type Command, type ComponentInfoView, type Event } from "../../src/contract";
 import type { PilotHtmlRender, PilotInput, PilotMessage, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
@@ -18,6 +17,15 @@ import { BotTrack } from "../../src/main-v3/v5-adapter/sync";
 import { botView } from "../../src/main-v3/v5-adapter/views";
 import { COMPONENT_CSP } from "../../src/main/card-page";
 import { chatState } from "../../src/renderer/payload";
+
+const { JSDOM, VirtualConsole } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html: string, options: {
+    runScripts: "dangerously";
+    virtualConsole: object;
+    beforeParse(window: Window): void;
+  }) => { window: Window & typeof globalThis };
+  VirtualConsole: new () => object;
+};
 
 // What core-v5 visuals/document.ts `renderDocument` writes (its `renderCsp` and trusted head), byte for byte up to the body.
 const CORE_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:";
