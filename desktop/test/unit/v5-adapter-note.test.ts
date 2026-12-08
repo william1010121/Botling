@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { NOTE_ASK_MAX, NOTE_FRAME_BYTES, NOTE_PLUGIN, type NoteEvent } from "../../src/contract/pilot-note";
+import { readCompatPlugin } from "../../src/main-v3/v5-adapter/plugin-compat";
 import { noteProgramMethods } from "../../src/main-v3/v5-note/program";
 import { deferred } from "../kernel-driver";
 import { desktopNotes } from "../../src/main-v3/v5-note/storage";
@@ -32,9 +33,11 @@ function fixture() {
     note: backend,
     asset,
   });
+  const manifest = readCompatPlugin(join(__dirname, "..", "..", "builtin-plugins"), NOTE_PLUGIN);
+  if (typeof manifest === "string") throw new Error(manifest);
   const table = new Map(methods);
   const call = async (method: string, args = {}, plugin = NOTE_PLUGIN, current = () => true) =>
-    table.get(method)!.run({ bot: "one", plugin, ...args }, { plugin, current });
+    table.get(method)!.run({ bot: "one", plugin, ...args }, { plugin, current, manifest });
   return { root, notes, changed, call, sent: post, asset, backend };
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, truncateSync, utimesSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, type BigIntStats } from "node:fs";
+import { cpSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -1172,6 +1172,7 @@ it("keeps the dispatcher grant gate at the local user boundary", async () => {
   const decide = vi.spyOn(programs, "decide");
   const host = { programs, compat: null, data: new ProgramData({
     track: () => undefined, tracks: () => [], chat: () => undefined, post: async () => ({ ok: false, status: 404 }), emit: () => undefined,
+    noteEngine: () => ({}), note: async () => ({ ok: false, status: 404 }), noteAsset: async () => null,
   }), local: true, plugins: () => { throw new Error("Unexpected view read"); } };
   const cmd = installGrant(f, "progress-tab");
   await expect(dispatchProgram(cmd, { plugin: cmd.plugin }, host)).resolves.toBeNull();

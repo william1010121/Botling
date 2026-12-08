@@ -18,7 +18,7 @@ import { rehearsalArgs } from "../../../core-v5/scripts/rehearsal-args";
 import { seedBoardLibrary, seedBoardPins } from "../../../core-v5/scripts/seed-board-pins";
 import { V5CoreClient, type V5Event } from "../../src/main-v3/v5-adapter/client";
 import { LocalStore } from "../../src/main-v3/v5-adapter/local-store";
-import { PluginCompat } from "../../src/main-v3/v5-adapter/plugin-compat";
+import { PluginCompat, readCompatPlugin } from "../../src/main-v3/v5-adapter/plugin-compat";
 import { SHIPPED_PROGRAM_GRANTS } from "../../src/main-v3/v5-adapter/plugin-data";
 import { PluginPrograms } from "../../src/main-v3/v5-adapter/plugin-programs";
 import { readBuiltinPlugins } from "../../src/main-v3/v5-adapter/plugins-bridge";
@@ -326,10 +326,12 @@ function boundary() {
     published: () => ({ pins: state.pinned ? [{ id: "TEST-PIN", name: COMPONENT, display: { command: state.command } }] : [] }),
     cardChanged, componentsChanged: () => {},
   });
+  const manifest = readCompatPlugin(f.shipped, BOARD);
+  if (typeof manifest === "string") throw new Error(manifest);
   const context = { plugin: BOARD, current: () => true };
   const methods = new Map(service.methods());
   const rpc = (method: string, params: Record<string, unknown>, caller = context) =>
-    methods.get(method)!.run({ bot: BOT, plugin: caller.plugin, ...params }, caller);
+    methods.get(method)!.run({ bot: BOT, plugin: caller.plugin, ...params }, { ...caller, manifest });
   const run = () => rpc("cards.run", { card: "pin/TEST-PIN", command: RUN, force: true });
   const approve = () => f.board.commands.allow(RUN, DETAIL, f.folder);
   const detail = { type: "component.detail", botId: BOT, name: COMPONENT, folder: f.folder, values: { host: "local" } } as const;
