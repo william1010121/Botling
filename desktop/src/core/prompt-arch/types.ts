@@ -18,7 +18,6 @@ export interface HeadsSettings {
   engines?: Engine[];
   /** The heads may hand work to each other (`<handoff>`). Default true. */
   handoffs: boolean;
-  limits: { discussion: number; review: number; handoffs: number };
 }
 
 /** A command a plugin gives the bots and its guide (botling.report: `Botling --build-report`, its guide.md). */

@@ -136,7 +136,7 @@ const SLOW_HANDED = "\u0000slow";
 
 /** What it answers to work the other head handed over, or to its hand-back (null: neither). */
 function conductedReply(prompt) {
-  const handed = /\(App: (?:Claude|Codex), this bot's other head, (?:hands you this|asks you to review this|wants your view on this) \(hand-off \d+ of \d+ for the user's latest message\):\n([\s\S]*?)\n\nDo it, then reply/.exec(prompt);
+  const handed = /\(App: (?:Claude|Codex), this bot's other head, (?:hands you this|asks you to review this|wants your view on this):\n([\s\S]*?)\n\nDo it, then reply/.exec(prompt);
   if (handed) {
     const on = /^\/handoff:(claude|codex) ([\s\S]*)$/.exec(handed[1]);
     if (on) return `Over to you. <handoff to="${on[1]}">${on[2]}</handoff>`;
@@ -145,7 +145,7 @@ function conductedReply(prompt) {
   }
   const back = /\(App: (?:Claude|Codex) finished what you handed over\. Its reply:\n([\s\S]*?)\n\nCarry on from there/.exec(prompt);
   if (back) return back[1].startsWith("/say ") ? back[1].slice(5) : `Done: ${back[1]}`;
-  if (/finished what you handed over without a user-facing reply|The user went with your version/.test(prompt)) return "<no-reply/>";
+  if (/finished what you handed over without a user-facing reply/.test(prompt)) return "<no-reply/>";
   return null;
 }
 

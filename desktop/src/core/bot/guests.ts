@@ -2,7 +2,7 @@
 import { ContractError, type Event, type MessageView, type ResultOf } from "../../contract";
 import { attachmentsFolder, keep } from "../attachments";
 import type { Bot } from "../bot";
-import type { CardPick, Engine } from "../heads";
+import type { Engine } from "../heads";
 import { savedQuestions } from "../questions";
 import type { HeadState } from "../store/bot-store";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -81,11 +81,6 @@ export class BotGuests {
   private rowsChanged(force?: boolean) { return this.host.subagentRowBook.rowsChanged(force); }
 
   // ---- Owned state ----
-  cardPicks = new Map<string, CardPick[]>();
-  /** The conductor's card `id` is shown: what each of its buttons does. */
-  offerPicks(id: string, picks: CardPick[]) { this.cardPicks.set(id, picks); }
-  /** Card `id` was picked on. */
-  forgetPicks(id: string) { this.cardPicks.delete(id); }
   appQuestions = new Map<string, (index: number) => void>();
   appAnswers = new Map<string, (text: string, files: string[]) => boolean>();
   guestTurn = false;
@@ -250,7 +245,6 @@ export class BotGuests {
       record.ignoredAt = at;
       this.appQuestions.delete(record.id);
       this.appAnswers.delete(record.id);
-      this.cardPicks.delete(record.id);
     }
     this.persist();
     for (const peer of this.peers) peer.persist();
@@ -273,7 +267,6 @@ export class BotGuests {
       record.ignoredAt = at;
       this.appQuestions.delete(record.id);
       this.appAnswers.delete(record.id);
-      this.cardPicks.delete(record.id);
       this.changed(record);
       this.log(`Question copy ${record.id} inherited Ignore from ${sourceID}/${sourceMessageID} at ${at}; no answer or authorization.`);
     }

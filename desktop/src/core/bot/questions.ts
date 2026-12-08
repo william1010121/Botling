@@ -27,12 +27,11 @@ import type { BotOptions, Denial } from "./types";
 /** The Bot members used by approvals and answers, including their chat, worker and delivery paths. */
 export type QuestionsHost = Readonly<Pick<Bot,
   | "records" | "head" | "problem" | "turn" | "shuttingDown" | "commandFolder"
-  | "conductor" | "appQuestions" | "appAnswers" | "cardPicks" | "conduct"
+  | "appQuestions" | "appAnswers"
   | "log" | "add" | "changed" | "updated" | "line" | "send" | "tellHead"
 >> & {
   readonly workers: Readonly<Pick<Bot["workers"], "hostFacts">>;
   readonly decisions: Readonly<Pick<Bot["decisions"], "resolveDecision">>;
-  readonly guests: Readonly<Pick<Bot["guests"], "forgetPicks">>;
 };
 
 export class BotQuestions {
@@ -313,7 +312,7 @@ export class BotQuestions {
   choose(messageId: string, index: number, notes?: string): ResultOf<"chat.choose"> {
     // A question group picked by index (a phone, a copy, an older page): that pick answers its first question, the rest are skipped.
     const group = this.host.line(messageId);
-    if (group?.questions?.length && group.role === "bot" && !group.permissionTool && !this.host.appQuestions.has(messageId) && !this.host.cardPicks.has(messageId)) {
+    if (group?.questions?.length && group.role === "bot" && !group.permissionTool && !this.host.appQuestions.has(messageId)) {
       return this.answer(messageId, "", [], group.questions.map((_, at): QuestionPick => (at === 0 ? { options: [index] } : { options: [], skipped: true })));
     }
     const resolved = this.host.decisions.resolveDecision(messageId, index, notes);
@@ -330,16 +329,6 @@ export class BotQuestions {
       record.chosen = index;
       this.host.changed(record);
       asked(index);
-      return { accepted: true };
-    }
-    const picks = this.host.cardPicks.get(messageId);
-    if (picks) {
-      const record = this.host.records.find((candidate) => candidate.id === messageId);
-      if (!record || !isOpenQuestion(record) || !picks[index]) return { accepted: false };
-      this.host.guests.forgetPicks(messageId);
-      record.chosen = index;
-      this.host.changed(record);
-      this.host.conduct(this.host.conductor.picked(picks[index]!));
       return { accepted: true };
     }
     const record = this.host.records.find((candidate) => candidate.id === messageId);

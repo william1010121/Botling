@@ -6,7 +6,7 @@ import { botPrompts, codexWorkerInstructions, desktopPrompts } from "../../src/c
 import { parseReply } from "../../src/core/reply";
 
 const profile = (role: "main" | "manager" | "bot") => ({ id: `id-${role}`, name: "P", role, folder: "/p/repo", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "Read news" : null, instructions: null });
-const heads = { handoffs: true, limits: { handoffs: 3, review: 2, discussion: 2 } };
+const heads = { handoffs: true };
 
 describe("a <task> tag is stripped and not rendered", () => {
   it("takes self-closing, paired and multiple task lines out of the body", () => {

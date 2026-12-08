@@ -1,13 +1,10 @@
-// Two heads in one bot, checked against what the Swift code itself does (prompts-golden.json's
-// `heads`, written by DesktopPromptGoldenExport.swift): the hand-off tag, the notes one head gets
-// about the other, and the conductor's budgets (6 hand-offs, 2 reviews, 3 discussion rounds per
-// user message), its hand-backs and the card at the limit.
+// Hand-off tags and unchanged notes use the Swift golden. The conductor exercises current behavior.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  asNote, Conductor, forOtherNote, handBackNote, handedNote, headsFor, limitReachedNote, makeHeads, parseHeadTags, readHeads, roundsText,
-  saidNote, WENT_WITH, wordsNote, type ConductorAction, type Engine, type Heads,
+  asNote, Conductor, forOtherNote, handBackNote, handedNote, headsFor, headsJSON, makeHeads, parseHeadTags, readHeads, roundsText,
+  saidNote, wordsNote, type ConductorAction,
 } from "../../src/core/heads";
 import { desktop } from "../helpers";
 
@@ -31,75 +28,70 @@ describe("what one head hears of the other", () => {
     expect(saidNote("claude", "I fixed the parser.", [{ kind: "tool", title: "Edit parser.ts" }, { kind: "text", title: "thinking" }, { kind: "tool", title: "Run npm test" }])).toBe(n.saidNote);
     expect(saidNote("codex", "Nothing to add.")).toBe(n.saidNotePlain);
     expect(forOtherNote("codex", "Only you, please")).toBe(n.forOtherNote);
-    expect(handedNote("claude", { kind: "review", task: "Check it" }, 2, 6)).toBe(n.handed);
-    expect(handedNote("codex", { kind: "task", task: "Publish it" }, 1, 6)).toBe(n.handedTask);
-    expect(handedNote("claude", { kind: "discuss", task: "Which?" }, 3, 6)).toBe(n.handedDiscuss);
     expect(handBackNote("codex", "Looks fine.")).toBe(n.handBack);
     expect(handBackNote("codex", "")).toBe(n.handBackEmpty);
-    expect(limitReachedNote("codex")).toBe(n.limitReached);
-    expect(WENT_WITH).toBe(n.wentWith);
     expect(asNote("- Do this. ")).toBe(n.asNote);
   });
 });
 
-function row(action: ConductorAction): Record<string, unknown> {
-  switch (action.type) {
-    case "ask": return { ask: action.head, text: action.text, handoff: action.handoffId !== null };
-    case "line": return { line: action.text };
-    case "card": return { card: action.text, choices: action.choices.map((choice) => choice.label) };
-    case "progress": return { progress: action.progress ? { ...action.progress, shown: roundsText(action.progress) } : null };
-  }
-}
+describe("the conductor", () => {
+  it.each([
+    ["task", "handoff", "Hand-off"],
+    ["review", "review", "Review round"],
+    ["discuss", "discussion", "Round"],
+  ] as const)("keeps handing off %s in one user message past the former budgets", (kind, progressKind, label) => {
+    const conductor = new Conductor(makeHeads(["claude", "codex", "agy"]));
+    conductor.userMessage("Keep going");
+    const peers = ["claude", "codex", "agy"] as const;
+    let handoffId: string | null = null;
+    for (let hop = 0; hop < 15; hop += 1) {
+      const from = peers[hop % peers.length]!;
+      const to = peers[(hop + 1) % peers.length]!;
+      const handoff = { to, kind, task: "Check it", decisionId: null };
+      const actions = conductor.replied(from, "Over to you", handoff, handoffId !== null, handoffId);
+      const progress = actions.find(action => action.type === "progress")?.progress;
+      expect(progress).toEqual({ kind: progressKind, round: hop + 1 });
+      expect(roundsText(progress!)).toBe(`${label} ${hop + 1}`);
+      const assignment = actions.find(
+        (action): action is Extract<ConductorAction, { type: "ask" }> => action.type === "ask" && action.head === to,
+      );
+      expect(assignment).toMatchObject({ handoffId: expect.any(String), text: handedNote(from, handoff) });
+      handoffId = assignment!.handoffId;
+    }
+  });
 
-describe("the conductor (budgets per user message)", () => {
-  for (const scenario of golden.conductor) {
-    it(`runs ${scenario.name} as Swift does`, () => {
-      const settings: Heads = makeHeads(["claude", "codex"], "both", {
-        limits: { discussion: scenario.settings.discussion, review: scenario.settings.review, handoffs: scenario.settings.handoffs, atLimit: scenario.settings.atLimit },
-        handoffs: scenario.name !== "handoffs-off",
-      });
-      const conductor = new Conductor(settings);
-      conductor.userMessage("Make the parser faster\nplease");
-      const pending: Partial<Record<Engine, string[]>> = {};
-      for (const call of scenario.calls) {
-        const head = call.head as Engine;
-        const id = call.handed ? pending[head]?.pop() ?? null : null;
-        // The Swift run parsed the same text and tag: the tag is in the golden only as its effect.
-        const tag = call.actions.find((a: any) => a.ask && a.text.includes("this bot's other head"));
-        const kind = tag ? (/asks you to review/.test(tag.text) ? "review" : /wants your view/.test(tag.text) ? "discuss" : "task") : null;
-        const task = tag ? /\):\n([\s\S]*?)\n\nDo it/.exec(tag.text)![1]! : null;
-        const card = call.actions.find((a: any) => a.card || (a.line && a.line.startsWith("Hand-off limit")));
-        // At a limit the hand-off was asked for but not made: name it from the scenario's pattern.
-        const asked = kind ? { to: (head === "claude" ? "codex" : "claude") as Engine, kind: kind as "task" | "review" | "discuss", task: task!, decisionId: null }
-          : card ? { to: (head === "claude" ? "codex" : "claude") as Engine, kind: scenario.name.startsWith("review") ? "review" as const : scenario.name.startsWith("discuss") ? "discuss" as const : "task" as const, task: "x", decisionId: null }
-          : scenario.name === "handoffs-off" ? { to: "codex" as Engine, kind: "review" as const, task: "Review it", decisionId: null } : null;
-        const actions = conductor.replied(head, call.text, asked, call.handed, id);
-        for (const action of actions) if (action.type === "ask" && action.handoffId) (pending[action.head] ??= []).push(action.handoffId);
-        expect(actions.map(row), `${scenario.name}: ${head} "${call.text}"`).toEqual(call.actions);
-        expect(conductor.records.map((r) => ({ from: r.from, to: r.to, kind: r.kind, round: r.round, limit: r.limit, state: r.state, lines: r.lines.length }))).toEqual(call.records);
-      }
-    });
-  }
-
-  it("a pick on the limit card goes on with one head, or allows one more round", () => {
-    const conductor = new Conductor(makeHeads(["claude", "codex"], "both", { limits: { discussion: 3, review: 1, handoffs: 6, atLimit: "ask" } }));
+  it("returns the result and keeps Stop now available until the hand-back is done", () => {
+    const conductor = new Conductor(makeHeads(["claude", "codex"]));
     conductor.userMessage("go");
-    const review = { to: "codex" as Engine, kind: "review" as const, task: "Review", decisionId: null };
-    const first = conductor.replied("claude", "v1", review, false);
-    const id = (first.find((a) => a.type === "ask") as { handoffId: string }).handoffId;
-    const back = conductor.replied("codex", "nit", { ...review, to: "claude" }, true, id);
-    expect(back.some((a) => a.type === "card")).toBe(true);
-    const more = conductor.picked({ oneMoreRound: true });
-    expect(more.map(row)[1]).toEqual({ progress: { kind: "review", round: 2, limit: 2, shown: "Review round 2 of 2" } });
-    expect(conductor.picked({ goWith: "codex" }).map(row)).toEqual([{ progress: null }, { line: "You went with Codex's" }, { ask: "codex", text: WENT_WITH, handoff: false }]);
+    const handoff = { to: "codex", kind: "review", task: "Review it", decisionId: null } as const;
+    const out = conductor.replied("claude", "Over to you", handoff, false);
+    const id = out.find(action => action.type === "ask")!.handoffId;
+    expect(conductor.replied("codex", "Looks good", null, true, id)).toEqual([
+      { type: "progress", progress: { kind: "review", round: 1 } },
+      { type: "ask", head: "claude", text: handBackNote("codex", "Looks good"), handoffId: id },
+    ]);
+    expect(conductor.stopAll()).toEqual([{ type: "progress", progress: null }, { type: "line", text: "Stopped by you" }]);
+    expect(conductor.replied("claude", "Late reply", handoff, true, id)).toEqual([]);
+    expect(conductor.replied("claude", "Late independent reply", handoff, false)).toEqual([{ type: "progress", progress: null }]);
+
+    conductor.userMessage("Next");
+    expect(conductor.replied("claude", "Over to you", handoff, false)).toContainEqual({ type: "progress", progress: { kind: "review", round: 1 } });
+  });
+
+  it("respects the switch for configured peers and refuses a self hand-off", () => {
+    const conductor = new Conductor(makeHeads(["claude", "codex"], "claude", { handoffs: false }));
+    for (const to of ["claude", "codex"] as const) {
+      expect(conductor.replied("claude", "Over to you", { to, kind: "task", task: "Check it", decisionId: null }, false))
+        .toEqual([{ type: "progress", progress: null }]);
+    }
   });
 
   it("Stop stops a hand-off's chain, and a stale reply does nothing", () => {
     const conductor = new Conductor(makeHeads(["claude", "codex"]));
     conductor.userMessage("go");
     const out = conductor.replied("claude", "v1", { to: "codex", kind: "task", task: "Part 2", decisionId: null }, false);
-    const id = (out.find((a) => a.type === "ask") as { handoffId: string }).handoffId;
-    expect(conductor.stop(id).map(row)).toEqual([{ progress: null }, { line: "Stopped by you" }]);
+    const id = out.find(action => action.type === "ask")!.handoffId!;
+    expect(conductor.stop(id)).toEqual([{ type: "progress", progress: null }, { type: "line", text: "Stopped by you" }]);
     expect(conductor.records[0]!.state).toBe("stopped");
     expect(conductor.replied("codex", "late", null, true, id)).toEqual([]);
   });
@@ -107,8 +99,13 @@ describe("the conductor (budgets per user message)", () => {
 
 describe("heads in bot.json (1.x's format)", () => {
   it("reads 1.x's heads, keeping what it does not know readable", () => {
-    expect(readHeads({ engines: ["claude", "codex", "gemini"], answerWith: "codex", limits: { review: 40, atLimit: "useDoers" }, codexModel: "gpt-x" }, "claude"))
-      .toEqual({ engines: ["claude", "codex"], answerWith: "codex", limits: { discussion: 3, review: 10, handoffs: 6, atLimit: "useDoers" }, handoffs: true, codexModel: "gpt-x" });
+    const settings = readHeads({
+      engines: ["claude", "codex", "gemini"], answerWith: "codex", codexModel: "gpt-x",
+      limits: { discussion: 1, review: 40, handoffs: 1, atLimit: "useDoers" },
+    }, "claude");
+    const expected = { engines: ["claude", "codex"], answerWith: "codex", handoffs: true, codexModel: "gpt-x" };
+    expect(settings).toEqual(expected);
+    expect(headsJSON(settings)).toEqual(expected);
     expect(readHeads(undefined, "codex")).toMatchObject({ engines: ["codex"], answerWith: "codex" });
     expect(readHeads({ engines: [], answerWith: "both" }, undefined)).toMatchObject({ engines: ["claude"], answerWith: "claude" });
     const two = makeHeads(["codex", "claude"]);

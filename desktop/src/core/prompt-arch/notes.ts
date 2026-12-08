@@ -21,14 +21,6 @@ export const QUOTE_USER_ALLOWED = "(App: The user allowed …";
 export const QUOTE_USER_AGREED = "(App) The user agreed…";
 
 // ---- peer ------------------------------------------------------------------
-/** kind: peer.accepted */
-export const NOTE_WENT_WITH = "(App: The user went with your version. If something in it is still to be done, do it now and say what came of it; if not, reply only <no-reply/>.)";
-
-/** kind: peer.limit */
-export function handoffsUsedUp(other: string): string {
-  return `(App: The hand-offs for the user's latest message are used up; ${other} was not asked. Your latest version stands: tell the user in a sentence or two where things are and what is left.)`;
-}
-
 /** kind: peer.result */
 export function handBackReply(who: string, reply: string): string {
   return `(App: ${who} finished what you handed over. Its reply:\n${reply}\n\nCarry on from there, and tell the user what came of it.)`;
@@ -40,8 +32,8 @@ export function handBackEmpty(who: string): string {
 }
 
 /** kind: peer.task */
-export function handedToYou(who: string, what: string, count: number, limit: number, task: string): string {
-  return `(App: ${who}, this bot's other head, ${what} (hand-off ${count} of ${limit} for the user's latest message):\n${task}\n\nDo it, then reply with the result; the app gives your reply back to ${who}.)`;
+export function handedToYou(who: string, what: string, task: string): string {
+  return `(App: ${who}, this bot's other head, ${what}:\n${task}\n\nDo it, then reply with the result; the app gives your reply back to ${who}.)`;
 }
 
 /** kind: peer.for-other */
@@ -770,9 +762,7 @@ export const NOTE_KINDS = {
   pluginAllowed: "maintainer.plugin",
   pluginLive: "maintainer.plugin",
   NOTE_PAUSE: "pause",
-  NOTE_WENT_WITH: "peer.accepted",
   userWroteToOther: "peer.for-other",
-  handoffsUsedUp: "peer.limit",
   otherHeadReplied: "peer.reply",
   handBackEmpty: "peer.result",
   handBackReply: "peer.result",

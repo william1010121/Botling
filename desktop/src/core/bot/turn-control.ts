@@ -172,6 +172,7 @@ export class TurnControl {
   /** Publish the terminal status to future awaiters before resolving existing ones. */
   settle(turn: Turn, status: Status) {
     this.recordFinished(turn.id, status);
+    if (status !== "done" && turn.handoffId) this.host.group.interruptHandoff(turn.handoffId);
     turn.resolve(status);
   }
   /** A subagent ended between turns: the next turn claude starts itself reports it. */

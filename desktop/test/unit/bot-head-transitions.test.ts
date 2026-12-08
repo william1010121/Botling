@@ -132,6 +132,31 @@ describe("HeadEvents (the S53 probes)", () => {
     expect(r.peek.ignoreResults).toBe(3);
   });
 
+  it.each(["failed", "stopped", "undeliverable"] as const)("clears the rounds when the hand-back turn is %s", async (status) => {
+    const { b } = rig(["claude", "codex"]);
+    b.send("Check it with Codex", { to: "claude" });
+    await waitFor("the user turn to reach Claude", () => b.turn?.sent);
+    b.turn!.reply.add({ kind: "delta", text: 'Checking. <handoff to="codex">Check it</handoff>' });
+    b.finishTurn(b.turn!, "done");
+    const peer = b.members.find(member => member.engine === "codex")!;
+    await waitFor("the hand-off to reach Codex", () => peer.turn?.sent);
+    if (status === "undeliverable") {
+      vi.spyOn(b.head!, "send").mockImplementationOnce(() => { throw new Error("The engine disconnected."); });
+    }
+    peer.turn!.reply.add({ kind: "delta", text: "Looks fine." });
+    peer.finishTurn(peer.turn!, "done");
+    if (status !== "undeliverable") {
+      await waitFor("the hand-back to reach Claude", () => b.turn?.sent);
+      expect(b.views.headsView()).toMatchObject({ rounds: { text: "Hand-off 1" }, handoffs: [{ state: "waiting" }] });
+      const handBack = b.turn!;
+      handBack.reply.add({ kind: "delta", text: "Partial answer." });
+      if (status === "stopped") expect(await b.stop(handBack.id, { quitting: true })).toMatchObject({ stopped: true });
+      else b.finishTurn(handBack, "failed", "The engine disconnected.");
+    }
+
+    expect(b.views.headsView()).toMatchObject({ rounds: null, handoffs: [{ state: "stopped" }] });
+  });
+
   it("afterTurn settles the turn's approvals, then redraws", () => {
     const r = rig();
     const seen: string[] = [];

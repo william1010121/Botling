@@ -4,7 +4,7 @@
 import type { Event, MessageView } from "../../contract";
 import type { HostFacts } from "../agent-registry";
 import type { Bot } from "../bot";
-import type { Conductor, ConductorAction, Engine, CardPick } from "../heads";
+import type { Engine } from "../heads";
 import type { ChatRecord } from "../store/records";
 import type { AgentHead, PresetTurnIds, Turn } from "./types";
 
@@ -40,20 +40,16 @@ export interface QuestionsHost {
   readonly problem: string | null;
   readonly turn: Turn | null;
   readonly shuttingDown: boolean;
-  readonly conductor: Conductor;
   readonly commandFolder: string;
   readonly appQuestions: Map<string, (index: number) => void>;
   readonly appAnswers: Map<string, (text: string, files: string[]) => boolean>;
-  readonly cardPicks: Map<string, CardPick[]>;
   readonly workers: { hostFacts(): HostFacts };
   readonly decisions: { resolveDecision(messageId: string, index: number | null, text: string | undefined): boolean | null };
-  readonly guests: { forgetPicks(id: string): void };
   log(line: string): void;
   add(record: ChatRecord, opts?: { archive?: boolean }): void;
   changed(record: ChatRecord): void;
   updated(): void;
   line(id: string): ChatRecord | null;
-  conduct(actions: ConductorAction[]): void;
   send(...args: Parameters<Bot["send"]>): ReturnType<Bot["send"]>;
   tellHead(text: string): void;
 }

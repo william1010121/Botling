@@ -193,7 +193,7 @@ export function headsRule(heads: HeadsSettings, engine: Engine = "claude"): stri
   if (heads.handoffs) {
     const peers = (heads.engines ?? [otherRaw]).filter(peer => peer !== engine);
     const routing = peers.map(peer => ` When the user asks you to call, use or ask ${displayName(peer)}, end your reply with <handoff to="${peer}" kind="task">…</handoff>: never emulate it with a subagent, the Agent tool or a local CLI, and this overrides the default of using subagents.`).join("");
-    parts.push(` To hand a peer (${(heads.engines ?? [otherRaw]).filter(peer => peer !== engine).join(", ")}) a piece of work, end your reply with <handoff to="${otherRaw}" kind="task">the task, with everything it needs</handoff> (use the intended engine in the to attribute) (kind="review" to have it review your work, kind="discuss" to ask its view); its reply comes back to you.${routing} Per user message at most ${heads.limits.handoffs} hand-offs, ${heads.limits.review} of them reviews and ${heads.limits.discussion} discussion rounds.`);
+    parts.push(` To hand a peer (${(heads.engines ?? [otherRaw]).filter(peer => peer !== engine).join(", ")}) a piece of work, end your reply with <handoff to="${otherRaw}" kind="task">the task, with everything it needs</handoff> (use the intended engine in the to attribute) (kind="review" to have it review your work, kind="discuss" to ask its view); its reply comes back to you.${routing}`);
   }
   return parts.join("");
 }

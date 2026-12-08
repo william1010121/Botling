@@ -307,7 +307,7 @@ project's own notes live in `<project>/.bot/`, which is git-ignored.
   in their replies (`<choices>`, `<show>`, `<component>`, `<plugin>`, `<install>`,
   `<handoff>`), which the app turns into buttons, hand-offs and requests.
 - **The app keeps the books**: it tracks subagents, Codex workers, background commands and
-  hand-off budgets itself, and runs the completion verification judge after each reply.
+  hand-off rounds itself, and runs the completion verification judge after each reply.
 - **Memory** is plain markdown: `memory.md` with four sections, an `inbox.md` per project, and
   `routines.cron`. Bots stay inside the one-hour prompt-cache window while awake and write their
   memory before they sleep.

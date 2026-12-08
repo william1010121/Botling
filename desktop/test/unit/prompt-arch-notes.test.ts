@@ -84,10 +84,9 @@ if (process.env.PROMPT_NOTES_RECORD === "1") {
 describe("builders keep the bytes the code wrote before they were moved", () => {
   it("peers, call-ins and hand-offs", () => {
     expect(notes.otherHeadWords("Codex", "done")).toBe("(App: Codex, working on this too, says: done)");
-    expect(notes.handedToYou("Claude", "hands you this", 2, 6, "do it")).toBe("(App: Claude, this bot's other head, hands you this (hand-off 2 of 6 for the user's latest message):\ndo it\n\nDo it, then reply with the result; the app gives your reply back to Claude.)");
+    expect(notes.handedToYou("Claude", "hands you this", "do it")).toBe("(App: Claude, this bot's other head, hands you this:\ndo it\n\nDo it, then reply with the result; the app gives your reply back to Claude.)");
     expect(notes.handBackEmpty("Claude")).toBe("(App: Claude finished what you handed over without a user-facing reply. Continue if work remains; otherwise reply only <no-reply/>.)");
     expect(notes.callInStillAnswering('"Ann"', "09:15")).toBe('(App: "Ann" is still answering your @ from 09:15.)');
-    expect(notes.NOTE_WENT_WITH).toBe("(App: The user went with your version. If something in it is still to be done, do it now and say what came of it; if not, reply only <no-reply/>.)");
   });
 
   it("the plain sentence, restart and wake notes", () => {

@@ -10,7 +10,7 @@ export function Alerts({ client, view, bot, chat, fail }: { client: Client; view
         data-phase={view.coreSwap}>{view.coreSwap === "draining" ? "Updating Botling's core: finishing replies under way…" : "Updating Botling's core…"}</div>}
       {bot?.problem && <div className="banner" role="alert">{bot.problem}</div>}
       {bot && chat?.heads?.rounds && (
-        // The rounds line over the input box (1.x: "Review round 1 of 2 · Stop now"). The chat page
+        // The rounds line over the input box (1.x: "Review round 1 · Stop now"). The chat page
         // in this checkout gets the same data (`rounds`, `handoffs`) but does not draw it.
         <div className="rounds-bar" role="status">
           <span>{chat.heads.rounds.text}</span>
