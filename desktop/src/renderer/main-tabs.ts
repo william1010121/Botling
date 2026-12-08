@@ -23,6 +23,10 @@ export type MainTab = NonNullable<PluginsView["mainTabs"]>[number];
 /** How a tab is remembered: "<plugin>/<view id>". */
 export const tabKey = (tab: MainTab) => `${tab.plugin}/${tab.id}`;
 
+export function tabChild(bots: BotView[], owner: string | undefined, tab: MainTab | null) {
+  return tab && owner ? bots.find(bot => bot.tab?.owner === owner && bot.tab.source.plugin === tab.plugin && bot.tab.source.view === tab.id) : undefined;
+}
+
 /**
  * The tabs a bot's header offers: "main" for the main bot, "project" for project bots (and their sub bots), "bots" for every bot but
  * the main bot, "any" for all, "marked" for the bots its plugin marked (`ui.showTab`, the tab's `bots`).

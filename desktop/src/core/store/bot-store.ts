@@ -30,6 +30,7 @@ export interface HeadState {
   promptHash?: string;
   /** When claude's coordinator last made a model call (ms since the epoch): the prompt cache's clock, kept across a restart. */
   lastModelAt?: number;
+  tabToolStamp?: string;
 }
 
 /** Reads a JSON file: undefined when missing, StoreError when present but unreadable. */
@@ -173,7 +174,7 @@ export class FileBotStore implements BotStore {
   loadHead(): HeadState | null {
     try {
       const value = readJSON(this.path("head.json")) as Partial<HeadState> | undefined;
-      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}) };
+      if (value && typeof value.sessionId === "string" && typeof value.started === "boolean") return { sessionId: value.sessionId, started: value.started, ...(typeof value.tabToolStamp === "string" ? { tabToolStamp: value.tabToolStamp } : {}), ...(typeof value.promptHash === "string" ? { promptHash: value.promptHash } : {}), ...(typeof value.lastModelAt === "number" && Number.isFinite(value.lastModelAt) ? { lastModelAt: value.lastModelAt } : {}) };
     } catch { /* a new session then */ }
     return null;
   }

@@ -1,7 +1,9 @@
+import type { TabMcpTool } from "../app-tools/tab-tools";
 import type { BotToolRunner } from "../bot-tools";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 export const AGY_EXECUTION_BLOCKED = "Antigravity execution is blocked: the CLI has no verified pre-task policy barrier. No process or task was started. Choose another engine until a safe transport is available.";
 export interface AgyConfig {
+  extraTools?: TabMcpTool[];
   command: string;
   /** Explicit Antigravity-only user selection, captured for this head. */
   bypassPermissions?: boolean;

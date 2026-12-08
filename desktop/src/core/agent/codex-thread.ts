@@ -7,7 +7,7 @@ import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { readCodexModels, resolveCodexModel, type CodexModelEntry } from "./codex-models";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { codexWorkerTier, codexEffort, writableRootsConfig, type HeadItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
+import { codexWorkerTier, codexEffort, writableRootsConfig, type HeadItem, type CodexConfig, type Approval, codexWorkerTools, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
@@ -180,6 +180,12 @@ export class CodexThreadAdapter implements WorkerAdapter {
     return w ? { id: w.id, run: w.run?.run ?? null } : null;
   }
 
+  tabToolAllowed(thread: unknown, turn: unknown): boolean {
+    const worker = this.ofThread(thread);
+    return !!worker?.run && !worker.cancelled && !!worker.turnId && turn === worker.turnId &&
+      !this.o.records?.().find(record => record.id === worker.id)?.startedBy;
+  }
+
   private execution(w: ThreadWorker, run: RunHandle): SubagentExecution {
     return { run: run.run, ownerSessionId: this.o.config.ownerSession ?? null, threadId: w.thread, turnId: w.turnId };
   }
@@ -305,7 +311,10 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const resumed = !!w.thread;
     // Tools are fixed when a thread starts: a resumed thread keeps the ones it started with.
     if (resumed) { params.threadId = w.thread; params.excludeTurns = true; }
-    else params.dynamicTools = WORKER_TOOLS;
+    else {
+      const plugin = this.o.records?.().find(record => record.id === w.id)?.startedBy;
+      params.dynamicTools = codexWorkerTools(plugin ? undefined : c.extraTools);
+    }
     this.call(w, run, resumed ? "thread/resume" : "thread/start", params, (result, error) => this.threadReady(w, run, resumed, result, error));
   }
 

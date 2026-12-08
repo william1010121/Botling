@@ -4,7 +4,8 @@ import { ChatFrame } from "../chat-frame/ChatFrame";
 import type { Client } from "../client";
 import type { useApprovalSheet } from "../ApprovalSheet";
 import { FloatingChat, type useFloatMemory } from "../FloatingChat";
-import { tabKey, type MainTab } from "../main-tabs";
+import { useSecondChat } from "./use-second-chat";
+import { tabChild, tabKey, type MainTab } from "../main-tabs";
 import { ChatBody } from "../NoteDock";
 import { MainTabFrame, type BuiltinRunner } from "../Plugins";
 import { RegionSlot } from "../shell/regions";
@@ -47,7 +48,11 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
   const column = useRef<HTMLDivElement>(null);
   const workflowArea = useCallback(() => column.current, []);
   const workflow = useWorkflowChat(client, store, view, fail);
-  const noteDocked = workflow.bot ? floatMemory.workflow.docked : parentNoteDocked;
+  const child = noteKey && !workflow.bot ? tabChild(view.bots, bot?.id, tab) : undefined;
+  const tabChat = useSecondChat(client, store, noteOpen ? child : null, fail);
+  const active = workflow.bot ? workflow : tabChat;
+  const noteDocked = workflow.bot ? floatMemory.workflow.docked
+    : child ? noteOpen && floatMemory.tab.docked : parentNoteDocked;
   const onOpenChat = (botId: string, messageId?: string) => {
     if (!messageId && openWorkflowChat(store, botId, fail)) return;
     runBuiltin("page", { id: "botling.openChat", botId, ...(messageId ? { messageId } : {}) });
@@ -60,18 +65,18 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
       <ChatBody docked={noteDocked}>
       {tab && bot ? <MainTabFrame key={`${bot.id}/${tabKey(tab)}`} client={client} plugin={tab.plugin} view={tab.id} title={tab.title} botId={bot.id} onBuiltin={runBuiltin}
         components={view.components} bots={view.bots} ask={ask}
-        overlay={noteKey && !workflow.bot ? <FloatingChat place="note" bot={bot} look={view.settings?.botLook ?? "original"}
-          open={noteOpen} onOpen={openNoteChat} line={stripLine} area={noteArea} /> : null} />
+        overlay={noteKey && !workflow.bot ? <FloatingChat place={child ? "tab" : "note"} bot={child ?? bot} look={view.settings?.botLook ?? "original"}
+          open={noteOpen && (!child || !!tabChat.bot)} onOpen={openNoteChat} line={child ? "" : stripLine} area={noteArea} /> : null} />
         : storagePage}
       {/* Under a plugin's tab the chat page stays loaded (hidden), so going back to Chat is instant. */}
       <>
-      {workflow.bot && <ChatFrame passive client={client} store={store} onError={fail}
+      {active.bot && <ChatFrame passive client={client} store={store} onError={fail}
         onSent={() => setError(null)} onAsk={ask} onOpenChat={onOpenChat} />}
-      <ChatFrame client={client} store={workflow.bot ? workflow.store : store} onError={fail} onSent={() => setError(null)} onAsk={ask}
+      <ChatFrame client={client} store={active.bot ? active.store : store} onError={fail} onSent={() => setError(null)} onAsk={ask}
         onOpenChat={onOpenChat}
-        bubbleBot={!workflow.bot && bot && !paneOpen && (!(tab || storageOn) || noteDocked || !floatMemory.preview.docked) ? bot : null}
+        bubbleBot={!active.bot && bot && !paneOpen && (!(tab || storageOn) || noteDocked || !floatMemory.preview.docked) ? bot : null}
         look={view.settings?.botLook ?? "original"} stripLine={stripLine}
-        askAbout={workflow.bot ? null : askAbout} onAskDone={() => setAskAbout(null)} />
+        askAbout={active.bot ? null : askAbout} onAskDone={() => setAskAbout(null)} />
       {workflow.bot && <FloatingChat place="workflow" bot={workflow.bot} look={view.settings?.botLook ?? "original"}
         open onOpen={workflow.close} line="" area={workflowArea} />}
       </>

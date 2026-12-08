@@ -1,3 +1,4 @@
+import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Codex head: the types, the tool tables and the small helpers `codex.ts` shares (moved out of codex.ts, M7-S10a).
 import { NOTE_ADOPTED_RUN } from "../prompt-arch/notes";
 import type { IsolatedGitOwnership } from "./isolated-git";
@@ -94,6 +95,7 @@ export interface WorkerRecord {
 }
 
 export interface CodexConfig {
+  extraTools?: readonly TabMcpTool[];
   workflow?: boolean;
   workflowPlanning?: boolean;
   projectWorkflow?: boolean;
@@ -184,7 +186,19 @@ export const MANAGED_TOOLS: Record<string, unknown>[] = codexDynamicTools(appToo
 export const MAX_HANDOFF = 64_000;
 /** The current tool inventory for new coordinator threads. A resumed thread keeps its original inventory. */
 export const MANAGED_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS);
-/** A worker thread's one dynamic tool: app_notify_owner (fixed when its thread starts, like the coordinator's). */
+export type ManagedInventory = { projectWorkflow?: boolean; extraTools?: readonly TabMcpTool[]; tabToolStamp?: string };
+
+export function managedSignature(inventory: ManagedInventory = {}): string {
+  const base = inventory.projectWorkflow ? PROJECT_WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
+  if (!inventory.extraTools?.length) return inventory.projectWorkflow ? JSON.stringify(base) : MANAGED_TOOL_SIGNATURE;
+  return JSON.stringify({ tools: [...base, ...codexDynamicTools(tabMcpTools(inventory.extraTools))], revision: inventory.tabToolStamp ?? null });
+}
+
+export function codexWorkerTools(extraTools: readonly TabMcpTool[] | undefined) {
+  return [...WORKER_TOOLS, ...codexDynamicTools(tabMcpTools(extraTools, true))];
+}
+
+/** A worker thread's base dynamic tools, fixed at thread start. */
 export const WORKER_TOOLS: Record<string, unknown>[] = codexDynamicTools(workerAppTools("codex"));
 // All bot sessions in this app share destination claims. A second session must never adopt
 // another worker's grant just because its branch/worktree names happen to match.

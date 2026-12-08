@@ -569,7 +569,7 @@ export class HeadEvents {
   }
 
   onExit(head: AgentHead, exit: HeadExit) {
-    if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead) {
+    if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead && !this.host.headRun.retiringTabProcess(head)) {
       this.options.ledger.forget(head.pid);
     }
     this.drained(head);

@@ -1,3 +1,4 @@
+import type { TabMcpTool, TabToolName } from "../app-tools/tab-tools";
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
 import type { ChartTurn } from "../chart-skill";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
@@ -139,6 +140,11 @@ export interface BotOptions {
   plugins?: () => { dirs: string[]; env: Record<string, string>; tools?: string[]; skillRoots?: string[]; mcpServers?: Record<string, unknown>; externalMcp?: Record<string, unknown> };
   /** What the plugins' Claude parts are now (`PluginRegistry.claudeStamp`, 1.x's `pluginStamp`). */
   pluginStamp?: () => string[];
+  tabToolStamp?: () => string | undefined;
+  tabTools?: () => TabMcpTool[];
+  tabReference?: () => import("../../contract/views-settings").BotView["tab"];
+  tabTool?: (name: TabToolName, args: Record<string, unknown>, caller: import("../bot-tools").ToolCaller,
+    current: () => boolean, approve: (text: string) => Promise<boolean>) => Promise<unknown>;
   /** Rows for the sub bots under this bot (the core builds them from the bots whose `parent` is this one). */
   subBotRows?: () => SubagentRowView[];
   /** Said at each wake after the wake line (the main bot's project list: `wakeNote`). */

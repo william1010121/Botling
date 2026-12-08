@@ -1,3 +1,4 @@
+import type { TabReference } from "../contract/tabs";
 // The main bot's world as 1.x builds it (Workspace.swift: addProject, proposeProjects, projectFolders,
 // projectBriefing, deliverInboxes, refreshWaiting; ProjectBotNaming.swift; MemoryFile.swift). Pure
 // helpers here; the core (server.ts) owns the bots they act on.
@@ -108,7 +109,7 @@ export function folderURLText(folder: string): string {
  * Adds a row to projects.json (1.x's format: {id, name, folder as a file URL, avatar}; a bot of its own
  * also its `job`, and the `plugin` that made it), keeping the rows and keys there.
  */
-export function saveProjectRow(root: string, row: { id: string; name: string; folder: string; avatar: string; job?: string; plugin?: string; parent?: string; createdAt?: number; handoff?: string; delegation?: "onRequest"; instructionsFile?: string; ephemeral?: boolean; workflow?: WorkflowRun }) {
+export function saveProjectRow(root: string, row: { id: string; name: string; folder: string; avatar: string; job?: string; plugin?: string; parent?: string; createdAt?: number; handoff?: string; delegation?: "onRequest"; instructionsFile?: string; ephemeral?: boolean; workflow?: WorkflowRun; tab?: TabReference }) {
   const rows = projectRows(root);
   rows.push({ id: row.id, name: row.name, folder: folderURLText(row.folder), avatar: row.avatar, ...(row.job !== undefined ? { job: row.job } : {}), ...(row.plugin ? { plugin: row.plugin } : {}), ...(row.parent ? { parent: row.parent, ...(row.createdAt !== undefined ? { createdAt: row.createdAt } : {}), ...(row.handoff ? { handoff: row.handoff } : {}) } : {}), ...(row.delegation ? { delegation: row.delegation } : {}), ...(row.instructionsFile ? { instructionsFile: row.instructionsFile } : {}), ...(row.parent && row.ephemeral ? { ephemeral: true } : {}),
     ...(row.parent && row.workflow ? { workflow: row.workflow } : {}) });

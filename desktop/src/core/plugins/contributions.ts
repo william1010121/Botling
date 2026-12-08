@@ -5,6 +5,7 @@
 // slash, views, tiles and the agent parts onto it. Old shapes are read as they work today:
 // `panels` are views in the right panel, a command's `key` is a keybinding, a component folder is a
 // card and a tile of the same name, and `ccb.claude` (a Claude Code plugin folder) is an agent part.
+import { TabBotDeclaration, TabToolDeclaration, tabInputValidator } from "./tab-declarations";
 import { posix } from "node:path";
 import { z } from "zod";
 import { aboutSizes, spelledSize } from "../components/library";
@@ -92,7 +93,8 @@ export type Contribution = { plugin: string } & (
    * `terms`, `after` and `link` are for `settings.section`: the words its search finds it by, the core page it follows, and the popover's link that opens it.
    * `width` is for `composerBar`: how wide its one-line frame is (px).
    */
-  | { kind: "view"; id: string; title: string; icon?: string; where: ViewSlot; forRole?: MainTabRole; chat?: (typeof VIEW_CHAT)[number]; terms?: string; after?: string; link?: string; toggle?: string; width?: number }
+  | { kind: "view"; bot?: TabBotDeclaration; id: string; title: string; icon?: string; where: ViewSlot; forRole?: MainTabRole; chat?: (typeof VIEW_CHAT)[number]; terms?: string; after?: string; link?: string; toggle?: string; width?: number }
+  | ({ kind: "tool" } & TabToolDeclaration)
   | { kind: "tile"; id: string; title: string; sizes: string[]; surfaces: TileSurface[]; component?: ComponentRef }
   | { kind: "card"; id: string; title: string; component?: ComponentRef }
   | { kind: "statusItem"; id: string; where: (typeof STATUS_SLOTS)[number] }
@@ -130,6 +132,8 @@ export type ContributionKind = Contribution["kind"];
  */
 export function contributionApi(contribution: Contribution): { minor: number; feature: string } {
   const c = contribution;
+  if (c.kind === "tool") return { minor: 8, feature: `tool ${c.name}` };
+  if (c.kind === "view" && c.bot) return { minor: 8, feature: `view ${c.id}: bot` };
   if (c.kind === "menu" && (c.menu === "browser/tab" || c.menu === "chat/link")) return { minor: 7, feature: `menus["${c.menu}"] ${c.command}` };
   if (c.kind === "view" && c.forRole === "marked") return { minor: 7, feature: `view ${c.id}: forRole "marked"` };
   if (c.kind === "view" && c.chat) return { minor: 7, feature: `view ${c.id}: chat "${c.chat}"` };
@@ -292,12 +296,30 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
     if (width != null && !pixels.success) {
       problems.push(`View "${f.id}": width must be a whole number of pixels from ${COMPOSER_BAR_WIDTH.min} to ${COMPOSER_BAR_WIDTH.max}.`); continue;
     }
+    const bot = TabBotDeclaration.safeParse(entry.bot);
+    if (entry.bot != null && (where !== "mainTab" || !bot.success)) {
+      problems.push(`View "${f.id}": invalid mainTab bot declaration.`);
+    }
     if (ownId("View", f.id)) out.push({
       kind: "view", plugin, id: f.id, title: f.title, ...(f.icon !== undefined ? { icon: f.icon } : {}), where, ...(forRole ? { forRole } : {}), ...(chat ? { chat } : {}),
       ...(f.toggle !== undefined ? { toggle: f.toggle } : {}),
       ...(f.terms !== undefined ? { terms: f.terms } : {}), ...(f.after !== undefined ? { after: f.after } : {}), ...(f.link !== undefined ? { link: f.link } : {}),
       ...(pixels.success ? { width: pixels.data } : {}),
+      ...(where === "mainTab" && bot.success ? { bot: bot.data } : {}),
     });
+  }
+  const toolNames = new Set<string>();
+  for (const entry of list("tools").slice(0, 50)) {
+    const parsed = TabToolDeclaration.safeParse(entry);
+    if (!parsed.success) { problems.push("Invalid tab tool declaration."); continue; }
+    const tool = parsed.data;
+    if (toolNames.has(tool.name) || !tool.views.every(id => out.some(view => view.kind === "view" && view.where === "mainTab" && view.id === id))) {
+      problems.push(`Tab tool "${tool.name}" repeats a name or refers to an unknown mainTab.`);
+      continue;
+    }
+    if (!tabInputValidator(tool.inputSchema)) { problems.push(`Tab tool "${tool.name}" has an invalid or oversized inputSchema.`); continue; }
+    toolNames.add(tool.name);
+    out.push({ kind: "tool", plugin, ...tool });
   }
   tiles: for (const { data: f, entry } of entries("tiles", commandFields)) {
     const sizes: string[] = [];

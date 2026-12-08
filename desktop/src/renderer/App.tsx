@@ -111,7 +111,7 @@ export function App({ client, store, web, startupError }: {
   useComposerBar({ client, view: useComposerBarView(view.plugins, bot && !web ? bot : null), botId: bot?.id ?? null, onBuiltin: runBuiltin, components: view.components, bots: view.bots,
     ask: approval.ask });
   const { botSettings, setBotSettings, openingBotSettings, openBotSettings } = useBotSettingsPanel(store, bot, rightPinned, collapsed, toggleRight, setBotCard);
-  useShownReport(client, web, view, bot, watching, tab, storageOn);
+  useShownReport(client, web, view, bot, watching, tab, storageOn, fail);
   const pane = useBrowserPane(web, bot, chat, collapsed, toggleRight);
   const { rightFolded, toggleRightHere } = pane;
   const { noteKey, noteOpen, noteDocked, openNoteChat, noteArea, quoteNow } = useNoteDock(web, bot, tab, watching, pane.browserFull, pane.floatMemory);
@@ -133,8 +133,12 @@ export function App({ client, store, web, startupError }: {
   // handed to the fallback as `regions.away.parts`, so the tab switch (Storage stays reachable), the alert lines, the worker bar and the error bar go on without the plugin.
   const bottomControlsSlot = !web ? <span className="bottom-controls" ref={setBottomControls} /> : null;
   const switchBar = bot && chat && !watching ? (
-    <SwitchBar bot={bot} view={view} web={web} seenFailed={seenFailed} workersMenu={workersMenu} setWorkersMenu={setWorkersMenu} openSubagent={openSubagent}
-      nav={nav} subBotsOpen={subBotsOpen} setSubBotsOpen={setSubBotsOpen} selectBot={selectBot} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
+    <SwitchBar client={client} fail={fail} bot={bot} view={view} web={web} seenFailed={seenFailed} workersMenu={workersMenu} setWorkersMenu={setWorkersMenu} openSubagent={openSubagent}
+      nav={nav} subBotsOpen={subBotsOpen} setSubBotsOpen={setSubBotsOpen} selectBot={id => {
+        const ref = view.bots.find(candidate => candidate.id === id)?.tab;
+        if (ref) runBuiltin(ref.source.plugin, { id: "botling.openTab", botId: ref.owner, plugin: ref.source.plugin, view: ref.source.view });
+        else selectBot(id);
+      }} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
       pinnedSubBots={pinnedSubBots} setPinnedSubBots={setPinnedSubBots} newSubBot={newSubBot} setClosingSubBot={dialogs.setClosingSubBot}
       tab={tab} boardTab={boardTab} storageOn={storageOn} headerTabs={headerTabs} menuTabs={menuTabs} pinnedKeys={pinnedKeys}
       setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} pinTab={pinTab} />

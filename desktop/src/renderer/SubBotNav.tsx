@@ -3,15 +3,15 @@
 // "‹ botling / Release ▾". The menu lists the sub bots by section (sub-bot-nav.ts); ↑↓ ↵ Esc work in it.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BotView } from "../contract";
-import { Icon } from "./icons";
+import { Icon, isIconName } from "./icons";
 import { ShellOverlay } from "./ShellOverlay";
 import { filterSubBotRows, SUB_BOT_SEARCH_FROM, subBotSections, subBotsButton, type HeaderNav, type SubBotBadge, type SubBotRow } from "./sub-bot-nav";
 
 /** A sub bot's square face with its status dot (`dot` false: the face alone). */
-export function SubBotFace({ row, dot = true, workflow = false }: { row: Pick<SubBotRow, "initial" | "tint" | "dot">; dot?: boolean; workflow?: boolean }) {
+export function SubBotFace({ row, dot = true, workflow = false }: { row: Pick<SubBotRow, "initial" | "tint" | "dot" | "tabIcon">; dot?: boolean; workflow?: boolean }) {
   return (
     <span className="sbn-face" data-tint={row.tint} aria-hidden="true" title={workflow ? "Workflow" : undefined}>
-      {workflow ? <Icon name="workflow" size={13} /> : row.initial}
+      {workflow ? <Icon name="workflow" size={13} /> : row.tabIcon ? <Icon name={isIconName(row.tabIcon) ? row.tabIcon : "doc"} size={13} /> : row.initial}
       {dot && <i className="sbn-dot" data-dot={row.dot} />}
     </span>
   );

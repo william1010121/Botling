@@ -1,3 +1,5 @@
+import { tabMcpTools } from "../app-tools/tab-tools";
+import { codexDynamicTools } from "../app-tools/registry";
 // The RPC half of `CodexSession` (codex.ts): what the bot sends in (start, send, answer, stop...) and what codex sends back
 // (receive: responses, notifications, server requests, approvals and reviews). Moved out of codex.ts as it was (M7-S72).
 // `CodexSession` keeps the state both halves share and the turn and tool half; this class reaches them through the bridge
@@ -7,7 +9,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, PROJECT_WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, PROJECT_WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, codexWorkerTools, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -596,6 +598,9 @@ export class CodexSessionRpc {
       params.dynamicTools = this.config.workflowPlanning ? WORKFLOW_PLANNING_TOOLS
         : this.config.workflow ? WORKFLOW_COORDINATOR_TOOLS
         : this.config.projectWorkflow ? PROJECT_WORKFLOW_COORDINATOR_TOOLS : MANAGED_TOOLS;
+      if (!this.config.workflow && !this.config.workflowPlanning && this.config.extraTools?.length) {
+        params.dynamicTools = [...(params.dynamicTools as Record<string, unknown>[]), ...codexDynamicTools(tabMcpTools(this.config.extraTools))];
+      }
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
       if (this.config.workflowPlanning) {
         params.sandbox = "read-only";
@@ -605,7 +610,7 @@ export class CodexSessionRpc {
       }
     }
     if (this.config.workerNotify) {
-      params.dynamicTools = WORKER_TOOLS;
+      params.dynamicTools = codexWorkerTools(this.config.extraTools);
       Object.assign(params, codexWorkerTier(this.config.workerFast));
       params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }

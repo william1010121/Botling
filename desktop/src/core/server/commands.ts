@@ -93,6 +93,7 @@ export type CommandsHost = Readonly<Pick<Core,
   // services
   | "agyInstaller"
   | "doctor"
+  | "corePluginWorld"
   | "skills"
   | "storage"
   | "usage"
@@ -171,6 +172,8 @@ export class CoreCommands {
       }
       case "agy.runtime.check": return agyRuntimeStatus(readSettings(Layout.settings(this.host.options.dataDir)), this.host.options.dataDir);
       case "projects.add": return this.host.addProject(cmd.folder);
+      case "tabs.list": return { tabs: this.host.corePluginWorld.tabs.list(cmd.owner) };
+      case "tabs.bind": return { tab: await this.host.corePluginWorld.tabs.bind(cmd) };
       case "bots.create": {
         const made = this.host.makeBot(cmd.name, cmd.job, { setUp: true });
         if (made.kind === "empty") throw new ContractError("bad_request", "A bot needs a name and a job.");
@@ -300,6 +303,10 @@ export class CoreCommands {
       case "chat.shown": {
         if (cmd.botId) this.host.checkBot(cmd.botId);
         // The main window says what it shows; plugins watching the workspace hear it (kind "current").
+        if (this.host.activated && cmd.botId && cmd.view === "tab" && cmd.tab) {
+          const tab = this.host.plugins.view().mainTabs?.find(view => `${view.plugin}/${view.id}` === cmd.tab);
+          if (tab) this.host.corePluginWorld.tabs.ensure(cmd.botId, { kind: "view", plugin: tab.plugin, view: tab.id });
+        }
         this.shownChat = cmd.botId ? { botId: cmd.botId, view: cmd.view, tab: cmd.tab } : null;
         this.host.checkWorkspaceSoon();
         return { shown: true };

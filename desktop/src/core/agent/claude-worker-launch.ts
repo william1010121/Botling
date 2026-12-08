@@ -1,3 +1,4 @@
+import { tabMcpTools } from "../app-tools/tab-tools";
 // Claude worker agent definitions, role instructions and launch options.
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { readFileSync } from "node:fs";
@@ -113,7 +114,9 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(claudeWorkerModel(options, r, base));
   const config: HeadConfig = {
     ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
-    model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
+    model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),
+    appMcp: { server: CLAUDE_APP_SERVER, tools: [...CLAUDE_WORKER_TOOLS, ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
+    agentGuard: CLAUDE_WORKER_GUARD,
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
     systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null),
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.

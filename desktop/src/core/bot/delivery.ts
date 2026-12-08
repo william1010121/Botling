@@ -94,6 +94,14 @@ export class BotDelivery {
       this.finishTurn(turn, "failed", WORKFLOW_RECOVERY_PAUSED);
       return;
     }
+    if (this.host.headRun.tabRetirementPending) {
+      try { await this.host.headRun.finishTabRetirement(); }
+      catch {
+        this.finishTurn(turn, "failed", "The old tab bot process has not exited. Send again to retry.");
+        return;
+      }
+      if (this.turn !== turn || !turn.open) return;
+    }
     const old = this.head;
     let restarted: { told: string; shown: string } | null = null;
     // The restart waiting was only for plugins, and they came back to what its session has (`restartWaiting`).
@@ -117,9 +125,17 @@ export class BotDelivery {
     if (!given && this.restartPending && old?.running && !this.restartWorkRunning) {
       restarted = this.host.consumeRestart(old);
       this.log("starting its process again before this message");
-      old.finish();
-      const exited = await Promise.race([old.exited.then(() => true), sleep(5_000).then(() => false)]);
-      if (!exited) await old.terminate(1_000);
+      if (this.host.headRun.hasChangedTabTools()) {
+        try { await this.host.headRun.finishTabRetirement(old); }
+        catch {
+          this.finishTurn(turn, "failed", "The old tab bot process has not exited. Send again to retry.");
+          return;
+        }
+      } else {
+        old.finish();
+        const exited = await Promise.race([old.exited.then(() => true), sleep(5_000).then(() => false)]);
+        if (!exited) await old.terminate(1_000);
+      }
       if (this.turn !== turn || !turn.open) return;
     }
     // The one place every new turn passes before it is sent: a head that is still running (a long idle timer, a handed-over or given

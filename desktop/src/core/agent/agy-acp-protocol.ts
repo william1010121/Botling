@@ -1,3 +1,4 @@
+import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { AgyTurnClock, agyPromptRequest } from "../token-speed";
@@ -435,6 +436,12 @@ export class AgyAcpProtocol {
     const chart = this.transport.chartPermission?.(chartTool, raw);
     if (chart !== undefined) {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: chart ? allow.optionId : deny.optionId } } });
+      return;
+    }
+    if (isTabTool(bName)) {
+      // ACP permission opens the bridge route. Core checks the binding and owns the user-facing write grant.
+      const registered = tabMcpTools(this.config.extraTools, this.config.worker === true).some(tool => tool.name === bName);
+      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: registered ? allow.optionId : deny.optionId } } });
       return;
     }
     if (this.acpVersion === "1.5") {

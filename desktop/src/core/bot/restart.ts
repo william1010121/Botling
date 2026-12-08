@@ -246,10 +246,14 @@ export class BotRestart {
 
 
   /** The prompt hash and the last model call head.json kept for this session (the old core wrote them): none for an older file or another session. */
-  savedPromptHash(sessionId: string): { promptHash?: string; lastModelAt?: number } {
+  savedPromptHash(sessionId: string): { promptHash?: string; lastModelAt?: number; tabToolStamp?: string } {
     const saved = this.store.loadHead();
     if (saved?.sessionId !== sessionId) return {};
-    return { ...(saved.promptHash ? { promptHash: saved.promptHash } : {}), ...(saved.lastModelAt !== undefined ? { lastModelAt: saved.lastModelAt } : {}) };
+    return {
+      ...(saved.tabToolStamp ? { tabToolStamp: saved.tabToolStamp } : {}),
+      ...(saved.promptHash ? { promptHash: saved.promptHash } : {}),
+      ...(saved.lastModelAt !== undefined ? { lastModelAt: saved.lastModelAt } : {}),
+    };
   }
 
   /** A hash of the system prompt this head's session would be created with now (engine differences included). */

@@ -94,7 +94,7 @@ export class Core {
   private madeBotOptions?: CoreBotOptions;
   private get coreBotOptions(): CoreBotOptions { return (this.madeBotOptions ??= new CoreBotOptions(this, this.coreBots)); }
   private madePluginWorld?: CorePluginWorld;
-  private get corePluginWorld(): CorePluginWorld { return (this.madePluginWorld ??= new CorePluginWorld(this)); }
+  get corePluginWorld(): CorePluginWorld { return (this.madePluginWorld ??= new CorePluginWorld(this)); }
   private madeSubBots?: CoreSubBots;
   private get coreSubBots(): CoreSubBots { return (this.madeSubBots ??= new CoreSubBots(this)); }
   private madeAgents?: CoreAgents;
@@ -254,6 +254,11 @@ export class Core {
     this.usage = new UsageBook(options.dataDir, undefined, undefined, options.quotaRetriever);
     fine.lap("usage book");
     const loaded = loadProfiles(options.dataDir, { mainBotId: this.mainBotId, maintainerId: this.maintainerId });
+    for (const profile of loaded.profiles) {
+      if (!profile.tab) continue;
+      const row = this.corePluginWorld.tabs.store.list(profile.tab.owner).find(candidate => candidate.id === profile.tab?.tabId);
+      if (row?.bot.mode !== "own" || row.bot.botId !== profile.id) delete profile.tab;
+    }
     fine.lap("load project profiles");
     if (loaded.problem) this.log(`projects: ${loaded.problem}`);
     try {

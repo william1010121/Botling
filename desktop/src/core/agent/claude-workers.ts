@@ -1,3 +1,4 @@
+import { isTabTool, tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Claude's app-managed workers (spec X, now the default): every Claude subagent is a worker of its own, a
 // separate `claude -p` process with its own session, started and steered by the app through the same app tools
 // Codex and Antigravity coordinators use (app_handoff, app_send_message, app_cancel_task). The coordinator's
@@ -53,6 +54,7 @@ export interface ClaudeWorkerHead {
 }
 
 export interface ClaudeWorkersOptions {
+  tabTools?(): TabMcpTool[];
   /** claude-workers.json: imported once into the member's ledger; the journal itself when no core is injected. */
   file: string;
   /** The member's core (Bot: its worker ledger and projections). Absent: a core of its own over `file`. */
@@ -104,7 +106,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its
@@ -192,10 +194,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const base = this.options.base();
     if (!base) throw new Error("Workers cannot start now: this bot's Claude head is unavailable.");
     const config = claudeWorkerLaunch(this.options, r, base, sessionId);
+    const tabInventory = JSON.stringify(tabMcpTools(this.options.tabTools?.(), true));
     const handlers: HeadHandlers = {
       onItem: (item) => this.onItem(r.id, head, item), onExit: (exit) => this.onExit(r.id, head, exit),
       onAppTool: async (name, args) => {
         if (isBotTool(name)) {
+          if (isTabTool(name) && (proc.head !== head || !proc.run || proc.record?.startedBy ||
+              JSON.stringify(tabMcpTools(this.options.tabTools?.(), true)) !== tabInventory)) throw new Error("The worker’s tab tools are no longer current.");
           if (!this.options.browser) throw new Error("That tool is not available here.");
           return this.options.browser(name, args, "worker");
         }

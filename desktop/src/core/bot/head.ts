@@ -1,3 +1,6 @@
+import { runPromise } from "../effect/runtime";
+import { confirmRetiredHead, retireHead } from "./restart";
+import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // BotHead (M7-S51): the process of a bot and its session. Starting the head (`ensureHead`: which CLI, which session, a new one
 // when its prompt changed), what a head starts with (`sessionStart`, `settingsTarget`), taking a new model or effort in place
 // (`canSwitchInPlace`, `switchInPlace`), a new session (`newSession`), the reply line a turn writes (`place`), and sleeping:
@@ -67,8 +70,11 @@ export class BotHead {
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
-    if ((isWorkflowTool(name) || isProjectWorkflowTool(name)) && (this.head !== head || this.turn?.head !== head)) {
+    if ((isWorkflowTool(name) || isProjectWorkflowTool(name) || isTabTool(name) && caller !== "worker") && (this.head !== head || this.turn?.head !== head)) {
       throw new Error("The workflow tool's coordinator turn is no longer active.");
+    }
+    if (isTabTool(name) && (this.head !== head || this.hasChangedTabTools())) {
+      throw new Error("The tab tool inventory changed. Start another turn after the bot reloads it.");
     }
     return this.host.botTool(name, args, caller);
   }
@@ -161,7 +167,7 @@ export class BotHead {
   /** An earlier session goes on as it was (a conversation saved, or the one a lost network cut off): it is resumed, so no wake briefing. */
   sessionResumed(session: string | Readonly<HeadState>) {
     this.session = typeof session === "string"
-      ? { sessionId: session, started: true, ...(this.session.lastModelAt !== undefined ? { lastModelAt: this.session.lastModelAt } : {}) }
+      ? { sessionId: session, started: true, ...this.host.restarts.savedPromptHash(session), ...(this.session.lastModelAt !== undefined ? { lastModelAt: this.session.lastModelAt } : {}) }
       : { ...session };
     this.briefing = false;
   }
@@ -181,6 +187,26 @@ export class BotHead {
   tidyEnd(was = false) { this.tidying = was; }
 
   private planningHead?: AgentHead;
+  private retiringTabHead?: AgentHead;
+
+  hasChangedTabTools(): boolean {
+    return this.options.tabToolStamp?.() !== this.session.tabToolStamp;
+  }
+
+  retiringTabProcess(head: AgentHead): boolean { return this.retiringTabHead === head; }
+
+  get tabRetirementPending(): boolean { return !!this.retiringTabHead; }
+
+  async finishTabRetirement(head?: AgentHead): Promise<void> {
+    const old = this.retiringTabHead ?? head;
+    if (!old) return;
+    const retry = this.retiringTabHead === old;
+    this.retiringTabHead = old;
+    await runPromise(retry ? confirmRetiredHead(old) : retireHead(old));
+    if (old.pid > 0) this.options.ledger.forget(old.pid);
+    this.retiringTabHead = undefined;
+  }
+
 
   /** Release the planner before the first explicit execution turn, retaining provider context where its tools can change. */
   async releaseWorkflowPlanner(turn: Turn): Promise<void> {
@@ -204,6 +230,7 @@ export class BotHead {
       this.options.ledger.forget(this.retiringAcp.pid);
       this.retiringAcp = undefined;
     }
+    if (this.retiringTabHead) throw new Error("The old tab bot process tree is still stopping.");
     if (this.head?.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
     if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
@@ -214,6 +241,21 @@ export class BotHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     this.host.releaseRestart();
     this.loadedPluginStamp = this.options.pluginStamp?.() ?? null;
+    const extraTools = this.options.tabTools?.() ?? [];
+    const tabToolStamp = this.options.tabToolStamp?.();
+    const toolsChanged = tabToolStamp !== this.session.tabToolStamp;
+    const capability = capabilitiesOf(this.engine);
+    if (this.session.started && toolsChanged && !capability.toolInventoryKeepsSession && !this.restartRecovery) {
+      this.owner.appNotice("分頁工具已更新。這則訊息會開啟新對話，舊對話仍可在聊天記錄查看。");
+      if (capability.toolTransport === "dynamicTools") {
+        // Keep the app session key so CodexThreads.save records the replaced provider thread in its lineage.
+        this.briefing = true;
+        this.startedFresh = true;
+      } else {
+        this.newSession();
+        this.startedFresh = true;
+      }
+    }
     const prompts = this.prompts();
     // claude keeps the system prompt a session was created with (--resume ignores a new one): when the app's
     // has changed since (or "Restart bot" asks, or head.json has no hash yet), this is a new session, and its
@@ -246,6 +288,8 @@ export class BotHead {
     this.freshSessionPending = false;
     const resume = this.session.started && !this.briefing;
     if (!resume) this.session.promptHash = this.promptHash();
+    if (tabToolStamp) this.session.tabToolStamp = tabToolStamp;
+    else delete this.session.tabToolStamp;
     const launch = this.options.launch?.() ?? { subagentHourCache: false };
     const start = this.sessionStart(resume, prompts);
     // An app-made worktree: the session starts there; the project's .bot (memory, inbox) stays reachable.
@@ -256,7 +300,7 @@ export class BotHead {
     let head: AgentHead;
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
-      const config = this.options.agyConfig(this.profile, { command: "agy", projectWorkflow,
+      const config = this.options.agyConfig(this.profile, { command: "agy", projectWorkflow, extraTools,
         ...(workflow ? { workflow, workflowPlanning } : {}), cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
         bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
@@ -268,7 +312,7 @@ export class BotHead {
       const config = tree ? { ...base, cwd: tree.cwd, writableRoots: [...new Set([...(base.writableRoots ?? []), ...tree.addDirs])] } : base;
       if (this.restartRecovery && config.resume) {
         const thread = config.threads.thread(config.sessionId);
-        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow }))) {
+        if (!thread || (config.workerInstructions && !config.threads.isManaged(config.sessionId, thread, { projectWorkflow, extraTools, tabToolStamp }))) {
           this.host.restarts.restartResumed();
           this.host.restarts.recoveryEnded();
           this.freshSessionAsked();
@@ -279,7 +323,7 @@ export class BotHead {
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
       this.host.restarts.restartResumed();
-      head = new CodexHead({...config, projectWorkflow, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
+      head = new CodexHead({...config, projectWorkflow, extraTools, tabToolStamp, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
         browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);
@@ -294,7 +338,7 @@ export class BotHead {
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
       const tools = workflow || projectWorkflow ? appTools("claude", { workflow, workflowPlanning, projectWorkflow })
         : CLAUDE_APP_TOOLS;
-      const available = workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name))];
+      const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name))]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
       const intent = workflow && workers && !config.harmless
         ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId, config.cwd) : undefined;

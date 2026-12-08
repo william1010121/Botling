@@ -204,6 +204,8 @@ export interface BotlingApi {
     cli(engine: "claude" | "codex"): Promise<EngineCli | null>;
   };
   /** `ui.expose`'s 1.x name. */
+  tools: { handle(name: string, fn: TabToolHandler): Dispose };
+  tabs: { bot(tabId: string): Promise<string | null> };
   web: { handle(method: string, fn: (params: unknown) => unknown): Dispose };
   /** `ui.notify` (2.x). */
   notify(text: string): void;
@@ -232,6 +234,15 @@ export interface HostPluginSpec {
 }
 
 /** A loaded plugin's registrations, which the host routes to. */
+export interface TabToolContext {
+  tabId: string;
+  botId: string;
+  owner: string;
+  config: Record<string, JSONValue>;
+  caller: "coordinator" | "worker";
+}
+export type TabToolHandler = (args: Record<string, JSONValue>, ctx: TabToolContext) => JSONValue | Promise<JSONValue>;
+
 export interface Loaded {
   spec: HostPluginSpec;
   disposers: Dispose[];
@@ -239,6 +250,7 @@ export interface Loaded {
   afterReply: ((message: Incoming) => unknown)[];
   replyListeners: ((bot: BotInfo, reply: string) => void)[];
   commands: Map<string, (...args: unknown[]) => unknown>;
+  tools?: Map<string, TabToolHandler>;
   web: Map<string, (params: unknown) => unknown>;
   /** The methods in `web` its frames and web part may call (ui.expose); website tools are not. */
   exposed: Set<string>;

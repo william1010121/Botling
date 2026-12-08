@@ -25,7 +25,7 @@ import { readNote } from "../bot-note";
 import { pluginLinkTarget, type PluginLinkTarget } from "../plugin-link";
 import { assetFile, importAssetBytes } from "../note-assets";
 import type { BotInfo, PluginStatusItem, PluginsOptions } from "./types";
-import { SERVER_PART_HELD_NOTICE } from "./snapshot";
+import { materializeSnapshot, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
 import { NotifyParams, NotifyMore, EmitParams, EMIT_MAX, StatusParams } from "./request-params";
 
 /** What these functions use of `Plugins` through `this` (the class has them; its members are not `private` for that). */
@@ -442,4 +442,47 @@ export function notified(this: HostEventsHost, method: string, params: unknown, 
     default:
       world.log(`plugin host: unknown notification ${method.slice(0, 80)}`);
   }
+}
+
+/**
+ * The verified copy of the approved report package at `revision` (`<snapshotRoot>/<revision>`). A package with no program part
+ * gets no copy from `sync`, so it is made here from the library folder, only when that folder hashes to `revision` now; null:
+ * no folder, a different hash, or a copy that does not verify.
+ */
+export function reportSnapshot(this: HostEventsHost, snapshotRoot: string, revision: string): string | null {
+  const name = "botling.report";
+  const dir = join(snapshotRoot, revision);
+  if (this.registry.revisionVerified(name, dir, true, revision)) return dir;
+  const folder = this.registry.plugin(name)?.folder;
+  if (!folder) return null;
+  const snapshot = readPluginSnapshot(folder);
+  if (snapshot.codeHash !== revision) return null;
+  materializeSnapshot(snapshotRoot, revision, snapshot.files);
+  return this.registry.revisionVerified(name, dir, true, revision) ? dir : null;
+}
+
+export function whiteboardRevision(this: HostEventsHost, snapshotRoot: string, hostDir?: string): string | null {
+  const name = "botling.whiteboard";
+  if (!this.loaded(name) || !hostDir) return null;
+  try {
+    const approval = this.options.whiteboardApproval?.();
+    if (!approval || !/^[0-9a-f]{64}$/.test(approval.codeHash)) return null;
+    const revision = approval.codeHash;
+    const dir = join(snapshotRoot, revision);
+    if (hostDir !== dir || !this.registry.revisionVerified(name, dir, true, revision)) return null;
+    const enabled = this.registry.whiteboardInstallGeneration(revision);
+    return enabled === null ? null : JSON.stringify([revision, approval.logId, approval.rowRev, enabled]);
+  } catch { return null; }
+}
+
+
+/** A panel's (or another view's: a main-area tab) web part and settings, for its sandboxed frame. */
+export function panel(this: HostEventsHost, name: string, id: string) {
+  const entry = this.registry.panels().find((candidate) => candidate.plugin.manifest.name === name && candidate.panel.id === id)
+    ?? ofKind(this.registry.contributions(), "view").find((view) => view.plugin === name && view.id === id);
+  const part = entry ? this.registry.webPart(name) : null;
+  if (!entry || !part) throw new ContractError("not_found", `No panel "${id}" of plugin "${name}".`);
+  const settings: Record<string, boolean | number | string | null> = {};
+  for (const [key, value] of Object.entries(part.settings)) settings[key] = value === null || typeof value !== "object" ? value : null;
+  return { title: ("panel" in entry ? entry.panel.title : entry.title).slice(0, 200), source: part.source, settings };
 }

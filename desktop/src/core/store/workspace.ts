@@ -1,3 +1,4 @@
+import { TabReference } from "../../contract/tabs";
 // Where everything sits under the data folder: the same layout as the Swift app's
 // `Workspace.Layout`, so a 1.x folder can be read as it is and 2.0's own folder stays readable by
 // the same code.
@@ -69,6 +70,7 @@ export interface BotProfile {
   /** A sub bot made by /discuss (`discussion.ts`): a throw-away room. The project bot's lists, notes and tidy leave it out; closing it asks whether to delete its files. */
   ephemeral?: boolean;
   workflow?: WorkflowRun;
+  tab?: TabReference;
 }
 
 export function mainProfile(root: string, id = MAIN_BOT_ID): BotProfile {
@@ -88,6 +90,7 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
   }
   if (!problem && !(existsSync(folder) && statSync(folder).isDirectory())) problem = `Its folder ${folder} is not there.`;
   const job = typeof project.job === "string" ? project.job : null;
+  const tab = TabReference.safeParse(project.tab).data;
   const parent = typeof project.parent === "string" && project.parent ? project.parent : null;
   let workflow = parent ? WorkflowRun.safeParse(project.workflow).data : undefined;
   if (Object.hasOwn(project, "workflow") && !workflow) {
@@ -110,6 +113,7 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
     problem,
     ...(typeof project.plugin === "string" ? { plugin: project.plugin } : {}),
     ...(parent ? { parent } : {}),
+    ...(tab && parent === tab.owner ? { tab } : {}),
     ...(parent && typeof project.createdAt === "number" ? { createdAt: project.createdAt } : {}),
     ...(parent && typeof project.handoff === "string" ? { handoff: project.handoff } : {}),
     ...(project.delegation === "onRequest" ? { delegation: "onRequest" as const } : {}),

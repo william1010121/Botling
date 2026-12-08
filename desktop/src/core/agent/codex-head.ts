@@ -4,7 +4,8 @@ import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
-import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, PROJECT_WORKFLOW_COORDINATOR_TOOLS, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
+import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, PROJECT_WORKFLOW_COORDINATOR_TOOLS, managedSignature,
+  type ManagedInventory, type HeadItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,10 +63,11 @@ export class CodexThreads {
     writeFileAtomic(this.file(session), thread);
   }
 
-  isManaged(session: string, thread: string, options: { projectWorkflow?: boolean } = {}): boolean {
+  isManaged(session: string, thread: string, options: ManagedInventory = {}): boolean {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
       if (stamp?.thread !== thread) return false;
+      if (options.extraTools?.length) return stamp.tools === managedSignature(options);
       if (stamp.tools === PROJECT_WORKFLOW_TOOL_SIGNATURE) return options.projectWorkflow === true;
       // The standard inventories are also valid for project bots. Additive tools arrive at the next thread/start.
       return stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE;
@@ -74,9 +76,9 @@ export class CodexThreads {
     }
   }
 
-  markManaged(thread: string, session: string, projectWorkflow = false) {
+  markManaged(thread: string, session: string, projectWorkflow = false, inventory?: ManagedInventory) {
     mkdirSync(this.folder, { recursive: true });
-    writeFileAtomic(this.file(session, ".managed"), JSON.stringify({ thread, tools: projectWorkflow ? PROJECT_WORKFLOW_TOOL_SIGNATURE : MANAGED_TOOL_SIGNATURE }));
+    writeFileAtomic(this.file(session, ".managed"), JSON.stringify({ thread, tools: managedSignature({ ...inventory, projectWorkflow }) }));
   }
 
   workers(session: string): WorkerRecord[] {
@@ -97,7 +99,7 @@ export class CodexThreads {
 // ---------------------------------------------------------------------------------------------
 // The process
 
-export interface CodexHeadConfig {
+export interface CodexHeadConfig extends ManagedInventory {
   /** The bot tools (core/bot-tools.ts: the browser pane, the Note): the coordinator's and its workers'. */
   browser?: BotToolRunner;
   workflow?: boolean;
@@ -184,7 +186,7 @@ export class CodexHead implements HeadAdapter {
       const thread = config.workerNotify ? config.sessionId : config.threads.thread(config.sessionId);
       // Dynamic tools cannot change on resume. Preserve threads with a compatible inventory.
       if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread, {
-        projectWorkflow: config.projectWorkflow,
+        projectWorkflow: config.projectWorkflow, extraTools: config.extraTools, tabToolStamp: config.tabToolStamp,
       }))) resumeThread = thread;
     }
     if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");
@@ -194,6 +196,7 @@ export class CodexHead implements HeadAdapter {
     const recovery = uncertain.length ? monitorUnconfirmed(uncertain.join(", ")) : "";
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
+      extraTools: config.extraTools,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
       workerNotify: config.workerNotify, workflow: config.workflow, workflowPlanning: config.workflowPlanning,
       workflowReviewPending: config.workflowReviewPending, projectWorkflow: config.projectWorkflow,
@@ -327,7 +330,7 @@ export class CodexHead implements HeadAdapter {
           if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
           if (this.config.workerInstructions && output.id !== this.session.config.resumeThread) {
-            this.config.threads.markManaged(output.id, this.config.sessionId, this.config.projectWorkflow);
+            this.config.threads.markManaged(output.id, this.config.sessionId, this.config.projectWorkflow, this.config);
           }
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });
           break;
