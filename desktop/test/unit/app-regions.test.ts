@@ -27,11 +27,18 @@ function fakeClient(): Client & { request: ReturnType<typeof vi.fn> } {
 
 async function mountApp(first: BotView) {
   localStorage.setItem("botling.mainWhiteboard", "0");
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const chat = { botId: first.id, messages: [], running: null, live: [] };
-  let view: WorkspaceView = { ...defaults, ready: true, bots: [first], settings: settingsView({}), plugins: null, chat };
+  let view: WorkspaceView = { ...backingStore.getView(), ready: true, bots: [first], settings: settingsView({}), plugins: null, chat };
   const listeners = new Set<() => void>();
-  const store = { getView: () => view, getChatView: () => view, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+  const store = {
+    getView: () => view,
+    getChatView: () => view,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribeChat: () => () => {},
+    showBoard: () => {},
+    chatPane: () => backingStore.chatPane(),
+  } as unknown as WorkspaceStore;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
