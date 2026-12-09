@@ -135,7 +135,10 @@ interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider,
 const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
 const htmlRenderForm: ToolForm = {
-  description: "Attach self-contained offline HTML or SVG to the current chat reply. Use the chart skill for charts and diagrams. Reuse requestId only to retry the same attachment.",
+  description: "Attach self-contained offline HTML or SVG to the current chat reply. Use the chart skill for charts and diagrams. "
+    + "Use the built-in theme tokens (var(--c1) through var(--c8), var(--fg), var(--grid), etc.) unless the user requests colors. "
+    + "Keep html and body transparent, omit an outer card, and give charts a fixed pixel height and responsive width. "
+    + "Reuse requestId only to retry the same attachment.",
   params: ["requestId", "html", "title"], required: ["requestId", "html", "title"],
 };
 

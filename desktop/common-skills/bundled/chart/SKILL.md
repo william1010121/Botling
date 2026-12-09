@@ -9,8 +9,15 @@ description: Select and produce Botling charts for chat or reports, including st
 
 - 聊天依配方用原生 HTML、CSS 或 inline SVG 畫圖。將資料、樣式和必要的互動程式放在同一份 HTML，圖片可用 data URL。JSON 樣本提供資料欄位、幾何與版面對照。用 `html_render` 附上 `html`、簡短的 `title` 和唯一的 `requestId`。附件會掛到目前的回覆。重試同一份附件時沿用原 `requestId`。
 - 報告將同路徑的 JSON 存為當次報告資產，依配方用 `data-plotly` 或 `data-diagram` 交給報告建置器。
-- 先驗證量值、標籤及其幾何，再檢查 720／356 CSS px。聊天圖使用響應式寬度、自然高度與 `prefers-color-scheme`，並檢查窄欄文字是否仍可讀。報告原圖等比縮小，細字可開啟放大，用滾輪微調並拖曳。原版與放大要分別驗。
+- 先驗證量值、標籤及其幾何，再檢查 720／356 CSS px。聊天圖使用響應式寬度與內建的淺深色 token，並檢查窄欄文字是否仍可讀。報告原圖等比縮小，細字可開啟放大，用滾輪微調並拖曳。原版與放大要分別驗。
 - 需要保留多組線時，先依配方合併同樣式的線，或拆成多張。矩陣使用向量格和明文值。Waffle 選 a102 的方形散點。
+
+## 聊天圖樣式
+
+- 除非使用者指定顏色，系列依序用 `var(--c1)` 到 `var(--c8)`。文字用 `--fg`、`--fg-2`、`--fg-3`，語義色用 `--pos`、`--neg`、`--warn`。內建色會隨聊天主題切換。樣本 JSON 的舊配色只供資料與幾何對照，畫成 HTML 時套用這套色盤。
+- 讓 `html`、`body` 的背景透明，直接畫圖，省去外層卡片。圖區設定固定像素高度，整份附件由標題、圖區與圖例自然撐高，別用 `vh`。SVG 寬度跟著容器，用 ResizeObserver 按 CSS 像素重算座標。避免用 `viewBox` 把整張圖縮小。
+- 標題 15px／650，可用 `.bt-title`。副標 12.5px，可用 `.bt-sub`。線寬 2px，端點用 round。格線只畫水平線，1px `var(--grid)`，基準線用 `var(--axis)`。刻度 11.5px，使用 `var(--fg-3)`。圖例用 HTML 圓點和文字。
+- Tooltip 用 `var(--popover)`、1px `var(--border)`、10px 圓角和柔和陰影。將提示框限制在圖區內，靠近邊緣時換側，避免被 iframe 截斷。
 
 ## 比大小、差距與變化
 

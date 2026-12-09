@@ -250,8 +250,10 @@ window.addEventListener("message", (event) => {
     // A page handed over to says it is painted and its pictures decoded, and how tall it is (0: nothing in it): only a frame behind the shown one waits for it.
     frame.ccbReady?.(message.height);
   } else if (message.ccb === "hover") {
-    // The pointer is over the component: its Board tile (or opened pin) shows its controls.
-    frame.closest(".board-card, .pin-sheet, .float-card")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+    // A sandboxed frame can take the pointer out of the host document’s :hover chain.
+    frame.closest(".board-card, .pin-sheet, .float-card, .chat-html-render")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+  } else if (message.ccb === "html-render-escape") {
+    frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {
     const images = answerImages(message.images);
     const picks = answerPicks((message as { picks?: unknown }).picks);

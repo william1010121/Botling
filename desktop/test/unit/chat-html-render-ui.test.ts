@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
 
@@ -8,7 +8,6 @@ const ref = { id: "1".repeat(64), title: "Sales" };
 
 afterEach(() => {
   document.body.replaceChildren();
-  vi.unstubAllGlobals();
 });
 
 function mount(messageId = "reply") {
@@ -18,7 +17,7 @@ function mount(messageId = "reply") {
 }
 
 it("keeps the measured height on remount, with a skeleton until the document resolves", async () => {
-  const read = vi.fn().mockResolvedValue("PCFkb2N0eXBlIGh0bWw+");
+  const read = async () => "PCFkb2N0eXBlIGh0bWw+";
   setHtmlRenderCard(HTML_RENDER_COMPONENT, HTML_RENDER_INFO, read);
   const first = mount();
   expect(first.querySelector(".md-plot-skeleton")).not.toBeNull();
@@ -42,13 +41,19 @@ it("adds an icon toolbar in the host and closes the enlarged document on Escape"
   window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "size", height: 287 } }));
   await Promise.resolve();
 
+  const hover = (on: boolean) => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "hover", on } }));
+  };
+  hover(true);
+  expect(card.classList.contains("hovered")).toBe(true);
+  hover(false);
+  expect(card.classList.contains("hovered")).toBe(false);
   const button = card.querySelector<HTMLButtonElement>(":scope > .md-plot-actions button")!;
-  expect(button?.querySelector("svg")).not.toBeNull();
+  expect(button.querySelector("svg")).not.toBeNull();
   expect(button.title).toBe(button.getAttribute("aria-label"));
 
   // jsdom has a dialog element but no native top-layer or Escape-to-cancel implementation.
   const dialog = HTMLDialogElement.prototype;
-  vi.stubGlobal("HTMLDialogElement", HTMLDialogElement);
   Object.defineProperties(dialog, {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event("close")); } },
@@ -58,7 +63,12 @@ it("adds an icon toolbar in the host and closes the enlarged document on Escape"
     const opened = document.querySelector("dialog[open]")!;
     expect(opened.getAttribute("aria-label")).toBe(ref.title);
     expect(opened.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
-    opened.dispatchEvent(new Event("cancel", { cancelable: true }));
+    const sendEscape = (source: Window | null) => {
+      window.dispatchEvent(new MessageEvent("message", { source, data: { ccb: "html-render-escape" } }));
+    };
+    sendEscape(frame.contentWindow);
+    expect(document.querySelector("dialog[open]")).toBe(opened);
+    sendEscape(opened.querySelector("iframe")!.contentWindow);
     expect(document.querySelector("dialog")).toBeNull();
     expect(card.querySelector("iframe")).toBe(frame);
   } finally {

@@ -8,9 +8,16 @@ description: Select and produce Botling charts for Pilot Chat and Thread, includ
 以問題選圖，或直接按使用者指定的圖名或 ID 定位。只開啟選定的配方及其中指明的樣本。資料不足時釐清欄位和單位。沿用使用者資料，標明估算及缺值。
 
 - 依配方用原生 HTML、CSS 或 inline SVG 畫圖。互動用 inline script，圖片可用 data URL。資料、樣式與程式都放在同一份 HTML，避免依賴 CDN、系統檔案或外部請求。樣本 JSON 提供資料欄位、幾何與版面對照。
-- 先驗證量值、標籤及其幾何。對同一份 HTML 呼叫 `html_preview`，分別傳入 `width: 720, theme: "light"` 和 `width: 356, theme: "dark"`。讀 PNG、`height`、`screenshotHeight`、`console` 與 `pageErrors`，修正截斷、重疊、溢出或載入錯誤。若實際欄寬更窄，也以該欄寬驗圖。讓內容按自然高度排版，以 CSS 的 `prefers-color-scheme` 配合淺深色。
+- 先驗證量值、標籤及其幾何。對同一份 HTML 呼叫 `html_preview`，分別傳入 `width: 720, theme: "light"` 和 `width: 356, theme: "dark"`。讀 PNG、`height`、`screenshotHeight`、`console` 與 `pageErrors`，修正截斷、重疊、溢出或載入錯誤。若實際欄寬更窄，也以該欄寬驗圖。確認內建 token 在淺深色都可讀。
 - 文字縮小後以可讀為準。若圖內提供放大、拖曳或其他互動，分別檢查原始與放大狀態。多組折線先依配方合併同樣式的線或拆成多張。矩陣使用向量格和明文值。Waffle 選 a102 的方形散點。
 - 驗圖後把同一份 HTML 連同簡短的 `title` 和唯一的 `requestId` 傳給 `html_render`。附件會掛到目前的 Pilot Chat 或 Thread 回合。重試同一份附件沿用原 `requestId`。在回覆補上需要傳達的結論與資料來源。
+
+## 聊天圖樣式
+
+- 除非使用者指定顏色，系列依序用 `var(--c1)` 到 `var(--c8)`。文字用 `--fg`、`--fg-2`、`--fg-3`，語義色用 `--pos`、`--neg`、`--warn`。內建色會隨聊天主題切換。樣本 JSON 的舊配色只供資料與幾何對照，畫成 HTML 時套用這套色盤。
+- 讓 `html`、`body` 的背景透明，直接畫圖，省去外層卡片。圖區設定固定像素高度，整份附件由標題、圖區與圖例自然撐高，別用 `vh`。SVG 寬度跟著容器，用 ResizeObserver 按 CSS 像素重算座標。避免用 `viewBox` 把整張圖縮小。
+- 標題 15px／650，可用 `.bt-title`。副標 12.5px，可用 `.bt-sub`。線寬 2px，端點用 round。格線只畫水平線，1px `var(--grid)`，基準線用 `var(--axis)`。刻度 11.5px，使用 `var(--fg-3)`。圖例用 HTML 圓點和文字。
+- Tooltip 用 `var(--popover)`、1px `var(--border)`、10px 圓角和柔和陰影。將提示框限制在圖區內，靠近邊緣時換側，避免被 iframe 截斷。
 
 ## 比大小、差距與變化
 

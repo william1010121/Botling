@@ -73,13 +73,17 @@ export function isChatHtmlBase64(value: unknown): value is string {
 
 /**
  * The card (a component template; the chat wraps it with the `ccb` runtime, whose listener answers only its parent). Built with
- * the DOM only. `ccb.data` is `{title, html?}`: `html` the document as base64 of its UTF-8.
+ * the DOM only. `ccb.data` supplies the title, base64 document and whether Esc should close the enlarged view.
  */
+// Insert the close shortcut inside enlarged documents, including saved documents without a keyboard listener.
+const escapeScript = "<script>addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing)"
+  + "parent.postMessage({type:'botling-html-escape'},'*')},true)</script>";
+const escapeScriptLiteral = JSON.stringify(escapeScript).replace(/<\//g, "<\\/");
 const TEMPLATE = [
   "<style>",
   // The generic component page defaults to dark. Match the chat before compositing a transparent chart.
   ":root{color-scheme:light dark}body{color:CanvasText}",
-  ".hr-frame{display:block;width:100%;height:160px;border:0;margin:0;background:transparent}",
+  ".hr-frame{display:block;width:100%;height:0;border:0;margin:0;background:transparent}",
   ".hr-note{display:flex;align-items:center;gap:6px;margin:0;padding:10px 12px;font-size:12.5px;opacity:.72}",
   ".hr-note svg{flex:none}",
   ".hr-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
@@ -133,11 +137,23 @@ const TEMPLATE = [
   "  window.addEventListener('message', (event) => {",
   "    if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== 'null') return;",
   "    const message = event.data;",
+  "    if (data.expanded && message?.type === 'botling-html-escape') {",
+  "      parent.postMessage({ ccb: 'html-render-escape' }, '*');",
+  "      return;",
+  "    }",
   "    if (!message || message.type !== 'botling-html-height') return;",
   "    const height = message.height;",
   "    if (!Number.isSafeInteger(height) || height < 0) return;",
   "    frame.style.height = Math.max(1, Math.min(height, MAX)) + 'px';",
   "  });",
+  // Older documents may not send a measurement. Let their first posted size arrive before showing the fallback.
+  "  frame.addEventListener('load', () => requestAnimationFrame(() => {",
+  "    if (!frame.style.height) frame.style.height = '160px';",
+  "  }), { once: true });",
+  "  if (data.expanded) {",
+  "    const head = new RegExp(" + JSON.stringify(HEAD_POLICY.source) + ").exec(html);",
+  "    if (head) html = html.slice(0, head[0].length) + " + escapeScriptLiteral + " + html.slice(head[0].length);",
+  "  }",
   "  frame.srcdoc = html;",
   "  box.replaceChildren(frame);",
   "})();",

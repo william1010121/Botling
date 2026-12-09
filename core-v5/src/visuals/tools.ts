@@ -23,7 +23,9 @@ export function visualTools(db: Database, preview: HtmlPreview, changed: (projec
       })],
     ['html_render', defineTool(
       'Attach offline HTML/SVG to the current Pilot Chat or Thread turn. ' +
-      'Reuse requestId only to retry the same attachment.',
+      'Use the chart skill for charts and diagrams. Use built-in theme tokens (var(--c1) through var(--c8), var(--fg), ' +
+      'var(--grid), etc.) unless the user requests colors. Keep html and body transparent, omit an outer card, and give ' +
+      'charts a fixed pixel height and responsive width. Reuse requestId only to retry the same attachment.',
       thread ? ['worker'] : ['coordinator'],
       z.strictObject({ requestId: identifier, html: htmlInput, title: z.string().trim().min(1).max(120) }),
       ({ requestId, title, html }, context, live) => {

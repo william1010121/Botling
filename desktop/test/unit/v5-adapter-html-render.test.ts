@@ -4,7 +4,7 @@
 // puts the document in an `allow-scripts`-only frame whose height and look it alone controls. A fake Core v5 and a
 // hand-driven clock; every envelope that leaves is checked with the renderer's own schemas. Nothing opens a window.
 import { createRequire } from "node:module";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EventEnvelope, MessageView, PROTOCOL_VERSION, ResponseEnvelope, type Command, type ComponentInfoView, type Event } from "../../src/contract";
 import type { PilotHtmlRender, PilotInput, PilotMessage, PilotProject, PilotResult, PilotSnapshot } from "../../src/contract/pilot";
 import type { Clock } from "../../src/fe-link/link-types";
@@ -517,9 +517,8 @@ describe("the html_render card", () => {
     expect(frame.hasAttribute("title")).toBe(false);
     expect(frame.hasAttribute("src")).toBe(false);
     expect(frame.getAttribute("srcdoc")).toBe(doc);
-    // 160 px until the document says its height (the card's style; nothing inline yet).
+    // The inner frame takes no space until its first measurement or the legacy load fallback.
     expect(frame.style.height).toBe("");
-    expect(HTML_RENDER_INFO.template).toContain("height:160px");
     // The card page's own policy, which the frame inherits besides the document's: no network, no other frames, no workers.
     expect(COMPONENT_CSP.split("; ")).toEqual(expect.arrayContaining(["default-src 'none'", "connect-src 'none'", "child-src 'none'", "worker-src 'none'", "form-action 'none'"]));
     expect(offlineDocument(Buffer.from(frame.getAttribute("srcdoc")!))).not.toBeNull();
@@ -553,6 +552,29 @@ describe("the html_render card", () => {
     // Its own window back, which jsdom's close() closes.
     delete (frame as { contentWindow?: unknown }).contentWindow;
     window.close();
+  });
+
+  it("relays Escape only from the enlarged attachment and adds its listener after the offline policy", () => {
+    for (const expanded of [false, true]) {
+      const { document, window } = runCard({ ...card(DOC_A), expanded });
+      const frame = document.querySelector("iframe")!;
+      const html = frame.srcdoc;
+      expect(offlineDocument(Buffer.from(html))).not.toBeNull();
+      if (expanded) expect(html.indexOf("botling-html-escape")).toBeGreaterThan(html.indexOf("Content-Security-Policy"));
+      else expect(html).toBe(DOC_A);
+
+      const relay = vi.spyOn(window, "postMessage");
+      const send = (source: Window | null) => window.dispatchEvent(new window.MessageEvent("message", {
+        source, origin: "null", data: { type: "botling-html-escape" },
+      }));
+      send(window);
+      expect(relay).not.toHaveBeenCalled();
+      send(frame.contentWindow);
+      if (expanded) expect(relay).toHaveBeenCalledExactlyOnceWith({ ccb: "html-render-escape" }, "*");
+      else expect(relay).not.toHaveBeenCalled();
+      relay.mockRestore();
+      window.close();
+    }
   });
 
   it("follows the chat's light and dark look", () => {
