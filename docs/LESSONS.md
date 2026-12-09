@@ -563,7 +563,7 @@ Three kinds of mistakes, one category per evidence line:
   handoff, and told workers without inline blocks to use them; a worker brief hard-wired `where.mjs` for workers that
   run in other projects, which wasted a turn.
 - Tags: test
-- Status: open · days 3 of 3 (2026-11-16, 2026-11-18, 2026-12-10)
+- Status: proposed → CS-18 (days 3 of 3: 2026-11-16, 2026-11-18, 2026-12-10)
 - Evidence:
   - 2026-11-16 | rework | (no review file; chat of 11-16 02:24) the saved-tokens brief told workers to use `where.mjs`, which does not exist in other projects; sent back | (no hash in the chat)
   - 2026-11-18 | rework | (no review file; commit messages) the prompts said what each engine can do: agy handoff is agy only, Codex main has no file tools, Maintainer's editor call per transport, the report page rule names no inline blocks | fix `c5b24cd3`, `1f4f6e33`, `977be72b`, merge `9bbb7cef`, `5b0489c0`

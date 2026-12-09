@@ -83,6 +83,10 @@ Check: For a changed UI output, name the surface that delivers it and verify the
 Why: A build step read an inlined image by path after a `realpath` containment check, so the file read could differ from the one checked, and a folder or FIFO named like an image threw or blocked the build (2026-11-30, `bab05cab9`). The Core v5 plugins bridge read plugin manifests with `JSON.parse(readFileSync(path))` after a path check, and a review asked for a real-folder check and `O_NOFOLLOW` (2026-12-06, `17e5e6335`). The v3 web file route opened a FIFO without `O_NONBLOCK` and did not re-check the folders on the way after the open (2026-12-07, `4baf9846e`).
 Check: For a changed read of a file under a folder another party can change (a plugin folder, an inlined asset), the reviewer confirms these results, whatever way the code gets them: the bytes come from one file descriptor, not from the path a second time; that descriptor is shown to be a regular file, within the size cap, and the very node (dev:ino) that was checked inside the root; a link or a swapped folder on the way that leads outside the root, or that makes the read node differ from the checked one, is refused (a link that stays inside the root may be refused or followed); and opening a FIFO or a folder under the file's name does not block and is refused. A test supplies a symlink that leads outside the root, a folder and a FIFO under the file's name and expects a refusal without blocking. A different, equally strong way of getting these results (for example a descriptor-relative open) is accepted. A `readFileSync(path)` after a check of the same path is a finding. The three commits in Why each fixed a part of this, none all of it. Writes, uploads and caches are not covered by this rule; they stay under L-002 until three days of evidence show the same mistake there.
 
+## CS-18 · A prompt or brief sentence that names a tool, script, block kind or ability reaches only recipients that have it, or is conditional on having it   (from L-023, proposed 2026-12-10)
+Why: A worker brief told workers in other projects to run `where.mjs`, which only this repo has (2026-11-16). Bot prompts told engines about abilities they did not have: file tools for Codex main, an Antigravity-only handoff, inline blocks for workers without them (2026-11-18). The shared prompt told every coordinator to draw with `html_render`, which some heads do not get (2026-12-10, `420fe8255`).
+Check: For an added or changed sentence of this kind, the reviewer lists who receives it (engine, head or worker kind, restricted heads, projects without the repo's scripts). Where a recipient lacks the ability, a test renders that recipient's text and asserts the sentence is absent, or the sentence itself says "when X is available". The reviewer reads the sentence or that test.
+
 Format of a rule:
 
 ```markdown
@@ -298,6 +302,7 @@ never fails, so it is not counted as a check.
 | CS-12 refuse when an authorizing input is missing | reviewer reads the test | [review] |
 | CS-13 test pending report delivery | reviewer reads the test | [review] |
 | CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | [review] |
+| CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
