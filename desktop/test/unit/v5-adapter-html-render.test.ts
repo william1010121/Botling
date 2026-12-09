@@ -554,6 +554,26 @@ describe("the html_render card", () => {
     window.close();
   });
 
+  it.each([false, true])("uses the legacy fallback only when no height arrived (measured: %s)", measured => {
+    const { document, window } = runCard(card(DOC_A));
+    try {
+      const frame = document.querySelector("iframe")!;
+      const timer = vi.spyOn(window, "setTimeout");
+      frame.dispatchEvent(new window.Event("load"));
+      expect(frame.style.height).toBe("");
+      const [fallback] = timer.mock.calls[0]!;
+      expect(typeof fallback).toBe("function");
+      if (typeof fallback !== "function") throw new Error("missing fallback");
+      if (measured) window.dispatchEvent(new window.MessageEvent("message", {
+        source: frame.contentWindow, origin: "null", data: { type: "botling-html-height", height: 300 },
+      }));
+      fallback();
+      expect(frame.style.height).toBe(measured ? "300px" : "160px");
+    } finally {
+      window.close();
+    }
+  });
+
   it("relays Escape only from the enlarged attachment and adds its listener after the offline policy", () => {
     for (const expanded of [false, true]) {
       const { document, window } = runCard({ ...card(DOC_A), expanded });

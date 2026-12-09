@@ -146,10 +146,12 @@ const TEMPLATE = [
   "    if (!Number.isSafeInteger(height) || height < 0) return;",
   "    frame.style.height = Math.max(1, Math.min(height, MAX)) + 'px';",
   "  });",
-  // Older documents may not send a measurement. Let their first posted size arrive before showing the fallback.
-  "  frame.addEventListener('load', () => requestAnimationFrame(() => {",
-  "    if (!frame.style.height) frame.style.height = '160px';",
-  "  }), { once: true });",
+  // Give the sandboxed child's queued height message time to cross the frame boundary.
+  // A fallback shown on the next paint can displace the loading skeleton before the measured height arrives.
+  "  frame.addEventListener('load', () => {",
+  "    if (frame.style.height) return;",
+  "    setTimeout(() => { if (!frame.style.height) frame.style.height = '160px'; }, 250);",
+  "  }, { once: true });",
   "  if (data.expanded) {",
   "    const head = new RegExp(" + JSON.stringify(HEAD_POLICY.source) + ").exec(html);",
   "    if (head) html = html.slice(0, head[0].length) + " + escapeScriptLiteral + " + html.slice(head[0].length);",
