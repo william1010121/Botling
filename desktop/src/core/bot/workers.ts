@@ -22,6 +22,7 @@ import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCall
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
+import { deliverCallInFollowUp, stopCallInWorker } from "./call-in-delivery";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
 import { ENGINES, isEngine, type Engine } from "../heads";
@@ -460,7 +461,7 @@ export class BotWorkers {
   /** A Claude worker's run ended: its report goes to this head as the app's message (waking it, or queued behind its turn). */
   workerReport(text: string, workerId?: string): boolean {
     if (this.shuttingDown || this.problem || this.profile.problem) return false;
-    try { this.relayIfCallInWork((this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(workerId) }), workerId, "report"); return true; }
+    try { (this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(workerId), callInReport: workerId }); return true; }
     catch (error) { this.log(`claude worker report not delivered: ${(error as Error).message}`); return false; }
   }
 
@@ -475,26 +476,21 @@ export class BotWorkers {
   /** A worker just started: in a call-in turn (a bot's @ or the user's), its news is to go back to that chat. */
   linkCallInWork(workerId: string) {
     const turn = this.turn ?? this.owner.turn;
-    if (!turn?.open || !turn.callIn || !turn.callInAsked) return;
+    if (!turn?.open) return;
+    if (turn.relayTo) this.callInWork.continues(workerId, turn.relayTo);
+    if (!turn.callIn || !turn.callInAsked) return;
     this.callInWork.link(workerId, turn.id, turn.callIn, turn.callInAsked, turn.callInBy);
-    turn.callInDelegated = true;
+    if (!turn.callInBy) turn.callInDelegated = true;
   }
 
   /** `turn` may answer the open @ on a worker's report or question. */
   relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"]) {
-    const relay = this.callInWork.relay(workerId, news);
-    if (relay && turn.open && turn.origin !== "tidy") turn.relayTo = relay;
+    if (turn.open && turn.origin !== "tidy") turn.relayTo = this.callInWork.attach(workerId, news, turn.id);
   }
 
   relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) {
     const relay = turn.relayTo;
-    if (!relay) return;
-    try {
-      const visible = !!(record?.text.trim() || record?.choices?.length || record?.questions?.length || record?.displays?.length);
-      const told = this.callInWork.followUp(relay, { status: status === "done" ? "done" : status === "stopped" ? "stopped" : "failed", visible, error });
-      if (told?.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by);
-      else if (told?.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by);
-    } catch (error) { this.log(`call-in follow-up failed: ${(error as Error).message}`); }
+    if (relay && (!this.shuttingDown || relay.by)) deliverCallInFollowUp(this.owner, relay, status, record, error);
   }
 
   /** A note from an owned worker: shown locally and given to the head; only a question can answer the @. */
@@ -505,7 +501,7 @@ export class BotWorkers {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
       const turn = bot.deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) });
-      if (note.kind === "question") this.relayIfCallInWork(turn, note.id, "note");
+      if (this.callInWork.relay(note.id, "note")?.by) this.relayIfCallInWork(turn, note.id, "note");
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
   }
@@ -760,6 +756,7 @@ export class BotWorkers {
         if (this.subagents.text(item.parent, item.text)) this.host.subagentChanged(this.subagents.get(item.parent), true);
         return true;
       case "subagentUser":
+        if (item.from === "coordinator" && this.turn?.relayTo) this.callInWork.continues(item.parent, this.turn.relayTo);
         if (this.subagents.said(item.parent, item.text, item.from)) this.host.subagentChanged(this.subagents.get(item.parent), true);
         return true;
       case "subagentStarted":
@@ -767,7 +764,7 @@ export class BotWorkers {
         if (this.subagents.started(item, undefined, isWorkerType(item.type) ? this.jobOfTurn() : undefined)) this.host.subagentChanged(this.subagents.get(item.id));
         if (item.background) this.addBackgroundTask(this.subagents.get(item.id)?.id ?? item.id, "agent", item.description);
         // A worker started for a bot's @: its news goes back to that bot (`callInWork`).
-        if (isWorkerType(item.type)) this.linkCallInWork(item.id);
+        if (isWorkerType(item.type) && (item.type !== "ccb-core:component-editor" || item.background)) this.linkCallInWork(item.id);
         // A worker for handed-over work: its report carries the hand-back.
         if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
           this.managedTaskHandoffs.set(item.id, this.turn.handoffId);
@@ -777,6 +774,8 @@ export class BotWorkers {
         const known = this.subagents.get(item.id)?.id ?? this.subagents.list.find(child=>child.agentID===item.id)?.id;
         // A worker's chip is its ledger's (`projectWorker`); other background work ends here.
         if (!isWorkerType((known ? this.subagents.get(known) : undefined)?.type)) this.endBackground(known ?? item.id, item.status, item.summary);
+        if (item.status === "stopped" && !this.shuttingDown && this.workerViews.get(item.id)?.report.state !== "pending")
+          stopCallInWorker(this.owner, item.id);
         const ended = this.subagents.ended(item);
         // A notification says more than the error, so a failed one counts if any line is it.
         if (known && (item.status.toLowerCase() === "failed" || item.status.toLowerCase() === "error" || this.cutOffByNetwork.has(known) || isConnectionError(item.summary ?? ""))) {

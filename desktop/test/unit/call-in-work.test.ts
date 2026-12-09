@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CALL_IN_WORK_MS, CallInWorkBook, followUpOf, type CallInWork } from "../../src/core/call-in-work";
 
 function book(start = 1_000, initial?: unknown) {
@@ -35,24 +35,43 @@ describe("call-in work follow-up route", () => {
     expect(b.make().relay("w1", "report")).toBeUndefined();
   });
 
-  it("consumes every worker route for the request and ignores a queued result after reopening", () => {
+  it("waits for all workers and retries posting before consuming the route", () => {
     const b = book();
     const first = b.make();
     first.link("w1", "request", "caller", "asked");
     first.link("w2", "request", "caller", "asked");
+    const a = first.attach("w1", "report", "turn1")!;
+    expect(first.attach("w1", "report", "duplicate")).toBeUndefined();
+    const queued = first.attach("w2", "report", "turn2")!;
     const restarted = b.make();
-    const a = restarted.relay("w1", "report")!;
-    const queued = restarted.relay("w2", "report")!;
-    expect(restarted.followUp(a, { status: "stopped", visible: false })).toEqual({ kind: "noReply", why: "its turn was stopped" });
-    expect(restarted.followUp(a, { status: "done", visible: true })).toBeNull();
-    expect(restarted.followUp(queued, { status: "done", visible: true })).toBeNull();
-    const opened = b.make();
-    expect(opened.relay("w1", "report")).toBeUndefined();
-    expect(opened.relay("w2", "report")).toBeUndefined();
+    expect(restarted.pendingReports()).toEqual([a, queued]);
+    const delivered = vi.fn(() => false);
+    const end = { status: "done", visible: true } as const;
+    restarted.followUp(a, end, delivered);
+    restarted.followUp(a, end, delivered);
+    expect(delivered).not.toHaveBeenCalled();
+    restarted.followUp(queued, end, delivered);
+    expect(delivered).toHaveBeenCalledTimes(1);
+    expect(b.make().pendingReports()).toEqual([queued]);
+    delivered.mockReturnValue(true);
+    restarted.followUp(queued, end, delivered);
+    expect(delivered).toHaveBeenCalledTimes(2);
+    expect(b.make().pendingReports()).toEqual([]);
 
-    opened.link("w1", "next-request", "caller", "new question");
-    expect(opened.followUp(a, { status: "done", visible: true })).toBeNull();
-    expect(opened.followUp(opened.relay("w1", "report")!, { status: "done", visible: true })).toEqual({ kind: "reply" });
+    restarted.link("w2", "next-request", "caller", "new question");
+    restarted.followUp(queued, end, delivered);
+    expect(delivered).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps copying user-initiated replies, including routes persisted before request IDs", () => {
+    const b = book(1_000, { w1: { caller: "caller", asked: "asked", until: 2_000, by: "user" } });
+    const opened = b.make();
+    const deliver = vi.fn(() => true);
+    for (const news of ["note", "report", "report"] as const) {
+      opened.followUp(opened.attach("w1", news, "turn")!, { status: "done", visible: true }, deliver);
+    }
+    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(b.make().pendingReports()).toEqual([]);
   });
 
   it("does not revive an older saved route with no one-time request identity", () => {

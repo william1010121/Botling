@@ -1,3 +1,4 @@
+import { recoverCallInReports } from "./bot/call-in-delivery";
 import { setBrowserBridge } from "./browser-tools";
 import { configureNotes, noteService, setNoteBots } from "./note-tools";
 import { ROUTINE_TICK_MS } from "./routines";
@@ -408,6 +409,7 @@ export class Core {
       this.log(String(error));
       this.mainBot()?.appNotice("Restart continuation could not be read. The checkpoint is preserved; no recovery prompt was sent. Reconcile it before retrying.");
     }
+    for (const bot of this.bots.values()) recoverCallInReports(bot);
     marks.lap("restart recovery");
     try { retirePipelines(this.options.dataDir, this.bots); } catch { this.log("Could not retire the pipeline ledger. It will be retried on next startup."); }
     // After restart recovery: the registry again, and what it found told (moves cut short finish their notices).

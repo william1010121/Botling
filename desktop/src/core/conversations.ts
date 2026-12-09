@@ -526,11 +526,12 @@ export class Conversations {
    * The user's @ (`by: "user"`): posted there only, where the user asked; that chat's bot did not ask, so it is not woken,
    * and the copy's card is the called bot's to hear (`callInBy`, Core.answerRelayedCopy).
    */
-  callInFollowUp(callerId: string, callee: Bot, asked: string, record: ChatRecord, by?: "user") {
+  callInFollowUp(callerId: string, callee: Bot, asked: string, record: ChatRecord, by?: "user", replyId?: string) {
     const chat = this.deps.bot(callerId);
-    if (!chat || chat === callee || !asked || !(record.text.trim() || record.choices?.length || record.questions?.length || record.displays?.length)) return;
+    if (!chat || chat === callee || chat.readOnly || !asked || !(record.text.trim() || record.choices?.length || record.questions?.length || record.displays?.length)) return false;
+    if (replyId && chat.line(replyId)) return true;
     const member = { id: callee.id, name: this.speakerName(callee.id) ?? callee.profile.name };
-    const line: ChatRecord = { id: newId(), role: "bot", text: record.text, date: toSwiftDate(), sourceID: member.id };
+    const line: ChatRecord = { id: replyId ?? newId(), role: "bot", text: record.text, date: toSwiftDate(), sourceID: member.id };
     if (record.engine) line.engine = record.engine;
     if (record.choices) line.choices = record.choices;
     if (record.questions) line.questions = record.questions;
@@ -539,24 +540,32 @@ export class Conversations {
     if (record.choices?.length || record.questions?.length) line.sourceMessageID = record.id;
     if (by) line.callInBy = by;
     chat.post(line);
-    if (by) return;
-    this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
-    chat.appMessage(botFollowUpNote({ callee: member.name, question: asked, news: record.text, choices: record.choices?.map((choice) => choice.label)
-      ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }));
+    if (!by) {
+      this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
+      chat.appMessage(botFollowUpNote({ callee: member.name, question: asked,
+        news: record.text.trim() || "(the result is a card in your chat)", choices: record.choices?.map((choice) => choice.label)
+          ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }));
+    }
+    return true;
   }
 
   /**
    * `callee`'s turn on the report of a worker it started for `callerId`'s bot's @ ended without a reply (`why`):
    * the chat says so and its bot is woken with it, so it never waits on news that is not coming.
    */
-  callInFollowUpMissed(callerId: string, callee: Bot, asked: string, why: string, by?: "user") {
+  callInFollowUpMissed(callerId: string, callee: Bot, asked: string, why: string, by?: "user", replyId?: string) {
     const chat = this.deps.bot(callerId);
-    if (!chat || chat === callee || !asked) return;
+    if (!chat || chat === callee || chat.readOnly || !asked) return false;
+    if (replyId && chat.line(replyId)) return true;
     const name = this.speakerName(callee.id) ?? callee.profile.name;
-    chat.appNotice(`${name}'s worker for your @ ended, but ${name} sent no answer on it (${why}).`);
-    if (by) return;
-    this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
-    chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
+    const text = `${name}'s worker for your @ ended, but ${name} sent no answer on it (${why}).`;
+    if (replyId) chat.post({ id: replyId, role: "notice", text, date: toSwiftDate() });
+    else chat.appNotice(text);
+    if (!by) {
+      this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
+      chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
+    }
+    return true;
   }
 
   /** Who answers in `chatId` now (null: nobody); `guest`, the bot that starts or stops answering there, is drawn again too. */

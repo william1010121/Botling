@@ -29,7 +29,7 @@ import { appendFeedback, FEEDBACK_NO_WORDS } from "../feedback";
 import { archiveEntry } from "../briefing";
 import { fileURLToPath } from "node:url";
 import { readSettings, settingsView } from "../settings";
-import { MemoryFiles } from "../projects";
+import { botName, MemoryFiles } from "../projects";
 import { type Command, type ResultOf } from "../../contract";
 import { Bot } from "../bot";
 import { Layout } from "../store/workspace";
@@ -232,7 +232,9 @@ export class CoreWatch {
     const index = lines.findIndex((line) => line.id === messageId);
     if (!developer || index < 0) return false;
     const message = lines[index]!;
-    const around = lines.slice(Math.max(0, index - 12), index + 1).flatMap((line) => archiveEntry(line) ?? []).join("\n");
+    const around = lines.slice(Math.max(0, index - 12), index + 1).flatMap((line) => archiveEntry(line, {
+      speakerName: (id) => botName(this.host.bot(id)?.profile.name ?? "") || null,
+    }) ?? []).join("\n");
     const steps = message.steps ? "\n\nWhat it did on the way: " + (message.steps as { title?: string }[]).map((step) => step.title ?? "").join(" → ") : "";
     const words = text.trim();
     const pictures: string[] = [];

@@ -377,6 +377,8 @@ export class HeadEvents {
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
+          this.progress.holdCallIn(turn.relayTo);
+          turn.relayTo = undefined;
           this.recordOutage({ turnFailed: true });
           this.finishTurn(turn, "failed", lostText(item.error || item.text));
           this.bumpUnread();
@@ -508,11 +510,12 @@ export class HeadEvents {
       // <show id="tests"> updates that card in place; a reply that is only that shows no line of its own.
       if (record.displays?.some((display) => (display as Display).id) && !record.workerCards?.length && !record.htmlRenders?.length) {
         record.text = text;
+        const displays = record.displays;
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
-          this.relayFollowUp(turn, status, null, error);
+          if (turn.relayTo && !turn.relayTo.by) this.relayFollowUp(turn, status, { ...record, displays }, error);
           this.afterTurn();
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
@@ -590,6 +593,7 @@ export class HeadEvents {
     this.clearIdle();
     this.turns.ignoreNone();
     // Paused work went with the process (1.x drops `pausedWork` when the process exits).
+    const pausedRelay = this.host.turns.paused?.relayTo;
     this.turns.endPause();
     this.turns.forgetSent();
     for (const [id, approval] of [...this.approvals]) if (approval.head === head) this.settle(id, NO_LONGER_NEEDED, false);
@@ -614,6 +618,12 @@ export class HeadEvents {
         return;
       }
       if (workflowCrash) this.workflowCrashed();
+      if (lostToNetwork) {
+        this.progress.holdCallIn(turn.relayTo ?? pausedRelay);
+        turn.relayTo = undefined;
+      } else if (pausedRelay && !pausedRelay.by) {
+        this.relayFollowUp({ ...turn, relayTo: pausedRelay }, "failed", null, "the app could not resume its report turn");
+      }
       this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }

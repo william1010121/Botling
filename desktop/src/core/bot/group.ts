@@ -18,8 +18,8 @@ import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart"
->> & { ids?: PresetTurnIds };
+  "conducted" | "handoffId" | "about" | "briefed" | "relayTo" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart"
+>> & { ids?: PresetTurnIds; callInReport?: string };
 
 interface SendOptions {
   replyTo?: string;
@@ -241,6 +241,8 @@ export class BotGroup {
     if (extra.handoffId) turn.handoffId = extra.handoffId;
     if (extra.about) turn.about = extra.about;
     if (extra.briefed) turn.briefed = extra.briefed;
+    if (extra.callInReport) bot.workers.relayIfCallInWork(turn, extra.callInReport, "report");
+    else if (extra.relayTo) turn.relayTo = extra.relayTo;
     return () => bot.route(bot.group.watchDelivery(turn, extra.delivery));
   }
 

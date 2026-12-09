@@ -94,7 +94,7 @@ export class TurnControl {
   /** Results still to come from turns ended early (a tidy or a guest turn that ran late): they belong to nobody. */
   ignoreResults = 0;
   /** Work paused for the user's message (1.x's `pausedWork`): carried on once the user has been answered. */
-  paused: { conducted: boolean; handoffId: string | null } | null = null;
+  paused: { conducted: boolean; handoffId: string | null; relayTo?: Turn["relayTo"] } | null = null;
   /** Finished subagents a silent turn has already been asked to report, once. */
   reportAsked = new Set<string>();
   /** Subagents that ended between turns: the next turn claude starts itself reports them. */
@@ -289,7 +289,7 @@ export class TurnControl {
 
   /** Pauses `current` for your message `next` (1.x's `route` with `pausing`): see the header. */
   private pause(current: Turn, next: Turn): Turn {
-    const paused = { conducted: current.conducted, handoffId: current.handoffId };
+    const paused = { conducted: current.conducted, handoffId: current.handoffId, relayTo: current.relayTo };
     next.words = `${PAUSE_NOTE}\n\n${next.words}`;
     // Your message joins the turn, which is yours from now on; the work it was on waits.
     current.conducted = false;
@@ -311,12 +311,13 @@ export class TurnControl {
     const paused = this.paused;
     if (!paused) return false;
     this.endPause();
-    if (!this.head?.running) return false;
+    if (!this.head?.running && !paused.relayTo) return false;
     // A hand-off stopped (or settled) meanwhile has nothing left to carry on.
     if (paused.handoffId && !this.owner.conductor.records.some((record) => record.id === paused.handoffId && isActive(record))) return false;
     const turn = this.newTurn("app", RESUME_NOTE, null);
     turn.conducted = paused.conducted;
     turn.handoffId = paused.handoffId;
+    turn.relayTo = paused.relayTo;
     this.log("carrying on with the work paused for your message");
     this.begin(turn);
     return true;
@@ -413,6 +414,10 @@ export class TurnControl {
 
   /** `next`, already read into `current`: their cards join, the turn is yours, and the reply so far moves below your line. */
   private joinTurn(current: Turn, next: Turn) {
+    if (current.relayTo) {
+      this.startPause({ conducted: false, handoffId: null, relayTo: current.relayTo });
+      current.relayTo = undefined;
+    }
     current.origin = "user";
     current.userId = next.userId;
     current.words = next.words;
@@ -558,6 +563,7 @@ export class TurnControl {
     turn.open = false;
     this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
     this.settle(turn, status);
+    if (turn.relayTo && !turn.relayTo.by) this.owner.workers.relayFollowUp(turn, status, null);
   }
 
   /** `Bot.reportFinishedSubagents`: the bot answered a finished subagent's news with nothing. */
@@ -645,6 +651,7 @@ export class TurnControl {
 
   private stopActive(turn: Turn): void {
     // Stop stops the work paused for the user too.
+    turn.relayTo ??= this.paused?.relayTo;
     this.endPause();
     // Order matters: the turn is closed (and says so) before claude hears of it.
     turn.open = false;
@@ -663,6 +670,7 @@ export class TurnControl {
     this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status: "stopped", text });
     if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
     this.settle(turn, "stopped");
+    if (turn.relayTo && !turn.relayTo.by) this.owner.workers.relayFollowUp(turn, "stopped", null);
     this.settleTurnApprovals();
     this.updated();
     // A message this head led for both: the other head gets it now.
