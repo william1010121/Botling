@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { appNote } from "./prompt-arch/notes";
 import { ContractError } from "../contract";
 
 const command = /^\s*\/chart(?=\s|$)/;
@@ -61,7 +62,7 @@ export function chartForKind(root: string | undefined, kind: ChartKind): { note:
       `Select one chart ID and read its recipe and applicable fixture under the mounted application skill ${JSON.stringify(folder)}.`,
       "Resolve the index and recipe links against that skill. Follow an engine-specific chart reading instruction if supplied.",
     ].join(" ");
-  const note = `(App: Bundled chart skill. ${instruction})\n\n${index}`;
+  const note = `${appNote(`Bundled chart skill. ${instruction}`)}\n\n${index}`;
   if (bare) return { note, chart: "index" };
   return {
     note,
@@ -91,4 +92,14 @@ function readBundledFile(path: string): string {
   } catch {
     throw new Error(missing);
   }
+}
+
+/** Scoped selectors the engine's chart reader accepts for this turn. */
+export function chartMcpNote(tool: string, key: string, prefix: string): string {
+  return appNote([
+    `For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
+    `Replace <ID> with your chosen ID. Read its example using "${prefix}fixture:<ID>".`,
+    'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
+    'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
+  ].join(" "));
 }

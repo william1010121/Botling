@@ -1,6 +1,6 @@
 import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Built-in, loopback-only tool transport. No external plugin installation or credentials.
-import type { ChartResources } from "../chart-skill";
+import { chartMcpNote, type ChartResources } from "../chart-skill";
 import type { StreamItem } from './stream';
 import { executableEnvironment } from '../process/executable';
 import { agyWorkerRuntimeEnabled } from './agy-capabilities';
@@ -176,12 +176,7 @@ export class AgyMcpBridge {
     const key = tool === "read_file" ? "path" : "name";
     const prefix = `chart:${randomUUID()}:`;
     return {
-      instruction: [
-        `(App: For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
-        `Replace <ID> with your chosen ID. Read its example using "${prefix}fixture:<ID>".`,
-        'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
-        'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.)',
-      ].join(" "),
+      instruction: chartMcpNote(tool, key, prefix),
       activate: () => { if (this.fullTurn && !this.stopped) this.chart = { tool, prefix, resources }; },
     };
   }
