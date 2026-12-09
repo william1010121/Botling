@@ -1,8 +1,18 @@
 // Workers started during an @ call-in share one reply back to the asking chat. The route survives a restart;
 // it ends with the first report outcome, a visible reply to a worker's question, or expiry.
 
-/** A worker started in a call-in turn: the chat it was called into, what it was asked there, and until when its news goes back. */
-export interface CallInWork { requestId: string; caller: string; asked: string; until: number; by?: "user" }
+import { z } from "zod";
+
+const savedRoute = z.object({
+  requestId: z.string().min(1),
+  caller: z.string().min(1),
+  asked: z.string(),
+  until: z.number(),
+  by: z.literal("user").optional(),
+});
+
+/** A worker's request, asking chat, question and deadline. */
+export type CallInWork = z.infer<typeof savedRoute>;
 /** How long a delegated @ can wait for its answer. */
 export const CALL_IN_WORK_MS = 3 * 24 * 60 * 60_000;
 
@@ -23,9 +33,11 @@ export class CallInWorkBook {
       const saved = this.store.load();
       const now = this.now();
       // Routes saved before request IDs cannot tell whether their answer was already delivered.
-      this.cache = Object.fromEntries(Object.entries(saved && typeof saved === "object" ? saved as Record<string, CallInWork> : {})
-        .filter(([, work]) => work && typeof work.requestId === "string" && work.requestId && typeof work.caller === "string"
-          && typeof work.asked === "string" && typeof work.until === "number" && work.until > now));
+      const entries = Object.entries(saved && typeof saved === "object" ? saved : {});
+      this.cache = Object.fromEntries(entries.flatMap(([workerId, value]) => {
+        const parsed = savedRoute.safeParse(value);
+        return parsed.success && parsed.data.until > now ? [[workerId, parsed.data]] : [];
+      }));
     }
     return this.cache;
   }
