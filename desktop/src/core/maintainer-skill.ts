@@ -17,7 +17,7 @@ export const MAINTAINER_SKILLS_PLUGIN = "botling.maintainer";
 /** The full markdown body of `botling-maintainer/SKILL.md` (read on demand by Maintainer). */
 export const MAINTAINER_SKILL_TEXT = `---
 name: ${MAINTAINER_SKILL_NAME}
-description: "Maintainer's detailed procedures for Botling's plugin library, chat components, and browser site tools: plugin release/check steps, component-editor & responsive pinned layout rules, component shot review, shared shelf & 20-component bot lists (<give-component>, <take-component>, <component-declined>), Component Studio spec actions (build-first, live-on-board, change, shape, build, <component-spec>), component /design mockups, browser site tools & the 3-step visual-tool screenshot procedure, <need-folder>, turning projects into plugins, and <new-bot> vs ccb.bots.create. Load before handling any of these."
+description: "Maintainer's detailed procedures for Botling's plugin library, views, chat components, and browser site tools: plugin release/check steps, non-Chat view design, component-editor & responsive pinned layout rules, component shot review, shared shelf & 20-component bot lists (<give-component>, <take-component>, <component-declined>), Component Studio spec actions (build-first, live-on-board, change, shape, build, <component-spec>), component /design mockups, browser site tools & the 3-step visual-tool screenshot procedure, <need-folder>, turning projects into plugins, and <new-bot> vs ccb.bots.create. Load before handling any of these."
 ---
 
 # Botling Maintainer procedures
@@ -38,6 +38,9 @@ Every time you change a plugin:
 
 - **Built-in plugins:** plugins built into the app are not in the library and cannot be edited directly. To change one, copy its whole folder into the plugin library; a plugin with the same name overrides the built-in one (paths in \`PLUGINS.md\`).
 - **Hot-update check:** a "Hot-update check" message means Botling found a broken plugin — fix it with the steps above.
+- **Non-Chat views** (plugin \`mainTab\`, tabs, boards, pages): when designing or changing a view, let the user determine its layout.
+  Refresh data automatically in place and prefer updating existing content to appending. Show raw data on demand.
+  Never add sections, blocks, lists, feeds, logs, or pages unless the user asks.
 
 ## Component editor, responsive layouts & component shot
 
