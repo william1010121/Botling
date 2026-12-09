@@ -31,7 +31,7 @@ export interface ProgressHost {
   add(record: ChatRecord, options?: { archive?: boolean }): void;
   bumpUnread(): void;
   updated(): void;
-  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "origin" | "briefed" | "automaticRecovery" | "relayTo">>): Pick<Turn, "relayTo">;
+  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "origin" | "briefed" | "automaticRecovery">>): Pick<Turn, "relayTo">;
   finishTurn(turn: Turn, status: Status, error?: string): void;
 }
 
@@ -64,11 +64,6 @@ export class BotProgress {
 
   /** Cut off by the network (1.x's `outage`): it waits for the network to come back (`networkRestored`) to carry on. */
   outage: Outage | null = null;
-  private outageRelay: Turn["relayTo"];
-
-  holdCallIn(relay: Turn["relayTo"]) {
-    this.outageRelay ??= relay;
-  }
   retryingConnection = false;
   /** claude is retrying the API connection. */
   retryingStarted() { this.retryingConnection = true; }
@@ -121,8 +116,6 @@ export class BotProgress {
       return subagent ? [{ description: subagent.description, type: subagent.type ?? null, prompt: subagent.prompt, agentId: subagent.agentID ?? null }] : [];
     });
     const note = resumeNote(elapsed, outage.turnFailed || outage.lostSession !== null, cut);
-    const relayTo = this.outageRelay;
-    this.outageRelay = undefined;
     const mode = resumeMode(elapsed, cut.length);
     this.add({ id: newId(), role: "divider", text: restoredText(elapsed, mode), date: toSwiftDate() });
     this.updated();
@@ -131,10 +124,10 @@ export class BotProgress {
       this.sessionResumed(outage.lostSession);
       this.store.saveHead(this.session);
       const { words, briefed } = this.withSavedMemory(note);
-      this.deliverTo(this.engine, words, null, { origin: "app", briefed, automaticRecovery: true, relayTo });
+      this.deliverTo(this.engine, words, null, { origin: "app", briefed, automaticRecovery: true });
       return;
     }
-    this.deliverTo(this.engine, note, null, { origin: "app", automaticRecovery: true, relayTo });
+    this.deliverTo(this.engine, note, null, { origin: "app", automaticRecovery: true });
   }
 
   /**
@@ -160,7 +153,8 @@ export class BotProgress {
       this.apiRetryTimer = null;
       if (this.shuttingDown || this.problem || workflowRecoveryPaused(this.profile?.workflow)) return;
       try {
-        this.deliverTo(this.engine, API_RETRY_NOTE, null, { origin: "app", automaticRecovery: true, relayTo: relay });
+        const next = this.deliverTo(this.engine, API_RETRY_NOTE, null, { origin: "app", automaticRecovery: true });
+        if (relay) next.relayTo = relay;
       } catch (error) { this.log(`API retry not delivered: ${(error as Error).message}`); }
     }, delay);
     this.apiRetryTimer.unref?.();

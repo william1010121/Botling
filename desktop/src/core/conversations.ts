@@ -491,9 +491,9 @@ export class Conversations {
           bot?.guests.keepCallIn(`Called into ${host}'s chat with @: ${asked}`, askedAt, line);
         });
         // A bot asked and nothing was posted: not an answer; it is told so like any @ not answered, never left waiting.
-        if (caller && !posted && !answer.delegated) { notHeard("it answered nothing"); this.deps.refreshWaiting(); continue; }
-        // A delegated turn's initial acknowledgement is visible; the eventual reply is what wakes the caller.
-        if (caller && posted && !answer.delegated && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
+        if (caller && !posted) { notHeard("it answered nothing"); this.deps.refreshWaiting(); continue; }
+        // A bot asked: wake it with the answer, once, so it is not left unaware of it.
+        if (caller && posted && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
           this.followUps.set(chat.id, { depth: caller.depth ?? 1, until: Date.now() + 30 * 60_000 });
           chat.appMessage(botAnswerNote({ callee: member.name, question: caller.body, answer: said.trim() ? said : "(no words: only what its line in the chat shows)" }));
         }
@@ -526,12 +526,11 @@ export class Conversations {
    * The user's @ (`by: "user"`): posted there only, where the user asked; that chat's bot did not ask, so it is not woken,
    * and the copy's card is the called bot's to hear (`callInBy`, Core.answerRelayedCopy).
    */
-  callInFollowUp(callerId: string, callee: Bot, asked: string, record: ChatRecord, by?: "user", replyId?: string) {
+  callInFollowUp(callerId: string, callee: Bot, asked: string, record: ChatRecord, by?: "user") {
     const chat = this.deps.bot(callerId);
-    if (!chat || chat === callee || chat.readOnly || !asked || !(record.text.trim() || record.choices?.length || record.questions?.length || record.displays?.length)) return false;
-    if (replyId && chat.line(replyId)) return true;
+    if (!chat || chat === callee || !asked || !(record.text.trim() || record.choices?.length)) return;
     const member = { id: callee.id, name: this.speakerName(callee.id) ?? callee.profile.name };
-    const line: ChatRecord = { id: replyId ?? newId(), role: "bot", text: record.text, date: toSwiftDate(), sourceID: member.id };
+    const line: ChatRecord = { id: newId(), role: "bot", text: record.text, date: toSwiftDate(), sourceID: member.id };
     if (record.engine) line.engine = record.engine;
     if (record.choices) line.choices = record.choices;
     if (record.questions) line.questions = record.questions;
@@ -540,32 +539,24 @@ export class Conversations {
     if (record.choices?.length || record.questions?.length) line.sourceMessageID = record.id;
     if (by) line.callInBy = by;
     chat.post(line);
-    if (!by) {
-      this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
-      chat.appMessage(botFollowUpNote({ callee: member.name, question: asked,
-        news: record.text.trim() || "(the result is a card in your chat)", choices: record.choices?.map((choice) => choice.label)
-          ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }));
-    }
-    return true;
+    if (by) return;
+    this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
+    chat.appMessage(botFollowUpNote({ callee: member.name, question: asked, news: record.text, choices: record.choices?.map((choice) => choice.label)
+      ?? record.questions?.map((question) => `${question.question}: ${question.options.map((option) => option.label).join(" / ")}`) }));
   }
 
   /**
    * `callee`'s turn on the report of a worker it started for `callerId`'s bot's @ ended without a reply (`why`):
    * the chat says so and its bot is woken with it, so it never waits on news that is not coming.
    */
-  callInFollowUpMissed(callerId: string, callee: Bot, asked: string, why: string, by?: "user", replyId?: string) {
+  callInFollowUpMissed(callerId: string, callee: Bot, asked: string, why: string, by?: "user") {
     const chat = this.deps.bot(callerId);
-    if (!chat || chat === callee || chat.readOnly || !asked) return false;
-    if (replyId && chat.line(replyId)) return true;
+    if (!chat || chat === callee || !asked) return;
     const name = this.speakerName(callee.id) ?? callee.profile.name;
-    const text = `${name}'s worker for your @ ended, but ${name} sent no answer on it (${why}).`;
-    if (replyId) chat.post({ id: replyId, role: "notice", text, date: toSwiftDate() });
-    else chat.appNotice(text);
-    if (!by) {
-      this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
-      chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
-    }
-    return true;
+    chat.appNotice(`${name}'s worker for your @ ended, but ${name} sent no answer on it (${why}).`);
+    if (by) return;
+    this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
+    chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
   }
 
   /** Who answers in `chatId` now (null: nobody); `guest`, the bot that starts or stops answering there, is drawn again too. */

@@ -252,7 +252,7 @@ describe("Codex workers on the shared core", () => {
     expect(h.s.completionDependencies).toMatchObject([{ id: task, state: "reportQueued", outcome: "completed" }]);
     expect(h.s.hasManagedWork).toBe(true);
     const first = h.endCoordinator();
-    expect(first.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: task }]);
+    expect(first.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: task, run: 1 }]);
     // While it is shown it is no queued dependency (the turn keeps the bot awake).
     expect(h.s.completionDependencies).toEqual([]);
     h.answer(first.method("turn/start").id, { turn: { id: "r1" } });
@@ -338,7 +338,7 @@ describe("Codex workers on the shared core", () => {
     const saved = h.s.workerRecords;
     expect(saved).toMatchObject([{ id: task, wasActive: false, reportPending: true, status: "failed", report: "killed by signal SIGKILL" }]);
     const next = session({ restoredWorkers: saved });
-    expect(next.all.filter((o) => o.kind === "item" && o.item.kind === "backgroundTurn")).toEqual([{ kind: "item", item: { kind: "backgroundTurn", taskId: task } }]);
+    expect(next.all.filter((o) => o.kind === "item" && o.item.kind === "backgroundTurn")).toEqual([{ kind: "item", item: { kind: "backgroundTurn", taskId: task, run: 1 } }]);
   });
 
   it("an explicit restart adopts a worker turn that completed meanwhile: one report turn, nothing sent to the worker", () => {
@@ -353,7 +353,7 @@ describe("Codex workers on the shared core", () => {
     const out = new Out(s.receive(JSON.stringify({ id: read.id, result: { thread: { id: "w9", turns: [{ id: "old", status: "completed", items: [{ type: "agentMessage", text: "Found it.", phase: "final_answer" }] }] } } })));
     expect(out.writes.filter((w) => w.params?.threadId === "w9")).toEqual([]);
     expect(out.of("subagentEnded")).toEqual([{ kind: "subagentEnded", id: record.id, status: "completed", summary: "Found it." }]);
-    expect(out.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: record.id }]);
+    expect(out.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: record.id, run: 4 }]);
     expect(JSON.parse(out.method("turn/start").params.toolOutput.output)).toMatchObject({ task_id: record.id, run: 4, turn_id: "old", report: "Found it." });
   });
 
@@ -362,7 +362,7 @@ describe("Codex workers on the shared core", () => {
     expect(s.core.get("task-1")!.report).toMatchObject({ state: "pending", attempts: 1 });
     s.start(); s.receive(JSON.stringify({ id: 1, result: {} }));
     const ready = new Out(s.receive(JSON.stringify({ id: 2, result: { thread: { id: COORD } } })));
-    expect(ready.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: "task-1" }]);
+    expect(ready.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: "task-1", run: 1 }]);
     expect(JSON.parse(ready.method("turn/start").params.toolOutput.output)).toMatchObject({ task_id: "task-1", run: 1, report: "sent?", reconciliation_attempt: 1 });
   });
 

@@ -139,19 +139,7 @@ export class BotGuests {
         turn.guest = true;
         if (callIn) { turn.callIn = callIn; turn.callInAsked = asked ?? ""; if (by) turn.callInBy = by; }
         let settled = false;
-        const settle = (answer: GuestAnswer) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          if (turn.callInDelegated) {
-            if (answer.kind === "reply") answer.delegated = true;
-            else {
-              try { this.owner.workers.callInWork.close(turn.id); }
-              catch (error) { this.log(`could not close failed @: ${(error as Error).message}`); }
-            }
-          }
-          resolve(answer);
-        };
+        const settle = (answer: GuestAnswer) => { if (!settled) { settled = true; clearTimeout(timer); resolve(answer); } };
         const giveUp = (why: string) => {
           if (turn.open) {
             turn.open = false;

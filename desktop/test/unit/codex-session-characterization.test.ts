@@ -633,7 +633,7 @@ const GOLDEN: Record<string, string[]> = {
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentText\",\"parent\":\"<uuid1>\",\"text\":\"Parser built; 12 tests pass.\"},\"worker\":true}",
     "> \"< turn/completed #de0e0566\"",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentEnded\",\"id\":\"<uuid1>\",\"status\":\"completed\",\"summary\":\"Parser built; 12 tests pass.\"},\"worker\":true}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"backgroundTurn\",\"taskId\":\"<uuid1>\"}}",
+    "  {\"kind\":\"item\",\"item\":{\"kind\":\"backgroundTurn\",\"taskId\":\"<uuid1>\",\"run\":1}}",
     "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"turn/start\",\"params\":{\"threadId\":\"coord-thread\",\"input\":[],\"toolOutput\":{\"name\":\"app_task_result\",\"namespace\":null,\"output\":\"{\\n  \\\"task_id\\\": \\\"<uuid1>\\\",\\n  \\\"name\\\": \\\"Parser\\\",\\n  \\\"thread_id\\\": \\\"w1\\\",\\n  \\\"turn_id\\\": \\\"wt1\\\",\\n  \\\"run\\\": 1,\\n  \\\"status\\\": \\\"completed\\\",\\n  \\\"report\\\": \\\"Parser built; 12 tests pass.\\\",\\n  \\\"completion_scope\\\": \\\"worker_turn\\\",\\n  \\\"objective_status\\\": \\\"unverified\\\",\\n  \\\"reconciliation_attempt\\\": 0\\n}\"},\"environments\":[]}}}",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"managedPending\",\"pending\":false}}",
     "> \"< response 6 #8662c952\"",

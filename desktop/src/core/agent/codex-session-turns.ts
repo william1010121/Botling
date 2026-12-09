@@ -252,7 +252,7 @@ export class CodexSessionTurns {
     };
     this.turnSettings(params);
     this.nextReviewer(params);
-    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id }), this.request("turn/start", params, { kind: "turn" }));
+    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run }), this.request("turn/start", params, { kind: "turn" }));
     this.flushExternal();
     return "queued";
   }
@@ -440,9 +440,9 @@ export class CodexSessionTurns {
   }
 
   /** A follow-up for one worker (workers.ts `sendToWorker`): joined into its turn at work, else its next run. */
-  sendToWorker(task: string, text: string, from = "owner"): { result: WorkerSendResult; out: CodexOutput[] } {
+  sendToWorker(task: string, text: string): { result: WorkerSendResult; out: CodexOutput[] } {
     if (this.stopped) return { result: { ok: false, reason: "No such worker." }, out: [] };
-    const result = syncResult(this.core.sendToWorker(task, text, from), { ok: false, reason: "This worker is starting or stopping; try again in a moment.", busy: true });
+    const result = syncResult(this.core.sendToWorker(task, text), { ok: false, reason: "This worker is starting or stopping; try again in a moment.", busy: true });
     return { result, out: [...this.take(), ...this.pendingChanged()] };
   }
 
@@ -677,7 +677,7 @@ export class CodexSessionTurns {
       // settled (Antigravity's contract, which has app_reconcile_report), while a Codex coordinator's follow-up
       // supersedes a report it has not been shown (1.x's contract; it has no reconcile tool); and `message()` is async,
       // where this answers the tool call with the outputs it causes. Owner and task checks are the same (above).
-      const { result, out: sent } = this.sendToWorker(args.task_id, args.message, "coordinator");
+      const { result, out: sent } = this.sendToWorker(args.task_id, args.message);
       out.push(...sent);
       response = result.ok ? reply({ task_id: args.task_id, status: result.how === "steered" ? "queued" : "accepted" }, true) : reply({ error: result.reason }, false);
     } else if (tool === "app_task_checkpoint") {

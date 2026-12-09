@@ -681,7 +681,7 @@ describe("Codex head: app-managed workers", () => {
     expect(work.of("subagentText")).toEqual([{ kind: "subagentText", parent: task, text: "Parser built; 12 tests pass." }]);
     const ended = new Out(session.receive(note("turn/completed", { threadId: "w1", turn: { id: "wt1", status: "completed" } })));
     expect(ended.of("subagentEnded")).toEqual([{ kind: "subagentEnded", id: task, status: "completed", summary: "Parser built; 12 tests pass." }]);
-    expect(ended.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: task }]);
+    expect(ended.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: task, run: 1 }]);
     // As in 1.x, nothing is pending once its report turn has started (that turn keeps the bot awake).
     expect(ended.of("managedPending")).toEqual([{ kind: "managedPending", pending: false }]);
     const report = ended.params("turn/start");
@@ -702,7 +702,7 @@ describe("Codex head: app-managed workers", () => {
   it("a report with no checkpoint gets one hidden reconciliation turn, then the evidence as an error", () => {
     const session = new CodexSession(config({ restoredWorkers: [{ id: "task-1", name: "Parser", instructions: "Build", thread: "w1", run: 1, wasActive: false, reportPending: true, report: "built", status: "completed" }] }));
     const start = new Out(ready(session));
-    expect(start.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: "task-1" }]);
+    expect(start.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: "task-1", run: 1 }]);
     session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
     const first = replay(session, [agent(COORD, "t1", "It is built."), note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } })]);
     expect(first.results).toEqual([{ ok: true, text: "" }]);

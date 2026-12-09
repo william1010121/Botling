@@ -147,7 +147,7 @@ describe("Maintainer editor task lifecycle", () => {
     notify(session, "turn/completed", { threadId: "coordinator", turn: { id: "t1", status: "completed" } });
     const ended = new Out(session.componentEditorItem(task, 1, done));
     expect(ended.items).toContainEqual({ kind: "subagentEnded", id: task, status: "completed", summary: done.text });
-    expect(ended.items).toContainEqual({ kind: "backgroundTurn", taskId: task });
+    expect(ended.items).toContainEqual({ kind: "backgroundTurn", taskId: task, run: 1 });
     const report = ended.writes.find(w => w.method === "turn/start").params.toolOutput;
     expect(report.name).toBe("app_task_result");
     expect(JSON.parse(report.output)).toMatchObject({ task_id: task, status: "completed", report: done.text });

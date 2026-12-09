@@ -462,9 +462,9 @@ export class Bot {
     return this.options.workflowFinish(this, args);
   }
 
-  private workerReport(text: string, workerId?: string): boolean { return this.workers.workerReport(text, workerId); }
+  private workerReport(text: string, workerId?: string, run?: number): boolean { return this.workers.workerReport(text, workerId, run); }
 
-  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & { id?: string }, text: string): boolean { return this.workers.workerNote(note, text); }
+  workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & Partial<Pick<WorkerNote, "id" | "run">>, text: string): boolean { return this.workers.workerNote(note, text); }
 
   onWorkerOutput(item: HeadItem) { this.workers.onWorkerOutput(item); }
 

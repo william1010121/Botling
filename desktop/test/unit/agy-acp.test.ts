@@ -80,7 +80,7 @@ it('worker reports wait for the Bot scheduler and cannot consume a queued user t
   await (head as any).drain();expect(sent).toEqual([]);
   head.send('user message','u');await tick();expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`]);
   available=true;await vi.advanceTimersByTimeAsync(100);expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`,'worker report']);
-  expect(events.filter(i=>i.kind==='backgroundTurn')).toEqual([{kind:'backgroundTurn',taskId:'task'}]);
+  expect(events.filter(i=>i.kind==='backgroundTurn')).toEqual([{kind:'backgroundTurn',taskId:'task',run:1}]);
  }finally{await head.terminate();vi.useRealTimers();}
 });
 

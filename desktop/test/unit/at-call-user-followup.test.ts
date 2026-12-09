@@ -95,6 +95,17 @@ describe("a bot the user @-called: its later reply on its worker's result shows 
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
+  it("also shows the same worker's next run without waking the caller", async () => {
+    const h = fixture();
+    try {
+      await userCallInWithWorker(h);
+      expect(botInternals(h.flow).workerReport('<app_task_result task_id="W1" run="2">done again</app_task_result>', "W1", 2)).toBe(true);
+      await answer(h.flow, "進度圖已更新。", "app");
+      expect(h.caller.lines().some((line) => line.sourceID === FLOW && line.text === "進度圖已更新。")).toBe(true);
+      expect(h.woken).toEqual([]);
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
   it("the called bot is not told to promise the result only in its own chat", () => {
     const note = callInWorkNote();
     expect(note).not.toMatch(/its result will show in your own chat/);

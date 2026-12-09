@@ -315,7 +315,7 @@ export class AgyAcpHead implements HeadAdapter {
       void this.drain(); return; // stale, duplicate or uncertain report; never submit a model task.
     }
     this.sending = true;
-    if (request.taskId) this.handlers.onItem({kind:"backgroundTurn", taskId:request.taskId});
+    if (request.taskId) this.handlers.onItem({kind:"backgroundTurn", taskId:request.taskId, run:request.taskRun});
     // Read as the turn goes out, not when it was queued: a worker may have reported in between.
     const atWork = this.stillAtWorkNote(request.taskId);
     this.inserts = []; this.insertOpen = true;

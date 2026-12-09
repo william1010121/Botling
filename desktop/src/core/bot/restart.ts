@@ -515,7 +515,6 @@ export class BotRestart {
       const turn=bot.newTurn(entry.userId ? "user" : "app",continuation+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
         +(ownWorkers.length ? "\nApp worker task IDs interrupted by the restart (nothing was replayed; continue any that are still needed with app_send_message to the same task_id, do not create replacements): "+ownWorkers.join(", ") : ""),entry.userId??null);
       turn.handoffId=entry.handoffId??null;
-      turn.relayTo = bot.workers.callInWork.pendingReports().find((route) => route.reportTurn === entry.turnId);
       // The turn that was cut off stems from the same plugin, if one (M7-O05).
       if(entry.plugin)turn.plugin=entry.plugin;
       turn.chart = chart?.chart;
@@ -527,7 +526,6 @@ export class BotRestart {
       if(!["user","app","background"].includes(saved.origin))throw Error("Queued work origin requires reconciliation.");
       const turn=bot.newTurn(saved.origin as Origin,saved.words,saved.userId);
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
-      turn.relayTo = bot.workers.callInWork.pendingReports().find((route) => route.reportTurn === saved.turnId);
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
       if(saved.plugin)turn.plugin=saved.plugin;

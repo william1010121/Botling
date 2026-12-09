@@ -57,7 +57,7 @@ export function coreInternals(core: Core): CoreInternals {
 
 /** `Bot` members that are `private` in the class. */
 export interface BotInternals {
-  workerReport(text: string, workerId?: string): boolean;
+  workerReport(text: string, workerId?: string, run?: number): boolean;
   projectWorker(record: WorkerLedgerRecord, atStart?: boolean): void;
   backgroundTurn(head: AgentHead, origin?: "background" | "app"): Turn;
 }

@@ -37,7 +37,7 @@ export type HeadItem =
   /** Words between tool calls (Codex's commentary): a step of the turn, not the reply. */
   | { kind: "stepText"; text: string }
   /** The app started a turn on the coordinator by itself (a worker's report). */
-  | { kind: "backgroundTurn"; taskId: string | null }
+  | { kind: "backgroundTurn"; taskId: string | null; run?: number }
   /** Workers at work or reports waiting: the bot must not sleep. */
   | { kind: "managedPending"; pending: boolean }
   /** Antigravity read words offered into its turn (`AgyAcpHead.offerInsert`) with a tool result. */

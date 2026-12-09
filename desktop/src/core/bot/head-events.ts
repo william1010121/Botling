@@ -131,7 +131,7 @@ export class HeadEvents {
   private recordOutage(found: Parameters<Bot["progress"]["recordOutage"]>[0]) { return this.host.progress.recordOutage(found); }
   private refreshScheduleDue() { return this.host.tasks.refreshScheduleDue(); }
   private relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) { return this.host.workers.relayFollowUp(turn, status, record, error); }
-  private relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"]) { return this.host.workers.relayIfCallInWork(turn, workerId, news); }
+  private relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"], run?: number) { return this.host.workers.relayIfCallInWork(turn, workerId, news, run); }
   private remove(record: ChatRecord) { return this.host.remove(record); }
   private reportFinished(ids: string[]) { return this.host.turns.reportFinished(ids); }
   private retryApiLater(turn: Turn): boolean { return this.host.progress.retryApiLater(turn); }
@@ -199,7 +199,7 @@ export class HeadEvents {
         const turn = this.backgroundTurn(head, "background", item.taskId);
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId);
-        this.relayIfCallInWork(turn, item.taskId, "report");
+        this.relayIfCallInWork(turn, item.taskId, "report", item.run);
         // The report of a worker that owns a hand-off goes back as that hand-off's reply (`managedWorkerReportStarted`).
         const handoff = item.taskId ? this.host.workers.endTaskHandoff(item.taskId) : undefined;
         if (handoff && this.host.workers.takeManagedHandback(handoff)) { turn.conducted = true; turn.handoffId = handoff; }
@@ -377,8 +377,6 @@ export class HeadEvents {
         // Its turn ended with claude's connection error: say so, and wait for the network instead of going to sleep (`showNetworkLoss`).
         if (end.status === "failed" && turn.lostConnection && turn.origin !== "tidy") {
           turn.reply = new ReplyText();
-          this.progress.holdCallIn(turn.relayTo);
-          turn.relayTo = undefined;
           this.recordOutage({ turnFailed: true });
           this.finishTurn(turn, "failed", lostText(item.error || item.text));
           this.bumpUnread();
@@ -510,12 +508,10 @@ export class HeadEvents {
       // <show id="tests"> updates that card in place; a reply that is only that shows no line of its own.
       if (record.displays?.some((display) => (display as Display).id) && !record.workerCards?.length && !record.htmlRenders?.length) {
         record.text = text;
-        const displays = record.displays;
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
-          if (turn.relayTo && !turn.relayTo.by) this.relayFollowUp(turn, status, { ...record, displays }, error);
           this.afterTurn();
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
@@ -593,7 +589,6 @@ export class HeadEvents {
     this.clearIdle();
     this.turns.ignoreNone();
     // Paused work went with the process (1.x drops `pausedWork` when the process exits).
-    const pausedRelay = this.host.turns.paused?.relayTo;
     this.turns.endPause();
     this.turns.forgetSent();
     for (const [id, approval] of [...this.approvals]) if (approval.head === head) this.settle(id, NO_LONGER_NEEDED, false);
@@ -618,12 +613,6 @@ export class HeadEvents {
         return;
       }
       if (workflowCrash) this.workflowCrashed();
-      if (lostToNetwork) {
-        this.progress.holdCallIn(turn.relayTo ?? pausedRelay);
-        turn.relayTo = undefined;
-      } else if (pausedRelay && !pausedRelay.by) {
-        this.relayFollowUp({ ...turn, relayTo: pausedRelay }, "failed", null, "the app could not resume its report turn");
-      }
       this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }

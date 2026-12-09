@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+// The follow-up route of a worker a bot started for another bot's @:
+// a turn on its report always tells the asking bot something as it ends (its reply, or that it ended without one);
+// a turn on a note tells only a reply; nothing goes back once the three days ran out; the route survives a restart.
+import { describe, expect, it } from "vitest";
 import { CALL_IN_WORK_MS, CallInWorkBook, followUpOf, type CallInWork } from "../../src/core/call-in-work";
 
-function book(start = 1_000, initial?: unknown) {
-  let saved = initial;
+function book(start = 1_000) {
+  let saved: unknown = undefined;
   let now = start;
   const store = { load: () => saved, save: (work: Record<string, CallInWork>) => { saved = JSON.parse(JSON.stringify(work)); } };
   return { store, clock: { set: (t: number) => { now = t; }, get: () => now }, make: () => new CallInWorkBook(store, () => now) };
@@ -10,7 +13,7 @@ function book(start = 1_000, initial?: unknown) {
 
 describe("call-in work follow-up route", () => {
   it("a turn on a report tells its reply, or why it ended without one", () => {
-    const relay = { until: 10, news: "report" as const };
+    const relay = { caller: "a", asked: "q", until: 10, news: "report" as const };
     expect(followUpOf(relay, { status: "done", visible: true }, 5)).toEqual({ kind: "reply" });
     expect(followUpOf(relay, { status: "done", visible: false }, 5)).toEqual({ kind: "noReply", why: "it said nothing" });
     expect(followUpOf(relay, { status: "stopped", visible: true }, 5)).toEqual({ kind: "noReply", why: "its turn was stopped" });
@@ -18,7 +21,7 @@ describe("call-in work follow-up route", () => {
   });
 
   it("a turn on a note tells only a reply; an expired or missing route tells nothing", () => {
-    const note = { until: 10, news: "note" as const };
+    const note = { caller: "a", asked: "q", until: 10, news: "note" as const };
     expect(followUpOf(note, { status: "done", visible: true }, 5)).toEqual({ kind: "reply" });
     expect(followUpOf(note, { status: "failed", visible: false }, 5)).toBeNull();
     expect(followUpOf({ ...note, news: "report" }, { status: "done", visible: true }, 10)).toBeNull();
@@ -27,55 +30,46 @@ describe("call-in work follow-up route", () => {
 
   it("the route is kept across a restart and runs out after three days", () => {
     const b = book();
-    b.make().link("w1", "request", "caller", "asked");
+    b.make().link("w1", "caller", "asked", undefined, 1);
     const again = b.make();
-    expect(again.relay("w1", "note")).toMatchObject({ caller: "caller", asked: "asked", news: "note" });
+    expect(again.relay("w1", "note", 1)).toMatchObject({ caller: "caller", asked: "asked", news: "note" });
     b.clock.set(1_000 + CALL_IN_WORK_MS);
-    expect(again.relay("w1", "report")).toBeUndefined();
-    expect(b.make().relay("w1", "report")).toBeUndefined();
+    expect(again.relay("w1", "report", 1)).toBeUndefined();
+    expect(b.make().relay("w1", "report", 1)).toBeUndefined();
   });
 
-  it("waits for all workers and retries posting before consuming the route", () => {
+  it("matches the report's own run and retires that run after the reply", () => {
     const b = book();
-    const first = b.make();
-    first.link("w1", "request", "caller", "asked");
-    first.link("w2", "request", "caller", "asked");
-    const a = first.attach("w1", "report", "turn1")!;
-    expect(first.attach("w1", "report", "duplicate")).toBeUndefined();
-    const queued = first.attach("w2", "report", "turn2")!;
-    const restarted = b.make();
-    expect(restarted.pendingReports()).toEqual([a, queued]);
-    const delivered = vi.fn(() => false);
+    const routes = b.make();
+    routes.link("w1", "caller", "asked", undefined, 1);
+    expect(routes.relay("w1", "report", 2)).toBeUndefined();
+    expect(routes.relay("w1", "report")).toBeUndefined();
+    expect(routes.relay("w1", "note", 3)).toBeUndefined();
+    const relay = routes.relay("w1", "report", 1)!;
     const end = { status: "done", visible: true } as const;
-    restarted.followUp(a, end, delivered);
-    restarted.followUp(a, end, delivered);
-    expect(delivered).not.toHaveBeenCalled();
-    restarted.followUp(queued, end, delivered);
-    expect(delivered).toHaveBeenCalledTimes(1);
-    expect(b.make().pendingReports()).toEqual([queued]);
-    delivered.mockReturnValue(true);
-    restarted.followUp(queued, end, delivered);
-    expect(delivered).toHaveBeenCalledTimes(2);
-    expect(b.make().pendingReports()).toEqual([]);
+    expect(routes.followUp(relay, end)).toEqual({ kind: "reply" });
+    routes.finishReport(relay);
+    expect(routes.followUp(relay, end)).toBeNull();
+    expect(b.make().relay("w1", "report", 1)).toBeUndefined();
 
-    restarted.link("w2", "next-request", "caller", "new question");
-    restarted.followUp(queued, end, delivered);
-    expect(delivered).toHaveBeenCalledTimes(2);
+    routes.link("w1", "another-caller", "asked again", undefined, 2);
+    routes.finishReport(relay);
+    expect(routes.relay("w1", "report", 2)?.caller).toBe("another-caller");
   });
 
-  it("keeps copying user-initiated replies, including routes persisted before request IDs", () => {
-    const b = book(1_000, { w1: { caller: "caller", asked: "asked", until: 2_000, by: "user" } });
-    const opened = b.make();
-    const deliver = vi.fn(() => true);
-    for (const news of ["note", "report", "report"] as const) {
-      opened.followUp(opened.attach("w1", news, "turn")!, { status: "done", visible: true }, deliver);
-    }
-    expect(deliver).toHaveBeenCalledTimes(3);
-    expect(b.make().pendingReports()).toEqual([]);
-  });
-
-  it("does not revive an older saved route with no one-time request identity", () => {
-    const b = book(1_000, { w1: { caller: "caller", asked: "asked", until: 2_000 } });
-    expect(b.make().relay("w1", "report")).toBeUndefined();
+  it("drops old bot @ routes without a run and keeps user @ routes for later runs", () => {
+    const b = book();
+    const old = { caller: "caller", asked: "asked", until: b.clock.get() + CALL_IN_WORK_MS };
+    b.store.save({ bot: old, user: { ...old, by: "user" } });
+    const routes = b.make();
+    expect(routes.relay("bot", "report")).toBeUndefined();
+    expect(routes.relay("bot", "report", 1)).toBeUndefined();
+    routes.link("unidentified", "caller", "asked");
+    expect(routes.relay("unidentified", "report")).toBeUndefined();
+    const relay = routes.relay("user", "report", 1)!;
+    expect(relay.by).toBe("user");
+    routes.finishReport(relay);
+    expect(routes.relay("user", "report", 2)?.by).toBe("user");
+    expect(b.make().relay("user", "note", 3)?.by).toBe("user");
   });
 });
