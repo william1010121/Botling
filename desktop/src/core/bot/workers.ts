@@ -476,36 +476,36 @@ export class BotWorkers {
   linkCallInWork(workerId: string) {
     const turn = this.turn ?? this.owner.turn;
     if (!turn?.open || !turn.callIn || !turn.callInAsked) return;
-    this.callInWork.link(workerId, turn.callIn, turn.callInAsked, turn.callInBy);
+    this.callInWork.link(workerId, turn.id, turn.callIn, turn.callInAsked, turn.callInBy);
+    turn.callInDelegated = true;
   }
 
-  /** `turn` takes a worker's report or note: if that worker was started for a bot's @, its reply goes back there too. */
+  /** `turn` may answer the open @ on a worker's report or question. */
   relayIfCallInWork(turn: Turn, workerId: string | null | undefined, news: CallInRelay["news"]) {
     const relay = this.callInWork.relay(workerId, news);
     if (relay && turn.open && turn.origin !== "tidy") turn.relayTo = relay;
   }
 
-  /** `turn` ended (`record`: its line, null when it showed nothing): a worker's news it was on goes back to the asking bot. */
   relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) {
     const relay = turn.relayTo;
     if (!relay) return;
-    const told = this.callInWork.followUp(relay, { status: status === "done" ? "done" : status === "stopped" ? "stopped" : "failed", visible: !!record, error: error ?? null });
-    if (told?.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by);
-    else if (told?.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by);
+    try {
+      const visible = !!(record?.text.trim() || record?.choices?.length || record?.questions?.length || record?.displays?.length);
+      const told = this.callInWork.followUp(relay, { status: status === "done" ? "done" : status === "stopped" ? "stopped" : "failed", visible, error });
+      if (told?.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by);
+      else if (told?.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by);
+    } catch (error) { this.log(`call-in follow-up failed: ${(error as Error).message}`); }
   }
 
-  /**
-   * A note from one of this member's workers at work (app_notify_owner): a relay line in the chat (not the user's),
-   * and this head woken with the <app_worker_note> message, or the note queued behind its turn. The run goes on.
-   * Also the owner's side of a note from a worker another bot runs (the registry routes it here, `text` its words).
-   */
+  /** A note from an owned worker: shown locally and given to the head; only a question can answer the @. */
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & { id?: string }, text: string): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
     try {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
-      this.relayIfCallInWork(bot.deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) }), note.id, "note");
+      const turn = bot.deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(note.id) });
+      if (note.kind === "question") this.relayIfCallInWork(turn, note.id, "note");
       return true;
     } catch (error) { this.log(`worker note not delivered: ${(error as Error).message}`); return false; }
   }

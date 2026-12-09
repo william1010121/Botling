@@ -155,6 +155,8 @@ export interface BotOptions {
   siteToolsFolder?: string;
   /** App-managed worktree (a plugin's `sessions.folder`, plugins/session-folders.ts): where its session starts instead of the project folder, and what else it may use there. */
   worktree?: () => { cwd: string; addDirs: string[] } | null;
+  /** The display name of another bot whose reply is copied into this chat. */
+  archiveSpeakerName?: (id: string) => string | null;
   /** Another bot answering in its chat right now (a call-in's speaker). */
   guest?: () => string | null;
   /** The call-ins in its chat not answered yet, answering or waiting their turn. */
@@ -277,6 +279,8 @@ export interface Turn {
   delivery?: (delivered: boolean) => void;
   /** For a call-in: what it was asked there (a worker it starts reports back with it, `callInWork`). */
   callInAsked?: string;
+  /** Its reply to the call-in acknowledges work started for this request. */
+  callInDelegated?: boolean;
   /** For a call-in: "user" when the user's @ called it in (not a bot's). */
   callInBy?: "user";
   /** Its turn on the report or note of a worker it started in a call-in: its reply goes back to that chat too. */
@@ -295,7 +299,7 @@ export interface Turn {
 }
 
 /** What a bot said for its turn in another chat (1.x's `GroupAnswer`). */
-export type GuestAnswer = { kind: "busy" } | { kind: "failed"; why: string } | { kind: "reply"; text: string; steps: StepRecord[]; engine: string };
+export type GuestAnswer = { kind: "busy" } | { kind: "failed"; why: string } | { kind: "reply"; text: string; steps: StepRecord[]; engine: string; delegated?: boolean };
 
 export interface Approval {
   /** Monitors and managed workers outlive the coordinator turn; their owner closes their cards. */

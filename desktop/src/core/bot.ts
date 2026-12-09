@@ -354,7 +354,7 @@ export class Bot {
   activateStartup() {
     if (this.headRun.startupActive) return;
     this.headRun.startupActive = true;
-    if (!this.problem && !this.options.primary) archiveAll(this.ctx.paths.archive, this.records);
+    if (!this.problem && !this.options.primary) archiveAll(this.ctx.paths.archive, this.records, this.options.archiveSpeakerName);
     if (!this.options.primary) this.routines.setUpRoutines();
     for (const peer of this.peers) peer.activateStartup();
   }

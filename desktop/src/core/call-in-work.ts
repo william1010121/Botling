@@ -1,15 +1,13 @@
-// The follow-up route of a worker a bot started in a call-in turn for another bot's @, or for the user's @
-// (`by: "user"`: its replies are only shown in that chat, no bot is woken). The bot's turns on that worker's notes and reports go back to the asking chat for three days,
-// across restarts (kept in the bot's settings as `callInWork`); each such turn is told back there once when it ends:
-// its reply, or, for a turn on a report that failed or showed nothing, that it ended without one.
+// Workers started during an @ call-in share one reply back to the asking chat. The route survives a restart;
+// it ends with the first report outcome, a visible reply to a worker's question, or expiry.
 
 /** A worker started in a call-in turn: the chat it was called into, what it was asked there, and until when its news goes back. */
-export interface CallInWork { caller: string; asked: string; until: number; by?: "user" }
-/** How long a worker started for a bot's @ reports back there (its later runs too). */
+export interface CallInWork { requestId: string; caller: string; asked: string; until: number; by?: "user" }
+/** How long a delegated @ can wait for its answer. */
 export const CALL_IN_WORK_MS = 3 * 24 * 60 * 60_000;
 
 /** A turn's route back: the worker's and which news the turn is on (a run's report, or a note from a run at work). */
-export interface CallInRelay extends CallInWork { news: "report" | "note" }
+export interface CallInRelay extends CallInWork { workerId: string; news: "report" | "note" }
 
 /** Where the routes are kept (the owner bot's settings). */
 export interface CallInWorkStore { load(): unknown; save(work: Record<string, CallInWork>): void }
@@ -24,30 +22,48 @@ export class CallInWorkBook {
     if (!this.cache) {
       const saved = this.store.load();
       const now = this.now();
+      // Routes saved before request IDs cannot tell whether their answer was already delivered.
       this.cache = Object.fromEntries(Object.entries(saved && typeof saved === "object" ? saved as Record<string, CallInWork> : {})
-        .filter(([, work]) => work && typeof work.caller === "string" && typeof work.until === "number" && work.until > now));
+        .filter(([, work]) => work && typeof work.requestId === "string" && work.requestId && typeof work.caller === "string"
+          && typeof work.asked === "string" && typeof work.until === "number" && work.until > now));
     }
     return this.cache;
   }
 
   /** Worker `workerId` was started in a call-in turn into `caller`'s chat, asked `asked` (`by`: "user" for the user's @): its news goes back there. */
-  link(workerId: string, caller: string, asked: string, by?: "user") {
+  link(workerId: string, requestId: string, caller: string, asked: string, by?: "user") {
     const now = this.now();
     const work = Object.fromEntries(Object.entries(this.all()).filter(([, entry]) => entry.until > now));
-    work[workerId] = { caller, asked, until: now + CALL_IN_WORK_MS, ...(by ? { by } : {}) };
-    this.cache = work;
-    this.store.save(work);
+    this.save({ ...work, [workerId]: { requestId, caller, asked, until: now + CALL_IN_WORK_MS, ...(by ? { by } : {}) } });
   }
 
   /** The route of a turn on `workerId`'s news now (undefined: none, or expired). */
   relay(workerId: string | null | undefined, news: CallInRelay["news"]): CallInRelay | undefined {
-    const work = workerId ? this.all()[workerId] : undefined;
-    return work && work.until > this.now() ? { ...work, news } : undefined;
+    const routes = this.all();
+    if (!workerId || !Object.hasOwn(routes, workerId)) return undefined;
+    const work = routes[workerId];
+    return work && work.until > this.now() ? { ...work, workerId, news } : undefined;
   }
 
-  /** What the asking bot is told as a turn with route `relay` ends (null: nothing). */
-  followUp(relay: CallInRelay | undefined, end: TurnEnd): CallInFollowUp {
-    return followUpOf(relay, end, this.now());
+  /** Close the request for all its workers before making the reply visible in the asking chat. */
+  close(requestId: string) {
+    const routes = Object.entries(this.all());
+    const remaining = routes.filter(([, route]) => route.requestId !== requestId);
+    if (remaining.length !== routes.length) this.save(Object.fromEntries(remaining));
+  }
+
+  /** A queued turn may hold a route that an earlier reply already closed, or that a new @ replaced. */
+  followUp(relay: CallInRelay, end: TurnEnd): CallInFollowUp {
+    const current = this.relay(relay.workerId, relay.news);
+    if (!current || current.requestId !== relay.requestId) return null;
+    const reply = followUpOf(current, end, this.now());
+    if (reply) this.close(current.requestId);
+    return reply;
+  }
+
+  private save(work: Record<string, CallInWork>) {
+    this.store.save(work);
+    this.cache = work;
   }
 }
 
@@ -62,7 +78,7 @@ export type CallInFollowUp = { kind: "reply" } | { kind: "noReply"; why: string 
  * turn on a run's report, word that it ended without an answer otherwise (the asking bot must hear the run ended); a
  * turn on a note that says nothing, or a route that expired, tells nothing.
  */
-export function followUpOf(relay: CallInRelay | undefined, end: TurnEnd, now: number): CallInFollowUp {
+export function followUpOf(relay: Pick<CallInRelay, "news" | "until"> | undefined, end: TurnEnd, now: number): CallInFollowUp {
   if (!relay || relay.until <= now) return null;
   if (end.status === "done" && end.visible) return { kind: "reply" };
   if (relay.news !== "report") return null;

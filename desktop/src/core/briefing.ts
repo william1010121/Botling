@@ -128,7 +128,9 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */
-export function archiveEntry(record: ChatRecord, { timeZone }: { timeZone?: string } = {}): string | null {
+type ArchiveSpeakerName = (id: string) => string | null;
+
+export function archiveEntry(record: ChatRecord, { timeZone, speakerName }: { timeZone?: string; speakerName?: ArchiveSpeakerName } = {}): string | null {
   let text = trimmed(record.text);
   if (record.attachments?.length) text += `${text ? " " : ""}(files: ${record.attachments.map((file) => filePath(file.url)).join(", ")})`;
   const group = savedQuestions(record.questions);
@@ -136,23 +138,26 @@ export function archiveEntry(record: ChatRecord, { timeZone }: { timeZone?: stri
   else if (record.choices?.length) text += ` [options: ${record.choices.map((choice) => choice.label).join(" / ")}]`;
   if (record.interrupted === true && text) text += " (interrupted)";
   if (!text) return null;
-  return `[${longStamp(record.date, timeZone)}] ${archiveSpeaker(record)}: ${text}`;
+  // Feedback carries a transcript in its body. Quote it so its timestamps cannot read as top-level entries.
+  if (record.feedback) text = text.replaceAll("\n", "\n> ");
+  return `[${longStamp(record.date, timeZone)}] ${archiveSpeaker(record, speakerName)}: ${text}`;
 }
 
 /**
  * Who said an archived line: a reply names its head ("You (Claude)"), so a reader of a two-head bot's archive tells the
  * heads apart (Math, 2026-11-06: Claude's rounds were archived as "You:", like Antigravity's own). No engine: "You".
  */
-function archiveSpeaker(record: ChatRecord): string {
+function archiveSpeaker(record: ChatRecord, speakerName?: ArchiveSpeakerName): string {
   const names: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
   const name = record.role === "bot" && record.engine ? names[record.engine] : undefined;
-  return name ? `${speaker("bot")} (${name})` : speaker(record.role);
+  const source = record.role === "bot" && record.sourceID ? speakerName?.(record.sourceID) || "Guest bot" : speaker(record.role);
+  return name ? `${source} (${name})` : source;
 }
 
 /** Adds a line to this month's archive file (`Bot.archive`). */
-export function archiveLine(folder: string | null, record: ChatRecord) {
+export function archiveLine(folder: string | null, record: ChatRecord, speakerName?: ArchiveSpeakerName) {
   if (!folder) return;
-  const entry = archiveEntry(record);
+  const entry = archiveEntry(record, { speakerName });
   if (!entry) return;
   try {
     mkdirSync(folder, { recursive: true });
@@ -161,11 +166,11 @@ export function archiveLine(folder: string | null, record: ChatRecord) {
 }
 
 /** `Bot.archiveAll`: a chat from before the archive, written once, a file per month. */
-export function archiveAll(folder: string | null, records: ChatRecord[]) {
+export function archiveAll(folder: string | null, records: ChatRecord[], speakerName?: ArchiveSpeakerName) {
   if (!folder || existsSync(folder)) return;
   const months = new Map<string, string[]>();
   for (const record of records) {
-    const entry = archiveEntry(record);
+    const entry = archiveEntry(record, { speakerName });
     if (!entry) continue;
     const month = archiveMonth(record.date);
     months.set(month, [...(months.get(month) ?? []), entry]);

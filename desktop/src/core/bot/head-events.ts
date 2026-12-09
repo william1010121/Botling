@@ -512,6 +512,7 @@ export class HeadEvents {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
           this.turns.settle(turn, status);
+          this.relayFollowUp(turn, status, null, error);
           this.afterTurn();
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();

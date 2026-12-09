@@ -6,6 +6,7 @@ import { workflowAwaitingReview } from "../../contract/workflow";
 import { claimWorkflowStart, failWorkflow, finishWorkflow, isWorkflowProject, projectWorkflowTool, proposeWorkflowPlan, resumeWorkflow } from "./workflow";
 import { join } from "node:path";
 import { Bot } from "../bot";
+import { botName } from "../projects";
 import { launchSettings, readSettings } from "../settings";
 import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, agentStamp } from "../plugins/agent-contributions";
@@ -165,6 +166,7 @@ export class CoreBotOptions {
       ],
       launch: () => launchSettings(readSettings(Layout.settings(this.host.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist.)
+      archiveSpeakerName: (id) => botName(this.host.bot(id)?.profile.name ?? "") || null,
       guest: () => this.host.conversations?.speakers.get(profile.id) ?? null,
       callIns: () => this.host.conversations?.callIns(profile.id) ?? [],
       answeringIn: () => this.host.conversations?.answeringIn(profile.id) ?? null,

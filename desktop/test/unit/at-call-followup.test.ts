@@ -1,11 +1,7 @@
-// A bot called in with @ by another bot that starts a worker for the request reports back to the caller:
-// the turns it takes on that worker's notes and reports are posted in the caller's chat and wake the caller,
-// as its @ answer is. Its other turns (its own chat with the user) are not. The case is flux-k8s of
-// 2026-11-08 20:00: it started worker `deploy-botling-relay` for botling's @, then asked (20:06) and reported
-// the relay live (20:13) in its own chat only, and botling never heard.
 import { describe, expect, it, vi } from "vitest";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { archiveMonth } from "../../src/core/briefing";
 import { Core } from "../../src/core/server";
 import type { Bot } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
@@ -32,7 +28,7 @@ function fixture() {
   vi.spyOn(caller, "appNotice").mockImplementation(() => "n");
   // flux-k8s's turns are begun for real; only handing them to an agent is left out.
   vi.spyOn(flux, "deliver").mockImplementation(async () => {});
-  return { core, conversations, caller, flux, woken };
+  return { core, conversations, caller, flux, woken, folder };
 }
 
 /** flux-k8s's turn now ends with `text` as its reply. */
@@ -71,6 +67,9 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
       expect(fromFlux(h.caller)).toEqual(["已經開始部署。", "中繼站已經上線。"]);
       expect(h.woken).toHaveLength(1);
       expect(h.woken[0]).toContain("中繼站已經上線。");
+      const result = h.caller.lines().find((line) => line.text === "中繼站已經上線。")!;
+      const archive = readFileSync(join(h.folder, ".bot", "archive", `${archiveMonth(result.date)}.md`), "utf8");
+      expect(archive.match(/flux-k8s \(Claude\): 中繼站已經上線。/g)).toHaveLength(1);
       expect(h.flux.lines().some((line) => line.text === "另一輪工作完成。")).toBe(true);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
@@ -95,6 +94,9 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
       await vi.waitFor(() => expect(fromFlux(h.caller)).toHaveLength(2));
       expect(fromFlux(h.caller)[1]).toContain("registry.driseam.com");
       expect(fromFlux(h.caller).join("\n")).not.toContain("docs");
+      botInternals(h.flux).workerReport("deployment resolved later", "W1");
+      await answer(h.flux, "部署完成。", "app");
+      expect(fromFlux(h.caller)).toHaveLength(2);
       expect(h.woken).toHaveLength(1);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });

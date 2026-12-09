@@ -491,9 +491,9 @@ export class Conversations {
           bot?.guests.keepCallIn(`Called into ${host}'s chat with @: ${asked}`, askedAt, line);
         });
         // A bot asked and nothing was posted: not an answer; it is told so like any @ not answered, never left waiting.
-        if (caller && !posted) { notHeard("it answered nothing"); this.deps.refreshWaiting(); continue; }
-        // A bot asked: wake it with the answer, once, so it is not left unaware of it.
-        if (caller && posted && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
+        if (caller && !posted && !answer.delegated) { notHeard("it answered nothing"); this.deps.refreshWaiting(); continue; }
+        // A delegated turn's initial acknowledgement is visible; the eventual reply is what wakes the caller.
+        if (caller && posted && !answer.delegated && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
           this.followUps.set(chat.id, { depth: caller.depth ?? 1, until: Date.now() + 30 * 60_000 });
           chat.appMessage(botAnswerNote({ callee: member.name, question: caller.body, answer: said.trim() ? said : "(no words: only what its line in the chat shows)" }));
         }
@@ -528,7 +528,7 @@ export class Conversations {
    */
   callInFollowUp(callerId: string, callee: Bot, asked: string, record: ChatRecord, by?: "user") {
     const chat = this.deps.bot(callerId);
-    if (!chat || chat === callee || !asked || !(record.text.trim() || record.choices?.length)) return;
+    if (!chat || chat === callee || !asked || !(record.text.trim() || record.choices?.length || record.questions?.length || record.displays?.length)) return;
     const member = { id: callee.id, name: this.speakerName(callee.id) ?? callee.profile.name };
     const line: ChatRecord = { id: newId(), role: "bot", text: record.text, date: toSwiftDate(), sourceID: member.id };
     if (record.engine) line.engine = record.engine;

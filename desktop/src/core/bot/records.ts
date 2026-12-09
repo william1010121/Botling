@@ -218,7 +218,7 @@ export class BotRecords {
   add(record: ChatRecord, { archive = true } = {}) {
     this.records.push(record);
     this.persist();
-    if (archive) archiveLine(this.paths.archive, record);
+    if (archive) archiveLine(this.paths.archive, record, this.options.archiveSpeakerName);
     this.host.emit({ type: "message.added", botId: this.id, message: this.messageView(record) });
   }
 
