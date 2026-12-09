@@ -47,6 +47,16 @@ export class CallInWorkBook {
     this.store.save(this.cache);
   }
 
+  /** Carry an outstanding bot route to the new run of an interrupted worker. */
+  continueInterrupted(workerId: string, interruptedRun: number, run: number) {
+    const relay = this.relay(workerId, "report", interruptedRun);
+    if (!relay || relay.by) return;
+    const { caller, asked, until } = relay;
+    const routes = { ...this.all(), [workerId]: { caller, asked, until, run } };
+    this.store.save(routes);
+    this.cache = routes;
+  }
+
   /** The route of a turn on `workerId`'s news now (undefined: none, or expired). */
   relay(workerId: string | null | undefined, news: CallInRelay["news"], run?: number): CallInRelay | undefined {
     const routes = this.all();

@@ -57,6 +57,25 @@ describe("call-in work follow-up route", () => {
     expect(routes.relay("w1", "report", 2)?.caller).toBe("another-caller");
   });
 
+  it("moves only the matching outstanding bot route and keeps its original expiry", () => {
+    const b = book();
+    const routes = b.make();
+    routes.link("bot", "caller", "asked", undefined, 1);
+    routes.link("user", "caller", "asked", "user");
+    routes.continueInterrupted("bot", 2, 3);
+    expect(routes.relay("bot", "report", 3)).toBeUndefined();
+    routes.continueInterrupted("user", 1, 2);
+    expect(b.make().relay("user", "report", 3)?.by).toBe("user");
+
+    b.clock.set(2_000);
+    routes.continueInterrupted("bot", 1, 2);
+    expect(b.make().relay("bot", "report", 1)).toBeUndefined();
+    expect(b.make().relay("bot", "report", 2)).toMatchObject({ caller: "caller", asked: "asked", until: 1_000 + CALL_IN_WORK_MS });
+    routes.finishReport(routes.relay("bot", "report", 2)!);
+    routes.continueInterrupted("bot", 2, 3);
+    expect(b.make().relay("bot", "report", 3)).toBeUndefined();
+  });
+
   it("drops old bot @ routes without a run and keeps user @ routes for later runs", () => {
     const b = book();
     const old = { caller: "caller", asked: "asked", until: b.clock.get() + CALL_IN_WORK_MS };

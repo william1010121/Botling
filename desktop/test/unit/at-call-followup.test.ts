@@ -8,10 +8,12 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { archiveMonth } from "../../src/core/briefing";
+import type { AgentHead } from "../../src/core/bot/types";
 import type { Bot } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { tempDir } from "../helpers";
-import { botInternals } from "../helpers/typed-fakes";
+import { claudeHarness } from "../claude-workers-fake";
+import { botInternals, fake, forceEngine } from "../helpers/typed-fakes";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -88,6 +90,70 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
       expect(fromFlux(h.caller)).toEqual(["已經開始部署。", "中繼站已經上線。"]);
       expect(h.woken).toHaveLength(2);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("hands a restarted Claude worker's outstanding @ to the run that resumes it", async () => {
+    const h = fixture();
+    const before = claudeHarness();
+    let after: ReturnType<typeof claudeHarness> | undefined;
+    try {
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.caller);
+      await vi.waitFor(() => expect(h.flux.turn?.callIn).toBe(BOTLING));
+      const { task_id: id } = await before.workers.core.handoff("claude-process", { instructions: "Deploy the relay." });
+      for (const item of before.items.splice(0)) h.flux.onWorkerOutput(item);
+      await answer(h.flux, "已經開始部署。");
+      await vi.waitFor(() => expect(h.woken).toHaveLength(1));
+
+      const worker = before.heads[0]!;
+      before.say(worker, { kind: "init", sessionId: worker.config.sessionId });
+      await before.workers.close();
+      expect(before.reports).toEqual([]);
+      h.flux.workers.callInWorkBook = null; // Reload the persisted route, as on app restart.
+      after = claudeHarness(before.dir);
+      expect(after.workers.core.get(id)).toMatchObject({ status: "interrupted", run: 1, report: { state: "none" } });
+      expect(await after.workers.tool("app_send_message", { task_id: id, message: "繼續部署。" })).toMatchObject({ run: 2 });
+      for (const item of after.items.splice(0)) h.flux.onWorkerOutput(item);
+      h.flux.workers.callInWorkBook = null;
+      expect(h.flux.workers.callInWork.relay(id, "report", 1)).toBeUndefined();
+      expect(h.flux.workers.callInWork.relay(id, "report", 2)?.caller).toBe(BOTLING);
+
+      after.result(after.heads[0]!, "Relay is live.");
+      expect(after.reports).toEqual([{ id, run: 2, text: expect.stringContaining("Relay is live.") }]);
+      const { text, run } = after.reports[0]!;
+      expect(botInternals(h.flux).workerReport(text, id, run)).toBe(true);
+      await answer(h.flux, "重啟後部署完成。", "app");
+      expect(fromFlux(h.caller)).toEqual(["已經開始部署。", "重啟後部署完成。"]);
+      expect(h.woken).toHaveLength(2);
+    } finally {
+      await after?.workers.close();
+      await before.workers.close();
+      vi.restoreAllMocks();
+      await h.core.shutdown();
+    }
+  });
+
+  it("relays a Codex report turn using the run carried by backgroundTurn", async () => {
+    const h = fixture();
+    try {
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.caller);
+      await vi.waitFor(() => expect(h.flux.turn?.callIn).toBe(BOTLING));
+      h.flux.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "deploy", type: "codex-worker",
+        prompt: "Deploy.", background: true, execution: { run: 3, ownerSessionId: null, threadId: null, turnId: null } });
+      await answer(h.flux, "已經開始部署。");
+      await vi.waitFor(() => expect(h.woken).toHaveLength(1));
+      forceEngine(h.flux, "codex");
+      const head = fake<AgentHead>({});
+      h.flux.headRun.head = head;
+      h.flux.onItem(head, { kind: "backgroundTurn", taskId: "W1", run: 3 });
+      await answer(h.flux, "Codex 部署完成。", "background");
+      expect(fromFlux(h.caller)).toEqual(["已經開始部署。", "Codex 部署完成。"]);
+      expect(h.woken).toHaveLength(2);
+    } finally {
+      h.flux.headRun.head = null;
+      forceEngine(h.flux, "claude");
+      vi.restoreAllMocks();
+      await h.core.shutdown();
+    }
   });
 
   it("relays its turn on a note from that worker (app_notify_owner), and nothing for a worker it started in its own chat", async () => {

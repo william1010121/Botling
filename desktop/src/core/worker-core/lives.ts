@@ -198,6 +198,8 @@ export class WorkerLives {
   launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean): Maybe<string | null> {
     const adapter = this.adapterOf(r)!;
     const before = structuredClone(r);
+    const interruptedRun = !sameRun && before.adapter === "claude-process" && before.status === "interrupted" && before.report.state === "none"
+      ? before.run : undefined;
     // Those already waiting go first if the limit was raised since (settings.json is read each time).
     this.startWaiting();
     // Counted before this worker is at work itself.
@@ -214,7 +216,7 @@ export class WorkerLives {
     if (wait) live.waiting = { words };
     this.save();
     if (wait) {
-      this.opening(r, adapter, words);
+      this.opening(r, adapter, words, interruptedRun);
       this.emit({ kind: "subagentText", parent: r.id, text: `Waiting for a free worker slot (${this.limit} at work at once); it starts when another worker finishes.` });
       return null;
     }
@@ -230,11 +232,11 @@ export class WorkerLives {
       }
       this.save();
     };
-    return this.begin(r, live, adapter, words, true, undo);
+    return this.begin(r, live, adapter, words, true, undo, interruptedRun);
   }
 
   /** Calls the adapter's start; then the run's opening items (if `opening`) and the events it emitted meanwhile. */
-  private begin(r: WorkerLedgerRecord, live: Live, adapter: WorkerAdapter, words: string, opening: boolean, undo: (() => void) | null): Maybe<string | null> {
+  private begin(r: WorkerLedgerRecord, live: Live, adapter: WorkerAdapter, words: string, opening: boolean, undo: (() => void) | null, interruptedRun?: number): Maybe<string | null> {
     live.starting = true;
     const started = (): null => {
       delete live.priorReport;
@@ -244,7 +246,7 @@ export class WorkerLives {
       if (this.closed || live.done) return null;
       // Identity first (a Claude session known up front shows in the opening items), then the run's own events.
       for (const event of held) if (event.type === "session" || event.type === "process") live.pipeline.feed(event);
-      if (opening) this.opening(r, adapter, words);
+      if (opening) this.opening(r, adapter, words, interruptedRun);
       for (const event of held) if (event.type !== "session" && event.type !== "process") this.onEvent(r.id, live, event);
       return null;
     };
@@ -265,9 +267,9 @@ export class WorkerLives {
       : started();
   }
 
-  private opening(r: WorkerLedgerRecord, adapter: WorkerAdapter, words: string) {
+  private opening(r: WorkerLedgerRecord, adapter: WorkerAdapter, words: string, interruptedRun?: number) {
     const runtime = adapter.runtime?.(r) ?? { reasoningEffort: null };
-    for (const item of workerRunStarted({ id: r.id, engine: r.engine, name: shownName(r), ...(r.group ? { group: r.group } : {}), run: r.run, segment: r.segment, conversationId: r.conversationId, ownerSessionId: this.options.ownerSessionId() }, words, runtime, adapter.subagentType))
+    for (const item of workerRunStarted({ id: r.id, engine: r.engine, name: shownName(r), ...(r.group ? { group: r.group } : {}), run: r.run, segment: r.segment, interruptedRun, conversationId: r.conversationId, ownerSessionId: this.options.ownerSessionId() }, words, runtime, adapter.subagentType))
       this.emit(item);
   }
 

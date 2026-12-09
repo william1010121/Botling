@@ -472,11 +472,14 @@ export class BotWorkers {
   }
   callInWorkBook: CallInWorkBook | null = null;
 
-  /** A worker just started: in a call-in turn (a bot's @ or the user's), its news is to go back to that chat. */
-  linkCallInWork(workerId: string, run?: number) {
+  linkCallInWork(workerId: string, run?: number, interruptedRun?: number) {
     const turn = this.turn ?? this.owner.turn;
-    if (!turn?.open || !turn.callIn || !turn.callInAsked) return;
-    this.callInWork.link(workerId, turn.callIn, turn.callInAsked, turn.callInBy, run);
+    if (turn?.open && turn.callIn && turn.callInAsked) {
+      this.callInWork.link(workerId, turn.callIn, turn.callInAsked, turn.callInBy, run);
+    } else if (run !== undefined && interruptedRun !== undefined) {
+      try { this.callInWork.continueInterrupted(workerId, interruptedRun, run); }
+      catch (error) { this.log(`continued call-in route not saved: ${(error as Error).message}`); }
+    }
   }
 
   /** `turn` takes a worker's report or note: if that worker was started for a bot's @, its reply goes back there too. */
@@ -765,7 +768,7 @@ export class BotWorkers {
         if (this.subagents.started(item, undefined, isWorkerType(item.type) ? this.jobOfTurn() : undefined)) this.host.subagentChanged(this.subagents.get(item.id));
         if (item.background) this.addBackgroundTask(this.subagents.get(item.id)?.id ?? item.id, "agent", item.description);
         // A worker started for a bot's @: its news goes back to that bot (`callInWork`).
-        if (isWorkerType(item.type)) this.linkCallInWork(item.id, item.execution?.run);
+        if (isWorkerType(item.type)) this.linkCallInWork(item.id, item.execution?.run, item.interruptedRun);
         // A worker for handed-over work: its report carries the hand-back.
         if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
           this.managedTaskHandoffs.set(item.id, this.turn.handoffId);

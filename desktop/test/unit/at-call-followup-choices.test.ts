@@ -46,9 +46,10 @@ async function answer(bot: Bot, text: string, origin?: string) {
 async function relayedQuestion(h: ReturnType<typeof fixture>) {
   h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@設計 畫兩種頭像給使用者挑", date: 0 }, h.caller);
   await vi.waitFor(() => expect(h.design.turn?.callIn).toBe(BOTLING));
-  h.design.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "avatar", type: "claude-worker", prompt: "Draw.", background: true });
+  h.design.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "avatar", type: "claude-worker", prompt: "Draw.", background: true,
+    execution: { run: 1, ownerSessionId: null, threadId: null, turnId: null } });
   await answer(h.design, "開始畫了。");
-  botInternals(h.design).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
+  botInternals(h.design).workerReport("<app_task_result task_id=\"W1\" run=\"1\">done</app_task_result>", "W1", 1);
   await answer(h.design, "畫好了，要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>", "app");
   const copy = await vi.waitFor(() => { const line = h.caller.lines().find((l) => l.sourceID === DESIGN && l.choices?.length); expect(line).toBeTruthy(); return line!; });
   const original = h.design.lines().find((l) => l.role === "bot" && l.choices?.length)!;
