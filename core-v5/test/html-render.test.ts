@@ -98,9 +98,126 @@ test('normalizes HTML/SVG and removes author navigation, embedding and policy ta
   expect(document.indexOf('<meta charset')).toBeLessThan(document.indexOf('Label'))
 })
 
+test('injects theme defaults after the policy and ahead of the author cascade', () => {
+  const style = '<style>:root{--c1:rebeccapurple}</style>'
+  const document = renderDocument('<head>' + style + '</head><p>Chart</p>')
+  const policy = document.indexOf('http-equiv="Content-Security-Policy"')
+  const defaults = document.indexOf('--c1:')
+  expect(policy).toBeGreaterThan(0)
+  expect(defaults).toBeGreaterThan(policy)
+  expect(defaults).toBeLessThan(document.indexOf(style))
+  expect(document).toContain('@media (prefers-color-scheme: dark)')
+})
+
 const chrome = process.env.BOTLING_HTML_CHROMIUM ?? (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath())
 const options = { width: 356, theme: 'dark' } as const
+
+test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-driven growth in a browser', async () => {
+  const browser = await chromium.launch({ executablePath: chrome })
+  try {
+    const page = await browser.newPage()
+    const parentURL = 'http://charts.invalid/'
+    await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+    for (const [css, content, minHeight, maxHeight] of [
+      ['html,body{height:100%}body{margin:8px}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['body{margin:8px 0;min-height:100vh}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['html{padding:8px}body{height:100vh}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['body{min-height:110vh}', '<div style="height:300px">Chart</div>', 300, 400],
+      ['html,body{height:100%}.a{height:100%;min-height:300px}.b{height:10%}',
+        '<div class="a">Chart</div><div class="b">Legend</div>', 300, 400],
+    ] as const) {
+      await page.goto(parentURL)
+      const markup = renderDocument('<style>' + css + '</style>' + content)
+      await page.evaluate((srcdoc) => {
+        const frame = document.createElement('iframe')
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.style.height = '0px'
+        frame.srcdoc = srcdoc
+        addEventListener('message', ({ source, data }) => {
+          if (source !== frame.contentWindow || data?.type !== 'botling-html-height') return
+          if (data.height > 0) frame.dataset.reports = String(Number(frame.dataset.reports ?? 0) + 1)
+          frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
+        })
+        document.body.append(frame)
+      }, markup)
+      const frame = page.locator('iframe[data-reports]')
+      const heights = await frame.evaluate(async (el) => {
+        const read = () => ({ reports: Number(el.getAttribute('data-reports')), height: el.getBoundingClientRect().height })
+        const afterPaints = async () => {
+          for (let i = 0; i < 12; i++) await new Promise<void>(done => requestAnimationFrame(() => done()))
+          return read()
+        }
+        // The zero-height frame can report padding before it lays out the first line.
+        // Once layout settles, applying a height must stop producing additional reports.
+        return [await afterPaints(), await afterPaints()]
+      })
+      expect(heights[1], css).toEqual(heights[0])
+      expect(heights[1].reports, css).toBeLessThanOrEqual(4)
+      expect(heights[1].height, css).toBeGreaterThanOrEqual(minHeight)
+      expect(heights[1].height, css).toBeLessThanOrEqual(maxHeight)
+    }
+  } finally {
+    await browser.close()
+  }
+})
+
+test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its initial height is applied', async () => {
+  const browser = await chromium.launch({ executablePath: chrome })
+  try {
+    const page = await browser.newPage()
+    const parentURL = 'http://charts.invalid/'
+    await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+    await page.goto(parentURL)
+    const singleDraw = renderDocument(`
+      <div style="height:20px">Chart</div><div id="plot"></div>
+      <script>
+        addEventListener('resize', () => {
+          if (innerHeight === 20) document.querySelector('#plot').style.height = '300px'
+        })
+      </script>`)
+    const charts = [
+      { srcdoc: singleDraw, expectedHeight: 320 },
+      ...[[3, 16], [6, 8], [6, 16]].map(([rows, delay]) => ({
+        expectedHeight: 20 + rows * 40,
+        srcdoc: renderDocument(`<div style="height:20px">Chart</div><div id="plot"></div>
+          <script>
+            let rows = 0
+            function drawRow() {
+              const row = document.createElement('div')
+              row.style.height = '40px'
+              document.querySelector('#plot').append(row)
+              if (++rows < ${rows}) setTimeout(drawRow, ${delay})
+            }
+            setTimeout(drawRow, ${delay})
+          </script>`),
+      })),
+    ]
+    await page.evaluate(({ charts, count }) => {
+      const frames = charts.flatMap(chart => Array.from({ length: count }, () => ({
+        ...chart, frame: document.createElement('iframe'),
+      })))
+      addEventListener('message', ({ source, data }) => {
+        const item = frames.find(({ frame }) => frame.contentWindow === source)
+        if (!item || data?.type !== 'botling-html-height') return
+        item.frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
+        if (data.height === item.expectedHeight) item.frame.dataset.fullHeight = 'true'
+      })
+      for (const { frame, srcdoc } of frames) {
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.style.cssText = 'width:356px;height:0;border:0'
+        frame.srcdoc = srcdoc
+        document.body.append(frame)
+      }
+    }, { charts, count: 5 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('iframe[data-full-height]').length === 20,
+      undefined, { timeout: 8_000 },
+    )
+  } finally {
+    await browser.close()
+  }
+}, 20_000)
 
 test.skipIf(!existsSync(chrome))('returns MCP PNG, measured height and diagnostics from offline Chromium', async () => {
   let requests = 0

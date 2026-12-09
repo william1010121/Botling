@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { MessageView } from "../../src/contract";
@@ -17,6 +18,13 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { commandScope } from "../../src/protocol/scopes";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html: string, options: {
+    runScripts: "dangerously";
+    beforeParse(window: Window & typeof globalThis): void;
+  }) => { window: Window & typeof globalThis };
+};
 
 const args = { requestId: "chart", title: "Counts", html: "<svg><text>First chart</text></svg>" };
 const dirs: string[] = [];
@@ -171,4 +179,133 @@ it("restores a snapshot even when chat.json contains corrupt attachment refs", a
     expect(reply).toMatchObject({ text: "Still here", htmlRenders: [valid] });
     expect(MessageView.safeParse(reply).success).toBe(true);
   } finally { await bot.shutdown({ tidy: false }); }
+});
+
+it("puts the theme after the offline policy and before author CSS", () => {
+  const dir = folder();
+  const authored = '<style>:root{--c1:rebeccapurple}</style>';
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, html: '<head>' + authored + '</head><p>Chart</p>' });
+  const html = markup(readHtmlRender(dir, "reply", ref.id))!;
+  const policy = html.indexOf('http-equiv="Content-Security-Policy"');
+  const defaults = html.indexOf('--c1:');
+  expect(policy).toBeGreaterThan(0);
+  expect(defaults).toBeGreaterThan(policy);
+  expect(defaults).toBeLessThan(html.indexOf(authored));
+  expect(html).toContain("@media (prefers-color-scheme: dark)");
+});
+
+// Run the script from a stored attachment. jsdom has no layout, so drive viewport
+// acknowledgement and box measurements explicitly to make the race deterministic.
+async function embeddedHeight(html: string) {
+  const dir = folder();
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, html: '<style>html{padding-bottom:0px}</style>' + html });
+  const document = markup(readHtmlRender(dir, "reply", ref.id));
+  if (document === null) throw new Error("missing attachment");
+
+  const reported: number[] = [];
+  let animationHeight = 0;
+  let animating = false;
+  const dom = new JSDOM(document, {
+    runScripts: "dangerously",
+    beforeParse(window) {
+      window.innerHeight = 0;
+      Object.assign(window, {
+        ResizeObserver: class { observe() {} },
+        postMessage(message: { type: string; height: number }) {
+          if (message.type === "botling-html-height") reported.push(message.height);
+        },
+      });
+      Object.assign(window.document, { getAnimations: () => animating ? [{ playState: "running" }] : [] });
+      Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", {
+        get(this: HTMLElement) {
+          if (this.tagName === "HTML") return 0;
+          if (this.style.minHeight === "110vh") return Math.max(300, Math.ceil(window.innerHeight * 1.1));
+          return animationHeight || parseFloat(this.style.height) || 20 + 40 * this.querySelectorAll("[data-row]").length;
+        },
+      });
+      window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+        return new window.DOMRect(0, 0, window.innerWidth, this.scrollHeight);
+      };
+    },
+  });
+  const { window } = dom;
+  await new Promise<void>(done => window.addEventListener("load", () => done(), { once: true }));
+  const acknowledge = (height: number) => {
+    window.innerHeight = height;
+    window.dispatchEvent(new window.Event("resize"));
+  };
+  const animate = (height: number, running: boolean) => {
+    animationHeight = height;
+    animating = running;
+  };
+  return { window, reported, acknowledge, animate };
+}
+
+it("reports an author drawing while the parent applies the first height", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight(
+    '<p>Title</p><script>addEventListener("resize", () => { document.body.style.height = "320px" }, { once: true })</script>',
+  );
+  try {
+    expect(reported).toEqual([20]);
+    acknowledge(20);
+    acknowledge(320);
+    expect(reported).toEqual([20, 320]);
+  } finally {
+    window.close();
+  }
+});
+
+it("stops multiplicative viewport feedback with fixed chart content", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
+  try {
+    for (let i = 0; i < 4; i++) acknowledge(reported.at(-1)!);
+    expect(reported[0]).toBe(300);
+    // The initial document load may permit one measurement before dirtiness is consumed.
+    expect(reported.at(-1)).toBeLessThanOrEqual(330);
+  } finally {
+    window.close();
+  }
+});
+
+it("reports all equal increments when a chart appends rows", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight("<p>Title</p>");
+  try {
+    for (let i = 0; i < 6; i++) {
+      const row = window.document.createElement("div");
+      row.setAttribute("data-row", "");
+      window.document.body.append(row);
+      acknowledge(reported.at(-1)!);
+    }
+    expect(reported).toEqual([20, 60, 100, 140, 180, 220, 260]);
+  } finally {
+    window.close();
+  }
+});
+
+it("bounds feedback even when every viewport increase rewrites the DOM", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
+  try {
+    for (let i = 0; i < 28; i++) {
+      window.document.body.dataset.resize = String(i);
+      acknowledge(reported.at(-1)!);
+    }
+    expect(reported).toHaveLength(25);
+  } finally {
+    window.close();
+  }
+});
+
+it("reports animated growth through the final frame without a DOM mutation", async () => {
+  const { window, reported, acknowledge, animate } = await embeddedHeight("<p>Chart</p>");
+  try {
+    for (const height of [60, 100, 140]) {
+      animate(height, true);
+      acknowledge(reported.at(-1)!);
+    }
+    animate(180, false);
+    acknowledge(reported.at(-1)!);
+    expect(reported).toEqual([20, 60, 100, 140, 180]);
+  } finally {
+    window.close();
+  }
 });

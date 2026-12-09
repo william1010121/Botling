@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { sent } from "../../../Web/src/bridge";
+import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
+import type { ComponentInfo } from "../../../Web/src/types";
+import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
+
+const ref = { id: "1".repeat(64), title: "Sales" };
+const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
+
+afterEach(() => {
+  document.body.replaceChildren();
+  sent.length = 0;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function mount(messageId = "reply", botId = "bot", parent: HTMLElement = document.body) {
+  const card = htmlRenderCard(botId, messageId, ref);
+  parent.append(card);
+  return card;
+}
+
+function size(card: HTMLElement, height: number): HTMLIFrameElement {
+  const frame = card.querySelector("iframe")!;
+  window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "size", height } }));
+  return frame;
+}
+
+it("keeps the reply below the chart in place while the loading card resizes", async () => {
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const scroller = document.createElement("div");
+  scroller.id = "scroller";
+  document.body.append(scroller);
+  vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 600));
+  for (const expectedDelta of [102, 0]) {
+    const card = mount("anchored-reply", "bot", scroller);
+    await Promise.resolve();
+    scroller.scrollTop = 1000;
+    const frame = card.querySelector("iframe")!;
+    // 60 px of the reserved card is above the viewport, while the frame itself is still zero-height.
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -60, 600, 0));
+    vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => {
+      const height = card.hasAttribute("aria-busy") ? parseFloat(card.style.minHeight) : parseFloat(frame.style.height);
+      const top = -60 - (scroller.scrollTop - 1000);
+      return new DOMRect(0, top, 600, height);
+    });
+    // A delayed plot first reports its title. The placeholder keeps its initial or cached height.
+    size(card, 20);
+    expect(card.getBoundingClientRect().height).toBe(expectedDelta > 0 ? 200 : 302);
+    expect(card.hasAttribute("aria-busy")).toBe(true);
+    expect(scroller.scrollTop).toBe(1000);
+    size(card, 302);
+    expect(card.hasAttribute("aria-busy")).toBe(false);
+    expect(card.style.minHeight).toBe("");
+    expect(card.querySelector(".md-plot-skeleton")).toBeNull();
+    expect(scroller.scrollTop).toBe(1000 + expectedDelta);
+
+    // An interactive resize of the visible chart must not push its controls out of view.
+    size(card, 420);
+    expect(scroller.scrollTop).toBe(1000 + expectedDelta);
+
+    // Once the card is entirely above the viewport, preserve the reply below it again.
+    vi.mocked(card.getBoundingClientRect).mockImplementation(() =>
+      new DOMRect(0, -481, 600, parseFloat(frame.style.height)));
+    size(card, 480);
+    expect(scroller.scrollTop).toBe(1060 + expectedDelta);
+    size(card, 302); // Restore the measured height before the next mount tests the cache.
+    card.remove();
+  }
+});
+
+it("releases the reservation for a genuinely short attachment when its settle window ends", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const card = mount("short-attachment");
+  await Promise.resolve();
+  size(card, 48);
+  expect(card.style.minHeight).toBe("200px");
+  size(card, 80);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(card.style.minHeight).toBe("");
+  expect(card.hasAttribute("aria-busy")).toBe(false);
+  expect(card.querySelector("iframe")?.style.height).toBe("80px");
+  expect(mount("short-attachment").style.minHeight).toBe("80px");
+});
+
+it("includes the inline attachment frame in the problem report screenshot", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} });
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const card = mount();
+  await Promise.resolve();
+  const frame = size(card, 287);
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 34, 420, 287));
+  card.querySelector<HTMLButtonElement>(".md-plot-actions .flag")!.click();
+
+  const report = document.querySelector(".report")!;
+  expect(report.querySelector<HTMLInputElement>(".report-shot input")?.checked).toBe(true);
+  const field = report.querySelector("textarea")!;
+  field.value = "Chart labels overlap";
+  field.dispatchEvent(new Event("input"));
+  report.querySelector<HTMLButtonElement>(".send")!.click();
+  await new Promise<void>(done => requestAnimationFrame(() => done()));
+  expect(sent).toContainEqual(expect.objectContaining({ type: "componentReport", rect: { x: 12, y: 34, width: 420, height: 287 } }));
+});
+
+it("keeps the measured height on remount, with a skeleton until the document resolves", async () => {
+  const read = async () => "PCFkb2N0eXBlIGh0bWw+";
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, read);
+  const first = mount();
+  expect(first.querySelector(".md-plot-skeleton")).not.toBeNull();
+  await Promise.resolve();
+  size(first, 287);
+  await Promise.resolve();
+  expect(first.querySelector(".md-plot-skeleton")).toBeNull();
+  first.remove();
+  const redraw = mount();
+  expect(redraw.style.minHeight).toBe("287px");
+  expect(redraw.querySelector(".md-plot-skeleton")).not.toBeNull();
+  expect(mount("another-reply").style.minHeight).not.toBe("287px");
+  expect(mount("reply", "another-bot").style.minHeight).not.toBe("287px");
+});
+
+it("adds an icon toolbar in the host and closes the enlarged document on Escape", async () => {
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const card = mount();
+  await Promise.resolve();
+  const frame = size(card, 287);
+  await Promise.resolve();
+
+  const hover = (on: boolean) => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { ccb: "hover", on } }));
+  };
+  hover(true);
+  expect(card.classList.contains("hovered")).toBe(true);
+  hover(false);
+  expect(card.classList.contains("hovered")).toBe(false);
+  const button = card.querySelector<HTMLButtonElement>(":scope > .md-plot-actions button")!;
+  expect(button.querySelector("svg")).not.toBeNull();
+  expect(button.title).toBe(button.getAttribute("aria-label"));
+
+  // jsdom has a dialog element but no native top-layer or Escape-to-cancel implementation.
+  const dialog = HTMLDialogElement.prototype;
+  Object.defineProperties(dialog, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event("close")); } },
+  });
+  try {
+    button.click();
+    const opened = document.querySelector("dialog[open]")!;
+    expect(opened.getAttribute("aria-label")).toBe(ref.title);
+    expect(opened.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
+    const sendEscape = (source: Window | null) => {
+      window.dispatchEvent(new MessageEvent("message", { source, data: { ccb: "html-render-escape" } }));
+    };
+    sendEscape(frame.contentWindow);
+    expect(document.querySelector("dialog[open]")).toBe(opened);
+    sendEscape(opened.querySelector("iframe")!.contentWindow);
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(card.querySelector("iframe")).toBe(frame);
+
+    button.click();
+    const reopened = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    vi.spyOn(reopened, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 40, 500, 300));
+    reopened.dispatchEvent(new MouseEvent("click", { clientX: 50, clientY: 50 }));
+    expect(reopened.open).toBe(true);
+    reopened.dispatchEvent(new MouseEvent("click", { clientX: 10, clientY: 10 }));
+    expect(document.querySelector("dialog")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(dialog, "showModal");
+    Reflect.deleteProperty(dialog, "close");
+  }
+});
+
+it.each([
+  "../../../desktop/common-skills/bundled/chart/",
+  "../../../core-v5/plugins/botling.cards/skills/chart/",
+])("uses runtime colors in the native bar chart example under %s", (base) => {
+  const example = readFileSync(new URL(base + "assets/fixtures/a001.json", import.meta.url), "utf8");
+  const recipe = readFileSync(new URL(base + "references/a001.md", import.meta.url), "utf8");
+  expect(example).toContain("var(--c1)");
+  expect(recipe).toContain("var(--fg");
+  expect(example + recipe).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(/i);
+});

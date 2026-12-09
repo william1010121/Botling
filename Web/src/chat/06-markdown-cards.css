@@ -228,3 +228,35 @@
   animation-timeline: scroll(self inline);
 }
 .md-diagram-scroll > img.plot-svg{display:block;width:auto;height:auto;max-width:none;margin-inline:auto}
+
+/* Offline HTML attachments use the bubble's inset and the chart toolbar. */
+.chat-html-render { position: relative; }
+:is(.chat-html-render, .html-render-dialog) > .component {
+  margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
+}
+:is(.chat-html-render, .html-render-dialog) > .component > iframe { min-width: 0; width: 100%; }
+.chat-html-render[aria-busy] > .component { position: absolute; inset: 0 0 auto; opacity: 0; pointer-events: none; }
+.chat-html-render[aria-busy] > .md-plot-actions { visibility: hidden; }
+.chat-html-render > .md-plot-skeleton { height: auto; margin: 0; position: absolute; inset: 10px 0; }
+.chat-html-render > .md-plot-actions { top: -4px; right: 0; }
+.chat-html-render:is(:hover, :focus-within, .hovered) > .md-plot-actions { opacity: 1; pointer-events: auto; }
+.chat-html-render .md-plot-actions > .component-side { position: static; min-width: 0; }
+.chat-html-render .md-plot-actions .flag { width: 26px; height: 26px; opacity: 1; }
+.chat-html-render .md-plot-actions button:focus-visible, .html-render-dialog button:focus-visible {
+  outline: 2px solid var(--blue); outline-offset: -2px;
+}
+.chat-html-render .md-plot-actions .flag:hover { background: var(--chip); }
+.html-render-dialog {
+  position: fixed; inset: 0; margin: auto;
+  width: min(1100px, calc(100% - 48px)); max-height: calc(100% - 48px); padding: 0 24px 20px;
+  color: var(--text);
+}
+.html-render-dialog-actions {
+  position: sticky; top: 0; z-index: 1; height: 34px; display: flex; align-items: center; justify-content: flex-end;
+  background: var(--bubble);
+}
+.html-render-dialog-actions > .md-plot-close { position: static; }
+.html-render-dialog::backdrop { background: rgb(0 0 0 / calc(.72 * var(--shade, 1))); }
+@media (max-width: 480px) {
+  .html-render-dialog { width: calc(100% - 16px); max-height: calc(100% - 16px); padding-inline: 14px; }
+}

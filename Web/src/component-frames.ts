@@ -221,12 +221,49 @@ export function frameBuilt(frame: HTMLIFrameElement): boolean {
  * grew): the chat scrolls by as much, so what you are reading stays where it is. WebKit has no
  * scroll anchoring of its own.
  */
-export function keepReading(frame: HTMLElement, before: DOMRect, height: number): void {
+export function keepReading(frame: HTMLElement, before: DOMRect, height: number, edge: "top" | "bottom" = "bottom"): void {
   const scroller = frame.closest<HTMLElement>("#scroller");
   if (!scroller) return;
   const delta = height - before.height;
-  if (!delta || before.bottom > scroller.getBoundingClientRect().top + 1) return;
+  if (!delta || before[edge] > scroller.getBoundingClientRect().top + 1) return;
   scroller.scrollTop += delta;
+}
+
+const attachmentSettleTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function sizeAttachment(frame: ComponentFrame, attachment: HTMLElement, height: number): void {
+  const before = attachment.getBoundingClientRect();
+  const loading = attachment.hasAttribute("aria-busy");
+  const timer = attachmentSettleTimers.get(attachment);
+  if (loading && height < parseFloat(attachment.style.minHeight)) {
+    // A title can report its height before the plot draws. Retain the reservation and cached height briefly.
+    frame.style.height = `${height}px`;
+    if (timer === undefined) {
+      attachmentSettleTimers.set(attachment, setTimeout(() => {
+        attachmentSettleTimers.delete(attachment);
+        if (attachment.isConnected) finishAttachment(frame, attachment, parseFloat(frame.style.height));
+      }, 250));
+    }
+    return;
+  }
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    attachmentSettleTimers.delete(attachment);
+  }
+  if (loading) finishAttachment(frame, attachment, height);
+  else {
+    settleHeight(frame, height);
+    keepReading(attachment, before, attachment.getBoundingClientRect().height);
+  }
+}
+
+function finishAttachment(frame: ComponentFrame, attachment: HTMLElement, height: number): void {
+  const before = attachment.getBoundingClientRect();
+  settleHeight(frame, height);
+  attachment.removeAttribute("aria-busy");
+  attachment.style.minHeight = "";
+  attachment.querySelector(".md-plot-skeleton")?.remove();
+  keepReading(attachment, before, attachment.getBoundingClientRect().height, height > before.height ? "top" : "bottom");
 }
 
 // Frames are found by their window when they speak (frame-protocol.ts), so a message sent before the
@@ -243,15 +280,21 @@ window.addEventListener("message", (event) => {
       frame.ccbSized = message.height;
       return;
     }
-    const before = frame.getBoundingClientRect();
-    settleHeight(frame, message.height);
-    keepReading(frame, before, message.height);
+    const attachment = frame.closest<HTMLElement>(".chat-html-render");
+    if (attachment) sizeAttachment(frame, attachment, message.height);
+    else {
+      const before = frame.getBoundingClientRect();
+      settleHeight(frame, message.height);
+      keepReading(frame, before, message.height);
+    }
   } else if (message.ccb === "ready" && typeof message.height === "number" && Number.isFinite(message.height) && message.height >= 0) {
     // A page handed over to says it is painted and its pictures decoded, and how tall it is (0: nothing in it): only a frame behind the shown one waits for it.
     frame.ccbReady?.(message.height);
   } else if (message.ccb === "hover") {
-    // The pointer is over the component: its Board tile (or opened pin) shows its controls.
-    frame.closest(".board-card, .pin-sheet, .float-card")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+    // A sandboxed frame can take the pointer out of the host document’s :hover chain.
+    frame.closest(".board-card, .pin-sheet, .float-card, .chat-html-render")?.classList.toggle("hovered", !!(message as { on?: unknown }).on);
+  } else if (message.ccb === "html-render-escape") {
+    frame.closest<HTMLDialogElement>("dialog.html-render-dialog")?.close();
   } else if (message.ccb === "answer" && frame.ccbAnswer) {
     const images = answerImages(message.images);
     const picks = answerPicks((message as { picks?: unknown }).picks);
