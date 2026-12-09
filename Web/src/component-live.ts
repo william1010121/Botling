@@ -499,7 +499,7 @@ function sentToast(): void {
  */
 function openReport(anchor: HTMLElement, name: string, info: ComponentInfo, frame?: HTMLElement | null, problem?: { pinID: string | null }): void {
   document.querySelector(".report")?.remove();
-  const component = frame ?? anchor.closest(".component")?.querySelector<HTMLElement>(".component-frame") ?? null;
+  const component = frame ?? anchor.closest(".component, .chat-html-render")?.querySelector<HTMLElement>(".component-frame") ?? null;
   const box = document.createElement("div");
   box.className = "report";
   const title = problem ? t("component.problemQuestion") : t("component.changeQuestion");

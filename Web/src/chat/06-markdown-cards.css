@@ -248,9 +248,14 @@
 .chat-html-render .md-plot-actions .flag:hover { background: var(--chip); }
 .html-render-dialog {
   position: fixed; inset: 0; margin: auto;
-  width: min(1100px, calc(100% - 48px)); max-height: calc(100% - 48px); padding: 46px 24px 20px;
+  width: min(1100px, calc(100% - 48px)); max-height: calc(100% - 48px); padding: 0 24px 20px;
   color: var(--text);
 }
+.html-render-dialog-actions {
+  position: sticky; top: 0; z-index: 1; height: 34px; display: flex; align-items: center; justify-content: flex-end;
+  background: var(--bubble);
+}
+.html-render-dialog-actions > .md-plot-close { position: static; }
 .html-render-dialog::backdrop { background: rgb(0 0 0 / calc(.72 * var(--shade, 1))); }
 @media (max-width: 480px) {
   .html-render-dialog { width: calc(100% - 16px); max-height: calc(100% - 16px); padding-inline: 14px; }

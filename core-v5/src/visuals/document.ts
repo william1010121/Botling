@@ -69,16 +69,25 @@ addEventListener('DOMContentLoaded', () => {
   const root = document.documentElement;
   const body = document.body;
   if (!body) return;
-  let last;
+  let width = innerWidth;
+  let viewportHeight = innerHeight;
+  let measured;
+  let reported;
   const measure = () => {
     // Root scrollHeight includes the viewport. Use its box so the embed can also shrink.
     const padding = parseFloat(getComputedStyle(root).paddingBottom);
     const bodyEnd = body.getBoundingClientRect().top + scrollY + body.scrollHeight + padding;
     const height = Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd));
-    if (height !== last) {
-      last = height;
-      parent.postMessage({ type: 'botling-html-height', height }, '*');
-    }
+    if (height === measured && innerWidth === width && innerHeight === viewportHeight) return;
+    // The parent just applied our previous height. At the same width, a taller measurement
+    // from this resize would keep growing viewport-relative CSS (for example 100vh plus padding).
+    const feedback = innerWidth === width && innerHeight > viewportHeight && innerHeight === reported && height > measured;
+    width = innerWidth;
+    viewportHeight = innerHeight;
+    measured = height;
+    if (feedback || height === reported) return;
+    reported = height;
+    parent.postMessage({ type: 'botling-html-height', height }, '*');
   };
   const observer = new ResizeObserver(measure);
   observer.observe(root);

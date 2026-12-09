@@ -113,6 +113,44 @@ const chrome = process.env.BOTLING_HTML_CHROMIUM ?? (process.platform === 'darwi
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath())
 const options = { width: 356, theme: 'dark' } as const
 
+test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-driven growth in a browser', async () => {
+  const browser = await chromium.launch({ executablePath: chrome })
+  try {
+    const page = await browser.newPage()
+    const parentURL = 'http://charts.invalid/'
+    await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+    for (const css of [
+      'html,body{height:100%}body{margin:8px}',
+      'body{margin:8px 0;min-height:100vh}',
+      'html{padding:8px}body{height:100vh}',
+    ]) {
+      await page.goto(parentURL)
+      const markup = renderDocument('<style>' + css + '</style><p style="margin:0">Chart</p>')
+      await page.evaluate((srcdoc) => {
+        const frame = document.createElement('iframe')
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.style.height = '0px'
+        frame.srcdoc = srcdoc
+        addEventListener('message', ({ source, data }) => {
+          if (source !== frame.contentWindow || data?.type !== 'botling-html-height') return
+          if (data.height > 0) frame.dataset.reports = String(Number(frame.dataset.reports ?? 0) + 1)
+          frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
+        })
+        document.body.append(frame)
+      }, markup)
+      const frame = page.locator('iframe[data-reports]')
+      const settled = await frame.evaluate(async (el) => {
+        // Give resize dispatch and ResizeObserver several rendering opportunities after the first reply.
+        for (let i = 0; i < 12; i++) await new Promise<void>(done => requestAnimationFrame(() => done()))
+        return Number(el.getAttribute('data-reports'))
+      })
+      expect(settled, css).toBe(1)
+    }
+  } finally {
+    await browser.close()
+  }
+})
+
 test.skipIf(!existsSync(chrome))('returns MCP PNG, measured height and diagnostics from offline Chromium', async () => {
   let requests = 0
   const tracker = createServer((_req, res) => { requests++; res.end() })

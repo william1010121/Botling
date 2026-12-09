@@ -221,11 +221,11 @@ export function frameBuilt(frame: HTMLIFrameElement): boolean {
  * grew): the chat scrolls by as much, so what you are reading stays where it is. WebKit has no
  * scroll anchoring of its own.
  */
-export function keepReading(frame: HTMLElement, before: DOMRect, height: number): void {
+export function keepReading(frame: HTMLElement, before: DOMRect, height: number, edge: "top" | "bottom" = "bottom"): void {
   const scroller = frame.closest<HTMLElement>("#scroller");
   if (!scroller) return;
   const delta = height - before.height;
-  if (!delta || before.bottom > scroller.getBoundingClientRect().top + 1) return;
+  if (!delta || before[edge] > scroller.getBoundingClientRect().top + 1) return;
   scroller.scrollTop += delta;
 }
 
@@ -243,9 +243,21 @@ window.addEventListener("message", (event) => {
       frame.ccbSized = message.height;
       return;
     }
-    const before = frame.getBoundingClientRect();
+    const attachment = frame.closest<HTMLElement>(".chat-html-render");
+    const anchor = attachment ?? frame;
+    const before = anchor.getBoundingClientRect();
     settleHeight(frame, message.height);
-    keepReading(frame, before, message.height);
+    if (attachment) {
+      if (attachment.hasAttribute("aria-busy")) {
+        attachment.removeAttribute("aria-busy");
+        attachment.style.minHeight = "";
+        attachment.querySelector(".md-plot-skeleton")?.remove();
+      }
+      // The skeleton can straddle the viewport as the chart and its iframe finish measuring.
+      keepReading(attachment, before, attachment.getBoundingClientRect().height, "top");
+    } else {
+      keepReading(frame, before, message.height);
+    }
   } else if (message.ccb === "ready" && typeof message.height === "number" && Number.isFinite(message.height) && message.height >= 0) {
     // A page handed over to says it is painted and its pictures decoded, and how tall it is (0: nothing in it): only a frame behind the shown one waits for it.
     frame.ccbReady?.(message.height);

@@ -577,6 +577,30 @@ describe("the html_render card", () => {
     }
   });
 
+  it.each([
+    { key: "Enter", isComposing: false, closes: false },
+    { key: "Escape", isComposing: true, closes: false },
+    { key: "Escape", isComposing: false, closes: true },
+  ])("runs the injected shortcut for $key (composing: $isComposing)", ({ key, isComposing, closes }) => {
+    const outer = runCard({ ...card(DOC_A), expanded: true });
+    try {
+      // jsdom does not execute srcdoc itself. Run the exact injected document in its own window.
+      const inner = new JSDOM(outer.document.querySelector("iframe")!.srcdoc, {
+        runScripts: "dangerously", virtualConsole: new VirtualConsole(), beforeParse() {},
+      }).window;
+      try {
+        const send = vi.spyOn(inner.parent, "postMessage");
+        inner.document.body.dispatchEvent(new inner.KeyboardEvent("keydown", { key, isComposing, bubbles: true }));
+        if (closes) expect(send).toHaveBeenCalledExactlyOnceWith({ type: "botling-html-escape" }, "*");
+        else expect(send).not.toHaveBeenCalled();
+      } finally {
+        inner.close();
+      }
+    } finally {
+      outer.window.close();
+    }
+  });
+
   it("follows the chat's light and dark look", () => {
     const { document, window, look } = runCard(card(DOC_A), false);
     const frame = document.querySelector("iframe")!;

@@ -31,7 +31,15 @@ function expandHtml(label: string, mount: () => HTMLElement | null): void {
   dialog.className = "md-plot-sheet html-render-dialog";
   dialog.setAttribute("aria-label", label);
   const close = iconButton("close", t("common.close"), () => dialog.close(), "md-plot-close");
-  dialog.append(close, component);
+  const controls = document.createElement("div");
+  controls.className = "html-render-dialog-actions";
+  controls.append(close);
+  dialog.append(controls, component);
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) dialog.close();
+  });
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
     dialog.close();
@@ -50,15 +58,6 @@ function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: str
   frame.setAttribute("aria-label", title);
   // The outer frame starts empty. Reserve space on the card until a real ccb size arrives.
   frame.style.height = "0px";
-  const sized = new MutationObserver(() => {
-    if (!(parseFloat(frame.style.height) > 0)) return;
-    sized.disconnect();
-    card.removeAttribute("aria-busy");
-    card.style.minHeight = "";
-    card.querySelector(".md-plot-skeleton")?.remove();
-  });
-  sized.observe(frame, { attributes: true, attributeFilter: ["style"] });
-
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
   if (html) {
