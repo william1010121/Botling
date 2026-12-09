@@ -13,6 +13,7 @@ afterEach(() => {
   document.body.replaceChildren();
   sent.length = 0;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function mount(messageId = "reply", botId = "bot", parent: HTMLElement = document.body) {
@@ -60,6 +61,7 @@ it("keeps the reply below the chart in place while the loading card resizes", as
 });
 
 it("includes the inline attachment frame in the problem report screenshot", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} });
   setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
   const card = mount();
   await Promise.resolve();
