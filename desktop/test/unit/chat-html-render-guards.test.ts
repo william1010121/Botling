@@ -282,14 +282,20 @@ it("reports all equal increments when a chart appends rows", async () => {
   }
 });
 
-it("bounds feedback even when every viewport increase rewrites the DOM", async () => {
+it("reports the cap measurement, then bounds feedback when the viewport keeps rewriting the DOM", async () => {
   const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
   try {
     for (let i = 0; i < 28; i++) {
       window.document.body.dataset.resize = String(i);
       acknowledge(reported.at(-1)!);
     }
-    expect(reported).toHaveLength(25);
+    expect(reported).toHaveLength(26);
+    expect(reported.at(-1)).toBe(Math.ceil(reported.at(-2)! * 1.1));
+
+    window.document.body.style.minHeight = "";
+    window.document.body.style.height = "450px";
+    await Promise.resolve();
+    expect(reported.at(-1)).toBe(450);
   } finally {
     window.close();
   }
@@ -305,6 +311,30 @@ it("reports animated growth through the final frame without a DOM mutation", asy
     animate(180, false);
     acknowledge(reported.at(-1)!);
     expect(reported).toEqual([20, 60, 100, 140, 180]);
+  } finally {
+    window.close();
+  }
+});
+
+it("reports rows appended without waiting for a resize or paint callback", async () => {
+  const { window, reported } = await embeddedHeight("<p>Title</p>");
+  try {
+    const row = window.document.createElement("div");
+    row.setAttribute("data-row", "");
+    window.document.body.append(row);
+    await Promise.resolve();
+    expect(reported).toEqual([20, 60]);
+  } finally {
+    window.close();
+  }
+});
+
+it("measures a resource when it loads without a resize or DOM mutation", async () => {
+  const { window, reported, animate } = await embeddedHeight("<img alt='Chart'>");
+  try {
+    animate(100, false);
+    window.document.querySelector("img")!.dispatchEvent(new window.Event("load"));
+    expect(reported).toEqual([20, 100]);
   } finally {
     window.close();
   }

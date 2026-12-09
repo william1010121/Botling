@@ -76,9 +76,7 @@ addEventListener('DOMContentLoaded', () => {
   let dirty = false;
   let wasAnimating = false;
   let growths = 0;
-  const mutations = new MutationObserver(() => { dirty = true; });
-  mutations.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-  addEventListener('load', () => { dirty = true; }, true);
+  const maxFollowupGrowths = 24;
   const measure = () => {
     // Root scrollHeight includes the viewport. Use its box so the embed can also shrink.
     const padding = parseFloat(getComputedStyle(root).paddingBottom);
@@ -91,9 +89,11 @@ addEventListener('DOMContentLoaded', () => {
     const animating = document.getAnimations?.().some(animation => animation.playState === 'running');
     // The last animation frame can change layout after the animation is marked finished.
     const changed = mutations.takeRecords().length > 0 || dirty || animating || wasAnimating;
-    dirty = false;
+    if (height !== measured) dirty = false;
     wasAnimating = animating;
-    const feedback = driven && (!changed || ++growths > 24);
+    const feedback = driven && (!changed || growths > maxFollowupGrowths);
+    // Send the measurement that reaches the cap before suppressing further acknowledgements.
+    if (driven && !feedback) growths++;
     width = innerWidth;
     viewportHeight = innerHeight;
     measured = height;
@@ -101,6 +101,12 @@ addEventListener('DOMContentLoaded', () => {
     reported = height;
     parent.postMessage({ type: 'botling-html-height', height }, '*');
   };
+  // Offscreen iframes can defer resize and paint callbacks while their scripts keep running.
+  const contentChanged = () => { dirty = true; measure(); };
+  const mutations = new MutationObserver(contentChanged);
+  mutations.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener('load', contentChanged, true);
+  document.fonts?.addEventListener('loadingdone', contentChanged);
   const observer = new ResizeObserver(measure);
   observer.observe(root);
   observer.observe(body);

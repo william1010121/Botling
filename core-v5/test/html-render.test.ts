@@ -177,8 +177,9 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
         })
       </script>`)
     const charts = [
-      { srcdoc: singleDraw, expectedHeight: 320 },
+      { name: 'resize', srcdoc: singleDraw, expectedHeight: 320 },
       ...[[3, 16], [6, 8], [6, 16]].map(([rows, delay]) => ({
+        name: `rows-${rows}-${delay}ms`,
         expectedHeight: 20 + rows * 40,
         srcdoc: renderDocument(`<div style="height:20px">Chart</div><div id="plot"></div>
           <script>
@@ -200,20 +201,39 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
       addEventListener('message', ({ source, data }) => {
         const item = frames.find(({ frame }) => frame.contentWindow === source)
         if (!item || data?.type !== 'botling-html-height') return
+        item.frame.dataset.reports = [...(item.frame.dataset.reports?.split(',') ?? []), data.height].join(',')
         item.frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
-        if (data.height === item.expectedHeight) item.frame.dataset.fullHeight = 'true'
+        item.frame.toggleAttribute('data-full-height', data.height === item.expectedHeight)
       })
-      for (const { frame, srcdoc } of frames) {
+      for (const { frame, srcdoc, name } of frames) {
+        frame.dataset.chart = name
         frame.setAttribute('sandbox', 'allow-scripts')
         frame.style.cssText = 'width:356px;height:0;border:0'
+        // Chromium can defer paint and ResizeObserver in a sandbox outside the viewport.
+        if (name === 'rows-6-16ms') frame.style.cssText += ';position:absolute;top:3000px'
         frame.srcdoc = srcdoc
         document.body.append(frame)
       }
     }, { charts, count: 5 })
-    await page.waitForFunction(
-      () => document.querySelectorAll('iframe[data-full-height]').length === 20,
-      undefined, { timeout: 8_000 },
-    )
+    try {
+      await page.waitForFunction(
+        () => document.querySelectorAll('iframe[data-full-height]').length === 20,
+        undefined, { timeout: 8_000 },
+      )
+    } catch (error) {
+      const stalled = await Promise.all(page.frames().slice(1).map(async (frame) => {
+        const element = await frame.frameElement()
+        if (await element.getAttribute('data-full-height') !== null) return null
+        const chart = await element.getAttribute('data-chart')
+        const reports = await element.getAttribute('data-reports')
+        const layout = await frame.evaluate(() => {
+          const plot = document.querySelector('#plot')
+          return { viewport: innerHeight, plotHeight: plot?.getBoundingClientRect().height, rows: plot?.childElementCount }
+        })
+        return { chart, reports, layout }
+      }))
+      throw new Error(`Charts below their full height: ${JSON.stringify(stalled.filter(Boolean))}`, { cause: error })
+    }
   } finally {
     await browser.close()
   }
