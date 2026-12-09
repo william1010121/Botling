@@ -98,6 +98,17 @@ test('normalizes HTML/SVG and removes author navigation, embedding and policy ta
   expect(document.indexOf('<meta charset')).toBeLessThan(document.indexOf('Label'))
 })
 
+test('injects theme defaults after the policy and ahead of the author cascade', () => {
+  const style = '<style>:root{--c1:rebeccapurple}</style>'
+  const document = renderDocument('<head>' + style + '</head><p>Chart</p>')
+  const policy = document.indexOf('http-equiv="Content-Security-Policy"')
+  const defaults = document.indexOf('--c1:')
+  expect(policy).toBeGreaterThan(0)
+  expect(defaults).toBeGreaterThan(policy)
+  expect(defaults).toBeLessThan(document.indexOf(style))
+  expect(document).toContain('@media (prefers-color-scheme: dark)')
+})
+
 const chrome = process.env.BOTLING_HTML_CHROMIUM ?? (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath())
 const options = { width: 356, theme: 'dark' } as const

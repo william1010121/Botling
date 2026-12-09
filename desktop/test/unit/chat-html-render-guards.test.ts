@@ -172,3 +172,16 @@ it("restores a snapshot even when chat.json contains corrupt attachment refs", a
     expect(MessageView.safeParse(reply).success).toBe(true);
   } finally { await bot.shutdown({ tidy: false }); }
 });
+
+it("puts the theme after the offline policy and before author CSS", () => {
+  const dir = folder();
+  const authored = '<style>:root{--c1:rebeccapurple}</style>';
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, html: '<head>' + authored + '</head><p>Chart</p>' });
+  const html = markup(readHtmlRender(dir, "reply", ref.id))!;
+  const policy = html.indexOf('http-equiv="Content-Security-Policy"');
+  const defaults = html.indexOf('--c1:');
+  expect(policy).toBeGreaterThan(0);
+  expect(defaults).toBeGreaterThan(policy);
+  expect(defaults).toBeLessThan(html.indexOf(authored));
+  expect(html).toContain("@media (prefers-color-scheme: dark)");
+});
