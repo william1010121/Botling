@@ -1,5 +1,6 @@
 // Coordinator HTML attachments live beside the bot's chat log. The log keeps only references so
-// streaming updates and history pages stay small. A read requires a reference on that exact line.
+// streaming updates and history pages stay small. The sidecar carries the message id because the
+// daemon can page older lines from its durable log after the core's chat tail has rotated.
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import {
 } from "../../contract/html-render";
 import { stateFile } from "../state-file";
 
-const StoredDocument = z.string();
+const StoredDocument = z.strictObject({ messageId: z.string(), html: z.string() }).nullable();
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
   html: z.string().min(1).max(HTML_INPUT_LIMIT),
@@ -89,7 +90,7 @@ function renderFile(directory: string, id: string) {
   }
   return stateFile({
     path: join(directory, `html-render-${id}.json`), dataDir: directory, schema: StoredDocument,
-    maxBytes: 2 + 2 * CHAT_HTML_DOCUMENT_LIMIT, fallback: () => "", onCorrupt: "fallback",
+    maxBytes: 256 + 2 * CHAT_HTML_DOCUMENT_LIMIT, fallback: () => null, onCorrupt: "fallback",
   });
 }
 
@@ -103,18 +104,19 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   const document = renderDocument(html);
   const file = renderFile(directory, id);
   if (previous) {
-    if (previous.title !== title || file.read() !== document) throw new Error("Reuse requestId only for the same HTML attachment.");
+    if (previous.title !== title || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");
     return previous;
   }
-  file.write(document);
+  file.write({ messageId, html: document });
   return { id, title };
 }
 
-export function readHtmlRender(directory: string, refs: unknown, id: string): string | null {
-  if (!HTML_RENDER_ID.test(id) || !Array.isArray(refs) ||
-      !refs.slice(0, HTML_RENDERS_PER_LINE).some(ref => HtmlRenderRef.safeParse(ref).data?.id === id)) return null;
+export function readHtmlRender(directory: string, messageId: string, id: string): string | null {
+  if (!HTML_RENDER_ID.test(id)) return null;
   try {
-    const bytes = Buffer.from(renderFile(directory, id).read(), "utf8");
+    const saved = renderFile(directory, id).read();
+    if (saved?.messageId !== messageId) return null;
+    const bytes = Buffer.from(saved.html, "utf8");
     return bytes.length <= CHAT_HTML_DOCUMENT_LIMIT && offlineDocument(bytes) !== null ? bytes.toString("base64") : null;
   } catch { return null; }
 }

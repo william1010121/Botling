@@ -64,9 +64,18 @@ it("attaches exactly once using Codex's active turn, then restores the reply in 
     symlinkSync(outside, file);
     expect(await call(command)).toEqual({ html: null });
     rmSync(file);
-    const saved = JSON.parse(readFileSync(outside, "utf8")) as string;
-    writeFileSync(file, JSON.stringify(saved.replace("default-src 'none'", "default-src https:")));
+    const saved = JSON.parse(readFileSync(outside, "utf8")) as { messageId: string; html: string };
+    writeFileSync(file, JSON.stringify({ ...saved, html: saved.html.replace("default-src 'none'", "default-src https:") }));
     expect(await call(command)).toEqual({ html: null });
+    writeFileSync(file, JSON.stringify(saved));
+    await h.kill();
+    const tail = join(Layout.mainBot(dataDir), "chat.json");
+    const rows = JSON.parse(readFileSync(tail, "utf8")) as { id: string }[];
+    writeFileSync(tail, JSON.stringify(rows.filter(row => row.id !== messageId)));
+    h = new CoreHarness(dataDir);
+    const afterRotation = await call({ type: "chat.snapshot", botId: MAIN });
+    expect(afterRotation.chat?.messages.some(line => line.id === messageId)).toBe(false);
+    expect(await call(command)).toEqual(response);
   } finally {
     await h.kill();
     rmSync(root, { recursive: true, force: true });
@@ -84,10 +93,10 @@ it("refuses input traversal, an author CSP with external sources and oversized e
     const full = header + "字".repeat((HTML_INPUT_LIMIT - header.length - footer.length - 1) / 3) + "a" + footer;
     expect(Buffer.byteLength(JSON.stringify(full)) - 2).toBe(HTML_INPUT_LIMIT);
     const ref = attachHtmlRender(root, "line", [], { ...args, html: full });
-    const base64 = readHtmlRender(root, [ref], ref.id);
+    const base64 = readHtmlRender(root, "line", ref.id);
     expect(encodeFrame({ t: "res", req: "render", ok: true, result: { html: base64 } }, "server", { local: true }).ok).toBe(true);
     expect(base64 && offlineDocument(Buffer.from(base64, "base64"))).toContain(full);
-    expect(readHtmlRender(root, [{ ...ref, id: "../outside" }], "../outside")).toBeNull();
+    expect(readHtmlRender(root, "line", "../outside")).toBeNull();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
