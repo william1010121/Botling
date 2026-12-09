@@ -46,16 +46,21 @@ it("keeps the reply below the chart in place while the loading card resizes", as
       const top = -60 - (scroller.scrollTop - 1000);
       return new DOMRect(0, top, 600, height);
     });
-    if (expectedDelta > 0) {
-      // A legacy frame can report the wrapper's fallback before its final height.
-      size(card, 160);
-      expect(scroller.scrollTop).toBe(960);
-    }
     size(card, 302);
     expect(card.hasAttribute("aria-busy")).toBe(false);
     expect(card.style.minHeight).toBe("");
     expect(card.querySelector(".md-plot-skeleton")).toBeNull();
     expect(scroller.scrollTop).toBe(1000 + expectedDelta);
+
+    // An interactive resize of the visible chart must not push its controls out of view.
+    size(card, 420);
+    expect(scroller.scrollTop).toBe(1000 + expectedDelta);
+
+    // Once the card is entirely above the viewport, preserve the reply below it again.
+    vi.mocked(card.getBoundingClientRect).mockImplementation(() =>
+      new DOMRect(0, -481, 600, parseFloat(frame.style.height)));
+    size(card, 480);
+    expect(scroller.scrollTop).toBe(1060 + expectedDelta);
     card.remove();
   }
 });

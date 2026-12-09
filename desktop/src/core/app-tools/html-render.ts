@@ -89,15 +89,19 @@ addEventListener('DOMContentLoaded', () => {
   let viewportHeight = innerHeight;
   let measured;
   let reported;
+  let lastStep;
   const measure = () => {
     // Root scrollHeight includes the viewport. Use its box so the embed can also shrink.
     const padding = parseFloat(getComputedStyle(root).paddingBottom);
     const bodyEnd = body.getBoundingClientRect().top + scrollY + body.scrollHeight + padding;
     const height = Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd));
     if (height === measured && innerWidth === width && innerHeight === viewportHeight) return;
-    // The parent just applied our previous height. At the same width, a taller measurement
-    // from this resize would keep growing viewport-relative CSS (for example 100vh plus padding).
-    const feedback = innerWidth === width && innerHeight > viewportHeight && innerHeight === reported && height > measured;
+    // A single increase can be the author drawing while the parent applies our last height.
+    // Repeated equal increases at the same width indicate viewport-relative CSS plus padding.
+    const driven = innerWidth === width && innerHeight > viewportHeight && innerHeight === reported && height > measured;
+    const step = driven ? height - reported : undefined;
+    const feedback = driven && step === lastStep;
+    lastStep = step;
     width = innerWidth;
     viewportHeight = innerHeight;
     measured = height;

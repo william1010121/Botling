@@ -150,12 +150,52 @@ test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-drive
         return [await afterPaints(), await afterPaints()]
       })
       expect(heights[1], css).toEqual(heights[0])
-      expect(heights[1].reports, css).toBeLessThanOrEqual(2)
+      expect(heights[1].reports, css).toBeLessThanOrEqual(4)
+      expect(heights[1].height, css).toBeLessThanOrEqual(224)
     }
   } finally {
     await browser.close()
   }
 })
+
+test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its initial height is applied', async () => {
+  const browser = await chromium.launch({ executablePath: chrome })
+  try {
+    const page = await browser.newPage()
+    const parentURL = 'http://charts.invalid/'
+    await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
+    await page.goto(parentURL)
+    const markup = renderDocument(`
+      <div style="height:20px">Chart</div><div id="plot"></div>
+      <script>
+        addEventListener('resize', () => {
+          if (innerHeight === 20) document.querySelector('#plot').style.height = '300px'
+        })
+      </script>`)
+    await page.evaluate(({ srcdoc, count }) => {
+      const frames = Array.from({ length: count }, () => document.createElement('iframe'))
+      addEventListener('message', ({ source, data }) => {
+        const frame = frames.find(item => item.contentWindow === source)
+        if (!frame || data?.type !== 'botling-html-height') return
+        frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
+        if (data.height === 20) frame.dataset.titleMeasured = 'true'
+        if (data.height === 320) frame.dataset.fullHeight = 'true'
+      })
+      for (const frame of frames) {
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.style.cssText = 'width:356px;height:0;border:0'
+        frame.srcdoc = srcdoc
+        document.body.append(frame)
+      }
+    }, { srcdoc: markup, count: 10 })
+    await page.waitForFunction(
+      () => document.querySelectorAll('iframe[data-title-measured][data-full-height]').length === 10,
+      undefined, { timeout: 8_000 },
+    )
+  } finally {
+    await browser.close()
+  }
+}, 20_000)
 
 test.skipIf(!existsSync(chrome))('returns MCP PNG, measured height and diagnostics from offline Chromium', async () => {
   let requests = 0

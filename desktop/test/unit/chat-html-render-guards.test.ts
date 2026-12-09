@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+// @ts-expect-error jsdom ships without .d.ts
+import { JSDOM } from "jsdom";
 import { MessageView } from "../../src/contract";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, offlinePolicy } from "../../src/contract/html-render";
 import { attachHtmlRender, HtmlRenderArgs, readHtmlRender } from "../../src/core/app-tools/html-render";
@@ -184,4 +186,73 @@ it("puts the theme after the offline policy and before author CSS", () => {
   expect(defaults).toBeGreaterThan(policy);
   expect(defaults).toBeLessThan(html.indexOf(authored));
   expect(html).toContain("@media (prefers-color-scheme: dark)");
+});
+
+// Run the script from a stored attachment. jsdom has no layout, so drive viewport
+// acknowledgement and box measurements explicitly to make the race deterministic.
+async function embeddedHeight(html: string) {
+  const dir = folder();
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, html: '<style>html{padding-bottom:0px}</style>' + html });
+  const document = markup(readHtmlRender(dir, "reply", ref.id));
+  if (document === null) throw new Error("missing attachment");
+
+  const reported: number[] = [];
+  const dom = new JSDOM(document, {
+    runScripts: "dangerously",
+    beforeParse(window: Window & typeof globalThis) {
+      window.innerHeight = 0;
+      Object.assign(window, {
+        ResizeObserver: class { observe() {} },
+        postMessage(message: { type: string; height: number }) {
+          if (message.type === "botling-html-height") reported.push(message.height);
+        },
+      });
+      Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", {
+        get(this: HTMLElement) {
+          if (this.tagName === "HTML") return 0;
+          return parseFloat(this.style.height) || (this.style.minHeight === "100vh" ? window.innerHeight + 8 : 20);
+        },
+      });
+      window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+        return new window.DOMRect(0, 0, window.innerWidth, this.scrollHeight);
+      };
+    },
+  });
+  const window: Window & typeof globalThis = dom.window;
+  await new Promise<void>(done => window.addEventListener("load", () => done(), { once: true }));
+  const acknowledge = (height: number) => {
+    window.innerHeight = height;
+    window.dispatchEvent(new window.Event("resize"));
+  };
+  return { window, reported, acknowledge };
+}
+
+it("reports an author drawing while the parent applies the first height", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight(
+    '<p>Title</p><script>addEventListener("resize", () => { document.body.style.height = "320px" }, { once: true })</script>',
+  );
+  try {
+    expect(reported).toEqual([20]);
+    acknowledge(20);
+    acknowledge(320);
+    expect(reported).toEqual([20, 320]);
+  } finally {
+    window.close();
+  }
+});
+
+it("suppresses the second equal viewport increase and still reports independent growth", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:100vh"><p>Chart</p></body>');
+  try {
+    expect(reported).toEqual([8]);
+    acknowledge(8);
+    expect(reported).toEqual([8, 16]);
+    acknowledge(16);
+    expect(reported).toEqual([8, 16]);
+    window.document.body.style.height = "320px";
+    acknowledge(16);
+    expect(reported).toEqual([8, 16, 320]);
+  } finally {
+    window.close();
+  }
 });

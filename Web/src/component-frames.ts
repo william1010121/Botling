@@ -248,13 +248,14 @@ window.addEventListener("message", (event) => {
     const before = anchor.getBoundingClientRect();
     settleHeight(frame, message.height);
     if (attachment) {
-      if (attachment.hasAttribute("aria-busy")) {
+      const loading = attachment.hasAttribute("aria-busy");
+      if (loading) {
         attachment.removeAttribute("aria-busy");
         attachment.style.minHeight = "";
         attachment.querySelector(".md-plot-skeleton")?.remove();
       }
-      // The skeleton can straddle the viewport as the chart and its iframe finish measuring.
-      keepReading(attachment, before, attachment.getBoundingClientRect().height, "top");
+      // The skeleton can straddle the viewport. After loading, resizing a visible chart keeps its position.
+      keepReading(attachment, before, attachment.getBoundingClientRect().height, loading ? "top" : "bottom");
     } else {
       keepReading(frame, before, message.height);
     }
