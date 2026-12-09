@@ -36,6 +36,9 @@ describe("app tools, byte for byte", () => {
     mkdirSync(home);
     const bridge = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined,
       [], undefined, async (tool, args) => ({ tool, args }));
+    const workerBridge = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, async (tool, args) => ({ tool, args }), undefined, {}, [], true);
+    expect(workerBridge.tools.map(tool => tool.name)).not.toContain(name);
     const args = { requestId: "chart", html: "<svg></svg>", title: "Chart" };
     expect(bridge.tools.map(tool => tool.name)).toContain(name);
     await expect(bridge.invoke(name, args)).resolves.toEqual({ tool: name, args });

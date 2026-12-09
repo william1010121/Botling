@@ -8,6 +8,7 @@ import { tempDir } from "../helpers";
 
 const io = vi.hoisted(() => ({
   beforeOpen: undefined as ((path: unknown, flags: unknown) => void) | undefined,
+  afterFstat: undefined as (() => void) | undefined,
   beforeRead: undefined as ((source: unknown) => void) | undefined,
   beforeSync: undefined as ((fd: number) => void) | undefined,
 }));
@@ -18,6 +19,11 @@ vi.mock("node:fs", async (original) => {
     openSync(...args: Parameters<typeof fs.openSync>) {
       io.beforeOpen?.(args[0], args[1]);
       return fs.openSync(...args);
+    },
+    fstatSync(fd: number) {
+      const stat = fs.fstatSync(fd);
+      io.afterFstat?.();
+      return stat;
     },
     readFileSync(...args: Parameters<typeof fs.readFileSync>) {
       io.beforeRead?.(args[0]);
@@ -39,15 +45,17 @@ function folder(): string {
 
 afterEach(() => {
   io.beforeOpen = undefined;
+  io.afterFstat = undefined;
   io.beforeRead = undefined;
   io.beforeSync = undefined;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function book(path: string, onCorrupt: "fallback" | "keep-and-rename" = "keep-and-rename", dataDir?: string) {
+function book(path: string, onCorrupt: "fallback" | "keep-and-rename" = "keep-and-rename", dataDir?: string, maxBytes?: number) {
   return stateFile({
     path,
     dataDir,
+    maxBytes,
     schema: {
       safeParse: (input) => typeof input === "string" ? { success: true, data: input } : { success: false },
     },
@@ -63,6 +71,27 @@ it("reads a missing file without creating it and can write it on demand", () => 
   expect(readdirSync(dir)).toEqual([]);
   state.write("saved");
   expect(state.read()).toBe("saved");
+});
+
+it("rejects an oversized UTF-8 write and preserves the file at the exact limit", () => {
+  const path = join(folder(), "state.json");
+  const state = book(path, "fallback", undefined, 5);
+  state.write("字");
+  expect(state.read()).toBe("字");
+  expect(() => state.write("字a")).toThrow(/too large/);
+  expect(readFileSync(path, "utf8")).toBe('"字"');
+});
+
+it.each([
+  { opened: '"ok" ', read: '"ok"', direction: "shrinks" },
+  { opened: '"ok"', read: '"ok" ', direction: "grows" },
+])("refuses oversized JSON when the opened inode $direction during inspection", ({ opened, read }) => {
+  const path = join(folder(), "state.json");
+  writeFileSync(path, opened);
+  const state = book(path, "fallback", undefined, 4);
+  io.afterFstat = () => writeFileSync(path, read);
+  expect(state.read()).toBe("empty");
+  expect(readFileSync(path, "utf8")).toBe(read);
 });
 
 it("returns a fresh mutable fallback on every read", () => {

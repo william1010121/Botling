@@ -118,7 +118,7 @@ function fixture(direction: "up" | "down") {
 }
 
 it("rejects malformed or oversized HTML attachment replies in the native editor bridge", () => {
-  for (const html of ["", "<svg>", "A".repeat(180_000)]) {
+  for (const html of ["", "<svg>", "AAA", "A".repeat(180_000)]) {
     fixture("down").check({ botling: "htmlRender", id, html }, false);
   }
   fixture("down").check({ botling: "htmlRender", id: "../render", html: null }, false);

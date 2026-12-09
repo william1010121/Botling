@@ -1,0 +1,174 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { MessageView } from "../../src/contract";
+import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, offlinePolicy } from "../../src/contract/html-render";
+import { attachHtmlRender, HtmlRenderArgs, readHtmlRender } from "../../src/core/app-tools/html-render";
+import { Bot } from "../../src/core/bot";
+import type { ToolCaller } from "../../src/core/bot-tools";
+import type { BotContext } from "../../src/core/bot/context";
+import { BotHead } from "../../src/core/bot/head";
+import type { AgentHead, Turn } from "../../src/core/bot/types";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { newId, toSwiftDate, type ChatRecord } from "../../src/core/store/records";
+import { mainProfile } from "../../src/core/store/workspace";
+import { commandScope } from "../../src/protocol/scopes";
+import { tempDir } from "../helpers";
+import { fake } from "../helpers/typed-fakes";
+
+const args = { requestId: "chart", title: "Counts", html: "<svg><text>First chart</text></svg>" };
+const dirs: string[] = [];
+
+function folder() {
+  const dir = tempDir("chat-html-render-guard");
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const documentPath = (dir: string, id: string) => join(dir, `html-render-${id}.json`);
+const markup = (html: string | null) => html === null ? null : Buffer.from(html, "base64").toString("utf8");
+
+it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", "active"] as const)(
+  "checks HTML attachment authorization for a %s turn",
+  async condition => {
+    const directory = folder();
+    const head = fake<AgentHead>({ running: true });
+    const record: ChatRecord = { id: newId(), date: toSwiftDate(), role: "bot", text: "" };
+    const turn = fake<Turn>({
+      head: condition === "different head" ? fake<AgentHead>({ running: true }) : head,
+      open: condition !== "closed", origin: condition === "tidy" ? "tidy" : "user", messageId: record.id, record,
+    });
+    const changed = vi.fn();
+    const host = fake<Bot>({ readOnly: condition === "read-only", shuttingDown: false, turn, changed });
+    const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
+    const subject = new BotHead(host, fake<BotContext>({ owner }));
+    subject.attach(head);
+    if (condition === "planning") subject["planningHead"] = head;
+    const caller: ToolCaller = condition === "worker" ? "worker" : "coordinator";
+    const outcome = subject["botTool"](head, "html_render", args, caller);
+    if (condition === "active") {
+      const ref = await outcome;
+      expect(record.htmlRenders).toEqual([ref]);
+      expect(changed).toHaveBeenCalledOnce();
+    } else {
+      await expect(outcome).rejects.toThrow("HTML attachments require the current coordinator reply.");
+      expect(record.htmlRenders).toBeUndefined();
+      expect(changed).not.toHaveBeenCalled();
+      expect(readdirSync(directory)).toEqual([]);
+    }
+  },
+);
+
+it("keeps both documents when separate replies reuse a requestId", () => {
+  const dir = folder();
+  const first = attachHtmlRender(dir, "reply-one", [], args);
+  const second = attachHtmlRender(dir, "reply-two", [], { ...args, html: "<p>Second chart</p>" });
+
+  expect(first.id).not.toBe(second.id);
+  expect(markup(readHtmlRender(dir, "reply-one", first.id))).toContain("First chart");
+  expect(markup(readHtmlRender(dir, "reply-two", second.id))).toContain("Second chart");
+  expect(readHtmlRender(dir, "reply-two", first.id)).toBeNull();
+});
+
+it("refuses schema-maximal input when serialization grows past the document cap", () => {
+  const dir = folder();
+  const html = "<p>" + "&".repeat(HTML_INPUT_LIMIT - 7) + "</p>";
+  const input = { ...args, html };
+  expect(html).toHaveLength(HTML_INPUT_LIMIT);
+  expect(HtmlRenderArgs.safeParse(input).success).toBe(true);
+  expect(() => attachHtmlRender(dir, "reply", [], input)).toThrow(/generated HTML document exceeds 128 KiB/);
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+it("rejects the ninth attachment and leaves the eight accepted ones readable", () => {
+  const dir = folder();
+  const refs: ReturnType<typeof attachHtmlRender>[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    refs.push(attachHtmlRender(dir, "reply", refs, { ...args, requestId: `chart-${i}` }));
+  }
+  expect(() => attachHtmlRender(dir, "reply", refs, args)).toThrow(/already has eight HTML attachments/);
+  expect(readdirSync(dir)).toHaveLength(8);
+  for (const ref of refs) expect(markup(readHtmlRender(dir, "reply", ref.id))).toContain("First chart");
+});
+
+it("refuses otherwise-valid persisted markup above the chat document cap", () => {
+  const dir = folder();
+  const ref = attachHtmlRender(dir, "reply", [], args);
+  const path = documentPath(dir, ref.id);
+  const saved = JSON.parse(readFileSync(path, "utf8")) as { messageId: string; html: string };
+  const fill = " ".repeat(CHAT_HTML_DOCUMENT_LIMIT - Buffer.byteLength(saved.html));
+  saved.html = saved.html.replace("</body>", fill + "</body>");
+  writeFileSync(path, JSON.stringify(saved));
+  expect(readHtmlRender(dir, "reply", ref.id)).not.toBeNull();
+  saved.html = saved.html.replace("</body>", " </body>");
+  writeFileSync(path, JSON.stringify(saved));
+  expect(readHtmlRender(dir, "reply", ref.id)).toBeNull();
+});
+
+it("discards author navigation elements, embedded documents and link attributes", () => {
+  const dir = folder();
+  const html = '<meta http-equiv="refresh" content="0"><link rel="stylesheet" href="data:text/css,body{}">'
+    + '<iframe></iframe><object></object><embed><a ping="/ping" download target="_blank" autofocus>Keep</a>';
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, html });
+  const generated = markup(readHtmlRender(dir, "reply", ref.id));
+  expect(generated).toContain("<a>Keep</a>");
+  expect(generated).not.toMatch(/<meta\b[^>]*refresh|<(?:link|iframe|object|embed)\b|\s(?:ping|download|target|autofocus)(?:[\s=>])/i);
+});
+
+it("rejects a CSP directive outside the offline allowlist", () => {
+  expect(offlinePolicy("default-src 'none'; report-uri 'none'")).toBe(false);
+});
+
+it("keeps attachment reads available at read scope", () => {
+  expect(commandScope({ type: "chat.htmlRender", botId: randomUUID(), messageId: randomUUID(), renderId: "a".repeat(64) })).toBe("read");
+});
+
+it("refuses a symlink substituted for the bot's storage directory", () => {
+  const dir = folder();
+  const ref = attachHtmlRender(dir, "reply", [], args);
+  const link = join(folder(), "outside");
+  symlinkSync(dir, link, "dir");
+  expect(readHtmlRender(link, "reply", ref.id)).toBeNull();
+  expect(() => attachHtmlRender(link, "reply", [], args)).toThrow(/storage is unavailable/);
+  expect(markup(readHtmlRender(dir, "reply", ref.id))).toContain("First chart");
+});
+
+it.each(["directory", "FIFO"])("refuses a %s posing as a render document", kind => {
+  const dir = folder();
+  const ref = attachHtmlRender(dir, "reply", [], args);
+  const path = documentPath(dir, ref.id);
+  rmSync(path);
+  if (kind === "directory") mkdirSync(path);
+  else execFileSync("mkfifo", [path]);
+  expect(readHtmlRender(dir, "reply", ref.id)).toBeNull();
+  expect(() => attachHtmlRender(dir, "reply", [], args)).toThrow(/regular state file/);
+});
+
+it("restores a snapshot even when chat.json contains corrupt attachment refs", async () => {
+  const dir = folder();
+  const profile = mainProfile(dir);
+  mkdirSync(profile.storeDir, { recursive: true });
+  const id = newId();
+  const valid = { id: "a".repeat(64), title: "Keep" };
+  writeFileSync(join(profile.storeDir, "chat.json"), JSON.stringify([{
+    id, date: toSwiftDate(), role: "bot", text: "Still here",
+    htmlRenders: [null, { id: "../escape", title: "Invalid" }, valid, { id: valid.id, title: 7 }],
+  }]));
+  const bot = new Bot({
+    profile, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+    headConfig() { throw new Error("No CLI needed for reading chat"); },
+    prompts() { throw new Error("No prompt needed for reading chat"); },
+    emit() {}, log() {}, approvalTimeoutMs: 100, idleMs: 100, interruptGraceMs: 10,
+  });
+  try {
+    const reply = bot.snapshot().messages.find(message => message.id === id);
+    expect(reply).toMatchObject({ text: "Still here", htmlRenders: [valid] });
+    expect(MessageView.safeParse(reply).success).toBe(true);
+  } finally { await bot.shutdown({ tidy: false }); }
+});

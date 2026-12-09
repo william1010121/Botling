@@ -234,7 +234,7 @@ describe("what the sections say", () => {
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
     expect(reply).toContain("bars and signed changes with waterfalls");
-    expect(reply).toContain("Attach chat charts and diagrams with `html_render` as self-contained offline HTML or SVG.");
+    expect(reply).toContain("When `html_render` is available, use it to attach chat charts and diagrams as self-contained offline HTML or SVG.");
     expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
     expect(reply).toContain("static SVG with a viewBox and no scripts, event handlers, or external resources");
     expect(reply).toContain("Read the chart skill for recipes and examples.");

@@ -299,6 +299,30 @@ const note = (method: string, params: unknown) => JSON.stringify({ method, param
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
 
+it("routes HTML attachments only from the active, uninterrupted coordinator thread", async () => {
+  const session = new CodexSession(config());
+  const args = { requestId: "chart", title: "Chart", html: "<svg></svg>" };
+  function render(threadId = COORD) {
+    const call = JSON.parse(toolCall("html_render", args));
+    call.params.threadId = threadId;
+    return new Out(session.receive(JSON.stringify(call)));
+  }
+  function refused(out: Out) {
+    expect(out.writes[0]?.result).toMatchObject({ success: false });
+    expect(receipt(out)).toMatchObject({ error: expect.stringMatching(/current coordinator reply/i) });
+    expect(out.all.some(item => item.kind === "browser")).toBe(false);
+  }
+  try {
+    ready(session);
+    session.send("Plot the counts");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    expect(render().all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "html_render" }));
+    refused(render("another-thread"));
+    session.interrupt();
+    refused(render());
+  } finally { await session.core.close(); }
+});
+
 describe("Codex head: workflow tools", () => {
   it("refuses workflow execution and forwards only the current turn's plan while review is pending", async () => {
     const session = new CodexSession(config({ workflow: true, workflowReviewPending: () => true }));

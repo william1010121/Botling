@@ -4,8 +4,10 @@ import { fromShell, onTransportDisconnect, toShell } from "./transport";
 
 function acceptedHtml(html: unknown): string | null {
   if (!isChatHtmlBase64(html)) return null;
-  const bytes = Uint8Array.from(atob(html), char => char.charCodeAt(0));
-  return offlineDocument(bytes) === null ? null : html;
+  try {
+    const bytes = Uint8Array.from(atob(html), char => char.charCodeAt(0));
+    return offlineDocument(bytes) === null ? null : html;
+  } catch { return null; }
 }
 
 export function installHtmlRenderTransport(): void {

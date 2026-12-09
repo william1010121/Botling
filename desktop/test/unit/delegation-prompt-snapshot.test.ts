@@ -65,7 +65,7 @@ describe("the delegation capability table names the tools the engine really has"
 
 it.each(["claude", "codex", "agy"] as const)("%s uses the shared inline visual reply rule", (engine) => {
   const reply = system(engine, "manager", null).split("<reply>")[1]?.split("</reply>")[0];
-  expect(reply).toContain("Attach chat charts and diagrams with `html_render` as self-contained offline HTML or SVG.");
+  expect(reply).toContain("When `html_render` is available, use it to attach chat charts and diagrams as self-contained offline HTML or SVG.");
   expect(reply).toContain("Use the user’s data and label estimates.");
   expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
 });
