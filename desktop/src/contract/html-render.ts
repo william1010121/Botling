@@ -77,6 +77,8 @@ export function isChatHtmlBase64(value: unknown): value is string {
  */
 const TEMPLATE = [
   "<style>",
+  // The generic component page defaults to dark. Match the chat before compositing a transparent chart.
+  ":root{color-scheme:light dark}body{color:CanvasText}",
   ".hr-frame{display:block;width:100%;height:160px;border:0;margin:0;background:transparent}",
   ".hr-note{display:flex;align-items:center;gap:6px;margin:0;padding:10px 12px;font-size:12.5px;opacity:.72}",
   ".hr-note svg{flex:none}",
