@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-// @ts-expect-error jsdom ships without .d.ts
-import { JSDOM } from "jsdom";
 import { MessageView } from "../../src/contract";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, offlinePolicy } from "../../src/contract/html-render";
 import { attachHtmlRender, HtmlRenderArgs, readHtmlRender } from "../../src/core/app-tools/html-render";
@@ -19,6 +18,13 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { commandScope } from "../../src/protocol/scopes";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html: string, options: {
+    runScripts: "dangerously";
+    beforeParse(window: Window & typeof globalThis): void;
+  }) => { window: Window & typeof globalThis };
+};
 
 const args = { requestId: "chart", title: "Counts", html: "<svg><text>First chart</text></svg>" };
 const dirs: string[] = [];
@@ -199,7 +205,7 @@ async function embeddedHeight(html: string) {
   const reported: number[] = [];
   const dom = new JSDOM(document, {
     runScripts: "dangerously",
-    beforeParse(window: Window & typeof globalThis) {
+    beforeParse(window) {
       window.innerHeight = 0;
       Object.assign(window, {
         ResizeObserver: class { observe() {} },
@@ -218,7 +224,7 @@ async function embeddedHeight(html: string) {
       };
     },
   });
-  const window: Window & typeof globalThis = dom.window;
+  const { window } = dom;
   await new Promise<void>(done => window.addEventListener("load", () => done(), { once: true }));
   const acknowledge = (height: number) => {
     window.innerHeight = height;
