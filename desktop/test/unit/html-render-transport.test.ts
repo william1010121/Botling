@@ -18,7 +18,9 @@ it("settles the card immediately when base64 decoding throws", async () => {
     const result = read("bot", "message", "attachment");
     const request = vi.mocked(toShell).mock.calls[0]![0];
     if (request.botling !== "action" || request.action.type !== "readHtmlRender") throw new Error("Missing HTML read request");
-    receive({ botling: "htmlRender", id: request.action.id, html: "YWJj" });
+    const id = request.action.id;
+    if (typeof id !== "string") throw new Error("HTML read request must have a string ID");
+    receive({ botling: "htmlRender", id, html: "YWJj" });
     expect(vi.getTimerCount()).toBe(0);
     await expect(result).resolves.toBeNull();
   } finally {
