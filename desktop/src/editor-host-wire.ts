@@ -1,6 +1,7 @@
 // Native-editor transport. Never a core-command or editing-event bridge.
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {isChatDiagram,isChatDiagramId} from './contract/chat-diagram';
+import {isChatHtmlBase64} from './contract/html-render';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
 export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
@@ -51,6 +52,7 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
   hostObservation: value => (value.chatId===null||typeof value.chatId==='string'&&value.chatId.length<=160)&&Number.isSafeInteger(value.intentEpoch)&&value.intentEpoch>=0&&Number.isSafeInteger(value.revision)&&value.revision>=0,
  },
  down: {
+  htmlRender: value => keys(value,['botling','id','html'])&&isChatDiagramId(value.id)&&(value.html===null||isChatHtmlBase64(value.html)),
   chatDiagram: value => keys(value,['botling','id','value'])&&isChatDiagramId(value.id)&&(value.value===null||isChatDiagram(value.value)),
   composerModelsResult: value => {
    if(!Number.isSafeInteger(value.requestID)||value.requestID<1||!keys(value,['botling','requestID','value','error']))return false;

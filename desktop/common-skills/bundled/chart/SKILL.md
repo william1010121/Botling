@@ -7,9 +7,10 @@ description: Select and produce Botling charts for chat or reports, including st
 
 以問題選圖，或直接按使用者指定的圖名或 ID 定位。只開啟選定的配方及其中指明的樣本。資料不足時釐清欄位和單位。沿用使用者資料，標明估算及缺值。
 
-- 聊天用配方指定的 `plotly` 或 `block` JSON fence。報告將同路徑的 JSON 存為當次報告資產，依配方用 `data-plotly` 或 `data-diagram` 交給報告建置器。
-- 先驗證量值、標籤及其幾何，再檢查 720／356 CSS px。聊天 356 px 的可畫區在隔離回放約 202 px。報告原圖等比縮小，細字可開啟放大，用滾輪微調並拖曳。原版與放大要分別驗。
-- 聊天每張 Plotly 最多 12 traces。需要保留每一組時，先依配方合併同樣式的線，或拆成多張。矩陣使用向量格和明文值。Waffle 選 a102 的方形散點。
+- 聊天依配方用原生 HTML、CSS 或 inline SVG 畫圖。將資料、樣式和必要的互動程式放在同一份 HTML，圖片可用 data URL。JSON 樣本提供資料欄位、幾何與版面對照。用 `html_render` 附上 `html`、簡短的 `title` 和唯一的 `requestId`。附件會掛到目前的回覆。重試同一份附件時沿用原 `requestId`。
+- 報告將同路徑的 JSON 存為當次報告資產，依配方用 `data-plotly` 或 `data-diagram` 交給報告建置器。
+- 先驗證量值、標籤及其幾何，再檢查 720／356 CSS px。聊天圖使用響應式寬度、自然高度與 `prefers-color-scheme`，並檢查窄欄文字是否仍可讀。報告原圖等比縮小，細字可開啟放大，用滾輪微調並拖曳。原版與放大要分別驗。
+- 需要保留多組線時，先依配方合併同樣式的線，或拆成多張。矩陣使用向量格和明文值。Waffle 選 a102 的方形散點。
 
 ## 比大小、差距與變化
 

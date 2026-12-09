@@ -1,3 +1,4 @@
+import { HTML_RENDERS_PER_LINE, HtmlRenderRef } from "../../contract/html-render";
 // The functions that turn a bot's records into what the contract shows (moved out of bot.ts, M7-S15): chat lines, steps, subagents, permission text and the small helpers they share.
 import { WorkflowCard } from "../../contract/workflow";
 import { readImages } from "../read-images";
@@ -263,6 +264,13 @@ export function messageView(record: ChatRecord, approval?: { expires: number }, 
   if (typeof record.decisionID === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(record.decisionID)) view.decisionId = record.decisionID;
   if (isUUID(record.sourceID)) view.sourceId = record.sourceID.toUpperCase();
   if (displays?.length) view.displays = displays.map((display) => ({ ...display, name: display.name.slice(0, 200), data: display.data.slice(0, 1_100_000) }));
+  if (Array.isArray(record.htmlRenders)) {
+    const refs = record.htmlRenders.slice(0, HTML_RENDERS_PER_LINE).flatMap((value: unknown) => {
+      const parsed = HtmlRenderRef.safeParse(value);
+      return parsed.success ? [parsed.data] : [];
+    });
+    if (refs.length) view.htmlRenders = refs;
+  }
   if (record.chartOverlay && typeof record.chartOverlay === "object") {
     const overlay = record.chartOverlay;
     if (overlay.status === "loading" || overlay.status === "ready" || overlay.status === "empty" || overlay.status === "failed") {

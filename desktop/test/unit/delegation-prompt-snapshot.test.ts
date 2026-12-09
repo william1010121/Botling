@@ -65,14 +65,7 @@ describe("the delegation capability table names the tools the engine really has"
 
 it.each(["claude", "codex", "agy"] as const)("%s uses the shared inline visual reply rule", (engine) => {
   const reply = system(engine, "manager", null).split("<reply>")[1]?.split("</reply>")[0];
-  expect(reply).toContain("comparison, trend, composition or distribution");
-  expect(reply).toContain("never invent data");
-  expect(reply).toContain("at most three charts");
-  const example = /```plotly\n([^\n]+)\n```/.exec(reply ?? "");
-  expect(JSON.parse(example?.[1] ?? "null")).toMatchObject({ data: [{ type: "bar" }], layout: { title: { text: "Counts by group" } } });
-  const block = /```block\n([^\n]+)\n```/.exec(reply ?? "");
-  expect(JSON.parse(block?.[1] ?? "null")).toMatchObject({
-    type: "timeline", unit: "day", title: "Release (ESTIMATED)",
-    items: [{ label: "Build", start: 0, end: 2 }, { label: "Review", start: 2, end: 3, after: ["Build"] }],
-  });
+  expect(reply).toContain("Attach chat charts and diagrams with `html_render` as self-contained offline HTML or SVG.");
+  expect(reply).toContain("Use the user’s data and label estimates.");
+  expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
 });

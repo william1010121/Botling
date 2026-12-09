@@ -234,11 +234,10 @@ describe("what the sections say", () => {
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
     expect(reply).toContain("bars and signed changes with waterfalls");
-    expect(reply).toContain("fenced `plotly` JSON");
-    expect(reply).toContain("untimed flows (`flowchart`, with nodes and edges)");
-    expect(reply).toContain("Gantt schedules (`timeline`, with start, end and `after` dependencies)");
+    expect(reply).toContain("Attach chat charts and diagrams with `html_render` as self-contained offline HTML or SVG.");
+    expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
     expect(reply).toContain("static SVG with a viewBox and no scripts, event handlers, or external resources");
-    expect(reply).toContain("Read the chart skill when you need a chart recipe or example.");
+    expect(reply).toContain("Read the chart skill for recipes and examples.");
     expect(reply).not.toContain("references/a102.md");
   });
 

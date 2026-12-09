@@ -1,4 +1,5 @@
 // Chat views: the shapes of a bot, a message, a step, a subagent row and the like (moved out of index.ts, M7-S02a).
+import { HTML_RENDERS_PER_LINE, HtmlRenderRef } from "./html-render";
 import { z } from "zod";
 import { WorkflowCard } from "./workflow";
 import { ContractId } from "./editor-card";
@@ -386,6 +387,7 @@ export const MessageView = z.strictObject({
   workerCards: z.array(WorkerCardView).max(20).optional(),
   /** Layer 2 Haiku-injected in-place charts overlay. */
   chartOverlay: ChartOverlayView.optional(),
+  htmlRenders: z.array(HtmlRenderRef).max(HTML_RENDERS_PER_LINE).optional(),
   /** The result pages it links to, as 「網頁預覽卡片」 cards under its text (Phase 5c, 1.x's `previews`). */
   previews: z.array(z.strictObject({ name: z.string().max(200), data: z.string().max(20_000) })).max(3).optional(),
   /** The bot that said it, when it is not this chat's own (a bot called in with @, a group's member; 1.x's `sourceID`). */

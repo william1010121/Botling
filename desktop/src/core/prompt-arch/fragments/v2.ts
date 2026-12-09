@@ -87,10 +87,9 @@ const REPLY_FORM = lines(
 );
 
 const REPLY_VISUALS = lines(
-  'Compare categories with bars and signed changes with waterfalls. Use fenced `plotly` JSON with inline data and `layout.title.text`. Use the user’s data and label estimates.',
-  'Use fenced `block` JSON for untimed flows (`flowchart`, with nodes and edges) and Gantt schedules (`timeline`, with start, end and `after` dependencies).',
+  'Compare categories with bars and signed changes with waterfalls. Use the user’s data and label estimates.',
+  'Attach chat charts and diagrams with `html_render` as self-contained offline HTML or SVG. Read the chart skill for recipes and examples.',
   'For SVG output use a self-contained static SVG with a viewBox and no scripts, event handlers, or external resources. Attach the saved SVG via a file link when requested.',
-  'Read the chart skill when you need a chart recipe or example.',
 );
 
 // ---------------------------------------------------------------- work

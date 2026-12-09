@@ -81,6 +81,7 @@ export interface ChartOverlayRecord {
 
 /** `ChatMessage` in Models.swift, plus 2.0's own keys. Unknown keys are kept as they were. */
 export interface ChatRecord {
+  htmlRenders?: import("../../contract/html-render").HtmlRenderRef[];
   workflow?: WorkflowCard;
   id: string;
   role: Role;

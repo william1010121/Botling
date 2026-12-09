@@ -470,7 +470,7 @@ export class HeadEvents {
     // Nothing for the user, whoever started the turn: no bubble (`headTurnContent` says what the head keeps out).
     const content = headTurnContent({ status, origin: turn.origin, sharesChat: this.sharesChat, raw, parsed, body: tags.body, handoff: !!tags.handoff, steps: turn.steps.length, error: error ?? null });
     // A turn cut off with no words of its own (`steeredNow`) shows nothing either: an interrupted reply has no bubble.
-    if (!hasVisibleContent(content) || (status === "stopped" && !tags.body.trim())) {
+    if (!turn.record?.htmlRenders?.length && (!hasVisibleContent(content) || (status === "stopped" && !tags.body.trim()))) {
       if (turn.record) this.remove(turn.record);
       this.keepTasks(turn, null);
       this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
@@ -506,7 +506,7 @@ export class HeadEvents {
       }
       this.associateDecision(record, parsed.decisionReference, turn);
       // <show id="tests"> updates that card in place; a reply that is only that shows no line of its own.
-      if (record.displays?.some((display) => (display as Display).id) && !record.workerCards?.length) {
+      if (record.displays?.some((display) => (display as Display).id) && !record.workerCards?.length && !record.htmlRenders?.length) {
         record.text = text;
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);

@@ -66,12 +66,12 @@ describe("Botling MCP tab tools", () => {
     }
   });
 
-  it("keeps the old Codex stamp exactly and accepts that existing thread", () => {
+  it("keeps the default Codex stamp when there are no tab tools", () => {
     const { dir, tools } = fixture();
     const threads = new CodexThreads(dir);
     const signature = managedSignature({ extraTools: tools.forBot("owner") });
     expect(signature).toBe(MANAGED_TOOL_SIGNATURE);
-    expect(createHash("sha256").update(signature).digest("hex")).toBe("bb27bee25984ba0345e801de0daffbd0e261f4f34ca1d82f84d442f1650d8218");
+    expect(createHash("sha256").update(signature).digest("hex")).toBe("77d9cad6b7abda58bbb5415b56739c03486f237d9d85e815d2b9ffbb3ae6258e");
     threads.markManaged("thread", "session");
     expect(threads.isManaged("session", "thread", { extraTools: [] })).toBe(true);
     const inventory = { extraTools: tools.forBot("child"), tabToolStamp: "first" };

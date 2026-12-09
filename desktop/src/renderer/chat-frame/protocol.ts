@@ -63,6 +63,7 @@ export interface ComposerBarSpec { plugin: string; view: string; title: string; 
 
 /** Shell → frame. */
 export type ShellMessage =
+  | { botling: "htmlRender"; id: string; html: string | null }
   | { botling: "chatDiagram"; id: string; value: ChatDiagram | null }
   /** The `composerBar` view at the right end of the row above the input box (null: none). */
   | { botling: "composerBar"; bar: ComposerBarSpec | null }

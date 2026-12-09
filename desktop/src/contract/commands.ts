@@ -1,3 +1,4 @@
+import { HTML_RENDER_ID } from "./html-render";
 import { TabViewSource } from "./tabs";
 // Commands: the request schemas (`Command`, `CommandType`) and the views the plugin and machine commands carry (moved out of index.ts, M7-S02c).
 import { z } from "zod";
@@ -196,6 +197,7 @@ const BASE_COMMANDS = [
    */
   z.strictObject({ type: z.literal("chat.history"), botId, before: id, bytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional(), until: id.optional() }),
   /** Read only the output of a stored background task (never a renderer-supplied path). */
+  z.strictObject({ type: z.literal("chat.htmlRender"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID) }),
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */

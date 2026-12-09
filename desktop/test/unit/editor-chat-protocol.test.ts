@@ -31,6 +31,10 @@ const up = {
 } satisfies Samples<FrameMessage>;
 
 const down = {
+  htmlRender: { native: true, messages: [
+    { botling: "htmlRender", id, html: "YWJj" },
+    { botling: "htmlRender", id, html: null },
+  ] },
   chatDiagram: { native: true, messages: [
     { botling: "chatDiagram", id, value: { svg: '<svg width="1" height="1"/>', ariaLabel: "Diagram" } },
     { botling: "chatDiagram", id, value: null },
@@ -112,6 +116,13 @@ function fixture(direction: "up" | "down") {
     },
   };
 }
+
+it("rejects malformed or oversized HTML attachment replies in the native editor bridge", () => {
+  for (const html of ["", "<svg>", "A".repeat(180_000)]) {
+    fixture("down").check({ botling: "htmlRender", id, html }, false);
+  }
+  fixture("down").check({ botling: "htmlRender", id: "../render", html: null }, false);
+});
 
 for (const [direction, samples] of [["up", up], ["down", down]] as const) {
   it(`${direction} fixtures cover exactly the native allowlist kinds`, () => {

@@ -11,6 +11,7 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
+import { HTML_INPUT_LIMIT, HTML_RENDER_TOOL, HTML_REQUEST_ID, HTML_TITLE_LIMIT } from "../../contract/html-render";
 import { z } from "zod";
 import {
   PROJECT_WORKFLOW_TOOLS, WORKFLOW_FINISH_TOOL, WORKFLOW_HANDOFF_TOOL, WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_PLAN_TOOL,
@@ -23,7 +24,7 @@ export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = typeof WORKFLOW_FINISH_TOOL | typeof WORKFLOW_PLAN_TOOL
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
+  | typeof HTML_RENDER_TOOL | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -48,6 +49,9 @@ const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
+  requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
+  html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
+  title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
   steps: () => z.toJSONSchema(WorkflowPlanArgs).properties!.steps as JsonSchema,
   summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
@@ -130,6 +134,11 @@ interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider,
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
 const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
+const htmlRenderForm: ToolForm = {
+  description: "Attach self-contained offline HTML or SVG to the current chat reply. Use the chart skill for charts and diagrams. Reuse requestId only to retry the same attachment.",
+  params: ["requestId", "html", "title"], required: ["requestId", "html", "title"],
+};
+
 const listModelsForm: ToolForm = {
   description: "Query the selected engine's current runtime model catalog for this account. Choose by display name, then pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"],
@@ -183,6 +192,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
+  { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },
   { name: "app_monitor_start", forms: {
@@ -332,9 +342,9 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 
 /** Which tools each provider's coordinator gets, in the order it lists them. */
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
-  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
+  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
 };
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */
@@ -377,7 +387,7 @@ export const workflowPlanningTool = (name: string): boolean => planningTools.has
 /** A provider's app tools, as MCP lists them. */
 export function appTools(provider: AppToolProvider, options: AppToolOptions = {}): McpTool[] {
   const names = PROVIDER_TOOLS[provider];
-  if (!capabilitiesOf(provider).appWorkers) return render(provider, names, options);
+  if (!capabilitiesOf(provider).appWorkers) return render(provider, options.workflowPlanning ? names.filter(workflowPlanningTool) : names, options);
   if (!options.workflow) {
     const tools = render(provider, names, options);
     return options.projectWorkflow ? [...tools, ...PROJECT_WORKFLOW_TOOLS.map(name => projectWorkflowTools[name])] : tools;

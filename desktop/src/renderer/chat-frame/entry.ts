@@ -2,6 +2,7 @@ import { setMermaidRenderer } from "../../../../Web/src/markdown-cards";
 import { drawDiagram, setDiagramRenderer } from "../../../../Web/src/report-block";
 import { plotImage } from "../../../../Web/src/plotly-chart";
 import { renderMermaidFlowchart } from "./mermaid-flowchart";
+import { installHtmlRenderTransport } from "./html-render-transport";
 import { createChatDiagramTransport } from "./diagram-transport";
 // The chat frame (app://botling/chat.html): the Swift app's chat page from Web/src, unchanged,
 // fed with state by the app page. On top of it the desktop adds what the page does not have yet:
@@ -51,6 +52,7 @@ if (!WEB) {
   });
 }
 
+installHtmlRenderTransport();
 observeTraceEditor();
 // Local media comes from the currently shown chat's authenticated origin.
 let shownChat: string | undefined;

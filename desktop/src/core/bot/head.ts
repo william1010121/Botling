@@ -1,5 +1,7 @@
 import { runPromise } from "../effect/runtime";
 import { confirmRetiredHead, retireHead } from "./restart";
+import { HTML_RENDER_TOOL, type HtmlRenderRef } from "../../contract/html-render";
+import { attachHtmlRender } from "../app-tools/html-render";
 import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // BotHead (M7-S51): the process of a bot and its session. Starting the head (`ensureHead`: which CLI, which session, a new one
 // when its prompt changed), what a head starts with (`sessionStart`, `settingsTarget`), taking a new model or effort in place
@@ -70,6 +72,22 @@ export class BotHead {
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
+    if (name === HTML_RENDER_TOOL) {
+      const turn = this.turn;
+      if (caller === "worker" || this.readOnly || this.shuttingDown || this.planningHead === head ||
+          this.head !== head || !turn?.open || turn.head !== head || turn.origin === "tidy") {
+        throw new Error("HTML attachments require the current coordinator reply.");
+      }
+      const refs = turn.record?.htmlRenders ?? [];
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args);
+      if (!refs.includes(ref)) {
+        if (turn.record) {
+          turn.record.htmlRenders = [...refs, ref];
+          this.host.changed(turn.record);
+        } else this.place(turn, ref);
+      }
+      return ref;
+    }
     if ((isWorkflowTool(name) || isProjectWorkflowTool(name) || isTabTool(name) && caller !== "worker") && (this.head !== head || this.turn?.head !== head)) {
       throw new Error("The workflow tool's coordinator turn is no longer active.");
     }
@@ -340,7 +358,7 @@ export class BotHead {
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
       const tools = workflow || projectWorkflow ? appTools("claude", { workflow, workflowPlanning, projectWorkflow })
         : CLAUDE_APP_TOOLS;
-      const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name))]), ...tabMcpTools(extraTools)];
+      const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name) || tool.name === HTML_RENDER_TOOL)]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
       const intent = workflow && workers && !config.harmless
         ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId, config.cwd) : undefined;
@@ -453,10 +471,11 @@ export class BotHead {
   }
 
   /** The turn's reply line, put in the chat once it has something to show. */
-  place(turn: Turn): ChatRecord {
+  place(turn: Turn, render?: HtmlRenderRef): ChatRecord {
     if (turn.record) return turn.record;
     const record: ChatRecord = { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, state: "streaming", engine: this.engine };
     if (this.sharesChat) record.seenBy = [this.engine];
+    if (render) record.htmlRenders = [render];
     turn.record = record;
     this.add(record, { archive: false });
     return record;

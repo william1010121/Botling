@@ -288,6 +288,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       tasks: message.id === backgroundRow && background.length ? background : null,
       // Replies before your latest line fold their finished subagents away (still in their steps).
       earlier: index < lastYours && !!steps?.length ? true : null,
+      ...(message.htmlRenders?.length ? { htmlRenders: message.htmlRenders } : {}),
       displays: message.displays?.length ? message.displays.map(displayView) : null,
       workerCards: message.workerCards?.length ? message.workerCards.map((card) => ({ id: card.id, title: card.title, status: card.status, run: card.run, ...(card.taskId ? { taskId: card.taskId } : {}), at: card.at ?? null, ...(card.text ? { text: card.text } : {}), ...(card.warning ? { warning: card.warning } : {}), ...(card.waiting ? { waiting: card.waiting } : {}), ...(card.model ? { model: card.model } : {}), ...(card.displays?.length ? { displays: card.displays.map(displayView) } : {}), ...(card.error ? { error: card.error } : {}) })) : null,
       previews: message.previews?.length ? message.previews.map((preview) => ({ name: preview.name, data: preview.data })) : null,

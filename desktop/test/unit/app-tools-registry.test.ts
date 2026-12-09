@@ -19,6 +19,28 @@ const dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
 describe("app tools, byte for byte", () => {
+  it("advertises the same HTML attachment tool to every coordinator, including direct Antigravity", async () => {
+    const name = "html_render";
+    for (const inventory of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) {
+      expect(inventory.find(tool => tool.name === name)?.inputSchema).toMatchObject({
+        required: ["requestId", "html", "title"], additionalProperties: false,
+      });
+    }
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      expect(workerAppTools(engine).some(tool => tool.name === name)).toBe(false);
+      expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name)).toBe(false);
+    }
+    const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
+    dirs.push(cwd);
+    const home = join(cwd, "private-profile");
+    mkdirSync(home);
+    const bridge = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, async (tool, args) => ({ tool, args }));
+    const args = { requestId: "chart", html: "<svg></svg>", title: "Chart" };
+    expect(bridge.tools.map(tool => tool.name)).toContain(name);
+    await expect(bridge.invoke(name, args)).resolves.toEqual({ tool: name, args });
+  });
+
   it("only coordinators can discover models, with exactly one engine parameter", () => {
     for (const engine of ["claude", "agy", "codex"] as const) {
       expect(workerAppTools(engine).map(tool => tool.name)).not.toContain("app_list_models");
@@ -78,6 +100,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("bb27bee25984ba0345e801de0daffbd0e261f4f34ca1d82f84d442f1650d8218");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("77d9cad6b7abda58bbb5415b56739c03486f237d9d85e815d2b9ffbb3ae6258e");
   });
 });

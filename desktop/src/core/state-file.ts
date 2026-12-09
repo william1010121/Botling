@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, statSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
 
@@ -15,6 +15,7 @@ interface StateFileOptions<T> {
   /** Keep corrupt bytes in place on read, or move them aside immediately. Both preserve them before a write. */
   onCorrupt: "fallback" | "keep-and-rename";
   space?: number;
+  maxBytes?: number;
 }
 
 export interface StateFile<T> {
@@ -48,7 +49,7 @@ function sameFile(first: Stats, second: Stats): boolean {
   return first.dev === second.dev && first.ino === second.ino;
 }
 
-function inspect<T>(file: string, root: string, schema: StateFileOptions<T>["schema"]): FileContents<T> {
+function inspect<T>(file: string, root: string, schema: StateFileOptions<T>["schema"], maxBytes?: number): FileContents<T> {
   const stat = fileStat(file, root);
   if (!stat) return { kind: "missing" };
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -59,7 +60,19 @@ function inspect<T>(file: string, root: string, schema: StateFileOptions<T>["sch
     if (!opened.isFile() || !current || !sameFile(stat, opened) || !sameFile(current, opened)) {
       throw new Error("State file changed during open");
     }
-    text = readFileSync(fd, "utf8");
+    if (maxBytes === undefined) text = readFileSync(fd, "utf8");
+    else {
+      if (opened.size > maxBytes) return { kind: "invalid", stat };
+      const bytes = Buffer.alloc(maxBytes + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const got = readSync(fd, bytes, length, bytes.length - length, null);
+        if (got === 0) break;
+        length += got;
+      }
+      if (length > maxBytes) return { kind: "invalid", stat };
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+    }
   } finally {
     closeSync(fd);
   }
@@ -91,7 +104,7 @@ export function stateFile<T>(options: StateFileOptions<T>): StateFile<T> {
   return {
     read() {
       try {
-        const contents = inspect(file, root, options.schema);
+        const contents = inspect(file, root, options.schema, options.maxBytes);
         if (contents.kind === "valid") return contents.value;
         if (contents.kind === "invalid" && options.onCorrupt === "keep-and-rename") {
           keepCorruptFile(file, root, contents.stat);
@@ -104,7 +117,8 @@ export function stateFile<T>(options: StateFileOptions<T>): StateFile<T> {
     write(value) {
       const text = JSON.stringify(value, null, options.space);
       if (text === undefined) throw new Error("State file value is not JSON");
-      const contents = inspect(file, root, options.schema);
+      if (options.maxBytes !== undefined && Buffer.byteLength(text) > options.maxBytes) throw new Error("State file is too large");
+      const contents = inspect(file, root, options.schema, options.maxBytes);
       if (contents.kind === "invalid") keepCorruptFile(file, root, contents.stat);
       writeFileAtomic(file, text);
     },

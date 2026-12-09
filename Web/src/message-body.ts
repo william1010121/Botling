@@ -1,4 +1,5 @@
 import { workflowCard } from "./workflow-card";
+import { htmlRenderCard } from "./html-render-card";
 import { inlineCard } from "./inline-card";
 import { findMessageRow } from "./message-navigation";
 import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
@@ -159,6 +160,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
   }
   // Ones at the end, or with no place (saved before places were kept), come after the text.
   parts.filter((part) => !inline.includes(part)).forEach((part) => part.draw());
+  if (botId) for (const ref of message.htmlRenders ?? []) appendWide(htmlRenderCard(botId, message.id, ref));
   // Result pages it links to, as preview cards under the text (the links stay chips too).
   message.previews?.forEach((preview, index) => {
     // A linked .md/.html report is a button the user may press, never a preview (report-button.ts).
@@ -397,7 +399,8 @@ function choicesElement(message: MessageView, components: Record<string, Compone
     : null;
   const options = message.questions?.length
     ? groupOptions(message, components, onAnswer)
-    : componentElement("choices", confirmation ? undefined : components.choices, choicesData(choices, message.chosen ?? null, message.answer ?? null), onAnswer, message.id, null, null, undefined, "chat", false, null, true)
+    : componentElement("choices", confirmation ? undefined : components.choices, choicesData(choices, message.chosen ?? null, message.answer ?? null),
+      onAnswer, message.id, null, null, undefined, "chat", false, null, true)
       // A tool question (Allow / Deny) takes no words: only a plain question gets the inline "Other" line.
       ?? fallbackChoices(choices, message.chosen ?? null, message.answer ?? null, onAnswer ? (index) => onAnswer({ index }) : null,
         onAnswer && !confirmation && !choices.some((choice) => choice.action) ? (text) => onAnswer({ text }) : null);

@@ -211,7 +211,7 @@ async function coordinatorTurn(thread, turn, text) {
     say(thread, turn, peer ? "<no-reply/>" : `I take it: ${said.last.slice(solo[0].length)}`);
     return complete(thread, turn);
   }
-  const match = /^\/(say|slow|tool|worker|component-editor|editor-message|choices|monitor|routine|ratelimit)\b\s*/.exec(said.last);
+  const match = /^\/(say|slow|tool|worker|component-editor|editor-message|choices|monitor|routine|ratelimit|html-render)\b\s*/.exec(said.last);
   const directive = match?.[1] ?? null;
   const rest = match ? said.last.slice(match[0].length) : said.all;
   if (directive === "slow") {
@@ -259,6 +259,22 @@ async function coordinatorTurn(thread, turn, text) {
     const receipt = await ask("item/tool/call", { threadId: thread, turnId: turn, callId: `call_${randomUUID().slice(0, 8)}`, tool: "app_monitor_start", arguments: { command: rest || "echo hi" } });
     const payload = JSON.parse(receipt?.contentItems?.[0]?.text ?? "{}");
     say(thread, turn, receipt?.success ? `Watching it (${payload.status}).` : `Could not: ${payload.error}`);
+    return complete(thread, turn);
+  }
+  if (directive === "html-render") {
+    const args = JSON.parse(rest);
+    const call = (turnId, arguments_) => ask("item/tool/call", {
+      threadId: thread, turnId, callId: randomUUID(), tool: "html_render", arguments: arguments_,
+    });
+    const stale = await call("stale-turn", args);
+    const first = await call(turn, args);
+    const retry = await call(turn, args);
+    const conflict = await call(turn, { ...args, title: "Different title" });
+    if (stale?.success || !first?.success || !retry?.success || conflict?.success ||
+        first.contentItems[0].text !== retry.contentItems[0].text) {
+      say(thread, turn, JSON.stringify({ stale, first, retry, conflict }));
+      return complete(thread, turn, "failed");
+    }
     return complete(thread, turn);
   }
   if (directive === "routine") {

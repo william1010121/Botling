@@ -192,7 +192,7 @@ export function releaseFrames(root: Element): void {
 
 /** The frames not built yet and the cards waiting for their first run in `root`. */
 function waitingIn(root: Element): Element[] {
-  return [...root.querySelectorAll<ComponentFrame>("iframe.component-frame, .command-waiting, .md-plot-card")]
+  return [...root.querySelectorAll<ComponentFrame>("iframe.component-frame, .command-waiting, .md-plot-card, .chat-html-render")]
     .filter((element) => !(element instanceof HTMLIFrameElement) || !frameBuilt(element));
 }
 
@@ -430,11 +430,11 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
     return true;
   };
   const oldVisuals = new Map<string, Element>();
-  old.querySelectorAll(".md-plot-card").forEach((card, position) => {
+  old.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
     if (key !== undefined) oldVisuals.set(`${position}\n${key}`, card);
   });
-  fresh.querySelectorAll(".md-plot-card").forEach((card, position) => {
+  fresh.querySelectorAll(".md-plot-card, .chat-html-render").forEach((card, position) => {
     const key = inlineVisualKeys.get(card);
     const before = key === undefined ? undefined : oldVisuals.get(`${position}\n${key}`);
     if (before) keepElement(card, before);

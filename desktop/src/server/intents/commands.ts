@@ -50,6 +50,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "project.preview": read,
   "chat.snapshot": read,
   "chat.history": read,
+  "chat.htmlRender": read,
   "tabs.list": read,
   "task.output": read,
   "attachment.file": read,

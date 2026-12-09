@@ -1,3 +1,5 @@
+import { isChatDiagramId } from "../../contract/chat-diagram";
+import { HTML_RENDER_ID } from "../../contract/html-render";
 import { canStartWorkflow, workflowDockItems } from "../workflow-view";
 import { forwardChatDiagram } from "./diagram-transport";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
@@ -336,6 +338,21 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         composerReply(false, wire ? wire.message : error instanceof Error ? error.message : String(error)); onError(error);
       };
       switch (action?.type) {
+        case "readHtmlRender": {
+          const { id, botID, messageID, renderID } = action;
+          if (!chat || botID !== chat.botId || !isChatDiagramId(id) ||
+              typeof messageID !== "string" || typeof renderID !== "string" || !HTML_RENDER_ID.test(renderID)) return;
+          const start = editor()?.current();
+          const reply = (html: string | null) => {
+            const current = editor()?.current();
+            if (store.getView().chat?.botId !== botID || current?.surfaceId !== start?.surfaceId ||
+                current?.documentGeneration !== start?.documentGeneration) return;
+            postToChat({ botling: "htmlRender", id, html });
+          };
+          void client.request({ type: "chat.htmlRender", botId: chat.botId, messageId: messageID, renderId: renderID })
+            .then(result => reply(result.html), () => reply(null));
+          return;
+        }
         case "renderChatDiagram": {
           const render = (window as unknown as { botling?: { renderChatDiagram?: (source: string) => Promise<unknown> } }).botling?.renderChatDiagram;
           void forwardChatDiagram({ id: action.id, source: action.source }, () => editor()?.current(), postToChat, render);
