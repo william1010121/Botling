@@ -139,12 +139,18 @@ test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-drive
         document.body.append(frame)
       }, markup)
       const frame = page.locator('iframe[data-reports]')
-      const settled = await frame.evaluate(async (el) => {
-        // Give resize dispatch and ResizeObserver several rendering opportunities after the first reply.
-        for (let i = 0; i < 12; i++) await new Promise<void>(done => requestAnimationFrame(() => done()))
-        return Number(el.getAttribute('data-reports'))
+      const heights = await frame.evaluate(async (el) => {
+        const read = () => ({ reports: Number(el.getAttribute('data-reports')), height: el.getBoundingClientRect().height })
+        const afterPaints = async () => {
+          for (let i = 0; i < 12; i++) await new Promise<void>(done => requestAnimationFrame(() => done()))
+          return read()
+        }
+        // The zero-height frame can report padding before it lays out the first line.
+        // Once layout settles, applying a height must stop producing additional reports.
+        return [await afterPaints(), await afterPaints()]
       })
-      expect(settled, css).toBe(1)
+      expect(heights[1], css).toEqual(heights[0])
+      expect(heights[1].reports, css).toBeLessThanOrEqual(2)
     }
   } finally {
     await browser.close()
