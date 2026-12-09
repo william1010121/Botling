@@ -2,9 +2,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
+import type { ComponentInfo } from "../../../Web/src/types";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
 
 const ref = { id: "1".repeat(64), title: "Sales" };
+const info: ComponentInfo = { ...HTML_RENDER_INFO, sizes: ["4x2"], working: false, hasPrevious: false };
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -18,7 +20,7 @@ function mount(messageId = "reply") {
 
 it("keeps the measured height on remount, with a skeleton until the document resolves", async () => {
   const read = async () => "PCFkb2N0eXBlIGh0bWw+";
-  setHtmlRenderCard(HTML_RENDER_COMPONENT, HTML_RENDER_INFO, read);
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, read);
   const first = mount();
   expect(first.querySelector(".md-plot-skeleton")).not.toBeNull();
   await Promise.resolve();
@@ -34,7 +36,7 @@ it("keeps the measured height on remount, with a skeleton until the document res
 });
 
 it("adds an icon toolbar in the host and closes the enlarged document on Escape", async () => {
-  setHtmlRenderCard(HTML_RENDER_COMPONENT, HTML_RENDER_INFO, async () => "PCFkb2N0eXBlIGh0bWw+");
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
   const card = mount();
   await Promise.resolve();
   const frame = card.querySelector("iframe")!;
