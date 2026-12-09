@@ -229,6 +229,43 @@ export function keepReading(frame: HTMLElement, before: DOMRect, height: number,
   scroller.scrollTop += delta;
 }
 
+const attachmentSettleTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function sizeAttachment(frame: ComponentFrame, attachment: HTMLElement, height: number): void {
+  const before = attachment.getBoundingClientRect();
+  const loading = attachment.hasAttribute("aria-busy");
+  const timer = attachmentSettleTimers.get(attachment);
+  if (loading && height < parseFloat(attachment.style.minHeight)) {
+    // A title can report its height before the plot draws. Retain the reservation and cached height briefly.
+    frame.style.height = `${height}px`;
+    if (timer === undefined) {
+      attachmentSettleTimers.set(attachment, setTimeout(() => {
+        attachmentSettleTimers.delete(attachment);
+        if (attachment.isConnected) finishAttachment(frame, attachment, parseFloat(frame.style.height));
+      }, 250));
+    }
+    return;
+  }
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    attachmentSettleTimers.delete(attachment);
+  }
+  if (loading) finishAttachment(frame, attachment, height);
+  else {
+    settleHeight(frame, height);
+    keepReading(attachment, before, attachment.getBoundingClientRect().height);
+  }
+}
+
+function finishAttachment(frame: ComponentFrame, attachment: HTMLElement, height: number): void {
+  const before = attachment.getBoundingClientRect();
+  settleHeight(frame, height);
+  attachment.removeAttribute("aria-busy");
+  attachment.style.minHeight = "";
+  attachment.querySelector(".md-plot-skeleton")?.remove();
+  keepReading(attachment, before, attachment.getBoundingClientRect().height, height > before.height ? "top" : "bottom");
+}
+
 // Frames are found by their window when they speak (frame-protocol.ts), so a message sent before the
 // frame's own load event is not lost. A library component is no plugin's: it has no call or command.
 window.addEventListener("message", (event) => {
@@ -244,21 +281,10 @@ window.addEventListener("message", (event) => {
       return;
     }
     const attachment = frame.closest<HTMLElement>(".chat-html-render");
-    const anchor = attachment ?? frame;
-    const before = anchor.getBoundingClientRect();
-    settleHeight(frame, message.height);
-    if (attachment) {
-      const loading = attachment.hasAttribute("aria-busy");
-      if (loading) {
-        attachment.removeAttribute("aria-busy");
-        attachment.style.minHeight = "";
-        attachment.querySelector(".md-plot-skeleton")?.remove();
-      }
-      const height = attachment.getBoundingClientRect().height;
-      // Only the first expansion can compensate for a skeleton that straddles the viewport.
-      // A small provisional height must not pull the viewport up before the chart reports its true size.
-      keepReading(attachment, before, height, loading && height > before.height ? "top" : "bottom");
-    } else {
+    if (attachment) sizeAttachment(frame, attachment, message.height);
+    else {
+      const before = frame.getBoundingClientRect();
+      settleHeight(frame, message.height);
       keepReading(frame, before, message.height);
     }
   } else if (message.ccb === "ready" && typeof message.height === "number" && Number.isFinite(message.height) && message.height >= 0) {

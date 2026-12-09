@@ -203,6 +203,8 @@ async function embeddedHeight(html: string) {
   if (document === null) throw new Error("missing attachment");
 
   const reported: number[] = [];
+  let animationHeight = 0;
+  let animating = false;
   const dom = new JSDOM(document, {
     runScripts: "dangerously",
     beforeParse(window) {
@@ -213,10 +215,12 @@ async function embeddedHeight(html: string) {
           if (message.type === "botling-html-height") reported.push(message.height);
         },
       });
+      Object.assign(window.document, { getAnimations: () => animating ? [{ playState: "running" }] : [] });
       Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", {
         get(this: HTMLElement) {
           if (this.tagName === "HTML") return 0;
-          return parseFloat(this.style.height) || (this.style.minHeight === "100vh" ? window.innerHeight + 8 : 20);
+          if (this.style.minHeight === "110vh") return Math.max(300, Math.ceil(window.innerHeight * 1.1));
+          return animationHeight || parseFloat(this.style.height) || 20 + 40 * this.querySelectorAll("[data-row]").length;
         },
       });
       window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -230,7 +234,11 @@ async function embeddedHeight(html: string) {
     window.innerHeight = height;
     window.dispatchEvent(new window.Event("resize"));
   };
-  return { window, reported, acknowledge };
+  const animate = (height: number, running: boolean) => {
+    animationHeight = height;
+    animating = running;
+  };
+  return { window, reported, acknowledge, animate };
 }
 
 it("reports an author drawing while the parent applies the first height", async () => {
@@ -247,17 +255,56 @@ it("reports an author drawing while the parent applies the first height", async 
   }
 });
 
-it("suppresses the second equal viewport increase and still reports independent growth", async () => {
-  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:100vh"><p>Chart</p></body>');
+it("stops multiplicative viewport feedback with fixed chart content", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
   try {
-    expect(reported).toEqual([8]);
-    acknowledge(8);
-    expect(reported).toEqual([8, 16]);
-    acknowledge(16);
-    expect(reported).toEqual([8, 16]);
-    window.document.body.style.height = "320px";
-    acknowledge(16);
-    expect(reported).toEqual([8, 16, 320]);
+    for (let i = 0; i < 4; i++) acknowledge(reported.at(-1)!);
+    expect(reported[0]).toBe(300);
+    // The initial document load may permit one measurement before dirtiness is consumed.
+    expect(reported.at(-1)).toBeLessThanOrEqual(330);
+  } finally {
+    window.close();
+  }
+});
+
+it("reports all equal increments when a chart appends rows", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight("<p>Title</p>");
+  try {
+    for (let i = 0; i < 6; i++) {
+      const row = window.document.createElement("div");
+      row.setAttribute("data-row", "");
+      window.document.body.append(row);
+      acknowledge(reported.at(-1)!);
+    }
+    expect(reported).toEqual([20, 60, 100, 140, 180, 220, 260]);
+  } finally {
+    window.close();
+  }
+});
+
+it("bounds feedback even when every viewport increase rewrites the DOM", async () => {
+  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
+  try {
+    for (let i = 0; i < 28; i++) {
+      window.document.body.dataset.resize = String(i);
+      acknowledge(reported.at(-1)!);
+    }
+    expect(reported).toHaveLength(25);
+  } finally {
+    window.close();
+  }
+});
+
+it("reports animated growth through the final frame without a DOM mutation", async () => {
+  const { window, reported, acknowledge, animate } = await embeddedHeight("<p>Chart</p>");
+  try {
+    for (const height of [60, 100, 140]) {
+      animate(height, true);
+      acknowledge(reported.at(-1)!);
+    }
+    animate(180, false);
+    acknowledge(reported.at(-1)!);
+    expect(reported).toEqual([20, 60, 100, 140, 180]);
   } finally {
     window.close();
   }

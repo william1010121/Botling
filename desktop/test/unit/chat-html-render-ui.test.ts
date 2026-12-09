@@ -14,6 +14,7 @@ afterEach(() => {
   sent.length = 0;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function mount(messageId = "reply", botId = "bot", parent: HTMLElement = document.body) {
@@ -46,11 +47,11 @@ it("keeps the reply below the chart in place while the loading card resizes", as
       const top = -60 - (scroller.scrollTop - 1000);
       return new DOMRect(0, top, 600, height);
     });
-    if (expectedDelta === 0) {
-      // A cached card can briefly report the wrapper's smaller provisional size before it is ready.
-      size(card, 160);
-      expect(scroller.scrollTop).toBe(1000);
-    }
+    // A delayed plot first reports its title. The placeholder keeps its initial or cached height.
+    size(card, 20);
+    expect(card.getBoundingClientRect().height).toBe(expectedDelta > 0 ? 200 : 302);
+    expect(card.hasAttribute("aria-busy")).toBe(true);
+    expect(scroller.scrollTop).toBe(1000);
     size(card, 302);
     expect(card.hasAttribute("aria-busy")).toBe(false);
     expect(card.style.minHeight).toBe("");
@@ -69,6 +70,21 @@ it("keeps the reply below the chart in place while the loading card resizes", as
     size(card, 302); // Restore the measured height before the next mount tests the cache.
     card.remove();
   }
+});
+
+it("releases the reservation for a genuinely short attachment when its settle window ends", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const card = mount("short-attachment");
+  await Promise.resolve();
+  size(card, 48);
+  expect(card.style.minHeight).toBe("200px");
+  size(card, 80);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(card.style.minHeight).toBe("");
+  expect(card.hasAttribute("aria-busy")).toBe(false);
+  expect(card.querySelector("iframe")?.style.height).toBe("80px");
+  expect(mount("short-attachment").style.minHeight).toBe("80px");
 });
 
 it("includes the inline attachment frame in the problem report screenshot", async () => {

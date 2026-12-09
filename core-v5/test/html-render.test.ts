@@ -119,13 +119,16 @@ test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-drive
     const page = await browser.newPage()
     const parentURL = 'http://charts.invalid/'
     await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
-    for (const css of [
-      'html,body{height:100%}body{margin:8px}',
-      'body{margin:8px 0;min-height:100vh}',
-      'html{padding:8px}body{height:100vh}',
-    ]) {
+    for (const [css, content, minHeight, maxHeight] of [
+      ['html,body{height:100%}body{margin:8px}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['body{margin:8px 0;min-height:100vh}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['html{padding:8px}body{height:100vh}', '<p style="margin:0">Chart</p>', 16, 224],
+      ['body{min-height:110vh}', '<div style="height:300px">Chart</div>', 300, 400],
+      ['html,body{height:100%}.a{height:100%;min-height:300px}.b{height:10%}',
+        '<div class="a">Chart</div><div class="b">Legend</div>', 300, 400],
+    ] as const) {
       await page.goto(parentURL)
-      const markup = renderDocument('<style>' + css + '</style><p style="margin:0">Chart</p>')
+      const markup = renderDocument('<style>' + css + '</style>' + content)
       await page.evaluate((srcdoc) => {
         const frame = document.createElement('iframe')
         frame.setAttribute('sandbox', 'allow-scripts')
@@ -151,7 +154,8 @@ test.skipIf(!existsSync(chrome))('measures root padding and stops viewport-drive
       })
       expect(heights[1], css).toEqual(heights[0])
       expect(heights[1].reports, css).toBeLessThanOrEqual(4)
-      expect(heights[1].height, css).toBeLessThanOrEqual(224)
+      expect(heights[1].height, css).toBeGreaterThanOrEqual(minHeight)
+      expect(heights[1].height, css).toBeLessThanOrEqual(maxHeight)
     }
   } finally {
     await browser.close()
@@ -165,31 +169,49 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
     const parentURL = 'http://charts.invalid/'
     await page.route(parentURL, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }))
     await page.goto(parentURL)
-    const markup = renderDocument(`
+    const singleDraw = renderDocument(`
       <div style="height:20px">Chart</div><div id="plot"></div>
       <script>
         addEventListener('resize', () => {
           if (innerHeight === 20) document.querySelector('#plot').style.height = '300px'
         })
       </script>`)
-    await page.evaluate(({ srcdoc, count }) => {
-      const frames = Array.from({ length: count }, () => document.createElement('iframe'))
+    const charts = [
+      { srcdoc: singleDraw, expectedHeight: 320 },
+      ...[[3, 16], [6, 8], [6, 16]].map(([rows, delay]) => ({
+        expectedHeight: 20 + rows * 40,
+        srcdoc: renderDocument(`<div style="height:20px">Chart</div><div id="plot"></div>
+          <script>
+            let rows = 0
+            function drawRow() {
+              const row = document.createElement('div')
+              row.style.height = '40px'
+              document.querySelector('#plot').append(row)
+              if (++rows < ${rows}) setTimeout(drawRow, ${delay})
+            }
+            setTimeout(drawRow, ${delay})
+          </script>`),
+      })),
+    ]
+    await page.evaluate(({ charts, count }) => {
+      const frames = charts.flatMap(chart => Array.from({ length: count }, () => ({
+        ...chart, frame: document.createElement('iframe'),
+      })))
       addEventListener('message', ({ source, data }) => {
-        const frame = frames.find(item => item.contentWindow === source)
-        if (!frame || data?.type !== 'botling-html-height') return
-        frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
-        if (data.height === 20) frame.dataset.titleMeasured = 'true'
-        if (data.height === 320) frame.dataset.fullHeight = 'true'
+        const item = frames.find(({ frame }) => frame.contentWindow === source)
+        if (!item || data?.type !== 'botling-html-height') return
+        item.frame.style.height = Math.max(1, Math.min(data.height, 4096)) + 'px'
+        if (data.height === item.expectedHeight) item.frame.dataset.fullHeight = 'true'
       })
-      for (const frame of frames) {
+      for (const { frame, srcdoc } of frames) {
         frame.setAttribute('sandbox', 'allow-scripts')
         frame.style.cssText = 'width:356px;height:0;border:0'
         frame.srcdoc = srcdoc
         document.body.append(frame)
       }
-    }, { srcdoc: markup, count: 10 })
+    }, { charts, count: 5 })
     await page.waitForFunction(
-      () => document.querySelectorAll('iframe[data-title-measured][data-full-height]').length === 10,
+      () => document.querySelectorAll('iframe[data-full-height]').length === 20,
       undefined, { timeout: 8_000 },
     )
   } finally {

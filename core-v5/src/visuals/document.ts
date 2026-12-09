@@ -73,19 +73,27 @@ addEventListener('DOMContentLoaded', () => {
   let viewportHeight = innerHeight;
   let measured;
   let reported;
-  let lastStep;
+  let dirty = false;
+  let wasAnimating = false;
+  let growths = 0;
+  const mutations = new MutationObserver(() => { dirty = true; });
+  mutations.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener('load', () => { dirty = true; }, true);
   const measure = () => {
     // Root scrollHeight includes the viewport. Use its box so the embed can also shrink.
     const padding = parseFloat(getComputedStyle(root).paddingBottom);
     const bodyEnd = body.getBoundingClientRect().top + scrollY + body.scrollHeight + padding;
     const height = Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd));
     if (height === measured && innerWidth === width && innerHeight === viewportHeight) return;
-    // A single increase can be the author drawing while the parent applies our last height.
-    // Repeated equal increases at the same width indicate viewport-relative CSS plus padding.
+    // Viewport-relative CSS can grow on its own as the parent applies our last height.
+    // Let content changes through, but bound even a resize handler that rewrites the DOM on every acknowledgement.
     const driven = innerWidth === width && innerHeight > viewportHeight && innerHeight === reported && height > measured;
-    const step = driven ? height - reported : undefined;
-    const feedback = driven && step === lastStep;
-    lastStep = step;
+    const animating = document.getAnimations?.().some(animation => animation.playState === 'running');
+    // The last animation frame can change layout after the animation is marked finished.
+    const changed = mutations.takeRecords().length > 0 || dirty || animating || wasAnimating;
+    dirty = false;
+    wasAnimating = animating;
+    const feedback = driven && (!changed || ++growths > 24);
     width = innerWidth;
     viewportHeight = innerHeight;
     measured = height;
