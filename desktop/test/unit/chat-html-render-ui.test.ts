@@ -46,6 +46,11 @@ it("keeps the reply below the chart in place while the loading card resizes", as
       const top = -60 - (scroller.scrollTop - 1000);
       return new DOMRect(0, top, 600, height);
     });
+    if (expectedDelta === 0) {
+      // A cached card can briefly report the wrapper's smaller provisional size before it is ready.
+      size(card, 160);
+      expect(scroller.scrollTop).toBe(1000);
+    }
     size(card, 302);
     expect(card.hasAttribute("aria-busy")).toBe(false);
     expect(card.style.minHeight).toBe("");
@@ -61,6 +66,7 @@ it("keeps the reply below the chart in place while the loading card resizes", as
       new DOMRect(0, -481, 600, parseFloat(frame.style.height)));
     size(card, 480);
     expect(scroller.scrollTop).toBe(1060 + expectedDelta);
+    size(card, 302); // Restore the measured height before the next mount tests the cache.
     card.remove();
   }
 });

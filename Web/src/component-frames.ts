@@ -254,8 +254,10 @@ window.addEventListener("message", (event) => {
         attachment.style.minHeight = "";
         attachment.querySelector(".md-plot-skeleton")?.remove();
       }
-      // The skeleton can straddle the viewport. After loading, resizing a visible chart keeps its position.
-      keepReading(attachment, before, attachment.getBoundingClientRect().height, loading ? "top" : "bottom");
+      const height = attachment.getBoundingClientRect().height;
+      // Only the first expansion can compensate for a skeleton that straddles the viewport.
+      // A small provisional height must not pull the viewport up before the chart reports its true size.
+      keepReading(attachment, before, height, loading && height > before.height ? "top" : "bottom");
     } else {
       keepReading(frame, before, message.height);
     }
