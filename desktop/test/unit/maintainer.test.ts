@@ -146,7 +146,8 @@ describe("Maintainer in the core", () => {
     const start = lines(join(dir, "claude-start.log")).at(-1);
     expect(start.cwd).toBe(join(dir, "plugins"));
     const args: string[] = start.args;
-    expect(args[args.indexOf("--plugin-dir") + 1]).toBe(join(dir, "plugins", "ccb-core", "claude"));
+    const pluginDirs = args.filter((_, index) => args[index - 1] === "--plugin-dir");
+    expect(pluginDirs).toContain(join(dir, "plugins", "ccb-core", "claude"));
     const system = args[args.indexOf("--append-system-prompt") + 1]!;
     expect(system).toContain("You are Maintainer in Botling");
     expect(system).toContain(`Folder: ${join(dir, "plugins")} (plugin library)`);
