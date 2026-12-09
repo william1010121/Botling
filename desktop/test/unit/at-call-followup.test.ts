@@ -47,37 +47,31 @@ const ASK = "@flux-k8s 中繼站的映像檔準備好了，請幫忙部署到 `r
 const fromFlux = (caller: Bot) => caller.lines().filter((line) => line.sourceID === FLUX).map((line) => line.text);
 
 describe("a bot called in with @ that starts a worker reports back to the bot that called it", () => {
-  it("relays its turns on that worker's question and report into the caller's chat and wakes the caller, not its other turns", async () => {
+  it("shows the start acknowledgement and wakes the caller once, even when the worker is reused", async () => {
     const h = fixture();
     try {
-      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.caller);
+      const request = { id: "R1", role: "bot" as const, text: ASK, date: 0 };
+      h.conversations.receiveBotMention(request, h.caller);
       await vi.waitFor(() => expect(h.flux.turn?.callIn).toBe(BOTLING));
-      // Its call-in turn starts a worker (app_handoff), then answers.
       h.flux.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "deploy-botling-relay", type: "claude-worker", prompt: "Deploy the relay.", background: true });
-      await answer(h.flux, "已經開始部署：worker `deploy-botling-relay` …，我會再把網址和測試結果回報給你。");
+      h.flux.onWorkerOutput({ kind: "subagentStarted", id: "W2", description: "verify-botling-relay", type: "claude-worker", prompt: "Verify it.", background: true });
+      await answer(h.flux, "已經開始部署。");
       await vi.waitFor(() => expect(fromFlux(h.caller)).toHaveLength(1));
+
+      h.flux.workerNote({ id: "W1", kind: "report", name: "deploy-botling-relay", message: "Still working", files: [] }, "Still working");
+      await answer(h.flux, "部署還在跑。", "app");
+      botInternals(h.flux).workerReport("deployment done", "W1");
+      await answer(h.flux, "中繼站已經上線。", "app");
+      h.conversations.receiveBotMention(request, h.caller);
+      botInternals(h.flux).workerReport("verification done", "W2");
+      await answer(h.flux, "額外驗證完成。", "app");
+      botInternals(h.flux).workerReport("a later run of the same worker", "W1");
+      await answer(h.flux, "另一輪工作完成。", "app");
+
+      expect(fromFlux(h.caller)).toEqual(["已經開始部署。", "中繼站已經上線。"]);
       expect(h.woken).toHaveLength(1);
-
-      // 20:06: the worker's run ends blocked; flux-k8s's turn on that report asks a question with choices.
-      botInternals(h.flux).workerReport("<app_task_result task_id=\"W1\">blocked: pull secret</app_task_result>", "W1");
-      await answer(h.flux, "中繼站還沒上線，卡在 registry 的 pull secret。\n<choices><choice>用 keychain 的帳密</choice><choice>先不要</choice></choices>", "app");
-      await vi.waitFor(() => expect(fromFlux(h.caller)).toHaveLength(2));
-      expect(fromFlux(h.caller)[1]).toContain("pull secret");
-      expect(h.woken).toHaveLength(2);
-      expect(h.woken[1]).toContain("pull secret");
-      expect(h.woken[1]).toContain("flux-k8s");
-
-      // The user answers in flux-k8s's own chat: that turn is its own, not relayed.
-      h.flux.send("授權我用 keychain 裡的 registry 帳密");
-      await answer(h.flux, "已經交給同一個 worker 繼續。", "user");
-      // 20:13: the same worker's next run reports; that turn is relayed.
-      botInternals(h.flux).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
-      await answer(h.flux, "中繼站已經上線，網址是 `https://relay.driseam.com`。`/healthz` 回 200。", "app");
-      await vi.waitFor(() => expect(fromFlux(h.caller)).toHaveLength(3));
-      expect(fromFlux(h.caller)[2]).toContain("https://relay.driseam.com");
-      expect(fromFlux(h.caller).join("\n")).not.toContain("已經交給同一個 worker");
-      expect(h.woken).toHaveLength(3);
-      expect(h.woken[2]).toContain("https://relay.driseam.com");
+      expect(h.woken[0]).toContain("中繼站已經上線。");
+      expect(h.flux.lines().some((line) => line.text === "另一輪工作完成。")).toBe(true);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
@@ -101,7 +95,7 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
       await vi.waitFor(() => expect(fromFlux(h.caller)).toHaveLength(2));
       expect(fromFlux(h.caller)[1]).toContain("registry.driseam.com");
       expect(fromFlux(h.caller).join("\n")).not.toContain("docs");
-      expect(h.woken).toHaveLength(2);
+      expect(h.woken).toHaveLength(1);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 });

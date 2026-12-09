@@ -20,6 +20,20 @@ describe("the chat archive of a discussion between two heads", () => {
     expect(archiveEntry({ id: "x", role: "bot", text: "hi", date: at } as ChatRecord, zone)).toBe("[2026-11-06 10:18] You: hi");
   });
 
+  it("quotes feedback snapshots so entries in them do not read as new archive records", () => {
+    const first = archiveEntry({ id: "n", role: "notice", text: "Worker stopped.", date: at }, zone)!;
+    const reply = archiveEntry({ id: "a", role: "bot", engine: "claude", text: "Deployment done.\nDetails.", date: at }, zone)!;
+    const feedback: ChatRecord = {
+      id: "f", role: "relay", date: at,
+      text: `Feedback\n\nThe chat up to that reply, oldest first:\n${first}\n${reply}`,
+      feedback: { about: "botling", words: "look at this" },
+    };
+    const entry = archiveEntry(feedback, zone)!;
+    expect(entry.match(/^\[2026-11-06 /gm)).toHaveLength(1);
+    expect(entry).toContain(`> ${first}`);
+    expect(entry).toContain(`> ${reply.replaceAll("\n", "\n> ")}`);
+  });
+
   it("keeps the whole hand-off for the archive while the chat shows its first line", () => {
     const conductor = new Conductor(makeHeads(["claude", "agy"]));
     conductor.userMessage("先跟 claude 討論三輪");
