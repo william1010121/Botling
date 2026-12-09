@@ -82,6 +82,8 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
 
       h.flux.workerNote({ id: "W1", kind: "report", name: "deploy-botling-relay", message: "Still working", files: [] }, "Still working");
       await answer(h.flux, "部署還在跑。", "app");
+      expect(route(h)?.reportTurn).toBeUndefined();
+      expect(route(h)?.workerId).toBe("W1");
       botInternals(h.flux).workerReport("deployment done", "W1");
       await answer(h.flux, "中繼站已經上線。", "app");
       h.conversations.receiveBotMention(request, h.caller);
@@ -206,9 +208,25 @@ describe("a bot called in with @ that starts a worker reports back to the bot th
     } finally { await reopened.core.shutdown(); vi.restoreAllMocks(); }
   });
 
+  it("leaves a failed caller write retryable without duplicating a line", () => withFixture(async (h) => {
+    await delegate(h);
+    report(h);
+    const turn = h.flux.turn!;
+    vi.spyOn(h.caller.store, "saveMessages").mockImplementationOnce(() => { throw new Error("test write failure"); });
+    await answer(h.flux, "Final deployment.", "app");
+    expect(fromFlux(h.caller)).toEqual(["started"]);
+    expect(route(h)?.reportTurn).toBe(turn.id);
+    const record = h.flux.lines().find((line) => line.text === "Final deployment.")!;
+    h.flux.workers.relayFollowUp(turn, "done", record);
+    h.flux.workers.relayFollowUp(turn, "done", record);
+    expect(fromFlux(h.caller)).toEqual(["started", "Final deployment."]);
+    expect(h.woken).toHaveLength(1);
+    expect(route(h)).toBeUndefined();
+  }));
+
   it("delivers a report whose only result is an in-place card update", () => withFixture(async (h) => {
     await delegate(h);
-    h.flux.add({ id: "card", role: "bot", text: "", date: 0, displays: [{ name: "status", id: "deploy", data: '{"done":false}', at: 0, refresh: null, command: null }] });
+    h.flux.add({ id: "card", role: "bot", text: "", date: 0, displays: [{ name: "status", id: "deploy", data: '{"done":false}', at: 0 }] });
     report(h);
     await answer(h.flux, '<show name="status" id="deploy">{"done":true}</show>', "app");
     expect(h.flux.line("card")?.displays?.[0]?.data).toBe('{"done":true}');
