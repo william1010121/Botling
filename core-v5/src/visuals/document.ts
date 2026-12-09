@@ -105,7 +105,8 @@ addEventListener('DOMContentLoaded', () => {
   const contentChanged = () => { dirty = true; measure(); };
   const mutations = new MutationObserver(contentChanged);
   mutations.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-  addEventListener('load', contentChanged, true);
+  document.addEventListener('load', contentChanged, true);
+  addEventListener('load', contentChanged, { once: true });
   document.fonts?.addEventListener('loadingdone', contentChanged);
   const observer = new ResizeObserver(measure);
   observer.observe(root);

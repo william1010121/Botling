@@ -176,8 +176,23 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
           if (innerHeight === 20) document.querySelector('#plot').style.height = '300px'
         })
       </script>`)
+    const resourceDraw = renderDocument(`
+      <style id="author"></style>
+      <div style="height:20px">Chart</div><div id="plot"></div><img hidden alt="">
+      <script>
+        window.ResizeObserver = class { observe() {} }
+        addEventListener('resize', function ready() {
+          if (innerHeight !== 20) return
+          removeEventListener('resize', ready)
+          setTimeout(() => {
+            document.querySelector('#author').sheet.insertRule('#plot{height:300px}')
+            document.querySelector('img').dispatchEvent(new Event('load'))
+          }, 16)
+        })
+      </script>`)
     const charts = [
       { name: 'resize', srcdoc: singleDraw, expectedHeight: 320 },
+      { name: 'resource', srcdoc: resourceDraw, expectedHeight: 320 },
       ...[[3, 16], [6, 8], [6, 16]].map(([rows, delay]) => ({
         name: `rows-${rows}-${delay}ms`,
         expectedHeight: 20 + rows * 40,
@@ -194,6 +209,7 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
           </script>`),
       })),
     ]
+    const trialsPerChart = 5
     await page.evaluate(({ charts, count }) => {
       const frames = charts.flatMap(chart => Array.from({ length: count }, () => ({
         ...chart, frame: document.createElement('iframe'),
@@ -214,11 +230,11 @@ test.skipIf(!existsSync(chrome))('reports a chart drawn asynchronously as its in
         frame.srcdoc = srcdoc
         document.body.append(frame)
       }
-    }, { charts, count: 5 })
+    }, { charts, count: trialsPerChart })
     try {
       await page.waitForFunction(
-        () => document.querySelectorAll('iframe[data-full-height]').length === 20,
-        undefined, { timeout: 8_000 },
+        count => document.querySelectorAll('iframe[data-full-height]').length === count,
+        charts.length * trialsPerChart, { timeout: 8_000 },
       )
     } catch (error) {
       const stalled = await Promise.all(page.frames().slice(1).map(async (frame) => {

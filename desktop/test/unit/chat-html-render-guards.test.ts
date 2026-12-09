@@ -203,6 +203,7 @@ async function embeddedHeight(html: string) {
   if (document === null) throw new Error("missing attachment");
 
   const reported: number[] = [];
+  const observers: MutationObserver[] = [];
   let animationHeight = 0;
   let animating = false;
   const dom = new JSDOM(document, {
@@ -211,6 +212,12 @@ async function embeddedHeight(html: string) {
       window.innerHeight = 0;
       Object.assign(window, {
         ResizeObserver: class { observe() {} },
+        MutationObserver: class extends window.MutationObserver {
+          constructor(callback: MutationCallback) {
+            super(callback);
+            observers.push(this);
+          }
+        },
         postMessage(message: { type: string; height: number }) {
           if (message.type === "botling-html-height") reported.push(message.height);
         },
@@ -238,11 +245,16 @@ async function embeddedHeight(html: string) {
     animationHeight = height;
     animating = running;
   };
-  return { window, reported, acknowledge, animate };
+  const close = () => {
+    // jsdom clears the body during window.close(), which itself queues a mutation.
+    observers.forEach(observer => observer.disconnect());
+    window.close();
+  };
+  return { window, reported, acknowledge, animate, close };
 }
 
 it("reports an author drawing while the parent applies the first height", async () => {
-  const { window, reported, acknowledge } = await embeddedHeight(
+  const { reported, acknowledge, close } = await embeddedHeight(
     '<p>Title</p><script>addEventListener("resize", () => { document.body.style.height = "320px" }, { once: true })</script>',
   );
   try {
@@ -251,24 +263,24 @@ it("reports an author drawing while the parent applies the first height", async 
     acknowledge(320);
     expect(reported).toEqual([20, 320]);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("stops multiplicative viewport feedback with fixed chart content", async () => {
-  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
+  const { reported, acknowledge, close } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
   try {
     for (let i = 0; i < 4; i++) acknowledge(reported.at(-1)!);
     expect(reported[0]).toBe(300);
     // The initial document load may permit one measurement before dirtiness is consumed.
     expect(reported.at(-1)).toBeLessThanOrEqual(330);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("reports all equal increments when a chart appends rows", async () => {
-  const { window, reported, acknowledge } = await embeddedHeight("<p>Title</p>");
+  const { window, reported, acknowledge, close } = await embeddedHeight("<p>Title</p>");
   try {
     for (let i = 0; i < 6; i++) {
       const row = window.document.createElement("div");
@@ -278,12 +290,12 @@ it("reports all equal increments when a chart appends rows", async () => {
     }
     expect(reported).toEqual([20, 60, 100, 140, 180, 220, 260]);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("reports the cap measurement, then bounds feedback when the viewport keeps rewriting the DOM", async () => {
-  const { window, reported, acknowledge } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
+  const { window, reported, acknowledge, close } = await embeddedHeight('<body style="min-height:110vh"><p>Chart</p></body>');
   try {
     for (let i = 0; i < 28; i++) {
       window.document.body.dataset.resize = String(i);
@@ -297,12 +309,12 @@ it("reports the cap measurement, then bounds feedback when the viewport keeps re
     await Promise.resolve();
     expect(reported.at(-1)).toBe(450);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("reports animated growth through the final frame without a DOM mutation", async () => {
-  const { window, reported, acknowledge, animate } = await embeddedHeight("<p>Chart</p>");
+  const { reported, acknowledge, animate, close } = await embeddedHeight("<p>Chart</p>");
   try {
     for (const height of [60, 100, 140]) {
       animate(height, true);
@@ -312,12 +324,12 @@ it("reports animated growth through the final frame without a DOM mutation", asy
     acknowledge(reported.at(-1)!);
     expect(reported).toEqual([20, 60, 100, 140, 180]);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("reports rows appended without waiting for a resize or paint callback", async () => {
-  const { window, reported } = await embeddedHeight("<p>Title</p>");
+  const { window, reported, close } = await embeddedHeight("<p>Title</p>");
   try {
     const row = window.document.createElement("div");
     row.setAttribute("data-row", "");
@@ -325,17 +337,17 @@ it("reports rows appended without waiting for a resize or paint callback", async
     await Promise.resolve();
     expect(reported).toEqual([20, 60]);
   } finally {
-    window.close();
+    close();
   }
 });
 
 it("measures a resource when it loads without a resize or DOM mutation", async () => {
-  const { window, reported, animate } = await embeddedHeight("<img alt='Chart'>");
+  const { window, reported, animate, close } = await embeddedHeight("<img alt='Chart'>");
   try {
     animate(100, false);
     window.document.querySelector("img")!.dispatchEvent(new window.Event("load"));
     expect(reported).toEqual([20, 100]);
   } finally {
-    window.close();
+    close();
   }
 });
