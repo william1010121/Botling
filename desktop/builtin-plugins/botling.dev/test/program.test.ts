@@ -127,9 +127,9 @@ describe("<install-build> from a bot's reply", () => {
     picks[0]!(0);
     await vi.waitFor(() => expect(calls.some((call) => call[0] === "install")).toBe(true));
     const [, command] = calls.find((call) => call[0] === "install")!;
-    expect(command).toHaveLength(13);
+    expect(command).toHaveLength(14);
     expect(command.slice(3, 6)).toEqual(["4242", running, built]);
-    expect(command.at(-1)).toBe(join(root, "server"));
+    expect(command.slice(-2)).toEqual([join(root, "server"), "--stage-before-quit"]);
   });
 
   it("a build that is refused (the running one, paused after failures) is said in the main bot's chat and to the bot", async () => {

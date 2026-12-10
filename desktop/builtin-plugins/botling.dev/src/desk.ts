@@ -36,7 +36,7 @@ export interface DevBuildDeps {
   devWork?: () => string | null;
   /** The folder holding update leftovers (~/Applications); absent or null: they are not cleaned up. */
   applicationsDir?: () => string | null;
-  /** Starts the script detached, then asks main to quit (the core checkpoints running work first: `app.installAndRestart`). */
+  /** Starts the detached installer. Botling 3 waits for staging before the core checkpoints work and asks main to quit. */
   launchInstaller: (command: string[], log: string) => void | Promise<void>;
   /** A PNG of the app's window, or null. */
   captureWindow: () => Promise<string | null>;
@@ -56,6 +56,8 @@ function bundlePath(raw: string): string | null {
 const HEALTHY_POLL_MS = 1_000;
 
 export class DevBuilds {
+  private startingInstall = false;
+
   constructor(private deps: DevBuildDeps) {}
 
   /** Botling 3: the app is the window plus botlingd (it runs the core and this plugin). */
@@ -146,6 +148,10 @@ ${appWorktree
     }
     const running = this.deps.runningBuild();
     if (!running || !this.deps.appPid) return;
+    if (this.v3 && (this.startingInstall || installScriptRunning(this.deps.root))) {
+      asker?.queueNote("(App: A Botling install is already in progress.)");
+      return;
+    }
     // The card was made some time ago: what the script copies is the bundle on disk now, so that is what the install is
     // recorded as (its asar's hash decides at the next start whether it came up), and a bundle whose label changed since the
     // card is not what the user confirmed.
@@ -157,13 +163,19 @@ ${appWorktree
       return;
     }
     const to = withAsarHash(current);
+    let prepared = false;
+    this.startingInstall = true;
     try {
       const command = prepareInstall(this.deps.root, running, to, requester, note, this.deps.appPid, this.deps.appDataDir ?? "", new Date(), running.path, this.deps.serverDir ?? undefined);
+      prepared = true;
       this.deps.log(`installing ${buildLabel(to)} for ${requester}`);
       await this.deps.launchInstaller(command, installLog(this.deps.root));
     } catch (error) {
+      if (prepared && this.v3) finishInstall(this.deps.root);
       this.deps.mainBot().appNotice(`Couldn't install ${buildLabel(build)}: ${(error as Error).message}. Nothing was installed.`, undefined, undefined, { sourceID: requester });
       asker?.queueNote(`(App: ${buildLabel(build)} was not installed: ${(error as Error).message}.)`);
+    } finally {
+      this.startingInstall = false;
     }
   }
 

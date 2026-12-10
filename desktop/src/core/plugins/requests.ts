@@ -476,7 +476,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
       const app = this.appPlugin(plugin);
       const state = app.state();
       if (!installCommandOK(data.command, state.dataDir, !!state.server)) throw new Error("That is not the install script of this Botling.");
-      app.installAndRestart(data.command, data.log);
+      await app.installAndRestart(data.command, data.log);
       return null;
     }
     case "app.card": {
