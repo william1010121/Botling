@@ -154,3 +154,19 @@ describe('plugin keybindings', () => {
     expect(SettingsChange.safeParse({ key: 'shortcuts', value: { 'a-plugin.with-a-long-command-name.that-runs': 'Mod+Alt+U' } }).success).toBe(true);
   });
 });
+
+it("keeps saved app and plugin assignments ahead of introduced or moved defaults", () => {
+  for (const [id, combo, displaced] of [
+    ["toggleSidebar", "Mod+K", "tabSwitcher"], ["toggleSidebar", "Mod+1", "mainTab1"], ["toggleWorkers", "Mod+Shift+K", "search"],
+  ] as const) {
+    const saved = { search: "Mod+L", [id]: combo };
+    if (displaced === "search") Reflect.deleteProperty(saved, "search");
+    expect(normalizeOverrides(saved)).toEqual(saved);
+    expect(bindingsFor(saved)[displaced]).toBe("");
+    expect(bindingsFor(saved)[id]).toBe(combo);
+  }
+  const saved = { "uptime.refresh": "Mod+K" };
+  expect(normalizeOverrides(saved)).toEqual(saved);
+  expect(bindingsFor(saved).tabSwitcher).toBe("");
+  expect(commandBindings([{ command: "uptime.refresh", key: "Mod+U", plugin: "uptime", title: "Refresh" }], saved)["uptime.refresh"]).toBe("Mod+K");
+});

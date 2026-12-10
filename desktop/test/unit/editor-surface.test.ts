@@ -90,6 +90,15 @@ it('mounts App with a placeholder, routes state/send through the authenticated p
 
   expect(shell.send.mock.calls.at(-1)?.[0]).toBe(EDITOR_CHANNEL.layout);
   expect(shell.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('occluded');
+  const chat = host.querySelector("#chat-frame")!;
+  vi.spyOn(chat, "getBoundingClientRect").mockReturnValue(new DOMRect(200, 80, 610, 520));
+  await act(async () => shell.receive({ botling: "action", action: { type: "shellCommand", command: "tabSwitcher" } }));
+  const search = host.querySelector<HTMLInputElement>(".tab-arrange-search input")!;
+  expect(document.activeElement).toBe(search);
+  expect(shell.send.mock.calls).toContainEqual([EDITOR_CHANNEL.layout, expect.objectContaining({ occluded: true, revealImmediately: true })]);
+  await act(async () => shell.receive({ botling: "action", action: { type: "shellCommand", command: "mainTab2" } }));
+  expect(host.querySelector(".tab-arrange-panel")).toBeNull();
+  expect(commands).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: bot.id, tab: "botling/storage" } } });
   await act(async()=>shell.receive({botling:'action',action:{type:'shellCommand',command:'settings'}}));
   expect(host.querySelector('.settings-backdrop')).not.toBeNull();
  }finally{await act(async()=>root.unmount());(globalThis as any).IS_REACT_ACT_ENVIRONMENT=false;}

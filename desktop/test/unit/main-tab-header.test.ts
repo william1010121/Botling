@@ -59,11 +59,11 @@ it("the main bot's menu offers the main tab, a project bot's the project tab; th
 it("pressing a tab keeps it for that bot, and its frame takes the chat's place; Chat goes back", async () => {
   const { host, requests, update } = await render(MAIN);
   await act(async () => host.querySelector<HTMLButtonElement>(".main-tab-more")!.click());
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-tab-group="other"] [data-arrange-key="board/board.wall"] .tab-arrange-open')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-tab-group="other"] [data-arrange-key="board/board.wall"] .tab-arrange-name')!.click());
   expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: MAIN, tab: "board/board.wall" } } });
   // The core keeps it (settings.json); the next view says so.
   await update({ settings: { ...settingsView({}), mainTabs: { [MAIN]: "board/board.wall" } } });
-  expect(host.querySelector('.tab-track [data-tab="board/board.wall"]')).toBeNull();
+  expect(host.querySelector('.tab-track [data-tab="board/board.wall"][aria-pressed=true]')).not.toBeNull();
   expect(host.querySelector(".chat-column")?.classList.contains("main-tab-on")).toBe(true);
   expect(host.querySelector(".main-tab")?.getAttribute("data-plugin")).toBe("board");
   expect(requests).toContainEqual({ type: "plugins.panel", name: "board", panel: "board.wall" });
@@ -146,16 +146,17 @@ const catalog = ["chat", "botling.note/botling.note.tab", GIT, "coach/coach.page
 const visibility = (shown: boolean) => ({ key: "tabLayout", value: { botId: PROJECT, catalog, visibility: { tab: GIT, shown } } });
 const pinned = (botId: string, tabs: string[]) => ({ settings: settingsView({ pinnedTabs: { [botId]: tabs } }) });
 
-it("the switcher lists unpinned tabs, including tabs marked by a plugin; opening keeps the bar pinned-only", async () => {
+it("the switcher opens an unpinned tab from its name, and plugin-marked tabs appear on the bar", async () => {
   const { host, buttons, requests } = await render(PROJECT, { plugins: dynamic });
-  expect(buttons()).toEqual(["Chat", "Note", "Storage"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage"]);
   const more = host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!;
-  expect(more.textContent).toBe("2");
+  expect(more.textContent).toBe("1");
   await act(async () => more.click());
   expect([...host.querySelectorAll<HTMLElement>('[data-tab-group="other"] [data-arrange-key]')].map((row) => row.dataset.arrangeKey)).toEqual([GIT, catalog[3]]);
-  await act(async () => host.querySelector<HTMLButtonElement>(`[data-arrange-key="${GIT}"] .tab-arrange-open`)!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(`[data-arrange-key="${GIT}"] .tab-arrange-name`)!.click());
   expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: PROJECT, tab: GIT } } });
-  expect(buttons()).toEqual(["Chat", "Note", "Storage"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "Git"]);
+  expect(host.querySelector(".tab-track [aria-pressed=true]")?.textContent).toBe("Git");
   expect(host.querySelector(".main-tab")?.getAttribute("data-plugin")).toBe("git");
   expect(host.querySelector(".tab-arrange-panel")).toBeNull();
 });
@@ -190,7 +191,7 @@ it("the arrange panel lists hidden tabs, renames on click and toggles visibility
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   await act(async () => toggle.click());
   expect(requests).toContainEqual({ type: "settings.set", change: visibility(true) });
-  await act(async () => git.querySelector<HTMLButtonElement>(".tab-arrange-name")!.click());
+  await act(async () => git.querySelector<HTMLButtonElement>(".tab-arrange-rename")!.click());
   const input = git.querySelector<HTMLInputElement>("input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Changes");
@@ -275,4 +276,54 @@ it("dragging a grip across sections pins the tab and saves the drop order", asyn
   expect(requests).toContainEqual(expect.objectContaining({
     change: { key: "tabLayout", value: { botId: PROJECT, catalog, visibility: { tab: GIT, shown: true }, order: expect.any(Array) } },
   }));
+});
+
+it("ignores IME and already handled shortcut events", async () => {
+  const { host } = await render(PROJECT, { plugins: dynamic });
+  await act(async () => window.dispatchEvent(key("k", { metaKey: true, isComposing: true })));
+  expect(host.querySelector(".tab-arrange-panel")).toBeNull();
+  const handled = key("k", { metaKey: true });
+  handled.preventDefault();
+  await act(async () => window.dispatchEvent(handled));
+  expect(host.querySelector(".tab-arrange-panel")).toBeNull();
+});
+
+it("falls back to sidebar search when the tab bar is hidden", async () => {
+  const { host } = await render(PROJECT, { plugins: dynamic });
+  host.querySelector(".shell")!.classList.add("browser-mini");
+  await act(async () => window.dispatchEvent(key("k", { metaKey: true })));
+  expect(host.querySelector(".tab-arrange-panel")).toBeNull();
+  expect(document.activeElement?.getAttribute("type")).toBe("search");
+});
+
+it("Esc rolls back a panel drag and the subsequent pointer release cannot save it", async () => {
+  const { host, requests } = await render(PROJECT, { plugins: dynamic });
+  await act(async () => host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!.click());
+  const other = host.querySelector<HTMLElement>('[data-tab-group="other"]')!;
+  const pinned = host.querySelector<HTMLElement>('[data-tab-group="pinned"]')!;
+  vi.spyOn(other, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 220, 90));
+  vi.spyOn(pinned, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 90, 220, 90));
+  const grip = other.querySelector(`[data-arrange-key="${GIT}"] .tab-arrange-grip`)!;
+  const point = (kind: string, y: number) => new MouseEvent(kind, { button: 0, clientY: y, bubbles: true, cancelable: true });
+  await act(async () => grip.dispatchEvent(point("pointerdown", 20)));
+  await act(async () => window.dispatchEvent(point("pointermove", 115)));
+  expect(host.querySelector(`[data-tab-group="pinned"] [data-arrange-key="${GIT}"]`)).not.toBeNull();
+  await act(async () => host.querySelector(".tab-arrange-search input")!.dispatchEvent(key("Escape")));
+  await act(async () => window.dispatchEvent(point("pointerup", 115)));
+  expect(requests.filter((request) => request.change?.key === "tabLayout")).toEqual([]);
+});
+
+it("can rename a plug-in with a long title through a separate action", async () => {
+  const views = { ...plugins, mainTabs: [{ ...plugins.mainTabs![1]!, title: "A".repeat(80) }] };
+  const { host, requests } = await render(PROJECT, { plugins: views });
+  await act(async () => host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".tab-arrange-rename")!.click());
+  const input = host.querySelector<HTMLInputElement>(".tab-rename")!;
+  expect(input.value.length).toBe(40);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Changes");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.dispatchEvent(key("Enter")));
+  expect(requests.at(-1)?.change?.value?.label).toEqual({ tab: GIT, text: "Changes" });
 });
