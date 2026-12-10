@@ -140,7 +140,7 @@ const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bo
 
 const htmlLayout = [
   `Frame width is ${HTML_RENDER_WIDTH}px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.`,
-  "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 11–14px.",
+  "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 13–16px.",
   "Use theme vars " +
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
 ].join(" ");

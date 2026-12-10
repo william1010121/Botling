@@ -3,32 +3,32 @@
 <meta charset="utf-8">
 <title>變好倍數點圖</title>
 <style>
-  .chart { max-width: 728px; margin: 0 auto; padding: 4px; font: 13px/1.45 var(--font); color: var(--fg); }
-  h2 { margin: 0 0 3px; font-size: 14px; font-weight: 650; }
-  .sub { margin: 0 0 8px; color: var(--fg-2); font-size: 12px; }
+  .chart { max-width: 728px; margin: 0 auto; padding: 4px; font: 14.5px/1.45 var(--font); color: var(--fg); }
+  h2 { margin: 0 0 3px; font-size: 16px; font-weight: 650; }
+  .sub { margin: 0 0 8px; color: var(--fg-2); font-size: 13.5px; }
   .better { --series: var(--pos); }
   .same { --series: var(--fg-3); }
   .worse { --series: var(--neg); }
 
   /* Log axis 0.5×–2.83×: position = 100 × ln(r / 0.5) / ln(5.657); 1× sits at 40%, 2× at 80%. */
   .rows { --pad-l: 14px; --pad-r: 4px; --base: 40%; }
-  .row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 0 12px; align-items: center; }
+  .row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 0 12px; align-items: center; }
   .plot, .dir { background: linear-gradient(var(--grid), var(--grid)) 0 0 / 1px 100% no-repeat,
     linear-gradient(var(--fg-3), var(--fg-3)) 40% 0 / 1px 100% no-repeat,
     linear-gradient(var(--grid), var(--grid)) 80% 0 / 1px 100% no-repeat; }
   .name { font-weight: 650; }
-  .name small { display: block; color: var(--fg-2); font-size: 11px; font-weight: 400; white-space: nowrap; }
-  .plot { position: relative; height: 36px; margin: 0 var(--pad-r) 0 var(--pad-l); }
-  .stem { position: absolute; top: 17px; height: 2px; border-radius: 1px; background: var(--series); opacity: .55;
+  .name small { display: block; color: var(--fg-2); font-size: 13px; font-weight: 400; white-space: nowrap; }
+  .plot { position: relative; height: 40px; margin: 0 var(--pad-r) 0 var(--pad-l); }
+  .stem { position: absolute; top: 19px; height: 2px; border-radius: 1px; background: var(--series); opacity: .55;
     left: var(--base); width: calc(var(--p) - var(--base)); }
   .worse .stem { left: var(--p); width: calc(var(--base) - var(--p)); }
-  .dot { position: absolute; top: 18px; left: var(--p); translate: -50% -50%; width: 10px; height: 10px;
+  .dot { position: absolute; top: 20px; left: var(--p); translate: -50% -50%; width: 10px; height: 10px;
     border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--bg); }
-  .val { position: absolute; top: 18px; left: var(--p); translate: 10px -50%; color: var(--series);
-    font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .val { position: absolute; top: 20px; left: var(--p); translate: 10px -50%; color: var(--series);
+    font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .worse .val { translate: calc(-100% - 10px) -50%; }
   .same .val { color: var(--fg-2); font-weight: 600; }
-  .dir, .axis { position: relative; height: 18px; margin: 0 var(--pad-r) 0 var(--pad-l); color: var(--fg-2); font-size: 11px; }
+  .dir, .axis { position: relative; height: 20px; margin: 0 var(--pad-r) 0 var(--pad-l); color: var(--fg-2); font-size: 13px; }
   .dir span, .axis span { position: absolute; top: 1px; white-space: nowrap; }
   .dir .left { right: calc(100% - var(--base)); margin-right: 7px; }
   .dir .right { left: var(--base); margin-left: 7px; }
@@ -37,7 +37,7 @@
 
   /* Shared chart parts used in this sample. */
   .bt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 5px; }
-  .bt-legend-item { color: var(--fg-2); font-size: 11.5px; }
+  .bt-legend-item { color: var(--fg-2); font-size: 13px; }
   .bt-legend-dot {
     display: inline-block;
     width: 9px;
@@ -47,7 +47,7 @@
     background: var(--series, var(--c1));
   }
   .bt-legend-item b { margin-left: 3px; color: var(--fg); font-variant-numeric: tabular-nums; }
-  .bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 11.5px; }
+  .bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 13px; }
 
   @media (max-width: 420px) {
     .row { grid-template-columns: minmax(0, 1fr); }

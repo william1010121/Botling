@@ -73,13 +73,13 @@ const baseStyle = `
 }
 html{scrollbar-width:none;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html::-webkit-scrollbar{display:none}
-body{margin:0;display:flow-root;font:14px var(--font);color:var(--fg)}
+body{margin:0;display:flow-root;font:14.5px var(--font);color:var(--fg)}
 svg,img,canvas{max-width:100%}
 svg text{font-variant-numeric:tabular-nums}
 pre,code,kbd,samp{font-family:var(--mono)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.bt-title{margin:0;font-size:15px;font-weight:650;line-height:1.35}
-.bt-sub{margin:3px 0 0;font-size:12.5px;line-height:1.4;color:var(--fg-2)}
+.bt-title{margin:0;font-size:16px;font-weight:650;line-height:1.35}
+.bt-sub{margin:3px 0 0;font-size:13px;line-height:1.4;color:var(--fg-2)}
 `;
 
 const bootstrap = `

@@ -231,6 +231,8 @@
 
 /* Offline HTML attachments use the bubble's inset and the chart toolbar. */
 .chat-html-render { position: relative; width: 100%; max-width: 728px; }
+/* Centred where the note or bubble is wider than 728px (the board, 2026-12-10); as specific as, and later than, the wide-part reset. */
+.bubble.wide > .chat-html-render, .bubble.wide > .figure-grid > .chat-html-render { margin-inline: auto; }
 :is(.chat-html-render, .html-render-dialog) > .component {
   margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
 }
