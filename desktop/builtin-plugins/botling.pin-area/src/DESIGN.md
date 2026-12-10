@@ -25,7 +25,7 @@ general hooks** (not pin-specific, tested, each useful to any plugin):
 | `ccb.composer.mentionSource(fn)` | rows after a single `@` in the input box, before the bots'; a row may carry its own `insert`; a source that throws offers nothing; a name typed in full needs no list | `Web/src/{composer,plugins,main}.ts` |
 
 Everything else uses what exists: `hooks.beforeSend`, `events` (`messagePosted`, `turnStarted`, `turnFinished`), `replyTags`
-(`pin-card`, `pin-say`), `chat.setData` (permission `cards`: only for this, built-in only), plugin `storage`, `ui.expose`,
+(`pin-card`, `pin-say`), `chat.setData` (permission `cards`), plugin `storage`, `ui.expose`,
 `ccb.messages.{userText,afterRender}`, `ccb.page.{slots,onState,post,language}`.
 
 ## What a bot can newly do

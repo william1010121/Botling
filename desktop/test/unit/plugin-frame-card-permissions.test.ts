@@ -7,7 +7,7 @@ import { parseFrameRequest } from "../../../Web/src/frame-protocol";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
-  JSDOM: new (html: string, options: { runScripts: "dangerously"; beforeParse(window: Pick<Window, "postMessage">): void }) => {
+  JSDOM: new (html: string, options: { runScripts: "dangerously"; beforeParse(window: Pick<Window, "postMessage"> & Pick<typeof globalThis, "ResizeObserver">): void }) => {
     window: { ccb: { answer(text: string): Promise<void>; save(data: unknown): Promise<void> }; close(): void };
   };
 };
@@ -16,7 +16,7 @@ const plugin = "board";
 const botId = "main";
 const components = { status: { template: "<div></div>", sizes: ["2x1"] } as ComponentInfoView };
 
-async function framePage(kind: "tile" | "card", permissions: readonly string[], enabled: boolean, failure: string | null, actions?: { answer: boolean; save: boolean }) {
+async function framePage(kind: "tile" | "card", permissions: readonly string[], enabled: boolean, failure: string | null, actions: { answer?: boolean; save?: boolean }) {
   let html = "";
   let receive: (message: unknown) => void = () => {};
   const client = new Client({
@@ -52,11 +52,14 @@ it.each(["tile", "card"] as const)("a plugin's %s emits answer and save only wit
     [["bots", "files"], true, true, false, null, { answer: true, save: false }],
     [["bots", "files"], true, false, true, null, { answer: false, save: true }],
   ] as const) {
-    const html = await framePage(kind, permissions, enabled, failure ?? null, actions ? ("answer" in actions ? actions : undefined) : { answer: true, save: true });
+    const html = await framePage(kind, permissions, enabled, failure ?? null, actions ?? { answer: true, save: true });
     const messages: unknown[] = [];
     const dom = new JSDOM(html, {
       runScripts: "dangerously",
-      beforeParse(window: Pick<Window, "postMessage">) { window.postMessage = (message: unknown) => { messages.push(message); }; },
+      beforeParse(window) {
+        window.postMessage = (message: unknown) => { messages.push(message); };
+        window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      },
     });
     try {
       const { ccb } = dom.window;

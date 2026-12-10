@@ -139,9 +139,11 @@ const ccb = {
     post({ ccb: "key", key: String(event.key).slice(0, 32), code: String(event.code).slice(0, 32), metaKey: !!event.metaKey, ctrlKey: !!event.ctrlKey, altKey: !!event.altKey, shiftKey: !!event.shiftKey });
   },
   /** A component of the library as a tile ({ component, data, size: "1x1" | "2x1" | "2x2", botId }): the URL of its page, for an iframe of this page's own. */
-  tile: (spec) => ask({ ccb: "tile", component: String(spec?.component ?? ""), data: spec?.data === undefined ? null : spec.data, size: String(spec?.size ?? ""), botId: String(spec?.botId ?? "") }),
+  tile: (spec) => ask({ ccb: "tile", component: String(spec?.component ?? ""), data: spec?.data === undefined ? null : spec.data, size: String(spec?.size ?? ""), botId: String(spec?.botId ?? ""),
+    answer: spec?.answer, save: spec?.save }),
   /** A component of the library drawn as in a chat reply ({ component, data, botId }): the URL of its page, for an iframe of this page's own; it posts { ccb: "size", height } here and takes { ccbData }. */
-  card: (spec) => ask({ ccb: "card", component: String(spec?.component ?? ""), data: spec?.data === undefined ? null : spec.data, botId: String(spec?.botId ?? "") }),
+  card: (spec) => ask({ ccb: "card", component: String(spec?.component ?? ""), data: spec?.data === undefined ? null : spec.data, botId: String(spec?.botId ?? ""),
+    answer: spec?.answer, save: spec?.save }),
   /** A picture of a part of this frame ({ botId, rect: { x, y, width, height } } in its CSS px) kept in the bot's note-assets: resolves { ref, url }. */
   snapshot: (spec) => ask({ ccb: "snapshot", botId: String(spec?.botId ?? ""), rect: { x: Number(spec?.rect?.x), y: Number(spec?.rect?.y), width: Number(spec?.rect?.width), height: Number(spec?.rect?.height) } }),
   /** Opens a link of the bot's note as the chat opens one (href as the note has it; relative: against the note's folder): web links in the default browser, .md in the app's report preview, other files with their app. Resolves { opened }. */

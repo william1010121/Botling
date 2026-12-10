@@ -76,14 +76,14 @@ export interface PluginWorld {
   cardAsk?(botId: string, card: string, command: string, component: string): ApprovalAskView | null;
   /** "Allow" for a pin's card: its command and Detail command as the sheet showed them. */
   cardApprove?(botId: string, command: string, component: string, folder: string, detail: string | null): boolean;
-  /** What built-in plugins that keep cards of their own ask of a chat's components and their commands (`cards.*`); null: no such bot (or no component context). */
+  /** What plugins that keep cards of their own ask of a chat's components and their commands (`cards.*`); null: no such bot (or no component context). */
   cards?: {
     library(botId: string): { botId: string; names: string[]; offered: string[]; pinOnly: string[]; entries: Record<string, { command: string | null; detail: string | null; every: number | null; sizes: string[] }>; readOnly: boolean; folder: string } | null;
     shown(botId: string): { messageId: string; index: number; name: string; command: string | null; shownCommand: string | null; data: string; author: string | null }[] | null;
-    states(botId: string, cards: { card: string; command: string | null; name: string; data?: string }[]): unknown[] | null;
-    run(botId: string, card: string, command: string, force: boolean): boolean | null;
+    states(botId: string, cards: { card: string; command: string | null; name: string; data?: string }[], plugin: string): unknown[] | null;
+    run(botId: string, card: string, command: string, force: boolean, plugin: string): boolean | null;
     ask(botId: string, card: string, command: string, component: string): ApprovalAskView | null;
-    setNotes(botId: string, notes: { date: number; line: string }[]): boolean;
+    setNotes(botId: string, notes: { date: number; line: string }[], plugin: string): boolean;
     legacyPins(botId: string): unknown[] | null;
   };
   /** The cards in a bot's note (`notes.components`, `notes.cards`, `notes.runCard`: bot.ts `noteComponents` …); null: no such bot. */

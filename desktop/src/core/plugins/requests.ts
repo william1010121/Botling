@@ -88,9 +88,8 @@ function workersRequest(host: RequestHost, method: string, params: unknown): Pro
 function tabled(host: RequestHost, method: ApiMethodName, access: ApiAccess, params: unknown, owner?: string): unknown {
   const handler: HandledMethod = TABLE_HANDLERS[method];
   const { plugin, data } = host.asked(handler.params, params, owner);
-  const { permission, what, shipped, owns } = access;
+  const { permission, what, owns } = access;
   if (permission !== undefined) host.needs(plugin, permission, what);
-  if (shipped !== undefined && !host.shipped(plugin.manifest.name)) throw new Error(shipped);
   if (owns !== undefined) mustOwnNote(plugin, what);
   // The lookup selected both the schema and handler using the same method key.
   return (handler.run as Handler<unknown>)(host.options.world, data, { host, plugin });

@@ -46,11 +46,13 @@ export const cardsHandlers = {
     if (answer === undefined) throw new Error("Cards are not available here.");
     return answer;
   }),
-  "cards.states": handle(StatesParams, z.array(CardState).nullable(), (world, data) => world.cards?.states(data.bot, data.cards) ?? null),
-  "cards.run": handle(RunParams, z.boolean(), (world, data) => world.cards?.run(data.bot, data.card, data.command, data.force) ?? false),
+  "cards.states": handle(StatesParams, z.array(CardState).nullable(), (world, data, { plugin }) => world.cards?.states(data.bot, data.cards, plugin.manifest.name) ?? null),
+  "cards.run": handle(RunParams, z.boolean(), (world, data, { plugin }) => {
+    return world.cards?.run(data.bot, data.card, data.command, data.force, plugin.manifest.name) ?? false;
+  }),
   "cards.ask": handle(AskParams, CardAsk.nullable(), (world, data) => world.cards?.ask(data.bot, data.card, data.command, data.name) ?? null),
-  "cards.setNotes": handle(NotesParams, z.null(), (world, data) => {
-    if (!world.cards?.setNotes(data.bot, data.notes)) throw new Error("No such bot.");
+  "cards.setNotes": handle(NotesParams, z.null(), (world, data, { plugin }) => {
+    if (!world.cards?.setNotes(data.bot, data.notes, plugin.manifest.name)) throw new Error("No such bot.");
     return null;
   }),
   "cards.legacyPins": handle(BotParams, z.array(z.unknown()).nullable(), (world, data) => world.cards?.legacyPins(data.bot) ?? null),

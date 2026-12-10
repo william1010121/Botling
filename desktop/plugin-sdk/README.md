@@ -17,7 +17,7 @@ P14d must add a `@botling/plugin-sdk` alias to `desktop/vitest.config.mts` when 
 
 Declare `files` for `api.bots.folder`, `exec` for `api.approvals.check/state/run`, and `cards` for `api.cards` and `api.chat.setData`. Running a command through approvals still requires the user's approval for that command.
 
-In a plugin frame, `ccb.tile` and `ccb.card` return a URL for a sandboxed child iframe. The component's `ccb.answer` requires `bots`, and `ccb.save` requires `files`. The component posts its existing `answer` or `save` message to the plugin frame. Handle it by matching the child iframe's `contentWindow` to the event's source. The frame controls where an answer goes and where saved data is kept.
+In a plugin frame, `ccb.tile` and `ccb.card` return a URL for a sandboxed child iframe. Pass `answer: true` to opt in to `ccb.answer` with `bots`, or `save: true` to opt in to `ccb.save` with `files`. Omit either flag for a read-only action. The component posts its existing `answer` or `save` message to the plugin frame. Handle it by matching the child iframe's `contentWindow` to the event's source. The frame controls where an answer goes and where saved data is kept.
 
 ## To replace
 

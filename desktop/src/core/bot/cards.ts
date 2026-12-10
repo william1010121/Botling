@@ -36,7 +36,7 @@ export class BotCards {
 
   // ---- Fields owned here (`Bot` reads three of them through accessors) ----
   /** What a plugin that keeps cards of its own (botling.board's pins) says changed in them, to tell the bot with the user's next message (`cards.setNotes`; the primary's). Swift dates. */
-  private cardNotes: { date: number; line: string }[] = [];
+  private readonly cardNotes = new Map<string, { date: number; line: string }[]>();
   /** Its own components (bot.json `components`, at most 20); null: not given yet. */
   componentList: string[] | null = null;
   /** What this head's session has been told about components (null: tell it in full). */
@@ -145,7 +145,7 @@ export class BotCards {
         }
       });
     }
-    for (const note of this.cardNotes) if (note.date > before) changed.push(note);
+    for (const notes of this.cardNotes.values()) for (const note of notes) if (note.date > before) changed.push(note);
     const notes: string[] = [];
     if (changed.length) {
       const lines = changed.sort((a, b) => a.date - b.date).slice(-10).map((entry) => entry.line);
@@ -411,11 +411,17 @@ export class BotCards {
   }
 
   // Cards for a plugin that keeps some of its own (botling.board's pins): what the chat shows, a card's command run, its ask
-  // and what to tell the bot. Built-in plugins only (`cards.*`, plugins/index.ts); the card keys they run start with "pin/".
+  // and what to tell the bot (`cards.*`). The public card run keys start with "pin/".
 
   /** Whether a plugin may run a card under this key: its own kind, never one of a message's. */
   static pluginCard(card: string): boolean {
     return /^pin\/[A-Za-z0-9-]{1,100}$/.test(card);
+  }
+
+  /** The Board receives run updates under its existing pin keys. Other pin keys are scoped to the caller. */
+  private static pinRunKey(card: string, plugin: string): string {
+    if (!card.startsWith("pin/") || (plugin === "botling.board" && BotCards.pluginCard(card))) return card;
+    return `pin/${encodeURIComponent(plugin)}/${card.slice("pin/".length)}`;
   }
 
   /** What the bot may draw: its list (the whole library while it keeps none) and the built-ins, no pin-only one. The built-ins come first in their placed order (the tag), the rest as the list has them: the `/` menu and the pin picker read this, so they follow the same projection as the notes. */
@@ -466,33 +472,34 @@ export class BotCards {
   }
 
   /** The state of cards: each one's command run (or what asks first), its Detail command, refresh interval and the pictures its data names. */
-  cardStates(cards: { card: string; command: string | null; name: string; data?: string }[]): {
+  cardStates(cards: { card: string; command: string | null; name: string; data?: string }[], plugin: string): {
     folder: string; detail: string | null; every: number | null; status: CommandStatus; data: string | null; error: string | null; ranAt: number | null;
     images: Record<string, string>; dataImages: Record<string, string>; lastRan: number | null; run: { status: CommandStatus; data: string | null; error: string | null; ranAt: number | null } | null;
   }[] | null {
-    if (this.options.primary) return this.options.primary.cards.cardStates(cards);
+    if (this.options.primary) return this.options.primary.cards.cardStates(cards, plugin);
     const context = this.context;
     if (!context) return null;
     const folder = this.commandFolder;
     return cards.map(({ card, command, name, data }) => {
+      const key = BotCards.pinRunKey(card, plugin);
       const detail = context.library.detailCommand(name);
       const every = context.library.refreshInterval(name);
-      const state = command ? context.commands.state(card, command, detail, folder) : { status: "idle" as CommandStatus, data: null, error: null, ranAt: null };
-      const run = command ? context.commands.runOf(card, command, folder) : null;
+      const state = command ? context.commands.state(key, command, detail, folder) : { status: "idle" as CommandStatus, data: null, error: null, ranAt: null };
+      const run = command ? context.commands.runOf(key, command, folder) : null;
       return {
         folder, detail, every, ...state,
         images: state.data !== null ? context.images.urls(state.data) : {}, dataImages: data !== undefined ? context.images.urls(data) : {},
-        lastRan: context.commands.lastRan(card), run: run ? { status: run.status, data: run.data, error: run.error, ranAt: run.ranAt } : null,
+        lastRan: context.commands.lastRan(key), run: run ? { status: run.status, data: run.data, error: run.error, ranAt: run.ranAt } : null,
       };
     });
   }
 
   /** A card's command run again when the user allowed it in this folder (what a pin's ↻, its timer and its first show do); false: not allowed. */
-  cardRun(card: string, command: string, force: boolean): boolean {
-    if (this.options.primary) return this.options.primary.cards.cardRun(card, command, force);
+  cardRun(card: string, command: string, force: boolean, plugin: string): boolean {
+    if (this.options.primary) return this.options.primary.cards.cardRun(card, command, force, plugin);
     const context = this.context;
     if (!context || this.host.readOnly || !BotCards.pluginCard(card) || !context.commands.isApproved(command, this.commandFolder)) return false;
-    void context.commands.run(card, command, this.commandFolder, force);
+    void context.commands.run(BotCards.pinRunKey(card, plugin), command, this.commandFolder, force);
     return true;
   }
 
@@ -515,9 +522,10 @@ export class BotCards {
   }
 
   /** What the plugin says changed in its cards, told to the bot with the user's next message (`cards.setNotes`). */
-  setCardNotes(notes: { date: number; line: string }[]): void {
-    if (this.options.primary) return this.options.primary.cards.setCardNotes(notes);
-    this.cardNotes = notes;
+  setCardNotes(notes: { date: number; line: string }[], plugin: string): void {
+    if (this.options.primary) return this.options.primary.cards.setCardNotes(notes, plugin);
+    if (notes.length) this.cardNotes.set(plugin, notes);
+    else this.cardNotes.delete(plugin);
   }
 
   /** The pins botling.board kept here before it did (pins.json, as it was); null: none. */

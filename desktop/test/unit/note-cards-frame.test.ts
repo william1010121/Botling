@@ -60,11 +60,11 @@ describe("ccb.card: a component as in a chat reply, for the Note tab", () => {
     send({ ccb: "card", id: 1, component: "chart", data: { points: [1, 2], image: "plot.png" }, botId: BOT });
     await until(() => posted.length === 1);
     expect(posted).toEqual([{ ccb: "reply", id: 1, ok: true, value: `botling-card://page/${"b".repeat(36)}` }]);
-    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "plugins.list", "card.page"]);
+    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "card.page"]);
     expect(sent[0]).toEqual({ type: "plugins.tileImages", name: "botling.note", botId: BOT, data: '{"points":[1,2],"image":"plot.png"}' });
     for (const cmd of sent) expect(Command.safeParse(cmd).success).toBe(true);
-    const html: string = sent[2].html;
-    expect(sent[2]).not.toHaveProperty("panel");
+    const html: string = sent[1].html;
+    expect(sent[1]).not.toHaveProperty("panel");
     expect(html).toContain("<div id=chart-template></div>");
     expect(html).toContain("botling-card://image/abc");
     // As in a chat reply: as tall as its content (no data-fill), its widest size.
