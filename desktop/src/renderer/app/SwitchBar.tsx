@@ -1,13 +1,12 @@
 import type { Client } from "../client";
 import { TabBotMenu } from "./TabBotMenu";
-import { EngineMark, engineNames } from "../engine-mark";
-import type { ComponentProps } from "react";
-import type { BotView, SubagentRowView } from "../../contract";
+import { useEffect, useRef, type ComponentProps } from "react";
+import { isMaintainer, type BotView, type SubagentRowView } from "../../contract";
+import { CHAT_TAB, type TabLayout } from "../../contract/tab-layout";
 import type { WebChrome } from "../app-shared";
-import { Icon, isIconName } from "../icons";
-import { alwaysShown, STORAGE_TAB, tabChild, tabKey, type MainTab } from "../main-tabs";
-import { MoreTabs } from "../TabMore";
-import { say, shortcutLabel } from "../shortcut-labels";
+import { STORAGE_TAB, tabChild, tabKey, type MainTab } from "../main-tabs";
+import { shortcutLabel } from "../shortcut-labels";
+import { BotTabBar } from "./BotTabBar";
 import { PINNED_KEYS } from "../app-shared";
 import { SubBotNav } from "../SubBotNav";
 import { movePinned, togglePinned } from "../sub-bot-nav";
@@ -37,18 +36,22 @@ export interface SwitchBarProps {
   tab: MainTab | null;
   boardTab: MainTab | null;
   storageOn: boolean;
-  headerTabs: MainTab[];
-  menuTabs: MainTab[];
-  pinnedKeys: string[];
+  tabs: MainTab[];
+  tabLayout: TabLayout;
   setWhiteboardOn: (on: boolean) => void;
   chooseTab: (botId: string, next: MainTab | typeof STORAGE_TAB | null) => void;
-  pinTab: (botId: string, next: MainTab, pinned: boolean) => void;
 }
 
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge and the Sub bots button. */
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
-  newSubBot, setClosingSubBot, tab, boardTab, storageOn, headerTabs, menuTabs, pinnedKeys, setWhiteboardOn, chooseTab, pinTab }: SwitchBarProps) {
+  newSubBot, setClosingSubBot, tab, boardTab, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  const current = storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  const history = useRef(new Map<string, string[]>());
+  const recent = history.current.get(bot.id) ?? [];
+  useEffect(() => {
+    history.current.set(bot.id, [current, ...recent.filter((key) => key !== current)].slice(0, 6));
+  }, [bot.id, current]);
   return (
     <div className="board-switch-bar">
       <span className="workers-badge-slot">
@@ -66,29 +69,18 @@ export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMen
           onNew={(name, purpose) => newSubBot(bot.parent ?? bot.id, name, purpose)}
           onArchive={(botId) => { const target = view.bots.find((candidate) => candidate.id === botId); if (target) setClosingSubBot(target); }} />
       </div>
-      <div className="board-switch" role="group" aria-label="Chat views">
-        <button type="button" aria-pressed={!tab && !storageOn} onClick={() => { setWhiteboardOn(false); chooseTab(bot.id, null); }}><Icon name="bubble" size={13} />Chat</button>
-        {headerTabs.map((candidate) => {
-          const child = tabChild(view.bots, bot.id, candidate);
-          const engine = child?.heads[0];
-          return (
-          <button key={tabKey(candidate)} type="button" className={`main-tab-switch${candidate === boardTab ? " whiteboard-switch" : ""}`} data-tab={tabKey(candidate)} aria-pressed={tab === candidate}
-            onClick={() => { setWhiteboardOn(candidate === boardTab); chooseTab(bot.id, candidate); }}
-            // A right-click pins or unpins a plugin's tab (Note and the Whiteboard are always there).
-            onContextMenu={alwaysShown(candidate) ? undefined : (event) => { event.preventDefault(); pinTab(bot.id, candidate, !pinnedKeys.includes(tabKey(candidate))); }}>
-            {candidate.icon && isIconName(candidate.icon) && <Icon name={candidate.icon} size={13} />}{candidate.title}
-            {engine && <span title={engineNames[engine]}><EngineMark engine={engine} size={11} /></span>}
-            {!alwaysShown(candidate) && pinnedKeys.includes(tabKey(candidate)) && <Icon name="pin" size={11} className="tab-pinned" />}
-          </button>
-        ); })}
-        {!web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
-          <TabBotMenu key={`${bot.id}/${tabKey(tab)}`} client={client} owner={bot} tab={tab} child={tabChild(view.bots, bot.id, tab)}
-            chinese={view.settings?.effectiveLanguage === "zh-Hant"} fail={fail} />}
-        {!web && <button type="button" className="main-tab-switch storage-switch" data-tab={STORAGE_TAB} aria-pressed={storageOn}
-          onClick={() => { setWhiteboardOn(false); chooseTab(bot.id, STORAGE_TAB); }}><Icon name="tray" size={13} />{say(view.settings?.effectiveLanguage, "storage.tab")}</button>}
-        {menuTabs.length > 0 && <MoreTabs tabs={menuTabs} pinned={pinnedKeys} botId={bot.id} lang={view.settings?.effectiveLanguage}
-          onOpen={(next) => { setWhiteboardOn(false); chooseTab(bot.id, next); }} onPin={(next, pinned) => pinTab(bot.id, next, pinned)} />}
-      </div>
+      <BotTabBar key={bot.id} lang={view.settings?.effectiveLanguage} tabs={tabs} layout={tabLayout} desktop={!web}
+        current={current} history={recent} boardTab={boardTab} customizable={!web && !bot.tab && !isMaintainer(bot)}
+        onChoose={(next) => { setWhiteboardOn(!!next && next === boardTab); chooseTab(bot.id, next); }}
+        onEdit={async (catalog, edit) => {
+          try {
+            await client.request({ type: "settings.set", change: { key: "tabLayout", value: { botId: bot.id, catalog, ...edit } } });
+          } catch (error) { fail(error); }
+        }}
+        tabEngine={(candidate) => tabChild(view.bots, bot.id, candidate)?.heads[0]}
+        tabBotMenu={!web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
+          <TabBotMenu key={tabKey(tab)} client={client} owner={bot} tab={tab} child={tabChild(view.bots, bot.id, tab)}
+            chinese={view.settings?.effectiveLanguage === "zh-Hant"} fail={fail} />} />
     </div>
   );
 }

@@ -148,7 +148,7 @@
 .chat-column { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-column[hidden] { display: none; }
 
-/* Phase 4c: the left column's search (⌘K), pinned rows, the fold into a strip of faces (1.x's RailView, RailStrip). */
+/* Phase 4c: the left column's search (⇧⌘K), pinned rows, the fold into a strip of faces (1.x's RailView, RailStrip). */
 .rail-top { position: relative; }
 .rail-toggle {
   position: absolute; top: 8px; left: 78px; width: 28px; height: 24px; display: inline-flex; align-items: center; justify-content: center;

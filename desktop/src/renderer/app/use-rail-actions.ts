@@ -7,7 +7,7 @@ import type { WorkspaceStore, WorkspaceView } from "../store";
 type ChangeLayout = (patch: Partial<RailLayout> | ((now: RailLayout) => Partial<RailLayout>)) => void;
 
 /**
- * The left column's search (⌘K), the pinned bots and Idle (the bottom group). Its layout (folded, pinned, Idle) is read in `useRailState`,
+ * The left column's search (⇧⌘K), the pinned bots and Idle (the bottom group). Its layout (folded, pinned, Idle) is read in `useRailState`,
  * next to the bot colours that depend on the pinned bots.
  */
 export function useRailActions(store: WorkspaceStore, view: WorkspaceView, layout: RailLayout, readLayout: () => RailLayout, changeLayout: ChangeLayout, toggleRail: (collapse?: boolean) => void) {

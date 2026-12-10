@@ -1,3 +1,4 @@
+import { dispatchTabShortcut } from "./tab-shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { actionForEvent, commandBindings, commandForEvent } from "../contract/shortcuts";
 import type { Client } from "./client";
@@ -42,6 +43,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
   // A key a panel's frame did not use (a modifier held): runs Botling's shortcuts or that plugin's own bound command (never another plugin's, and never a synthetic window keydown).
   const forwardKey = useCallback((plugin: string, key: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) => {
     const action = actionForEvent(key, shortcutBindings);
+    if (dispatchTabShortcut(action)) return;
     const pin = pinnedNumber(action);
     if (pin) { openPinned(pin); return; }
     switch (action) {
@@ -50,7 +52,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
       case "toggleWorkers": toggleWorkers(); break;
       case "toggleBrowser": toggleBrowser(); break;
       case "toggleSidebar": toggleRail(); break;
-      case "search": startSearch(); break;
+      case "tabSwitcher": case "search": startSearch(); break;
       case "subBots": toggleSubBots(); break;
       case "roomBack": stepRoom("back"); break;
       case "roomForward": stepRoom("forward"); break;
@@ -64,6 +66,8 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = actionForEvent(event, shortcutBindings);
+      if (event.defaultPrevented || event.isComposing) return;
+      if (dispatchTabShortcut(action)) { event.preventDefault(); return; }
       const pin = pinnedNumber(action);
       if (pin) { event.preventDefault(); openPinned(pin); return; }
       switch (action) {
@@ -72,7 +76,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "toggleWorkers": event.preventDefault(); toggleWorkers(); break;
         case "toggleBrowser": event.preventDefault(); toggleBrowser(); break;
         case "toggleSidebar": event.preventDefault(); toggleRail(); break;
-        case "search": event.preventDefault(); startSearch(); break;
+        case "tabSwitcher": case "search": event.preventDefault(); startSearch(); break;
         case "subBots": event.preventDefault(); toggleSubBots(); break;
         case "roomBack": event.preventDefault(); stepRoom("back"); break;
         case "roomForward": event.preventDefault(); stepRoom("forward"); break;
@@ -84,6 +88,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
       }
     };
     const onCommand = (event: Event) => {
+      if (dispatchTabShortcut((event as CustomEvent).detail)) return;
       const pin = pinnedNumber(String((event as CustomEvent).detail));
       if (pin) { openPinned(pin); return; }
       switch ((event as CustomEvent).detail) {
@@ -92,7 +97,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "workers": toggleWorkers(); break;
         case "browser": toggleBrowser(); break;
         case "sidebar": toggleRail(); break;
-        case "search": startSearch(); break;
+        case "tabSwitcher": case "search": startSearch(); break;
         case "subBots": toggleSubBots(); break;
         case "roomBack": stepRoom("back"); break;
         case "roomForward": stepRoom("forward"); break;
@@ -114,7 +119,14 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
  * on its way, settings.json is the truth (another window, a plugin). A pick whose echo never comes keeps showing: main has
  * applied it, so the two agree.
  */
-export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failure: unknown) => void) {
+export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failure: unknown) => void, botId: string | undefined, defaultTab: string | null | undefined) {
+  const [visit, setVisit] = useState({ botId, openingTab: defaultTab, requestedBot: undefined as string | undefined });
+  if (visit.botId !== botId) {
+    // A plugin can explicitly pick a tab for the destination before its snapshot arrives.
+    setVisit({ botId, openingTab: visit.requestedBot === botId ? null : defaultTab, requestedBot: undefined });
+  } else if (visit.openingTab === undefined && defaultTab !== undefined) {
+    setVisit({ ...visit, openingTab: defaultTab });
+  }
   const picks = useRef(new Map<string, { tab: string | null }[]>());
   const [, redraw] = useState(0);
   const mainTabs = store.getView().settings?.mainTabs;
@@ -138,6 +150,9 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
   }, [store]);
   const choose = useCallback((botId: string, next: MainTab | typeof STORAGE_TAB | null) => {
     const tab = next === STORAGE_TAB ? STORAGE_TAB : next ? tabKey(next) : null;
+    setVisit((current) => current.botId === botId
+      ? { ...current, openingTab: null }
+      : { ...current, requestedBot: botId });
     if (shown(botId) === tab) return;
     const pick = { tab };
     const list = picks.current.get(botId) ?? [];
@@ -155,7 +170,7 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
       fail(failure);
     });
   }, [client, shown, fail]);
-  return { shown, choose };
+  return { shown, choose, openingTab: visit.openingTab ?? null };
 }
 
 export interface BuiltinRunnerInput {

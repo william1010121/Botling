@@ -3,8 +3,9 @@ import { resultLinks, type ResultView } from "../../contract";
 import { failureText, type WebChrome } from "../app-shared";
 import { chatMainTabs } from "../chat-slot";
 import type { Client } from "../client";
-import { alwaysShown, mainTabsFor, pinnedFor, shownTab, STORAGE_TAB, visibleTabs, WHITEBOARD_PLUGIN } from "../main-tabs";
+import { mainTabsFor, shownTab, STORAGE_TAB, WHITEBOARD_PLUGIN } from "../main-tabs";
 import type { WorkspaceStore, WorkspaceView } from "../store";
+import { CHAT_TAB, tabLayoutFor } from "../../contract/tab-layout";
 import { useTabPicks } from "../app-hooks";
 
 /**
@@ -25,18 +26,15 @@ export function useShownView(client: Client, store: WorkspaceStore, view: Worksp
   const tabs = useMemo(() => (bot && !web ? mainTabsFor(chatMainTabs(view.plugins), bot) : []), [bot, web, view.plugins, chatSlots]);
   // botling.whiteboard's tab; with that plugin off there is no whiteboard.
   const boardTab = bot?.role === "main" ? tabs.find((candidate) => candidate.plugin === WHITEBOARD_PLUGIN) ?? null : null;
-  // Each bot's tab: the pick at once, settings.json's when none of ours is on its way (useTabPicks).
-  const tabPicks = useTabPicks(client, store, useCallback((failure: unknown) => setError(failureText(failure)), []));
-  const shownKey = bot ? tabPicks.shown(bot.id) : null;
+  const tabLayout = tabLayoutFor(view.settings?.tabLayouts, bot?.id);
+  const tabPicks = useTabPicks(client, store, useCallback((failure: unknown) => setError(failureText(failure)), []),
+    bot?.id, web ? null : view.settings ? tabLayout.defaultTab : undefined);
+  const openingTab = tabPicks.openingTab;
+  const shownKey = openingTab ?? (bot ? tabPicks.shown(bot.id) : null);
   const remembered = bot && !watching ? shownTab(tabs, shownKey ?? undefined) : null;
-  // The app's own Storage tab (StorageTab.tsx), right of the plugins' tabs; not in Botling Web.
   const storageOn = !!bot && !web && !watching && shownKey === STORAGE_TAB;
-  // The main bot opens on the whiteboard unless you last picked Chat (or Storage): the choice is kept for the next start.
-  const tab = storageOn ? null : remembered ?? (boardTab && whiteboardOn && !watching ? boardTab : null);
-  // Dynamic tabs: the header draws Note and the Whiteboard, the tabs this bot pinned, the one on screen and the ones a plugin marked it for;
-  // the "More tabs" menu offers the rest (main-tabs.ts `visibleTabs`).
-  const pinnedKeys = pinnedFor(view.settings?.pinnedTabs, bot?.id ?? "");
-  const { shown: headerTabs } = useMemo(() => visibleTabs(tabs, { pinned: pinnedKeys, current: tab }), [tabs, pinnedKeys, tab]);
-  const menuTabs = useMemo(() => tabs.filter((candidate) => !alwaysShown(candidate)), [tabs]);
-  return { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, pinnedKeys, headerTabs, menuTabs };
+  // An explicit default has precedence at the start of a visit. An unavailable default falls back to Chat.
+  const showBoard = boardTab && whiteboardOn && !watching && openingTab === null && shownKey !== CHAT_TAB;
+  const tab = storageOn ? null : remembered ?? (showBoard ? boardTab : null);
+  return { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, tabs, tabLayout };
 }

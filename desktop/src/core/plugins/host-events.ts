@@ -384,7 +384,7 @@ export function keybindings(this: HostEventsHost): { command: string; key: strin
   const overrides = this.options.world.shortcutOverrides();
   const user = (id: string) => Object.hasOwn(overrides, id);
   return [
-    ...Object.entries(bindingsFor(overrides)).map(([command, key]) => ({ command, key, source: user(command) ? "user" as const : "default" as const })),
+    ...Object.entries(bindingsFor(overrides)).filter(([, key]) => key).map(([command, key]) => ({ command, key, source: user(command) ? "user" as const : "default" as const })),
     ...pluginBindings(commandSurfaces(this.contributions()).keybindings, overrides)
       .flatMap((binding) => (binding.combo ? [{ command: binding.command, key: binding.combo, source: user(binding.command) ? "user" as const : "plugin" as const }] : [])),
   ];

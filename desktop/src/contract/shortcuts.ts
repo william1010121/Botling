@@ -6,21 +6,26 @@
 // Plugin commands take keys here too (plugin-platform.md §3.3 `keybindings`): a binding's id is then the
 // command id ("uptime.refresh"), its default the manifest's key, and app shortcuts and system keys win.
 
+const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+export type MainTabShortcut = `mainTab${(typeof DIGITS)[number]}`;
+
 /** ⌘⌥1–9: the pinned sub bots of the project bot on screen, in their pinned order. */
-export type PinnedSubBotShortcut = `pinnedSubBot${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
-export type ShortcutId = "search" | "settings" | "subBots" | "roomBack" | "roomForward" | PinnedSubBotShortcut | "toggleSidebar" | "toggleRightPanel" | "toggleWorkers" | "toggleBrowser" | "reload" | "forceReload" | "reloadChat";
+export type PinnedSubBotShortcut = `pinnedSubBot${(typeof DIGITS)[number]}`;
+export type ShortcutId = "search" | "tabSwitcher" | MainTabShortcut | "settings" | "subBots" | "roomBack" | "roomForward" | PinnedSubBotShortcut | "toggleSidebar" | "toggleRightPanel" | "toggleWorkers" | "toggleBrowser" | "reload" | "forceReload" | "reloadChat";
 export type ShortcutGroup = "navigation" | "panels" | "view";
 export interface ShortcutDef { id: ShortcutId; group: ShortcutGroup; default: string }
 /** Every key the app handles itself and lets you change. Order is the order on the Settings page. */
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: "search", group: "navigation", default: "Mod+K" },
+  { id: "search", group: "navigation", default: "Mod+Shift+K" },
+  { id: "tabSwitcher", group: "navigation", default: "Mod+K" },
+  ...DIGITS.map((n): ShortcutDef => ({ id: `mainTab${n}`, group: "navigation", default: `Mod+${n}` })),
   { id: "settings", group: "navigation", default: "Mod+," },
   // Navigation v5: the Sub bots menu, and back / forward between a project bot and its sub bot.
   { id: "subBots", group: "navigation", default: "Mod+Shift+S" },
   { id: "roomBack", group: "navigation", default: "Mod+[" },
   { id: "roomForward", group: "navigation", default: "Mod+]" },
   // Mod+Alt, not Mod+Shift as first designed: macOS takes Cmd+Shift+3/4/5 for screenshots before the app sees them.
-  ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n): ShortcutDef => ({ id: `pinnedSubBot${n}`, group: "navigation", default: `Mod+Alt+${n}` })),
+  ...DIGITS.map((n): ShortcutDef => ({ id: `pinnedSubBot${n}`, group: "navigation", default: `Mod+Alt+${n}` })),
   { id: "toggleSidebar", group: "panels", default: "Ctrl+Cmd+S" },
   { id: "toggleRightPanel", group: "panels", default: "Ctrl+Cmd+I" },
   { id: "toggleWorkers", group: "panels", default: "Mod+Shift+W" },
@@ -31,6 +36,12 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "reloadChat", group: "view", default: "Mod+Alt+R" },
 ];
 export const SHORTCUT_IDS = SHORTCUTS.map(s => s.id) as readonly ShortcutId[];
+
+export type TabShortcut = "tabSwitcher" | number;
+export function tabShortcutFor(command: unknown): TabShortcut | null {
+  if (command === "tabSwitcher") return command;
+  return typeof command === "string" && /^mainTab[1-9]$/.test(command) ? Number(command.slice(-1)) : null;
+}
 
 export interface FixedShortcut { id: string; group: "system" | "chat"; combo: string; platform?: "mac" | "other" }
 /** Keys that belong to the system, Electron's menu roles or the chat box: listed on the page, not changeable, and not takeable. */
@@ -105,11 +116,22 @@ export function legacyKey(text: unknown): string | null {
 const defaults = (): Bindings => Object.fromEntries(SHORTCUTS.map(s => [s.id, s.default])) as Bindings;
 export const DEFAULT_BINDINGS: Readonly<Bindings> = defaults();
 
-/** The key of each shortcut in effect: the saved one, else the default. */
+const yieldsToSaved = (id: ShortcutId): boolean => id === "search" || tabShortcutFor(id) !== null;
+
+/** The effective bindings. An introduced default yields to a saved assignment. */
 export function bindingsFor(overrides: unknown): Bindings {
   const out = defaults();
   const saved = overrides && typeof overrides === "object" ? overrides as Record<string, unknown> : {};
-  for (const id of SHORTCUT_IDS) { const combo = canonical(saved[id]); if (combo) out[id] = combo; }
+  const claims = new Set<string>();
+  for (const [id, value] of Object.entries(saved)) {
+    const combo = canonical(value);
+    if (combo && (isCommandId(id) || Object.hasOwn(out, id)) && !fixedConflict(combo)) claims.add(combo);
+  }
+  for (const id of SHORTCUT_IDS) {
+    const combo = canonical(saved[id]);
+    if (combo && !fixedConflict(combo)) out[id] = combo;
+    else if (yieldsToSaved(id) && (saved[id] === "" || claims.has(out[id]))) out[id] = "";
+  }
   return out;
 }
 
@@ -177,7 +199,8 @@ export function normalizeOverrides(raw: unknown): Overrides {
       }
     }
   }
-  const used = new Set(Object.values(bindingsFor(out)));
+  const effective = bindingsFor(out);
+  const used = new Set(SHORTCUT_IDS.filter((id) => !yieldsToSaved(id) || Object.hasOwn(out, id)).map((id) => effective[id]));
   for (const [id, value] of Object.entries(saved)) {
     const combo = isCommandId(id) ? canonical(value) : null;
     if (combo && !fixedConflict(combo) && !used.has(combo)) { out[id] = combo; used.add(combo); }

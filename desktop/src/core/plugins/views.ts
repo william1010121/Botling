@@ -26,6 +26,7 @@ export function viewSurfaces(list: Contribution[], drawn: (plugin: string) => bo
     mainTabs: views.filter((view) => view.where === "mainTab").slice(0, 50)
       .map((view) => ({
         plugin: view.plugin, id: view.id, title: view.title.slice(0, 200), ...(view.icon ? { icon: view.icon.slice(0, 40) } : {}), forRole: view.forRole ?? "any",
+        ...(view.terms ? { terms: view.terms.slice(0, 1_000) } : {}),
         ...(view.chat || view.bot ? { chat: "float" as const } : {}),
         ...(view.bot ? { tabBot: true } : {}),
         ...(view.forRole === "marked" ? { bots: marked(view.plugin, view.id).slice(0, MARKED_BOTS_MAX) } : {}),

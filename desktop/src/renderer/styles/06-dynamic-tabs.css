@@ -1,8 +1,7 @@
-/* Dynamic main-area tabs: the "More tabs" button at the right end of the Chat / tabs switch, its menu, and the pin mark on a pinned tab (TabMore.tsx, App.tsx). */
+/* Tab bar controls and the menus that sit above the native chat surface. */
 .tab-more-slot { position: relative; display: inline-flex; }
 .board-switch .main-tab-more { padding: 0 8px; }
 .board-switch .main-tab-more[aria-expanded="true"] { background: var(--selected); color: var(--text); }
-.main-tab-switch .tab-pinned { opacity: 0.55; margin-left: 2px; }
 .tab-more-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; min-width: 230px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); overflow-y: auto; padding: 4px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / calc(0.35 * var(--shade, 1))); text-align: left; -webkit-app-region: no-drag; }
 .tab-more-item { display: flex; align-items: center; gap: 2px; }
 .tab-more-menu .tab-more-row { flex: 1; min-width: 0; justify-content: flex-start; height: 28px; padding: 0 10px; border-radius: 8px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -11,3 +10,48 @@
 .tab-more-menu .tab-more-pin[aria-pressed="true"] { background: transparent; color: var(--blue); }
 .tab-more-menu .tab-more-pin[aria-pressed="true"]:hover { background: var(--selected); }
 .tab-more-note { margin: 4px 10px 2px; font-size: 11px; color: var(--faint); }
+.board-switch-bar:has(> .tab-bar-slot[data-tab-overflow]) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.board-switch-bar > .tab-bar-slot { grid-column: 2; grid-row: 1; }
+.board-switch-bar:has(> .tab-bar-slot[data-tab-overflow]) > .workers-badge-slot { grid-column: 3; grid-row: 1; position: static; transform: none; }
+.tab-bar-slot { min-width: 0; display: flex; justify-content: center; position: relative; }
+.tab-track, .tab-controls { display: inline-flex; gap: 2px; flex: none; }
+.tab-controls:empty { display: none; }
+.board-switch [data-reorderable="true"], .tab-arrange-grip:not(:disabled) { cursor: grab; touch-action: none; }
+.board-switch [data-dragging="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--blue); cursor: grabbing; }
+.tab-track > button { flex: none; min-width: 0; }
+.tab-track > button[data-temporary], .tab-size-sample[data-temporary] { font-style: italic; }
+.tab-track svg, .tab-label-text + span { flex: none; pointer-events: none; }
+.tab-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-measure { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.tab-measure > div { display: inline-flex; width: max-content; }
+.tab-size-sample { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 12px; font-size: 12px; }
+.board-switch .tab-arrange-trigger { min-width: 45px; }
+.tab-more-count { font-size: 11px; font-variant-numeric: tabular-nums; }
+.tab-inline-editor { display: inline-flex; align-items: center; padding: 0 4px; }
+.tab-rename { width: 100%; min-width: 0; height: 24px; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--blue); border-radius: 5px; background: var(--bubble); color: var(--text); font: inherit; }
+.tab-inline-editor .tab-rename { width: 106px; }
+.tab-arrange-panel { width: 312px; padding: 6px; display: flex; flex-direction: column; overflow: hidden; }
+.tab-context-menu:focus { outline: none; }
+.tab-arrange-search { display: flex; align-items: center; gap: 6px; padding: 0 8px; min-height: 28px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); }
+.tab-arrange-search:focus-within { border-color: var(--blue); }
+.tab-arrange-search input { flex: 1; min-width: 0; height: 26px; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
+.tab-arrange-list { min-height: 0; overflow: auto; margin-top: 5px; }
+.tab-arrange-title { display: flex; align-items: center; justify-content: space-between; min-height: 24px; padding: 1px 6px; color: var(--faint); font-size: 11px; font-weight: 600; }
+.tab-arrange-group, .tab-arrange-recents { min-height: 34px; padding: 2px 0; }
+.tab-arrange-group + .tab-arrange-group { border-top: 1px solid var(--border); }
+.tab-arrange-row { display: flex; gap: 2px; align-items: center; padding: 1px 3px; min-height: 26px; border-radius: 7px; }
+.tab-arrange-row[data-selected="true"] { background: var(--selected); }
+.tab-arrange-row[data-current="true"] .tab-arrange-name { color: var(--link); }
+.tab-arrange-row .tab-arrange-name { flex: 1; min-width: 0; justify-content: flex-start; padding: 0 4px; color: var(--text); }
+.tab-arrange-name svg { flex: none; }
+.tab-arrange-panel button:not(.tab-arrange-name) { flex: none; padding: 0; width: 24px; color: var(--faint); }
+.tab-arrange-panel button:not(:disabled):hover { background: var(--hover); }
+.tab-arrange-panel .tab-arrange-home[aria-pressed="true"], .tab-arrange-panel .tab-arrange-pin[aria-pressed="true"] { background: transparent; color: var(--blue); }
+.tab-arrange-panel button:disabled { cursor: default; opacity: 0.45; }
+.tab-arrange-panel .tab-more-note { margin-top: 6px; }
+.tab-arrange-meta { flex: none; color: var(--faint); font-size: 10px; }
+.tab-context-menu { position: fixed; right: auto; min-width: 202px; }
+.tab-context-menu .tab-more-row { display: flex; width: 100%; }
+.tab-context-menu .tab-more-row:disabled { opacity: 0.45; cursor: default; background: transparent; }
+.tab-context-menu .tab-more-row:nth-child(4), .tab-context-menu .tab-more-row:last-child { margin-top: 4px; }
+.tab-context-check { margin-left: auto; color: var(--blue); }

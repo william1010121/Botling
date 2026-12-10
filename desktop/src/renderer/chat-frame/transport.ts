@@ -1,4 +1,4 @@
-import { actionForEvent, bindingsFor, commandForEvent, type Bindings } from "../../contract/shortcuts";
+import { actionForEvent, bindingsFor, commandForEvent, tabShortcutFor, type Bindings } from "../../contract/shortcuts";
 import type { EditorBridge } from "../editor-surface";
 import { APP_ORIGIN, type FrameMessage, type ShellMessage } from "./protocol";
 
@@ -51,7 +51,8 @@ const SHELL_COMMANDS: Record<string, string> = { settings: "settings", toggleRig
 export function installNativeShellCommands(runLocal: (id: string) => boolean = () => false): void {
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    const command = nativeChat ? SHELL_COMMANDS[actionForEvent(event, bindings) ?? ""] ?? null : null;
+    const action = nativeChat ? actionForEvent(event, bindings) : null;
+    const command = tabShortcutFor(action) !== null ? action : SHELL_COMMANDS[action ?? ""] ?? null;
     if (command) {
       event.preventDefault();
       toShell({ botling: "action", action: { type: "shellCommand", command } });

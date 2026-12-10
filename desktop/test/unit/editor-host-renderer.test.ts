@@ -80,7 +80,7 @@ it('mounts the real 1.x Composer in the native root before readiness and retains
  const shortcut=new KeyboardEvent('keydown',{key:'k',metaKey:true,bubbles:true,cancelable:true});
  view.contentDOM.dispatchEvent(shortcut);
  expect(shortcut.defaultPrevented).toBe(true);
- expect(outgoing.at(-1).value.message).toEqual({botling:'action',action:{type:'shellCommand',command:'search'}});
+ expect(outgoing.at(-1).value.message).toEqual({botling:'action',action:{type:'shellCommand',command:'tabSwitcher'}});
  expect(parentPost).not.toHaveBeenCalled();
  view.destroy();delete (window as any).botlingEditor;
 });

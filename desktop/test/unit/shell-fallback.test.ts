@@ -401,7 +401,7 @@ describe("the whole app page with the chat plugin refused", () => {
     pages.push(page);
     await settle(() => { expect(page.host.querySelector(".chat-fallback")).not.toBeNull(); });
     expect(page.host.querySelector("#chat-frame")).toBeNull();
-    const switches = [...page.host.querySelectorAll(".board-switch button")].map((one) => one.getAttribute("data-tab") ?? "chat");
+    const switches = [...page.host.querySelectorAll(".tab-track button")].map((one) => one.getAttribute("data-tab") ?? "chat");
     expect(switches).toEqual(["chat", STORAGE_TAB]);
     expect(page.host.querySelector('.board-switch button[data-tab="botling/storage"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(page.host.querySelector(".storage-main")).not.toBeNull();
