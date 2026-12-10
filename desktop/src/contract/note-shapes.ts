@@ -1,3 +1,5 @@
+export const NOTE_PLUGIN = "botling.note";
+
 export interface NoteRoute {
   /** "<fork key>/<name>" (a second route of one name in the same fork: "…/<name>#2"). */
   key: string;

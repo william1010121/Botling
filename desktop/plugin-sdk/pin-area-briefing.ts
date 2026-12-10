@@ -1,4 +1,4 @@
-// The Pin Area plugin writes this suffix and the desktop adapter projects the user's own words.
+// The Pin Area adds this suffix to messages and hides it when showing the user's own words.
 export const BRIEF = "〔Pin 區現況〕";
 const separator = "\n\n" + BRIEF;
 

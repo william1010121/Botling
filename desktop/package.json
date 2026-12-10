@@ -5,7 +5,6 @@
   "homepage": "https://github.com/william1010121/Botling",
   "description": "Botling 3: macOS desktop app (React + TypeScript + Electron).",
   "main": "out/main-v3/main.cjs",
-  "botlingFrontendCoreDefault": false,
   "scripts": {
     "build": "node build.mjs",
     "build:plugins": "node build-builtin-plugins.mjs",

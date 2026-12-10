@@ -2,9 +2,8 @@
 // of the Note, and clicking it docks the bot's real chat beside the Note, so you can ask while you read or edit it
 // without going back to Chat. The dock belongs to one bot's Note: switching to another tab or bot closes it, and
 // coming back shows the Note alone again.
-import { NOTE_PLUGIN } from "../contract/pilot-note";
 import type { BotView } from "../contract";
-import { tabChild, tabKey, type MainTab } from "./main-tabs";
+import { NOTE_PLUGIN, tabChild, tabKey, type MainTab } from "./main-tabs";
 
 /** The first-party plugin whose tab (the Note) offers the docked chat. */
 export { NOTE_PLUGIN };

@@ -1,4 +1,4 @@
-// Shared by the chat's HTML card and the adapter for Pilot attachments.
+// The chat's offline HTML attachments and their component template.
 import { z } from "zod";
 
 export const HTML_RENDER_TOOL = "html_render";
@@ -34,7 +34,7 @@ const FETCH_DIRECTIVE = /^[a-z]+(?:-[a-z]+)*-src(?:-(?:elem|attr))?$/;
 const OFFLINE_SOURCES = new Set(["'none'", "'unsafe-inline'", "data:"]);
 /** Non-fetch directives the policy may name, each only as `'none'`. Any other directive refuses the policy. */
 const NONE_ONLY = new Set(["default-src", "base-uri", "form-action"]);
-/** Core v5's trusted head: only its charset and viewport `<meta>` may come before the policy (no refresh, no other `http-equiv`). */
+/** The trusted document head: only its charset and viewport `<meta>` may come before the policy (no refresh, no other `http-equiv`). */
 const HEAD_POLICY = new RegExp("^<!doctype html><html(?:\\s[^>]*)?><head>"
   + "(?:\\s*<meta charset=\"utf-8\">)?(?:\\s*<meta name=\"viewport\" content=\"[^\"<>]*\">)?"
   + "\\s*<meta http-equiv=\"Content-Security-Policy\" content=\"([^\"]*)\">");
@@ -64,8 +64,8 @@ export function offlinePolicy(policy: string): boolean {
 }
 
 /**
- * A render document as the card may show it: UTF-8 within Core v5's size cap whose head opens with Core v5's own tags (its
- * charset and viewport `<meta>`, nothing else) up to an offline policy, so no author markup runs before that policy. Else null.
+ * The card accepts a size-bounded UTF-8 document whose head starts with an offline policy, optionally preceded by
+ * charset and viewport `<meta>` tags. This places the policy before any author markup.
  */
 export function offlineDocument(bytes: Uint8Array): string | null {
   if (!bytes.length || bytes.length > HTML_DOCUMENT_LIMIT) return null;

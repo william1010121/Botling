@@ -3,7 +3,7 @@
 // settings.json (`mainTabs`, SettingsChange "mainTab"), so it shows again when the bot is opened.
 // Dynamic tabs: only Note and the main bot's Whiteboard (with Chat and Storage) are always in the header; every other plugin tab is
 // offered by the "More tabs" menu and is in the header only while it is in use (`visibleTabs`), or pinned (settings.json `pinnedTabs`).
-import { NOTE_PLUGIN } from "../contract/pilot-note";
+import { NOTE_PLUGIN } from "../contract/note-shapes";
 import type { BotView, PluginsView } from "../contract";
 
 /** The first-party plugin whose tab takes the place of this page's own whiteboard (plan W5). */

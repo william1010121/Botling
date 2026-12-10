@@ -40,8 +40,6 @@ const web = join(here, "..", "Web");
 const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
   buildMainV3(),
-  build({ ...node, format: "esm", target: "node24",
-    entryPoints: [join(here, "src/main-v3/v5-note/launch.ts")], outfile: join(out, "notes/launch.mjs") }),
   // The shell's preload and the native chat editor's (build-preloads.mjs; also `npm run preload:build`).
   buildPreloads({ root: here, outdir: join(out, "preload") }),
   build({ ...node, entryPoints: [join(here, "src/core/main.ts")], outfile: join(out, "core/main.cjs") }),

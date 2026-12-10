@@ -25,7 +25,7 @@ export const HtmlRenderArgs = z.strictObject({
     .transform(height => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, height))).optional(),
 });
 
-// Ported from core-v5/src/visuals/document.ts. The generated policy and bootstrap run ahead of author markup.
+// The generated policy and bootstrap run ahead of author markup.
 export const HTML_RENDER_CSP = [
   "default-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
   "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:",
@@ -50,7 +50,7 @@ function sanitize(parent: DefaultTreeAdapterTypes.ParentNode) {
 }
 
 const baseStyle = `
-/* Defaults for offline HTML attachments. Keep in sync with core-v5/src/visuals/document.ts. */
+/* Defaults for offline HTML attachments. */
 :root{
   color-scheme:light dark;
   --bg:#FFFFFF;--fg:#1C1C1F;--fg-2:#5F5F68;--fg-3:#7A7A83;

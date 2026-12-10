@@ -1,4 +1,4 @@
-// The sandboxed Chromium preview from core-v5/src/visuals/preview.ts, using the chat document and frame size.
+// Sandboxed Chromium preview using the chat document and frame size.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType } from "playwright-core";

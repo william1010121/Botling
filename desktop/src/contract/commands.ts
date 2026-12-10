@@ -47,8 +47,6 @@ export const PluginView = z.strictObject({
   builtIn: z.boolean().optional(),
   /** What this machine grants this plugin at its running hash (Botling 3 only; 2.x leaves it unset). */
   grant: z.enum(["none", "read", "request", "write"]).optional(),
-  /** This adapter binds approvals to the exact package contents. */
-  approvalScope: z.literal("package").optional(),
   /**
    * What this plugin asks at its running hash on this machine (Botling 3 only): the window's Settings › Plugins offers the
    * tiers up to `tier` and sends one `plugin.grant` at exactly this hash and these asks. Lazy: the schemas are defined below.

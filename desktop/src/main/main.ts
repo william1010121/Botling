@@ -42,8 +42,6 @@ import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
-import { frontendCore, frontendCoreDefault, frontendDataDir, type CoreClientLike } from "../main-v3/v5-adapter/core-client-like";
-import { createV5CoreClient } from "../main-v3/v5-adapter/connection";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation } from "./card-page";
@@ -87,14 +85,8 @@ if (inspectAt >= 0) {
 }
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);
-/**
- * Which core the window runs on, decided once: `--core-v3` / `BOTLING_FRONTEND_CORE=v3` (instant rollback) over
- * `--core-v5-frontend` / `BOTLING_FRONTEND_CORE=v5` over the packaged `botlingFrontendCoreDefault`; else botlingd. Core v5
- * gets its own data folder and Electron profile (plan §3.2, §8 Phase 4).
- */
-const onCoreV5 = frontendCore(process.env, process.argv, frontendCoreDefault(root, (entry) => console.warn(`[core] ${entry}`))) === "v5";
 const dataDir = shotMode ? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "botling-shot-"))
-  : frontendDataDir({ env: process.env, packaged: app.isPackaged, appData: () => app.getPath("appData"), root, core: onCoreV5 ? "v5" : "v3" });
+  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
 const installedApp = dirname(dirname(dirname(process.execPath)));
 const renderer = rendererFiles(root, app.isPackaged, process.argv);
 /** Where the shell and chat page come from (a developer build can name its own folder). */
@@ -205,9 +197,7 @@ function onCoreEvent(event: EventEnvelope): void {
   if (event.event.type === 'settings.updated') { applyMenu(event.event.settings.shortcuts); reportTheme = event.event.settings.reportTheme; applyAppTheme(event.event.settings.appTheme); }
   broadcast(event);
 }
-const core: CoreClientLike = onCoreV5
-  ? createV5CoreClient({ env: process.env, dataDir, out: join(root, "out"), resources: app.isPackaged ? process.resourcesPath : undefined, onEvent: onCoreEvent, audit: note })
-  : new CoreClient({
+const core = new CoreClient({
   script: join(root, "out", "core", "main.cjs"),
   hostScript: join(root, "out", "host", "host-utility.mjs"),
   ledgerFile: join(dataDir, "core", "children.json"),
@@ -583,8 +573,6 @@ async function chatFile(url: URL, request: Request): Promise<Response | null> {
     if (!answer.ok) return null;
     const file = answer.result as ResultOf<"plugins.file">;
     const headers = { "Content-Type": file.type, ...NO_SNIFF, "Cache-Control": "no-store" };
-    if ("data" in file) return new Response(Buffer.from(file.data, "base64"), { headers });
-    if (onCoreV5) return null;
     try { return new Response(readFileSync(file.path), { headers }); } catch { return null; }
   }
   // A component card's picture opened full size (the lightbox): only one some component's data named,

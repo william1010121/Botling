@@ -91,8 +91,6 @@ export class PluginHostClient {
   onNotification: (method: string, params: unknown) => void = () => {};
   /** A program part threw, or the host died while running it (`fatal`: it failed to load at all). */
   onPluginFailure: (plugin: string | null, message: string, fatal: boolean) => void = () => {};
-  /** An optional owner can retire a host whose current load request failed. */
-  onLoadError: (() => void) | null = null;
   /** Registered hooks or commands changed. */
   onRegistered: () => void = () => {};
   /**
@@ -126,7 +124,6 @@ export class PluginHostClient {
     readonly timing: HostTiming = DEFAULT_TIMING,
     private readonly onPid: (pid: number, alive: boolean) => void = () => {},
     private readonly owner?: string,
-    private readonly maxLineBytes = MAX_LINE,
   ) {}
 
   get pid(): number | null { return this.connection?.process.pid ?? null; }
@@ -272,10 +269,9 @@ export class PluginHostClient {
    * parts (slower on a busy computer): a call for a plugin the host is meant to run waits for that
    * load (at most the load's own limit) instead of failing.
    */
-  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat", mayCall?: () => boolean): Promise<unknown> {
+  async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
     const waitStarted = Date.now();
     await this.whenLoaded(plugin, this.timing.load);
-    if (mayCall && !mayCall()) throw new Error("The plugin program call is no longer authorized.");
     if (Date.now() - waitStarted > 50) this.log(`plugin host: a web call waited ${Date.now() - waitStarted} ms for the plugin to load`);
     if (this.running && this.loaded.has(plugin) && !this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
     return this.request("web", { plugin, method, params, from }, plugin, this.timing.call);
@@ -428,17 +424,16 @@ export class PluginHostClient {
   }
 
   private splitterFor(connection: HostConnection): NdjsonSplitter {
-    const maxBytes = this.maxLineBytes;
     return ndjsonLines({
-      maxLineBytes: maxBytes,
+      maxLineBytes: MAX_LINE,
       // A line that arrives after the connection ended is not acted on.
       onLine: (line) => { if (connection.connected) this.receive(connection, line); },
       onOversize: () => {
         if (!connection.connected) return;
         // A dropped line cannot be attributed to one request without parsing the over-limit message.
-        this.log(`plugin host: a line longer than ${maxBytes / 1024 / 1024} MB was dropped`);
+        this.log(`plugin host: a line longer than ${MAX_LINE / 1024 / 1024} MB was dropped`);
         // A large notification must not interrupt a valid load response on the next line.
-        connection.failPending(new Error(`The plugin host sent a message larger than ${maxBytes / 1024 / 1024} MB.`), "load");
+        connection.failPending(new Error(`The plugin host sent a message larger than ${MAX_LINE / 1024 / 1024} MB.`), "load");
       },
     });
   }
@@ -509,7 +504,6 @@ export class PluginHostClient {
       result = await this.request("load", { plugins: asked }, null, this.timing.load);
     } catch {
       this.log("plugin host: loading failed");
-      if (connection.connected && this.loads === load && !this.stopping) this.onLoadError?.();
       return;
     }
     if (!connection.connected) return;

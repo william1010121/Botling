@@ -1,5 +1,3 @@
-// TODO: v3 核心退役時一併移除 (remove with the v3 core): the inline ```plotly / ```block renderer and its plotly.html /
-// block.html frames. On Core v5 the same visuals arrive as `html_render` cards (desktop/src/main-v3/v5-adapter/html-renders.ts).
 /** A bundled same-directory document, rendered under an opaque origin. */
 export function inlineVisualFrame(page: "plotly.html" | "block.html"): HTMLIFrameElement {
   const frame = document.createElement("iframe");

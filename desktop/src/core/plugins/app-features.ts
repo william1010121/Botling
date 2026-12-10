@@ -12,7 +12,7 @@
 // `ccb.call`, `ccb.panels`, and the kernel service `composer.insertQuote` (the board shows that one as an arrow).
 // Shared by the tests and the renderer-free core.
 
-import { NOTE_PLUGIN } from "../../contract/pilot-note";
+import { NOTE_PLUGIN } from "../../contract/note-shapes";
 
 export const BOARD_PLUGIN = "botling.board";
 export const CARDS_PLUGIN = "botling.cards";

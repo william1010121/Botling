@@ -99,8 +99,6 @@ ${manifestFooter}
     if (append) content = Buffer.concat([content, Buffer.from("\n"), readFileSync(join(repo, append))]);
     files.set(join(outdir, to), content);
   }
-  // TODO: v3 核心退役時一併移除 (remove with the v3 core): plotly.html and block.html, the inline ```plotly / ```block frames
-  // (Web/src/inline-visual-frame.ts). Core v5 shows the same visuals as `html_render` cards (main-v3/v5-adapter/html-renders.ts).
   if (existsSync(join(repo, PLOTLY_FRAME))) {
     const script = brotliDecompressSync(readFileSync(join(repo, PLOTLY_ASSET))).toString("utf8")
       + "\n;" + PLOTLY_RENDER_SOURCE + "\n" + readFileSync(join(repo, PLOTLY_FRAME), "utf8");
