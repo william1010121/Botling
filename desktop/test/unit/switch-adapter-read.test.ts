@@ -225,14 +225,16 @@ describe("switch chat reconciliation", () => {
     const slow = deferred();
     r.intercept((cmd, answer) => cmd.type === "chat.meta" ? slow.promise : answer());
     await pick(r);
+    expect(r.types).toEqual(["chat.meta"]);
+    const response = r.request.mock.results[0]!.value;
     const files = [{ id: "f1", name: "latest.txt", kind: "file" as const }];
     const heads = { engines: ["claude", "codex"] as ("claude" | "codex")[], answerWith: "both" as const, handoffsOn: false, rounds: null, handoffs: [] };
     r.entry(A, { type: "turn.started", botId: "a", ...run });
     r.entry(A, { type: "files.updated", botId: "a", files });
     r.entry(A, { type: "heads.updated", botId: "a", heads });
-    slow.resolve({ ...idle, pluginData: { fromMeta: 1 } });
-    await settleReads();
-    expect(r.metas.at(-1)?.meta).toMatchObject({ running: run, runs: [run], pendingFiles: files, heads, pluginData: { fromMeta: 1 } });
+    slow.resolve({ ...idle, pluginData: { "from-meta": 1 } });
+    await response;
+    expect(r.metas.at(-1)?.meta).toMatchObject({ running: run, runs: [run], pendingFiles: files, heads, pluginData: { "from-meta": 1 } });
   });
 
   it.each(["reconnect", "eviction", "reset"])("ignores an in-flight meta reply after %s", async (transition) => {
@@ -241,12 +243,14 @@ describe("switch chat reconciliation", () => {
     const slow = deferred();
     r.intercept((cmd, answer) => cmd.type === "chat.meta" && cmd.botId === "a" ? slow.promise : answer());
     await pick(r);
+    expect(r.types).toEqual(["chat.meta"]);
+    const response = r.request.mock.results[0]!.value;
     if (transition === "reconnect") r.reconnect();
     if (transition === "eviction") await pick(r, "b");
     if (transition === "reset") r.drop(A);
     const before = r.metas.length;
     slow.resolve(running);
-    await settleReads();
+    await response;
     expect(r.metas).toHaveLength(before);
   });
 
