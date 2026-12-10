@@ -40,6 +40,7 @@ function checkStartupWiring(main, fail) {
     [/\bhardenSession(?:\s*:\s*(?:hardenSession|createSessionHardener\(ownedContents,\s*permissionAllowed,\s*note\)))?\s*,/, "the session hardener"],
     [/\bserveApp(?:\s*:\s*serveApp)?\s*,/, "the app protocol handler"],
     [/\bstartShot:\s*shotMode\s*\?\s*startShot\s*:\s*undefined\s*,/, "the shot-mode callback"],
+    [/\bserverDataDir:\s*shotMode\s*\?\s*undefined\s*:\s*core\.paths\.serverDir\s*,/, "the core's server data directory outside shot mode"],
     [/\bcore(?:\s*:\s*core)?\s*,/, "the core client"],
     [/\bregisterActivate:\s*\(\)\s*=>\s*\{\s*app\.on\("activate",\s*\(\)\s*=>\s*\{\s*if\s*\(!mainWindow\)\s*createWindow\(\);\s*\}\);?\s*\}/, "the activate callback guarded by mainWindow"],
     [/\bassign:\s*\((\w+)\)\s*=>\s*\{\s*traceWriter\s*=\s*\1\s*;\s*\}/, "the trace writer assignment"],
@@ -75,10 +76,13 @@ export default {
 
       // The saved settings request must run from the attachment callback, when the core can answer.
       const readyAt = text.indexOf("app.whenReady().then(");
-      const saved = text.indexOf("function applySavedSettings");
-      const savedBody = saved === -1 ? "" : text.slice(saved, matching(text, text.indexOf("{", saved)) + 1);
-      if (!/app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(text) || /settings\.get"|applySavedSettings\(\)/.test(text.slice(readyAt))) fail("settings-after-core-start", M, 1, "the ready handler must leave the settings request to the attachment callback");
-      if (!/\bonAttached:\s*applySavedSettings\b/.test(text) || !savedBody.includes('type: "settings.get"') || !savedBody.includes("applyShellSettings(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'the attachment callback must send { type: "settings.get" } and apply the shell settings');
+      if (!/app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(text) || /settings\.get"|shellSettings\.refresh\(/.test(text.slice(readyAt))) fail("settings-after-core-start", M, 1, "the ready handler must leave the settings request to the attachment callback");
+      lacks("settings-after-core-start", /\bonAttached:\s*\(\)\s*=>\s*\{\s*void shellSettings\.refresh\(\)/,
+        "the attachment callback must refresh the shell settings");
+      lacks("settings-after-core-start", /\bconst shellSettings\s*=\s*createShellSettingsSync\(\(\)\s*=>\s*core\.call\(\{\s*type:\s*"settings\.get"\s*\}\),\s*applyShellSettings\)/,
+        'the shell settings sync must send { type: "settings.get" } and apply the shell settings');
+      lacks("settings-after-core-start", /if\s*\(event\.event\.type === "settings\.updated"\)\s*shellSettings\.updated\(event\.event\.settings\)/,
+        "settings.updated must go through the same shell settings sync as attachment reads");
       if (!startupText.includes("core.start();")) fail("settings-after-core-start", STARTUP, 1, "the startup plan must start the core");
 
       checkStartupWiring(main, fail);

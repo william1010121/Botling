@@ -130,7 +130,9 @@ test("main-wiring: startup order, paint chain, hardening, windows", () => {
   const startup = "desktop/src/main/startup.ts";
   assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
   assert.deepEqual(keysAfter("main-wiring", startup, without(["  core.start();", "  void 0;"])), ["settings-after-core-start"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["  onAttached: applySavedSettings,", "  onAttached: () => {},"])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["  onAttached: () => {\n    void shellSettings.refresh()", "  onAttached: () => {\n    void Promise.resolve()"])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(['core.call({ type: "settings.get" })', 'core.call({ type: "settings.other" })'])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["shellSettings.updated(event.event.settings)", "applyShellSettings(event.event.settings)"])), ["settings-after-core-start"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", startup, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
@@ -143,6 +145,8 @@ test("main-wiring: startup order, paint chain, hardening, windows", () => {
     ["    hardenSession,", "    hardenSession: () => {},"],
     ["    serveApp,", "    serveApp: () => {},"],
     ["    startShot: shotMode ? startShot : undefined,", "    startShot: undefined,"],
+    ["    serverDataDir: shotMode ? undefined : core.paths.serverDir,"],
+    ["    serverDataDir: shotMode ? undefined : core.paths.serverDir,", "    serverDataDir: core.paths.serverDir,"],
     ["    core,", "    core: { start() {} },"],
     ["if (!mainWindow) createWindow();", "createWindow();"],
     ["assign: (writer) => { traceWriter = writer; },", "assign: () => {},"],

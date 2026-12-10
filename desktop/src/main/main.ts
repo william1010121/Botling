@@ -35,6 +35,7 @@ import { BROWSER_CHANNEL, parseBrowserUp } from "../browser-wire";
 import { previewResponse } from "../server/content/serve-file";
 import { reportNeedsMark, resolveReportTheme, themeHtml, type ReportTheme } from "./report-theme";
 import { themeSourceFor, windowBackground, type AppTheme } from "./app-theme";
+import { createShellSettingsSync } from "./shell-settings";
 import {InputTraceWriter,syntheticTraceContext,acceptTraceIPC} from "./input-trace";
 import {TEST_TRACE_ARGUMENT,TEST_TRACE_CHANNEL} from "../test-trace";
 import { directoryDefaults } from "./main-environment";
@@ -123,20 +124,12 @@ function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
   if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
-let settingsRevision = 0;
 function applyShellSettings(settings: ResultOf<"settings.get">) {
   applyMenu(settings.shortcuts);
   reportTheme = settings.reportTheme ?? "dark";
   applyAppTheme(settings.appTheme);
 }
 
-/** Reconcile the first-paint look and shortcuts with the daemon when it can answer. */
-function applySavedSettings() {
-  const revision = ++settingsRevision;
-  void core.call({ type: "settings.get" }).then(settings => {
-    if (revision === settingsRevision) applyShellSettings(settings);
-  }, (error) => note(`Saved settings not applied: ${String(error)}`));
-}
 /** Whether the app is drawn dark now (the setting, or the system's look for "system"). */
 function appDark(): boolean { return nativeTheme.shouldUseDarkColors; }
 /** Every window's background and every native chat view's, for the current look. */
@@ -202,11 +195,9 @@ function applyMenu(overrides: unknown) {
   menuSignature = signature;
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, { reloadChat: reloadNativeEditor }, bindings, menuSuspended)));
 }
+const shellSettings = createShellSettingsSync(() => core.call({ type: "settings.get" }), applyShellSettings);
 function onCoreEvent(event: EventEnvelope): void {
-  if (event.event.type === "settings.updated") {
-    settingsRevision += 1;
-    applyShellSettings(event.event.settings);
-  }
+  if (event.event.type === "settings.updated") shellSettings.updated(event.event.settings);
   broadcast(event);
 }
 const core = new CoreClient({
@@ -215,7 +206,9 @@ const core = new CoreClient({
   ledgerFile: join(dataDir, "core", "children.json"),
   env: coreEnvironment(),
   onEvent: onCoreEvent,
-  onAttached: applySavedSettings,
+  onAttached: () => {
+    void shellSettings.refresh().catch((error) => note(`Saved settings not applied: ${String(error)}`));
+  },
   audit: (entry) => {
     if (entry.startsWith("perf adapter.snap ")) switchTiming.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
     else note(entry);
