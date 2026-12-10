@@ -121,8 +121,8 @@ const keys = (value: object) => Object.keys(value).sort();
 const SETTINGS_KEYS = [
   "agyAcpPath", "agyBypassPermissions", "agyPermissionSessions", "agyWorkerEffort", "agyWorkerModel", "appTheme", "botColors", "botLook", "chatAvatarSize", "chatStyle", "claudeAutoCompactWindow", "claudeBypassPermissions",
   "claudeWorkerLimit", "codexBypassPermissions", "codexConfigFile", "codexWorkers", "codexWorkersFollow", "componentEditorModel", "developerMode", "developerProject", "effectiveLanguage", "engineDefaults", "idleBots",
-  "language", "mainTabs", "pinnedBots", "pinnedSubBots", "pinnedTabs", "railCollapsed", "reportTheme", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
-  "subagentHourCache", "subagentModel", "titleBar", "updateCheck",
+  "language", "mainTabs", "pinnedBots", "pinnedSubBots", "railCollapsed", "reportTheme", "resultPublishing", "rightPanelCollapsed", "rightPanelPinned", "shortcuts", "stallReminderMinutes", "subagentEffort",
+  "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });
 const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };

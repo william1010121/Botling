@@ -6,7 +6,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../src/renderer/App";
-import { settingsView } from "../../src/core/settings";
+import { applySetting, settingsView } from "../../src/core/settings";
 import type { BotView, PluginsView } from "../../src/contract";
 import type { Client } from "../../src/renderer/client";
 import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
@@ -42,18 +42,18 @@ async function render(botId: string, extra: Partial<WorkspaceView> = {}, whitebo
   await act(async () => root.render(createElement(App, { client, store })));
   cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
   const update = async (next: Partial<WorkspaceView>) => { await act(async () => { view = { ...view, ...next }; listeners.forEach((fn) => fn()); }); };
-  const buttons = () => [...host.querySelectorAll(".board-switch button")].map((button) => button.textContent || button.getAttribute("aria-label"));
+  const buttons = () => [...host.querySelectorAll(".board-switch button")].filter((button) => !button.closest(".tab-more-menu")).map((button) => button.textContent || button.getAttribute("aria-label"));
   return { host, requests, update, buttons };
 }
 
 it("the main bot's menu offers the main tab, a project bot's the project tab; the header shows neither until it is in use", async () => {
   const main = await render(MAIN);
   // A plugin's tab stays out of the header until it is in use (opened, pinned or marked); the "More tabs" button lists it.
-  expect(main.buttons()).toEqual(["Chat", "Storage", "More tabs"]);
+  expect(main.buttons()).toEqual(["Chat", "Storage", "More tabs", "Arrange tabs"]);
   const project = await render(PROJECT);
-  expect(project.buttons()).toEqual(["Chat", "Storage", "More tabs"]);
+  expect(project.buttons()).toEqual(["Chat", "Storage", "More tabs", "Arrange tabs"]);
   const none = await render(PROJECT, { plugins: { ...plugins, mainTabs: [] } });
-  expect(none.buttons()).toEqual(["Chat", "Storage"]);
+  expect(none.buttons()).toEqual(["Chat", "Storage", "Arrange tabs"]);
 });
 
 it("pressing a tab keeps it for that bot, and its frame takes the chat's place; Chat goes back", async () => {
@@ -85,7 +85,7 @@ const board: PluginsView = { ...plugins, mainTabs: [{ plugin: "botling.whiteboar
 
 it("with botling.whiteboard on, its tab is the Whiteboard button (same place, same icon) and the app page's own is gone", async () => {
   const { host, buttons } = await render(MAIN, { plugins: board }, true);
-  expect(buttons()).toEqual(["Chat", "Whiteboard", "Storage"]);
+  expect(buttons()).toEqual(["Chat", "Whiteboard", "Storage", "Arrange tabs"]);
   const tab = host.querySelector<HTMLButtonElement>('.main-tab-switch[data-tab="botling.whiteboard/botling.whiteboard"]')!;
   expect(tab.className).toContain("whiteboard-switch");
   expect(tab.querySelector("svg")).not.toBeNull();
@@ -112,17 +112,17 @@ it("picking Chat keeps Chat for the next start; picking the Whiteboard tab again
 
 it("with the plugin off there is no Whiteboard button (the core has no whiteboard of its own); a project bot has none either", async () => {
   const off = await render(MAIN, { plugins: { ...plugins, mainTabs: [] } }, true);
-  expect(off.buttons()).toEqual(["Chat", "Storage"]);
+  expect(off.buttons()).toEqual(["Chat", "Storage", "Arrange tabs"]);
   expect(off.host.querySelector(".chat-column")?.className).not.toContain("whiteboard-on");
   const project = await render(PROJECT, { plugins: board }, true);
-  expect(project.buttons()).toEqual(["Chat", "Storage"]);
+  expect(project.buttons()).toEqual(["Chat", "Storage", "Arrange tabs"]);
 });
 
 it("there is no Board button, with botling.board on, off or not known yet; the Storage tab is always there", async () => {
   const off = await render(MAIN, { plugins: { ...plugins, plugins: [boardPlugin(false)] } });
-  expect(off.buttons()).toEqual(["Chat", "Storage", "More tabs"]);
+  expect(off.buttons()).toEqual(["Chat", "Storage", "More tabs", "Arrange tabs"]);
   const unknown = await render(MAIN, { plugins: null });
-  expect(unknown.buttons()).toEqual(["Chat", "Storage"]);
+  expect(unknown.buttons()).toEqual(["Chat", "Storage", "Arrange tabs"]);
 });
 
 it("the Storage tab is kept for the bot like a plugin tab, and its list takes the chat's place", async () => {
@@ -143,11 +143,13 @@ const coachTab = { plugin: "coach", id: "coach.page", title: "Reading", forRole:
 const noteTab = { plugin: "botling.note", id: "botling.note.tab", title: "Note", forRole: "any" as const };
 const dynamic: PluginsView = { ...plugins, mainTabs: [noteTab, plugins.mainTabs![1]!, coachTab] };
 const GIT = "git/git.log";
-const pinned = (botId: string, tabs: string[]) => ({ settings: { ...settingsView({}), pinnedTabs: { [botId]: tabs } } });
+const catalog = ["chat", "botling.note/botling.note.tab", GIT, "coach/coach.page", "botling/storage"];
+const visibility = (shown: boolean) => ({ key: "tabLayout", value: { botId: PROJECT, catalog, visibility: { tab: GIT, shown } } });
+const pinned = (botId: string, tabs: string[]) => ({ settings: settingsView({ pinnedTabs: { [botId]: tabs } }) });
 
 it("Note and a marked tab are in the header from the start, a project tab is only in the \"More tabs\" menu", async () => {
   const { host, buttons } = await render(PROJECT, { plugins: dynamic });
-  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs", "Arrange tabs"]);
   expect(host.querySelector('.main-tab-switch[data-tab="git/git.log"]')).toBeNull();
   const more = host.querySelector<HTMLButtonElement>(".main-tab-more")!;
   expect(more.getAttribute("aria-expanded")).toBe("false");
@@ -159,7 +161,7 @@ it("Note and a marked tab are in the header from the start, a project tab is onl
 
 it("with only Note (and the Whiteboard) offered there is no \"More tabs\" button", async () => {
   const { buttons } = await render(PROJECT, { plugins: { ...plugins, mainTabs: [noteTab] } });
-  expect(buttons()).toEqual(["Chat", "Note", "Storage"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Storage", "Arrange tabs"]);
 });
 
 it("a tab opened from the menu is in the header while it is shown, and goes again when the bot leaves it", async () => {
@@ -169,11 +171,11 @@ it("a tab opened from the menu is in the header while it is shown, and goes agai
   expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: PROJECT, tab: GIT } } });
   expect(host.querySelector(".tab-more-menu")).toBeNull();
   await update({ settings: { ...settingsView({}), mainTabs: { [PROJECT]: GIT } } });
-  expect(buttons()).toEqual(["Chat", "Note", "Git", "Reading", "Storage", "More tabs"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "Git", "More tabs", "Arrange tabs"]);
   expect(host.querySelector(`.main-tab-switch[data-tab="${GIT}"]`)?.getAttribute("aria-pressed")).toBe("true");
   // Back to Chat: the tab leaves the header (it was not pinned).
   await update({ settings: settingsView({}) });
-  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs", "Arrange tabs"]);
 });
 
 it("a plugin that opens its tab (botling.openTab) brings it into the header, as the menu does", async () => {
@@ -191,12 +193,12 @@ it("the pin in the menu keeps a tab in the header for that bot; pinning is asked
   expect(pin.getAttribute("aria-pressed")).toBe("false");
   expect(pin.getAttribute("aria-label")).toBe("Pin Git");
   await act(async () => pin.click());
-  expect(requests).toContainEqual({ type: "settings.set", change: { key: "pinTab", value: { botId: PROJECT, tab: GIT, pinned: true } } });
+  expect(requests).toContainEqual({ type: "settings.set", change: visibility(true) });
   // A pin does not open the tab.
   expect(requests.filter((request) => request.change?.key === "mainTab")).toEqual([]);
   await update(pinned(PROJECT, [GIT]));
   // (The menu, still open, is inside the switch too: count the header's own buttons.)
-  expect([...host.querySelectorAll(".board-switch > button")].map((button) => button.textContent)).toEqual(["Chat", "Note", "Git", "Reading", "Storage"]);
+  expect([...host.querySelectorAll(".tab-track > button")].map((button) => button.textContent)).toEqual(["Chat", "Note", "Git", "Reading", "Storage"]);
   // Chat is the view and the tab stays: it is pinned.
   expect(host.querySelector(`.main-tab-switch[data-tab="${GIT}"]`)?.getAttribute("aria-pressed")).toBe("false");
   expect(host.querySelector(`.main-tab-switch[data-tab="${GIT}"] svg`)).not.toBeNull();
@@ -206,30 +208,67 @@ it("the pin in the menu keeps a tab in the header for that bot; pinning is asked
   expect(pinOn.getAttribute("aria-pressed")).toBe("true");
   expect(pinOn.getAttribute("aria-label")).toBe("Unpin Git");
   await act(async () => pinOn.click());
-  expect(requests).toContainEqual({ type: "settings.set", change: { key: "pinTab", value: { botId: PROJECT, tab: GIT, pinned: false } } });
+  expect(requests).toContainEqual({ type: "settings.set", change: visibility(false) });
 });
 
-it("a right-click on a plugin's tab pins or unpins it; Note and Storage have nothing to pin", async () => {
+it("right click opens a menu, can move a tab, and hides it only after the hide action", async () => {
   const { host, requests, update } = await render(PROJECT, { plugins: dynamic, ...pinned(PROJECT, [GIT]) });
   const git = host.querySelector<HTMLButtonElement>(`.main-tab-switch[data-tab="${GIT}"]`)!;
-  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-  await act(async () => { git.dispatchEvent(event); });
-  expect(event.defaultPrevented).toBe(true);
-  expect(requests).toContainEqual({ type: "settings.set", change: { key: "pinTab", value: { botId: PROJECT, tab: GIT, pinned: false } } });
-  await update({ settings: settingsView({}) });
+  const context = () => git.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await act(async () => { expect(context()).toBe(false); });
+  expect(requests.filter((request) => request.change?.key === "tabLayout")).toEqual([]);
+  await act(async () => {
+    [...host.querySelectorAll<HTMLButtonElement>(".tab-context-menu button")].find((button) => button.textContent === "Move left")!.click();
+  });
+  expect(requests.at(-1)).toMatchObject({ change: { value: { order: ["chat", GIT, catalog[1], catalog[3], catalog[4]] } } });
+  await act(async () => { context(); });
+  await act(async () => {
+    [...host.querySelectorAll<HTMLButtonElement>(".tab-context-menu button")].find((button) => button.textContent === "Hide Git")!.click();
+  });
+  expect(requests).toContainEqual({ type: "settings.set", change: visibility(false) });
+  await update({ settings: settingsView(applySetting({}, { key: "tabLayout", value: { botId: PROJECT, catalog, visibility: { tab: GIT, shown: false } } })) });
   expect(host.querySelector(`.main-tab-switch[data-tab="${GIT}"]`)).toBeNull();
-  const before = requests.length;
-  for (const selector of ['.main-tab-switch[data-tab="botling.note/botling.note.tab"]', ".storage-switch"]) {
-    await act(async () => { host.querySelector(selector)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  }
-  expect(requests.length).toBe(before);
-  await act(async () => host.querySelector<HTMLButtonElement>(".main-tab-more")!.click());
-  expect(host.querySelector('.tab-more-pin[data-tab="botling.note/botling.note.tab"]')).toBeNull();
+});
+
+it("the arrange panel lists hidden tabs, renames on click and toggles visibility while guarding Chat", async () => {
+  const { host, requests } = await render(PROJECT, { plugins: dynamic });
+  await act(async () => host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!.click());
+  const rows = [...host.querySelectorAll<HTMLElement>(".tab-arrange-row")];
+  expect(rows.map((row) => row.dataset.arrangeKey)).toEqual(catalog);
+  expect(rows[0]!.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(true);
+  const git = rows.find((row) => row.dataset.arrangeKey === GIT)!;
+  const toggle = git.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => toggle.click());
+  expect(requests).toContainEqual({ type: "settings.set", change: visibility(true) });
+  await act(async () => git.querySelector<HTMLButtonElement>(".tab-arrange-name")!.click());
+  const input = git.querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Changes");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(requests.at(-1)).toMatchObject({ change: { key: "tabLayout", value: { label: { tab: GIT, text: "Changes" } } } });
+  await act(async () => git.querySelector<HTMLButtonElement>(".tab-arrange-home")!.click());
+  expect(requests.at(-1)).toMatchObject({ change: { value: { defaultTab: GIT } } });
+});
+
+it("a default wins over the remembered tab on bot entry, but a pick can leave it until the next visit", async () => {
+  const settings = settingsView(applySetting({ mainTabs: { [PROJECT]: "botling/storage" } },
+    { key: "tabLayout", value: { botId: PROJECT, catalog, defaultTab: GIT } }));
+  const { host, update } = await render(PROJECT, { plugins: dynamic, settings });
+  const activeKey = () => host.querySelector<HTMLElement>(".tab-track [aria-pressed=true]")?.dataset.arrangeKey;
+  expect(activeKey()).toBe(GIT);
+  await act(async () => host.querySelector<HTMLButtonElement>('.tab-track [data-arrange-key="chat"]')!.click());
+  expect(activeKey()).toBe("chat");
+  await update({ chat: { botId: MAIN, messages: [], running: null, live: [] } });
+  await update({ chat: { botId: PROJECT, messages: [], running: null, live: [] } });
+  expect(activeKey()).toBe(GIT);
 });
 
 it("a pin belongs to one bot: another bot's pin does not show here", async () => {
   const { buttons } = await render(PROJECT, { plugins: dynamic, ...pinned(MAIN, [GIT]) });
-  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "More tabs", "Arrange tabs"]);
 });
 
 // The "More tabs" menu closes on Escape (and keeps the key from the page's own Escape), on a press outside it, on a row's click, and when another bot's header shows; a press inside it keeps it open.

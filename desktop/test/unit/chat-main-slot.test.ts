@@ -90,7 +90,7 @@ describe("the whole app page, as the code before the move drew it", () => {
 
 const bySlot = (slot: string) => rendererKernel.entries<{ kind?: string; region?: string; row?: { id?: string; plugin?: string } }>(slot);
 const pressed = (page: Page) => { const one = page.host.querySelector('.board-switch button[aria-pressed="true"]'); return one ? one.getAttribute("data-tab") ?? "chat" : null; };
-const switches = (page: Page) => [...page.host.querySelectorAll(".board-switch button")].map((one) => one.getAttribute("data-tab") ?? "chat");
+const switches = (page: Page) => [...page.host.querySelectorAll(".tab-track button")].map((one) => one.getAttribute("data-tab") ?? "chat");
 const column = (page: Page) => [...page.host.querySelectorAll("section.chat-pane")].find((one) => !one.classList.contains("chat-unavailable")) ?? null;
 /** What the page asked main to remember as a bot's tab (the page asks main for other settings too, such as the bots' colours). */
 const asks = (page: Page) => page.requests.filter((request) => request.type === "settings.set" && (request as { change?: { key?: string } }).change?.key === "mainTab");

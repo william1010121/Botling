@@ -18,7 +18,6 @@ import { WorkspaceStore } from "./store";
 import { keybindingsOf } from "./plugin-commands";
 import { useBrowserSlotsVersion } from "./browser-slot";
 import { useChatSlotsVersion } from "./chat-slot";
-import { tabKey, type MainTab } from "./main-tabs";
 import { readViewedWorkers } from "./rail-workers";
 import { useAppKeys, useBottomControls, useBuiltinRunner } from "./app-hooks";
 import { failureText, useWhiteboardChoice, type WebChrome } from "./app-shared";
@@ -83,7 +82,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   }, [client, store]);
   const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings,
     pluginKeys, runCommand });
-  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, pinnedKeys, headerTabs, menuTabs } = useShownView(client, store, view, web, chatSlots,
+  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
     whiteboardOn, setError);
   const nav = useHeaderNav(client, view, bot, web, now, subBotsOpen, subBotRoutines, setSubBotRoutines);
   const { cameBack, cameFrom } = useCameBack(view, bot, chat, lastRooms, setSubBotsOpen);
@@ -98,10 +97,6 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
 
   /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
   const chooseTab = tabPicks.choose;
-  /** Pins a plugin tab for a bot (it then always shows in that bot's header) or unpins it. */
-  const pinTab = useCallback((botId: string, next: MainTab, pinned: boolean) => {
-    void client.request({ type: "settings.set", change: { key: "pinTab", value: { botId, tab: tabKey(next), pinned } } }).catch(fail);
-  }, [client, fail]);
   // Botling's own commands a plugin frame may run: a bot's chat (its Chat tab), one of a bot's results.
   const runBuiltin = useBuiltinRunner({ client, store, fail, setError, chooseTab, setWhiteboardOn, selectBot, dockNow: () => quoteNow.current });
   useOpenTabRequest(store, web, view, runBuiltin);
@@ -138,8 +133,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         else selectBot(id);
       }} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
       pinnedSubBots={pinnedSubBots} setPinnedSubBots={setPinnedSubBots} newSubBot={newSubBot} setClosingSubBot={dialogs.setClosingSubBot}
-      tab={tab} boardTab={boardTab} storageOn={storageOn} headerTabs={headerTabs} menuTabs={menuTabs} pinnedKeys={pinnedKeys}
-      setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} pinTab={pinTab} />
+      tab={tab} boardTab={boardTab} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
+      setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} />
   ) : null;
   const alerts = <Alerts client={client} view={view} bot={bot} chat={chat} fail={fail} />;
   const workerBar = bot && shownWorker && view.subagent ? <WorkerBar key={shownWorker.id} client={client} bot={bot} worker={shownWorker} subagent={view.subagent} onAsk={askOwner}

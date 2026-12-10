@@ -114,7 +114,14 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
  * on its way, settings.json is the truth (another window, a plugin). A pick whose echo never comes keeps showing: main has
  * applied it, so the two agree.
  */
-export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failure: unknown) => void) {
+export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failure: unknown) => void, botId: string | undefined, defaultTab: string | null | undefined) {
+  const [visit, setVisit] = useState({ botId, openingTab: defaultTab, requestedBot: undefined as string | undefined });
+  if (visit.botId !== botId) {
+    // A plugin can explicitly pick a tab for the destination before its snapshot arrives.
+    setVisit({ botId, openingTab: visit.requestedBot === botId ? null : defaultTab, requestedBot: undefined });
+  } else if (visit.openingTab === undefined && defaultTab !== undefined) {
+    setVisit({ ...visit, openingTab: defaultTab });
+  }
   const picks = useRef(new Map<string, { tab: string | null }[]>());
   const [, redraw] = useState(0);
   const mainTabs = store.getView().settings?.mainTabs;
@@ -138,6 +145,9 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
   }, [store]);
   const choose = useCallback((botId: string, next: MainTab | typeof STORAGE_TAB | null) => {
     const tab = next === STORAGE_TAB ? STORAGE_TAB : next ? tabKey(next) : null;
+    setVisit((current) => current.botId === botId
+      ? { ...current, openingTab: null }
+      : { ...current, requestedBot: botId });
     if (shown(botId) === tab) return;
     const pick = { tab };
     const list = picks.current.get(botId) ?? [];
@@ -155,7 +165,7 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
       fail(failure);
     });
   }, [client, shown, fail]);
-  return { shown, choose };
+  return { shown, choose, openingTab: visit.openingTab ?? null };
 }
 
 export interface BuiltinRunnerInput {
