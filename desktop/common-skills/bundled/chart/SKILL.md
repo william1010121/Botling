@@ -11,9 +11,9 @@ description: Select and produce Botling charts for chat or reports, including st
 
 - 最大寬度 728px，寬度隨容器，圖區用固定 px 高度。透明背景，省去外層卡片與邊框。文字 11–14px，用 Botling 的 `--fg`、`--fg-2`、`--fg-3`、`--bg`、`--grid`、`--axis`、`--c1` 到 `--c8` 等主題變數。避免用 `viewBox` 縮放整圖。同一組數字只放表或圖。
 - 把資料、樣式和互動放進同一份離線 HTML。先讀 [圖表經驗](LESSONS.md)，再用 `html_preview` 看診斷及截圖（有提供時）。核對數值與尺度，確定五秒內看得懂結論、文字易讀、無裁切或溢出。修完再預覽。也檢查淺深色及約 360px 窄欄。
-- 再用 `html_render` 附同一份 `html`、簡短 `title`、唯一 `requestId`，並用量得的 `contentHeight` 作為 `height`（80–2000px）。在回覆中獨立一行寫 `<render id="ID"/>`，填工具回傳的 ID。重試同一份附件時沿用 `requestId`。
+- 再用 `html_render` 附同一份 `html`、簡短 `title`、唯一 `requestId`，並用量得的 `contentHeight` 作為 `height`（超出 80–2000px 會自動夾到範圍內）。在回覆中獨立一行寫 `<render id="ID"/>`，填工具回傳的 ID。重試同一份附件時沿用 `requestId`。
 
-使用者指出問題或稱讚圖表時，用 `<choices>` 問是否將這次經驗記入圖表經驗。說清要記的內容，等使用者明確同意才寫。
+使用者指出問題或稱讚圖表時，用 `<choices>` 問是否將這次經驗記入圖表經驗。說清要記的內容，等使用者明確同意才記。掛載的 skill 是 App 內的副本，改了會遺失：由 Botling 專案 bot 寫入原始碼的 `desktop/common-skills/bundled/chart/LESSONS.md`，其他 bot 在回覆中用一行開頭為 `@botling` 的訊息請它記下。
 
 ## 共用零件
 
@@ -26,7 +26,7 @@ description: Select and produce Botling charts for chat or reports, including st
 - [a103 時間軸](references/a103.md)　工時由長度表示，輪數由色塊段數表示，等候和 commit 各有位置。
 - [a104 發散長條與淨值](references/a104.md)　左右沿同一零線展開，標記指出正負抵銷後的淨值。
 - [a105 KPI 與比較列](references/a105.md)　卡片先給概況，下面的同尺度比較列補上各類細節。
-- [a106 倍數／指數點圖](references/a106.md)　不同單位先轉成相對倍數，對數軸讓 0.5× 和 2× 到 1× 等距。
+- [a106 倍數／指數點圖](references/a106.md)　各指標先換算成同方向的變好倍數，細莖從 1× 拉到點，顏色和左右都說明好壞。
 
 ## 配方索引
 

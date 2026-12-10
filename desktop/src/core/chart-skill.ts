@@ -70,7 +70,8 @@ export function chartForKind(root: string | undefined, kind: ChartKind): { note:
   const instruction = bare
     ? "List the chart types from this index in chat. Keep the groups and IDs."
     : [
-      `For a chart, select one chart ID and read its recipe and applicable fixture under the mounted application skill ${JSON.stringify(folder)}.`,
+      "Design the chart freely as the skill below describes.",
+      `Only when the user names a chart type or ID, or an unusual encoding is needed, look up the recipe index and read that recipe and its sample under the mounted application skill ${JSON.stringify(folder)}.`,
       "Resolve the index and recipe links against that skill. Follow an engine-specific chart reading instruction if supplied.",
     ].join(" ");
   const note = `${appNote(`Bundled chart skill. ${instruction}`)}\n\n${index}`;
@@ -108,9 +109,8 @@ function readBundledFile(path: string): string {
 /** Scoped selectors the engine's chart reader accepts for this turn. */
 export function chartMcpNote(tool: string, key: string, prefix: string): string {
   return appNote([
-    `For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
-    `Replace <ID> with your chosen ID. Read its HTML or JSON example using "${prefix}fixture:<ID>".`,
-    `Read the recipe catalogue with "${prefix}catalogue:index" the optional CSS kit with "${prefix}kit:css", and the preview lessons with "${prefix}lessons:chart".`,
+    `To read chart skill files, use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>" for a recipe or "${prefix}fixture:<ID>" for its HTML or JSON example.`,
+    `Other readable selectors: the recipe catalogue "${prefix}catalogue:index", the optional CSS kit "${prefix}kit:css", and the chart lessons "${prefix}lessons:chart".`,
     'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
     'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
   ].join(" "));

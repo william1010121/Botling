@@ -8,7 +8,6 @@
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
   .prior { --series: var(--c6); }
   .current { --series: var(--c1); }
-  .bars { padding-right: 3ch; }
 
   /* Shared chart parts used in this sample. */
 .bt-kpi {
@@ -41,7 +40,7 @@
   padding: 5px 0;
 }
 .bt-comparison-label { font-weight: 650; }
-.bt-bar-track { position: relative; height: 17px; }
+.bt-bar-track { position: relative; height: 17px; margin-right: 3ch; }
 .bt-bar-mark {
   position: absolute;
   top: 3px;

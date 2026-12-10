@@ -5,7 +5,7 @@
 - [a103 時間軸／Timeline](a103.md) · 工作輪次、事件與等候分別在何時？
 - [a104 發散長條與淨值／Diverging Bars with Net Marker](a104.md) · 正負分項各有多少，抵銷後剩多少？
 - [a105 KPI 與比較列／KPI and Comparison Layout](a105.md) · 摘要過後，哪組細節最能解釋結論？
-- [a106 倍數／指數點圖／Ratio or Index Dot Plot](a106.md) · 不同單位的指標各變為基準的幾倍？
+- [a106 倍數／指數點圖／Ratio or Index Dot Plot](a106.md) · 不同單位的指標各變好或變差幾倍？
 
 ## 比大小、差距與變化
 

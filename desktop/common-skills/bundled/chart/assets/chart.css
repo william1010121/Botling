@@ -29,7 +29,7 @@
   padding: 5px 0;
 }
 .bt-comparison-label { font-weight: 650; }
-.bt-bar-track { position: relative; height: 17px; }
+.bt-bar-track { position: relative; height: 17px; margin-right: 3ch; }
 .bt-bar-mark {
   position: absolute;
   top: 3px;
