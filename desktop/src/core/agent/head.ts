@@ -1,3 +1,5 @@
+import { HtmlPreviewOutput } from "../app-tools/html-preview";
+import { capabilitiesOf } from "./capabilities";
 import { ClaudeRequestTracker } from "../token-speed";
 import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
@@ -428,12 +430,15 @@ export class ClaudeHead implements HeadAdapter {
         const name = String(rpc.params?.name ?? "");
         const args = rpc.params?.arguments && typeof rpc.params.arguments === "object" && !Array.isArray(rpc.params.arguments) ? rpc.params.arguments as Record<string, unknown> : {};
         let text: string, isError = false;
+        let preview: HtmlPreviewOutput | undefined;
         try {
           if (!app.tools.some((tool) => tool.name === name) || !this.handlers.onAppTool) throw new Error(`Unknown app tool ${name}.`);
           const result = await this.handlers.onAppTool(name, args);
           text = typeof result === "string" ? result : JSON.stringify(result);
+          if (capabilitiesOf("claude").toolResultImages && result instanceof HtmlPreviewOutput) preview = result;
         } catch (error) { text = (error as Error).message; isError = true; }
-        answer({ id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
+        const image = preview ? [{ type: "image", mimeType: "image/png", data: preview.png.toString("base64") }] : [];
+        answer({ id, result: { content: [{ type: "text", text }, ...image], ...(isError ? { isError: true } : {}) } });
         return;
       }
       default: answer({ id, error: { code: -32601, message: `Unsupported MCP method ${String(rpc.method)}.` } });

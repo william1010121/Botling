@@ -233,10 +233,13 @@ describe("what the sections say", () => {
 
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
-    expect(reply).toContain("bars and signed changes with waterfalls");
+    expect(reply).toContain("Chart a trend or comparison only when a table cannot show it at a glance.");
+    expect(reply).toContain("Never show the same numbers in both a table and a chart.");
+    expect(reply).toContain("check `html_preview` before `html_render`");
     expect(reply).toContain("When `html_render` is available, use it to attach chat charts and diagrams as self-contained offline HTML or SVG.");
     expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
-    expect(reply).toContain("static SVG with a viewBox and no scripts, event handlers, or external resources");
+    expect(reply).toContain('<render id="ID"/>');
+    expect(reply).not.toContain("with a viewBox");
     expect(reply).toContain("Read the chart skill for recipes and examples.");
     expect(reply).not.toContain("references/a102.md");
   });

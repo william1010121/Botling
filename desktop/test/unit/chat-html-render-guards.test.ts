@@ -62,7 +62,9 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
     const outcome = subject["botTool"](head, "html_render", args, caller);
     if (condition === "active") {
       const ref = await outcome;
-      expect(record.htmlRenders).toEqual([ref]);
+      expect(ref).toMatchObject({ id: expect.stringMatching(/^[a-f0-9]{64}$/), title: args.title });
+      expect(record.htmlRenders).toEqual([{ id: record.htmlRenders?.[0]?.id, title: args.title }]);
+      expect(ref).toMatchObject({ message: expect.stringContaining(`<render id="${record.htmlRenders?.[0]?.id}"/>`) });
       expect(changed).toHaveBeenCalledOnce();
     } else {
       await expect(outcome).rejects.toThrow("HTML attachments require the current coordinator reply.");
@@ -82,6 +84,18 @@ it("keeps both documents when separate replies reuse a requestId", () => {
   expect(markup(readHtmlRender(dir, "reply-one", first.id))).toContain("First chart");
   expect(markup(readHtmlRender(dir, "reply-two", second.id))).toContain("Second chart");
   expect(readHtmlRender(dir, "reply-two", first.id)).toBeNull();
+});
+
+it("validates reserved height and keeps the initial height on retries", () => {
+  const dir = folder();
+  for (const height of [79, 2001, 100.5, "280"]) {
+    expect(() => attachHtmlRender(dir, "reply", [], { ...args, height })).toThrow(/requires/);
+  }
+  expect(readdirSync(dir)).toEqual([]);
+  const ref = attachHtmlRender(dir, "reply", [], { ...args, height: 280 });
+  expect(ref.height).toBe(280);
+  expect(attachHtmlRender(dir, "reply", [ref], { ...args, height: 280 })).toBe(ref);
+  expect(() => attachHtmlRender(dir, "reply", [ref], { ...args, height: 281 })).toThrow(/Reuse requestId/);
 });
 
 it("refuses schema-maximal input when serialization grows past the document cap", () => {

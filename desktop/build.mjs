@@ -1,3 +1,4 @@
+import { chartPreviewRuntime, stageChartPreviewRuntime } from "./scripts/chart-preview-runtime.mjs";
 import { packageAgyHelper, placeAgyHelper } from './scripts/package-agy-helper.mjs';
 // Bundles Botling 3: main-v3 (CJS, Node), preload (CJS, sandboxed), core & server (CJS, Node),
 // renderer (IIFE, browser: the React app page) and the chat frame (IIFE: Web/src's chat page,
@@ -25,7 +26,7 @@ export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/mai
     absWorkingDir: root, preserveSymlinks: true,
     bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof",
     entryPoints: [join(root, "src/main-v3/main.ts")], outfile, external: ["electron", "original-fs"],
-    write, metafile, define: versionDefine(root),
+    plugins: [chartPreviewRuntime], write, metafile, define: versionDefine(root),
   });
 }
 
@@ -34,9 +35,10 @@ const out = join(here, "out");
 if (process.argv.includes("--watch")) throw new Error("Use npm run renderer:watch; the full build is not a process watcher");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "renderer"), { recursive: true });
+stageChartPreviewRuntime(here, out);
 
 const web = join(here, "..", "Web");
-const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
+const node = { plugins: [chartPreviewRuntime], bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
   buildMainV3(),
   build({ ...node, format: "esm", target: "node24",

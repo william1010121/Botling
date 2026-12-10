@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { sent } from "../../../Web/src/bridge";
 import { htmlRenderCard, setHtmlRenderCard } from "../../../Web/src/html-render-card";
-import type { ComponentInfo } from "../../../Web/src/types";
+import { inlineVisualKeys } from "../../../Web/src/inline-visual-frame";
+import { botBody } from "../../../Web/src/message-body";
+import type { ComponentInfo, MessageView } from "../../../Web/src/types";
 import { HTML_RENDER_COMPONENT, HTML_RENDER_INFO } from "../../src/contract/html-render";
 
 const ref = { id: "1".repeat(64), title: "Sales" };
@@ -183,4 +185,57 @@ it.each([
   expect(example).toContain("var(--c1)");
   expect(recipe).toContain("var(--fg");
   expect(example + recipe).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(/i);
+});
+
+function reply(text: string, htmlRenders: MessageView["htmlRenders"] = [ref]) {
+  return botBody({ id: "placement", role: "bot", text, stamp: null, avatar: null,
+    choices: null, chosen: null, answer: null, htmlRenders }, {}, "bot");
+}
+
+const tag = (id = ref.id) => `<render id="${id}"/>`;
+const bodyParts = (bubble: HTMLElement) => [...bubble.children].map(node =>
+  node.matches(".chat-html-render") ? "chart" : node.textContent?.trim());
+
+it("places multiple charts among text and puts unplaced attachments above the reply", () => {
+  const second = { id: "2".repeat(64), title: "Costs" };
+  const third = { id: "3".repeat(64), title: "Forecast" };
+  const bubble = reply(`Opening\r\n${tag()}\r\nMiddle\r\n${tag(second.id)}\r\nEnd`, [ref, second, third]);
+  expect(bodyParts(bubble)).toEqual(["chart", "Opening", "chart", "Middle", "chart", "End"]);
+  expect([...bubble.querySelectorAll<HTMLElement>(".chat-html-render")].map(node => inlineVisualKeys.get(node))).toEqual(
+    [third, ref, second].map(item => JSON.stringify(["bot", "placement", item.id])),
+  );
+});
+
+it("drops unknown, foreign, malformed and repeated IDs without drawing extra cards", () => {
+  const bubble = reply([`Before`, tag("f".repeat(64)), tag("__proto__"), tag(), tag(), `After`].join("\n"));
+  expect(bodyParts(bubble)).toEqual(["Before", "chart", "After"]);
+  expect(bubble.textContent).not.toContain("<render");
+});
+
+it.each([
+  marker => `\`\`\`html\n${marker}\n\`\`\``,
+  marker => `    ${marker}`,
+  marker => `> ${marker}`,
+  marker => `> Quoted paragraph\n${marker}`,
+  marker => `~~~\n${marker}`,
+])("treats markers in quoted or code text as literal text", wrap => {
+  const bubble = reply(wrap(tag()));
+  expect(bubble.firstElementChild?.matches(".chat-html-render")).toBe(true);
+  expect(bubble.querySelectorAll(".chat-html-render")).toHaveLength(1);
+  expect(bubble.querySelector(".markdown")?.textContent).toContain(tag());
+});
+
+it("uses the persisted height before loading and keeps a long reply open", async () => {
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => null);
+  const text = "Paragraph of text. ".repeat(1_000);
+  const bubble = reply(`${text}\n${tag()}\n${text}`, [{ ...ref, height: 415 }]);
+  expect(bubble.querySelector<HTMLElement>(".chat-html-render")?.style.minHeight).toBe("415px");
+  document.body.append(bubble);
+  for (const part of bubble.querySelectorAll<HTMLElement>(".long-reply-wrap")) {
+    Object.defineProperty(part, "scrollHeight", { value: 1_200 });
+  }
+  await new Promise<void>(done => requestAnimationFrame(() => done()));
+  expect(bubble.querySelectorAll(".long-reply")).toHaveLength(2);
+  expect(bubble.querySelector(".collapsed")).toBeNull();
+  expect(bubble.querySelectorAll(".markdown")).toHaveLength(2);
 });

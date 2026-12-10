@@ -230,7 +230,7 @@
 .md-diagram-scroll > img.plot-svg{display:block;width:auto;height:auto;max-width:none;margin-inline:auto}
 
 /* Offline HTML attachments use the bubble's inset and the chart toolbar. */
-.chat-html-render { position: relative; }
+.chat-html-render { position: relative; width: 100%; max-width: 728px; }
 :is(.chat-html-render, .html-render-dialog) > .component {
   margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
 }

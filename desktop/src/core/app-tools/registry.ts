@@ -11,7 +11,10 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
-import { HTML_INPUT_LIMIT, HTML_RENDER_TOOL, HTML_REQUEST_ID, HTML_TITLE_LIMIT } from "../../contract/html-render";
+import {
+  HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_RENDER_WIDTH, HTML_REQUEST_ID,
+  HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
+} from "../../contract/html-render";
 import { z } from "zod";
 import {
   PROJECT_WORKFLOW_TOOLS, WORKFLOW_FINISH_TOOL, WORKFLOW_HANDOFF_TOOL, WORKFLOW_MOVE_WORKERS_TOOL, WORKFLOW_PLAN_TOOL,
@@ -24,7 +27,7 @@ export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName = typeof WORKFLOW_FINISH_TOOL | typeof WORKFLOW_PLAN_TOOL
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | typeof HTML_RENDER_TOOL | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
+  | HtmlVisualTool | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -52,6 +55,7 @@ const PARAMS = {
   requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
+  height: () => ({ type: "integer", minimum: HTML_RESERVED_HEIGHT_MIN, maximum: HTML_RESERVED_HEIGHT_MAX, description: "Reserve this many CSS pixels. Use contentHeight from html_preview." }),
   steps: () => z.toJSONSchema(WorkflowPlanArgs).properties!.steps as JsonSchema,
   summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
@@ -134,9 +138,21 @@ interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider,
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
 const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
+const htmlLayout = [
+  `Frame width is ${HTML_RENDER_WIDTH}px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.`,
+  "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels around 12–14px.",
+  "Prefer HTML layout with KPI tiles, labelled comparison rows, and a footnote where appropriate. Use theme vars " +
+    "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
+].join(" ");
+const htmlPreviewForm: ToolForm = {
+  description: "Preview self-contained offline HTML before html_render. Inspect the PNG when available and fix warnings. Returns contentHeight and console diagnostics. " + htmlLayout,
+  params: ["html"], required: ["html"],
+};
 const htmlRenderForm: ToolForm = {
-  description: "Attach self-contained offline HTML or SVG to the current chat reply. Use the chart skill for charts and diagrams. Reuse requestId only to retry the same attachment.",
-  params: ["requestId", "html", "title"], required: ["requestId", "html", "title"],
+  description: 'Attach self-contained offline HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
+    'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
+    'Reuse requestId only to retry the same attachment. ' + htmlLayout,
+  params: ["requestId", "html", "title", "height"], required: ["requestId", "html", "title"],
 };
 
 const listModelsForm: ToolForm = {
@@ -192,6 +208,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
+  { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm, codex: htmlPreviewForm, agy: htmlPreviewForm } },
   { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },
@@ -342,9 +359,9 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 
 /** Which tools each provider's coordinator gets, in the order it lists them. */
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
-  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
-  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, HTML_RENDER_TOOL],
+  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
+  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */

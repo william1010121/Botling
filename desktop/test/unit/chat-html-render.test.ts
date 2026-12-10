@@ -13,7 +13,7 @@ import { tempDir, until } from "../helpers";
 
 const title = "Counts by group";
 const content = "<svg viewBox='0 0 120 60'><text x='4' y='18'>甲組</text></svg>";
-const args = { requestId: "groups", title, html: content };
+const args = { requestId: "groups", title, html: content, height: 321 };
 
 it("attaches exactly once using Codex's active turn, then restores the reply in snapshot and paged history", async () => {
   const root = tempDir("chat-html-render");
@@ -37,9 +37,10 @@ it("attaches exactly once using Codex's active turn, then restores the reply in 
     const loaded = await call({ type: "chat.snapshot", botId: MAIN });
     const reply = loaded.chat?.messages.find(line => line.id === messageId);
     const ref = reply?.htmlRenders?.[0];
-    expect(reply?.htmlRenders).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{64}$/), title }]);
+    expect(reply?.htmlRenders).toEqual([{ id: expect.stringMatching(/^[a-f0-9]{64}$/), title, height: args.height }]);
     expect(reply?.displays).toBeUndefined();
-    expect(reply?.text).toBe("");
+    const placed = `Before\n\n<render id="${ref?.id}"/>\n\nAfter`;
+    expect(reply?.text).toBe(placed);
     expect(MessageView.safeParse(reply).success).toBe(true);
     if (!ref) throw new Error("Missing HTML render reference.");
     const command = { type: "chat.htmlRender", botId: MAIN, messageId, renderId: ref.id } as const;
@@ -54,9 +55,9 @@ it("attaches exactly once using Codex's active turn, then restores the reply in 
     await h.kill();
     h = new CoreHarness(dataDir);
     const snapshot = await call({ type: "chat.snapshot", botId: MAIN });
-    expect(snapshot.chat?.messages.find(line => line.id === messageId)?.htmlRenders).toEqual([ref]);
+    expect(snapshot.chat?.messages.find(line => line.id === messageId)).toMatchObject({ htmlRenders: [ref], text: placed });
     const page = await call({ type: "chat.history", botId: MAIN, before: newer });
-    expect(page.messages.find(line => line.id === messageId)?.htmlRenders).toEqual([ref]);
+    expect(page.messages.find(line => line.id === messageId)).toMatchObject({ htmlRenders: [ref], text: placed });
     expect(await call(command)).toEqual(response);
     const file = join(Layout.mainBot(dataDir), `html-render-${ref.id}.json`);
     const outside = join(root, "outside.json");

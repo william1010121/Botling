@@ -2,7 +2,7 @@ import { componentElement, placeholderHeight, rememberedHeight, whenNear } from 
 import { t } from "./i18n";
 import { iconButton } from "./inline-card";
 import { inlineVisualKeys } from "./inline-visual-frame";
-import type { ComponentInfo } from "./types";
+import type { ComponentInfo, MessageView } from "./types";
 
 type ReadHtmlRender = (botId: string, messageId: string, renderId: string) => Promise<string | null>;
 let renderer: { name: string; info: ComponentInfo; read: ReadHtmlRender } | undefined;
@@ -72,14 +72,14 @@ function showHtml(card: HTMLElement, name: string, info: ComponentInfo, key: str
 }
 
 /** Chat attachments use the component sandbox without entering the library or a pin toolbar. */
-export function htmlRenderCard(botId: string, messageId: string, ref: { id: string; title: string }): HTMLElement {
+export function htmlRenderCard(botId: string, messageId: string, ref: NonNullable<MessageView["htmlRenders"]>[number]): HTMLElement {
   const card = document.createElement("div");
   card.className = "chat-html-render figure figure-wide";
   const key = JSON.stringify([botId, messageId, ref.id]);
   inlineVisualKeys.set(card, key);
   const render = renderer;
   if (!render) { card.textContent = ref.title; return card; }
-  card.style.minHeight = `${rememberedHeight(`${key}/${render.name}`) || placeholderHeight}px`;
+  card.style.minHeight = `${rememberedHeight(`${key}/${render.name}`) || (ref.height ?? placeholderHeight)}px`;
   card.setAttribute("aria-busy", "true");
   card.append(plotSkeleton());
   const load = () => {

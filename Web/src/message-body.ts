@@ -1,5 +1,6 @@
 import { workflowCard } from "./workflow-card";
 import { htmlRenderCard } from "./html-render-card";
+import { htmlRenderMarkers } from "./html-render-placement";
 import { inlineCard } from "./inline-card";
 import { findMessageRow } from "./message-navigation";
 import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
@@ -83,6 +84,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
       keyId: `${message.id}:card-${cardIndex}`,
     }));
   });
+  const renders = new Map((message.htmlRenders ?? []).map(ref => [ref.id, ref]));
   const overlays = message.chartOverlay?.status === "ready" ? message.chartOverlay.charts : [];
   // The text in pieces, with components and stored charts at their saved offsets.
   const report = echoedReportRange(message);
@@ -92,14 +94,14 @@ export function botBody(message: MessageView, components: Record<string, Compone
     const piece = report
       ? message.text.slice(Math.max(from, report.start), Math.min(to, report.end)).replaceAll("&lt;", "<")
       : message.text.slice(from, to);
-    from = to;
+    from = Math.max(from, to);
     if (!piece.trim()) return;
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
     enhanceMarkdownCards(text, message.streaming === true && to === message.text.length);
     // A long bot reply folds behind an expand control (long-reply.ts); one with a chart card in it is read whole.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, !!message.htmlRenders?.length || overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -119,7 +121,18 @@ export function botBody(message: MessageView, components: Record<string, Compone
     element.classList.add("figure");
     if (isWideFigure(display.name)) element.classList.add("figure-wide");
   };
-  const parts = [
+  const drawRender = (ref: NonNullable<MessageView["htmlRenders"]>[number]) => {
+    if (botId) appendWide(htmlRenderCard(botId, message.id, ref));
+  };
+  const markers = message.role === "bot" ? htmlRenderMarkers(message.text) : [];
+  const renderParts = markers.map(({ at, end, id }, index) => {
+    const ref = renders.get(id);
+    renders.delete(id);
+    return { at, end, order: 3_000 + index, draw: () => { if (ref) drawRender(ref); } };
+  });
+  for (const ref of renders.values()) drawRender(ref);
+  const parts: { at: number | null; end?: number; order: number; draw: () => void }[] = [
+    ...renderParts,
     ...overlays.map((chart, index) => ({
       at: typeof chart.at === "number" ? Math.min(Math.max(chart.at, 0), message.text.length) : null,
       order: 2_000 + index,
@@ -133,6 +146,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
   for (const shown of inline) {
     appendText(shown.at!);
     shown.draw();
+    from = Math.max(from, shown.end ?? from);
   }
   appendText(message.text.length);
   // Cut off before it answered: its words and steps so far stay, and it says so.
@@ -160,7 +174,6 @@ export function botBody(message: MessageView, components: Record<string, Compone
   }
   // Ones at the end, or with no place (saved before places were kept), come after the text.
   parts.filter((part) => !inline.includes(part)).forEach((part) => part.draw());
-  if (botId) for (const ref of message.htmlRenders ?? []) appendWide(htmlRenderCard(botId, message.id, ref));
   // Result pages it links to, as preview cards under the text (the links stay chips too).
   message.previews?.forEach((preview, index) => {
     // A linked .md/.html report is a button the user may press, never a preview (report-button.ts).

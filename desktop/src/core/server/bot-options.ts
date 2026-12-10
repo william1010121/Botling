@@ -7,7 +7,7 @@ import { claimWorkflowStart, failWorkflow, finishWorkflow, isWorkflowProject, pr
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { botName } from "../projects";
-import { launchSettings, readSettings } from "../settings";
+import { launchSettings, readSettings, settingsView } from "../settings";
 import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, agentStamp } from "../plugins/agent-contributions";
 import { pluginMcpServers } from "../agent/engine-layer";
@@ -81,6 +81,7 @@ export class CoreBotOptions {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       bundledSkillsRoot: options.skills?.bundledRoot,
+      htmlPreviewTheme: () => settingsView(readSettings(Layout.settings(options.dataDir))).appTheme,
       engineModels: options.engineModels,
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,

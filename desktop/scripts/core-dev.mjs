@@ -1,3 +1,4 @@
+import { chartPreviewRuntime, stageChartPreviewRuntime } from "./chart-preview-runtime.mjs";
 // Build only the core (and the plugin host and check it starts) for a core hot swap
 // (the core runs the same way under Electron). Never deletes out/ and never starts or restarts Electron.
 // Output is written next to the target first and then moved in, so a swap never sees half a build.
@@ -15,7 +16,8 @@ const outdir = resolve(output ? output.slice("--outdir=".length) : join(here, "o
 const stage = `${outdir}.core-${process.pid}`;
 rmSync(stage, { recursive: true, force: true });
 const web = join(here, "..", "Web");
-const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
+stageChartPreviewRuntime(here, stage);
+const node = { plugins: [chartPreviewRuntime], bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
   build({ ...node, entryPoints: [join(here, "src/core/main.ts")], outfile: join(stage, "core/main.cjs") }),
   build({ entryPoints: [join(web, "host/src/host.ts")], bundle: true, platform: "node", format: "esm", target: "node20", legalComments: "eof", outfile: join(stage, "host/host.mjs") }),
@@ -23,7 +25,7 @@ await Promise.all([
 ]);
 // Move each part in (host/ keeps main's host-utility.mjs: only the files built here are replaced).
 mkdirSync(outdir, { recursive: true });
-for (const part of ["core"]) {
+for (const part of ["chart-preview-runtime", "core"]) {
   rmSync(join(outdir, `${part}.old`), { recursive: true, force: true });
   if (existsSync(join(outdir, part))) renameSync(join(outdir, part), join(outdir, `${part}.old`));
   renameSync(join(stage, part), join(outdir, part));

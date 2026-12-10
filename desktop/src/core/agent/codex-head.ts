@@ -1,5 +1,7 @@
 // A bot's Codex head: one long-lived `codex app-server` over stdio, and which Codex thread each bot session is
 // (split out of codex.ts, M7-S11; the protocol `CodexSession` stays there).
+import { HtmlPreviewOutput } from "../app-tools/html-preview";
+import { capabilitiesOf } from "./capabilities";
 import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
@@ -346,7 +348,14 @@ export class CodexHead implements HeadAdapter {
           break;
         case "browser": {
           const reply = (payload: unknown, success: boolean) => {
-            if (!this.closed && this.process) this.process.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: output.rpcId, result: { success, contentItems: [{ type: "inputText", text: typeof payload === "string" ? payload : JSON.stringify(payload) }] } })}\n`);
+            const contentItems = [{ type: "inputText", text: typeof payload === "string" ? payload : JSON.stringify(payload) }];
+            const image = capabilitiesOf("codex").toolResultImages && payload instanceof HtmlPreviewOutput
+              ? [{ type: "inputImage", imageUrl: `data:image/png;base64,${payload.png.toString("base64")}` }] : [];
+            if (!this.closed && this.process) {
+              this.process.child.stdin.write(`${JSON.stringify({
+                jsonrpc: "2.0", id: output.rpcId, result: { success, contentItems: [...contentItems, ...image] },
+              })}\n`);
+            }
           };
           const run = this.config.browser;
           if (!run) { reply({ error: "That tool is not available here." }, false); break; }

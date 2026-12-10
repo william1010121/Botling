@@ -91,7 +91,7 @@ export interface MessageView {
   streaming?: boolean;
   /** Historical inline charts stored on the reply. */
   chartOverlay?: ChartOverlayView | null;
-  htmlRenders?: { id: string; title: string }[];
+  htmlRenders?: { id: string; title: string; height?: number }[];
   attachments: FileView[] | null;
   replyTo: string | null;
   replyPreview: string | null;

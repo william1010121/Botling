@@ -1,3 +1,4 @@
+import { HtmlPreviewOutput } from "../../src/core/app-tools/html-preview";
 // The app tools each coordinator gets, pinned byte for byte (provider-layer plan, step 1). The goldens in
 // test/fixtures/app-tools/ are what the three engines were given before the tools came from one registry: Claude's
 // in-process MCP server, the agy bridge (its constant and what a bridge with workers lists), and Codex's dynamic tools.
@@ -21,14 +22,20 @@ afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: t
 describe("app tools, byte for byte", () => {
   it("advertises the same HTML attachment tool to every coordinator, including direct Antigravity", async () => {
     const name = "html_render";
+    const preview = "html_preview";
     for (const inventory of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) {
       expect(inventory.find(tool => tool.name === name)?.inputSchema).toMatchObject({
         required: ["requestId", "html", "title"], additionalProperties: false,
+        properties: { height: { minimum: 80, maximum: 2000 } },
+      });
+      expect(inventory.find(tool => tool.name === preview)).toMatchObject({
+        description: expect.stringContaining("728px"),
+        inputSchema: { required: ["html"], additionalProperties: false },
       });
     }
     for (const engine of ["claude", "codex", "agy"] as const) {
-      expect(workerAppTools(engine).some(tool => tool.name === name)).toBe(false);
-      expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name)).toBe(false);
+      expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
+      expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name || tool.name === preview)).toBe(false);
     }
     const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
     dirs.push(cwd);
@@ -39,9 +46,32 @@ describe("app tools, byte for byte", () => {
     const workerBridge = new AgyMcpBridge(cwd, home, undefined, undefined, undefined, undefined, undefined,
       [], undefined, async (tool, args) => ({ tool, args }), undefined, {}, [], true);
     expect(workerBridge.tools.map(tool => tool.name)).not.toContain(name);
+    expect(workerBridge.tools.map(tool => tool.name)).not.toContain(preview);
     const args = { requestId: "chart", html: "<svg></svg>", title: "Chart" };
     expect(bridge.tools.map(tool => tool.name)).toContain(name);
+    expect(bridge.tools.map(tool => tool.name)).toContain(preview);
     await expect(bridge.invoke(name, args)).resolves.toEqual({ tool: name, args });
+  });
+
+  it("returns Antigravity preview diagnostics as text without sending image bytes", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
+    dirs.push(cwd);
+    const bridge = new AgyMcpBridge(cwd, cwd, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, async () => new HtmlPreviewOutput(
+        { png: Buffer.from("PNG fixture"), contentHeight: 382, screenshotHeight: 382 },
+        { console: ["warning: labels overflow"], pageErrors: [], blockedRequests: 0 },
+      ));
+    const endpoint = await bridge.start();
+    try {
+      const response = await fetch(endpoint.url, { method: "POST", body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "html_preview", arguments: { html: "<p>Chart</p>" } },
+      }) });
+      const { result } = await response.json();
+      expect(result.content).toEqual([{ type: "text", text: expect.any(String) }]);
+      expect(JSON.parse(result.content[0].text)).toMatchObject({
+        width: 728, contentHeight: 382, console: ["warning: labels overflow"],
+      });
+    } finally { await bridge.close(); }
   });
 
   it("only coordinators can discover models, with exactly one engine parameter", () => {
@@ -103,6 +133,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("77d9cad6b7abda58bbb5415b56739c03486f237d9d85e815d2b9ffbb3ae6258e");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("f469ea5f022aeef4e844b1bc92ba20974e781e7f89f9f2f8825131fea00a0885");
   });
 });

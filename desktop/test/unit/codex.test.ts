@@ -1,3 +1,4 @@
+import { HtmlPreviewOutput } from "../../src/core/app-tools/html-preview";
 // The Codex head's protocol (agent/codex.ts), replayed with lines real `codex app-server`
 // (codex-cli 0.163.0) wrote — test/fixtures/codex-recordings.json, taken from the Swift app's
 // CodexRecordings.swift — and with app-managed worker exchanges built the same way.
@@ -47,7 +48,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch", "html_render"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch", "html_render", "html_preview"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -299,11 +300,11 @@ const note = (method: string, params: unknown) => JSON.stringify({ method, param
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
 
-it("routes HTML attachments only from the active, uninterrupted coordinator thread", async () => {
+it.each(["html_render", "html_preview"])("routes %s only from the active, uninterrupted coordinator thread", async tool => {
   const session = new CodexSession(config());
   const args = { requestId: "chart", title: "Chart", html: "<svg></svg>" };
   function render(threadId = COORD) {
-    const call = JSON.parse(toolCall("html_render", args));
+    const call = JSON.parse(toolCall(tool, args));
     call.params.threadId = threadId;
     return new Out(session.receive(JSON.stringify(call)));
   }
@@ -316,7 +317,7 @@ it("routes HTML attachments only from the active, uninterrupted coordinator thre
     ready(session);
     session.send("Plot the counts");
     session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-    expect(render().all).toContainEqual(expect.objectContaining({ kind: "browser", tool: "html_render" }));
+    expect(render().all).toContainEqual(expect.objectContaining({ kind: "browser", tool }));
     refused(render("another-thread"));
     session.interrupt();
     refused(render());
@@ -428,16 +429,17 @@ describe("Codex project workflow tools", () => {
     } finally { await session.core.close(); }
   });
 
-  function projectHead(threads: CodexThreads, sessionId: string, resume: boolean, strictResume = false) {
+  function projectHead(threads: CodexThreads, sessionId: string, resume: boolean, strictResume = false,
+    browser?: ConstructorParameters<typeof CodexHead>[0]["browser"]) {
     const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
     const stdio: ManagedProcess["child"]["stdio"] = [stdin, stdout, stderr, undefined, undefined];
     const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
-    const calls: { id: number; method: string; params: Record<string, unknown> }[] = [];
+    const calls: { id: number; method: string; params: Record<string, unknown>; result?: unknown }[] = [];
     child.stdin.on("data", data => calls.push(JSON.parse(String(data))));
     const onItem = vi.fn();
     const head = new CodexHead({
       command: process.execPath, cwd: threads.folder, threads, sessionId, resume, strictResume,
-      instructions: "Coordinate", workerInstructions: "Work", projectWorkflow: true,
+      instructions: "Coordinate", workerInstructions: "Work", projectWorkflow: true, browser,
     }, { onItem, onExit: vi.fn() }, {
       platform: process.platform, verified: true,
       spawn: () => ({
@@ -446,7 +448,7 @@ describe("Codex project workflow tools", () => {
       }),
     });
     const reply = (id: number, result: object) => child.stdout.write(JSON.stringify({ id, result }) + "\n");
-    return { head, calls, reply, onItem };
+    return { head, calls, reply, onItem, receive: (line: string) => child.stdout.write(line + "\n") };
   }
 
   it.each([
@@ -476,6 +478,31 @@ describe("Codex project workflow tools", () => {
       expect(onItem).toHaveBeenCalledWith({ kind: "init", sessionId });
       expect(calls.some(call => call.method === "thread/start")).toBe(false);
       expect(readFileSync(path, "utf8")).toBe(saved);
+    } finally { await head.terminate(); }
+  });
+
+  it("sends a native inputImage in an html_preview dynamic tool response", async () => {
+    const png = Buffer.from("PNG fixture");
+    const threads = new CodexThreads(tempDir("chart-preview-threads"));
+    const { head, calls, reply, receive } = projectHead(threads, "6a0b0000-0000-4000-8000-0000000000aa", false, false,
+      async () => new HtmlPreviewOutput(
+        { png, contentHeight: 382, screenshotHeight: 382 }, { console: [], pageErrors: [], blockedRequests: 0 },
+      ));
+    try {
+      head.start();
+      reply(calls[0]!.id, {});
+      reply(calls.find(call => call.method === "thread/start")!.id, { thread: { id: COORD } });
+      head.send("Preview the chart");
+      reply(calls.find(call => call.method === "turn/start")!.id, { turn: { id: "t1" } });
+      const request = toolCall("html_preview", { html: "<p>Chart</p>" });
+      receive(request);
+      await expect.poll(() => calls.find(call => call.id === JSON.parse(request).id)?.result).toMatchObject({
+        success: true,
+        contentItems: [
+          { type: "inputText", text: expect.stringContaining('"contentHeight":382') },
+          { type: "inputImage", imageUrl: `data:image/png;base64,${png.toString("base64")}` },
+        ],
+      });
     } finally { await head.terminate(); }
   });
 

@@ -2,6 +2,14 @@
 import { z } from "zod";
 
 export const HTML_RENDER_TOOL = "html_render";
+export const HTML_PREVIEW_TOOL = "html_preview";
+export const HTML_VISUAL_TOOLS = [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL] as const;
+export type HtmlVisualTool = typeof HTML_VISUAL_TOOLS[number];
+export const isHtmlVisualTool = (name: string): name is HtmlVisualTool =>
+  name === HTML_RENDER_TOOL || name === HTML_PREVIEW_TOOL;
+export const HTML_RENDER_WIDTH = 728;
+export const HTML_RESERVED_HEIGHT_MIN = 80;
+export const HTML_RESERVED_HEIGHT_MAX = 2000;
 export const HTML_RENDER_COMPONENT = "botling-html-render";
 export const HTML_DOCUMENT_LIMIT = 256 * 1024;
 // A single local base64 document plus its RPC headers must fit a 256 KiB frame.
@@ -17,6 +25,7 @@ export const HTML_RENDER_ID = /^[a-f0-9]{64}$/;
 export const HtmlRenderRef = z.strictObject({
   id: z.string().regex(HTML_RENDER_ID),
   title: z.string().min(1).max(HTML_TITLE_LIMIT),
+  height: z.number().int().min(HTML_RESERVED_HEIGHT_MIN).max(HTML_RESERVED_HEIGHT_MAX).optional(),
 });
 export type HtmlRenderRef = z.infer<typeof HtmlRenderRef>;
 

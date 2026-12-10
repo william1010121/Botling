@@ -11,7 +11,7 @@ import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, statSyn
 import { tmpdir, homedir } from 'node:os';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { processTreeAdapter, type ManagedProcess } from '../process/tree';
-import { HTML_RENDER_TOOL } from "../../contract/html-render";
+import { isHtmlVisualTool } from "../../contract/html-render";
 import { appTools, workerAppTools, type AppToolOptions } from '../app-tools/registry';
 import { isBotTool, type BotToolName } from '../bot-tools';
 import { shippedHelperSha } from './agy-helper-trust';
@@ -114,7 +114,7 @@ export class AgyMcpBridge {
       ? appTools('agy', appToolOptions)
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : AGY_LOCAL_TOOLS;
     const directVisualTool = !isWorker && browser && !appToolOptions.workflowPlanning && baseTools === AGY_LOCAL_TOOLS
-      ? AGY_APP_TOOLS.filter(tool => tool.name === HTML_RENDER_TOOL) : [];
+      ? AGY_APP_TOOLS.filter(tool => isHtmlVisualTool(tool.name)) : [];
     this.tools = [...baseTools, ...directVisualTool, ...tabMcpTools(extraTools, isWorker)];
     this.base = realpathSync(cwd);
     const root = statSync(this.base, {bigint:true}), profile = statSync(protectedPath, {bigint:true});

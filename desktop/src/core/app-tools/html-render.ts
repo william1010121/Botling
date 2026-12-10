@@ -8,20 +8,24 @@ import { defaultTreeAdapter, parse, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 import {
-  CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_TITLE_LIMIT, HtmlRenderRef,
+  CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, HtmlRenderRef,
   offlineDocument, offlinePolicy,
 } from "../../contract/html-render";
 import { stateFile } from "../state-file";
 
+const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
+export const HtmlPreviewArgs = z.strictObject({ html: inlineHtml });
+
 const StoredDocument = z.strictObject({ messageId: z.string(), html: z.string() }).nullable();
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
-  html: z.string().min(1).max(HTML_INPUT_LIMIT),
+  html: inlineHtml,
   title: z.string().trim().min(1).max(HTML_TITLE_LIMIT),
+  height: z.number().int().min(HTML_RESERVED_HEIGHT_MIN).max(HTML_RESERVED_HEIGHT_MAX).optional(),
 });
 
 // Ported from core-v5/src/visuals/document.ts. The generated policy and bootstrap run ahead of author markup.
-const policy = [
+export const HTML_RENDER_CSP = [
   "default-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
   "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:",
 ].join("; ");
@@ -70,6 +74,7 @@ html{scrollbar-width:none;-webkit-font-smoothing:antialiased;-webkit-text-size-a
 html::-webkit-scrollbar{display:none}
 body{margin:0;display:flow-root;font:14px var(--font);color:var(--fg)}
 svg,img,canvas{max-width:100%}
+svg{height:auto}
 svg text{font-variant-numeric:tabular-nums}
 pre,code,kbd,samp{font-family:var(--mono)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -132,7 +137,7 @@ addEventListener('DOMContentLoaded', () => {
 }, { once: true });
 `;
 
-function renderDocument(html: string): string {
+export function renderDocument(html: string): string {
   if (!html.trim() || Buffer.byteLength(JSON.stringify(html)) - 2 > HTML_INPUT_LIMIT) {
     throw new Error("Supply self-contained HTML or SVG within 48 KiB of JSON-escaped UTF-8.");
   }
@@ -142,7 +147,7 @@ function renderDocument(html: string): string {
   const [head, body] = root.childNodes.filter(defaultTreeAdapter.isElementNode);
   const markup = '<!doctype html><html><head><meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-    + `<meta http-equiv="Content-Security-Policy" content="${policy}">\n`
+    + `<meta http-equiv="Content-Security-Policy" content="${HTML_RENDER_CSP}">\n`
     + `<style>${baseStyle}</style>\n`
     + `<script>${bootstrap}</script>${head ? serialize(head) : ""}</head>`
     + `${body ? serializeOuter(body) : "<body></body>"}</html>`;
@@ -163,18 +168,18 @@ function renderFile(directory: string, id: string) {
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
   if (!args.success) throw new Error("html_render requires a requestId, title, and HTML document.");
-  const { requestId, title, html } = args.data;
+  const { requestId, title, html, height } = args.data;
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
   const document = renderDocument(html);
   const file = renderFile(directory, id);
   if (previous) {
-    if (previous.title !== title || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");
+    if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");
     return previous;
   }
   file.write({ messageId, html: document });
-  return { id, title };
+  return { id, title, ...(height === undefined ? {} : { height }) };
 }
 
 export function readHtmlRender(directory: string, messageId: string, id: string): string | null {

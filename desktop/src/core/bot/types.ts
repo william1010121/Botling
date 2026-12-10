@@ -78,6 +78,7 @@ export interface BotOptions {
   agyConfig?: ((profile: BotProfile, config: AgyConfig) => AgyConfig) | null;
   /** Trusted bundled skills location, used to rebuild a chart reader on Core recovery. */
   bundledSkillsRoot?: string;
+  htmlPreviewTheme?: () => "light" | "dark" | "system";
   /** How to run its Codex head (null: Codex is not available here). */
   codexConfig?: ((profile: BotProfile, session: SessionStartCodex) => CodexHeadConfig) | null;
   /** The instructions for this bot's head (settings may change between wakes). */

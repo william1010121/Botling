@@ -33,6 +33,8 @@ export interface EngineCapabilities {
   drawsComponents: boolean;
   /** How the app's tools reach the engine. */
   toolTransport: ToolTransport;
+  /** Native image blocks in an app tool result. */
+  toolResultImages: boolean;
   /** Changing the advertised tab inventory can keep the provider conversation. */
   toolInventoryKeepsSession: boolean;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
@@ -101,6 +103,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:48 (readClaudeQuota)
     isolatedGit: false, // isolated-git.ts is wired only in codex-types / codex-session-turns / codex-thread
     drawsComponents: true, // bot/decisions.ts:75 (only agy is filtered)
+    toolResultImages: true, // Claude SDK MCP tool results accept image blocks
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
     appWorkers: true, // always on
     workersRunIn: "own-process", // bot/workers.ts:745 (workerHost getter: claude → claudeWorkerHost)
@@ -134,6 +137,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:13 (QuotaRetriever "codex"), usage.ts codexRateLimits
     isolatedGit: true, // codex-types.ts:3, codex-session-turns.ts, codex-thread.ts
     drawsComponents: true, // bot/decisions.ts:75
+    toolResultImages: true, // codex-generated/v2/DynamicToolCallOutputContentItem.ts
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
     appWorkers: true, // always on
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), codex-head.ts:457
@@ -158,6 +162,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
+    toolResultImages: false, // ACP bridge image delivery is unverified
     toolInventoryKeepsSession: false, // Conservative pending validation of changed MCP tools on session/load.
     forkContext: false, // ACP has no session fork
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39

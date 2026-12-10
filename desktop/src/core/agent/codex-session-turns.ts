@@ -20,7 +20,7 @@ import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResul
 import { type ComponentEditorAdapter } from "./component-editor";
 import { codexWorkerTools } from "./codex-types";
 import { isProjectWorkflowTool, isWorkflowTool } from "../../contract/workflow";
-import { HTML_RENDER_TOOL } from "../../contract/html-render";
+import { isHtmlVisualTool } from "../../contract/html-render";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workflowPlanningTool } from "../app-tools/registry";
@@ -438,7 +438,6 @@ export class CodexSessionTurns {
   get workerInfos(): WorkerInfo[] {
     return this.core.listWorkers();
   }
-
   /** A follow-up for one worker (workers.ts `sendToWorker`): joined into its turn at work, else its next run. */
   sendToWorker(task: string, text: string): { result: WorkerSendResult; out: CodexOutput[] } {
     if (this.stopped) return { result: { ok: false, reason: "No such worker." }, out: [] };
@@ -507,9 +506,10 @@ export class CodexSessionTurns {
     const workflowAllowed = tool && isProjectWorkflowTool(tool) ? this.config.projectWorkflow
       : tool && isWorkflowTool(tool) ? this.config.workflow : true;
     const workflowCall = tool && (isWorkflowTool(tool) || isProjectWorkflowTool(tool));
-    if ((workflowCall || tool === HTML_RENDER_TOOL) && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
+    const htmlCall = tool !== null && isHtmlVisualTool(tool);
+    if ((workflowCall || htmlCall) && (!workflowAllowed || !this.turn?.id || params.turnId !== this.turn.id ||
       params.threadId !== this.threadId || this.turn.interruptAsked || this.stopped || this.finishing)) {
-      const error = tool === HTML_RENDER_TOOL ? "HTML attachments require the current coordinator reply." : "Workflow tools require the current coordinator turn.";
+      const error = htmlCall ? "HTML attachments require the current coordinator reply." : "Workflow tools require the current coordinator turn.";
       return [{ kind: "write", value: reply({ error }, false) }];
     }
     if (tool && isTabTool(tool)) {

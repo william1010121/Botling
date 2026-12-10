@@ -1,3 +1,4 @@
+import { HtmlPreviewOutput } from "../../src/core/app-tools/html-preview";
 // A Claude coordinator in app-worker mode (the default): the app's tools on the SDK control channel (--mcp-config "sdk"),
 // the native Agent/Task tool removed, and the PreToolUse guard that denies any Agent/Task call that still comes,
 // foreground or background.
@@ -166,9 +167,24 @@ describe("the in-process app server", () => {
     await t.answered("m1", "m2", "m3", "m4");
     expect(answer("m1").response.mcp_response).toMatchObject({ id: 0, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } });
     expect(answer("m2").response.mcp_response).toEqual({ jsonrpc: "2.0", result: {} });
-    expect(answer("m3").response.mcp_response.result.tools.map((tool: any) => tool.name)).toEqual(["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch", "html_render"]);
+    expect(answer("m3").response.mcp_response.result.tools.map((tool: any) => tool.name)).toEqual(["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch", "html_render", "html_preview"]);
     expect(JSON.parse(answer("m4").response.mcp_response.result.content[0].text)).toEqual({ accepted: true, task_id: "t-1", run: 1 });
     expect(calls).toEqual([["app_handoff", { name: "probe", instructions: "say hi" }]]);
+  });
+  it("delivers html_preview metadata and a native MCP image block", async () => {
+    const png = Buffer.from("PNG fixture");
+    const t = transport(app, async () => new HtmlPreviewOutput(
+      { png, contentHeight: 382, screenshotHeight: 382 }, { console: [], pageErrors: [], blockedRequests: 0 },
+    ));
+    t.receive({ type: "control_request", request_id: "preview", request: {
+      subtype: "mcp_message", server_name: "botling", message: {
+        id: 5, method: "tools/call", params: { name: "html_preview", arguments: { html: "<p>Chart</p>" } },
+      },
+    } });
+    await t.answered("preview");
+    const result = t.writes.find(w => w.response?.request_id === "preview").response.response.mcp_response.result;
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ contentHeight: 382, width: 728 });
+    expect(result.content[1]).toEqual({ type: "image", mimeType: "image/png", data: png.toString("base64") });
   });
   it("returns a tool's error as an MCP error result and refuses another server", async () => {
     const t = transport(app, async () => { throw new Error("Unknown task_id."); });

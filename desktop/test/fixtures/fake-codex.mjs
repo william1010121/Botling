@@ -275,6 +275,12 @@ async function coordinatorTurn(thread, turn, text) {
       say(thread, turn, JSON.stringify({ stale, first, retry, conflict }));
       return complete(thread, turn, "failed");
     }
+    const { id } = JSON.parse(first.contentItems[0].text);
+    say(thread, turn, `Before
+
+<render id="${id}"/>
+
+After`);
     return complete(thread, turn);
   }
   if (directive === "routine") {
