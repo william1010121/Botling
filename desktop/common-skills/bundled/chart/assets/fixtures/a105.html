@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>KPI 與比較列</title>
+<style>
+  .chart { max-width: 728px; margin: 0 auto; padding: 4px; font: 13px/1.45 var(--font); color: var(--fg); }
+  h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+  .prior { --series: var(--c6); }
+  .current { --series: var(--c1); }
+  .bars { padding-right: 3ch; }
+
+  /* Shared chart parts used in this sample. */
+.bt-kpi {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.bt-kpi dt { color: var(--fg-2); font-size: 12px; }
+.bt-kpi dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bt-kpi small { color: var(--fg-2); font-size: 11px; }
+
+.bt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 5px; }
+.bt-legend-item { color: var(--fg-2); font-size: 11.5px; }
+.bt-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+
+.bt-comparison-row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  border-top: 1px solid var(--grid);
+  padding: 5px 0;
+}
+.bt-comparison-label { font-weight: 650; }
+.bt-bar-track { position: relative; height: 17px; }
+.bt-bar-mark {
+  position: absolute;
+  top: 3px;
+  width: var(--length);
+  height: 12px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+.bt-bar-value {
+  position: absolute;
+  left: var(--length);
+  margin-left: 5px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-section { font-size: 13px; font-weight: 650; }
+.bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 11.5px; }
+@media (max-width: 420px) {
+  .bt-comparison-row { grid-template-columns: 1fr; }
+  .bt-kpi { padding: 7px; }
+}
+</style>
+<figure class="chart">
+  <figcaption><h2>登入問題減半，仍是本週最多的客服工單</h2></figcaption>
+  <dl class="tiles" aria-label="本週客服概況">
+    <div class="bt-kpi"><dt>準時回覆率</dt><dd>96%</dd></div>
+    <div class="bt-kpi"><dt>平均滿意度</dt><dd>4.6 <small>/ 5</small></dd></div>
+    <div class="bt-kpi"><dt>尚待處理</dt><dd>12 <small>件</small></dd></div>
+  </dl>
+  <p class="bt-legend"><strong class="bt-section">新進工單（件）</strong><span class="bt-legend-item prior"><i class="bt-legend-dot"></i>上週</span><span class="bt-legend-item current"><i class="bt-legend-dot"></i>本週</span></p>
+  <div class="bt-comparison-row">
+    <span class="bt-comparison-label">登入問題</span>
+    <div class="bars" role="img" aria-label="上週 80 件，本週 40 件">
+      <div class="bt-bar-track prior" style="--length:100%"><i class="bt-bar-mark"></i><span class="bt-bar-value">80</span></div>
+      <div class="bt-bar-track current" style="--length:50%"><i class="bt-bar-mark"></i><span class="bt-bar-value">40</span></div>
+    </div>
+  </div>
+  <div class="bt-comparison-row">
+    <span class="bt-comparison-label">帳務問題</span>
+    <div class="bars" role="img" aria-label="上週 24 件，本週 28 件">
+      <div class="bt-bar-track prior" style="--length:30%"><i class="bt-bar-mark"></i><span class="bt-bar-value">24</span></div>
+      <div class="bt-bar-track current" style="--length:35%"><i class="bt-bar-mark"></i><span class="bt-bar-value">28</span></div>
+    </div>
+  </div>
+  <div class="bt-comparison-row">
+    <span class="bt-comparison-label">功能問題</span>
+    <div class="bars" role="img" aria-label="上週 20 件，本週 18 件">
+      <div class="bt-bar-track prior" style="--length:25%"><i class="bt-bar-mark"></i><span class="bt-bar-value">20</span></div>
+      <div class="bt-bar-track current" style="--length:22.5%"><i class="bt-bar-mark"></i><span class="bt-bar-value">18</span></div>
+    </div>
+  </div>
+  <div class="bt-comparison-row">
+    <span class="bt-comparison-label">匯出問題</span>
+    <div class="bars" role="img" aria-label="上週 12 件，本週 16 件">
+      <div class="bt-bar-track prior" style="--length:15%"><i class="bt-bar-mark"></i><span class="bt-bar-value">12</span></div>
+      <div class="bt-bar-track current" style="--length:20%"><i class="bt-bar-mark"></i><span class="bt-bar-value">16</span></div>
+    </div>
+  </div>
+  <p class="bt-footnote">示意資料。依建立日期分週，合併同一問題的重複工單。</p>
+</figure>
+</html>

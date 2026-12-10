@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>工作時間軸</title>
+<style>
+  .chart { max-width: 728px; margin: 0 auto; padding: 4px; font: 13px/1.45 var(--font); color: var(--fg); }
+  h2 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
+  p { margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 5px 0 8px; color: var(--fg-2); font-size: 12px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 3px; vertical-align: -1px; }
+  .legend .event { background: var(--fg-2); width: 6px; height: 6px; vertical-align: 1px; border-radius: 50%; }
+  .idle { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--axis) 4px 5px); }
+  .row { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .label { font-weight: 650; }
+  .track, .axis { position: relative; margin: 0 17px; }
+  .track { height: 42px; }
+  .data { --series: var(--c6); }
+  .ui { --series: var(--c1); }
+  .gap, .round, .dot { position: absolute; left: var(--start); }
+  .gap { top: 3px; bottom: 3px; width: var(--span); border-radius: 4px; }
+  .round { top: 17px; width: var(--span); height: 20px; display: grid; place-items: center; border-radius: 4px;
+    box-shadow: inset -1px 0 var(--bg); background: color-mix(in srgb, var(--series) 23%, var(--bg));
+    color: var(--fg); font-size: 11px; font-weight: 650; }
+  .dot { top: 6px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--series); }
+  .axis { height: 20px; border-top: 1px solid var(--axis); font-size: 11.5px; color: var(--fg-2); }
+  .axis span { position: absolute; left: var(--start); translate: -50% 1px; font-variant-numeric: tabular-nums; }
+  .note { margin-top: 8px; color: var(--fg-2); font-size: 11.5px; }
+</style>
+<figure class="chart">
+  <figcaption>
+    <h2>資料整理等候一小時，介面驗收持續到 11:30</h2>
+    <p class="legend"><span>色塊數字代表輪次</span><span><i class="event"></i>每次 commit</span><span><i class="idle"></i>等候</span></p>
+  </figcaption>
+  <div class="row data">
+    <span class="label">資料整理</span>
+    <div class="track" role="img" aria-label="09:00 到 09:30 第一輪，等候至 10:30，第二輪到 11:00，3 次 commit">
+      <span class="gap idle" style="--start:16.667%;--span:33.333%" title="09:30–10:30 等候檔案"></span>
+      <span class="round" style="--start:0%;--span:16.667%" title="09:00–09:30">1</span>
+      <span class="round" style="--start:50%;--span:16.667%" title="10:30–11:00">2</span>
+      <i class="dot" style="--start:10%" title="09:18"></i>
+      <i class="dot" style="--start:55.556%" title="10:40"></i>
+      <i class="dot" style="--start:66.667%" title="11:00"></i>
+    </div>
+  </div>
+  <div class="row ui">
+    <span class="label">介面驗收</span>
+    <div class="track" role="img" aria-label="10:00 到 11:30 共三輪，每輪 30 分鐘，4 次 commit">
+      <span class="round" style="--start:33.333%;--span:16.667%" title="10:00–10:30">1</span>
+      <span class="round" style="--start:50%;--span:16.667%" title="10:30–11:00">2</span>
+      <span class="round" style="--start:66.667%;--span:16.667%" title="11:00–11:30">3</span>
+      <i class="dot" style="--start:43.333%" title="10:18"></i>
+      <i class="dot" style="--start:60%" title="10:48"></i>
+      <i class="dot" style="--start:75%" title="11:15"></i>
+      <i class="dot" style="--start:83.333%" title="11:30"></i>
+    </div>
+  </div>
+  <div class="row" aria-hidden="true">
+    <span></span>
+    <div class="axis">
+      <span style="--start:0%">09:00</span><span style="--start:33.333%">10:00</span>
+      <span style="--start:66.667%">11:00</span><span style="--start:100%">12:00</span>
+    </div>
+  </div>
+  <p class="note">示意資料。時間採 UTC+8，等候從已知工時扣除。</p>
+</figure>
+</html>

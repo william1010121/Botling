@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>倍數點圖</title>
+<style>
+  .chart { max-width: 728px; margin: 0 auto; padding: 4px; font: 13px/1.45 var(--font); color: var(--fg); }
+  h2 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
+  p { margin: 0; }
+  .sub, .note { color: var(--fg-2); font-size: 11.5px; }
+  .sub { margin-bottom: 7px; }
+  .row { display: grid; grid-template-columns: 117px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+  .label, .ratio { font-weight: 650; }
+  .label small { display: block; font-size: 11px; color: var(--fg-2); font-weight: 400; }
+  .ratio { text-align: right; white-space: nowrap; }
+  .plot, .axis { position: relative; margin: 0 11px; }
+  .plot { height: 38px; }
+  .plot::before { content: ""; position: absolute; left: 50%; height: 100%; border-left: 1px solid var(--fg-2); }
+  .plot::after { content: ""; position: absolute; top: 50%; width: 100%; border-top: 1px solid var(--grid); }
+  .dot { position: absolute; z-index: 1; left: var(--point); top: 50%; translate: -50% -50%; border-radius: 50%;
+    width: 9px; height: 9px; background: var(--c1); box-shadow: 0 0 0 2px var(--bg); }
+  .axis { height: 21px; border-top: 1px solid var(--axis); color: var(--fg-2); font-size: 11px; }
+  .axis span { position: absolute; left: var(--point); translate: -50% 2px; white-space: nowrap; }
+  .axis .base { color: var(--fg); font-weight: 650; }
+  .note { margin-top: 8px; }
+  @media (max-width: 420px) {
+    .row { grid-template-columns: 102px minmax(0, 1fr) 39px; gap: 5px; }
+  }
+</style>
+<figure class="chart">
+  <figcaption>
+    <h2>新版建置時間減半，吞吐量翻倍</h2>
+    <p class="sub">新版 ÷ 舊版。對數軸以 1× 為基準。</p>
+  </figcaption>
+  <div class="row">
+    <span class="label">建置時間<small>50 → 25 秒</small></span>
+    <div class="plot"><i class="dot" style="--point:25%"></i></div><span class="ratio">0.5×</span>
+  </div>
+  <div class="row">
+    <span class="label">資源包大小<small>200 → 150 MB</small></span>
+    <div class="plot"><i class="dot" style="--point:39.624%"></i></div><span class="ratio">0.75×</span>
+  </div>
+  <div class="row">
+    <span class="label">記憶體<small>512 → 512 MiB</small></span>
+    <div class="plot"><i class="dot" style="--point:50%"></i></div><span class="ratio">1×</span>
+  </div>
+  <div class="row">
+    <span class="label">吞吐量<small>80 → 160 件／秒</small></span>
+    <div class="plot"><i class="dot" style="--point:75%"></i></div><span class="ratio">2×</span>
+  </div>
+  <div class="row" aria-hidden="true">
+    <span></span>
+    <div class="axis">
+      <span style="--point:0%">0.25×</span><span style="--point:25%">0.5×</span>
+      <span class="base" style="--point:50%">1×</span><span style="--point:75%">2×</span><span style="--point:100%">4×</span>
+    </div>
+  </div>
+  <p class="note">示意資料。比較相同機器與測試負載下的舊版與新版。</p>
+</figure>
+</html>

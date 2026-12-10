@@ -36,7 +36,7 @@ async function prompt(id, items) {
     const [, toolName, key, prefix] = grant;
     const args = (selection) => ({ [key]: prefix + selection });
     const permission = await approval(toolName, args("recipe:a102"));
-    const invalidPermission = await approval(toolName, args("recipe:a103"));
+    const invalidPermission = await approval(toolName, args("recipe:a107"));
     const wrappedPermission = await approval(toolName, { arguments: args("recipe:a102") });
     const conflictingPermission = await approval(toolName, { ...args("recipe:a103"), arguments: args("recipe:a102") });
     const alias = { filePath: prefix + "recipe:a102" };
@@ -49,9 +49,15 @@ async function prompt(id, items) {
     const recipe = await tool(toolName, args("recipe:a102"));
     const figure = await tool(toolName, args("fixture:a102"));
     const variant = await tool(toolName, args("fixture:a102:atlas"));
+    if (/^\/chart a103 /m.test(text)) {
+      const samples = ["a103", "a104", "a105", "a106"].flatMap(id => [`recipe:${id}`, `fixture:${id}`]);
+      for (const kind of [...samples, "catalogue:index", "kit:css"]) {
+        record({ type: "html-sample", kind, result: await tool(toolName, args(kind)) });
+      }
+    }
     const stale = previous && await tool(previous.toolName, previous.args);
     const invalid = await Promise.all([
-      tool(toolName, args("recipe:a103")),
+      tool(toolName, args("recipe:a107")),
       tool(toolName, args("recipe:a102:geometry")),
       tool(toolName, args("fixture:a102:chat-compact")),
       tool(toolName, args("fixture:a102:../../arbitrary")),

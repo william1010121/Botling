@@ -1,0 +1,63 @@
+/* Optional chart parts. Copy the rules you use into the attachment's <style>. */
+.bt-kpi {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.bt-kpi dt { color: var(--fg-2); font-size: 12px; }
+.bt-kpi dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bt-kpi small { color: var(--fg-2); font-size: 11px; }
+
+.bt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 5px; }
+.bt-legend-item { color: var(--fg-2); font-size: 11.5px; }
+.bt-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+
+.bt-comparison-row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  border-top: 1px solid var(--grid);
+  padding: 5px 0;
+}
+.bt-comparison-label { font-weight: 650; }
+.bt-bar-track { position: relative; height: 17px; }
+.bt-bar-mark {
+  position: absolute;
+  top: 3px;
+  width: var(--length);
+  height: 12px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+.bt-bar-value {
+  position: absolute;
+  left: var(--length);
+  margin-left: 5px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-section { font-size: 13px; font-weight: 650; }
+.bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 11.5px; }
+.bt-badge {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: 11px;
+}
+
+@media (max-width: 420px) {
+  .bt-comparison-row { grid-template-columns: 1fr; }
+  .bt-kpi { padding: 7px; }
+}

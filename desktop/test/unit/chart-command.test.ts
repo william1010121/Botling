@@ -23,9 +23,12 @@ vi.mock("../../src/core/agent/agy-mcp", async (actual) => ({
 const source = join(desktop, "common-skills", "bundled", "chart");
 const built = join(desktop, "out", "common-skills", "bundled", "chart");
 const index = readFileSync(join(source, "SKILL.md"), "utf8");
+const catalogue = readFileSync(join(source, "references", "index.md"), "utf8");
+const kit = readFileSync(join(source, "assets", "chart.css"), "utf8");
 const recipe = readFileSync(join(source, "references", "a102.md"), "utf8");
 const figure = readFileSync(join(source, "assets", "fixtures", "a102.json"), "utf8");
 const atlas = readFileSync(join(source, "assets", "fixtures", "a102-atlas.json"), "utf8");
+const htmlIds = ["a103", "a104", "a105", "a106"];
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC";
 const cores: Core[] = [];
 const roots: string[] = [];
@@ -125,7 +128,6 @@ function harness(agyMode?: "direct" | "workers" | "planner", copiedResources = f
 function exactIndex(text: string | undefined, request: string) {
   expect(text?.split(index)).toHaveLength(2);
   expect(text?.indexOf(index)).toBeLessThan(text?.lastIndexOf(request) ?? -1);
-  expect(new Set(text?.match(/references\/a\d{3}\.md/g)).size).toBe(102);
   expect(text).not.toContain(recipe);
   expect(text).not.toContain(figure);
 }
@@ -142,6 +144,7 @@ it.each(["claude", "codex"] as const)("delivers /chart on %s's wire, without alt
   await h.say(request, { replyTo: earlier?.id, to: engine });
   const input = h.readings().find(row => row.text?.includes(request) && (engine === "claude" || row.kind === "turn"));
   exactIndex(input?.text, request);
+  expect(input?.text).not.toContain(catalogue);
   expect(input?.text).toContain("Replying to what I said earlier");
   expect(input?.text).toContain("chart-input");
   const snapshot = await h.call({ type: "chat.snapshot", botId: MAIN });
@@ -168,13 +171,14 @@ it.each(["claude", "codex"] as const)("delivers /chart on %s's wire, without alt
   await h.say("/chart");
   const bare = h.readings().findLast(row => row.text?.includes("Keep the groups and IDs."));
   exactIndex(bare?.text, "/chart");
+  expect(bare?.text).toContain(catalogue);
 });
 
 it.each(["direct", "workers", "planner"] as const)("uses only the scoped existing MCP reader in AGY %s", async mode => {
   const h = harness(mode);
   await h.call({ type: "heads.set", botId: MAIN, engines: ["agy"] });
   await h.call({ type: "files.data", botId: MAIN, name: "chart-input.png", base64: png });
-  const request = "/chart a102 chart scoped CHART-HOLD";
+  const request = "/chart a103 chart scoped CHART-HOLD";
   const first = await h.send(request, { to: "agy" });
   const firstCalls = await until(() => h.readings().find(row => row.type === "calls"), { what: "the child's scoped MCP calls" });
   const toolName = mode === "direct" ? "read_file" : "app_component_usage";
@@ -184,6 +188,21 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
     figure: { isError: false, content: [{ text: figure }] },
     variant: { isError: false, content: [{ text: atlas }] },
   });
+  const htmlSamples = h.readings().filter(row => row.type === "html-sample");
+  expect(htmlSamples).toHaveLength(2 * htmlIds.length + 2);
+  expect(htmlSamples.find(row => row.kind === "catalogue:index")?.result).toMatchObject({
+    isError: false, content: [{ text: catalogue }],
+  });
+  expect(htmlSamples.find(row => row.kind === "kit:css")?.result).toMatchObject({
+    isError: false, content: [{ text: kit }],
+  });
+  for (const id of htmlIds) {
+    for (const [kind, path] of [["recipe", `references/${id}.md`], ["fixture", `assets/fixtures/${id}.html`]]) {
+      expect(htmlSamples.find(row => row.kind === `${kind}:${id}`)?.result).toMatchObject({
+        isError: false, content: [{ text: readFileSync(join(source, path), "utf8") }],
+      });
+    }
+  }
   if (mode === "direct") expect(firstCalls).toMatchObject({
     aliasPermission: "allow", wrappedAliasPermission: "allow", aliasConflictPermission: "deny",
     aliasResult: { isError: false, content: [{ text: recipe }] },

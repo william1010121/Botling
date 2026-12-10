@@ -12,13 +12,22 @@ const variants = new Map([
   ["a074", ["chat-compact"]], ["a093", ["chat-compact"]], ["a100", ["chat-compact"]],
   ["a102", ["atlas", "binary"]],
 ]);
-const files = new Map<string, string[]>();
+const htmlSamples = ["a103", "a104", "a105", "a106"];
+const catalogue = ["references", "index.md"];
+const files = new Map<string, string[]>([
+  ["catalogue:index", catalogue],
+  ["kit:css", ["assets", "chart.css"]],
+]);
 for (const id of ids) {
   files.set(`recipe:${id}`, ["references", `${id}.md`]);
   files.set(`fixture:${id}`, ["assets", "fixtures", `${id}.json`]);
   for (const variant of variants.get(id) ?? []) {
     files.set(`fixture:${id}:${variant}`, ["assets", "fixtures", `${id}-${variant}.json`]);
   }
+}
+for (const id of htmlSamples) {
+  files.set(`recipe:${id}`, ["references", `${id}.md`]);
+  files.set(`fixture:${id}`, ["assets", "fixtures", `${id}.html`]);
 }
 for (const id of ["a043", "a046", "a053", "a058", "a075", "a088", "a092", "a093", "a096"]) {
   files.set(`recipe:${id}:geometry`, ["references", "matrix-geometry.md"]);
@@ -45,25 +54,26 @@ export function chartRequest(root: string | undefined, original: string, words: 
 export function chartForKind(root: string | undefined, kind: ChartKind): { note: string; chart: ChartTurn } {
   const available = "The bundled chart skill is missing or unreadable.";
   if (!root) throw new ContractError("not_found", available);
-  let folder: string, index: string;
+  const bare = kind === "index";
+  let folder: string, index: string, catalogueText = "";
   try {
     // The build's resource directory is the anchor. Every component below it must be a real entry.
     const anchor = realpathSync.native(dirname(dirname(root)));
     folder = join(anchor, "common-skills", "bundled", "chart");
     index = readBundledFile(join(folder, "SKILL.md"));
     if (!index.trim()) throw new Error(available);
+    if (bare) catalogueText = readBundledFile(join(folder, ...catalogue));
   } catch {
     throw new ContractError("not_found", available);
   }
-  const bare = kind === "index";
   const instruction = bare
     ? "List the chart types from this index in chat. Keep the groups and IDs."
     : [
-      `Select one chart ID and read its recipe and applicable fixture under the mounted application skill ${JSON.stringify(folder)}.`,
+      `For a chart, select one chart ID and read its recipe and applicable fixture under the mounted application skill ${JSON.stringify(folder)}.`,
       "Resolve the index and recipe links against that skill. Follow an engine-specific chart reading instruction if supplied.",
     ].join(" ");
   const note = `${appNote(`Bundled chart skill. ${instruction}`)}\n\n${index}`;
-  if (bare) return { note, chart: "index" };
+  if (bare) return { note: `${note}\n\n${catalogueText}`, chart: "index" };
   return {
     note,
     chart: { has: (selection) => files.has(selection), read(selection) {
@@ -98,7 +108,8 @@ function readBundledFile(path: string): string {
 export function chartMcpNote(tool: string, key: string, prefix: string): string {
   return appNote([
     `For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
-    `Replace <ID> with your chosen ID. Read its example using "${prefix}fixture:<ID>".`,
+    `Replace <ID> with your chosen ID. Read its HTML or JSON example using "${prefix}fixture:<ID>".`,
+    `Read the recipe catalogue with "${prefix}catalogue:index" and the optional CSS kit with "${prefix}kit:css".`,
     'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
     'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
   ].join(" "));
