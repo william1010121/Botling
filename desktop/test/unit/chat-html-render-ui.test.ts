@@ -188,8 +188,11 @@ it.each([
 });
 
 function reply(text: string, htmlRenders: MessageView["htmlRenders"] = [ref]) {
-  return botBody({ id: "placement", role: "bot", text, stamp: null, avatar: null,
-    choices: null, chosen: null, answer: null, htmlRenders }, {}, "bot");
+  return botBody({
+    id: "placement", role: "bot", text, stamp: null, avatar: null,
+    choices: null, chosen: null, answer: null, open: false, htmlRenders,
+    attachments: null, replyTo: null, replyPreview: null, openable: false,
+  }, {}, "bot");
 }
 
 const tag = (id = ref.id) => `<render id="${id}"/>`;
@@ -213,11 +216,11 @@ it("drops unknown, foreign, malformed and repeated IDs without drawing extra car
 });
 
 it.each([
-  marker => `\`\`\`html\n${marker}\n\`\`\``,
-  marker => `    ${marker}`,
-  marker => `> ${marker}`,
-  marker => `> Quoted paragraph\n${marker}`,
-  marker => `~~~\n${marker}`,
+  (marker: string) => `\`\`\`html\n${marker}\n\`\`\``,
+  (marker: string) => `    ${marker}`,
+  (marker: string) => `> ${marker}`,
+  (marker: string) => `> Quoted paragraph\n${marker}`,
+  (marker: string) => `~~~\n${marker}`,
 ])("treats markers in quoted or code text as literal text", wrap => {
   const bubble = reply(wrap(tag()));
   expect(bubble.firstElementChild?.matches(".chat-html-render")).toBe(true);
