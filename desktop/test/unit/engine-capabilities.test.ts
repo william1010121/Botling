@@ -98,6 +98,7 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
 // changes which engine gets which behavior.
 describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons outside core/bot", () => {
   const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
+    "toolResultImages (head.ts, codex-head.ts)": { member: (e) => ENGINE_CAPABILITIES[e].toolResultImages, was: (e) => e === "claude" || e === "codex" },
     "artifactTool (prompt-arch/context.ts publishing)": { member: (e) => ENGINE_CAPABILITIES[e].artifactTool, was: (e) => !(e === "codex" || e === "agy") },
     "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
     "singleActionApprovals (bot/context.ts)": { member: (e) => ENGINE_CAPABILITIES[e].singleActionApprovals, was: (e) => e === "agy" },
