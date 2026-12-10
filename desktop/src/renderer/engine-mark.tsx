@@ -1,7 +1,7 @@
 import type { BotView } from "../contract";
 
-// The engines' marks, the same shapes as Web/src/engine-icons.ts (24-grid). The colour comes from the page's tokens
-// (--claude, --codex, --purple); the engine's name is the tooltip (UI-01: a logo, never "Cl / Cx / Ag").
+// The engines' marks use the same 24-grid shapes as Web/src/engine-icons.ts and inherit the surrounding text color.
+// Callers supply the engine name for the tooltip (UI-01).
 type Engine = BotView["heads"][number];
 export const engineNames: Record<Engine, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
 
