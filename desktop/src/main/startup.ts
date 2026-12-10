@@ -1,5 +1,6 @@
 import type { BrowserWindowConstructorOptions, Session, WebContents } from "electron";
 import type { PermissionAsk } from "./permissions";
+import { readInitialAppTheme } from "./app-theme";
 
 type OwnedContents = (contents: WebContents | null | undefined) => boolean;
 type PermissionAllowed = (request: PermissionAsk) => boolean;
@@ -40,6 +41,7 @@ interface AppSetup {
   hardenSession: (target: Session) => void;
   serveApp: () => void;
   startShot: (() => void) | undefined;
+  serverDataDir: string | undefined;
 }
 
 interface ShellSetup {
@@ -47,7 +49,6 @@ interface ShellSetup {
   registerActivate: () => void;
   markCoreStart: () => void;
   core: { start(): void };
-  applySavedSettings: () => void;
   createWindow: () => void;
   scheduleReleaseChecks: () => void;
 }
@@ -62,23 +63,20 @@ type StartupStep<T> =
   | { kind: "run" | "stop"; run: () => void }
   | { kind: "trace"; trace: TraceSetup<T> };
 
-function prepareApp({ markReady, applyMenu, nativeTheme, paintBackgrounds, session, hardenSession, serveApp }: AppSetup) {
+function prepareApp({ markReady, applyMenu, nativeTheme, paintBackgrounds, session, hardenSession, serveApp, serverDataDir }: AppSetup) {
   markReady();
   applyMenu();
-  // The saved appearance arrives after the core starts. Until then pages and frames follow the dark default.
-  nativeTheme.themeSource = "dark";
+  nativeTheme.themeSource = serverDataDir === undefined ? "dark" : readInitialAppTheme(serverDataDir);
   // Windows and native chat views repaint together. Browser tab views keep their own white background.
   nativeTheme.on("updated", paintBackgrounds);
   hardenSession(session.defaultSession);
   serveApp();
 }
 
-function openShell({ registerActivate, markCoreStart, core, applySavedSettings, createWindow }: ShellSetup) {
+function openShell({ registerActivate, markCoreStart, core, createWindow }: ShellSetup) {
   registerActivate();
   markCoreStart();
   core.start();
-  // Saved settings can only be read after the core starts.
-  applySavedSettings();
   createWindow();
 }
 

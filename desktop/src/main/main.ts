@@ -123,12 +123,19 @@ function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
   if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
-/**
- * The saved shortcuts, report look and app look, once the core is started (it cannot answer before): the menu starts on
- * the defaults and the app dark, and both follow the saved settings here (and on every change, `settings.updated`).
- */
+let settingsRevision = 0;
+function applyShellSettings(settings: ResultOf<"settings.get">) {
+  applyMenu(settings.shortcuts);
+  reportTheme = settings.reportTheme ?? "dark";
+  applyAppTheme(settings.appTheme);
+}
+
+/** Reconcile the first-paint look and shortcuts with the daemon when it can answer. */
 function applySavedSettings() {
-  void core.call({ type: "settings.get" }).then(settings => { applyMenu((settings as { shortcuts?: unknown }).shortcuts); reportTheme = (settings as { reportTheme?: ReportTheme }).reportTheme ?? "dark"; applyAppTheme((settings as { appTheme?: AppTheme }).appTheme); }, (error) => note(`Saved settings not applied: ${String(error)}`));
+  const revision = ++settingsRevision;
+  void core.call({ type: "settings.get" }).then(settings => {
+    if (revision === settingsRevision) applyShellSettings(settings);
+  }, (error) => note(`Saved settings not applied: ${String(error)}`));
 }
 /** Whether the app is drawn dark now (the setting, or the system's look for "system"). */
 function appDark(): boolean { return nativeTheme.shouldUseDarkColors; }
@@ -196,7 +203,10 @@ function applyMenu(overrides: unknown) {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, { reloadChat: reloadNativeEditor }, bindings, menuSuspended)));
 }
 function onCoreEvent(event: EventEnvelope): void {
-  if (event.event.type === 'settings.updated') { applyMenu(event.event.settings.shortcuts); reportTheme = event.event.settings.reportTheme; applyAppTheme(event.event.settings.appTheme); }
+  if (event.event.type === "settings.updated") {
+    settingsRevision += 1;
+    applyShellSettings(event.event.settings);
+  }
   broadcast(event);
 }
 const core = new CoreClient({
@@ -205,6 +215,7 @@ const core = new CoreClient({
   ledgerFile: join(dataDir, "core", "children.json"),
   env: coreEnvironment(),
   onEvent: onCoreEvent,
+  onAttached: applySavedSettings,
   audit: (entry) => {
     if (entry.startsWith("perf adapter.snap ")) switchTiming.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
     else note(entry);
@@ -707,13 +718,13 @@ app.whenReady().then(runStartup(startupPlan(
     hardenSession,
     serveApp,
     startShot: shotMode ? startShot : undefined,
+    serverDataDir: shotMode ? undefined : core.paths.serverDir,
   },
   {
     markRecovered: () => startup.mark("recovery.done"),
     registerActivate: () => { app.on("activate", () => { if (!mainWindow) createWindow(); }); },
     markCoreStart: () => startup.mark("core.start"),
     core,
-    applySavedSettings,
     createWindow,
     scheduleReleaseChecks: () => {
       checkForRelease();

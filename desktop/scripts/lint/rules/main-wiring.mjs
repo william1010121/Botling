@@ -73,16 +73,13 @@ export default {
       const ready = text.indexOf("app.whenReady()");
       if (hidden === -1 || ready === -1 || hidden > ready) fail("hidden-app-first", M, 1, "configureHiddenApp(app) must run before app.whenReady()");
 
-      // Saved settings are read only after the core is started: asked before core.start() the core cannot answer.
+      // The saved settings request must run from the attachment callback, when the core can answer.
       const readyAt = text.indexOf("app.whenReady().then(");
-      if (!/app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(text) || /settings\.get"|applySavedSettings\(\)/.test(text.slice(readyAt))) fail("settings-after-core-start", M, 1, "the ready handler must leave reading settings to the startup plan");
-      const start = startupText.indexOf("core.start();");
-      const reads = [...startupText.matchAll(/settings\.get"|applySavedSettings\(\)/g)];
-      if (start === -1 || reads.length === 0) fail("settings-after-core-start", STARTUP, 1, "the startup plan must start the core and apply saved settings");
-      for (const m of reads) if (start !== -1 && m.index < start) fail("settings-after-core-start", STARTUP, lineOf(startupText, m.index), "settings.get / applySavedSettings() before core.start(): the core cannot answer yet");
       const saved = text.indexOf("function applySavedSettings");
       const savedBody = saved === -1 ? "" : text.slice(saved, matching(text, text.indexOf("{", saved)) + 1);
-      if (!savedBody.includes('type: "settings.get"') || !savedBody.includes("applyAppTheme(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'applySavedSettings must send { type: "settings.get" } and call applyAppTheme(');
+      if (!/app\.whenReady\(\)\.then\(runStartup\(startupPlan\(/.test(text) || /settings\.get"|applySavedSettings\(\)/.test(text.slice(readyAt))) fail("settings-after-core-start", M, 1, "the ready handler must leave the settings request to the attachment callback");
+      if (!/\bonAttached:\s*applySavedSettings\b/.test(text) || !savedBody.includes('type: "settings.get"') || !savedBody.includes("applyShellSettings(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'the attachment callback must send { type: "settings.get" } and apply the shell settings');
+      if (!startupText.includes("core.start();")) fail("settings-after-core-start", STARTUP, 1, "the startup plan must start the core");
 
       checkStartupWiring(main, fail);
 

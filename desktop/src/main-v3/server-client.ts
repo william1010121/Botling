@@ -23,6 +23,8 @@ export interface CoreClientOptions {
   script: string;
   env: Record<string, string>;
   onEvent: (event: EventEnvelope) => void;
+  /** The server can answer requests after the handshake, including on reattach. */
+  onAttached?: () => void;
   audit: (entry: string) => void;
   /** Startup milestones: "core.spawn" (the process is up) and "core.ready" (its first message). Each call may repeat. */
   milestone?: (name: "core.spawn" | "core.ready") => void;
@@ -274,6 +276,7 @@ export class ServerClient {
         welcomed = event.status.attached;
         if (firstWelcome) this.options.milestone?.("core.ready");
       }
+      if (event.type === "attached" && event.attached) this.options.onAttached?.();
       if (event.type === "message") {
         runSync(Effect.forkIn(this.onServerMessage(event.message), scope, { startImmediately: true }));
       }
