@@ -354,10 +354,9 @@ export function asked<T extends z.ZodTypeAny>(this: HostEventsHost, schema: T, p
   return { plugin, data: parsed.data };
 }
 
-/** The cards a chat shows and their commands are for the plugins that ship with Botling and say so (`cards` in package.json). */
+/** The cards a chat shows and their commands need `cards` in package.json. */
 export function cardsAllowed(this: HostEventsHost, plugin: InstalledPlugin) {
   this.needs(plugin, CARDS_ACCESS.permission, CARDS_ACCESS.what);
-  if (CARDS_ACCESS.shipped !== undefined && !this.shipped(plugin.manifest.name)) throw new Error(CARDS_ACCESS.shipped);
 }
 
 /** A bot's note (`notes.*`): the core alone says where it is; a plugin never names a path. */

@@ -481,7 +481,8 @@
       "installedFrom": null,
       "builtIn": true,
       "permissions": [
-        "exec"
+        "exec",
+        "files"
       ],
       "parts": [
         "web",
@@ -527,7 +528,8 @@
       "installedFrom": null,
       "builtIn": true,
       "permissions": [
-        "bots"
+        "bots",
+        "exec"
       ],
       "parts": [
         "web",

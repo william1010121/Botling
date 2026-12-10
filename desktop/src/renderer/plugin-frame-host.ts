@@ -1,10 +1,11 @@
 // What the app page answers for a plugin's frame (frame-broker.ts `PluginFrameHost`), for any frame that
 // shows a plugin's web part (a panel; later its main-area views): its calls and commands go to its own
 // plugin in the core, and two things the page does itself (plugin-extraction.md W4):
-// - `ccb.tile`: a component of the library drawn as a Board tile (read only, as a whiteboard picture is) on
+// - `ccb.tile`: a component of the library drawn as a Board tile on
 //   a card page main serves once (`card.page`, botling-card://page/<token>); the frame may frame that page
 //   (PANEL_CSP lets it) and nothing else.
 // - `ccb.card`: a component drawn as in a chat reply (the Note tab's cards), on a card page main serves once.
+//   Both use the component runtime's messages to the plugin frame. Answer needs "bots", save needs "files".
 // - `ccb.snapshot`: a picture of a part of the frame that asks (clipped to it and to the window), taken by main
 //   (`plugins.noteSnapshot`) and kept in the bot's note-assets.
 // - `ccb.requestApproval`: the core says what the bot's command and folder are (`plugins.approvalAsk`); the
@@ -39,6 +40,11 @@ export function pluginFrameHost({ client, components, bots, ask }: PluginFrameHo
     const error = failure as { error?: { message?: unknown }; message?: unknown } | null;
     throw new Error(String(error?.error?.message ?? error?.message ?? failure));
   };
+  async function cardPermissions(name: string) {
+    const view = await client.request({ type: "plugins.list" }).catch(() => null);
+    const row = view?.plugins?.find((plugin) => plugin.name === name && plugin.enabled === true && plugin.failure === null);
+    return { answer: row?.permissions?.includes("bots") === true, save: row?.permissions?.includes("files") === true };
+  }
   return {
     call: (name, method, params) => client.request({ type: "plugins.call", name, method, params, from: "frame" }, undefined, { plugin: name }).then((answer) => answer.result, failed),
     command: (name, id, args) => client.request({ type: "plugins.command", id, from: "frame", name, ...(args?.length ? { args } : {}) }, undefined, { plugin: name }),
@@ -50,8 +56,10 @@ export function pluginFrameHost({ client, components, bots, ask }: PluginFrameHo
       if (json.length > TILE_DATA_MAX) throw new Error("The tile's data is too big.");
       // The pictures its data names are the core's to find (the bot's folder): a tile never reads a path itself.
       const { images } = await client.request({ type: "plugins.tileImages", name: plugin, botId, data: json }, undefined, { plugin }).catch(failed);
-      const { componentPage } = await import("../../../Web/src/components");
-      const page = componentPage(info.template, json, images, size, "board", true, false, true); // reportReady: a new picture behind the shown one waits for the page to say it is ready
+      const { componentPage } = await import("../../../Web/src/component-page");
+      const actions = await cardPermissions(plugin);
+      // A replacement tile waits for its page to say it is ready.
+      const page = componentPage(info.template, json, images, size, "board", true, actions.save, true, actions.answer);
       return (await client.request({ type: "card.page", html: page }, undefined, { plugin })).url;
     },
     async card(plugin, { component, data, botId }) {
@@ -61,9 +69,11 @@ export function pluginFrameHost({ client, components, bots, ask }: PluginFrameHo
       const json = JSON.stringify(data ?? null);
       if (json.length > TILE_DATA_MAX) throw new Error("The card's data is too big.");
       const { images } = await client.request({ type: "plugins.tileImages", name: plugin, botId, data: json }, undefined, { plugin }).catch(failed);
-      const { componentPage, chatSize } = await import("../../../Web/src/components");
-      // As in a chat reply (chatSize reads only its sizes): at its widest size, its height its content's; it can neither answer nor save there.
-      const page = componentPage(info.template, json, images, chatSize({ sizes: info.sizes } as ComponentInfo), "chat", false, false, true); // reportReady: a new card page behind the shown one waits for the page to say it is ready
+      const { componentPage, chatSize } = await import("../../../Web/src/component-page");
+      const actions = await cardPermissions(plugin);
+      // As in a chat reply: the component's widest size with its content's height.
+      const size = chatSize({ sizes: info.sizes } as ComponentInfo);
+      const page = componentPage(info.template, json, images, size, "chat", false, actions.save, true, actions.answer);
       return (await client.request({ type: "card.page", html: page }, undefined, { plugin })).url;
     },
     async snapshot(plugin, frame, { botId, rect }) {

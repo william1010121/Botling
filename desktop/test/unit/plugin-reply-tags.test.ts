@@ -464,7 +464,7 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
 
   it("approvals: a plugin checks; its frame's ask shows the core's command and folder; only Allow on the sheet approves", async () => {
     const dir = tempDir("plugin-approvals");
-    plugin(dir, "botling.whiteboard", {});
+    plugin(dir, "botling.whiteboard", { permissions: ["exec"] });
     const { plugins, ask, approved } = await setup(dir);
     expect(await ask("approvals.check", { plugin: "botling.whiteboard", bot: "B1", command: "git log" })).toEqual({ folder: "/p/site", approved: false });
     await expect(ask("approvals.check", { plugin: "botling.whiteboard", bot: "B9", command: "git log" })).rejects.toThrow("No such bot.");

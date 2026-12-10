@@ -14,7 +14,8 @@
     "requires": { "services": [] },
     "uses": { "services": [] },
     "permissions": [
-      "exec"
+      "exec",
+      "files"
     ],
     "web": "ui.js",
     "host": "main.js",

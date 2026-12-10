@@ -22,7 +22,7 @@ export interface BotlingApi {
 
   bots: {
     list(): Promise<BotInfo[]>;
-    /** A bot's working folder (absolute; null: no such bot). The main bot's too. Needs "exec": what runs there is the plugin's own doing. */
+    /** A bot's working folder (absolute; null: no such bot). The main bot's too. Needs "files". */
     folder(botId: string): Promise<string | null>;
     /**
      * A message to a bot. By default it shows as sent by this plugin; `as: "user"` sends it as the
@@ -108,7 +108,7 @@ export interface BotlingApi {
   /** The plugins and who depends on whom (read only, any plugin). */
   plugins: PluginsApi;
   sessions: SessionsApi;
-  /** The components a chat shows and their commands; needs the "cards" permission, built-in plugins only. */
+  /** The components a chat shows and their commands; needs the "cards" permission. */
   cards: CardsApi;
   /** The app around Botling; needs the "app" permission, built-in plugins only. */
   app: AppApi;
@@ -116,6 +116,7 @@ export interface BotlingApi {
   studio: StudioApi;
   /** The tags this plugin declared in its manifest (`replyTags`), from bots' replies. */
   replyTags: { on(tag: string, fn: (tag: ReplyTag) => void): Dispose };
+  /** Check and run commands the user approves for a bot. Needs "exec". */
   approvals: {
     /**
      * Whether the user allowed `command` to run in the bot's folder (approved-commands.json, as cards' commands).
@@ -189,7 +190,7 @@ export interface BotlingApi {
     decorate(botId: string, decorations: MessageDecoration[]): Promise<void>;
     /**
      * What this plugin's web part draws the chat from, in place of what it kept there before (null clears; 1 MB at most): the chat
-     * page gets it with the chat's state (`state.pluginData[<plugin>]`), on the phone too. Built-in plugins only (`cards`).
+     * page gets it with the chat's state (`state.pluginData[<plugin>]`), on the phone too. Needs "cards".
      */
     setData(botId: string, data: JSONValue | null): Promise<void>;
   };

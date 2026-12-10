@@ -1,6 +1,6 @@
 // Arch-review card P2: the plugin host API's method table (src/contract/plugin-api-table.ts), part 1 = the `cards.*` area.
 // The table row is what `requests.ts` checks and routes a request by, and what the host client (Web/host/src/api.ts) takes names and
-// types from. This file pins (1) the permission/shipped gate of every row as strictly as before, with a refused call for each guard
+// types from. This file pins (1) the permission gate of every row, with a refused call for each guard
 // (a guard taken out must fail a test: CS-03, CS-12), (2) bad params and unknown methods are refused before the world is touched,
 // (3) the declared result schemas accept what the handlers answer, (4) the client's wire (method and params, in order) did not change.
 // `requested` is called directly with a minimal host that uses the real `asked` and `needs`; the whole wire in front of it, and the
@@ -519,11 +519,11 @@ describe("the host client's cards.* wire", () => {
     mkdirSync(storageDir, { recursive: true });
     const plugin = newLoaded({ name: "p", version: "1", main: join(storageDir, "h.mjs"), fingerprint: "f", settings: {}, storageDir });
     const api = createApi({
-      request: async (method) => { requests.push(method); throw new Error(SHIPPED_REFUSAL); },
+      request: async (method) => { requests.push(method); throw new Error(PERMISSION_REFUSAL); },
       notify: () => {}, announceLater: () => {}, announceNow: () => {},
     }, plugin);
-    await expect(api.cards.library("main")).rejects.toThrow(SHIPPED_REFUSAL);
-    await expect(api.cards.setNotes("main", [])).rejects.toThrow(SHIPPED_REFUSAL);
+    await expect(api.cards.library("main")).rejects.toThrow(PERMISSION_REFUSAL);
+    await expect(api.cards.setNotes("main", [])).rejects.toThrow(PERMISSION_REFUSAL);
     expect(requests).toEqual(["cards.library", "cards.setNotes"]);
   });
 });

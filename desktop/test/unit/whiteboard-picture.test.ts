@@ -149,12 +149,12 @@ describe("botling.whiteboard's frame asks the app page for a tile and an approva
     await until(() => frame.posted.length === 1);
     expect(frame.posted).toEqual([{ ccb: "reply", id: 1, ok: true, value: `botling-card://page/${"a".repeat(36)}` }]);
     // The core finds the pictures its data names (the bot's folder); the page puts them into the tile's page. A tile never reads a path itself.
-    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "card.page"]);
+    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "plugins.list", "card.page"]);
     expect(sent[0]).toEqual({ type: "plugins.tileImages", name: "botling.whiteboard", botId: BOT, data: '{"ok":true,"image":"chart.png"}' });
     expect(Command.safeParse(sent[0]).success).toBe(true);
-    expect(sent[1]).not.toHaveProperty("panel");
-    expect(Command.safeParse(sent[1]).success).toBe(true);
-    const html: string = sent[1].html;
+    expect(sent[2]).not.toHaveProperty("panel");
+    expect(Command.safeParse(sent[2]).success).toBe(true);
+    const html: string = sent[2].html;
     expect(html).toContain("botling-card://image/abc");
     expect(html).toContain("<div id=status-template></div>");
     expect(html).toContain('data-size="2x1" data-surface="board" data-fill');
@@ -176,7 +176,7 @@ describe("botling.whiteboard's frame asks the app page for a tile and an approva
     // The report's 2x2 is allowed, a bigger one is not a request at all.
     expect(frame.posted[4]).toMatchObject({ ccb: "reply", id: 6, ok: true });
     expect(broker.refusals.map((refusal) => refusal.reason)).toEqual(["a message that is not a valid ccb call (tile)"]);
-    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "card.page", "plugins.tileImages", "card.page"]);
+    expect(sent.map((cmd) => cmd.type)).toEqual(["plugins.tileImages", "plugins.list", "card.page", "plugins.tileImages", "plugins.list", "card.page"]);
   });
 
   it("an approval: the sheet shows the core's command and folder; only its Allow sends plugins.approve; the frame hears { allowed }", async () => {

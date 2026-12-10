@@ -98,7 +98,7 @@ const hearing = (sent: any[]) => sent.filter((m) => m.method === "replyTag").map
 describe("approvals.state and approvals.run: Botling runs what the user allowed", () => {
   it("asks the core's runner under the plugin's name; state only reads, run starts one (a plugin cannot reach another's)", async () => {
     const dir = tempDir("wb-w5-run");
-    plugin(dir, "alpha", {});
+    plugin(dir, "alpha", { permissions: ["exec"] });
     const { ask, asked } = await setup(dir);
     expect(await ask("approvals.state", { plugin: "alpha", bot: "B1", command: "git log", key: "picture" })).toEqual({ folder: "/p/site", approved: true, status: "done", data: '{"n":1}', error: null, ranAt: 5 });
     expect(await ask("approvals.run", { plugin: "alpha", bot: "B1", command: "git log", key: "picture", minIntervalMs: 30_000 })).toMatchObject({ status: "done", started: true });
@@ -112,7 +112,7 @@ describe("approvals.state and approvals.run: Botling runs what the user allowed"
 
   it("refuses a bot that is not there, a key or an interval that makes no sense, and a plugin that is not running", async () => {
     const dir = tempDir("wb-w5-run-refused");
-    plugin(dir, "alpha", {});
+    plugin(dir, "alpha", { permissions: ["exec"] });
     const { ask } = await setup(dir);
     await expect(ask("approvals.run", { plugin: "alpha", bot: "B9", command: "git log", key: "picture" })).rejects.toThrow("No such bot.");
     await expect(ask("approvals.run", { plugin: "alpha", bot: "B1", command: "git log", key: "../x" })).rejects.toThrow(/Not a request a plugin can make/);

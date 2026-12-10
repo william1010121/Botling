@@ -297,10 +297,15 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     await host.openLink!("my-plugin", { botId: BOT, href: "https://example.com" });
     await host.requestApproval!("my-plugin", { botId: BOT, command: "ls", folder: "/tmp" });
 
-    // Every single pluginFrameHost request carries { plugin: "my-plugin" } as the 2nd post argument.
+    // Actions carry plugin identity. Looking up permissions uses the trusted renderer's plugin list.
     const brokerCalls = postCalls.slice(1);
     expect(brokerCalls.length).toBeGreaterThanOrEqual(7);
     for (const callArgs of brokerCalls) {
+      const { cmd } = callArgs[0] as { cmd: Command };
+      if (cmd.type === "plugins.list") {
+        expect(callArgs).toHaveLength(1);
+        continue;
+      }
       expect(callArgs).toHaveLength(2);
       expect(callArgs[1]).toEqual({ plugin: "my-plugin" });
     }

@@ -13,6 +13,12 @@ P14d–i migrate the callers. P14k enforces the import boundary and records any 
 
 P14d must add a `@botling/plugin-sdk` alias to `desktop/vitest.config.mts` when the first plugin imports it.
 
+## Permissions
+
+Declare `files` for `api.bots.folder`, `exec` for `api.approvals.check/state/run`, and `cards` for `api.cards` and `api.chat.setData`. Running a command through approvals still requires the user's approval for that command.
+
+In a plugin frame, `ccb.tile` and `ccb.card` return a URL for a sandboxed child iframe. The component's `ccb.answer` requires `bots`, and `ccb.save` requires `files`. The component posts its existing `answer` or `save` message to the plugin frame. Handle it by matching the child iframe's `contentWindow` to the event's source. The frame controls where an answer goes and where saved data is kept.
+
 ## To replace
 
 The inventory covers all 18 built-in folders, including tests. Fifteen folders import app internals. This list contains 94 distinct source/name pairs and 173 file/name uses. File paths are relative to `desktop/builtin-plugins/`.

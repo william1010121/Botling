@@ -144,7 +144,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
     }
     case "bots.folder": {
       const { plugin, data } = this.asked(BotParams, params);
-      this.needs(plugin, "exec", "Reading a bot's folder");
+      this.needs(plugin, "files", "Reading a bot's folder");
       return world.botFolder?.(data.bot) ?? null;
     }
     case "notes.read": {
@@ -384,7 +384,8 @@ export async function requested(this: RequestHost, method: string, params: unkno
     }
     case "approvals.check": {
       // Whether the user allowed a command in a bot's folder (its frame asks with ccb.requestApproval).
-      const { data } = this.asked(ApprovalParams, params);
+      const { plugin, data } = this.asked(ApprovalParams, params);
+      this.needs(plugin, "exec", "Checking command approval");
       const state = world.commandApproval(data.bot, data.command);
       if (!state) throw new Error("No such bot.");
       return state;
@@ -393,6 +394,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
     case "approvals.run": {
       // A run of a command the user allowed (the plugin's frame asked for that on the app page); the core runs it. Never an unallowed one.
       const { plugin, data } = this.asked(RunParams, params);
+      this.needs(plugin, "exec", "Using approved commands");
       // A run is the plugin's own: its key is kept under the plugin's name.
       const run = world.commandRun(data.bot, `${plugin.manifest.name}/${data.key}`, data.command, method === "approvals.run" ? { minIntervalMs: data.minIntervalMs ?? 0 } : false);
       if (!run) throw new Error("No such bot.");
@@ -582,7 +584,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
       return null;
     }
     case "chat.setData": {
-      // What a built-in plugin's web part draws a chat from (botling.board's pins), kept here and sent with the chat to every page.
+      // What a plugin's web part draws a chat from (botling.board's pins), kept here and sent with the chat to every page.
       const { plugin, data } = this.asked(ChatDataParams, params);
       const name = plugin.manifest.name;
       this.cardsAllowed(plugin);
