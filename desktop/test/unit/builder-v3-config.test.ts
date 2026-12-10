@@ -80,18 +80,6 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(loadFreshConfig().directories.output).toBe("/tmp/botling-test-dist");
   });
 
-  it("package.mjs selects the daily config unless the standalone pilot is requested", async () => {
-    const pkgMod = await import(pathToFileURL(packageScriptPath).href);
-    expect(typeof pkgMod.resolveBuilderConfigPath).toBe("function");
-
-    expect(pkgMod.resolveBuilderConfigPath([], desktopRoot)).toBe(configPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir"], desktopRoot)).toBe(configPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--v3"], desktopRoot)).toBe(configPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir", "--v3"], desktopRoot)).toBe(configPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--dir", "--with-core-pilot"], desktopRoot)).toBe(configPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--dir", "--pilot"], desktopRoot)).toBe(join(desktopRoot, "electron-builder.pilot.cjs"));
-  });
-
   it("package.json points at main-v3, drops botlingDevTrial, and keeps macOS packaging scripts", () => {
     const pkg = JSON.parse(readFileSync(join(desktopRoot, "package.json"), "utf8"));
     expect(pkg.main).toBe("out/main-v3/main.cjs");

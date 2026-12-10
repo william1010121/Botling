@@ -1,6 +1,6 @@
 import type { Client } from "../client";
 import { TabBotMenu } from "./TabBotMenu";
-import { EngineMark, engineNames } from "../pilot/composer";
+import { EngineMark, engineNames } from "../engine-mark";
 import type { ComponentProps } from "react";
 import type { BotView, SubagentRowView } from "../../contract";
 import type { WebChrome } from "../app-shared";

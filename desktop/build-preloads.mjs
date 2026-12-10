@@ -1,4 +1,4 @@
-// Builds the shell, native chat editor and pilot preloads. A preload runs again when its page
+// Builds the shell and native chat editor preloads. A preload runs again when its page
 // reloads. Files are published by atomic rename after all preload builds succeed.
 import { build } from "esbuild";
 import { mkdirSync } from "node:fs";
@@ -10,7 +10,6 @@ export const desktopRoot = dirname(fileURLToPath(import.meta.url));
 export const PRELOADS = {
   "preload.cjs": "src/preload/preload.ts",
   "editor-host.cjs": "src/preload/editor-host.ts",
-  "pilot.cjs": "src/preload/pilot.ts",
 };
 export async function buildPreloads({ root = desktopRoot, outdir = join(root, "out/preload") } = {}) {
   root = resolve(root);

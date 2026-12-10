@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { RELEASE_MAJORS, checkMetadata, checkFeed, assetNames, parseFeed, releaseTrack, tagVersion, releaseFlags, checkPublished, checkCiGreen, releaseTag, releaseChannel } from './release-check.mjs';
-import { assertV3ReleaseVersion, resolveBuilderConfigPath } from './package.mjs';
+import { assertV3ReleaseVersion } from './package.mjs';
 
 const pkg3 = { version: '3.2.2' };
 const lock3 = { version: '3.2.2', packages: { '': { version: '3.2.2' } } };
@@ -242,9 +242,7 @@ test('the command line checks a 4.x package against v4 tags and v4-mac.yml, and 
   assert.notEqual(runIn(root4, '--artifacts', mkDist({ 'Botling-3-4.0.0-mac-arm64.zip': zip, 'Botling-3-4.0.0-mac-arm64.dmg': 'dmg', 'v3-mac.yml': feed3('4.0.0') }), '--platform', 'mac').status, 0);
 });
 
-test('package.mjs validates a stable 3.x.y or 4.x.y version on release builds and always selects electron-builder.config.cjs', () => {
-  assert.equal(resolveBuilderConfigPath([], '/d'), '/d/electron-builder.config.cjs');
-  assert.equal(resolveBuilderConfigPath(['--v3', '--mac'], '/d'), '/d/electron-builder.config.cjs');
+test('package.mjs validates a stable 3.x.y or 4.x.y version on release builds', () => {
   const release = { BOTLING_RELEASE_BUILD: '1' };
   assert.doesNotThrow(() => assertV3ReleaseVersion(['--mac'], release, '3.2.3'));
   assert.doesNotThrow(() => assertV3ReleaseVersion(['--mac'], release, '4.0.0'));

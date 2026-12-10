@@ -21,18 +21,14 @@ export function botlingdArgs(argv: readonly string[]): string[] | null {
   return at >= 0 ? argv.slice(at + 1) : null;
 }
 
-function packagedMetadata(root = resolve(__dirname, "..", "..")) {
+export function packagedAppId(root = resolve(__dirname, "..", "..")): string | undefined {
   try {
-    return JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as
-      { appId?: unknown; botlingCorePilotDefault?: unknown } | null;
+    const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { appId?: unknown } | null;
+    const id = metadata?.appId;
+    return typeof id === "string" && id.length > 0 ? id : undefined;
   } catch {
     return undefined;
   }
-}
-
-export function packagedAppId(root?: string): string | undefined {
-  const id = packagedMetadata(root)?.appId;
-  return typeof id === "string" && id.length > 0 ? id : undefined;
 }
 
 /**
@@ -92,7 +88,6 @@ export interface MainV3Deps {
   execPath?: string;
   runServerCli?: (argv: string[], options: ServerCliOptions) => Promise<void>;
   loadWindowMain?: () => void;
-  loadPilotMain?: () => Promise<void>;
   exit?: (code: number) => void;
 }
 
@@ -171,14 +166,6 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     }
     // Electron can return from process.exit while it schedules quit. Never fall through to the window.
     return process.exit(code);
-  }
-
-  const { usePilot } = await import("./pilot/launch");
-  const pilotDefault = isPackagedElectron(deps.electron ?? loadElectron()) &&
-    packagedMetadata(deps.root)?.botlingCorePilotDefault === true;
-  if (usePilot(argv, deps.env ?? process.env, pilotDefault)) {
-    await (deps.loadPilotMain ?? (async () => (await import("./pilot/main")).runPilot({ durable: pilotDefault })))();
-    return;
   }
 
   if (deps.loadWindowMain) {

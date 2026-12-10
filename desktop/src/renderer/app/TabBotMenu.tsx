@@ -4,7 +4,7 @@ import type { BotView, Engine as EngineSchema } from "../../contract";
 import type { Client } from "../client";
 import { Icon } from "../icons";
 import type { MainTab } from "../main-tabs";
-import { EngineMark, engineNames } from "../pilot/composer";
+import { EngineMark, engineNames } from "../engine-mark";
 import { ShellOverlay } from "../ShellOverlay";
 
 type Engine = z.infer<typeof EngineSchema>;

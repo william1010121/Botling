@@ -11,7 +11,6 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildRenderer, readCharacters } from "./build-renderer.mjs";
-import { inlineTokens } from "../Web/kit/build.mjs";
 import { buildPreloads } from "./build-preloads.mjs";
 import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
 
@@ -43,11 +42,6 @@ await Promise.all([
   buildMainV3(),
   build({ ...node, format: "esm", target: "node24",
     entryPoints: [join(here, "src/main-v3/v5-note/launch.ts")], outfile: join(out, "notes/launch.mjs") }),
-  build({ ...node, entryPoints: [join(here, "src/main-v3/pilot/entry.ts")],
-    outfile: join(out, "main-v3/pilot.cjs"), external: ["electron"] }),
-  build({ bundle: true, platform: "browser", format: "iife", target: "chrome130", jsx: "automatic", minify: true,
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    entryPoints: [join(here, "src/renderer/pilot/index.tsx")], outfile: join(out, "pilot/index.js") }),
   // The shell's preload and the native chat editor's (build-preloads.mjs; also `npm run preload:build`).
   buildPreloads({ root: here, outdir: join(out, "preload") }),
   build({ ...node, entryPoints: [join(here, "src/core/main.ts")], outfile: join(out, "core/main.cjs") }),
@@ -66,10 +60,6 @@ await Promise.all([
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
 ]);
-const pilotPage = join(here, "src/renderer/pilot");
-const pilotCss = join(pilotPage, "pilot.css");
-cpSync(join(pilotPage, "index.html"), join(out, "pilot/index.html"));
-writeFileSync(join(out, "pilot/index.css"), inlineTokens(readFileSync(pilotCss, "utf8"), pilotCss));
 // The bundled defaults botlingd seeds (also shipped beside app.asar).
 cpSync(join(here, "common-skills"), join(out, "common-skills"), { recursive: true });
 // Standalone Markdown pages embed KaTeX fonts under their existing no-network policy.
