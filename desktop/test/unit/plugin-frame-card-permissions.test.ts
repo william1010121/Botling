@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { BotView, Command, ComponentInfoView } from "../../src/contract";
 import { PROTOCOL_VERSION } from "../../src/contract";
 import { Client } from "../../src/renderer/client";
+import { parseFrameRequest } from "../../../Web/src/frame-protocol";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
@@ -15,7 +16,7 @@ const plugin = "board";
 const botId = "main";
 const components = { status: { template: "<div></div>", sizes: ["2x1"] } as ComponentInfoView };
 
-async function framePage(kind: "tile" | "card", permissions: readonly string[], enabled: boolean, failure: string | null) {
+async function framePage(kind: "tile" | "card", permissions: readonly string[], enabled: boolean, failure: string | null, actions?: { answer: boolean; save: boolean }) {
   let html = "";
   let receive: (message: unknown) => void = () => {};
   const client = new Client({
@@ -32,22 +33,26 @@ async function framePage(kind: "tile" | "card", permissions: readonly string[], 
     },
   });
   const host = pluginFrameHost({ client, components: () => components, bots: () => [{ id: botId, role: "main" }] as BotView[], ask: () => {} });
-  const spec = { component: "status", data: {}, botId };
+  const spec = { component: "status", data: {}, botId, ...actions };
   if (kind === "tile") await host.tile!(plugin, { ...spec, size: "2x1" });
   else await host.card!(plugin, spec);
   return html;
 }
 
 it.each(["tile", "card"] as const)("a plugin's %s emits answer and save only with their respective permissions", async (kind) => {
-  for (const [permissions, enabled, answer, save, failure] of [
+  for (const [permissions, enabled, answer, save, failure, actions] of [
     [["bots"], true, true, false],
     [["files"], true, false, true],
     [[], true, false, false],
     [["bots", "files"], true, true, true],
     [["bots", "files"], false, false, false],
     [["bots", "files"], true, false, false, "load failed"],
+    [["files"], true, false, false, null, {}],
+    [["bots"], true, false, false, null, {}],
+    [["bots", "files"], true, true, false, null, { answer: true, save: false }],
+    [["bots", "files"], true, false, true, null, { answer: false, save: true }],
   ] as const) {
-    const html = await framePage(kind, permissions, enabled, failure ?? null);
+    const html = await framePage(kind, permissions, enabled, failure ?? null, actions ? ("answer" in actions ? actions : undefined) : { answer: true, save: true });
     const messages: unknown[] = [];
     const dom = new JSDOM(html, {
       runScripts: "dangerously",
@@ -65,4 +70,12 @@ it.each(["tile", "card"] as const)("a plugin's %s emits answer and save only wit
       ]);
     } finally { dom.window.close(); }
   }
+});
+
+it.each(["tile", "card"] as const)("the frame broker validates %s opt-ins as booleans", (kind) => {
+  const request = { ccb: kind, id: 1, component: "status", data: {}, botId, ...(kind === "tile" ? { size: "2x1" } : {}) };
+  expect(parseFrameRequest(request)).toEqual(request);
+  expect(parseFrameRequest({ ...request, answer: true, save: false })).toEqual({ ...request, answer: true, save: false });
+  expect(parseFrameRequest({ ...request, answer: "true" })).toBeNull();
+  expect(parseFrameRequest({ ...request, save: 1 })).toBeNull();
 });
