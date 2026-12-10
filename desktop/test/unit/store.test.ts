@@ -13,6 +13,20 @@ const delta = (epoch: string, seq: number, text: string, botId = "A"): EventEnve
   ({ v: 10, epoch, seq, event: { type: "turn.delta", botId, turnId: "t1", messageId: "m1", text } });
 
 describe("WorkspaceStore", () => {
+  it("publishes the selected rail bot before the next chat is available", async () => {
+    let finish!: (value: ResultOf<"chat.snapshot">) => void;
+    const store = new WorkspaceStore((id) => id ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(snap("e1", 1)));
+    await store.resync();
+    const seen = vi.fn(() => [store.selected, store.getView().chat?.botId, store.getView()]);
+    store.subscribe(seen);
+    const oldView = store.getView();
+    const result = store.select("B");
+    expect(seen.mock.results[0]?.value?.slice(0, 2)).toEqual(["B", "A"]);
+    expect(store.getView()).not.toBe(oldView);
+    finish(snap("e1", 1, "", "B"));
+    await result;
+  });
+
   it("applies events in order after a snapshot, and only the shown bot's chat events", async () => {
     const store = new WorkspaceStore(async () => snap("e1", 5));
     await store.resync();

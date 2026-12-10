@@ -147,6 +147,18 @@ function intercept(server: FakeServer, handle: (frame: Message, send: (frame: Me
 }
 
 describe("snapshots", () => {
+  it("switches to a followed bot without a workspace request and sees the latest mirror events", async () => {
+    const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }));
+    await openLiveChat(r);
+    r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "updated while followed") });
+    await flush();
+    const start = r.reqs.length;
+    const navigation = { switchTrace: "s-warm" };
+    const result = await r.adapter.request({ type: "chat.snapshot", botId: "b1", ...navigation });
+    expect(result).toMatchObject({ ok: true, result: { chat: { messages: [line("m1", "updated while followed")] } } });
+    expect(r.reqs.slice(start).filter(cmd => cmd.type === "chat.snapshot")).toEqual([]);
+  });
+
   it("asks the server with the component list version it holds and leaves the templates out of the renderer's answer while both hold it; a library event drops that version", async () => {
     const tpl = { template: "<div>a</div>", version: 0, updated: false, sizes: [], icon: null, title: null };
     const r = await rig(undefined, { components: { stamp: "server:1", list: { a: tpl } } });
@@ -211,8 +223,12 @@ describe("snapshots", () => {
     expect(r.ids()).toEqual(["fallback"]); // Paint precedes the withheld snap.
     expect(r.clock.now()).toBe(started);
     await selection;
+    const epoch = r.adapter.currentEpoch;
+    const requests = r.reqs.length;
     release!();
     await flush();
+    expect(r.adapter.currentEpoch).toBe(epoch);
+    expect(r.reqs).toHaveLength(requests);
     r.server.append(BOT, "message.added", { botId: "b1", message: line("live") });
     await flush();
     expect(r.ids()).toEqual(["fallback", "live"]);

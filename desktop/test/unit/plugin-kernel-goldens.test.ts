@@ -5,7 +5,7 @@
 // and answers (Web/host/src/host.ts, api.ts), for the built-in plugins and two third-party fixtures (test/kernel-goldens.ts).
 // The frame broker's replies (frame-broker.ts) are in plugin-kernel-goldens-broker.test.ts. See test/kernel-goldens.ts for
 // how a golden is changed on purpose.
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir } from "../helpers";
@@ -76,6 +76,16 @@ function quietWorld(): PluginWorld {
 }
 
 describe("plugins.list, plugins.web and plugins.panel (core/plugins/index.ts)", () => {
+  it("lists web contributions without loading bundle source", async () => {
+    const plugins = new Plugins({ dataDir: dataDir(), world: quietWorld(), node: null, hostScript: "", sealer: testSealer("golden-key") });
+    try {
+      const load = vi.spyOn(plugins.registry, "webPart");
+      const view = plugins.view();
+      expect(view.plugins.some(plugin => plugin.name === "zed.tools")).toBe(true);
+      expect(load).not.toHaveBeenCalled();
+    } finally { await plugins.shutdown(); }
+  });
+
   it("answer as recorded", async () => {
     const dir = dataDir();
     const plugins = new Plugins({ dataDir: dir, world: quietWorld(), node: null, hostScript: "host.mjs", builtIns: built, sealer: testSealer("golden-key") });
