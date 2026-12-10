@@ -139,6 +139,11 @@ describe("the app seam", () => {
     const command = [...COMMAND(dir3), "/srv"];
     await ask("app.installAndRestart", { plugin: "botling.dev", command, log: "/l" });
     expect(calls.at(-1)).toEqual(["install", command, "/l"]);
+    const staged = [...command, "--stage-before-quit"];
+    await ask("app.installAndRestart", { plugin: "botling.dev", command: staged, log: "/l" });
+    expect(calls.at(-1)).toEqual(["install", staged, "/l"]);
+    await expect(ask2x("app.installAndRestart", { plugin: "botling.dev", command: [...v3, "--stage-before-quit"], log: "/l" })).rejects.toThrow("not the install script");
+    expect(calls2x).toEqual([]);
     calls.length = 0;
     await expect(ask("app.installAndRestart", { plugin: "botling.dev", command: COMMAND(dir3), log: "/l" })).rejects.toThrow("not the install script");
     await expect(ask("app.installAndRestart", { plugin: "botling.dev", command: [...command, "x"], log: "/l" })).rejects.toThrow();

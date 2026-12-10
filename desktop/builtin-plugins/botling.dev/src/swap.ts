@@ -20,6 +20,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../../../src/core/durable/atomic";
+import { STAGE_BEFORE_QUIT } from "../../../src/core/self-update";
 
 /** Seconds the new build has to come up. */
 export const HEALTH_WAIT_S = 90;
@@ -335,15 +336,13 @@ exit 1
 /**
  * Botling 3's script, run as: install.sh botlingd-pid target new backup healthy rolled-back seconds app-data previous server-data.
  * The app is the window plus botlingd, which runs the core and stops itself once the window quit (server/shell-bridge.ts
- * `quitForInstall`). The script waits for botlingd, ends whatever still runs from the old bundle (a window that did not quit;
- * a botlingd it started again), swaps the app keeping the old one, checks the copy's signature, opens it on the same data
- * folders and waits for `healthy` (written by the new botlingd once a window attached, core/self-update.ts). A build that
- * does not come up is ended, kept as <target>.failed, and the old one put back and opened. botlingd is never SIGKILLed
- * before the swap; only a new build that ignores SIGTERM is (else the old build could not start on the data folder).
+ * `quitForInstall`). The script stages and verifies the copy, then tells the core to request a graceful quit over FD 3.
+ * It waits for botlingd, checks for relaunches before the swap and before opening the new build, then waits for `healthy`.
+ * A build that does not come up is ended, kept as <target>.failed, and the old one put back and opened.
  * After the install-3.0 script (.bot/artifacts/install-3.0/install.sh).
  */
 export const INSTALL_SCRIPT_V3 = `#!/bin/bash
-# Installs a new Botling 3 build once its window and botlingd have stopped; puts the old one back if the new one does not
+# Stages a new Botling 3 build before asking the window and botlingd to stop; puts the old one back if the new one does not
 # come up. Written by Botling 3 (builtin-plugins/botling.dev).
 PID="$1"; TARGET="$2"; NEW="$3"; BACKUP="$4"; HEALTHY="$5"; ROLLED="$6"; WAIT="$7"; DATA="$8"; PREVIOUS="\${9:-$2}"; SERVER="\${10:-}"
 OPEN="\${BOTLING_TEST_OPEN:-/usr/bin/open}"
@@ -355,39 +354,47 @@ APP_WAIT="\${BOTLING_TEST_APP_WAIT:-30}"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 alive() { kill -0 "$1" 2>/dev/null; }
 # The processes whose program is inside bundle $1 (the window, botlingd, what they started), but not this script.
-app_pids() {
-  ps -A -ww -o pid=,command= | BUNDLE_DIR="$1/Contents/MacOS/" SELF="$$" awk '{
-    line = $0; sub(/^[ ]*[0-9]+[ ]/, "", line)
-    if ($1 != ENVIRON["SELF"] && index(line, ENVIRON["BUNDLE_DIR"]) == 1) print $1
+app_processes() (
+  set -o pipefail
+  ps -A -ww -o pid=,uid=,command= | BUNDLE_DIR="$1/Contents/MacOS/" ALT_BUNDLE="$2" SELF="$$" awk '{
+    line = $0; sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]/, "", line)
+    alt = ENVIRON["ALT_BUNDLE"]
+    if ($1 != ENVIRON["SELF"] && (index(line, ENVIRON["BUNDLE_DIR"]) == 1 || (alt != "" && index(line, alt "/Contents/MacOS/") == 1))) print $1, $2
   }'
-}
-botlingd_pids() {
-  ps -A -ww -o pid=,command= | BUNDLE_DIR="$1/Contents/MacOS/" awk '{
-    line = $0; sub(/^[ ]*[0-9]+[ ]/, "", line)
-    if (index(line, ENVIRON["BUNDLE_DIR"]) == 1 && index(line, " --botlingd") > 0) print $1
-  }'
-}
+)
+app_pids() { app_processes "$1" "" | awk -v uid="$EUID" '$2 == uid { print $1 }'; }
 # Waits poll five times a second (a whole second per poll added up to a second to each wait); limits stay in seconds.
 TICK=0.2
 ticks() { echo $(( $1 * 5 )); }
 wait_gone() { local n=0 max; max="$(ticks "$2")"; while [ -n "$(app_pids "$1")" ]; do [ "$n" -ge "$max" ] && return 1; sleep "$TICK"; n=$((n + 1)); done; return 0; }
-# Ends what runs from bundle $1: SIGTERM (the window quits, botlingd stops as for botlingd stop), then SIGKILL; with $2 = 0
-# never botlingd (it may still be saving), so that case fails instead.
-end_bundle() {
+# Ends the failed build on rollback, including its botlingd, so the previous build can use the data folder.
+end_failed_build() {
   local pids; pids="$(app_pids "$1")"
   [ -z "$pids" ] && return 0
   say "still running from $1: $(echo $pids); SIGTERM"
   kill -TERM $pids 2>/dev/null
   wait_gone "$1" "$APP_WAIT" && return 0
   pids="$(app_pids "$1")"
-  if [ "$2" = 0 ]; then
-    local keep; keep=" $(echo $(botlingd_pids "$1")) "
-    local p; local hard=""
-    for p in $pids; do case "$keep" in *" $p "*) ;; *) hard="$hard $p" ;; esac; done
-    pids="$hard"
-  fi
   if [ -n "$(echo $pids)" ]; then say "still running after SIGTERM: $(echo $pids); SIGKILL"; kill -KILL $pids 2>/dev/null; fi
   wait_gone "$1" 5
+}
+# Former app processes can return while the installer is waiting. Log each PID and request a normal stop once.
+stop_previous() {
+  local seen=" " attempts=0 max processes pid owner
+  max="$(ticks "$APP_WAIT")"
+  while :; do
+    processes="$(app_processes "$PREVIOUS" "$1")" || { say "could not check for running Botling processes"; return 1; }
+    [ -n "$processes" ] || return 0
+    while read -r pid owner; do
+      if [ "$owner" != "$EUID" ]; then say "Botling PID $pid belongs to UID $owner; cannot stop it"; return 1; fi
+      case "$seen" in *" $pid "*) continue ;; esac
+      kill -TERM "$pid" 2>/dev/null
+      say "still running from $PREVIOUS: PID $pid; requested SIGTERM"
+      seen="$seen$pid "
+    done <<< "$processes"
+    [ "$attempts" -lt "$max" ] || return 1
+    sleep "$TICK"; attempts=$((attempts + 1))
+  done
 }
 launch() (
   # The script is botlingd's child: its data overrides name botlingd's folder, not the window's.
@@ -399,26 +406,36 @@ launch() (
   "$OPEN" "\${args[@]}"
 )
 reopen() { launch "$1"; }
-# The new build is copied beside the target and its signature checked while the old build is still quitting (botlingd
-# needs about ten seconds to stop; the copy used to start only after that). Once the old one is gone the swap is two renames.
+# Prepare the copy beside the target so moving it into place needs only a rename.
 STAGE="$TARGET.staging"
 stage() {
-  rm -rf "$STAGE"
+  rm -rf "$STAGE" || return 3
   mkdir -p "$(dirname "$TARGET")" || return 3
-  say "copying the new build to $STAGE while the old one quits"
+  say "copying the new build to $STAGE before requesting quit"
   "$DITTO" "$NEW" "$STAGE" || { rm -rf "$STAGE"; return 1; }
   "$CODESIGN" --verify "$STAGE" || { rm -rf "$STAGE"; return 2; }
-  "$XATTR" -dr com.apple.quarantine "$STAGE" 2>/dev/null || true
+  # Some versions of xattr return a failure when there was no attribute to remove.
+  local attributes
+  if ! "$XATTR" -dr com.apple.quarantine "$STAGE" 2>/dev/null; then
+    attributes="$("$XATTR" -r "$STAGE")" || return 4
+    if [[ "$attributes" =~ (^|[[:space:]])com[.]apple[.]quarantine($|[[:space:]]) ]]; then return 4; fi
+  fi
   say "the new build is copied and its signature checks out"
 }
 putback() { if [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then mv "$BACKUP" "$TARGET"; fi; }
 # Run again by recover after a signal: once the backup was put back, $TARGET is the old app and stays.
-roll_back() { if [ -n "$BACKUP" ] && [ ! -e "$BACKUP" ]; then return 0; fi; end_bundle "$TARGET" 1; rm -rf "$TARGET.failed"; mv "$TARGET" "$TARGET.failed" 2>/dev/null; putback; }
+roll_back() { if [ -n "$BACKUP" ] && [ ! -e "$BACKUP" ]; then return 0; fi; end_failed_build "$TARGET"; rm -rf "$TARGET.failed"; mv "$TARGET" "$TARGET.failed" 2>/dev/null; putback; }
 fail() { OK=1; say "$1"; echo "$1" > "$ROLLED"; }
+fail_staging() {
+  rm -rf "$STAGE"
+  fail "$1"
+  if [ "$BOTLING_UPDATE_HANDSHAKE" = 1 ]; then printf 'error: %s\n' "$1" >&3; fi
+  exit 1
+}
 # Nothing may end this script unseen: it has no terminal and no input, a hangup is ignored (and logged), any other signal is logged,
 # and a script that ends before it finished (a signal, an error) puts things back and opens the old app at once (recover).
 exec </dev/null
-STEP="starting"; PHASE="before"; OK=""
+STEP="starting"; PHASE="preparing"; OK=""
 trap 'say "got SIGHUP (ignored) at step: $STEP"' HUP
 on_signal() { say "got SIG$1 at step: $STEP; ending"; exit 1; }
 for sig in TERM INT QUIT PIPE ABRT; do trap "on_signal $sig" "$sig"; done
@@ -426,6 +443,7 @@ for sig in TERM INT QUIT PIPE ABRT; do trap "on_signal $sig" "$sig"; done
 discard_stage() { if [ -n "$STAGER" ]; then pkill -P "$STAGER" 2>/dev/null; kill "$STAGER" 2>/dev/null; wait "$STAGER" 2>/dev/null; fi; rm -rf "$STAGE"; }
 recover() {
   case "$PHASE" in
+    preparing) discard_stage ;;
     before) discard_stage; [ -e "$TARGET" ] || putback ;; # a signal that waited for "mv $TARGET $BACKUP" to finish
     launched) say "the new build was already opened; leaving it to come up"; return 0 ;;
     # $TARGET is the new build's copy only while the backup is still there (else it is the old app, already put back).
@@ -433,6 +451,7 @@ recover() {
     rollback) say "finishing the roll back"; roll_back ;;
   esac
   echo "the install script ended early at step: $STEP" > "$ROLLED"
+  [ "$PHASE" != preparing ] || return 0
   n=0; while alive "$PID" && [ "$n" -lt "$APP_WAIT" ]; do sleep 1; n=$((n + 1)); done
   if alive "$PID"; then say "botlingd ($PID) is still stopping; the old app is not opened over it"; return 0; fi
   say "opening the old app again"
@@ -442,30 +461,32 @@ on_exit() { local status=$?; [ -n "$OK" ] && return 0; OK=1; for sig in TERM INT
 trap on_exit EXIT
 # The next start tells a script still at work from one that died by this pid (swap.ts installScriptRunning).
 echo $$ > "$(dirname "$HEALTHY")/script.pid"
-# Nothing was installed: let the copy end, then remove it (the old build stays as it is).
-drop_stage() { wait "$STAGER" 2>/dev/null; rm -rf "$STAGE"; }
+STEP="waiting for the new build copy"
 stage & STAGER=$!
+wait "$STAGER"; STAGED=$?; STAGER=""
+case "$STAGED" in
+  0) ;;
+  1) fail_staging "could not copy the new build" ;;
+  2) fail_staging "the copied build's signature does not check out" ;;
+  4) fail_staging "could not remove quarantine from the copied build" ;;
+  *) fail_staging "could not make the folder for the new build" ;;
+esac
+STEP="waiting for the restart checkpoint"
+if [ "$BOTLING_UPDATE_HANDSHAKE" = 1 ]; then
+  if ! printf 'staged\n' >&3 || ! IFS= read -r reply <&3 || [ "$reply" != quit ]; then
+    discard_stage; fail "the core did not confirm the restart; nothing changed"; exit 1
+  fi
+  exec 3>&-
+  unset BOTLING_UPDATE_HANDSHAKE
+fi
+PHASE="before"
 STEP="waiting for botlingd to stop"
 say "waiting for botlingd ($PID) to stop; it stops once the Botling 3 window quit"
 n=0; max="$(ticks "$QUIT_WAIT")"; while alive "$PID" && [ "$n" -lt "$max" ]; do sleep "$TICK"; n=$((n + 1)); done
-if alive "$PID"; then
-  say "botlingd did not stop in $QUIT_WAIT seconds; SIGTERM, as botlingd stop sends"
-  kill -TERM "$PID" 2>/dev/null
-  n=0; max="$(ticks "$APP_WAIT")"; while alive "$PID" && [ "$n" -lt "$max" ]; do sleep "$TICK"; n=$((n + 1)); done
-fi
-if alive "$PID"; then drop_stage; fail "botlingd did not stop; nothing changed"; reopen "$PREVIOUS"; exit 1; fi
+if alive "$PID"; then discard_stage; fail "botlingd did not stop; nothing changed"; exit 1; fi
 say "botlingd ($PID) has stopped; waiting for the old app to quit"
 STEP="waiting for the old app to quit"
-if ! end_bundle "$PREVIOUS" 0; then drop_stage; fail "Botling 3 did not quit; nothing changed"; reopen "$PREVIOUS"; exit 1; fi
-say "nothing runs from the old app any more"
-STEP="waiting for the new build copy"
-wait "$STAGER"; STAGED=$?
-case "$STAGED" in
-  0) ;;
-  1) fail "could not copy the new build"; reopen "$PREVIOUS"; exit 1 ;;
-  2) fail "the copied build's signature does not check out"; reopen "$PREVIOUS"; exit 1 ;;
-  *) fail "could not make the folder for the new build"; reopen "$PREVIOUS"; exit 1 ;;
-esac
+if ! stop_previous ""; then discard_stage; fail "Botling 3 did not quit; nothing changed"; exit 1; fi
 STEP="swapping the app"
 if [ -e "$TARGET" ]; then
   say "moving $TARGET to $BACKUP"
@@ -478,6 +499,12 @@ fi
 PHASE="swap"
 STEP="putting the new build in place"
 mv "$STAGE" "$TARGET" || { rm -rf "$STAGE"; putback; fail "could not put the new build in place"; reopen "$PREVIOUS"; exit 1; }
+STEP="checking for a reopened app before launch"
+if ! stop_previous "$BACKUP"; then
+  rm -rf "$TARGET"; putback
+  fail "Botling 3 did not quit before launch; installation stopped"
+  exit 1
+fi
 # A leftover healthy file (the old build, started again by hand while this waited) is not the new build's.
 rm -f "$HEALTHY"
 say "opening the new build"
@@ -497,9 +524,9 @@ exit 1
 `;
 
 /**
- * Writes the state and the script; returns the command that runs the script (detached; the app quits right after).
+ * Writes the state and the script; returns the detached command. Botling 3 quits after the installer confirms staging.
  * With `serverDir` (Botling 3: botlingd's data folder) it is the Botling 3 script, `pid` is botlingd's, and the command
- * ends with that folder (thirteen words).
+ * ends with that folder and the staging handshake option.
  */
 export function prepareInstall(root: string, from: BuildInfo, to: BuildInfo, requester: string, note: string, pid: number, dataDir: string, now = new Date(), target = from.path, serverDir?: string): string[] {
   // Rollback and the detached script must name the real folders, not an alias.
@@ -515,7 +542,7 @@ export function prepareInstall(root: string, from: BuildInfo, to: BuildInfo, req
   writeFileAtomic(stateFile(root), JSON.stringify(state, null, 2));
   writeFileSync(scriptFile(root), v3 ? INSTALL_SCRIPT_V3 : INSTALL_SCRIPT, { mode: 0o700 });
   const command = ["/usr/bin/nohup", "/bin/bash", scriptFile(root), String(pid), target, to.path, backup, healthyFile(root), rolledBackFile(root), String(v3 ? HEALTH_WAIT_S_V3 : HEALTH_WAIT_S), dataDir, from.path];
-  return v3 ? [...command, physicalPath(serverDir!)] : command;
+  return v3 ? [...command, physicalPath(serverDir!), STAGE_BEFORE_QUIT] : command;
 }
 
 /** How the last install went, read at start: null when none was under way. */

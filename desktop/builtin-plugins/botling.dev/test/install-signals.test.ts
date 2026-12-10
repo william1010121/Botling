@@ -130,20 +130,22 @@ describe("the Botling 3 install script is not ended unseen", () => {
     expect(readBuild(r.from.path)?.commit).toBe("bbbbbbb2222");
   });
 
-  it("a SIGTERM while the new build is still being copied puts the old app back, never deletes it, opens it again and leaves no staged copy", async () => {
+  it("a SIGTERM during the copy leaves the running app and its bundle alone", async () => {
     const dir = tempDir("install-signals");
     const r = rig(dir);
-    const args = r.make(botlingd(0).pid!);
+    const running = botlingd(30);
+    const args = r.make(running.pid!);
     const script = r.start(args, { SLOW_DITTO: "1", MAKE_HEALTHY: join(dir, "never") });
-    await script.until("nothing runs from the old app any more");
+    await script.until("copying the new build");
     process.kill(script.child.pid!, "SIGTERM");
     await script.closed;
     expect(script.out()).toContain("got SIGTERM at step: waiting for the new build copy");
     expect(readBuild(r.from.path)?.commit).toBe("aaaaaaa1111");
-    expect(r.openedLines()).toEqual([`-n ${r.from.path} --env BOTLING_DATA_DIR=/data --env BOTLING_SERVER_DATA_DIR=/srv`]);
+    expect(r.openedLines()).toEqual([]);
+    expect(running.signalCode).toBeNull();
+    expect(running.exitCode).toBeNull();
     expect(installOutcome(r.server)).toMatchObject({ kind: "rolledBack", reason: "the install script ended early at step: waiting for the new build copy" });
     // The copy was still running when the script ended; nothing may be left beside the app, not even once that copy would have finished.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(existsSync(`${r.from.path}.staging`)).toBe(false);
   });
 

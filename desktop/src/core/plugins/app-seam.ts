@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "../durable/atomic";
+import { stagesBeforeQuit } from "../self-update";
 
 /** The app as the developer tools see it (`app.state`). */
 export interface AppStateView {
@@ -28,7 +29,7 @@ export interface AppStateView {
 export interface AppWorld {
   state(): AppStateView;
   /** Checkpoints running work, starts the install script detached and asks main to quit; throws (and cancels the checkpoint) when it cannot. */
-  installAndRestart(command: string[], log: string): void;
+  installAndRestart(command: string[], log: string): void | Promise<void>;
   /** A PNG of the app's window (null: none). */
   captureWindow(): Promise<string | null>;
   /** A card in the main bot's chat; with choices, resolves with the index picked. `source`: the bot it is about. */
@@ -44,17 +45,18 @@ export const AppCardParams = z.object({
   source: str(64).optional(),
 });
 export const AppTellParams = z.object({ plugin: str(214), bot: str(64), kind: z.enum(["relay", "note"]), text: z.string().min(1).max(100_000), files: z.array(str(4_000)).max(20).optional() });
-export const AppInstallParams = z.object({ plugin: str(214), command: z.array(str(8_000)).min(12).max(13), log: str(4_000) });
+export const AppInstallParams = z.object({ plugin: str(214), command: z.array(str(8_000)).min(12).max(14), log: str(4_000) });
 export const AppBriefingParams = z.object({ plugin: str(214), briefing: z.object({ bot: str(64), plain: str(20_000), worktree: str(20_000) }).nullable() });
 
 /**
  * The only command the app starts for a plugin: `nohup bash <data>/self-update/install.sh <pid> <target> <new> <backup> <healthy>
  * <rolled-back> <seconds> <data-dir> <previous>` (twelve words), the script the plugin wrote into the core's own self-update folder.
- * Botling 3 (`v3`: the state names botlingd) adds botlingd's data folder: thirteen words, and only then.
+ * Botling 3 adds botlingd's data folder and may opt into the staging handshake.
  */
 export function installCommandOK(command: string[], root: string, v3 = false): boolean {
   const script = resolve(root, "self-update", "install.sh");
-  return command.length === (v3 ? 13 : 12) && command[0] === "/usr/bin/nohup" && command[1] === "/bin/bash" && resolve(command[2]!) === script && /^\d+$/.test(command[3]!);
+  const lengthOK = v3 ? command.length === 13 || stagesBeforeQuit(command) : command.length === 12;
+  return lengthOK && command[0] === "/usr/bin/nohup" && command[1] === "/bin/bash" && resolve(command[2]!) === script && /^\d+$/.test(command[3]!);
 }
 
 /** The developer briefing the plugin pushed (`app.briefing`), kept on disk so a bot's first wake after a restart already has it. */

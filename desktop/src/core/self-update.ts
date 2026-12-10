@@ -7,6 +7,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import type { Duplex } from "node:stream";
 
 /** How long a new build must have run before it counts as up (the install script waits HEALTH_WAIT_S for that). */
 export const HEALTHY_AFTER_MS = 8_000;
@@ -122,9 +124,15 @@ export interface InstallApp {
   quitForInstall?: () => Promise<void>;
 }
 
+export const STAGE_BEFORE_QUIT = "--stage-before-quit";
+
+export function stagesBeforeQuit(command: string[]): boolean {
+  return command.length === 14 && command[13] === STAGE_BEFORE_QUIT;
+}
+
 /**
- * `app.installAndRestart` (botling.dev): checkpoint the work under way (it resumes on the new build), start the install script
- * outside the app, then quit for it. A script that does not start cancels the checkpoint, quits nothing and throws.
+ * `app.installAndRestart` (botling.dev): run the script outside the app and checkpoint work before quitting.
+ * For a staged install, the current app keeps working until the script confirms the copy is ready.
  */
 export function installAndQuit(command: string[], log: string, deps: {
   prepareRestart: () => void;
@@ -133,17 +141,25 @@ export function installAndQuit(command: string[], log: string, deps: {
   /** Starts the script; a promise that rejects when the program could not be started (it is only known a moment later). */
   spawn?: (command: string[], log: string) => void | Promise<void>;
   log: (line: string) => void;
-}): void {
+}): void | Promise<void> {
+  const app = deps.app;
+  const quit = () => app?.quitForInstall ? app.quitForInstall() : app?.request("quit");
+  const requestQuit = () => Promise.resolve().then(quit)
+    .catch((error) => deps.log(`install: could not stop for the install: ${(error as Error)?.message ?? String(error)}`));
+  if (stagesBeforeQuit(command)) {
+    if (!app?.quitForInstall) throw new Error("Botling 3 cannot request an install restart.");
+    let checkpointed = false;
+    const checkpoint = () => { deps.prepareRestart(); checkpointed = true; };
+    return spawnInstaller(command, log, checkpoint).then(() => { void requestQuit(); }, (error) => {
+      if (checkpointed) deps.cancelRestart();
+      throw error;
+    });
+  }
+
   deps.prepareRestart();
   let started: Promise<void>;
   try { started = Promise.resolve((deps.spawn ?? spawnInstaller)(command, log)); } catch (error) { deps.cancelRestart(); throw error; }
-  const app = deps.app;
-  void started.then(() => {
-    if (!app) return;
-    // Bots write their notes as the app quits; the script waits for that.
-    const quit = app.quitForInstall ? () => app.quitForInstall!() : () => app.request("quit");
-    return Promise.resolve().then(quit).catch((error) => deps.log(`install: could not stop for the install: ${(error as Error)?.message ?? String(error)}`));
-  }, (error) => {
+  void started.then(requestQuit, (error) => {
     // The script never ran (no /usr/bin/nohup, no bash): quitting now would leave no app and nothing to open it again.
     deps.cancelRestart();
     deps.log(`install: the install script did not start, nothing was quit: ${(error as Error)?.message ?? String(error)}`);
@@ -265,14 +281,47 @@ export function installerSpawnOptions(logFd: number): { detached: true; stdio: [
 }
 
 /** Starts the install script detached from the core (its output in the install log); it outlives the app. Resolves once it runs. */
-export function spawnInstaller(command: string[], log: string): Promise<void> {
+export function spawnInstaller(command: string[], log: string, checkpoint?: () => void): Promise<void> {
   mkdirSync(join(log, ".."), { recursive: true });
   const out = openSync(log, "a");
   try {
-    const child = spawn(command[0]!, command.slice(1), installerSpawnOptions(out));
+    const options = installerSpawnOptions(out);
+    const child = spawn(command[0]!, command.slice(1), checkpoint ? {
+      ...options, stdio: [...options.stdio, "pipe"], env: { ...process.env, BOTLING_UPDATE_HANDSHAKE: "1" },
+    } : options);
     child.unref();
+    if (checkpoint) {
+      const closed = new Promise<void>((resolve) => { child.once("close", () => resolve()); });
+      return new Promise((resolve, reject) => {
+        child.once("error", reject);
+        void acknowledgeStaging(child.stdio[3] as Duplex, checkpoint).then(resolve, async (error) => {
+          await closed;
+          reject(error);
+        });
+      });
+    }
     return new Promise((resolve, reject) => { child.once("spawn", () => resolve()); child.once("error", reject); });
   } finally {
     closeSync(out); // the script has its own copy
   }
+}
+
+/** FD 3 belongs to this installer only. EOF cancels a staged swap if the core dies or cannot checkpoint. */
+function acknowledgeStaging(channel: Duplex, checkpoint: () => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const lines = createInterface({ input: channel });
+    const fail = (error: Error) => { reject(error); channel.destroy(); };
+    const ended = () => fail(new Error("The install script ended before staging finished. See install.log."));
+    channel.on("error", fail);
+    lines.once("close", ended);
+    lines.once("line", (line) => {
+      if (line !== "staged") {
+        fail(new Error(line.startsWith("error: ") ? line.slice(7) : "The install script did not confirm staging. See install.log."));
+        return;
+      }
+      lines.off("close", ended);
+      try { checkpoint(); } catch (error) { fail(error as Error); return; }
+      channel.end("quit\n", (error?: Error | null) => { if (error) fail(error); else resolve(); });
+    });
+  });
 }
