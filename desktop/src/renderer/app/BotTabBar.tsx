@@ -46,12 +46,15 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
   const drag = useTabDrag(({ order, key, pinned }) => saveOrder(order, pinned === undefined ? undefined : { tab: key, shown: pinned }));
   const preview = drag.preview?.pinned !== undefined ? { key: drag.preview.key, pinned: drag.preview.pinned }
     : savingOrder?.visibility && { key: savingOrder.visibility.tab, pinned: savingOrder.visibility.shown };
-  const { all, bar: pinnedBar } = arrangeTabs(catalog, layout, drag.preview?.order ?? savingOrder?.order ?? layout.order, current, preview, !customizable);
-  const fit = useTabFit();
-  const bar = customizable ? pinnedBar.slice(0, fit.fit) : pinnedBar;
-  const overflow = new Set(pinnedBar.slice(bar.length).map((tab) => tab.key));
+  const { all, bar: pinnedBar } = arrangeTabs(catalog, layout, drag.preview?.order ?? savingOrder?.order ?? layout.order, current, preview);
+  const fit = useTabFit(current);
+  const bar = customizable ? pinnedBar.slice(0, fit.fit.count) : pinnedBar;
+  const active = fit.fit.activeWidth !== null && pinnedBar.find((tab) => tab.key === current);
+  if (active && !bar.includes(active)) bar.push(active);
+  const visible = new Set(bar.map((tab) => tab.key));
+  const overflow = new Set(all.filter((tab) => tab.pinned && !visible.has(tab.key)).map((tab) => tab.key));
   const count = all.length - bar.length;
-  const legacyMore = all.filter((tab) => !tab.pinned || (tab.pluginTab && tab.pluginTab.forRole === "marked"));
+  const additionalTabs = all.filter((tab) => !tab.pinned || (tab.pluginTab && tab.pluginTab.forRole === "marked"));
   const order = all.map((tab) => tab.key);
   const context = popup?.kind === "context" ? bar.find((tab) => tab.key === popup.key) : undefined;
   const index = context ? bar.indexOf(context) : -1;
@@ -108,6 +111,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
   useEffect(() => {
     if (!customizable) return;
     const shortcut = (event: Event) => {
+      if (fit.slot.current?.closest(".shell.browser-mini")) return;
       const action = (event as CustomEvent<TabShortcut>).detail;
       if (action === "tabSwitcher") {
         event.preventDefault();
@@ -157,7 +161,8 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
         </span>;
         const variant = tab.pluginTab === boardTab ? " whiteboard-switch" : tab.key === STORAGE_TAB ? " storage-switch" : "";
         return <button key={tab.key} type="button" className={fixed ? undefined : `main-tab-switch${variant}`}
-          data-tab={fixed ? undefined : tab.key} data-arrange-key={tab.key} data-dragging={drag.preview?.key === tab.key}
+          data-tab={fixed ? undefined : tab.key} data-arrange-key={tab.key} data-temporary={!tab.pinned || undefined}
+          style={active === tab ? { maxWidth: fit.fit.activeWidth ?? undefined } : undefined} data-dragging={drag.preview?.key === tab.key}
           data-reorderable={customizable && !fixed} aria-expanded={context?.key === tab.key ? true : undefined} aria-pressed={current === tab.key} title={tab.title}
           onPointerDown={customizable ? (event) => drag.start(event, tab.key, order) : undefined}
           onContextMenu={customizable ? (event) => openContext(event, tab.key) : undefined}
@@ -168,16 +173,16 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
     </div>
     <div className="tab-controls" ref={fit.controls}>
       {tabBotMenu}
-      {!customizable && desktop && legacyMore.length > 0 && <MoreTabs tabs={legacyMore} pinned={layout.shown} lang={lang}
+      {!customizable && desktop && additionalTabs.length > 0 && <MoreTabs tabs={additionalTabs} pinned={layout.shown} lang={lang}
         onOpen={choose} onPin={(tab, shown) => changeVisibility(tab.key, shown)} />}
       {customizable && <span className="tab-more-slot">
         <button type="button" className="main-tab-more tab-arrange-trigger" ref={arrangeButton} aria-label={arrangeLabel}
-          title={`${arrangeLabel} (${shortcutLabel("tabSwitcher")})`}
+          title={[arrangeLabel, shortcutLabel("tabSwitcher")].filter(Boolean).join(" · ")}
           aria-haspopup="dialog" aria-expanded={popup?.kind === "arrange"} onClick={(event) => {
             opener.current = event.currentTarget;
             setPopup(popup?.kind === "arrange" ? null : { kind: "arrange", recent: false });
           }}><Icon name="more" size={13} />{count > 0 && <span className="tab-more-count">{count}</span>}</button>
-        {popup?.kind === "arrange" && <ShellOverlay><div className="tab-more-menu tab-arrange-panel" ref={panel} role="dialog" aria-label={say(lang, "tabs.arrange")}>
+        {popup?.kind === "arrange" && <ShellOverlay revealImmediately><div className="tab-more-menu tab-arrange-panel" ref={panel} role="dialog" aria-label={say(lang, "tabs.arrange")}>
           <ArrangeTabs tabs={all} overflow={overflow} current={current} recent={popup.recent ? history : []} lang={lang}
             defaultTab={defaultTab} dragging={drag.preview?.key} configurable={customizable} onOpen={(tab) => { choose(tab); setPopup(null); }}
             onSave={saveLabel} onVisibility={changeVisibility} onDefault={(key) => { if (layout.defaultTab !== key) void save({ defaultTab: key }); }}
@@ -186,7 +191,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
       </span>}
     </div>
     {customizable && <div className="tab-measure" aria-hidden="true"><div ref={fit.ruler}>
-      {pinnedBar.map((tab) => <span key={tab.key} className="tab-size-sample">{labelWithEngine(tab)}</span>)}
+      {pinnedBar.map((tab) => <span key={tab.key} className="tab-size-sample" data-sample={tab.key} data-temporary={!tab.pinned || undefined}>{labelWithEngine(tab)}</span>)}
     </div></div>}
     {context && popup?.kind === "context" && <ShellOverlay>
       <div className="tab-more-menu tab-context-menu" ref={panel} role="dialog" aria-label={context.title} tabIndex={-1} style={{ left: popup.x, top: popup.y + 6 }}>

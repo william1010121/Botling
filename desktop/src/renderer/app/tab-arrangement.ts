@@ -33,15 +33,17 @@ export function orderTabs(catalog: HeaderTab[], order: string[]): HeaderTab[] {
 }
 
 export function arrangeTabs(catalog: HeaderTab[], layout: TabLayout, order: string[], current: string,
-  preview?: { key: string; pinned: boolean }, legacy = false) {
+  preview?: { key: string; pinned: boolean }) {
   const hidden = new Set(layout.hidden);
   const shown = new Set(layout.shown);
   const all = orderTabs(catalog, order).map((tab) => {
     const pinned = tab.key === CHAT_TAB || (preview?.key === tab.key ? preview.pinned
-      : !hidden.has(tab.key) && (shown.has(tab.key) || !tab.pluginTab || isBuiltInTab(tab.pluginTab)));
+      : !hidden.has(tab.key) && (shown.has(tab.key) || !tab.pluginTab || isBuiltInTab(tab.pluginTab) || tab.pluginTab.forRole === "marked"));
     return { ...tab, pinned, title: Object.hasOwn(layout.labels, tab.key) ? layout.labels[tab.key]! : tab.title };
   });
-  const bar = all.filter((tab) => tab.pinned || (legacy && (tab.key === current || tab.pluginTab?.forRole === "marked")));
+  const bar = all.filter((tab) => tab.pinned);
+  const temporary = all.find((tab) => tab.key === current && !tab.pinned);
+  if (temporary) bar.push(temporary);
   return { all, bar };
 }
 
@@ -61,6 +63,14 @@ export function fitPinnedTabs(widths: number[], available: number, gap: number):
     if (index && used > available) return index;
   }
   return widths.length;
+}
+
+export function fitTabBar(widths: number[], space: number, gap: number, activeIndex: number) {
+  const count = fitPinnedTabs(widths, space, gap);
+  if (activeIndex < count || activeIndex <= 0) return { count, activeWidth: null };
+  const maximum = Math.max(26, space - (widths[0] ?? 0) - gap);
+  const activeWidth = Math.min(maximum, widths[activeIndex] ?? maximum);
+  return { count: fitPinnedTabs(widths.slice(0, activeIndex), space - activeWidth - gap, gap), activeWidth };
 }
 
 /** Move through the tabs on this surface, keeping the slots of tabs that are out of sight. */

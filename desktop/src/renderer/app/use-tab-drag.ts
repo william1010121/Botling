@@ -70,14 +70,14 @@ export function useTabDrag(commit: (preview: Preview) => void) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("keydown", cancel);
+      window.removeEventListener("keydown", cancel, true);
       stop.current = null;
     }
     stop.current = cleanup;
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
-    window.addEventListener("keydown", cancel);
+    window.addEventListener("keydown", cancel, true);
   }
 
   return { start, preview, suppressClick };

@@ -116,11 +116,22 @@ export function legacyKey(text: unknown): string | null {
 const defaults = (): Bindings => Object.fromEntries(SHORTCUTS.map(s => [s.id, s.default])) as Bindings;
 export const DEFAULT_BINDINGS: Readonly<Bindings> = defaults();
 
-/** The key of each shortcut in effect: the saved one, else the default. */
+const yieldsToSaved = (id: ShortcutId): boolean => id === "search" || tabShortcutFor(id) !== null;
+
+/** The effective bindings. An introduced default yields to a saved assignment. */
 export function bindingsFor(overrides: unknown): Bindings {
   const out = defaults();
   const saved = overrides && typeof overrides === "object" ? overrides as Record<string, unknown> : {};
-  for (const id of SHORTCUT_IDS) { const combo = canonical(saved[id]); if (combo) out[id] = combo; }
+  const claims = new Set<string>();
+  for (const [id, value] of Object.entries(saved)) {
+    const combo = canonical(value);
+    if (combo && (isCommandId(id) || Object.hasOwn(out, id)) && !fixedConflict(combo)) claims.add(combo);
+  }
+  for (const id of SHORTCUT_IDS) {
+    const combo = canonical(saved[id]);
+    if (combo && !fixedConflict(combo)) out[id] = combo;
+    else if (yieldsToSaved(id) && claims.has(out[id])) out[id] = "";
+  }
   return out;
 }
 
@@ -188,7 +199,8 @@ export function normalizeOverrides(raw: unknown): Overrides {
       }
     }
   }
-  const used = new Set(Object.values(bindingsFor(out)));
+  const effective = bindingsFor(out);
+  const used = new Set(SHORTCUT_IDS.filter((id) => !yieldsToSaved(id) || Object.hasOwn(out, id)).map((id) => effective[id]));
   for (const [id, value] of Object.entries(saved)) {
     const combo = isCommandId(id) ? canonical(value) : null;
     if (combo && !fixedConflict(combo) && !used.has(combo)) { out[id] = combo; used.add(combo); }

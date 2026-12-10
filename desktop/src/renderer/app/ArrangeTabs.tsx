@@ -13,14 +13,15 @@ export function TabLabel({ tab }: { tab: HeaderTab }) {
 export function RenameTab({ tab, lang, onSave, onCancel }: {
   tab: HeaderTab; lang: Lang; onSave: (text: string | null) => void; onCancel: () => void;
 }) {
-  const [text, setText] = useState(tab.title);
+  const initial = tab.title.slice(0, TAB_LABEL_MAX);
+  const [text, setText] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
   function finish(save: boolean) {
     if (finished.current) return;
     finished.current = true;
-    if (save && text.trim() !== tab.title) onSave(text.trim().replace(/[\p{Cc}\u2028\u2029]/gu, "") || null);
+    if (save && text !== initial) onSave(text.trim().replace(/[\p{Cc}\u2028\u2029]/gu, "") || null);
     else onCancel();
   }
   return <input ref={input} className="tab-rename" aria-label={say(lang, "tabs.rename")} value={text} maxLength={TAB_LABEL_MAX}
@@ -85,14 +86,10 @@ export function ArrangeTabs({ tabs, overflow, recent, lang, current, defaultTab,
           event.preventDefault();
           onMove(group.map((item) => item.key), tab.key, event.key === "ArrowUp" ? -1 : 1);
         }}><Icon name="grip" size={13} /></button>}
-      {arrange && !fixed && <button type="button" className="tab-arrange-open" aria-label={open} title={open} onClick={() => onOpen(tab)}>
-        <Icon name={tab.icon && isIconName(tab.icon) ? tab.icon : "arrowUpRight"} size={13} />
-      </button>}
       {renaming === tab.key ? <RenameTab tab={tab} lang={lang} onSave={(text) => { setRenaming(null); onSave(tab.key, text); }} onCancel={() => setRenaming(null)} />
-        : <button type="button" className="tab-arrange-name" title={arrange && !fixed ? say(lang, "tabs.renameNamed", { name: tab.title }) : open}
-            onClick={() => arrange && !fixed ? setRenaming(tab.key) : onOpen(tab)}>
-          {arrange && !fixed ? <span className="tab-label-text">{tab.title}</span> : <TabLabel tab={tab} />}
-        </button>}
+        : <button type="button" className="tab-arrange-name" title={open} onClick={() => onOpen(tab)}><TabLabel tab={tab} /></button>}
+      {configurable && !fixed && <button type="button" className="tab-arrange-rename" title={say(lang, "tabs.renameNamed", { name: tab.title })}
+        aria-label={say(lang, "tabs.renameNamed", { name: tab.title })} onClick={() => setRenaming(tab.key)}><Icon name="pencil" size={13} /></button>}
       {overflow.has(tab.key) && <span className="tab-arrange-meta">{say(lang, "tabs.doesNotFit")}</span>}
       {configurable && <button type="button" className="tab-arrange-home" aria-label={home} title={home} aria-pressed={defaultTab === tab.key}
         onClick={() => onDefault(tab.key)}><Icon name="home" size={13} /></button>}

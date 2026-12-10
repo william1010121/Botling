@@ -12,7 +12,7 @@ const catalog = tabCatalog([note, board, bench, review, coach], "Storage");
 
 it("keeps registry order and default visibility until the bot has an arrangement", () => {
   const { bar } = arrangeTabs(catalog, EMPTY_TAB_LAYOUT, [], "chat");
-  expect(bar.map((tab) => tab.key)).toEqual(["chat", tabKey(note), tabKey(board), STORAGE_TAB]);
+  expect(bar.map((tab) => tab.key)).toEqual(["chat", tabKey(note), tabKey(board), tabKey(coach), STORAGE_TAB]);
 });
 
 it("applies explicit visibility and labels, skips unavailable tabs and appends new tabs", () => {
@@ -24,12 +24,12 @@ it("applies explicit visibility and labels, skips unavailable tabs and appends n
   expect(bar.map((tab) => tab.title)).toEqual(["Chat", "Storage", "Results", "Whiteboard"]);
 });
 
-it("never inserts an unpinned tab in the bar, even if opened", () => {
+it("adds an unpinned tab temporarily while open and removes it on departure", () => {
   const layout = { ...EMPTY_TAB_LAYOUT, hidden: [tabKey(note)] };
   const keys = (current: string) => arrangeTabs(catalog, layout, [], current).bar.map((tab) => tab.key);
-  expect(keys(tabKey(bench))).toEqual(["chat", tabKey(board), STORAGE_TAB]);
-  expect(keys(tabKey(note))).toEqual(["chat", tabKey(board), STORAGE_TAB]);
-  expect(keys("chat")).toEqual(["chat", tabKey(board), STORAGE_TAB]);
+  expect(keys(tabKey(bench))).toEqual(["chat", tabKey(board), tabKey(coach), STORAGE_TAB, tabKey(bench)]);
+  expect(keys(tabKey(note))).toEqual(["chat", tabKey(board), tabKey(coach), STORAGE_TAB, tabKey(note)]);
+  expect(keys("chat")).toEqual(["chat", tabKey(board), tabKey(coach), STORAGE_TAB]);
 });
 
 it("moves bar tabs through visible slots, keeping Chat and hidden slots in place", () => {

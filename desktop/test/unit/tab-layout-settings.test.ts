@@ -81,7 +81,7 @@ it("keeps catalog edits in bounds and folds case without discarding unavailable 
   const gone = "removed/view";
   const raw = { tabLayouts: { [MAIN]: { ...EMPTY_TAB_LAYOUT, order: ["chat", NOTE, gone, BENCH], defaultTab: BENCH } } };
   const changed = applySetting(raw, { key: "tabLayout", value: {
-    botId: MAIN.toLowerCase(), catalog: ["chat", NOTE, BENCH], order: [gone, "chat", BENCH, NOTE],
+    botId: MAIN.toLowerCase(), catalog: ["chat", NOTE, BENCH], order: [gone, BENCH, "chat", NOTE],
     visibility: { tab: gone, shown: true }, label: { tab: gone, text: "Unavailable" }, defaultTab: gone,
   } });
   expect(changed.tabLayouts).toEqual({

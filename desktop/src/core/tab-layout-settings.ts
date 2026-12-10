@@ -4,6 +4,18 @@ import { CHAT_TAB, EMPTY_TAB_LAYOUT, MAX_REMEMBERED_TABS, TabLayout, layoutBotId
 const entries = (value: unknown): [string, unknown][] => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
 const botEntries = (value: unknown) => entries(value).filter(([id]) => BotId.safeParse(id).success).slice(-500);
 
+function readLayout(value: unknown, fallback: TabLayout): TabLayout | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const parsed = TabLayout.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const fields = new Map(entries(value));
+  const read = <K extends keyof TabLayout>(key: K): TabLayout[K] => {
+    const field = TabLayout.shape[key].safeParse(fields.get(key));
+    return field.success ? field.data as TabLayout[K] : fallback[key];
+  };
+  return { order: read("order"), shown: read("shown"), hidden: read("hidden"), labels: read("labels"), defaultTab: read("defaultTab") };
+}
+
 /** Old pins are visibility overrides. Leave order empty until the first edit so pins retain the registry's order. */
 export function readTabLayouts(layouts: unknown, pins: unknown): Record<string, TabLayout> {
   const out = new Map<string, TabLayout>();
@@ -16,8 +28,9 @@ export function readTabLayouts(layouts: unknown, pins: unknown): Record<string, 
     if (shown.length) out.set(layoutBotId(botId), { ...EMPTY_TAB_LAYOUT, shown });
   }
   for (const [botId, value] of botEntries(layouts)) {
-    const layout = TabLayout.safeParse(value);
-    if (layout.success) out.set(layoutBotId(botId), layout.data);
+    const id = layoutBotId(botId);
+    const layout = readLayout(value, out.get(id) ?? EMPTY_TAB_LAYOUT);
+    if (layout) out.set(id, layout);
   }
   return Object.fromEntries([...out].slice(-500));
 }

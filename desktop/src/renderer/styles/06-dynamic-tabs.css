@@ -18,7 +18,8 @@
 .tab-controls:empty { display: none; }
 .board-switch [data-reorderable="true"], .tab-arrange-grip:not(:disabled) { cursor: grab; touch-action: none; }
 .board-switch [data-dragging="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--blue); cursor: grabbing; }
-.tab-track > button { flex: none; }
+.tab-track > button { flex: none; min-width: 0; }
+.tab-track > button[data-temporary], .tab-size-sample[data-temporary] { font-style: italic; }
 .tab-track svg, .tab-label-text + span { flex: none; pointer-events: none; }
 .tab-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-measure { position: absolute; inset: 0; overflow: hidden; visibility: hidden; pointer-events: none; }

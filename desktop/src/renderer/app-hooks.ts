@@ -52,7 +52,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
       case "toggleWorkers": toggleWorkers(); break;
       case "toggleBrowser": toggleBrowser(); break;
       case "toggleSidebar": toggleRail(); break;
-      case "search": startSearch(); break;
+      case "tabSwitcher": case "search": startSearch(); break;
       case "subBots": toggleSubBots(); break;
       case "roomBack": stepRoom("back"); break;
       case "roomForward": stepRoom("forward"); break;
@@ -76,7 +76,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "toggleWorkers": event.preventDefault(); toggleWorkers(); break;
         case "toggleBrowser": event.preventDefault(); toggleBrowser(); break;
         case "toggleSidebar": event.preventDefault(); toggleRail(); break;
-        case "search": event.preventDefault(); startSearch(); break;
+        case "tabSwitcher": case "search": event.preventDefault(); startSearch(); break;
         case "subBots": event.preventDefault(); toggleSubBots(); break;
         case "roomBack": event.preventDefault(); stepRoom("back"); break;
         case "roomForward": event.preventDefault(); stepRoom("forward"); break;
@@ -97,7 +97,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
         case "workers": toggleWorkers(); break;
         case "browser": toggleBrowser(); break;
         case "sidebar": toggleRail(); break;
-        case "search": startSearch(); break;
+        case "tabSwitcher": case "search": startSearch(); break;
         case "subBots": toggleSubBots(); break;
         case "roomBack": stepRoom("back"); break;
         case "roomForward": stepRoom("forward"); break;

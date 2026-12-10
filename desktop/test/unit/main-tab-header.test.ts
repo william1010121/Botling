@@ -152,7 +152,7 @@ it("the switcher opens an unpinned tab from its name, and plugin-marked tabs app
   const more = host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!;
   expect(more.textContent).toBe("1");
   await act(async () => more.click());
-  expect([...host.querySelectorAll<HTMLElement>('[data-tab-group="other"] [data-arrange-key]')].map((row) => row.dataset.arrangeKey)).toEqual([GIT, catalog[3]]);
+  expect([...host.querySelectorAll<HTMLElement>('[data-tab-group="other"] [data-arrange-key]')].map((row) => row.dataset.arrangeKey)).toEqual([GIT]);
   await act(async () => host.querySelector<HTMLButtonElement>(`[data-arrange-key="${GIT}"] .tab-arrange-name`)!.click());
   expect(requests).toContainEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: PROJECT, tab: GIT } } });
   expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage", "Git"]);
@@ -184,7 +184,7 @@ it("the arrange panel lists hidden tabs, renames on click and toggles visibility
   const { host, requests } = await render(PROJECT, { plugins: dynamic });
   await act(async () => host.querySelector<HTMLButtonElement>(".tab-arrange-trigger")!.click());
   const rows = [...host.querySelectorAll<HTMLElement>(".tab-arrange-row")];
-  expect(rows.map((row) => row.dataset.arrangeKey)).toEqual([GIT, catalog[3], "chat", catalog[1], catalog[4]]);
+  expect(rows.map((row) => row.dataset.arrangeKey)).toEqual([GIT, "chat", catalog[1], catalog[3], catalog[4]]);
   expect(rows.find((row) => row.dataset.arrangeKey === "chat")!.querySelector<HTMLButtonElement>(".tab-arrange-pin")?.disabled).toBe(true);
   const git = rows.find((row) => row.dataset.arrangeKey === GIT)!;
   const toggle = git.querySelector<HTMLButtonElement>(".tab-arrange-pin")!;
@@ -219,7 +219,7 @@ it("a default wins over the remembered tab on bot entry, but a pick can leave it
 
 it("a pin belongs to one bot: another bot's pin does not show here", async () => {
   const { buttons } = await render(PROJECT, { plugins: dynamic, ...pinned(MAIN, [GIT]) });
-  expect(buttons()).toEqual(["Chat", "Note", "Storage"]);
+  expect(buttons()).toEqual(["Chat", "Note", "Reading", "Storage"]);
 });
 
 const key = (key: string, extras: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extras });
