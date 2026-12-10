@@ -41,7 +41,15 @@ async function pageMarkup(bots: BotView[], plugins: PluginsView | null): Promise
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
-  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() } as unknown as WorkspaceStore;
+  const store = {
+    getView: () => view,
+    getChatView: () => view,
+    get selected() { return view.chat?.botId; },
+    subscribe: () => () => {},
+    subscribeChat: () => () => {},
+    showBoard: () => {},
+    chatPane: () => backingStore.chatPane(),
+  } as unknown as WorkspaceStore;
   const client = {
     request: vi.fn(async (command: any) => {
       if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
