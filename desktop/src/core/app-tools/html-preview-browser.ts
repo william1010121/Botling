@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType } from "playwright-core";
-import { HTML_MAX_HEIGHT, HTML_RENDER_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
+import { HTML_COLUMN_WIDEST, HTML_MAX_HEIGHT, HTML_PREVIEW_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
@@ -38,7 +38,7 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   diagnostics: PreviewDiagnostics, live: () => boolean): Promise<PreviewCapture> {
   const browser = await chromium.connect(server.wsEndpoint(), { timeout: renderLimit });
   const context = await browser.newContext({
-    viewport: { width: HTML_RENDER_WIDTH, height: HTML_RESERVED_HEIGHT_MAX }, colorScheme: theme === "system" ? null : theme,
+    viewport: { width: HTML_PREVIEW_WIDTH, height: HTML_RESERVED_HEIGHT_MAX }, colorScheme: theme === "system" ? null : theme,
     offline: true, serviceWorkers: "block", acceptDownloads: false,
   });
   let served = false;
@@ -89,16 +89,28 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
     return { height: Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd)), width, textOverflow };
   });
   if (!Number.isSafeInteger(height) || height < 0 || height > HTML_MAX_HEIGHT) throw new Error("Preview exceeds height limit.");
-  if (width > HTML_RENDER_WIDTH) collect(diagnostics.console, `warning: Content overflows the ${HTML_RENDER_WIDTH}px frame (${width}px wide).`);
+  if (width > HTML_PREVIEW_WIDTH) collect(diagnostics.console, `warning: Content overflows the ${HTML_PREVIEW_WIDTH}px preview (${width}px wide).`);
   if (textOverflow) collect(diagnostics.console, "warning: Text extends past the right edge of the frame.");
   if (height > HTML_RESERVED_HEIGHT_MAX) collect(diagnostics.console, `warning: Only the first ${HTML_RESERVED_HEIGHT_MAX}px are captured.`);
   const screenshotHeight = Math.max(1, Math.min(height, HTML_RESERVED_HEIGHT_MAX));
   // Crop a fixed viewport. Resizing it before capture can leave Chromium's screenshot on a stale paint.
   const png = await page.screenshot({
     animations: "disabled", timeout: renderLimit,
-    clip: { x: 0, y: 0, width: HTML_RENDER_WIDTH, height: screenshotHeight },
+    clip: { x: 0, y: 0, width: HTML_PREVIEW_WIDTH, height: screenshotHeight },
   });
   if (png.length > 3 * 1024 * 1024) throw new Error("Preview exceeds image size limit.");
+  // In chat the frame is as wide as the reply's text column, up to about HTML_COLUMN_WIDEST. After the capture, widen the
+  // page to that and see whether a whole SVG grows with it (a viewBox scaled to width): its text would grow as much.
+  const grown: unknown = await page.evaluate((wide: number) => {
+    const svgs = Array.from(document.querySelectorAll("svg[viewBox]")).filter(svg => !svg.parentElement?.closest("svg"));
+    const before = svgs.map(svg => svg.getBoundingClientRect().width);
+    document.documentElement.style.width = `${wide}px`;
+    return Math.max(1, ...svgs.map((svg, index) => before[index]! > 0 ? svg.getBoundingClientRect().width / before[index]! : 1));
+  }, HTML_COLUMN_WIDEST).catch(() => 1);
+  if (typeof grown === "number" && grown > 1.1) {
+    collect(diagnostics.console, `warning: An SVG scales its viewBox with the frame: in a ${HTML_COLUMN_WIDEST}px chat column it and its text `
+      + `grow ${grown.toFixed(2)}×. Size it in pixels or lay it out with HTML.`);
+  }
   return { contentHeight: height, screenshotHeight, png };
 }
 

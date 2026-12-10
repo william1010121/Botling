@@ -7,7 +7,10 @@ export const HTML_VISUAL_TOOLS = [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL] as const;
 export type HtmlVisualTool = typeof HTML_VISUAL_TOOLS[number];
 export const isHtmlVisualTool = (name: string): name is HtmlVisualTool =>
   name === HTML_RENDER_TOOL || name === HTML_PREVIEW_TOOL;
-export const HTML_RENDER_WIDTH = 728;
+/** html_preview's viewport. In chat the frame is as wide as the reply's text column, not this. */
+export const HTML_PREVIEW_WIDTH = 728;
+/** About the widest text column a chart gets in chat (a board note; the narrowest is a phone's, about 360px). */
+export const HTML_COLUMN_WIDEST = 1000;
 export const HTML_RESERVED_HEIGHT_MIN = 80;
 export const HTML_RESERVED_HEIGHT_MAX = 2000;
 export const HTML_RENDER_COMPONENT = "botling-html-render";
