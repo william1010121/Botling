@@ -30,6 +30,10 @@ export type TabLayoutEdit = z.infer<typeof TabLayoutEdit>;
 
 export const EMPTY_TAB_LAYOUT: TabLayout = { order: [], shown: [], hidden: [], labels: {}, defaultTab: null };
 
+export const layoutBotId = (id: string): string => /^[0-9a-f-]{36}$/i.test(id) ? id.toUpperCase() : id;
+
 export function tabLayoutFor(layouts: Record<string, TabLayout> | undefined, botId: string | undefined): TabLayout {
-  return botId && layouts && Object.hasOwn(layouts, botId) ? layouts[botId]! : EMPTY_TAB_LAYOUT;
+  if (!botId || !layouts) return EMPTY_TAB_LAYOUT;
+  const key = layoutBotId(botId);
+  return Object.hasOwn(layouts, key) ? layouts[key]! : EMPTY_TAB_LAYOUT;
 }

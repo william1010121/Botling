@@ -391,7 +391,7 @@ describe("Host API v3 in the core (plan M5)", () => {
       { command: "latex.insert", key: "Mod+Shift+M", source: "plugin" },
       { command: "notes.open", key: "Mod+Alt+N", source: "plugin" },
     ]);
-    expect(await ask("keybindings.set", { plugin: "latex", command: "latex.other", key: "cmd+k" })).toEqual({ ok: false, conflict: "search" });
+    expect(await ask("keybindings.set", { plugin: "latex", command: "latex.other", key: "cmd+k" })).toEqual({ ok: false, conflict: "tabSwitcher" });
     expect(await ask("keybindings.set", { plugin: "latex", command: "latex.other", key: "Mod+Shift+P" })).toEqual({ ok: false, conflict: "settings" });
     expect(await ask("keybindings.set", { plugin: "latex", command: "latex.other", key: "Mod+C" })).toEqual({ ok: false, conflict: "copy" });
     expect(await ask("keybindings.set", { plugin: "latex", command: "latex.other", key: "option+cmd+n" })).toEqual({ ok: false, conflict: "notes.open" });

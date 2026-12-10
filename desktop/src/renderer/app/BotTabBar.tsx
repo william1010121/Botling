@@ -143,7 +143,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
   }
 
   const arrangeLabel = say(lang, "tabs.more");
-  return <div className="tab-bar-slot" ref={fit.slot}><div className="board-switch" role="group" aria-label="Chat views">
+  return <div className="tab-bar-slot" data-tab-overflow={customizable || undefined} ref={fit.slot}><div className="board-switch" role="group" aria-label="Chat views">
     <div className="tab-track" data-tab-drag-surface="horizontal" onClickCapture={(event) => {
       if (event.detail && drag.suppressClick.current) {
         drag.suppressClick.current = false;

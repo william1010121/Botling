@@ -10,9 +10,9 @@
 .tab-more-menu .tab-more-pin[aria-pressed="true"] { background: transparent; color: var(--blue); }
 .tab-more-menu .tab-more-pin[aria-pressed="true"]:hover { background: var(--selected); }
 .tab-more-note { margin: 4px 10px 2px; font-size: 11px; color: var(--faint); }
-.board-switch-bar:has(> .tab-bar-slot) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.board-switch-bar:has(> .tab-bar-slot[data-tab-overflow]) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .board-switch-bar > .tab-bar-slot { grid-column: 2; grid-row: 1; }
-.board-switch-bar:has(> .tab-bar-slot) > .workers-badge-slot { grid-column: 3; grid-row: 1; position: static; transform: none; }
+.board-switch-bar:has(> .tab-bar-slot[data-tab-overflow]) > .workers-badge-slot { grid-column: 3; grid-row: 1; position: static; transform: none; }
 .tab-bar-slot { min-width: 0; display: flex; justify-content: center; position: relative; }
 .tab-track, .tab-controls { display: inline-flex; gap: 2px; flex: none; }
 .tab-controls:empty { display: none; }

@@ -1,7 +1,8 @@
-import { CHAT_TAB, EMPTY_TAB_LAYOUT, MAX_REMEMBERED_TABS, TabLayout, tabLayoutFor, type TabLayoutEdit } from "../contract/tab-layout";
+import { BotId } from "../contract/views";
+import { CHAT_TAB, EMPTY_TAB_LAYOUT, MAX_REMEMBERED_TABS, TabLayout, layoutBotId, tabLayoutFor, type TabLayoutEdit } from "../contract/tab-layout";
 
 const entries = (value: unknown): [string, unknown][] => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
-const botEntries = (value: unknown) => entries(value).filter(([id]) => /^[0-9a-f-]{36}$/i.test(id)).slice(-500);
+const botEntries = (value: unknown) => entries(value).filter(([id]) => BotId.safeParse(id).success).slice(-500);
 
 /** Old pins are visibility overrides. Leave order empty until the first edit so pins retain the registry's order. */
 export function readTabLayouts(layouts: unknown, pins: unknown): Record<string, TabLayout> {
@@ -12,18 +13,18 @@ export function readTabLayouts(layouts: unknown, pins: unknown): Record<string, 
       const parsed = TabLayout.shape.shown.element.safeParse(key);
       return parsed.success ? [parsed.data] : [];
     }))].slice(0, 30);
-    if (shown.length) out.set(botId.toUpperCase(), { ...EMPTY_TAB_LAYOUT, shown });
+    if (shown.length) out.set(layoutBotId(botId), { ...EMPTY_TAB_LAYOUT, shown });
   }
   for (const [botId, value] of botEntries(layouts)) {
     const layout = TabLayout.safeParse(value);
-    if (layout.success) out.set(botId.toUpperCase(), layout.data);
+    if (layout.success) out.set(layoutBotId(botId), layout.data);
   }
   return Object.fromEntries([...out].slice(-500));
 }
 
 export function editTabLayouts(layouts: unknown, pins: unknown, edit: TabLayoutEdit): Record<string, TabLayout> {
   const all = readTabLayouts(layouts, pins);
-  const id = edit.botId.toUpperCase();
+  const id = layoutBotId(edit.botId);
   const current = tabLayoutFor(all, id);
   // Keep the slots of uninstalled/unavailable tabs, so plugging one back in recovers its position.
   const available = new Set(edit.catalog.filter((tab) => tab !== CHAT_TAB));
