@@ -1,10 +1,11 @@
 // What the core keeps of the app replacing itself (core/self-update.ts): the `healthy` handshake the install script waits for,
 // and the notice of a newer signed release in the main bot's chat. The rest of self-update is botling.dev's.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
-import { ReleaseNotices, confirmHealthy, confirmHealthyWhen, installAndQuit, updateFolder, type NoticeBot } from "../../src/core/self-update";
+import { ReleaseNotices, STAGE_BEFORE_QUIT, confirmHealthy, confirmHealthyWhen, installAndQuit, updateFolder, type NoticeBot } from "../../src/core/self-update";
 
 class FakeBot implements NoticeBot {
   notices: { text: string; choices?: { label: string; recommended?: boolean }[]; onPick?: (index: number) => void }[] = [];
@@ -93,7 +94,68 @@ describe("installing a build (core/server.ts installAndRestart)", () => {
     expect(quit).not.toHaveBeenCalled();
     const failing = deps({ app: { request: async () => ({ ok: true }), quitForInstall: async () => { throw new Error("window gone"); } } });
     installAndQuit(["s"], "/l", failing.deps);
-    await vi.waitFor(() => expect(failing.calls.at(-1)).toBe("log install: could not stop for the install: window gone"));
+    await vi.waitFor(() => expect(failing.calls.slice(-2)).toEqual(["cancel", "log install: could not stop for the install: window gone"]));
+  });
+});
+
+describe("the staged installer handshake", () => {
+  function setup(script: string, program = "/bin/bash") {
+    const dir = tempDir("installer-handshake");
+    const gate = join(dir, "peer-closed");
+    const command = [program, "-c", script, "installer", gate, ...Array.from({ length: 8 }, () => ""), STAGE_BEFORE_QUIT];
+    const logPath = join(dir, "install.log");
+    const quitForInstall = vi.fn(async () => {});
+    const deps = {
+      prepareRestart: vi.fn(() => {}), cancelRestart: vi.fn(), log: vi.fn(),
+      app: { request: vi.fn(), quitForInstall },
+    };
+    return { command, logPath, gate, deps, quitForInstall };
+  }
+
+  it("refuses a staged install when the app cannot request a graceful restart", () => {
+    const { command, logPath, deps } = setup("exit 0");
+    const app = { request: vi.fn() };
+    expect(() => installAndQuit(command, logPath, { ...deps, app })).toThrow("cannot request an install restart");
+    expect(existsSync(logPath)).toBe(false);
+    expect(deps.prepareRestart).not.toHaveBeenCalled();
+    expect(app.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["exit 0", "ended before staging finished"],
+    ["printf 'not-ready\\n' >&3", "did not confirm staging"],
+  ])("rejects the script response from %s", async (script, reason) => {
+    const { command, logPath, deps, quitForInstall } = setup(script);
+    await expect(installAndQuit(command, logPath, deps)).rejects.toThrow(reason);
+    expect(deps.prepareRestart).not.toHaveBeenCalled();
+    expect(quitForInstall).not.toHaveBeenCalled();
+  });
+
+  it("rejects spawn errors before making a checkpoint", async () => {
+    const { command, logPath, deps, quitForInstall } = setup("exit 0", "/nonexistent/bin/nohup");
+    await expect(installAndQuit(command, logPath, deps)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(deps.prepareRestart).not.toHaveBeenCalled();
+    expect(quitForInstall).not.toHaveBeenCalled();
+  });
+
+  it("cancels the checkpoint when the installer closes the pipe before the quit reply", async () => {
+    const { command, logPath, gate, deps, quitForInstall } = setup('printf "staged\\n" >&3; exec 3>&-; : > "$1"');
+    deps.prepareRestart.mockImplementation(() => {
+      execFileSync("/bin/bash", ["-c", 'until [ -f "$1" ]; do sleep 0.02; done', "_", gate], { timeout: 2_000 });
+    });
+    await expect(installAndQuit(command, logPath, deps)).rejects.toMatchObject({ code: "EPIPE" });
+    expect(deps.prepareRestart).toHaveBeenCalledTimes(1);
+    expect(deps.cancelRestart).toHaveBeenCalledTimes(1);
+    expect(quitForInstall).not.toHaveBeenCalled();
+  });
+
+  it("cancels the checkpoint when the window quit request fails after staging", async () => {
+    const { command, logPath, deps, quitForInstall } = setup("printf 'staged\\n' >&3; IFS= read -r reply <&3");
+    quitForInstall.mockRejectedValueOnce(new Error("no window"));
+    await installAndQuit(command, logPath, deps);
+    await vi.waitFor(() => expect(deps.log).toHaveBeenCalledWith("install: could not stop for the install: no window"));
+    expect(deps.prepareRestart).toHaveBeenCalledTimes(1);
+    expect(deps.cancelRestart).toHaveBeenCalledTimes(1);
   });
 });
 

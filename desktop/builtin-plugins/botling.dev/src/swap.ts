@@ -359,7 +359,8 @@ app_processes() (
   ps -A -ww -o pid=,uid=,command= | BUNDLE_DIR="$1/Contents/MacOS/" ALT_BUNDLE="$2" SELF="$$" awk '{
     line = $0; sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]/, "", line)
     alt = ENVIRON["ALT_BUNDLE"]
-    if ($1 != ENVIRON["SELF"] && (index(line, ENVIRON["BUNDLE_DIR"]) == 1 || (alt != "" && index(line, alt "/Contents/MacOS/") == 1))) print $1, $2
+    if ($1 != ENVIRON["SELF"] && (index(line, ENVIRON["BUNDLE_DIR"]) == 1 || (alt != "" && index(line, alt "/Contents/MacOS/") == 1)))
+      print $1, $2, (line ~ / --botlingd([[:space:]]|$)/ ? "daemon" : "window")
   }'
 )
 app_pids() { app_processes "$1" "" | awk -v uid="$EUID" '$2 == uid { print $1 }'; }
@@ -379,20 +380,29 @@ end_failed_build() {
   wait_gone "$1" 5
 }
 # Former app processes can return while the installer is waiting. Log each PID and request a normal stop once.
+# Before moving the bundle, restore the window-only fallback. At the pre-launch check, a timeout restores the previous bundle.
 stop_previous() {
-  local seen=" " attempts=0 max processes pid owner
+  local seen=" " attempts=0 max processes pid owner kind hard force="$2"
   max="$(ticks "$APP_WAIT")"
   while :; do
     processes="$(app_processes "$PREVIOUS" "$1")" || { say "could not check for running Botling processes"; return 1; }
     [ -n "$processes" ] || return 0
-    while read -r pid owner; do
+    hard=""
+    while read -r pid owner kind; do
       if [ "$owner" != "$EUID" ]; then say "Botling PID $pid belongs to UID $owner; cannot stop it"; return 1; fi
+      if [ "$force" = force-windows ] && [ "$kind" = window ]; then hard="$hard $pid"; fi
       case "$seen" in *" $pid "*) continue ;; esac
       kill -TERM "$pid" 2>/dev/null
       say "still running from $PREVIOUS: PID $pid; requested SIGTERM"
       seen="$seen$pid "
     done <<< "$processes"
-    [ "$attempts" -lt "$max" ] || return 1
+    if [ "$attempts" -ge "$max" ]; then
+      [ -n "$hard" ] || return 1
+      say "windows still running after SIGTERM:$hard; SIGKILL"
+      kill -KILL $hard 2>/dev/null
+      force=""
+      attempts=0; max="$(ticks 5)"
+    fi
     sleep "$TICK"; attempts=$((attempts + 1))
   done
 }
@@ -414,12 +424,7 @@ stage() {
   say "copying the new build to $STAGE before requesting quit"
   "$DITTO" "$NEW" "$STAGE" || { rm -rf "$STAGE"; return 1; }
   "$CODESIGN" --verify "$STAGE" || { rm -rf "$STAGE"; return 2; }
-  # Some versions of xattr return a failure when there was no attribute to remove.
-  local attributes
-  if ! "$XATTR" -dr com.apple.quarantine "$STAGE" 2>/dev/null; then
-    attributes="$("$XATTR" -r "$STAGE")" || return 4
-    if [[ "$attributes" =~ (^|[[:space:]])com[.]apple[.]quarantine($|[[:space:]]) ]]; then return 4; fi
-  fi
+  "$XATTR" -dr com.apple.quarantine "$STAGE" 2>/dev/null || say "xattr could not remove com.apple.quarantine; continuing with the verified copy"
   say "the new build is copied and its signature checks out"
 }
 putback() { if [ -n "$BACKUP" ] && [ -e "$BACKUP" ]; then mv "$BACKUP" "$TARGET"; fi; }
@@ -468,7 +473,6 @@ case "$STAGED" in
   0) ;;
   1) fail_staging "could not copy the new build" ;;
   2) fail_staging "the copied build's signature does not check out" ;;
-  4) fail_staging "could not remove quarantine from the copied build" ;;
   *) fail_staging "could not make the folder for the new build" ;;
 esac
 STEP="waiting for the restart checkpoint"
@@ -483,10 +487,15 @@ PHASE="before"
 STEP="waiting for botlingd to stop"
 say "waiting for botlingd ($PID) to stop; it stops once the Botling 3 window quit"
 n=0; max="$(ticks "$QUIT_WAIT")"; while alive "$PID" && [ "$n" -lt "$max" ]; do sleep "$TICK"; n=$((n + 1)); done
-if alive "$PID"; then discard_stage; fail "botlingd did not stop; nothing changed"; exit 1; fi
+if alive "$PID"; then
+  say "botlingd ($PID) did not stop in $QUIT_WAIT seconds; SIGTERM"
+  kill -TERM "$PID" 2>/dev/null
+  n=0; max="$(ticks "$APP_WAIT")"; while alive "$PID" && [ "$n" -lt "$max" ]; do sleep "$TICK"; n=$((n + 1)); done
+fi
+if alive "$PID"; then discard_stage; fail "botlingd did not stop; nothing changed"; reopen "$PREVIOUS"; exit 1; fi
 say "botlingd ($PID) has stopped; waiting for the old app to quit"
 STEP="waiting for the old app to quit"
-if ! stop_previous ""; then discard_stage; fail "Botling 3 did not quit; nothing changed"; exit 1; fi
+if ! stop_previous "" force-windows; then discard_stage; fail "Botling 3 did not quit; nothing changed"; reopen "$PREVIOUS"; exit 1; fi
 STEP="swapping the app"
 if [ -e "$TARGET" ]; then
   say "moving $TARGET to $BACKUP"
@@ -503,6 +512,7 @@ STEP="checking for a reopened app before launch"
 if ! stop_previous "$BACKUP"; then
   rm -rf "$TARGET"; putback
   fail "Botling 3 did not quit before launch; installation stopped"
+  reopen "$PREVIOUS"
   exit 1
 fi
 # A leftover healthy file (the old build, started again by hand while this waited) is not the new build's.

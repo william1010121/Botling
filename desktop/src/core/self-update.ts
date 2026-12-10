@@ -145,7 +145,10 @@ export function installAndQuit(command: string[], log: string, deps: {
   const app = deps.app;
   const quit = () => app?.quitForInstall ? app.quitForInstall() : app?.request("quit");
   const requestQuit = () => Promise.resolve().then(quit)
-    .catch((error) => deps.log(`install: could not stop for the install: ${(error as Error)?.message ?? String(error)}`));
+    .catch((error) => {
+      deps.cancelRestart();
+      deps.log(`install: could not stop for the install: ${(error as Error)?.message ?? String(error)}`);
+    });
   if (stagesBeforeQuit(command)) {
     if (!app?.quitForInstall) throw new Error("Botling 3 cannot request an install restart.");
     let checkpointed = false;
@@ -313,6 +316,7 @@ function acknowledgeStaging(channel: Duplex, checkpoint: () => void): Promise<vo
     const fail = (error: Error) => { reject(error); channel.destroy(); };
     const ended = () => fail(new Error("The install script ended before staging finished. See install.log."));
     channel.on("error", fail);
+    lines.on("error", fail);
     lines.once("close", ended);
     lines.once("line", (line) => {
       if (line !== "staged") {

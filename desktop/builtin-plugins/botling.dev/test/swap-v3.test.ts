@@ -128,6 +128,24 @@ describe("a Botling 3 install", () => {
     expect(launchInstaller).toHaveBeenCalledTimes(2);
   });
 
+  it("a reloaded plugin preserves the installer already staging on disk", async () => {
+    const root = tempDir("self-update-v3");
+    const launchInstaller = vi.fn();
+    const { builds, dev } = desk(root, { launchInstaller });
+    const build = readBuild(fakeApp(join(root, "dist"), "Botling 3", { BotlingGitCommit: "bbbbbbb2222" }))!;
+    const folder = join(root, "server", "self-update");
+    mkdirSync(folder, { recursive: true });
+    const script = join(folder, "install.sh");
+    const pidFile = join(folder, "script.pid");
+    writeFileSync(script, 'echo "$$" > "$1"\nsleep 60\n:\n');
+    const current = standIn("/bin/bash", [script, pidFile]);
+    await vi.waitFor(() => expect(readFileSync(pidFile, "utf8").trim()).toBe(String(current.pid)));
+    await builds.answer(build, dev.id, "", true);
+    expect(launchInstaller).not.toHaveBeenCalled();
+    expect(existsSync(pidFile)).toBe(true);
+    expect(dev.notes.at(-1)).toContain("already in progress");
+  });
+
   it("after the restart the asker hears it only once `healthy` is there (a window attached); without it nothing is said", () => {
     vi.useFakeTimers();
     const root = tempDir("self-update-v3");
@@ -206,10 +224,7 @@ cp -R "$1" "$2"`),
     BOTLING_TEST_CODESIGN: tool("codesign", `echo "$*" >> "${signed}"
 if [ -n "$BOTLINGD_PID" ]; then kill -0 "$BOTLINGD_PID" 2>/dev/null && echo running > "${signedWhile}" || echo stopped > "${signedWhile}"; fi
 exit "\${CODESIGN_EXIT:-0}"`),
-    BOTLING_TEST_XATTR: tool("xattr", `if [ -n "$XATTR_FAIL" ]; then
-  if [ "$1" = "-r" ]; then echo "$2: com.apple.quarantine"; else exit 1; fi
-fi
-exit 0`),
+    BOTLING_TEST_XATTR: tool("xattr", '[ -z "$XATTR_FAIL" ]'),
   };
   tool("mv", `if [ -n "$GATE_MOVE_TO" ] && [ "$2" = "$GATE_MOVE_TO" ]; then
   touch "${moveReady}"; until [ -e "${moveReleased}" ]; do sleep 0.02; done
@@ -232,6 +247,7 @@ exec "${PS}" "$@"`);
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
   return {
     run, tools, opened: () => lines(opened), signed: () => lines(signed), started: () => Number(lines(started)[0]),
+    openedBundle: (path: string) => [`-n ${path} --env BOTLING_DATA_DIR=/data --env BOTLING_SERVER_DATA_DIR=/srv`],
     copyReady, releaseCopy: () => writeFileSync(copyReleased, ""), reopened,
     moveReady, releaseMove: () => writeFileSync(moveReleased, ""),
     /** Whether botlingd (BOTLINGD_PID) was still running when the fake ditto / codesign ran. */
@@ -247,6 +263,13 @@ function standIn(command: string, args: string[]): ChildProcess {
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const exited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
+async function stubbornFrom(bundle: string, daemon = false) {
+  const executable = join(bundle, "Contents", "MacOS", "Botling 3");
+  const title = daemon ? `${executable} --botlingd` : executable;
+  const child = standIn("/bin/bash", ["-c", 'trap "" TERM; exec -a "$2" "$1" 60', "_", executable, title]);
+  await vi.waitFor(() => expect(execFileSync(PS, ["-ww", "-p", String(child.pid), "-o", "command="], { encoding: "utf8" }).trim()).toBe(`${title} 60`));
+  return child;
+}
 
 describe("the Botling 3 install script", () => {
   function prepare(dir: string, serverDir = "/srv") {
@@ -413,7 +436,7 @@ describe("the Botling 3 install script", () => {
       expect(result.out).not.toContain("SIGKILL");
       expect(exited(window)).toBe(false);
       expect(readBuild(running.path)?.commit).toBe("aaaaaaa1111");
-      expect(rig.opened()).toEqual([]);
+      expect(rig.opened()).toEqual(rig.openedBundle(running.path));
       expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "Botling 3 did not quit before launch; installation stopped" });
     } else {
       expect(result.status, result.out).toBe(0);
@@ -422,16 +445,17 @@ describe("the Botling 3 install script", () => {
     }
   });
 
-  it("leaves the previous bundle in place when quarantine could not be removed", async () => {
+  it("logs a quarantine removal failure and continues with the verified copy", async () => {
     const dir = tempDir("self-update-v3-script");
     const { running, command } = prepare(dir);
     const rig = scriptRig(dir);
-    const result = await rig.run(command(standIn(SLEEP, ["0"]).pid!, "2"), { XATTR_FAIL: "1" });
-    expect(result.status, result.out).toBe(1);
-    expect(readBuild(running.path)?.commit).toBe("aaaaaaa1111");
+    const args = command(standIn(SLEEP, ["0"]).pid!, "2");
+    const result = await rig.run(args, { XATTR_FAIL: "1", MAKE_HEALTHY: args[4]! });
+    expect(result.status, result.out).toBe(0);
+    expect(result.out).toContain("xattr could not remove com.apple.quarantine");
+    expect(readBuild(running.path)?.commit).toBe("bbbbbbb2222");
     expect(existsSync(`${running.path}.staging`)).toBe(false);
-    expect(rig.opened()).toEqual([]);
-    expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "could not remove quarantine from the copied build" });
+    expect(rig.opened()).toEqual(rig.openedBundle(running.path));
   });
 
   it.each(["unavailable", "foreign owner"])("preserves the previous bundle when a process check is %s", async (reason) => {
@@ -450,7 +474,57 @@ describe("the Botling 3 install script", () => {
     expect(exited(unrelated)).toBe(false);
     expect(readBuild(running.path)?.commit).toBe("aaaaaaa1111");
     expect(existsSync(args[3]!)).toBe(false);
-    expect(rig.opened()).toEqual([]);
+    expect(rig.opened()).toEqual(rig.openedBundle(running.path));
+  });
+
+  it("force-closes a stubborn window but continues only once the window exits", async () => {
+    const dir = tempDir("self-update-v3-script");
+    const { running, command } = prepare(dir);
+    const rig = scriptRig(dir);
+    const window = await stubbornFrom(running.path);
+    const args = command(standIn(SLEEP, ["0"]).pid!, "2");
+    const result = await rig.run(args, { MAKE_HEALTHY: args[4]! });
+    expect(result.status, result.out).toBe(0);
+    expect(result.out).toContain("SIGKILL");
+    expect(window.signalCode).toBe("SIGKILL");
+    expect(readBuild(running.path)?.commit).toBe("bbbbbbb2222");
+  });
+
+  it("refuses to move a bundle with a stubborn botlingd and reopens it", async () => {
+    const dir = tempDir("self-update-v3-script");
+    const { running, command } = prepare(dir);
+    const rig = scriptRig(dir);
+    const daemon = await stubbornFrom(running.path, true);
+    const args = command(standIn(SLEEP, ["0"]).pid!, "2");
+    const result = await rig.run(args, { MAKE_HEALTHY: args[4]! });
+    expect(result.status, result.out).toBe(1);
+    expect(result.out).toContain("Botling 3 did not quit; nothing changed");
+    expect(result.out).not.toContain("moving ");
+    expect(result.out).not.toContain("SIGKILL");
+    expect(exited(daemon)).toBe(false);
+    expect(readBuild(running.path)?.commit).toBe("aaaaaaa1111");
+    expect(existsSync(args[3]!)).toBe(false);
+    expect(rig.opened()).toEqual(rig.openedBundle(running.path));
+  });
+
+  it("detects a daemon started from the backup before the new app is opened", async () => {
+    const dir = tempDir("self-update-v3-script");
+    const { running, command } = prepare(dir);
+    const rig = scriptRig(dir);
+    const args = command(standIn(SLEEP, ["0"]).pid!, "2");
+    const installed = rig.run(args, { GATE_MOVE_TO: running.path, MAKE_HEALTHY: args[4]! });
+    let daemon: ChildProcess;
+    try {
+      await vi.waitFor(() => expect(existsSync(rig.moveReady)).toBe(true));
+      daemon = await stubbornFrom(args[3]!, true);
+    } finally { rig.releaseMove(); }
+    const result = await installed;
+    expect(result.status, result.out).toBe(1);
+    expect(result.out).toContain(`PID ${daemon.pid}; requested SIGTERM`);
+    expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "Botling 3 did not quit before launch; installation stopped" });
+    expect(exited(daemon)).toBe(false);
+    expect(readBuild(running.path)?.commit).toBe("aaaaaaa1111");
+    expect(rig.opened()).toEqual(rig.openedBundle(running.path));
   });
 
   it("a copy that fails halfway is removed and the old app put back; the new one is never opened or signed", async () => {
@@ -486,8 +560,21 @@ describe("the Botling 3 install script", () => {
     // The signed copy is discarded on timeout.
     expect(rig.signed()).toEqual([`--verify ${running.path}.staging`]);
     expect(existsSync(`${running.path}.staging`)).toBe(false);
-    expect(rig.opened()).toEqual([]);
+    expect(rig.opened()).toEqual(rig.openedBundle(running.path));
     expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "botlingd did not stop; nothing changed" });
+  });
+
+  it("sends SIGTERM after the original daemon times out and installs when it exits", async () => {
+    const dir = tempDir("self-update-v3-script");
+    const { running, command } = prepare(dir);
+    const rig = scriptRig(dir);
+    const daemon = standIn(SLEEP, ["60"]);
+    const args = command(daemon.pid!, "2");
+    const result = await rig.run(args, { BOTLING_TEST_QUIT_WAIT: "0", MAKE_HEALTHY: args[4]! });
+    expect(result.status, result.out).toBe(0);
+    expect(result.out).toContain(`botlingd (${daemon.pid}) did not stop in 0 seconds; SIGTERM`);
+    expect(daemon.signalCode).toBe("SIGTERM");
+    expect(readBuild(running.path)?.commit).toBe("bbbbbbb2222");
   });
 });
 
