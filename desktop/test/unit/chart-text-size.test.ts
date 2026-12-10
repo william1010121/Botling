@@ -1,11 +1,10 @@
-// Chart text size and placement (user, 2026-12-10, in the board layout: 「那一個圖表我覺得有點小嗎…應該要致中嗎」, then chose
-// "C: centred, and the chart's own text one step up"). The 728px frame stays and nothing is zoomed, so a bot's preview
-// matches the chat; the chart is centred in its note or bubble, and every place that tells a model the label size says
-// 13–16px (body text about 14.5px, next to the chat's 15px).
+// Chart text size (user, 2026-12-10, in the board layout: 「那一個圖表我覺得有點小嗎…應該要致中嗎」, then chose
+// "C: centred, and the chart's own text one step up"): every place that tells a model the label size says 13–16px (body
+// text about 14.5px, next to the chat's 15px). The width then followed the reply's text column (「我想要的是圖表的寬度
+// 應該要跟我的對話一樣吧。」): the chat card itself is locked in chart-width.test.ts; here, what a model is told.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { renderDocument } from "../../src/core/app-tools/html-render";
 import { appTools } from "../../src/core/app-tools/registry";
 import { declarations, parseCssRules } from "../helpers/css-rules";
@@ -49,25 +48,31 @@ describe("the chart's own text is 13–16px everywhere a model is told it", () =
   });
 });
 
-describe("the chart card in chat", () => {
-  const rules = parseCssRules(readChatCss());
-
-  it("is centred at up to 728px in a note or bubble, and its toolbar and loading state follow it", () => {
-    const card = declarations(rules, ".chat-html-render");
-    expect([card.get("width"), card.get("max-width"), card.get("position")]).toEqual(["100%", "728px", "relative"]);
-    // The card is always a wide part of its bubble (message-body.ts appendWide), whose reset zeroes the side margins
-    // (`.bubble.wide > .wide-part`): the centring is as specific as that reset and comes after it, so it wins.
-    const at = (selector: string) => rules.findIndex(rule => rule.selectors.includes(selector));
-    for (const [centred, reset] of [[".bubble.wide > .chat-html-render", ".bubble.wide > .wide-part"],
-      [".bubble.wide > .figure-grid > .chat-html-render", ".bubble.wide > .figure-grid > .wide-part"]]) {
-      expect(declarations(rules, centred).get("margin-inline"), centred).toBe("auto");
-      expect(at(centred), centred).toBeGreaterThan(at(reset));
+describe("what a model is told about the chart's width", () => {
+  it("says the frame follows the reply's text column on every engine, previewed at 728px", () => {
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const description = appTools(engine).find(tool => tool.name === "html_preview")?.description ?? "";
+      expect(description, engine).toContain("as wide as the reply's text column");
+      expect(description, engine).toContain("previews at 728px");
+      expect(description, engine).not.toContain("Frame width is 728px");
     }
-    // The toolbar and the loading skeleton are placed inside the card, so they move with it.
-    expect(declarations(rules, ".chat-html-render > .md-plot-actions").get("right")).toBe("0");
-    expect(declarations(rules, ".chat-html-render > .md-plot-skeleton").get("inset")).toBe("10px 0");
-    const boardSelectors = rules.flatMap(rule => rule.selectors).filter(selector => /\.chat-board\b/.test(selector));
-    expect(boardSelectors.length).toBeGreaterThan(0);
-    expect(boardSelectors.filter(selector => /\.(?:chat-html-render|wide-part)\b/.test(selector))).toEqual([]);
+  });
+
+  it("gives the chart skill and its four examples a fluid width, with no 728px cap", () => {
+    const skill = read("SKILL.md");
+    expect(skill).toContain("寬度等於該則回覆的文字欄");
+    expect(skill).not.toContain("最大寬度 728px");
+    for (const id of examples) {
+      const css = read(`assets/fixtures/${id}.html`).replace(/^[\s\S]*?<style>|<\/style>[\s\S]*$/g, "");
+      const chart = declarations(parseCssRules(css), ".chart");
+      expect(chart.get("max-width"), id).toBeUndefined();
+      // The example is a <figure>: without this its browser margin (40px a side) would inset it from the text.
+      expect(chart.get("margin"), id).toBe("0");
+    }
+  });
+
+  it("gives attachments no browser inset beside a figure, so a chart meets the text's edges", () => {
+    const base = renderDocument("<p>x</p>").match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+    expect(declarations(parseCssRules(base), "figure").get("margin")).toBe("0");
   });
 });

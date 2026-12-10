@@ -8,7 +8,8 @@ function runtime() {
   const server = { wsEndpoint: () => "ws://preview", close: vi.fn(async () => {}), kill: vi.fn(async () => {}) };
   const page = {
     on: vi.fn(), goto: vi.fn(async () => {}),
-    evaluate: vi.fn(async () => ({ height: 581, width: 728, textOverflow: false })),
+    // The capture's measurement, then the widened-page SVG probe (a number; not measured here unless a test says so).
+    evaluate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ height: 581, width: 728, textOverflow: false })),
     screenshot: vi.fn(async () => png),
   };
   const context = {
@@ -77,4 +78,25 @@ it("bounds hostile rendering and waits for cleanup before the next queued reques
   expect(first.server.kill).toHaveBeenCalledOnce();
   await expect(nextResult).resolves.toMatchObject({ contentHeight: 581 });
   expect(next.server.close).toHaveBeenCalledOnce();
+});
+
+it("warns when a whole SVG grows with the frame, since the chat column can be about 1000px wide", async () => {
+  const { page, load } = runtime();
+  page.evaluate
+    .mockResolvedValueOnce({ height: 300, width: 728, textOverflow: false })
+    .mockResolvedValueOnce(1000 / 728);
+  const warnings = diagnostics();
+  await captureHtmlPreview("<svg viewBox=\"0 0 728 300\" width=\"100%\"></svg>", "light", warnings, () => true, load);
+  // The probe runs after the capture, so the screenshot shows the page at the preview width.
+  expect(page.evaluate.mock.invocationCallOrder[1]).toBeGreaterThan(page.screenshot.mock.invocationCallOrder[0]!);
+  expect(page.evaluate).toHaveBeenLastCalledWith(expect.any(Function), 1000);
+  expect(warnings.console).toEqual([
+    "warning: An SVG scales its viewBox with the frame: in a 1000px chat column it and its text grow 1.37×. Size it in pixels or lay it out with HTML.",
+  ]);
+
+  const fixed = runtime();
+  fixed.page.evaluate.mockResolvedValueOnce({ height: 300, width: 728, textOverflow: false }).mockResolvedValueOnce(1);
+  const none = diagnostics();
+  await captureHtmlPreview("<svg width=\"600\" height=\"300\"></svg>", "light", none, () => true, fixed.load);
+  expect(none.console).toEqual([]);
 });
