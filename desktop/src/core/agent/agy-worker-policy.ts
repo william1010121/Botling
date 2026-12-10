@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { str, type Obj } from "./agy-acp-wire";
 
 // What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp-wire.ts) and
 // its own `agyBypassPermissions` choice. Everything that decides a worker's permission mode and native tool inventory is in
@@ -69,13 +70,15 @@ export const AGY_15_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["write_file"
  * `manage_subagents`, `send_message`, `swarm`), workflows, schedules and interactive prompts are NEVER included.
  */
 export function agy15AllowedTools(options: { worker: boolean; full: boolean }): string[] {
-  const base = ["finish"];
+  // ACP 1.5.27 routes both roles through the session's Botling MCP bridge, which gates each tool.
+  const base = ["finish", "call_mcp_tool"];
   if (!options.worker || !AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
   return [...base, ...AGY_15_WORKER_NATIVE_READ_TOOLS, ...AGY_15_WORKER_NATIVE_WRITE_TOOLS];
 }
 
-/** Extract the Botling MCP tool name from ACP 1.4.3 (`botling_*`) or 1.5.x (`mcp_botling_*`, `Run mcp_botling_*`). */
-export function extractBotlingToolName(name: string, title = ""): string {
+/** ACP sessions register only the Botling MCP server. Older versions expose its tools by prefixed name. */
+export function extractBotlingToolName(name: string, title = "", input?: Obj): string {
+  if (name === "call_mcp_tool") return str(input?.ToolName);
   for (const raw of [name, title]) {
     if (!raw) continue;
     if (raw.startsWith("mcp_botling_")) return raw.slice("mcp_botling_".length);
