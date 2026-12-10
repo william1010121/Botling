@@ -7,11 +7,11 @@
 //                                                         Botling's own openChat / openResult (`builtinCommand`)
 //                  { ccb: "notify", text }                a line for the user
 //                  { ccb: "error", message }              its code failed
-//                  { ccb: "tile", id, component, data, size, botId }
+//                  { ccb: "tile", id, component, data, size, botId, answer?, save? }
 //                                                         a component of the library drawn as a tile: the reply is
 //                                                         the URL of a card page (botling-card://page/<token>) it may
-//                                                         frame, read only (plugin-extraction.md W4, `ccb.tile`)
-//                  { ccb: "card", id, component, data, botId }
+//                                                         frame, read only unless it opts in to answer or save (`ccb.tile`)
+//                  { ccb: "card", id, component, data, botId, answer?, save? }
 //                                                         a component of the library drawn as in a chat reply (its width
 //                                                         follows its frame, its height its content): the reply is the URL of
 //                                                         its card page, which posts { ccb: "size", height } to the frame
@@ -51,8 +51,8 @@ export type FrameRequest =
   | { ccb: "resize"; height: number }
   | { ccb: "panel"; visible: boolean }
   | { ccb: "key"; key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }
-  | { ccb: "tile"; id: number; component: string; data: unknown; size: TileSize; botId: string }
-  | { ccb: "card"; id: number; component: string; data: unknown; botId: string }
+  | { ccb: "tile"; id: number; component: string; data: unknown; size: TileSize; botId: string; answer?: boolean; save?: boolean }
+  | { ccb: "card"; id: number; component: string; data: unknown; botId: string; answer?: boolean; save?: boolean }
   | { ccb: "snapshot"; id: number; botId: string; rect: FrameRect }
   | { ccb: "openLink"; id: number; botId: string; href: string }
   | { ccb: "composerQuote"; id: number; text: string; botId: string; focus: boolean }
@@ -101,9 +101,9 @@ const KEYS: Record<FrameRequest["ccb"], string[]> = {
   resize: ["ccb", "height"],
   panel: ["ccb", "visible"],
   key: ["ccb", "key", "code", "metaKey", "ctrlKey", "altKey", "shiftKey"],
-  tile: ["ccb", "id", "component", "data", "size", "botId"],
+  tile: ["ccb", "id", "component", "data", "size", "botId", "answer", "save"],
   approval: ["ccb", "id", "botId", "command", "folder", "card", "detail"],
-  card: ["ccb", "id", "component", "data", "botId"],
+  card: ["ccb", "id", "component", "data", "botId", "answer", "save"],
   snapshot: ["ccb", "id", "botId", "rect"],
   openLink: ["ccb", "id", "botId", "href"],
   composerQuote: ["ccb", "id", "text", "botId", "focus"],
@@ -134,11 +134,16 @@ export function parseFrameRequest(data: unknown): FrameRequest | null {
     case "notify":
       return typeof message.text === "string" ? { ccb: "notify", text: message.text } : null;
     case "tile":
-      if (!Number.isSafeInteger(message.id) || !text(message.component, 200) || !text(message.botId, 64) || !(TILE_SIZES as readonly unknown[]).includes(message.size)) return null;
-      return { ccb: "tile", id: message.id as number, component: message.component, data: message.data ?? null, size: message.size as TileSize, botId: message.botId };
-    case "card":
-      if (!Number.isSafeInteger(message.id) || !text(message.component, 200) || !text(message.botId, 64)) return null;
-      return { ccb: "card", id: message.id as number, component: message.component, data: message.data ?? null, botId: message.botId };
+    case "card": {
+      const { id, component, botId, data, answer, save, size } = message;
+      if (!Number.isSafeInteger(id) || !text(component, 200) || !text(botId, 64)) return null;
+      if (answer !== undefined && typeof answer !== "boolean") return null;
+      if (save !== undefined && typeof save !== "boolean") return null;
+      const spec = { id: id as number, component, botId, data: data ?? null, ...(answer !== undefined ? { answer } : {}), ...(save !== undefined ? { save } : {}) };
+      if (kind === "card") return { ccb: kind, ...spec };
+      if (!(TILE_SIZES as readonly unknown[]).includes(size)) return null;
+      return { ccb: kind, ...spec, size: size as TileSize };
+    }
     case "snapshot": {
       const rect = message.rect as Record<string, unknown> | null;
       if (!Number.isSafeInteger(message.id) || !text(message.botId, 64) || !rect || typeof rect !== "object" || Array.isArray(rect)) return null;

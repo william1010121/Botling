@@ -83,7 +83,7 @@ describe("ccb.card: a component as in a chat reply, for the Note tab", () => {
       { ccb: "reply", id: 4, ok: false, value: "No such bot." },
       { ccb: "reply", id: 5, ok: false, value: "The card's data is too big." },
     ]);
-    expect(sent[3].html).toContain('data-size="2x2" data-surface="chat">');
+    expect(sent.filter((cmd) => cmd.type === "card.page")[1].html).toContain('data-size="2x2" data-surface="chat">');
     expect(broker.refusals.map((refusal) => refusal.reason)).toEqual(["a message that is not a valid ccb call (card)"]);
   });
 });

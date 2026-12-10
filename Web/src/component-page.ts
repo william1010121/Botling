@@ -70,7 +70,8 @@ import type { ChoiceView, ComponentInfo, DisplayView, PinSize } from "./types";
  * README.md there): its text right after the ccb runtime, in <head>, and `<html data-theme="dark">`
  * for its tokens. A template without that meta gets exactly the page it got before the kit.
  */
-export function componentPage(template: string, data: string, images: Record<string, string> = {}, size: PinSize = "2x2", surface: Surface = "chat", fill = surface === "board", saving = false, reportReady: boolean | "quick" = false): string {
+export function componentPage(template: string, data: string, images: Record<string, string> = {}, size: PinSize = "2x2", surface: Surface = "chat", fill = surface === "board", saving = false, reportReady: boolean | "quick" = false, answering = true): string {
+  const answerRefusal = answering ? "" : "      return Promise.reject(new Error('This component cannot answer here: it is read-only.'));\n";
   const safe = (json: string) => json.replace(/</g, "\\u003c");
   const kit = kitScript(template);
   // The tokens plugins push (component-tokens.ts): none, and the page is what it was before they existed.
@@ -182,7 +183,7 @@ ${imeGuardScript}
       return () => sizeWatchers.delete(fn);
     },
     answer(value) {
-      if (typeof value === 'number') {
+${answerRefusal}      if (typeof value === 'number') {
         parent.postMessage({ccb: 'answer', index: value}, '*');
         return Promise.resolve();
       }

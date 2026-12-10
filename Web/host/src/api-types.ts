@@ -147,7 +147,7 @@ export interface WorkspaceApi {
   onChange(fn: (change: WorkspaceChange) => void): Dispose;
 }
 
-// ── Cards (plugin-extraction.md §3.3, M8): the components a chat shows and their commands, for built-in plugins that keep cards of their own ──
+// ── Cards (plugin-extraction.md §3.3, M8): the components a chat shows and their commands, for plugins with the "cards" permission ──
 /** A component in a chat's line, newest line first (what a pin is made from). */
 export interface ShownCard {
   messageId: string; index: number; name: string;

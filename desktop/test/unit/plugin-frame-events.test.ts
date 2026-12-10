@@ -1,4 +1,4 @@
-// `ui.emit` (a plugin's program part pushes to its frames), `bots.folder` (a bot's working folder, for a plugin with "exec") and
+// `ui.emit` (a plugin's program part pushes to its frames), `bots.folder` (a bot's working folder, for a plugin with "files") and
 // the seams botling.terminal needs, each generic.
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -98,14 +98,14 @@ describe("ui.emit", () => {
 });
 
 describe("bots.folder", () => {
-  it("gives a bot's working folder (the main bot's too) to a plugin with the \"exec\" permission, and nothing to one without", async () => {
+  it("gives a bot's working folder (the main bot's too) to a plugin with the \"files\" permission, and nothing to one without", async () => {
     const dir = tempDir("bot-folder");
     plugin(join(dir, "plugins"), "runner", ["exec"]);
-    plugin(join(dir, "plugins"), "reader", []);
+    plugin(join(dir, "plugins"), "reader", ["files"]);
     const { ask } = await setup(dir);
-    expect(await ask("bots.folder", { plugin: "runner", bot: "B1" })).toBe("/p/site");
-    expect(await ask("bots.folder", { plugin: "runner", bot: "main" })).toBe("/p/main");
-    expect(await ask("bots.folder", { plugin: "runner", bot: "ghost" })).toBeNull();
-    await expect(ask("bots.folder", { plugin: "reader", bot: "B1" })).rejects.toThrow("\"exec\" permission");
+    expect(await ask("bots.folder", { plugin: "reader", bot: "B1" })).toBe("/p/site");
+    expect(await ask("bots.folder", { plugin: "reader", bot: "main" })).toBe("/p/main");
+    expect(await ask("bots.folder", { plugin: "reader", bot: "ghost" })).toBeNull();
+    await expect(ask("bots.folder", { plugin: "runner", bot: "B1" })).rejects.toThrow("\"files\" permission");
   });
 });

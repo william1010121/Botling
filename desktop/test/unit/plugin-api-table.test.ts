@@ -1,6 +1,6 @@
 // Arch-review card P2: the plugin host API's method table (src/contract/plugin-api-table.ts), part 1 = the `cards.*` area.
 // The table row is what `requests.ts` checks and routes a request by, and what the host client (Web/host/src/api.ts) takes names and
-// types from. This file pins (1) the permission/shipped gate of every row as strictly as before, with a refused call for each guard
+// types from. This file pins (1) the permission gate of every row, with a refused call for each guard
 // (a guard taken out must fail a test: CS-03, CS-12), (2) bad params and unknown methods are refused before the world is touched,
 // (3) the declared result schemas accept what the handlers answer, (4) the client's wire (method and params, in order) did not change.
 // `requested` is called directly with a minimal host that uses the real `asked` and `needs`; the whole wire in front of it, and the
@@ -55,10 +55,10 @@ function setup(options: { cards?: boolean } = {}) {
   const cards = options.cards === false ? undefined : {
     library: (bot: string) => { calls.push(["library", bot]); return CARD_LIBRARY; },
     shown: (bot: string) => { calls.push(["shown", bot]); return [SHOWN]; },
-    states: (bot: string, list: unknown[]) => { calls.push(["states", bot, list]); return [CARD_STATE]; },
-    run: (bot: string, card: string, command: string, force: boolean) => { calls.push(["run", bot, card, command, force]); return true; },
+    states: (bot: string, list: unknown[], plugin: string) => { calls.push(["states", bot, list, plugin]); return [CARD_STATE]; },
+    run: (bot: string, card: string, command: string, force: boolean, plugin: string) => { calls.push(["run", bot, card, command, force, plugin]); return true; },
     ask: (bot: string, card: string, command: string, component: string) => { calls.push(["ask", bot, card, command, component]); return ASK; },
-    setNotes: (bot: string, notes: unknown[]) => { calls.push(["setNotes", bot, notes]); return true; },
+    setNotes: (bot: string, notes: unknown[], plugin: string) => { calls.push(["setNotes", bot, notes, plugin]); return true; },
     legacyPins: (bot: string) => { calls.push(["legacyPins", bot]); return [{ pin: 1 }]; },
   };
   const world = { cards };
@@ -73,7 +73,6 @@ function setup(options: { cards?: boolean } = {}) {
     options: { world },
     codeOf: () => undefined,
     loaded: (name: unknown) => (typeof name === "string" && Object.hasOwn(PLUGINS, name) ? plugin(name) : null),
-    shipped: (name: string) => PLUGINS[name]?.shipped === true,
     needs(this: RequestHost, p: InstalledPlugin, capability: string, what: string) { return needs.call(this as never, p, capability, what); },
     asked(this: RequestHost, schema: never, params: unknown, owner?: string) { return asked.call(this as never, schema, params, owner); },
   };
@@ -95,16 +94,15 @@ const SAMPLE: { [M in CardMethod]: ApiArgs<M> } = {
 const GOOD: { [M in CardMethod]: { calls: Call[]; reply: unknown } } = {
   "cards.library": { calls: [["library", "main"]], reply: CARD_LIBRARY },
   "cards.shown": { calls: [["shown", "main"]], reply: [SHOWN] },
-  "cards.states": { calls: [["states", "main", [{ card: "pin/x", command: "ls", name: "x" }]]], reply: [CARD_STATE] },
-  "cards.run": { calls: [["run", "main", "pin/x", "ls", true]], reply: true },
+  "cards.states": { calls: [["states", "main", [{ card: "pin/x", command: "ls", name: "x" }], SHIPPED]], reply: [CARD_STATE] },
+  "cards.run": { calls: [["run", "main", "pin/x", "ls", true, SHIPPED]], reply: true },
   "cards.ask": { calls: [["ask", "main", "pin/x", "ls", "x"]], reply: ASK },
-  "cards.setNotes": { calls: [["setNotes", "main", [{ date: 1, line: "a line" }]]], reply: null },
+  "cards.setNotes": { calls: [["setNotes", "main", [{ date: 1, line: "a line" }], SHIPPED]], reply: null },
   "cards.legacyPins": { calls: [["legacyPins", "main"]], reply: [{ pin: 1 }] },
 };
 const METHODS = Object.keys(CARDS_API) as CardMethod[];
 
 const PERMISSION_REFUSAL = 'Reading and running a chat\'s cards needs the "cards" permission in package.json.';
-const SHIPPED_REFUSAL = "Only a plugin shipped with Botling may use a chat's cards.";
 const NOT_A_REQUEST = /^Not a request a plugin can make: /;
 
 describe("the table's rows", () => {
@@ -114,12 +112,11 @@ describe("the table's rows", () => {
     expect([...METHODS].sort()).toEqual(["cards.ask", "cards.legacyPins", "cards.library", "cards.run", "cards.setNotes", "cards.shown", "cards.states"]);
   });
 
-  it("every cards.* row needs the \"cards\" permission and a plugin shipped with Botling, with the words the plugin has always been told", () => {
+  it("every cards.* row needs the \"cards\" permission", () => {
     for (const method of METHODS) {
       expect(PLUGIN_API_TABLE[method], method).toEqual({
         permission: "cards",
         what: "Reading and running a chat's cards",
-        shipped: "Only a plugin shipped with Botling may use a chat's cards.",
       });
     }
   });
@@ -175,7 +172,7 @@ describe("a good call", () => {
     const { bot, cards } = SAMPLE["cards.states"];
     const request = { plugin: SHIPPED, bot, cards: cards.map((card) => ({ ...card, extra: "discard" })) };
     await expect(env.ask("cards.states", request)).resolves.toEqual([CARD_STATE]);
-    expect(env.calls).toEqual([["states", bot, cards]]);
+    expect(env.calls).toEqual([["states", bot, cards, SHIPPED]]);
   });
 
   it("answers as it always did when the world has no cards, or has none for that bot", async () => {
@@ -226,13 +223,13 @@ describe("the access guard: each guard has a refused call of its own, and the wo
     expect(env.calls).toEqual([]);
   });
 
-  it.each(METHODS)("%s refuses a plugin that lists the permission but is not shipped", async (method) => {
+  it.each(METHODS)("%s accepts a library plugin that lists the permission", async (method) => {
     const env = setup();
-    await expect(env.ask(method, { plugin: LIBRARY, ...SAMPLE[method] })).rejects.toThrow(SHIPPED_REFUSAL);
-    expect(env.calls).toEqual([]);
+    await expect(env.ask(method, { plugin: LIBRARY, ...SAMPLE[method] })).resolves.toEqual(GOOD[method].reply);
+    expect(env.calls).toEqual(GOOD[method].calls.map((call) => call.map((part) => part === SHIPPED ? LIBRARY : part)));
   });
 
-  it.each(METHODS)("%s refuses a plugin with neither, with the permission's words first", async (method) => {
+  it.each(METHODS)("%s refuses a library plugin without the permission", async (method) => {
     const env = setup();
     await expect(env.ask(method, { plugin: BARE, ...SAMPLE[method] })).rejects.toThrow(PERMISSION_REFUSAL);
     expect(env.calls).toEqual([]);
@@ -246,7 +243,7 @@ describe("the access guard: each guard has a refused call of its own, and the wo
     expect(env.calls).toEqual([]);
   });
 
-  it("lets the plugin through once it has both (the refusals above are not a broken harness)", async () => {
+  it("lets the plugin through when it has the permission", async () => {
     const env = setup();
     for (const method of METHODS) await expect(env.ask(method, { plugin: SHIPPED, ...SAMPLE[method] }), method).resolves.toBeDefined();
     expect(env.calls.length).toBe(METHODS.length);
@@ -286,14 +283,11 @@ describe("table access for methods with fewer gates or an ownership gate", () =>
     expect(env.calls).toEqual([["library", "main"]]);
   });
 
-  it("checks permission, shipped status and ownership in order and uses the row's refusal text", async () => {
-    useAccess({ permission: "files", shipped: "Only shipped plugins may change notes.", owns: "note", what });
+  it("uses the row's permission refusal text before ownership", async () => {
+    useAccess({ permission: "files", owns: "note", what });
     const env = setup();
     await expect(env.ask(name, { plugin: BARE, bot: "main" })).rejects.toThrow(
       /^Changing a bot's note needs the "files" permission/,
-    );
-    await expect(env.ask(name, { plugin: NOTE_CLAIMANT, bot: "main" })).rejects.toThrow(
-      /^Only shipped plugins may change notes\.$/,
     );
     await expect(env.ask(name, { plugin: NO_PERMISSION, bot: "main" })).rejects.toThrow(
       /^Changing a bot's note is only for the plugin that owns the notes/,
@@ -521,11 +515,11 @@ describe("the host client's cards.* wire", () => {
     mkdirSync(storageDir, { recursive: true });
     const plugin = newLoaded({ name: "p", version: "1", main: join(storageDir, "h.mjs"), fingerprint: "f", settings: {}, storageDir });
     const api = createApi({
-      request: async (method) => { requests.push(method); throw new Error(SHIPPED_REFUSAL); },
+      request: async (method) => { requests.push(method); throw new Error(PERMISSION_REFUSAL); },
       notify: () => {}, announceLater: () => {}, announceNow: () => {},
     }, plugin);
-    await expect(api.cards.library("main")).rejects.toThrow(SHIPPED_REFUSAL);
-    await expect(api.cards.setNotes("main", [])).rejects.toThrow(SHIPPED_REFUSAL);
+    await expect(api.cards.library("main")).rejects.toThrow(PERMISSION_REFUSAL);
+    await expect(api.cards.setNotes("main", [])).rejects.toThrow(PERMISSION_REFUSAL);
     expect(requests).toEqual(["cards.library", "cards.setNotes"]);
   });
 });

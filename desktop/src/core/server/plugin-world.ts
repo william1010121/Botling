@@ -144,10 +144,15 @@ export class CorePluginWorld {
         cards: {
           library: (botId) => this.host.pluginBot(botId)?.cards.cardLibrary() ?? null,
           shown: (botId) => this.host.pluginBot(botId)?.cards.cardsShown() ?? null,
-          states: (botId, cards) => this.host.pluginBot(botId)?.cards.cardStates(cards) ?? null,
-          run: (botId, card, command, force) => this.host.pluginBot(botId)?.cards.cardRun(card, command, force) ?? null,
+          states: (botId, cards, plugin) => this.host.pluginBot(botId)?.cards.cardStates(cards, plugin) ?? null,
+          run: (botId, card, command, force, plugin) => this.host.pluginBot(botId)?.cards.cardRun(card, command, force, plugin) ?? null,
           ask: (botId, card, command, component) => this.host.pluginBot(botId)?.cards.cardAskFor(card, command, component) ?? null,
-          setNotes: (botId, notes) => { const bot = this.host.pluginBot(botId); if (!bot) return false; bot.cards.setCardNotes(notes); return true; },
+          setNotes: (botId, notes, plugin) => {
+            const bot = this.host.pluginBot(botId);
+            if (!bot) return false;
+            bot.cards.setCardNotes(notes, plugin);
+            return true;
+          },
           legacyPins: (botId) => this.host.pluginBot(botId)?.cards.legacyPins() ?? null,
         },
         dataChanged: (botId, plugin, data) => { if (this.host.bots.has(botId)) this.host.event({ type: "chat.pluginData", botId, plugin, data }); },

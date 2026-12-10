@@ -5,7 +5,6 @@ import type { ApiAccess, ApiArea } from "./define";
 export const CARDS_ACCESS = {
   permission: "cards",
   what: "Reading and running a chat's cards",
-  shipped: "Only a plugin shipped with Botling may use a chat's cards.",
 } satisfies ApiAccess;
 
 export const CARDS_API = {

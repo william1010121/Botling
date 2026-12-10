@@ -143,6 +143,7 @@ export function registerPluginFrame(broker: FrameBroker, host: PluginFrameHost, 
     label: plugin,
     ...(rate ? { rate } : {}),
     receive(data) {
+      // The frame protocol validates tile/card action opt-ins before they reach the host.
       const message = parseFrameRequest(data);
       if (!message) {
         const kind = (data as { ccb?: unknown } | null)?.ccb;
