@@ -162,6 +162,9 @@ function scriptRig(dir: string) {
   mkdirSync(bin, { recursive: true });
   const opened = join(dir, "opened.log");
   const signed = join(dir, "codesign.log");
+  const copyReady = join(dir, "copy-ready");
+  const copyReleased = join(dir, "copy-released");
+  const reopened = join(dir, "reopened.pid");
   const started = join(dir, "started.pid");
   const copiedWhile = join(dir, "copied-while");
   const signedWhile = join(dir, "signed-while");
@@ -169,12 +172,14 @@ function scriptRig(dir: string) {
   const tools = {
     // open -n <bundle> [--env K=V]…: record it; MAKE_HEALTHY: the new build says it is up; START_APP: a window runs from it.
     BOTLING_TEST_OPEN: tool("open", `echo "$*" >> "${opened}"
+if [ -e "${reopened}" ] && kill -0 "$(cat "${reopened}")" 2>/dev/null; then exit 0; fi
 [ -n "$MAKE_HEALTHY" ] && touch "$MAKE_HEALTHY"
 if [ -n "$START_APP" ] && [ ! -e "${started}" ]; then nohup "$2/Contents/MacOS/Botling 3" 60 >/dev/null 2>&1 & echo $! > "${started}"; fi
 exit 0`),
     // DITTO_FAIL: a copy that stops halfway (part of the bundle written, then an error).
     BOTLING_TEST_DITTO: tool("ditto", `if [ -n "$BOTLINGD_PID" ]; then kill -0 "$BOTLINGD_PID" 2>/dev/null && echo running > "${copiedWhile}" || echo stopped > "${copiedWhile}"; fi
 if [ -n "$DITTO_FAIL" ]; then mkdir -p "$2/Contents"; echo partial > "$2/Contents/half"; exit 1; fi
+if [ -n "$GATE_COPY" ]; then touch "${copyReady}"; until [ -e "${copyReleased}" ]; do sleep 0.02; done; fi
 cp -R "$1" "$2"`),
     BOTLING_TEST_CODESIGN: tool("codesign", `echo "$*" >> "${signed}"
 if [ -n "$BOTLINGD_PID" ]; then kill -0 "$BOTLINGD_PID" 2>/dev/null && echo running > "${signedWhile}" || echo stopped > "${signedWhile}"; fi
@@ -183,8 +188,10 @@ exit "\${CODESIGN_EXIT:-0}"`),
   };
   const run = (args: string[], env: Record<string, string> = {}) => new Promise<{ status: number | null; out: string }>((resolve) => {
     const child = spawn("/bin/bash", [join(dir, "server", "self-update", "install.sh"), ...args], {
+      detached: true,
       env: { ...process.env, ...tools, BOTLING_TEST_QUIT_WAIT: "5", BOTLING_TEST_APP_WAIT: "1", ...env },
     });
+    children.push(child);
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
     child.stderr.on("data", (chunk) => { out += chunk; });
@@ -193,6 +200,7 @@ exit "\${CODESIGN_EXIT:-0}"`),
   const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
   return {
     run, opened: () => lines(opened), signed: () => lines(signed), started: () => Number(lines(started)[0]),
+    copyReady, releaseCopy: () => writeFileSync(copyReleased, ""), reopened,
     /** Whether botlingd (BOTLINGD_PID) was still running when the fake ditto / codesign ran. */
     copiedWhile: () => lines(copiedWhile)[0], signedWhile: () => lines(signedWhile)[0],
   };
@@ -285,10 +293,28 @@ describe("the Botling 3 install script", () => {
     expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "the copied build's signature does not check out" });
   });
 
+  it("can open the new build when the previous window was reopened during the copy", async () => {
+    const dir = tempDir("self-update-v3-script");
+    const { running, command } = prepare(dir);
+    const rig = scriptRig(dir);
+    const args = command(standIn(SLEEP, ["0"]).pid!, "2");
+    const installed = rig.run(args, { GATE_COPY: "1", MAKE_HEALTHY: args[4]! });
+    await vi.waitFor(() => expect(existsSync(rig.copyReady)).toBe(true));
+    const window = standIn(join(running.path, "Contents", "MacOS", "Botling 3"), ["60"]);
+    writeFileSync(rig.reopened, String(window.pid));
+    rig.releaseCopy();
+    const result = await installed;
+    expect(result.status, result.out).toBe(0);
+    expect(result.out).toContain(String(window.pid));
+    expect(readBuild(running.path)?.commit).toBe("bbbbbbb2222");
+    expect(existsSync(`${running.path}.failed`)).toBe(false);
+  });
+
   it("a copy that fails halfway is removed and the old app put back; the new one is never opened or signed", async () => {
     const dir = tempDir("self-update-v3-script");
     const { running, build, command } = prepare(dir);
     const rig = scriptRig(dir);
+    const window = standIn(join(running.path, "Contents", "MacOS", "Botling 3"), ["60"]);
     const args = command(standIn(SLEEP, ["0"]).pid!, "2");
     const result = await rig.run(args, { DITTO_FAIL: "1", MAKE_HEALTHY: join(dir, "never") });
     expect(result.status, result.out).toBe(1);
@@ -298,7 +324,8 @@ describe("the Botling 3 install script", () => {
     expect(existsSync(args[3]!)).toBe(false);
     expect(readBuild(build.path)?.commit).toBe("bbbbbbb2222");
     expect(rig.signed()).toEqual([]);
-    expect(rig.opened()).toEqual([`-n ${running.path} --env BOTLING_DATA_DIR=/data --env BOTLING_SERVER_DATA_DIR=/srv`]);
+    expect(exited(window)).toBe(false);
+    expect(rig.opened()).toEqual([]);
     expect(installOutcome(join(dir, "server"))).toMatchObject({ kind: "rolledBack", reason: "could not copy the new build" });
   });
 
