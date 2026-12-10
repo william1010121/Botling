@@ -104,7 +104,6 @@ const GOOD: { [M in CardMethod]: { calls: Call[]; reply: unknown } } = {
 const METHODS = Object.keys(CARDS_API) as CardMethod[];
 
 const PERMISSION_REFUSAL = 'Reading and running a chat\'s cards needs the "cards" permission in package.json.';
-const SHIPPED_REFUSAL = "Only a plugin shipped with Botling may use a chat's cards.";
 const NOT_A_REQUEST = /^Not a request a plugin can make: /;
 
 describe("the table's rows", () => {
@@ -114,12 +113,11 @@ describe("the table's rows", () => {
     expect([...METHODS].sort()).toEqual(["cards.ask", "cards.legacyPins", "cards.library", "cards.run", "cards.setNotes", "cards.shown", "cards.states"]);
   });
 
-  it("every cards.* row needs the \"cards\" permission and a plugin shipped with Botling, with the words the plugin has always been told", () => {
+  it("every cards.* row needs the \"cards\" permission", () => {
     for (const method of METHODS) {
       expect(PLUGIN_API_TABLE[method], method).toEqual({
         permission: "cards",
         what: "Reading and running a chat's cards",
-        shipped: "Only a plugin shipped with Botling may use a chat's cards.",
       });
     }
   });
@@ -226,13 +224,13 @@ describe("the access guard: each guard has a refused call of its own, and the wo
     expect(env.calls).toEqual([]);
   });
 
-  it.each(METHODS)("%s refuses a plugin that lists the permission but is not shipped", async (method) => {
+  it.each(METHODS)("%s accepts a library plugin that lists the permission", async (method) => {
     const env = setup();
-    await expect(env.ask(method, { plugin: LIBRARY, ...SAMPLE[method] })).rejects.toThrow(SHIPPED_REFUSAL);
-    expect(env.calls).toEqual([]);
+    await expect(env.ask(method, { plugin: LIBRARY, ...SAMPLE[method] })).resolves.toEqual(GOOD[method].reply);
+    expect(env.calls).toEqual(GOOD[method].calls);
   });
 
-  it.each(METHODS)("%s refuses a plugin with neither, with the permission's words first", async (method) => {
+  it.each(METHODS)("%s refuses a library plugin without the permission", async (method) => {
     const env = setup();
     await expect(env.ask(method, { plugin: BARE, ...SAMPLE[method] })).rejects.toThrow(PERMISSION_REFUSAL);
     expect(env.calls).toEqual([]);
@@ -246,7 +244,7 @@ describe("the access guard: each guard has a refused call of its own, and the wo
     expect(env.calls).toEqual([]);
   });
 
-  it("lets the plugin through once it has both (the refusals above are not a broken harness)", async () => {
+  it("lets the plugin through when it has the permission", async () => {
     const env = setup();
     for (const method of METHODS) await expect(env.ask(method, { plugin: SHIPPED, ...SAMPLE[method] }), method).resolves.toBeDefined();
     expect(env.calls.length).toBe(METHODS.length);
