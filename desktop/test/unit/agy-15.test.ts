@@ -151,6 +151,7 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     expect(extractBotlingToolName("", "Run mcp_botling_write_file")).toBe("write_file");
     expect(extractBotlingToolName("botling_run_command")).toBe("run_command");
     expect(extractBotlingToolName("read_file", "File a.txt")).toBe("");
+    expect(extractBotlingToolName("call_mcp_tool", "MCP Tool read_file", { ToolName: "read_file" })).toBe("read_file");
   });
 
   it("generates RE2-safe default-deny PreToolUse hooks for Head and Worker boundaries", () => {
@@ -161,12 +162,14 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     expect(headRe.test("mcp_botling_app_handoff")).toBe(false);
     expect(headRe.test("mcp_botling_read_file")).toBe(false);
     expect(headRe.test("finish")).toBe(false);
+    expect(headRe.test("call_mcp_tool")).toBe(false);
     for (const blocked of ["read_file", "write_file", "edit_file", "run_command", "invoke_subagent", "define_subagent", "manage_subagents", "send_message", "swarm", "schedule", "run_workflow", "ask_question", "future_builtin_tool"]) {
       expect(headRe.test(blocked), `head should deny ${blocked}`).toBe(true);
     }
 
     const workerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true }) as any)["botling-policy"].PreToolUse[0].matcher);
     expect(workerRe.test("read_file")).toBe(false);
+    expect(workerRe.test("call_mcp_tool")).toBe(false);
     expect(workerRe.test("search_web")).toBe(false);
     expect(workerRe.test("mcp_botling_run_command")).toBe(false);
     expect(workerRe.test("write_file")).toBe(false);
@@ -175,7 +178,7 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     expect(workerRe.test("invoke_subagent")).toBe(true);
     expect(workerRe.test("swarm")).toBe(true);
 
-    expect(agy15AllowedTools({ worker: true, full: false })).toEqual(["finish"]);
+    expect(agy15AllowedTools({ worker: true, full: false })).toEqual(["finish", "call_mcp_tool"]);
     expect(new RegExp(denyToolsMatcher(["finish"], ["mcp_botling_"])).test("mcp_other_tool")).toBe(true);
   });
 
@@ -193,20 +196,52 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
 });
 
 describe("AgyAcpProtocol on ACP 1.5.x", () => {
-  function harness15(configExtra: Partial<AgyConfig> = {}) {
+  function harness15(configExtra: Partial<AgyConfig> = {}, onAllow = vi.fn()) {
     const frames: any[] = [], items: any[] = [], errors: Error[] = [];
     const client = new AgyAcpProtocol(
       { command: "/Users/x/.local/bin/agy", cwd: "/owned", sessionId: "old", resume: false, ...configExtra },
       (m) => frames.push(m),
       (i) => items.push(i),
       (e) => errors.push(e),
-      { localToolEvents: true },
+      { localToolEvents: true, onAllow },
     );
     clients.push(client);
     const reply = (result: any) => client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id).id, result });
     const replyErr = (code: number, message: string) => client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id).id, error: { code, message } });
-    return { client, frames, items, errors, reply, replyErr };
+    return { client, frames, items, errors, reply, replyErr, onAllow };
   }
+
+  it("grants the inner tool and arguments when a lazy MCP call is approved", async () => {
+    const h = harness15({ worker: true });
+    const turn = h.client.send("read a file", "turn");
+    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.27" } });
+    await tick();
+    h.reply({ sessionId: "s" });
+    for (let i = 0; i < 3; i++) {
+      await tick();
+      h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    }
+    await tick();
+    const toolCall = {
+      name: "call_mcp_tool", title: "MCP Tool read_file", toolCallId: "call",
+      rawInput: { ServerName: "botling", ToolName: "read_file", Arguments: { path: "desktop/package.json" } },
+    };
+    h.client.receive({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "tool_call", ...toolCall } } });
+    expect(h.items.some(item => item.kind === "toolUse")).toBe(false); // The bridge owns the file activity.
+    h.client.receive({ jsonrpc: "2.0", id: 101, method: "session/request_permission", params: {
+      sessionId: "s", toolCall,
+      options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }],
+    } });
+    expect(h.items).toContainEqual(expect.objectContaining({
+      kind: "permission", summary: 'botling_read_file\n{"path":"desktop/package.json"}', input: { path: "desktop/package.json" },
+    }));
+    expect(h.onAllow).not.toHaveBeenCalled();
+    h.client.answer("acp:101", true);
+    expect(h.onAllow).toHaveBeenCalledExactlyOnceWith("botling_read_file", { path: "desktop/package.json" });
+    expect(h.frames.at(-1)).toMatchObject({ id: 101, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+    h.client.receive({ jsonrpc: "2.0", id: h.frames.findLast(frame => frame.method === "session/prompt").id, result: { stopReason: "end_turn" } });
+    await expect(turn).resolves.toBe(true);
+  });
 
   it("supports thought_level=xhigh, skips thought_level on Orchestrator without -32602, and keeps wireMode=default under bypassPermissions", async () => {
     // Case 1: Gemini 4 Neon with xhigh + Full permission

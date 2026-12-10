@@ -371,8 +371,10 @@ export class AgyAcpProtocol {
           if (this.turnClock.toolOpened(id, at)) this.liveSpeed(at);
           if (["completed", "failed"].includes(u.status)) this.turnClock.toolClosed(id, at);
         }
-        const botlingName = extractBotlingToolName(str(u.name), str(u.title));
-        if (agyChartSelector(botlingName, obj(u.rawInput))) this.bridgeTools.add(id);
+        const name = str(u.name), raw = obj(u.rawInput);
+        const botlingName = extractBotlingToolName(name, str(u.title), raw);
+        const args = name === "call_mcp_tool" ? obj(raw.Arguments) : raw;
+        if (agyChartSelector(botlingName, args)) this.bridgeTools.add(id);
         if (this.transport.localToolEvents && AGY_LOCAL_TOOLS.some(tool => botlingName === tool.name)) this.bridgeTools.add(id);
         if (this.bridgeTools.has(id)) {
           // Keep ACP's conservative turn/permission failure semantics, but never
@@ -428,12 +430,14 @@ export class AgyAcpProtocol {
       if (this.busy && p.sessionId === this.sessionId && (!this.turnFailure || this.turnFailure === "tool_failed")) this.turnFailure = "permission_denied";
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }); return;
     }
-    const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
-    // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
+    const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title);
     const raw = obj(tool.rawInput);
+    const bName = extractBotlingToolName(toolName, toolTitle, raw);
+    const input = toolName === "call_mcp_tool" ? raw.Arguments : tool.rawInput;
+    const args = obj(input);
     // A title can identify a legacy request only if ACP did not give it an explicit tool name.
-    const chartTool = extractBotlingToolName(toolName || toolTitle);
-    const chart = this.transport.chartPermission?.(chartTool, raw);
+    const chartTool = extractBotlingToolName(toolName || toolTitle, "", raw);
+    const chart = this.transport.chartPermission?.(chartTool, args);
     if (chart !== undefined) {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: chart ? allow.optionId : deny.optionId } } });
       return;
@@ -444,6 +448,7 @@ export class AgyAcpProtocol {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: registered ? allow.optionId : deny.optionId } } });
       return;
     }
+    // ACP 1.5.x runs on wireMode "default" (mode=yolo removed).
     if (this.acpVersion === "1.5") {
       const action = agy15PermissionAction({
         toolName,
@@ -460,8 +465,9 @@ export class AgyAcpProtocol {
     if (this.approvals.has(requestId)) throw new Error("Duplicate ACP approval.");
     // The approval waits inside its tool's span; a tool announced only by its approval opens here.
     if (str(tool.toolCallId)) { const at = Date.now(); if (this.turnClock?.toolOpened(str(tool.toolCallId), at)) this.liveSpeed(at); }
-    this.approvals.set(requestId, { id: message.id, allow: allow.optionId, deny: deny.optionId, title: bName ? `botling_${bName}` : toolTitle, input: obj(tool.rawInput) });
-    this.emit({ kind: "permission", requestId, tool: str(tool.kind) || "Antigravity tool", summary: (bName ? `botling_${bName}` : toolTitle) + "\n" + json(tool.rawInput), input: obj(tool.rawInput) });
+    const title = bName ? `botling_${bName}` : toolTitle;
+    this.approvals.set(requestId, { id: message.id, allow: allow.optionId, deny: deny.optionId, title, input: args });
+    this.emit({ kind: "permission", requestId, tool: str(tool.kind) || "Antigravity tool", summary: title + "\n" + json(input), input: args });
   }
   answer(requestId: string, allow: boolean) {
     const pending = this.approvals.get(requestId); if (!pending || this.closed) return;
