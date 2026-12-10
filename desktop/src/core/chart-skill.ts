@@ -17,6 +17,7 @@ const catalogue = ["references", "index.md"];
 const files = new Map<string, string[]>([
   ["catalogue:index", catalogue],
   ["kit:css", ["assets", "chart.css"]],
+  ["lessons:chart", ["LESSONS.md"]],
 ]);
 for (const id of ids) {
   files.set(`recipe:${id}`, ["references", `${id}.md`]);
@@ -109,7 +110,7 @@ export function chartMcpNote(tool: string, key: string, prefix: string): string 
   return appNote([
     `For this chart request use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>".`,
     `Replace <ID> with your chosen ID. Read its HTML or JSON example using "${prefix}fixture:<ID>".`,
-    `Read the recipe catalogue with "${prefix}catalogue:index" and the optional CSS kit with "${prefix}kit:css".`,
+    `Read the recipe catalogue with "${prefix}catalogue:index" the optional CSS kit with "${prefix}kit:css", and the preview lessons with "${prefix}lessons:chart".`,
     'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
     'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
   ].join(" "));

@@ -60,6 +60,17 @@
 
 .bt-section { font-size: 13px; font-weight: 650; }
 .bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 11.5px; }
+.bt-badge {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: 11px;
+}
+
+.bt-badge { margin-left: 5px; white-space: nowrap; }
+
 @media (max-width: 420px) {
   .bt-comparison-row { grid-template-columns: 1fr; }
   .bt-kpi { padding: 7px; }
@@ -75,9 +86,9 @@
   <p class="bt-legend"><strong class="bt-section">新進工單（件）</strong><span class="bt-legend-item prior"><i class="bt-legend-dot"></i>上週</span><span class="bt-legend-item current"><i class="bt-legend-dot"></i>本週</span></p>
   <div class="bt-comparison-row">
     <span class="bt-comparison-label">登入問題</span>
-    <div class="bars" role="img" aria-label="上週 80 件，本週 40 件">
+    <div class="bars" role="img" aria-label="上週 80 件，本週 40 件，減為一半">
       <div class="bt-bar-track prior" style="--length:100%"><i class="bt-bar-mark"></i><span class="bt-bar-value">80</span></div>
-      <div class="bt-bar-track current" style="--length:50%"><i class="bt-bar-mark"></i><span class="bt-bar-value">40</span></div>
+      <div class="bt-bar-track current" style="--length:50%"><i class="bt-bar-mark"></i><span class="bt-bar-value">40<span class="bt-badge">0.5×</span></span></div>
     </div>
   </div>
   <div class="bt-comparison-row">

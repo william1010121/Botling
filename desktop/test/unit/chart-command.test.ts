@@ -25,6 +25,7 @@ const built = join(desktop, "out", "common-skills", "bundled", "chart");
 const index = readFileSync(join(source, "SKILL.md"), "utf8");
 const catalogue = readFileSync(join(source, "references", "index.md"), "utf8");
 const kit = readFileSync(join(source, "assets", "chart.css"), "utf8");
+const lessons = readFileSync(join(source, "LESSONS.md"), "utf8");
 const recipe = readFileSync(join(source, "references", "a102.md"), "utf8");
 const figure = readFileSync(join(source, "assets", "fixtures", "a102.json"), "utf8");
 const atlas = readFileSync(join(source, "assets", "fixtures", "a102-atlas.json"), "utf8");
@@ -189,12 +190,15 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
     variant: { isError: false, content: [{ text: atlas }] },
   });
   const htmlSamples = h.readings().filter(row => row.type === "html-sample");
-  expect(htmlSamples).toHaveLength(2 * htmlIds.length + 2);
+  expect(htmlSamples).toHaveLength(2 * htmlIds.length + 3);
   expect(htmlSamples.find(row => row.kind === "catalogue:index")?.result).toMatchObject({
     isError: false, content: [{ text: catalogue }],
   });
   expect(htmlSamples.find(row => row.kind === "kit:css")?.result).toMatchObject({
     isError: false, content: [{ text: kit }],
+  });
+  expect(htmlSamples.find(row => row.kind === "lessons:chart")?.result).toMatchObject({
+    isError: false, content: [{ text: lessons }],
   });
   for (const id of htmlIds) {
     for (const [kind, path] of [["recipe", `references/${id}.md`], ["fixture", `assets/fixtures/${id}.html`]]) {

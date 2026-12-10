@@ -51,7 +51,7 @@ async function prompt(id, items) {
     const variant = await tool(toolName, args("fixture:a102:atlas"));
     if (/^\/chart a103 /m.test(text)) {
       const samples = ["a103", "a104", "a105", "a106"].flatMap(id => [`recipe:${id}`, `fixture:${id}`]);
-      for (const kind of [...samples, "catalogue:index", "kit:css"]) {
+      for (const kind of [...samples, "catalogue:index", "kit:css", "lessons:chart"]) {
         record({ type: "html-sample", kind, result: await tool(toolName, args(kind)) });
       }
     }
