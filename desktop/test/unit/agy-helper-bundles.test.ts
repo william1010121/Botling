@@ -16,15 +16,19 @@ const TRUST = "src/core/agent/agy-helper-trust.ts";
  * sandbox bundles), read from the source of build.mjs itself: a bundle someone adds there is checked without touching this test.
  * `entry` is relative to desktop/; `dir` is the folder under out/ the bundle lands in.
  */
-function nodeBundlesOfBuildMjs(source = readFileSync(join(desktop, "build.mjs"), "utf8")): { entry: string; dir: string }[] {
-  const found: { entry: string; dir: string }[] = [];
+type NodeBundle = { entry: string; dir: string; format: "cjs" | "esm" };
+function nodeBundlesOfBuildMjs(source = readFileSync(join(desktop, "build.mjs"), "utf8")): NodeBundle[] {
+  const found: NodeBundle[] = [];
   for (const line of source.split("\n")) {
     const entry = /entryPoints:\s*\[join\((here|root|web),\s*"([^"]+)"\)\]/.exec(line);
     if (!entry) continue;
     const path = entry[1] === "web" ? join("..", "Web", entry[2]) : entry[2];
     // `outfile: join(out, "core/main.cjs")`; buildMain and buildMainV3 pass `outfile` as a variable, and land in the folder of their entry.
     const outfile = /outfile:\s*join\((?:out|root),\s*"([^"]+)"\)/.exec(line);
-    found.push({ entry: path, dir: outfile ? dirname(outfile[1]) : basename(dirname(entry[2])) });
+    found.push({
+      entry: path, dir: outfile ? dirname(outfile[1]) : basename(dirname(entry[2])),
+      format: outfile?.[1].endsWith(".mjs") ? "esm" : "cjs",
+    });
   }
   return found;
 }
@@ -40,10 +44,10 @@ const alsoImports = (path: string, spec: string): Plugin => ({
 /** The out/ folders of the bundles that contain the trust module. `plugins` only edits what is loaded; nothing on disk changes. */
 async function bundlesWithTrust(plugins: Plugin[] = []): Promise<string[]> {
   const folders = new Set<string>();
-  for (const { entry, dir } of nodeBundlesOfBuildMjs()) {
+  for (const { entry, dir, format } of nodeBundlesOfBuildMjs()) {
     const r = await build({
-      bundle: true, platform: "node", format: "cjs", target: "node22", write: false, metafile: true, logLevel: "silent", external: ["electron", "original-fs"],
-      absWorkingDir: desktop, entryPoints: [entry], outfile: `out/${dir}/bundle.cjs`, plugins,
+      bundle: true, platform: "node", format, target: "node22", write: false, metafile: true, logLevel: "silent", external: ["electron", "original-fs"],
+      absWorkingDir: desktop, entryPoints: [entry], outfile: `out/${dir}/bundle.${format === "esm" ? "mjs" : "cjs"}`, plugins,
     });
     if (Object.hasOwn(r.metafile.inputs, TRUST)) folders.add(dir);
   }
@@ -110,6 +114,7 @@ describe("the bundle list is checked against what build.mjs really builds", () =
   }, 120_000);
   it("probe: the reading of build.mjs finds a bundle that is added there, with its folder", () => {
     const added = `build({ ...node, entryPoints: [join(here, "src/new/thing.ts")], outfile: join(out, "newer/thing.cjs") }),`;
-    expect(nodeBundlesOfBuildMjs(added)).toEqual([{ entry: "src/new/thing.ts", dir: "newer" }]);
+    expect(nodeBundlesOfBuildMjs(added)).toEqual([{ entry: "src/new/thing.ts", dir: "newer", format: "cjs" }]);
+    expect(nodeBundlesOfBuildMjs(added.replace(".cjs", ".mjs"))).toEqual([{ entry: "src/new/thing.ts", dir: "newer", format: "esm" }]);
   });
 });

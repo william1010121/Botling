@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Route } from "playwright-core";
 import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browser";
-import { fake } from "../helpers/typed-fakes";
+import { fake, foreign } from "../helpers/typed-fakes";
 
 function runtime() {
   const png = Buffer.from("PNG fixture");
@@ -17,7 +17,7 @@ function runtime() {
   };
   const chromium = { launchServer: vi.fn(async () => server), connect: vi.fn(async () => ({ newContext })) };
   const newContext = vi.fn(async () => context);
-  const load = () => fake<typeof import("playwright-core")>({ chromium: fake<typeof import("playwright-core").chromium>(chromium) });
+  const load = () => fake<typeof import("playwright-core")>({ chromium: foreign<typeof import("playwright-core").chromium>(chromium) });
   return { png, page, context, chromium, newContext, server, load };
 }
 const diagnostics = () => ({ console: [], pageErrors: [], blockedRequests: 0 });
@@ -62,8 +62,9 @@ it("bounds hostile rendering and waits for cleanup before the next queued reques
   first.page.evaluate.mockImplementationOnce(() => new Promise(() => {}));
   first.server.close.mockImplementationOnce(() => new Promise(() => {}));
   const firstResult = captureHtmlPreview("<p>First</p>", "dark", diagnostics(), () => true, first.load);
-  const timedOut = expect(firstResult).rejects.toThrow(/timed out/);
+  const firstError = firstResult.catch(error => error);
   const nextResult = captureHtmlPreview("<p>Next</p>", "dark", diagnostics(), () => true, next.load);
+  await vi.advanceTimersByTimeAsync(0);
   await vi.advanceTimersByTimeAsync(9_999);
   expect(first.page.evaluate).toHaveBeenCalledOnce();
   expect(first.server.close).not.toHaveBeenCalled();
@@ -72,7 +73,7 @@ it("bounds hostile rendering and waits for cleanup before the next queued reques
   expect(first.server.close).toHaveBeenCalledOnce();
   expect(next.chromium.launchServer).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(2_000);
-  await timedOut;
+  expect(await firstError).toMatchObject({ message: "HTML preview timed out." });
   expect(first.server.kill).toHaveBeenCalledOnce();
   await expect(nextResult).resolves.toMatchObject({ contentHeight: 581 });
   expect(next.server.close).toHaveBeenCalledOnce();

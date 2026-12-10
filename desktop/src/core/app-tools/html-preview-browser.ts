@@ -1,6 +1,5 @@
 // The sandboxed Chromium preview from core-v5/src/visuals/preview.ts, using the chat document and frame size.
 import { existsSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType } from "playwright-core";
 import { HTML_MAX_HEIGHT, HTML_RENDER_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
@@ -17,11 +16,11 @@ const systemBrowsers = new Map([
   ["linux", ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]],
 ]);
 
-async function within<T>(operation: Promise<T>, ms: number, error = timeout): Promise<T> {
-  const timer = new AbortController();
-  try {
-    return await Promise.race([operation, delay(ms, undefined, { signal: timer.signal }).then(() => { throw error; })]);
-  } finally { timer.abort(); }
+async function within<T>(operation: Promise<T>, ms: number): Promise<T> {
+  const deadline = Promise.withResolvers<never>();
+  const timer = setTimeout(() => deadline.reject(timeout), ms);
+  try { return await Promise.race([operation, deadline.promise]); }
+  finally { clearTimeout(timer); }
 }
 
 // Bundles stage the intact package beside the entry directories. Resolve it at runtime so
