@@ -124,7 +124,7 @@ function Column(props: SidebarRailProps) {
     <aside className="rail">
       <div className="rail-top drag">
         <RailToggle collapsed={false} onToggle={() => onToggleRail(true)} />
-        {/* Search is an icon and ⌘K in the traffic-light row; focusing it (a click, ⌘K) opens the field. */}
+        {/* Search is an icon and ⇧⌘K in the traffic-light row; focusing it (a click, ⇧⌘K) opens the field. */}
         <label className={`rail-search${query ? " has-query" : ""}`} title={`${words.search} (${shortcutLabel("search")})`}>
           <Icon name="search" size={13} className="rail-search-icon" />
           <input ref={search} type="search" placeholder={words.search} aria-label="Search bots" value={query} onChange={(event) => setQuery(event.target.value)}

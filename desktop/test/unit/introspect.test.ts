@@ -90,7 +90,7 @@ describe("the introspection queries", () => {
     const result = registry.inspect("shortcutConflicts", {});
     const conflicts = result.ok ? (result.data as { conflicts: { command: string; heldBy: { kind: string; id: string } }[] }).conflicts : [];
     expect(conflicts.map((conflict) => conflict.command)).toEqual(["alpha.find"]);
-    expect(conflicts[0]!.heldBy).toEqual({ kind: "shortcut", id: "search" });
+    expect(conflicts[0]!.heldBy).toEqual({ kind: "shortcut", id: "tabSwitcher" });
   });
 
   it("shortcutConflicts: respects plugin null unbinds, runtime key overrides, and user-customized shortcuts", () => {
@@ -117,8 +117,8 @@ describe("the introspection queries", () => {
     registry.setCommandKey("alpha", "alpha.ok", "Mod+Alt+Shift+9");
     registry.setCommandKey("alpha", "alpha.extra", null);
     registry.setCommandKey("alpha", "alpha.find", "Mod+K");
-    // User moved "search" off Mod+K -> alpha.find is now free; user moved "reload" onto Mod+Alt+Shift+9 -> alpha.ok now conflicts.
-    expect(registry.inspect("shortcutConflicts", {}, { themeCss: null, shortcutOverrides: { search: "Mod+L", reload: "Mod+Alt+Shift+9" } })).toEqual({
+    // User moved the tab switcher off Mod+K -> alpha.find is now free; user moved "reload" onto Mod+Alt+Shift+9 -> alpha.ok now conflicts.
+    expect(registry.inspect("shortcutConflicts", {}, { themeCss: null, shortcutOverrides: { tabSwitcher: "Mod+L", reload: "Mod+Alt+Shift+9" } })).toEqual({
       ok: true,
       query: "shortcutConflicts",
       data: {

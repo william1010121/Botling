@@ -73,7 +73,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const [viewedWorkers, setViewedWorkers] = useState(readViewedWorkers);
   const { subBotsOpen, setSubBotsOpen, lastRooms, toggleSubBots, stepRoom, pinnedSubBots, setPinnedSubBots, openPinned, subBotRoutines, setSubBotRoutines } = useSubBotState(client, store,
     view, setError);
-  // The app's keys (Settings > Shortcuts): ⌘, Settings, ⌃⌘I the right panel, ⌃⌘S the left column, ⌘K its search, by default.
+  // The app's keys (Settings > Shortcuts): ⌘, Settings, ⌃⌘I the right panel, ⌃⌘S the left column, ⇧⌘K its search, by default.
   const shortcutBindings = useMemo(() => setShortcutLabels(view.settings?.shortcuts), [view.settings?.shortcuts]);
   // Plugin commands' keys (plugin-platform.md §3.3), after the app's: the same table the chat page relays.
   const pluginKeys = useMemo(() => commandBindings(keybindingsOf(view.plugins), view.settings?.shortcuts), [view.plugins, view.settings?.shortcuts]);

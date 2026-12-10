@@ -1,6 +1,6 @@
 import type { Client } from "../client";
 import { TabBotMenu } from "./TabBotMenu";
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { isMaintainer, type BotView, type SubagentRowView } from "../../contract";
 import { CHAT_TAB, type TabLayout } from "../../contract/tab-layout";
 import type { WebChrome } from "../app-shared";
@@ -46,6 +46,12 @@ export interface SwitchBarProps {
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
   newSubBot, setClosingSubBot, tab, boardTab, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  const current = storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  const history = useRef(new Map<string, string[]>());
+  const recent = history.current.get(bot.id) ?? [];
+  useEffect(() => {
+    history.current.set(bot.id, [current, ...recent.filter((key) => key !== current)].slice(0, 6));
+  }, [bot.id, current]);
   return (
     <div className="board-switch-bar">
       <span className="workers-badge-slot">
@@ -64,7 +70,7 @@ export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMen
           onArchive={(botId) => { const target = view.bots.find((candidate) => candidate.id === botId); if (target) setClosingSubBot(target); }} />
       </div>
       <BotTabBar key={bot.id} lang={view.settings?.effectiveLanguage} tabs={tabs} layout={tabLayout} desktop={!web}
-        current={storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB} boardTab={boardTab} customizable={!web && !bot.tab && !isMaintainer(bot)}
+        current={current} history={recent} boardTab={boardTab} customizable={!web && !bot.tab && !isMaintainer(bot)}
         onChoose={(next) => { setWhiteboardOn(!!next && next === boardTab); chooseTab(bot.id, next); }}
         onEdit={async (catalog, edit) => {
           try {

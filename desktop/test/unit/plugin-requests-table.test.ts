@@ -384,7 +384,7 @@ const ROWS: Row[] = [
       after: async (env) => { expect(await env.ask("secrets.get", { plugin: L, key: "oauth" })).toBe("tok-1"); expect(readFileSync(join(env.dir, "plugin-secrets.json"), "utf8")).not.toContain("tok-1"); } },
     refuse: { params: { plugin: L, key: "", value: "x" }, error: NOT_REQUEST } },
   { method: "keybindings.list",
-    ok: { params: { plugin: A }, reply: expect.arrayContaining([{ command: "search", key: "Mod+K", source: "default" }]) },
+    ok: { params: { plugin: A }, reply: expect.arrayContaining([{ command: "search", key: "Mod+Shift+K", source: "default" }]) },
     refuse: { params: { plugin: "ghost" }, error: NOT_RUNNING } },
   { method: "plugins.deps",
     // Read only and open to any plugin (the library one with no permission asks too): every plugin, the app's chat as a provider, no arrow among these.

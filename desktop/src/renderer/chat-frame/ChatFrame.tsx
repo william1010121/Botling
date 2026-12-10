@@ -15,7 +15,7 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ContractId } from "../../contract/editor-card";
 import { cardImageOf } from "../../contract/attachment-url";
-import { bindingsFor, commandBindings } from "../../contract/shortcuts";
+import { bindingsFor, commandBindings, tabShortcutFor } from "../../contract/shortcuts";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { WorkflowControl, workflowGoal } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
@@ -392,11 +392,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           void client.request(cmd).then(value => postToChat({botling: "projectFilesResult", requestID, value}), error => postToChat({botling: "projectFilesResult", requestID, error: String(error).slice(0,4096)}));
           return;
         }
-        case "shellCommand":
-          if (editor() && (["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"].includes(String(action.command)) || pinnedNumber(String(action.command)) !== null)) {
+        case "shellCommand": {
+          const command = String(action.command);
+          const appCommands = ["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"];
+          if (editor() && (appCommands.includes(command) || pinnedNumber(command) !== null || tabShortcutFor(command) !== null)) {
             window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: action.command }));
           }
           return;
+        }
         case "ready":
           ready.current = true;
           push();

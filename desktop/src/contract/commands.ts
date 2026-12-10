@@ -150,7 +150,7 @@ export const PluginsView = z.strictObject({
   /** Plugin views that are tabs beside Chat / Storage (`where: "mainTab"`), for the main bot, project bots or any (plan W2). */
   // forRole "marked": only the bots in `bots` (the plugin's `ui.showTab`); chat "float": the bot's chat floats over the tab (as the Note tab's).
   mainTabs: z.array(z.strictObject({ plugin: PluginName, id: z.string().max(100), title: z.string().max(200), icon: z.string().max(40).optional(), forRole: z.enum(["main", "project", "bots", "any", "marked"]),
-    chat: z.literal("float").optional(), tabBot: z.boolean().optional(), bots: z.array(z.string().max(100)).max(500).optional() })).max(50).optional(),
+    terms: z.string().max(1_000).optional(), chat: z.literal("float").optional(), tabBot: z.boolean().optional(), bots: z.array(z.string().max(100)).max(500).optional() })).max(50).optional(),
   /** Plugin views that are pages of Settings (`where: "settings.section"`): `after` names the core page it follows, `link` the sidebar popover's link that opens it. */
   settingsSections: z.array(z.strictObject({ plugin: PluginName, id: z.string().max(100), title: z.string().max(200), terms: z.string().max(1_000), after: z.string().max(40).optional(), link: z.string().max(100).optional() })).max(20).optional(),
   /** Plugin views that are blocks in a bot's right panel overview, under its tasks (`where: "rightPanel.section"`), for the bots its `forRole` names. */

@@ -386,7 +386,7 @@ describe("Host API v3 in the core (plan M5)", () => {
     const list = async () => (await ask("keybindings.list", { plugin: "latex" })) as { command: string; key: string; source: string }[];
     const of = async (...ids: string[]) => (await list()).filter((binding) => ids.includes(binding.command));
     expect(await of("search", "settings", "latex.insert", "latex.other", "notes.open")).toEqual([
-      { command: "search", key: "Mod+K", source: "default" },
+      { command: "search", key: "Mod+Shift+K", source: "default" },
       { command: "settings", key: "Mod+Shift+P", source: "user" },
       { command: "latex.insert", key: "Mod+Shift+M", source: "plugin" },
       { command: "notes.open", key: "Mod+Alt+N", source: "plugin" },

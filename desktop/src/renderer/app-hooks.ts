@@ -1,3 +1,4 @@
+import { dispatchTabShortcut } from "./tab-shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { actionForEvent, commandBindings, commandForEvent } from "../contract/shortcuts";
 import type { Client } from "./client";
@@ -42,6 +43,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
   // A key a panel's frame did not use (a modifier held): runs Botling's shortcuts or that plugin's own bound command (never another plugin's, and never a synthetic window keydown).
   const forwardKey = useCallback((plugin: string, key: { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) => {
     const action = actionForEvent(key, shortcutBindings);
+    if (dispatchTabShortcut(action)) return;
     const pin = pinnedNumber(action);
     if (pin) { openPinned(pin); return; }
     switch (action) {
@@ -64,6 +66,8 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = actionForEvent(event, shortcutBindings);
+      if (event.defaultPrevented || event.isComposing) return;
+      if (dispatchTabShortcut(action)) { event.preventDefault(); return; }
       const pin = pinnedNumber(action);
       if (pin) { event.preventDefault(); openPinned(pin); return; }
       switch (action) {
@@ -84,6 +88,7 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
       }
     };
     const onCommand = (event: Event) => {
+      if (dispatchTabShortcut((event as CustomEvent).detail)) return;
       const pin = pinnedNumber(String((event as CustomEvent).detail));
       if (pin) { openPinned(pin); return; }
       switch ((event as CustomEvent).detail) {

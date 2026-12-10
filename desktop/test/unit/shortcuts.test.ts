@@ -9,7 +9,8 @@ const ev = (init: Partial<KeyboardEvent> & { key: string }) => ({ code: '', meta
 describe('shortcut registry', () => {
   it('lists every app shortcut with today\'s default keys', () => {
     const defaults = Object.fromEntries(SHORTCUTS.map(s => [s.id, s.default]));
-    expect(defaults).toEqual({ search: 'Mod+K', settings: 'Mod+,', subBots: 'Mod+Shift+S', roomBack: 'Mod+[', roomForward: 'Mod+]',
+    expect(defaults).toEqual({ search: 'Mod+Shift+K', tabSwitcher: 'Mod+K',
+      ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [`mainTab${n}`, `Mod+${n}`])), settings: 'Mod+,', subBots: 'Mod+Shift+S', roomBack: 'Mod+[', roomForward: 'Mod+]',
       pinnedSubBot1: 'Mod+Alt+1', pinnedSubBot2: 'Mod+Alt+2', pinnedSubBot3: 'Mod+Alt+3', pinnedSubBot4: 'Mod+Alt+4', pinnedSubBot5: 'Mod+Alt+5',
       pinnedSubBot6: 'Mod+Alt+6', pinnedSubBot7: 'Mod+Alt+7', pinnedSubBot8: 'Mod+Alt+8', pinnedSubBot9: 'Mod+Alt+9', toggleSidebar: 'Ctrl+Cmd+S', toggleRightPanel: 'Ctrl+Cmd+I', toggleWorkers: 'Mod+Shift+W', toggleBrowser: 'Mod+Shift+B',
       reload: 'Mod+R', forceReload: 'Mod+Shift+R', reloadChat: 'Mod+Alt+R' });
@@ -32,12 +33,12 @@ describe('shortcut registry', () => {
     expect(normalizeOverrides('x')).toEqual({});
   });
   it('drops an override equal to the default and a later duplicate of an earlier binding', () => {
-    expect(normalizeOverrides({ search: 'Mod+K' })).toEqual({});
+    expect(normalizeOverrides({ search: 'Mod+Shift+K' })).toEqual({});
     expect(normalizeOverrides({ search: 'Mod+L', settings: 'Mod+L' })).toEqual({ search: 'Mod+L' });
   });
   it('detects conflicts with other shortcuts and with fixed system keys, never with itself', () => {
     expect(findConflict('search', 'Mod+Shift+R', {})).toEqual({ kind: 'shortcut', id: 'forceReload' });
-    expect(findConflict('search', 'Mod+K', {})).toBeNull();
+    expect(findConflict('search', 'Mod+Shift+K', {})).toBeNull();
     expect(findConflict('search', 'Mod+C', {})).toEqual({ kind: 'fixed', id: expect.any(String) });
     expect(findConflict('search', 'Mod+L', { settings: 'Mod+L' })).toEqual({ kind: 'shortcut', id: 'settings' });
     // the key a binding left is free for another
@@ -47,7 +48,7 @@ describe('shortcut registry', () => {
     let o = setBinding({}, 'search', 'Mod+L');
     o = setBinding(o, 'reload', 'Mod+Shift+L');
     expect(o).toEqual({ search: 'Mod+L', reload: 'Mod+Shift+L' });
-    expect(setBinding(o, 'search', 'Mod+K')).toEqual({ reload: 'Mod+Shift+L' });
+    expect(setBinding(o, 'search', 'Mod+Shift+K')).toEqual({ reload: 'Mod+Shift+L' });
     expect(resetBinding(o, 'reload')).toEqual({ search: 'Mod+L' });
     expect(bindingsFor(resetBinding(resetBinding(o, 'reload'), 'search'))).toEqual(bindingsFor({}));
   });
@@ -123,15 +124,15 @@ describe('plugin keybindings', () => {
     ];
     const bound = pluginBindings(taken, {});
     expect(bound.map(b => [b.command, b.combo, b.conflict])).toEqual([
-      ['a.search', null, { kind: 'shortcut', id: 'search' }],
+      ['a.search', null, { kind: 'shortcut', id: 'tabSwitcher' }],
       ['b.copy', null, { kind: 'fixed', id: 'copy' }],
       ['c.one', 'Mod+Shift+U', null],
       ['uptime.refresh', null, { kind: 'command', id: 'c.one' }],
     ]);
     // The app shortcut keeps working exactly as before.
-    expect(actionForEvent(ev({ key: 'k', metaKey: true }), bindingsFor({}))).toBe('search');
+    expect(actionForEvent(ev({ key: 'k', metaKey: true }), bindingsFor({}))).toBe('tabSwitcher');
     // Moving the app shortcut away frees its key for the plugin.
-    expect(commandBindings(taken, { search: 'Mod+L' })['a.search']).toBe('Mod+K');
+    expect(commandBindings(taken, { tabSwitcher: 'Mod+L' })['a.search']).toBe('Mod+K');
   });
   it('detects conflicts between app shortcuts and plugin keys both ways', () => {
     expect(findConflict('search', 'Mod+Shift+U', {}, [uptime])).toEqual({ kind: 'command', id: 'uptime.refresh' });
