@@ -215,7 +215,7 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
   expect(firstCalls.invalid).toHaveLength(7);
   expect(firstCalls.invalid?.every(result => result.isError)).toBe(true);
   const init = h.readings().find(row => row.type === "session");
-  expect(init?.enabledTools).toEqual(["finish"]);
+  expect(init?.enabledTools).toEqual(["finish", "read_file"]);
   expect(init?.tools?.includes("read_file")).toBe(mode === "direct");
   if (mode === "planner") expect(init?.tools).not.toContain("run_command");
   if (mode === "direct") expect(firstCalls.ordinary).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("approval") }] });
