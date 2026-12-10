@@ -230,9 +230,8 @@
 .md-diagram-scroll > img.plot-svg{display:block;width:auto;height:auto;max-width:none;margin-inline:auto}
 
 /* Offline HTML attachments use the bubble's inset and the chart toolbar. */
-.chat-html-render { position: relative; width: 100%; max-width: 728px; }
-/* Centred where the note or bubble is wider than 728px (the board, 2026-12-10); as specific as, and later than, the wide-part reset. */
-.bubble.wide > .chat-html-render, .bubble.wide > .figure-grid > .chat-html-render { margin-inline: auto; }
+/* As wide as the reply's text column, in a bubble or a board note, at any window width (user, 2026-12-10): no cap of its own. */
+.chat-html-render { position: relative; width: 100%; }
 :is(.chat-html-render, .html-render-dialog) > .component {
   margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
 }

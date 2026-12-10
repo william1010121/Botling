@@ -9,7 +9,7 @@ description: Select and produce Botling charts for chat or reports, including st
 
 ## 聊天圖的條件
 
-- 最大寬度 728px，寬度隨容器，圖區用固定 px 高度。透明背景，省去外層卡片與邊框。文字 13–16px，用 Botling 的 `--fg`、`--fg-2`、`--fg-3`、`--bg`、`--grid`、`--axis`、`--c1` 到 `--c8` 等主題變數。避免用 `viewBox` 縮放整圖。同一組數字只放表或圖。
+- 寬度等於該則回覆的文字欄（手機約 360px，白板最寬約 1000px；`html_preview` 以 728px 預覽），用流體寬度，不設最大寬度也不置中，圖區用固定 px 高度。透明背景，省去外層卡片與邊框。文字 13–16px，用 Botling 的 `--fg`、`--fg-2`、`--fg-3`、`--bg`、`--grid`、`--axis`、`--c1` 到 `--c8` 等主題變數。避免用 `viewBox` 縮放整圖。同一組數字只放表或圖。
 - 把資料、樣式和互動放進同一份離線 HTML。先讀 [圖表經驗](LESSONS.md)，再用 `html_preview` 看診斷及截圖（有提供時）。核對數值與尺度，確定五秒內看得懂結論、文字易讀、無裁切或溢出。修完再預覽。也檢查淺深色及約 360px 窄欄。
 - 再用 `html_render` 附同一份 `html`、簡短 `title`、唯一 `requestId`，並用量得的 `contentHeight` 作為 `height`（超出 80–2000px 會自動夾到範圍內）。在回覆中獨立一行寫 `<render id="ID"/>`，填工具回傳的 ID。重試同一份附件時沿用 `requestId`。
 

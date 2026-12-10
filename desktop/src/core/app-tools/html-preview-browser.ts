@@ -1,8 +1,8 @@
 // Sandboxed Chromium preview using the chat document and frame size.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserServer, BrowserType } from "playwright-core";
-import { HTML_MAX_HEIGHT, HTML_RENDER_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
+import type { BrowserServer, BrowserType, Page } from "playwright-core";
+import { HTML_COLUMN_WIDEST, HTML_MAX_HEIGHT, HTML_PREVIEW_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
@@ -34,11 +34,29 @@ export type PreviewTheme = "light" | "dark" | "system";
 export type PreviewDiagnostics = { console: string[]; pageErrors: string[]; blockedRequests: number };
 export type PreviewCapture = { contentHeight: number; screenshotHeight: number; png: Buffer };
 
+async function svgGrowth(page: Page): Promise<number> {
+  const before = await page.evaluateHandle(() => Array.from(document.querySelectorAll<SVGSVGElement>("svg[viewBox]"))
+    .filter(svg => !svg.parentElement?.closest("svg"))
+    .map(svg => ({ svg, matrix: svg.getScreenCTM() })));
+  await page.setViewportSize({ width: HTML_COLUMN_WIDEST, height: HTML_RESERVED_HEIGHT_MAX });
+  return before.evaluate(async measurements => {
+    // A viewport resize lets responsive charts redraw before their coordinate scale is measured again.
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    let growth = 1;
+    for (const { svg, matrix } of measurements) {
+      if (!matrix?.a || !matrix.d || !svg.isConnected) continue;
+      const resized = svg.getScreenCTM();
+      if (resized) growth = Math.max(growth, Math.min(Math.abs(resized.a / matrix.a), Math.abs(resized.d / matrix.d)));
+    }
+    return growth;
+  });
+}
+
 async function screenshot(chromium: BrowserType, server: BrowserServer, html: string, theme: PreviewTheme,
   diagnostics: PreviewDiagnostics, live: () => boolean): Promise<PreviewCapture> {
   const browser = await chromium.connect(server.wsEndpoint(), { timeout: renderLimit });
   const context = await browser.newContext({
-    viewport: { width: HTML_RENDER_WIDTH, height: HTML_RESERVED_HEIGHT_MAX }, colorScheme: theme === "system" ? null : theme,
+    viewport: { width: HTML_PREVIEW_WIDTH, height: HTML_RESERVED_HEIGHT_MAX }, colorScheme: theme === "system" ? null : theme,
     offline: true, serviceWorkers: "block", acceptDownloads: false,
   });
   let served = false;
@@ -89,16 +107,22 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
     return { height: Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd)), width, textOverflow };
   });
   if (!Number.isSafeInteger(height) || height < 0 || height > HTML_MAX_HEIGHT) throw new Error("Preview exceeds height limit.");
-  if (width > HTML_RENDER_WIDTH) collect(diagnostics.console, `warning: Content overflows the ${HTML_RENDER_WIDTH}px frame (${width}px wide).`);
+  if (width > HTML_PREVIEW_WIDTH) collect(diagnostics.console, `warning: Content overflows the ${HTML_PREVIEW_WIDTH}px preview (${width}px wide).`);
   if (textOverflow) collect(diagnostics.console, "warning: Text extends past the right edge of the frame.");
   if (height > HTML_RESERVED_HEIGHT_MAX) collect(diagnostics.console, `warning: Only the first ${HTML_RESERVED_HEIGHT_MAX}px are captured.`);
   const screenshotHeight = Math.max(1, Math.min(height, HTML_RESERVED_HEIGHT_MAX));
   // Crop a fixed viewport. Resizing it before capture can leave Chromium's screenshot on a stale paint.
   const png = await page.screenshot({
     animations: "disabled", timeout: renderLimit,
-    clip: { x: 0, y: 0, width: HTML_RENDER_WIDTH, height: screenshotHeight },
+    clip: { x: 0, y: 0, width: HTML_PREVIEW_WIDTH, height: screenshotHeight },
   });
   if (png.length > 3 * 1024 * 1024) throw new Error("Preview exceeds image size limit.");
+  // Probe the wider chat column after capture so the PNG still shows the preview width.
+  const grown = await svgGrowth(page).catch(() => 1);
+  if (grown > 1.1) {
+    collect(diagnostics.console, `warning: An SVG scales its viewBox with the frame: in a ${HTML_COLUMN_WIDEST}px chat column it and its text `
+      + `grow ${grown.toFixed(2)}×. Size it in pixels or lay it out with HTML.`);
+  }
   return { contentHeight: height, screenshotHeight, png };
 }
 

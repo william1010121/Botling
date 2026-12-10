@@ -1,4 +1,4 @@
-import { HTML_RENDER_WIDTH } from "../../contract/html-render";
+import { HTML_PREVIEW_WIDTH } from "../../contract/html-render";
 import { HtmlPreviewArgs, renderDocument } from "./html-render";
 import type { PreviewCapture, PreviewDiagnostics, PreviewTheme } from "./html-preview-browser";
 
@@ -7,7 +7,7 @@ export class HtmlPreviewOutput {
 
   constructor(capture: PreviewCapture, diagnostics: PreviewDiagnostics) {
     this.metadata = {
-      ...diagnostics, width: HTML_RENDER_WIDTH, contentHeight: capture.contentHeight, screenshotHeight: capture.screenshotHeight,
+      ...diagnostics, width: HTML_PREVIEW_WIDTH, contentHeight: capture.contentHeight, screenshotHeight: capture.screenshotHeight,
     };
     this.png = capture.png;
   }
