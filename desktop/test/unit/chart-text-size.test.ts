@@ -66,7 +66,8 @@ describe("the chart card in chat", () => {
     // The toolbar and the loading skeleton are placed inside the card, so they move with it.
     expect(declarations(rules, ".chat-html-render > .md-plot-actions").get("right")).toBe("0");
     expect(declarations(rules, ".chat-html-render > .md-plot-skeleton").get("inset")).toBe("10px 0");
-    const board = parseCssRules(readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8"));
-    expect(board.flatMap(rule => rule.selectors).filter(selector => /chat-html-render|wide-part/.test(selector))).toEqual([]);
+    const boardSelectors = rules.flatMap(rule => rule.selectors).filter(selector => /\.chat-board\b/.test(selector));
+    expect(boardSelectors.length).toBeGreaterThan(0);
+    expect(boardSelectors.filter(selector => /\.(?:chat-html-render|wide-part)\b/.test(selector))).toEqual([]);
   });
 });
