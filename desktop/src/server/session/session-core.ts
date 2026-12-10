@@ -116,7 +116,7 @@ export abstract class SessionCore {
       const sent = this.writeTexts(encoded.texts, encoded.texts.length > 1 ? "res.part" : "res", command);
       if (timing) {
         const ended = performance.now();
-        if (ended - timing.started >= 30 || timing.traceId) {
+        if (ended - timing.started >= 30) {
           const bytes = encoded.texts.reduce((total, text) => total + 4 + Buffer.byteLength(text), 0);
           this.host.log(`perf req.timing ${JSON.stringify({
             command, req: message.req, traceId: timing.traceId, runMs: Math.round(encoding - timing.started),

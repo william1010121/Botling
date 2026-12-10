@@ -21,7 +21,7 @@
 //   that can say "connecting…" without a renderer change). "connecting", "offline", "catching up" show after a short
 //   delay (so a normal attach never flashes); "history restored" and "update required" show at once; "live" removes it.
 // - A new epoch (then one harmless `core.swap{phase: null}` event, so the renderer notices it) whenever its view may be
-//   wrong: a followed chat was replaced by a new `snap` (reset, hash mismatch, a fallback answer), or the link
+//   wrong: a followed chat was replaced by a new `snap` (reset, hash mismatch, or a fallback on an older server), or the link
 //   re-attached after a loss (bots, settings and plugins may have changed meanwhile, as when the 2.x core restarted).
 //
 // - Two servers and more (M3 step 11, v1 §10.1, §11.6, §13.1, §13.3): the bots of the other servers come from the
@@ -89,6 +89,15 @@ export class RendererAdapter {
     this.entries = new AdapterEntries(options, {
       models: this.models, chatBase: this.chatBase, shown: () => this.shown,
       clearPluginsWeb: () => { this.pluginsWeb = null; },
+      forgetBot: (botId) => {
+        this.chatBase.delete(botId);
+        const model = this.models.get(botId);
+        if (model) {
+          this.models.delete(botId);
+          this.options.link.unsubscribe(model.stream);
+        }
+        if (this.shown === botId) this.shown = null;
+      },
     });
   }
 
@@ -312,19 +321,25 @@ export class RendererAdapter {
     const generation = ++this.snapshotGeneration;
     const epoch = this.epoch;
     const model = botId ? this.models.get(botId) : undefined;
-    const warm = !!(traceId && model?.ready && this.canSwitch(model.botId));
+    const warm = !!(traceId && model?.ready && this.base?.chatReads && this.canSwitch(model.botId));
     let narrow = false;
     let fresh = false;
     let linkReqMs = 0;
     if (!warm && traceId && botId && this.canSwitch(botId) && this.attached() && this.base?.chatReads) {
       const sent = performance.now();
-      const chat = await this.options.link.request({ type: "chat.open", botId, switchTrace: traceId }) as ChatSnapshot;
-      linkReqMs = performance.now() - sent;
-      if (generation !== this.snapshotGeneration) return this.snapshotAnswer(chat, haveComponents);
-      if (epoch === this.epoch && this.canSwitch(botId)) {
-        if (chat?.botId !== botId) throw new Error("The server returned a different chat.");
-        this.chatBase.set(botId, chat);
-        narrow = fresh = true;
+      try {
+        const chat = await this.options.link.request({ type: "chat.open", botId, switchTrace: traceId }) as ChatSnapshot;
+        if (generation !== this.snapshotGeneration) return this.snapshotAnswer(null, haveComponents);
+        if (epoch === this.epoch && this.canSwitch(botId)) {
+          if (chat?.botId !== botId) throw new Error("The server returned a different chat.");
+          this.chatBase.set(botId, chat);
+          narrow = fresh = true;
+        }
+      } catch (error) {
+        this.auditReadFailure("chat.open", error);
+        if (generation !== this.snapshotGeneration) return this.snapshotAnswer(null, haveComponents);
+      } finally {
+        linkReqMs = performance.now() - sent;
       }
     }
     if (!warm && !narrow && (this.attached() || !this.base)) {
@@ -345,10 +360,16 @@ export class RendererAdapter {
         this.baseEpoch = epoch === this.epoch && eventsBefore === this.componentEvents ? epoch : null;
         if (eventsBefore === this.componentEvents) this.entries.componentsPartial = false;
         this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
-        if (chat) this.chatBase.set(chat.botId, chat);
-        botId = chat?.botId ?? botId;
-        fresh = true;
+        if (chat && epoch === this.epoch) {
+          this.chatBase.set(chat.botId, chat);
+          botId = chat.botId;
+          fresh = true;
+        }
       } catch (error) {
+        if (botId && generation === this.snapshotGeneration && (error as { wire?: WireError })?.wire?.code === "not_found") {
+          this.emitEvent({ type: "bot.removed", botId });
+          throw error;
+        }
         if (!this.base || (traceId && botId && !this.base.bots.some(bot => bot.id === botId))) throw error;
       }
     }
@@ -363,7 +384,8 @@ export class RendererAdapter {
         selected.chat = { ...selected.chat, ...meta };
         selected.turns = new Map(server.runs.map(run => [run.turnId, run.messageId]));
       }
-      if (warm && traceId && this.attached() && this.base?.chatReads) void this.refreshChatMeta(selected, traceId, epoch);
+      selected.switchTrace = traceId;
+      if (warm) this.requestChatMeta(selected);
     }
     const chat = chatId ? (current ? this.chatOf(chatId) : this.chatBase.get(chatId) ?? null) : null;
     if (traceId) this.audit(`perf adapter.snap ${JSON.stringify({
@@ -389,13 +411,20 @@ export class RendererAdapter {
     return answer;
   }
 
-  private async refreshChatMeta(model: BotModel, traceId: string, epoch: string): Promise<void> {
+  private requestChatMeta(model: BotModel): void {
+    if (this.attached() && this.base?.chatReads) void this.refreshChatMeta(model, this.epoch);
+  }
+
+  private async refreshChatMeta(model: BotModel, epoch: string): Promise<void> {
     const before = model.chat;
     try {
-      const raw = await this.options.link.request({ type: "chat.meta", botId: model.botId, switchTrace: traceId });
-      if (epoch !== this.epoch || this.models.get(model.botId) !== model || !model.ready || !this.canSwitch(model.botId)) return;
+      const raw = await this.options.link.request({ type: "chat.meta", botId: model.botId, switchTrace: model.switchTrace });
+      if (epoch !== this.epoch || this.models.get(model.botId) !== model || !model.ready || model.resetting) return;
       const parsed = ChatMeta.safeParse(raw);
-      if (!parsed.success) return;
+      if (!parsed.success) {
+        this.audit("chat.meta: server returned malformed metadata");
+        return;
+      }
       const current = model.chat;
       const next = parsed.data;
       // The request can race stream events. Keep fields touched since it was sent, including the running turn as a unit.
@@ -414,7 +443,15 @@ export class RendererAdapter {
       if (JSON.stringify(meta) === JSON.stringify(held)) return;
       model.turns = new Map(meta.runs.map(run => [run.turnId, run.messageId]));
       this.emitEvent({ type: "chat.meta", botId: model.botId, meta }, model);
-    } catch { /* The stream still updates the chat; another switch can refresh it. */ }
+    } catch (error) {
+      this.auditReadFailure("chat.meta", error);
+    }
+  }
+
+  private auditReadFailure(command: "chat.open" | "chat.meta", error: unknown): void {
+    const code = (error as { wire?: WireError } | null)?.wire?.code;
+    const kind = code ?? (error instanceof Error ? error.name : "unknown");
+    this.audit(`${command}: read failed (${kind.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)})`);
   }
 
   /** The chat part of a snapshot: use the stream's mirror after the first stream page. */
@@ -567,7 +604,10 @@ export class RendererAdapter {
   // -------------------------------------------------------------------------------------------
   // The entries half (M7-S95): one-line delegates to AdapterEntries
 
-  private onSnap(snap: MessageOf<"snap">): void { this.entries.onSnap(snap); }
+  private onSnap(snap: MessageOf<"snap">): void {
+    const hydrated = this.entries.onSnap(snap);
+    if (hydrated) this.requestChatMeta(hydrated);
+  }
   private onEntries(stream: StreamId, entries: Entry[]): void { this.entries.onEntries(stream, entries); }
   private onLive(stream: StreamId, view: { turnId: string; seg: number; text: string } | null): void { this.entries.onLive(stream, view); }
   private reconcile(): void { this.entries.reconcile(); }

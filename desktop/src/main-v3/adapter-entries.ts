@@ -23,6 +23,7 @@ export interface EntriesHost {
   readonly chatBase: Map<string, ChatSnapshot>;
   shown(): string | null;
   clearPluginsWeb(): void;
+  forgetBot(botId: string): void;
 }
 
 export class AdapterEntries {
@@ -63,7 +64,7 @@ export class AdapterEntries {
   /** Sets another owner's field (the adapter's `pluginsWeb`); to be replaced by a named transition. */
   private set pluginsWeb(_value: null) { this.host.clearPluginsWeb(); }
 
-  onSnap(snap: MessageOf<"snap">): void {
+  onSnap(snap: MessageOf<"snap">): BotModel | undefined {
     const botId = botOfStream(snap.stream);
     const model = botId ? this.models.get(botId) : undefined;
     if (!model) return;
@@ -76,14 +77,16 @@ export class AdapterEntries {
     const view = parsed.data;
     const replaced = model.ready || model.resetting;
     const server = this.chatBase.get(model.botId);
-    const fallback = model.servedFallback && server ? this.fallbackMessages(model, server) : null;
+    const servedFallback = model.servedFallback;
+    const fallback = servedFallback && server ? this.fallbackMessages(model, server) : null;
+    if (replaced) this.chatBase.delete(model.botId);
     this.confirmationReads.delete(model.botId);
     this.confirmationAnchors.delete(model);
     model.ready = true;
     model.resetting = false;
     model.servedFallback = false;
     model.followFailed = false;
-    const { history: _history, ...held } = model.chat;
+    const { history: _history, ...held } = replaced ? emptyChat(model.botId) : model.chat;
     model.chat = { ...held, messages: view.messages, ...(view.history.hasMore ? { history: view.history } : {}) };
     model.known = new Set(view.messages.map((message) => message.id));
     model.committed = new Map(view.messages.map((message) => [message.id, message.text]));
@@ -93,16 +96,17 @@ export class AdapterEntries {
     // Pending lines of this chat are drawn again over the new lines.
     for (const [key, line] of this.lines) if (line.botId === model.botId) this.lines.delete(key);
     if (this.notice?.botId === model.botId) this.notice = null;
-    if (replaced) this.bumpEpoch();
+    if (replaced || (servedFallback && !this.base?.chatReads)) this.bumpEpoch();
     this.reconcile();
     this.renderNotice();
-    if (fallback && server && !replaced && this.host.shown() === model.botId) {
+    if (fallback && server && !replaced && this.base?.chatReads && this.host.shown() === model.botId) {
       const { messages, history } = model.chat;
       if (fallback.length !== messages.length || messages.some((message, index) => !sameLine(fallback[index], message))
         || (server.history?.older ?? 0) !== (history?.older ?? 0) || !!server.history?.hasMore !== !!history?.hasMore) {
         this.emitEvent({ type: "chat.page", botId: model.botId, messages, ...(history ? { history } : {}) }, model);
       }
     }
+    return servedFallback && !replaced ? model : undefined;
   }
 
   onSubError(stream: StreamId): void {
@@ -135,7 +139,7 @@ export class AdapterEntries {
       const event = { type: entry.kind, ...entry.body } as Event;
       if (!model) {
         // A server-wide stream (srv:): its contract events are the renderer's too (bots, settings, plugins…).
-        if (!("botId" in event)) this.emitEvent(event);
+        if (!("botId" in event) || (stream.startsWith("srv:") && event.type === "bot.removed")) this.emitEvent(event);
         continue;
       }
       this.onContractEntry(model, event, entry);
@@ -547,6 +551,10 @@ export class AdapterEntries {
     const envelope = { v: PROTOCOL_VERSION, epoch: this.epoch, seq: this.seq + 1, event };
     const checked = EventEnvelope.safeParse(envelope);
     if (!checked.success) { this.audit(`dropped an event the renderer would refuse: ${event.type}`); return; }
+    if (event.type === "bot.removed") {
+      this.host.forgetBot(event.botId);
+      if (this.base && !this.base.bots.some(bot => bot.id === event.botId)) return;
+    }
     this.seq += 1;
     if (event.type === "plugins.updated") this.pluginsWeb = null;
     if (event.type === "components.updated") {

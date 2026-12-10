@@ -121,7 +121,7 @@ export class CoreCommands {
   private snapshotHeld = false;
 
   async handle(cmd: Command, signal: AbortSignal): Promise<unknown> {
-    if (!this.host.activated && !new Set<string>(["boot.commit", "chat.snapshot", "settings.get", "plugins.list", "plugins.web", "plugins.file", "results.list", "waiting.list", "bot.settings", "usage.view", "doctor.view", "attachment.file", "card.image", "link.authorize", "chat.shown"]).has(cmd.type)) {
+    if (!this.host.activated && !new Set<string>(["boot.commit", "chat.snapshot", "chat.open", "chat.meta", "settings.get", "plugins.list", "plugins.web", "plugins.file", "results.list", "waiting.list", "bot.settings", "usage.view", "doctor.view", "attachment.file", "card.image", "link.authorize", "chat.shown"]).has(cmd.type)) {
       throw new ContractError("conflict", "Waiting for the update boot receipt to commit. Please try again shortly.");
     }
     switch (cmd.type) {

@@ -103,7 +103,7 @@ export class Botlingd {
       return lock;
     }), "lock", (lock) => lock.release());
     const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
-    yield* lifetime.acquire("loopTiming", Effect.sync(() => observeLoopTiming(log)), "loop timing", (stop) => stop());
+    yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
     const clock = new PhaseClock(log, START_PHASE_LOG_MS);
     const began = Date.now();

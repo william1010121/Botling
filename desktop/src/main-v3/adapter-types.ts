@@ -167,6 +167,7 @@ export interface BotModel {
   /** A `snap` was applied: `chat` mirrors the renderer's lines. */
   ready: boolean;
   resetting?: boolean;
+  switchTrace?: string;
   chat: ChatView;
   /** Message ids the renderer may hold for this chat (lines, history pages, pending lines, notice). */
   known: Set<string>;

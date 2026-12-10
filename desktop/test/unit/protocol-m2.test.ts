@@ -22,3 +22,8 @@ describe("protocol M2: scopes", () => {
   });
 
 });
+
+it("classifies chat opening and metadata as read operations", () => {
+  expect(COMMAND_SCOPES["chat.open"]).toBe("read");
+  expect(COMMAND_SCOPES["chat.meta"]).toBe("read");
+});

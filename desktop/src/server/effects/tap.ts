@@ -337,6 +337,7 @@ export class EventTap {
         return;
       case "bot.removed":
         appendFitted(scope, tx, stream, event.type, bodyOf(event), { log });
+        if (this.options.mirrorBotUpdates) appendFitted(scope, tx, serverStreamOf(tx), event.type, bodyOf(event), { log });
         tx.prepare("DELETE FROM bots WHERE botId = ?").run(botId);
         return;
       default:

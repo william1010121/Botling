@@ -161,7 +161,7 @@ function intercept(server: FakeServer, handle: (frame: Message, send: (frame: Me
 
 describe("snapshots", () => {
   it("switches to a followed bot without a workspace request and sees the latest mirror events", async () => {
-    const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }));
+    const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }), { narrow: true });
     await openLiveChat(r);
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "updated while followed") });
     await flush();
@@ -198,7 +198,7 @@ describe("snapshots", () => {
     expect(r.events.filter(e => e.event.type === "chat.page")).toHaveLength(1);
     expect(r.adapter.currentEpoch).toBe(epoch);
     expect(r.store.getView().resyncs - resyncs).toBe(1);
-    expect(r.reqs.slice(from).map(cmd => cmd.type)).toEqual(["chat.open"]);
+    expect(r.reqs.slice(from).map(cmd => cmd.type)).toEqual(["chat.open", "chat.meta"]);
 
     let release: (() => void) | undefined;
     const metaStart = r.reqs.length;
@@ -274,7 +274,7 @@ describe("snapshots", () => {
         if (frame.t === "snap" && frame.stream === BOT) release = () => send(frame);
         else send(frame);
       });
-    });
+    }, { narrow: true });
     const started = r.clock.now();
     const selection = r.store.select("b1");
     await flush();
@@ -287,7 +287,7 @@ describe("snapshots", () => {
     release!();
     await flush();
     expect(r.adapter.currentEpoch).toBe(epoch);
-    expect(r.reqs).toHaveLength(requests);
+    expect(r.reqs.slice(requests).map(cmd => cmd.type)).toEqual(["chat.meta"]);
     r.server.append(BOT, "message.added", { botId: "b1", message: line("live") });
     await flush();
     expect(r.ids()).toEqual(["fallback", "live"]);
@@ -460,7 +460,7 @@ describe("snapshots", () => {
     expect(r.store.getView().bots.map((b) => b.id)).toEqual(["b1"]);
     expect(r.ids()).toEqual(["m1", "m2"]);
     expect(r.adapter.followed()).toEqual(["b1"]);
-    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot"]);
+    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot", "chat.snapshot"]);
     const resyncs = r.store.getView().resyncs;
     r.server.append(BOT, "message.added", { botId: "b1", message: line("m3") });
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "edited") });

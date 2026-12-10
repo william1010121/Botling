@@ -223,3 +223,17 @@ describe("chat selection during an outstanding snapshot", () => {
     expect(store.getView().chat?.messages[0].text).toBe("B live");
   });
 });
+
+it("restores the visible rail selection and replays chat events when a switch is refused", async () => {
+  const store = new WorkspaceStore(async (id) => {
+    if (id === "B") throw new Error("gone");
+    return snap("e1", 5, "old");
+  });
+  await store.resync();
+  const picked = store.select("B");
+  expect(store.selected).toBe("B");
+  store.receive(delta("e1", 6, " + live"));
+  await expect(picked).rejects.toThrow("gone");
+  expect(store.selected).toBe("A");
+  expect(store.getView().chat?.messages[0].text).toBe("old + live");
+});

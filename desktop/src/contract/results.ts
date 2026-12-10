@@ -94,7 +94,7 @@ export interface ChatSnapshot {
 }
 
 /** The narrow chat read shares these fields with the full snapshot. */
-export const ChatMeta = z.strictObject({
+export const ChatMeta = z.object({
   running: RunningView.nullable(), live: z.array(StepView).max(500),
   runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500) })),
   heads: HeadsView.nullable(),

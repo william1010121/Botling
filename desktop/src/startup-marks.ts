@@ -30,7 +30,7 @@ export class StartupMarks {
   private readonly seen = new Map<string, number>();
   private file: string | null;
   private writing: Promise<void> = Promise.resolve();
-  /** The folder made and the log trimmed (before the first line of this launch). */
+  /** Sample the log size on first write and periodically on busy diagnostic logs. */
   private lines = 0;
 
   constructor(private readonly options: StartupMarksOptions) {
@@ -56,7 +56,7 @@ export class StartupMarks {
     return at - this.origin;
   }
 
-  /** Repeated low-frequency performance samples share the existing bounded log. */
+  /** Repeated performance samples use their own instance and file. */
   record(mark: string, detail: Record<string, string | number | boolean>): void {
     if (this.file) this.write(mark, this.now(), detail);
   }

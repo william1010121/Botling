@@ -115,9 +115,6 @@ describe("botlingd (plain Node, no window, fake engine)", () => {
     expect(meta.ok && meta.result).not.toHaveProperty("messages");
     const missing = await client.req({ type: "chat.open", botId: "missing-bot" });
     expect(missing).toMatchObject({ ok: false, error: { code: "not_found" } });
-    const timings = daemon.log.split("\n").filter(line => line.includes("perf req.timing") && line.includes('"traceId":"sample-'));
-    expect(timings).toHaveLength(3);
-    for (const timing of timings) console.info(timing);
     const plugins = await client.req({ type: "plugins.list" });
     expect(plugins.ok).toBe(true);
     expect(JSON.stringify((plugins as { result: unknown }).result)).toContain("botling.routines");
@@ -201,3 +198,28 @@ describe("botlingd (plain Node, no window, fake engine)", () => {
     expect(readdirSync(join(dataDir, "backups")).some((name) => name.startsWith("server-manual-"))).toBe(true);
   }, 180_000);
 });
+
+it("publishes bot removal on the workspace stream when it is the only stream the window follows", async () => {
+  const daemon = new BotlingdProcess(join(root, "removal"));
+  running.push(daemon);
+  await daemon.ready();
+  const originEpoch = "0123456789abcdef0123456789abcdef";
+  const client = new ScriptClient("removal", originEpoch);
+  await client.connect(daemon.socket, daemon.token);
+  try {
+    await client.sub(client.srv);
+    const srv = await client.wait((m): m is MessageOf<"snap"> => m.t === "snap" && m.stream === client.srv, "srv snap");
+    const create: Slot = { origin: "removal", originEpoch, target: client.srv, n: 1 };
+    client.cmd(create, { type: "bots.create", name: "Temporary bot", job: "removal test" }, srv.logId);
+    const created = await client.wait(isResult(create), "bots.create");
+    expect(created.outcome.kind).toBe("applied");
+    const { botId } = (created.outcome as { result: { botId: string } }).result;
+    const remove: Slot = { ...create, target: `bot:${botId}` };
+    client.cmd(remove, { type: "bots.remove", botId }, srv.logId);
+    expect((await client.wait(isResult(remove), "bots.remove")).outcome.kind).toBe("applied");
+    const gone = await until(() => client.entriesOf(client.srv).find(entry => entry.kind === "bot.removed") ?? null,
+      { timeout: 60_000, what: "bot.removed on the workspace stream" });
+    expect(gone.body).toMatchObject({ botId });
+    expect(await client.req({ type: "chat.open", botId })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  } finally { client.close(); }
+}, 120_000);

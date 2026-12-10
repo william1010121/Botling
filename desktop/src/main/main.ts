@@ -39,6 +39,7 @@ import {InputTraceWriter,syntheticTraceContext,acceptTraceIPC} from "./input-tra
 import {TEST_TRACE_ARGUMENT,TEST_TRACE_CHANNEL} from "../test-trace";
 import { directoryDefaults } from "./main-environment";
 import { StartupMarks } from "../startup-marks";
+import { recordSwitchConsole } from "./switch-console";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
@@ -109,6 +110,7 @@ app.setPath("sessionData", profileDir);
 app.setPath("crashDumps", join(profileDir, "crashes"));
 app.setPath("logs", join(profileDir, "logs"));
 if (!shotMode) startup.setFile(join(profileDir, "logs", "startup.log"));
+const switchTiming = new StartupMarks({ file: shotMode ? null : join(profileDir, "logs", "switch-perf.log") });
 // Tests: safeStorage seals with Chromium's mock keychain instead of the user's login keychain.
 if (process.env.BOTLING_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch("use-mock-keychain");
 
@@ -204,7 +206,7 @@ const core = new CoreClient({
   env: coreEnvironment(),
   onEvent: onCoreEvent,
   audit: (entry) => {
-    if (entry.startsWith("perf adapter.snap ")) startup.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
+    if (entry.startsWith("perf adapter.snap ")) switchTiming.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
     else note(entry);
   },
   milestone: (name) => startup.mark(name),
@@ -466,16 +468,9 @@ ipcMain.on("botling:post", createPostHandler({
 
 app.on("web-contents-created", (_, contents: WebContents) => {
   contents.on("console-message", ({ message, frame }) => {
-    const prefix = "Botling perf ";
-    if (!message.startsWith(prefix) || message.length > 512 || !frame) return;
-    const url = frame.url.split("?")[0];
-    const shell = appContents.has(contents.id);
-    const chat = url === "botling-chat://chat/chat.html";
-    if (frame === contents.mainFrame ? !(shell || (chat && isNativeEditorHost(contents))) : !(shell && chat && frame.parent === contents.mainFrame)) return;
-    try {
-      const { mark, ...detail } = JSON.parse(message.slice(prefix.length));
-      if (/^(switch\.(click|applied|railPaint)|chat\.(schedule|flush)|web\.(setState|firstPaint))$/.test(mark)) startup.record(mark, detail);
-    } catch { /* Diagnostics must not interrupt the window. */ }
+    if (!message.startsWith("Botling perf ")) return;
+    recordSwitchConsole(message, frame, contents.mainFrame, appContents.has(contents.id), isNativeEditorHost(contents),
+      (mark, detail) => switchTiming.record(mark, detail), note);
   });
   contents.setWindowOpenHandler(({ url }) => {
     note(`blocked a popup to ${url} from ${contents.getURL()}`);

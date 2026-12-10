@@ -49,3 +49,19 @@ describe("StartupMarks", () => {
     expect(existsSync(file)).toBe(true);
   });
 });
+
+it("bounds switch samples during a launch in a file separate from startup milestones", async () => {
+  const folder = tempDir("switch-perf");
+  const startupFile = join(folder, "startup.log");
+  const perfFile = join(folder, "switch-perf.log");
+  const startup = new StartupMarks({ file: startupFile });
+  const perf = new StartupMarks({ file: perfFile });
+  startup.mark("app.ready");
+  for (let i = 0; i <= 1024; i++) perf.record("switch.click", { i, botId: "x".repeat(64) });
+  await Promise.all([startup.flush(), perf.flush()]);
+  expect(lines(startupFile).map(line => line.mark)).toEqual(["app.ready"]);
+  const kept = lines(perfFile);
+  expect(kept.length).toBeLessThan(1025);
+  expect(kept.at(-1).detail.i).toBe(1024);
+  expect(Buffer.byteLength(readFileSync(perfFile, "utf8"))).toBeLessThanOrEqual(STARTUP_LOG_MAX_BYTES + 512);
+});
