@@ -42,7 +42,6 @@ export const panels: Record<keyof typeof en, Word> = {
   "tabs.unpin": "取消釘選「{name}」",
   "tabs.pinHint": "釘選的分頁會一直留在上方；沒釘選的只在使用時出現。",
   "tabs.arrange": "整理分頁",
-  "tabs.show": "顯示 {name}",
   "tabs.hide": "將 {name} 收進其他分頁",
   "tabs.left": "往左移",
   "tabs.right": "往右移",

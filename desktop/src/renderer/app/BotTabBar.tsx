@@ -71,7 +71,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
     void save({ visibility: { tab: key, shown } });
     if (!shown && leave && current === key) onChoose(null);
   }
-  function rename(key: string, text: string | null) {
+  function saveLabel(key: string, text: string | null) {
     setRenaming(null);
     void save({ label: { tab: key, text } });
   }
@@ -153,7 +153,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
       {bar.filter((tab) => desktop || tab.key === CHAT_TAB).map((tab) => {
         const fixed = tab.key === CHAT_TAB;
         if (renaming === tab.key) return <span className="tab-inline-editor" key={tab.key}>
-          <RenameTab tab={tab} lang={lang} onSave={(text) => rename(tab.key, text)} onCancel={() => setRenaming(null)} />
+          <RenameTab tab={tab} lang={lang} onSave={(text) => saveLabel(tab.key, text)} onCancel={() => setRenaming(null)} />
         </span>;
         const variant = tab.pluginTab === boardTab ? " whiteboard-switch" : tab.key === STORAGE_TAB ? " storage-switch" : "";
         return <button key={tab.key} type="button" className={fixed ? undefined : `main-tab-switch${variant}`}
@@ -177,10 +177,10 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
             opener.current = event.currentTarget;
             setPopup(popup?.kind === "arrange" ? null : { kind: "arrange", recent: false });
           }}><Icon name="more" size={13} />{count > 0 && <span className="tab-more-count">{count}</span>}</button>
-        {popup?.kind === "arrange" && <ShellOverlay><div className="tab-more-menu tab-arrange-panel" ref={panel} role="dialog" aria-label={arrangeLabel}>
+        {popup?.kind === "arrange" && <ShellOverlay><div className="tab-more-menu tab-arrange-panel" ref={panel} role="dialog" aria-label={say(lang, "tabs.arrange")}>
           <ArrangeTabs tabs={all} overflow={overflow} current={current} recent={popup.recent ? history : []} lang={lang}
             defaultTab={defaultTab} dragging={drag.preview?.key} configurable={customizable} onOpen={(tab) => { choose(tab); setPopup(null); }}
-            onSave={rename} onVisibility={changeVisibility} onDefault={(key) => { if (layout.defaultTab !== key) void save({ defaultTab: key }); }}
+            onSave={saveLabel} onVisibility={changeVisibility} onDefault={(key) => { if (layout.defaultTab !== key) void save({ defaultTab: key }); }}
             onReset={() => saveOrder(catalogKeys)} onDrag={(event, key) => drag.start(event, key, order)} onMove={step} />
         </div></ShellOverlay>}
       </span>}

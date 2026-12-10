@@ -42,7 +42,6 @@ export const panels = {
   "tabs.unpin": "Unpin {name}",
   "tabs.pinHint": "A pinned tab always stays in the header; others show only while in use.",
   "tabs.arrange": "Arrange tabs",
-  "tabs.show": "Show {name}",
   "tabs.hide": "Hide {name}",
   "tabs.left": "Move left",
   "tabs.right": "Move right",
