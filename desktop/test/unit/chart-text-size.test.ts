@@ -54,6 +54,7 @@ describe("what a model is told about the chart's width", () => {
       const description = appTools(engine).find(tool => tool.name === "html_preview")?.description ?? "";
       expect(description, engine).toContain("as wide as the reply's text column");
       expect(description, engine).toContain("previews at 728px");
+      expect(description, engine).toContain("Do not cap the width or center the outer element.");
       expect(description, engine).not.toContain("Frame width is 728px");
     }
   });
@@ -68,11 +69,14 @@ describe("what a model is told about the chart's width", () => {
       expect(chart.get("max-width"), id).toBeUndefined();
       // The example is a <figure>: without this its browser margin (40px a side) would inset it from the text.
       expect(chart.get("margin"), id).toBe("0");
+      expect(chart.get("padding"), id).toBe("4px 0");
     }
   });
 
   it("gives attachments no browser inset beside a figure, so a chart meets the text's edges", () => {
     const base = renderDocument("<p>x</p>").match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
-    expect(declarations(parseCssRules(base), "figure").get("margin")).toBe("0");
+    const figure = declarations(parseCssRules(base), "figure");
+    expect(figure.get("margin-inline")).toBe("0");
+    expect(figure.has("margin")).toBe(false);
   });
 });

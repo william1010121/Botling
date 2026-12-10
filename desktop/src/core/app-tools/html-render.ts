@@ -75,7 +75,7 @@ html{scrollbar-width:none;-webkit-font-smoothing:antialiased;-webkit-text-size-a
 html::-webkit-scrollbar{display:none}
 body{margin:0;display:flow-root;font:14.5px var(--font);color:var(--fg)}
 /* The chat frame is as wide as the reply's text column: no browser inset beside the chart (a figure's 40px). */
-figure{margin:0}
+figure{margin-inline:0}
 svg,img,canvas{max-width:100%}
 svg text{font-variant-numeric:tabular-nums}
 pre,code,kbd,samp{font-family:var(--mono)}

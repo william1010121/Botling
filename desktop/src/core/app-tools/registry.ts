@@ -141,6 +141,7 @@ const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bo
 const htmlLayout = [
   `The chat frame is as wide as the reply's text column (about 360px on phones, up to about ${HTML_COLUMN_WIDEST}px on the board); ` +
     `html_preview previews at ${HTML_PREVIEW_WIDTH}px. Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.`,
+  "Do not cap the width or center the outer element.",
   "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 13–16px.",
   "Use theme vars " +
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
