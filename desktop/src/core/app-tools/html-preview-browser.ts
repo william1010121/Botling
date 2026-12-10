@@ -17,9 +17,12 @@ const systemBrowsers = new Map([
 ]);
 
 async function within<T>(operation: Promise<T>, ms: number): Promise<T> {
-  const deadline = Promise.withResolvers<never>();
-  const timer = setTimeout(() => deadline.reject(timeout), ms);
-  try { return await Promise.race([operation, deadline.promise]); }
+  let rejectDeadline: (reason: Error) => void;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    rejectDeadline = reject;
+  });
+  const timer = setTimeout(() => rejectDeadline(timeout), ms);
+  try { return await Promise.race([operation, deadline]); }
   finally { clearTimeout(timer); }
 }
 
