@@ -140,12 +140,13 @@ const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bo
 
 const htmlLayout = [
   `Frame width is ${HTML_RENDER_WIDTH}px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding.`,
-  "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels around 12–14px.",
-  "Prefer HTML layout with KPI tiles, labelled comparison rows, and a footnote where appropriate. Use theme vars " +
+  "Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 11–14px.",
+  "Use theme vars " +
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
 ].join(" ");
 const htmlPreviewForm: ToolForm = {
-  description: "Preview self-contained offline HTML before html_render. Inspect the PNG when available and fix warnings. Returns contentHeight and console diagnostics. " + htmlLayout,
+  description: "Preview self-contained offline HTML before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. " +
+    "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlLayout,
   params: ["html"], required: ["html"],
 };
 const htmlRenderForm: ToolForm = {
@@ -208,10 +209,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
-  { name: HTML_PREVIEW_TOOL, forms: {
-    claude: htmlPreviewForm, codex: htmlPreviewForm,
-    agy: { ...htmlPreviewForm, description: htmlPreviewForm.description + " Open the offloaded PNG with native read_file using the absolute path from the file URI." },
-  } },
+  { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm, codex: htmlPreviewForm, agy: htmlPreviewForm } },
   { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },

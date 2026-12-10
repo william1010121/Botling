@@ -33,7 +33,13 @@ describe("app tools, byte for byte", () => {
         inputSchema: { required: ["html"], additionalProperties: false },
       });
     }
-    for (const engine of ["claude", "codex", "agy"] as const) {
+    const engines = ["claude", "codex", "agy"] as const;
+    for (const tool of [name, preview]) {
+      const descriptions = engines.map(engine => appTools(engine).find(entry => entry.name === tool)?.description);
+      expect(new Set(descriptions).size).toBe(1);
+      expect(descriptions[0]).not.toContain("KPI tiles");
+    }
+    for (const engine of engines) {
       expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
       expect(appTools(engine, { workflow: true, workflowPlanning: true }).some(tool => tool.name === name || tool.name === preview)).toBe(false);
     }
@@ -136,6 +142,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("f52385470b57b4497aa0d74ab59cd14dfb7d9ef5477b4cf13341280d4261952f");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("ec9d7778dc6da099b21badddb439ce8c0e4a6d04a3e4e31418f4e20eb2c953ea");
   });
 });
