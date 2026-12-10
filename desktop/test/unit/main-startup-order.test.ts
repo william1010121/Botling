@@ -1,25 +1,47 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BrowserWindowConstructorOptions, Session, WebContents } from "electron";
 import { expect, it, vi } from "vitest";
 import { permissionAllowed } from "../../src/main/permissions";
 import { createHiddenWindow, createSessionHardener, runStartup, startupPlan } from "../../src/main/startup";
+import { followColorScheme } from "../../src/renderer/theme";
 
-function harness({ shot = false, trace }: { shot?: boolean; trace?: () => Promise<string> } = {}) {
+function harness({ shot = false, trace, serverDataDir, systemDark = false }: {
+  shot?: boolean; trace?: () => Promise<string>; serverDataDir?: string; systemDark?: boolean;
+} = {}) {
   const events: string[] = [];
   const mark = (event: string) => () => { events.push(event); };
   const defaultSession = {} as Session;
   const paint = mark("paint backgrounds");
+  const root = { dataset: {} as DOMStringMap };
+  let schemeChanged: (() => void) | undefined;
+  let currentSource = "system";
+  const query = {
+    get matches() { return currentSource === "system" ? systemDark : currentSource === "dark"; },
+    addEventListener(_: "change", listener: () => void) { schemeChanged = listener; },
+  };
   const nativeTheme = {
-    set themeSource(source: string) { mark(`theme ${source}`)(); },
+    get themeSource() { return currentSource; },
+    set themeSource(source: string) {
+      currentSource = source;
+      mark(`theme ${source}`)();
+      schemeChanged?.();
+    },
     on: vi.fn((_: "updated", paintBackgrounds: () => void) => {
       mark("listen for repaint")();
       paintBackgrounds();
     }),
   };
   class Window {
-    constructor({ show }: BrowserWindowConstructorOptions) { mark(`window show=${show}`)(); }
+    constructor({ show }: BrowserWindowConstructorOptions) {
+      mark(`window show=${show}`)();
+      followColorScheme(root, query);
+    }
   }
   const ready = runStartup(startupPlan(
     {
+      serverDataDir: shot ? undefined : serverDataDir,
       markReady: mark("app.ready"),
       applyMenu: mark("menu"),
       nativeTheme,
@@ -37,7 +59,6 @@ function harness({ shot = false, trace }: { shot?: boolean; trace?: () => Promis
       registerActivate: mark("activate listener"),
       markCoreStart: mark("core.start mark"),
       core: { start: mark("core starts") },
-      applySavedSettings: mark("settings.get"),
       createWindow: () => createHiddenWindow(Window, {}),
       scheduleReleaseChecks: mark("release checks"),
     },
@@ -47,11 +68,11 @@ function harness({ shot = false, trace }: { shot?: boolean; trace?: () => Promis
       failed: (error) => mark(`trace failed: ${String(error)}`)(),
     } : undefined,
   ));
-  return { events, ready, nativeTheme, paint };
+  return { events, ready, nativeTheme, paint, root };
 }
 
 const APP_SETUP = ["app.ready", "menu", "theme dark", "listen for repaint", "paint backgrounds", "harden default session", "protocol handlers"];
-const SHELL_SETUP = ["activate listener", "core.start mark", "core starts", "settings.get", "window show=false", "release checks"];
+const SHELL_SETUP = ["activate listener", "core.start mark", "core starts", "window show=false", "release checks"];
 
 it("starts the shell in order without yielding when there is no synthetic trace", async () => {
   const { ready, events, nativeTheme, paint } = harness();
@@ -60,6 +81,31 @@ it("starts the shell in order without yielding when there is no synthetic trace"
   expect(events).toEqual([...APP_SETUP, "recovery.done", ...SHELL_SETUP]);
   expect(nativeTheme.on).toHaveBeenCalledWith("updated", paint);
   await startup;
+});
+
+it.each([
+  { saved: "light", systemDark: true, expected: "light" },
+  { saved: "system", systemDark: false, expected: "light" },
+  { saved: "system", systemDark: true, expected: "dark" },
+  { saved: undefined, systemDark: false, expected: "dark" },
+  { saved: "sepia", systemDark: false, expected: "dark" },
+])("first-load appearance with saved $saved and system dark=$systemDark", async ({ saved, systemDark, expected }) => {
+  const serverDataDir = mkdtempSync(join(tmpdir(), "botling-app-theme-"));
+  try {
+    writeFileSync(join(serverDataDir, "settings.json"), JSON.stringify({ appTheme: saved }));
+    const { ready, nativeTheme, root } = harness({ serverDataDir, systemDark });
+    await ready();
+
+    const selected = saved === "light" || saved === "system" ? saved : "dark";
+    expect(nativeTheme.themeSource).toBe(selected);
+    expect(root.dataset.theme).toBe(expected);
+    nativeTheme.themeSource = "light";
+    nativeTheme.themeSource = "dark";
+    nativeTheme.themeSource = selected;
+    expect(root.dataset.theme).toBe(expected);
+  } finally {
+    rmSync(serverDataDir, { recursive: true, force: true });
+  }
 });
 
 it("starts a hidden shot window and skips the shell, even when a trace was supplied", async () => {

@@ -62,6 +62,43 @@ describe("server client", () => {
     expect([c.pid, c.hostPids, c.pluginGroups]).toEqual([undefined, [], []]);
   });
 
+  it("reads saved appearance on attach even after the initial read would time out", async () => {
+    const server = new FakeServer();
+    server.refuse = true;
+    const clock = new FakeClock();
+    const settings = { appTheme: "light" };
+    server.onMessage = (message) => {
+      if (message.t === "req") server.send({ t: "res", req: message.req, ok: true, result: settings });
+    };
+    const applyAppearance = vi.fn();
+    const onAttached = vi.fn(() => { void c.call({ type: "settings.get" }).then(applyAppearance); });
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {}, onAttached },
+      { dial: server.dial, storage: () => new MemoryFeStorage(), clock, readToken: () => "t".repeat(32), feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    const early = c.request({ type: "settings.get" });
+    await flush();
+    clock.advance(20_000);
+    await flush();
+    await expect(early).resolves.toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    expect(applyAppearance).not.toHaveBeenCalled();
+
+    server.refuse = false;
+    clock.advance(500);
+    await flush();
+    expect(applyAppearance).toHaveBeenCalledExactlyOnceWith({ appTheme: "light" });
+
+    server.kill();
+    await flush();
+    settings.appTheme = "system";
+    clock.advance(500);
+    await flush();
+    expect(applyAppearance.mock.calls).toEqual([[{ appTheme: "light" }], [{ appTheme: "system" }]]);
+  });
+
   it("serves shell.screenshot / browser / install / quit with the 2.x app ops and answers shell.done", async () => {
     const server = new FakeServer();
     const app = vi.fn<AppFn>(async (op, args) => {
