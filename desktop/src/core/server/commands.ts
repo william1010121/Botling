@@ -134,6 +134,12 @@ export class CoreCommands {
         }
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
+      case "chat.open": {
+        const bot = this.host.bot(cmd.botId);
+        return { ...bot.snapshot(), ...this.chatExtras(bot.id) } satisfies ResultOf<"chat.open">;
+      }
+      case "chat.meta":
+        return { ...this.host.bot(cmd.botId).snapshot(true), ...this.chatExtras(cmd.botId) } satisfies ResultOf<"chat.meta">;
       case "workflow.start": return startWorkflow(this.host, cmd);
       case "workflow.control": return controlWorkflow(this.host, cmd);
       case "chat.send":
@@ -374,7 +380,8 @@ export class CoreCommands {
       seq: this.host.seq,
       bots: views,
       imported: this.host.imported,
-      chat: bot ? { ...bot.snapshot(), decorations: this.host.plugins.decorations(bot.id), pluginData: this.host.plugins.chatData(bot.id), pendingFiles: this.host.pending.views(bot.id) } : null,
+      chat: bot ? { ...bot.snapshot(), ...this.chatExtras(bot.id) } : null,
+      chatReads: true,
       components: unchanged ? {} : this.host.componentInfos(),
       componentsStamp,
       ...(unchanged ? { componentsUnchanged: true as const } : {}),
@@ -383,6 +390,11 @@ export class CoreCommands {
       doctor: this.host.doctor.view(),
       waiting: this.host.waiting(),
     };
+  }
+
+  private chatExtras(botId: string) {
+    return { decorations: this.host.plugins.decorations(botId), pluginData: this.host.plugins.chatData(botId),
+      pendingFiles: this.host.pending.views(botId) };
   }
 
   settingsNow(): SettingsView {

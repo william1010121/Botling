@@ -51,7 +51,7 @@ import type { CommandMonitor } from "./agent/monitors";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ApprovalAnswerer } from "./agent-registry";
-import type { BotView, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
+import type { BotView, ChatMeta, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
 import type { HeadExit } from "./agent/head";
 import type { HeadItem } from "./agent/codex";
 import { Conductor, readHeads, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";
@@ -515,7 +515,9 @@ export class Bot {
 
   get shownTurn(): Turn | null { return this.views.shownTurn; }
 
-  snapshot(): ChatSnapshot { return this.views.snapshot(); }
+  snapshot(): ChatSnapshot;
+  snapshot(metaOnly: true): ChatMeta;
+  snapshot(metaOnly?: true): ChatSnapshot | ChatMeta { return metaOnly ? this.views.chatMeta() : this.views.snapshot(); }
 
   history(before: string, bytes?: number, until?: string): ResultOf<"chat.history"> { return this.views.history(before, bytes, until); }
 

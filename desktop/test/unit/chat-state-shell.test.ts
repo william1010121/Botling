@@ -14,8 +14,13 @@ it("the actual shell sends no packet for unrelated activity, batches tokens, and
   const bot: BotView = { id: "B", name: "blog", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: true, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
   const other = { ...bot, id: "C", name: "other" };
   const components = { demo: { template: "<p>template-marker</p>", version: 1, updated: false, sizes: ["2x2"], icon: null, title: null } };
-  const store = new WorkspaceStore(async () => ({ epoch: "e", seq: 1, bots: [bot, other], imported: null, components, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-    chat: { botId: "B", messages: [{ id: "m", role: "bot", text: "start", time: "2026-10-27T08:00:00Z" }], running: null, live: [], runs: [], heads: null } }));
+  let openOther!: () => void;
+  const store = new WorkspaceStore(async (id) => {
+    if (id === "C") await new Promise<void>(resolve => { openOther = resolve; });
+    return { epoch: "e", seq: 1, bots: [bot, other], imported: null, components, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+    chat: { botId: id ?? "B", messages: [{ id: "m", role: "bot", text: "start", time: "2026-10-27T08:00:00Z" }],
+      running: null, live: [], runs: [], heads: null } };
+  });
   await store.resync();
   let seq = 1;
   const event = (event: Event) => store.receive({ v: 10, epoch: "e", seq: ++seq, event });
@@ -55,6 +60,14 @@ it("the actual shell sends no packet for unrelated activity, batches tokens, and
     posted.mockClear();
     await act(async () => action("resync"));
     expect(posted.mock.calls[0][0]).toMatchObject({ botling: "state", state: { components: { demo: { template: "<p>version-two</p>" } } } });
+
+    posted.mockClear();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.bot-row[data-bot="C"]')!.click(); });
+    expect(host.querySelector('.bot-row[data-bot="C"]')?.getAttribute("aria-current")).toBe("page");
+    expect(store.getView().chat?.botId).toBe("B");
+    expect(posted).not.toHaveBeenCalled();
+    await act(async () => openOther());
+    expect(posted.mock.calls[0]?.[0]).toMatchObject({ botling: "state", state: { botID: "C" } });
   } finally {
     await act(async () => root.unmount()); host.remove(); vi.useRealTimers();
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;

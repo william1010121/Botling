@@ -6,7 +6,7 @@
 // The frame broker's replies (frame-broker.ts) are in plugin-kernel-goldens-broker.test.ts. See test/kernel-goldens.ts for
 // how a golden is changed on purpose.
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir } from "../helpers";
 import { golden, normalized, writeFixturePlugins } from "../kernel-goldens";
@@ -77,12 +77,35 @@ function quietWorld(): PluginWorld {
 
 describe("plugins.list, plugins.web and plugins.panel (core/plugins/index.ts)", () => {
   it("lists web contributions without loading bundle source", async () => {
-    const plugins = new Plugins({ dataDir: dataDir(), world: quietWorld(), node: null, hostScript: "", sealer: testSealer("golden-key") });
+    const dir = dataDir();
+    const plugins = new Plugins({ dataDir: dir, world: quietWorld(), node: null, hostScript: "", builtIns: built, sealer: testSealer("golden-key") });
     try {
       const load = vi.spyOn(plugins.registry, "webPart");
-      const view = plugins.view();
-      expect(view.plugins.some(plugin => plugin.name === "zed.tools")).toBe(true);
+      const medianTime = () => {
+        const runs = Array.from({ length: 25 }, () => {
+          const started = performance.now();
+          plugins.view();
+          return performance.now() - started;
+        }).sort((a, b) => a - b);
+        return runs[12].toFixed(3);
+      };
+      const before = vi.spyOn(plugins.registry, "hasWebPart").mockImplementation(name => !!plugins.registry.webPart(name));
+      const withRead = medianTime(), bundleReads = load.mock.calls.length / 25;
+      before.mockRestore();
+      load.mockClear();
+      const withoutRead = medianTime();
       expect(load).not.toHaveBeenCalled();
+      console.info(`Plugins.view median (25 per path): ${withRead} -> ${withoutRead} ms, bundle loads/view: ${bundleReads} -> 0`);
+
+      const tabs = () => plugins.view().mainTabs?.some(tab => tab.plugin === "zed.tools");
+      const web = join(dir, "plugins", "zed.tools", "dist", "ui.js");
+      expect(tabs()).toBe(true);
+      renameSync(web, web + ".saved");
+      expect(tabs()).toBe(false);
+      renameSync(web + ".saved", web);
+      expect(tabs()).toBe(true);
+      plugins.registry.setEnabled("zed.tools", false);
+      expect(tabs()).toBe(false);
     } finally { await plugins.shutdown(); }
   });
 

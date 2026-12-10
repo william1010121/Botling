@@ -90,6 +90,12 @@ export function apply(view: WorkspaceView, event: Event): WorkspaceView {
     messages: chat.messages.map((message) => (message.id === id ? change(message) : message)),
   });
   switch (event.type) {
+    case "chat.page": {
+      const { history: _history, ...rest } = chat;
+      return withChat({ ...rest, messages: event.messages, ...(event.history ? { history: event.history } : {}) });
+    }
+    case "chat.meta":
+      return withChat({ ...chat, ...event.meta });
     case "message.removed":
       return withChat({ ...chat, messages: chat.messages.filter((message) => message.id !== event.messageId) });
     case "routines.updated":

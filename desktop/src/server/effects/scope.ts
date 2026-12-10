@@ -7,10 +7,10 @@
 // Synchronous code called from inside a command (the core's handlers in `Core.applyNow`, the event tap, the
 // `deferTurn` hook) asks `scope.tx` to write into the command's own transaction instead of a new one.
 import type { StreamId } from "../../protocol";
-import type { Command, Db } from "../store";
+import type { Command, Db, WriterLabel } from "../store";
 
 export interface Submitter {
-  submit<T>(command: Command<T>): Promise<T>;
+  submit<T>(command: Command<T>, label?: WriterLabel): Promise<T>;
 }
 
 interface Frame {
@@ -35,7 +35,7 @@ export class TxScope {
     return this.current?.tx ?? null;
   }
 
-  submit<T>(command: Command<T>): Promise<T> {
+  submit<T>(command: Command<T>, label?: WriterLabel): Promise<T> {
     let frame: Frame | null = null;
     return this.store.submit((tx, context) => {
       const outer = this.current;
@@ -47,7 +47,7 @@ export class TxScope {
       } finally {
         this.current = outer;
       }
-    }).then((value) => {
+    }, label).then((value) => {
       const done = frame!;
       if (done.streams.size) this.safely(() => this.committed(done.streams));
       for (const action of done.actions) this.safely(action);

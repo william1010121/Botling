@@ -16,7 +16,12 @@ export type ViewSurfaces = Required<Pick<PluginsView, "mainTabs" | "settingsSect
 
 /** `marked`: the bots (the core's ids) a plugin marked for one of its `forRole: "marked"` tabs (`ui.showTab`). */
 export function viewSurfaces(list: Contribution[], drawn: (plugin: string) => boolean, marked: (plugin: string, view: string) => string[] = () => []): ViewSurfaces {
-  const views = ofKind(list, "view").filter((view) => drawn(view.plugin) && view.id.length <= 100);
+  const web = new Map<string, boolean>();
+  const views = ofKind(list, "view").filter(({ plugin, id }) => {
+    if (id.length > 100) return false;
+    if (!web.has(plugin)) web.set(plugin, drawn(plugin));
+    return web.get(plugin);
+  });
   return {
     mainTabs: views.filter((view) => view.where === "mainTab").slice(0, 50)
       .map((view) => ({

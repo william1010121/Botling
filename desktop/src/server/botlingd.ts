@@ -102,13 +102,20 @@ export class Botlingd {
       if (!claim.ok) return yield* Effect.fail(new DataDirInUseError(paths.dataDir, claim.holder.pid));
       return lock;
     }), "lock", (lock) => lock.release());
+    const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
+    yield* lifetime.acquire("loopTiming", Effect.sync(() => observeLoopTiming(log)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
     const clock = new PhaseClock(log, START_PHASE_LOG_MS);
     const began = Date.now();
     const store = yield* clock.measure("start", "open the store",
       lifetime.acquire("store", fromPromise(() => openServerStore(paths.dataDir, {
         compaction: options.compaction === false ? false : { log, ...options.compaction },
-        onBatch: (info) => { if (info.ms >= 100) log(`timing: server.db: batch of ${info.size} command(s) ${Math.round(info.ms)} ms${info.flushMs ? ` (flush ${Math.round(info.flushMs)} ms)` : ""}`); },
+        onBatch: ({ ms, queueWaitMs, sqlMs, commitMs, flushMs, ...batch }) => {
+          if (ms >= 100 || queueWaitMs >= 100) log(`timing: server.db: writer.batch ${JSON.stringify({
+            ...batch, ms: Math.round(ms), queueWaitMs: Math.round(queueWaitMs), sqlMs: Math.round(sqlMs),
+            commitMs: Math.round(commitMs), flushMs: Math.round(flushMs),
+          })}`);
+        },
         onLostTail: lostTailRewind(log),
       })), "store", (store) => store.close()),
     );
@@ -150,7 +157,7 @@ export class Botlingd {
     for (const note of serverNotes(paths.dataDir, hub.reader(), Date.now(), process.platform, schedule !== null)) log(`note (${note.id}): ${note.text}`);
     if (options.compaction !== false) {
       yield* lifetime.acquire("prune", Effect.sync(() =>
-        startBackgroundPrune({ log, ...options.compaction, submit: (command) => store.submit(command), changed: (stream) => hub.committed([stream]) })
+        startBackgroundPrune({ log, ...options.compaction, submit: (command, label) => store.submit(command, label), changed: (stream) => hub.committed([stream]) })
       ), "background prune", (prune) => prune.stop().catch(() => undefined));
     }
     if (options.memory !== false) {

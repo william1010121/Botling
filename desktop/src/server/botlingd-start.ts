@@ -42,7 +42,7 @@ import { createUtilityHostLauncher } from "./utility-process";
 const STOP_ORDER = [
   "lockWatch", "sentinel", "prune", "pluginPoll", "networkBudget", "backups", "sessions", "feeds", "shell",
   "core", "utilityHost", "events", "runtime", "content", "botDurability", "botStores", "exports", "readers",
-  "store", "lock",
+  "store", "loopTiming", "lock",
 ] as const;
 type StopStage = typeof STOP_ORDER[number];
 

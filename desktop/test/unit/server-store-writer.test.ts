@@ -36,7 +36,10 @@ describe("group commit without a timer (D41)", () => {
     expect(result).toEqual({ batch: 1, index: 0, durable: expect.any(Function) }); // D75: the writer's own flush mark
     expect(batches).toMatchObject([{ batch: 1, size: 1, committed: true }]);
     // A second lone command later also commits on its own, without waiting.
-    await store.submit(insert);
+    await store.submit(insert, "botstore:save");
+    expect(batches[1]).toMatchObject({
+      queueWaitMs: expect.any(Number), sqlMs: expect.any(Number), commitMs: expect.any(Number), labels: ["botstore:save"],
+    });
     expect(batches.map((b) => b.size)).toEqual([1, 1]);
     expect(setTimeoutSpy).not.toHaveBeenCalled();
     expect(setIntervalSpy).not.toHaveBeenCalled();

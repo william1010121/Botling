@@ -31,7 +31,7 @@ export class StartupMarks {
   private file: string | null;
   private writing: Promise<void> = Promise.resolve();
   /** The folder made and the log trimmed (before the first line of this launch). */
-  private prepared = false;
+  private lines = 0;
 
   constructor(private readonly options: StartupMarksOptions) {
     this.now = options.now ?? Date.now;
@@ -56,6 +56,11 @@ export class StartupMarks {
     return at - this.origin;
   }
 
+  /** Repeated low-frequency performance samples share the existing bounded log. */
+  record(mark: string, detail: Record<string, string | number | boolean>): void {
+    if (this.file) this.write(mark, this.now(), detail);
+  }
+
   /** The milestones so far, ms since the process began (tests, diagnostics). */
   marks(): Record<string, number> {
     return Object.fromEntries([...this.seen].map(([name, at]) => [name, at - this.origin]));
@@ -69,11 +74,10 @@ export class StartupMarks {
   private write(mark: string, at: number, detail: Record<string, string | number | boolean> | undefined) {
     const file = this.file!;
     const line = JSON.stringify({ launch: this.launch, mark, ms: at - this.origin, at: new Date(at).toISOString(), pid: this.options.pid ?? process.pid, ...(detail ? { detail } : {}) }) + "\n";
-    const first = !this.prepared;
-    this.prepared = true;
+    const checkSize = this.lines++ % 128 === 0;
     this.writing = this.writing.then(() => new Promise<void>((resolve) => {
       try {
-        if (first) {
+        if (checkSize) {
           mkdirSync(dirname(file), { recursive: true });
           trim(file);
         }

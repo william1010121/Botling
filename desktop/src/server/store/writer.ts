@@ -41,6 +41,8 @@ export interface CommandContext {
 /** A command must be synchronous: it runs inside the transaction and its effects are what commits. */
 export type Command<T> = (db: Db, context: CommandContext) => T;
 
+export type WriterLabel = "prune:scan" | "prune:evict" | "prune:vacuum" | "botstore:save" | "tap";
+
 export interface BatchInfo {
   batch: number;
   size: number;
@@ -52,6 +54,10 @@ export interface BatchInfo {
   ms: number;
   /** Milliseconds of the flush alone (0: none ran). */
   flushMs: number;
+  queueWaitMs: number;
+  sqlMs: number;
+  commitMs: number;
+  labels: WriterLabel[];
 }
 
 export interface WriterOptions {
@@ -82,6 +88,8 @@ export class WriterClosedError extends Error {
 }
 
 interface Pending {
+  queuedAt: number;
+  label?: WriterLabel;
   run: Command<unknown>;
   resolve(value: unknown): void;
   reject(error: unknown): void;
@@ -109,10 +117,10 @@ export class Writer {
   get committing(): boolean { return this.running; }
   get batchCount(): number { return this.batches; }
 
-  submit<T>(run: Command<T>): Promise<T> {
+  submit<T>(run: Command<T>, label?: WriterLabel): Promise<T> {
     if (this.closed) return Promise.reject(new WriterClosedError());
     return new Promise<T>((resolve, reject) => {
-      this.queue.push({ run, resolve: resolve as (value: unknown) => void, reject });
+      this.queue.push({ run, label, queuedAt: performance.now(), resolve: resolve as (value: unknown) => void, reject });
       if (!this.draining) this.startDrain();
     });
   }
@@ -158,6 +166,8 @@ export class Writer {
     let committed = false;
     let durable = false;
     let flushMs = 0;
+    let commitMs = 0;
+    let sqlMs: number | undefined;
     const gate = this.options.durability;
     try {
       gate?.clear();
@@ -165,7 +175,9 @@ export class Writer {
       const markDurable = () => gate?.mark();
       batch.forEach((pending, index) => outcomes.push(this.runOne(pending, { batch: number, index, durable: markDurable })));
       this.options.beforeCommit?.(number);
-      this.db.exec("COMMIT");
+      const commitStarted = performance.now();
+      sqlMs = commitStarted - started;
+      try { this.db.exec("COMMIT"); } finally { commitMs = performance.now() - commitStarted; }
       committed = true;
       if (!gate) durable = true;
       else if (gate.marked()) {
@@ -179,7 +191,12 @@ export class Writer {
     }
     const failed = commitError ? batch.length : outcomes.filter((outcome) => !outcome.ok).length;
     try {
-      this.options.onBatch?.({ batch: number, size: batch.length, failed, committed, durable, ms: performance.now() - started, flushMs });
+      const ms = performance.now() - started;
+      this.options.onBatch?.({
+        batch: number, size: batch.length, failed, committed, durable, ms, flushMs, commitMs, sqlMs: sqlMs ?? ms,
+        queueWaitMs: started - batch[0]!.queuedAt,
+        labels: [...new Set(batch.flatMap(pending => pending.label ? [pending.label] : []))],
+      });
     } catch { /* an observer must not break acknowledgements */ }
     this.running = false;
     batch.forEach((pending, index) => {

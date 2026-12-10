@@ -6,6 +6,10 @@ import { routeOf } from "../intents";
 import { cancelAnswer } from "../slots";
 import type { SessionHost } from "./session-types";
 
+export interface RequestTiming {
+  started: number;
+  traceId?: string;
+}
 export interface SessionLink {
   readonly host: SessionHost;
   readonly self: object;
@@ -14,7 +18,7 @@ export interface SessionLink {
   deviceId(): string | null;
   closedSignal(): Promise<void>;
   send(message: Message, what?: string): boolean;
-  sendRes(message: MessageOf<"res">, command: string): boolean;
+  sendRes(message: MessageOf<"res">, command: string, timing?: RequestTiming): boolean;
   bye(reason: MessageOf<"bye">["reason"], detail?: string, slot?: Slot): void;
   unsettled(detail: string, slot?: Slot): void;
   cmdScope(body: CmdBody): { scope: Scope } | { reason: MessageOf<"bye">["reason"]; detail: string };
@@ -30,7 +34,9 @@ export class SessionCommands {
   private get deviceId(): string | null { return this.session.deviceId(); }
   private get closedSignal(): Promise<void> { return this.session.closedSignal(); }
   private send(message: Message, what?: string): boolean { return this.session.send(message, what); }
-  private sendRes(message: MessageOf<"res">, command: string): boolean { return this.session.sendRes(message, command); }
+  private sendRes(message: MessageOf<"res">, command: string, timing?: RequestTiming): boolean {
+    return this.session.sendRes(message, command, timing);
+  }
   private bye(reason: MessageOf<"bye">["reason"], detail?: string, slot?: Slot): void { this.session.bye(reason, detail, slot); }
   private unsettled(detail: string, slot?: Slot): void { this.session.unsettled(detail, slot); }
   private cmdScope(body: CmdBody) { return this.session.cmdScope(body); }
@@ -115,12 +121,13 @@ export class SessionCommands {
       return;
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
+    const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };
     try {
       const result = await this.host.engine.run(cmd);
-      this.sendRes({ t: "res", req: message.req, ok: true, result: result ?? null }, cmd.type);
+      this.sendRes({ t: "res", req: message.req, ok: true, result: result ?? null }, cmd.type, timing);
     } catch (error) {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
-      this.sendRes({ t: "res", req: message.req, ok: false, error: wire }, cmd.type);
+      this.sendRes({ t: "res", req: message.req, ok: false, error: wire }, cmd.type, timing);
     }
   }
 

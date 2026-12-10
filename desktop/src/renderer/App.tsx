@@ -164,7 +164,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   );
   const rail = (
     <RailSlot value={{
-      client, view, web, now, collapsed: railCollapsed, pinned, idle, chatBotId: chat?.botId ?? null, bot, watching,
+      client, view, web, now, collapsed: railCollapsed, pinned, idle, bot, watching,
+      chatBotId: store.selected ?? null, switchTrace: store.railTrace,
       query, setQuery, search, makingBot: dialogs.makingBot, setMakingBot: dialogs.setMakingBot, creating: dialogs.creating, viewedWorkers, settingsOpen: settings.settingsOpen,
       onOpenSettings: openSettings, onCreateBot: createBot, onSelectBot: selectBot, onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
       onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onSettleSubagent: settleSubagent,

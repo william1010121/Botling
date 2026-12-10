@@ -1,3 +1,4 @@
+import { switchPerf, type SwitchTrace } from "./switch-perf";
 import { setLanguage, t } from "./i18n";
 import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
@@ -31,14 +32,9 @@ const historyPageSize = 50;
 const historyWindowSize = historyPageSize * 3;
 const historyTopSlack = 160;
 
-/**
- * The chat surface: messages and the input box, drawn from state the Swift side sends with
- * `ccb.setState(...)`. Only messages that changed are redrawn, and the view stays at the bottom
- * unless you have scrolled up to read: whatever grows or shrinks later (a component's frame
- * sizing itself, an image loading, the input box) keeps it there too.
- */
 const placeKey = (botID: string, subagentID: string | null) => `${botID}/${subagentID ?? ""}`;
 
+/** Reconciles the chat DOM and composer for each state from the shell. */
 class Chat {
   private readonly scroller: HTMLElement;
   private readonly list: HTMLElement;
@@ -165,7 +161,9 @@ class Chat {
     this.callInRows = [];
   }
 
-  setState(state: ChatState, redrawing = false): void {
+  setState(state: ChatState, redrawing = false, trace?: SwitchTrace): void {
+    const started = trace ? performance.now() : 0;
+    let clearMs = 0;
     const previousState = this.last;
     this.last = state;
     this.plugins.beginChat(state);
@@ -193,10 +191,10 @@ class Chat {
       this.readingAnchor = null;
       if (this.historyRequest !== null) cancelAnimationFrame(this.historyRequest);
       this.historyRequest = null;
+      const clearing = trace ? performance.now() : 0;
       this.clearList();
-      // The input box keeps each chat's draft itself (Composer.update).
+      if (trace) clearMs = performance.now() - clearing;
     }
-
     if (switched) { this.loadingOlder = null; this.pendingJump = null; }
     // Older lines arrived in front of the first one held: mount a page of them, keeping the reading place.
     if (this.loadingOlder !== null) {
@@ -323,7 +321,6 @@ class Chat {
       }
       previous = entry.element;
     }
-
     markLatest(this.list, this.newestID);
     this.plugins.decorations.update(state, (id) => this.drawn.get(id)?.element ?? null);
 
@@ -416,7 +413,6 @@ class Chat {
       }
       before = row;
     }
-
     this.showSubagentHeader(state);
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
@@ -449,6 +445,9 @@ class Chat {
       this.wantedJump = null;
       if (wanted.until >= Date.now()) setTimeout(() => jumpTo(wanted.id), 0);
     }
+    if (trace) switchPerf("web.setState", trace, state.botID, {
+      switched, clearMs: Math.round(clearMs), renderMs: Math.round(performance.now() - started - clearMs),
+    });
   }
 
   /**
@@ -713,7 +712,7 @@ function slot(id: string, tag: string, before = "composer-slot"): HTMLElement {
 declare global {
   interface Window {
     ccb: {
-      setState(state: ChatState): void;
+      setState(state: ChatState, trace?: SwitchTrace): void;
       /** The drafts the app kept, by chat: sent once when the page loads. */
       setDrafts(drafts: Record<string, Draft>): void;
       /** A block quoted into chat `botID`'s input box (after its draft, the caret at the end); false: nothing written. */
@@ -776,9 +775,7 @@ function drawPanel(): void {
 chat.plugins.onPanels = () => drawPanel();
 
 window.ccb = {
-  setState: (state) => {
-    chat.setState(state);
-  },
+  setState: (state, trace) => chat.setState(state, false, trace),
   setDrafts: (drafts) => chat.setDrafts(drafts),
   quote: (botID, text, focus) => chat.quote(botID, text, focus),
   jumpTo: (botID, id) => chat.jumpTo(botID, id),

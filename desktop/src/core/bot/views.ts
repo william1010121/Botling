@@ -234,15 +234,17 @@ export class BotViews {
   }
 
   snapshot(): ChatSnapshot {
+    // Only the newest page of the chat: the renderer asks for older lines when it needs them.
+    const page = pageBack(this.records, this.records.length, (record) => this.messageView(record));
+    return { botId: this.id, messages: page.views, ...this.chatMeta(),
+      ...(page.start > 0 ? { history: { hasMore: true, older: page.start } } : {}) };
+  }
+
+  chatMeta(): Omit<ChatSnapshot, "botId" | "messages" | "history"> {
     const turns = this.members.map(bot => bot.shownTurn).filter((turn): turn is Turn => !!turn);
     const shown = turns[0];
     const owner = (turn: Turn) => this.members.find(bot => bot.shownTurn === turn)!;
-    // Only the newest page of the chat: the renderer asks for older lines (`history`) when it needs them.
-    const page = pageBack(this.records, this.records.length, (record) => this.messageView(record));
     return {
-      botId: this.id,
-      messages: page.views,
-      ...(page.start > 0 ? { history: { hasMore: true, older: page.start } } : {}),
       running: shown ? { turnId: shown.id, messageId: shown.messageId } : null,
       live: shown ? shown.steps.slice(-500).map((step) => stepView(step, owner(shown).subagents)) : [],
       routines: this.chatRoutines(),

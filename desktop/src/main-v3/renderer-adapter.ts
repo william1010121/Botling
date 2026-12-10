@@ -33,7 +33,7 @@
 //
 // Pure TypeScript over two ports (the link, and the renderer's event sink): no Electron, no Node built-ins.
 import {
-  type Command, type Event, type MessageView, type ResultOf, type WireError,
+  ChatMeta, type Command, type Event, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import { z } from "zod";
 import {
@@ -67,6 +67,8 @@ export class RendererAdapter {
   private readonly chatBase = new Map<string, ChatSnapshot>();
   private shown: string | null = null;
   private snapshotGeneration = 0;
+  /** A reconnect/restore must establish a new workspace before reusing its mirror. */
+  private baseEpoch: string | null = null;
   private wasAttached = false;
   private everAttached = false;
   /** A snapshot was answered, so the renderer holds an epoch to keep in step with. */
@@ -145,7 +147,7 @@ export class RendererAdapter {
         }
         return await this.command(cmd, validVia);
       }
-      if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents) };
+      if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents, cmd.switchTrace) };
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
       if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
@@ -305,35 +307,80 @@ export class RendererAdapter {
    * `haveComponents`: the component list version the renderer holds. The server is asked with the version this adapter
    * holds, and the renderer's copy is left out of the answer when both are the same version (the list is 750 KB of templates).
    */
-  async snapshot(botId?: string, haveComponents?: string): Promise<Snapshot> {
+  async snapshot(botId?: string, haveComponents?: string, traceId?: string): Promise<Snapshot> {
+    const started = performance.now();
     const generation = ++this.snapshotGeneration;
+    const epoch = this.epoch;
+    const model = botId ? this.models.get(botId) : undefined;
+    const warm = !!(traceId && model?.ready && this.canSwitch(model.botId));
+    let narrow = false;
     let fresh = false;
-    if (this.attached() || !this.base) {
+    let linkReqMs = 0;
+    if (!warm && traceId && botId && this.canSwitch(botId) && this.attached() && this.base?.chatReads) {
+      const sent = performance.now();
+      const chat = await this.options.link.request({ type: "chat.open", botId, switchTrace: traceId }) as ChatSnapshot;
+      linkReqMs = performance.now() - sent;
+      if (generation !== this.snapshotGeneration) return this.snapshotAnswer(chat, haveComponents);
+      if (epoch === this.epoch && this.canSwitch(botId)) {
+        if (chat?.botId !== botId) throw new Error("The server returned a different chat.");
+        this.chatBase.set(botId, chat);
+        narrow = fresh = true;
+      }
+    }
+    if (!warm && !narrow && (this.attached() || !this.base)) {
       if (!this.attached() && !(await this.whenAttached())) throw new Error(WINDOW_CLOSING);
       if (this.stopped) throw new Error(WINDOW_CLOSING);
       try {
         const held = this.base && this.componentsStamp ? this.componentsStamp : null;
         const eventsBefore = this.componentEvents;
+        const sent = performance.now();
         const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId ? { botId } : {}), ...(held ? { haveComponents: held } : {}) }) as Snapshot;
+        linkReqMs += performance.now() - sent;
         const { epoch: _epoch, seq: _seq, chat, componentsStamp, componentsUnchanged, ...rest } = answer;
         // Left out because this adapter holds that version: the list it holds stays (it is what the events kept up to date).
         const components = componentsUnchanged && this.base ? this.base.components : rest.components;
         // The renderer drops obsolete replies. Keep their chat selection and workspace out of the adapter too.
         if (generation !== this.snapshotGeneration) return { ...rest, components, epoch: this.epoch, seq: this.seq, chat };
         this.base = { ...rest, components };
+        if (epoch === this.epoch) this.baseEpoch = epoch;
+        if (eventsBefore === this.componentEvents) this.entries.componentsPartial = false;
         this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
         if (chat) this.chatBase.set(chat.botId, chat);
         botId = chat?.botId ?? botId;
         fresh = true;
       } catch (error) {
-        if (!this.base) throw error;
+        if (!this.base || (traceId && botId && !this.base.bots.some(bot => bot.id === botId))) throw error;
       }
     }
     const chatId = botId ?? this.shown ?? this.chatBase.keys().next().value ?? null;
     const current = generation === this.snapshotGeneration;
-    if (chatId && current) this.show(chatId);
-    const chat = chatId ? (current ? this.chatOf(chatId, fresh) : this.chatBase.get(chatId) ?? null) : null;
+    if (chatId && current) {
+      this.show(chatId);
+      const selected = this.models.get(chatId)!;
+      const server = this.chatBase.get(chatId);
+      if (fresh && server) {
+        const { botId: _id, messages: _lines, history: _page, ...meta } = server;
+        selected.chat = { ...selected.chat, ...meta };
+        selected.turns = new Map(server.runs.map(run => [run.turnId, run.messageId]));
+      }
+      if (warm && traceId && this.attached() && this.base?.chatReads) void this.refreshChatMeta(selected, traceId, epoch);
+    }
+    const chat = chatId ? (current ? this.chatOf(chatId) : this.chatBase.get(chatId) ?? null) : null;
+    if (traceId) this.audit(`perf adapter.snap ${JSON.stringify({
+      traceId, botId: chatId ?? "", atMs: performance.timeOrigin + started, followed: !!model, ready: !!model?.ready, fallback: !!chat && !this.models.get(chat.botId)?.ready,
+      mode: warm ? "mirror" : narrow ? "chat.open" : fresh ? "chat.snapshot" : "cached",
+      linkReqMs: Math.round(linkReqMs), totalMs: Math.round(performance.now() - started),
+    })}`);
     this.served = true;
+    return this.snapshotAnswer(chat, haveComponents);
+  }
+
+  private canSwitch(botId: string): boolean {
+    return this.baseEpoch === this.epoch && !this.entries.componentsPartial && !this.models.get(botId)?.resetting
+      && !!this.base?.bots.some(bot => bot.id === botId);
+  }
+
+  private snapshotAnswer(chat: ChatSnapshot | null, haveComponents?: string): Snapshot {
     const answer: Snapshot = { ...this.base!, epoch: this.epoch, seq: this.seq, chat };
     if (this.componentsStamp) {
       answer.componentsStamp = this.componentsStamp;
@@ -342,30 +389,47 @@ export class RendererAdapter {
     return answer;
   }
 
-  /** The chat part of a snapshot: the server's (or the last known) with the lines and runs this adapter mirrors. */
-  private chatOf(botId: string, fresh: boolean): ChatSnapshot | null {
+  private async refreshChatMeta(model: BotModel, traceId: string, epoch: string): Promise<void> {
+    const before = model.chat;
+    try {
+      const raw = await this.options.link.request({ type: "chat.meta", botId: model.botId, switchTrace: traceId });
+      if (epoch !== this.epoch || this.models.get(model.botId) !== model || !model.ready || !this.canSwitch(model.botId)) return;
+      const parsed = ChatMeta.safeParse(raw);
+      if (!parsed.success) return;
+      const current = model.chat;
+      const next = parsed.data;
+      // The request can race stream events. Keep fields touched since it was sent, including the running turn as a unit.
+      const runtime = current.runs !== before.runs || current.live !== before.live || current.running !== before.running;
+      const meta: ChatMeta = {
+        running: runtime ? current.running : next.running, live: runtime ? current.live : next.live,
+        runs: runtime ? current.runs ?? [] : next.runs,
+        heads: current.heads !== before.heads ? current.heads ?? null : next.heads,
+        routines: current.routines !== before.routines ? current.routines ?? [] : next.routines ?? [],
+        pendingFiles: current.pendingFiles !== before.pendingFiles ? current.pendingFiles ?? [] : next.pendingFiles ?? [],
+        decorations: current.decorations !== before.decorations ? current.decorations ?? [] : next.decorations ?? [],
+        pluginData: current.pluginData !== before.pluginData ? current.pluginData ?? {} : next.pluginData ?? {},
+      };
+      const held: ChatMeta = { running: current.running, live: current.live, runs: current.runs ?? [], heads: current.heads ?? null,
+        routines: current.routines ?? [], pendingFiles: current.pendingFiles ?? [], decorations: current.decorations ?? [], pluginData: current.pluginData ?? {} };
+      if (JSON.stringify(meta) === JSON.stringify(held)) return;
+      model.turns = new Map(meta.runs.map(run => [run.turnId, run.messageId]));
+      this.emitEvent({ type: "chat.meta", botId: model.botId, meta }, model);
+    } catch { /* The stream still updates the chat; another switch can refresh it. */ }
+  }
+
+  /** The chat part of a snapshot: use the stream's mirror after the first stream page. */
+  private chatOf(botId: string): ChatSnapshot | null {
     const model = this.models.get(botId);
     const server = this.chatBase.get(botId) ?? null;
-    if (!model?.ready) {
-      if (model) model.servedFallback = true;
+    if (!model?.ready || model.resetting) {
       if (!server || !model) return server;
+      model.servedFallback = true;
       this.reconcile();
       this.entries.refreshConfirmed();
       return { ...server, messages: this.entries.fallbackMessages(model, server) };
     }
     const mirror = model.chat;
-    const runs = fresh && server ? server.runs : (mirror.runs ?? []);
-    const { history: _history, ...rest } = server ?? { heads: null, history: undefined };
-    return {
-      ...rest,
-      botId,
-      messages: mirror.messages,
-      ...(mirror.history?.hasMore ? { history: mirror.history } : {}),
-      running: fresh && server ? server.running : mirror.running,
-      live: fresh && server ? server.live : mirror.live,
-      runs,
-      heads: server?.heads ?? mirror.heads ?? null,
-    } as ChatSnapshot;
+    return { ...mirror, runs: mirror.runs ?? [], heads: mirror.heads ?? null };
   }
 
   private async history(cmd: Extract<Command, { type: "chat.history" }>): Promise<ResultOf<"chat.history">> {
@@ -463,9 +527,14 @@ export class RendererAdapter {
       case "pending": this.reconcile(); this.entries.refreshConfirmed(); this.renderNotice(); return;
       case "outcome": this.onOutcome(event.item); return;
       case "reset": case "dropped": {
-        // A snap follows; the model it replaces is gone now.
-        const model = this.models.get(botOfStream(event.type === "reset" ? event.reset.stream : event.stream) ?? "");
-        if (model) model.live = null;
+        // A snap follows. Keep the old page as a fallback, and require a full workspace read after server stream reset.
+        const stream = event.type === "reset" ? event.reset.stream : event.stream;
+        if (stream.startsWith("srv:")) this.baseEpoch = null;
+        const model = this.models.get(botOfStream(stream) ?? "");
+        if (model) {
+          model.live = null;
+          model.resetting = model.ready || model.servedFallback;
+        }
         return;
       }
       case "error": this.audit(`link: ${String((event.error as Error)?.message ?? event.error)}`); return;

@@ -7,8 +7,8 @@ import { ContractId } from "./editor-card";
 import type { ModelDiscovery } from "./model-discovery";
 import { PROTOCOL_VERSION, RequestId, BotId, Engine, StepView, SubagentView, MessageView, PendingFileView, ComponentInfoView, WaitingView } from "./views";
 import type { AgentTargetView, ApprovalAskView, MessageState } from "./views";
-import { BotView, ChatDecoration, HeadsView, RoutineView, SettingsView, PluginName } from "./views-settings";
-import type { BotSettingsView, ImportView, RunView, RunningView, UpdateView, UsageView } from "./views-settings";
+import { BotView, ChatDecoration, HeadsView, RoutineView, RunningView, SettingsView, PluginName } from "./views-settings";
+import type { BotSettingsView, ImportView, RunView, UpdateView, UsageView } from "./views-settings";
 import { Command, PluginStoreView, PluginsView } from "./commands";
 import type { SkillsView } from "./skills";
 import type { ExternalMcpView } from "./external-mcp";
@@ -93,13 +93,27 @@ export interface ChatSnapshot {
   history?: { hasMore: boolean; /** How many lines are older than the first of `messages`. */ older: number };
 }
 
+/** The narrow chat read shares these fields with the full snapshot. */
+export const ChatMeta = z.strictObject({
+  running: RunningView.nullable(), live: z.array(StepView).max(500),
+  runs: z.array(RunningView.extend({ head: Engine.optional(), live: z.array(StepView).max(500) })),
+  heads: HeadsView.nullable(),
+  decorations: z.array(ChatDecoration).optional(), pluginData: z.record(PluginName, z.unknown()).optional(),
+  pendingFiles: z.array(PendingFileView).optional(), routines: z.array(RoutineView).optional(),
+});
+export type ChatMeta = z.infer<typeof ChatMeta>;
+
 export interface Results {
   "chat.snapshot": { epoch: string; seq: number; bots: BotView[]; imported: ImportView | null; chat: ChatSnapshot | null; components: Record<string, ComponentInfoView>;
     /** The version of the component list (the core's epoch and the library's stamp); a caller that sends it back as `haveComponents` is spared the templates while it holds. Absent from an older core. */
     componentsStamp?: string;
     /** `components` is left out (empty) because the caller's `haveComponents` is still the version: keep the list it holds. */
     componentsUnchanged?: true;
+    /** Advertises the narrow reads without changing the v1 wire schema or sending unknown commands to older servers. */
+    chatReads?: true;
     plugins: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
+  "chat.open": ChatSnapshot;
+  "chat.meta": ChatMeta;
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };
   "subagent.settle": { changed: boolean };
   "agent.targets": { engine: z.infer<typeof Engine>; targets: AgentTargetView[] };
@@ -255,6 +269,10 @@ const botId = BotId;
 
 export const Event = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("bot.updated"), bot: BotView }),
+  // Main-to-window only: the followed stream took over from a Core fallback page.
+  z.strictObject({ type: z.literal("chat.page"), botId, messages: z.array(MessageView),
+    history: z.strictObject({ hasMore: z.boolean(), older: z.number().int().nonnegative() }).optional() }),
+  z.strictObject({ type: z.literal("chat.meta"), botId, meta: ChatMeta }),
   z.strictObject({ type: z.literal("message.added"), botId, message: MessageView }),
   /** A message changed as a whole (a question answered, a reply finished with its steps). */
   z.strictObject({ type: z.literal("message.updated"), botId, message: MessageView }),

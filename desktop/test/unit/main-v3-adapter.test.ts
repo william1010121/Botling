@@ -50,7 +50,12 @@ afterEach(async () => {
 });
 
 let epochs = 0;
-async function rig(setup: (server: FakeServer) => void = () => undefined, options: { snapPage?: number; /** A server that gives its component list a version (`componentsStamp`) and leaves it out when the caller holds it. */ components?: { stamp: string; list: Record<string, unknown> } } = {}): Promise<Rig> {
+interface RigOptions {
+  snapPage?: number;
+  narrow?: boolean;
+  components?: { stamp: string; list: Record<string, unknown> };
+}
+async function rig(setup: (server: FakeServer) => void = () => undefined, options: RigOptions = {}): Promise<Rig> {
   const server = new FakeServer();
   const clock = new FakeClock();
   const reqs: Command[] = [];
@@ -76,13 +81,19 @@ async function rig(setup: (server: FakeServer) => void = () => undefined, option
       if (message.cmd.type === "chat.snapshot") {
         const botId = message.cmd.botId ?? "b1";
         const result = {
-          epoch: "server", seq: 0, bots: [bot], imported: null,
+          epoch: "server", seq: 0, bots: options.narrow ? [bot, { ...bot, id: "b2", name: "B2" }] : [bot], imported: null,
+          ...(options.narrow ? { chatReads: true } : {}),
           ...(options.components
             ? (message.cmd.haveComponents === options.components.stamp ? { components: {}, componentsStamp: options.components.stamp, componentsUnchanged: true } : { components: options.components.list, componentsStamp: options.components.stamp })
             : { components: {} }),
           plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
           chat: { botId, messages: linesOf(server, `bot:${botId}`).slice(-page), running: null, live: [], runs: [], heads: null },
         };
+        server.send({ t: "res", req: message.req, ok: true, result });
+      } else if (message.cmd.type === "chat.open" || message.cmd.type === "chat.meta") {
+        const { botId, type } = message.cmd;
+        const meta = { running: null, live: [], runs: [], heads: null, pluginData: { example: "from narrow read" } };
+        const result = type === "chat.open" ? { ...meta, botId, messages: linesOf(server, `bot:${botId}`).slice(-page) } : meta;
         server.send({ t: "res", req: message.req, ok: true, result });
       } else server.send({ t: "res", req: message.req, ok: true, result: { read: message.cmd.type } });
     }
@@ -106,7 +117,9 @@ async function rig(setup: (server: FakeServer) => void = () => undefined, option
     return a.result as T;
   };
   store = new WorkspaceStore(
-    (botId) => unwrap<ResultOf<"chat.snapshot">>(adapter.request({ type: "chat.snapshot", ...(botId ? { botId } : {}) })),
+    (botId, _stamp, switchTrace) => unwrap<ResultOf<"chat.snapshot">>(adapter.request({
+      type: "chat.snapshot", ...(botId ? { botId } : {}), ...(options.narrow && switchTrace ? { switchTrace } : {}),
+    })),
     (botId, before, until) => unwrap<ResultOf<"chat.history">>(adapter.request({ type: "chat.history", botId, before, ...(until ? { until } : {}) })),
   );
   opened.push({ link, adapter });
@@ -157,6 +170,52 @@ describe("snapshots", () => {
     const result = await r.adapter.request({ type: "chat.snapshot", botId: "b1", ...navigation });
     expect(result).toMatchObject({ ok: true, result: { chat: { messages: [line("m1", "updated while followed")] } } });
     expect(r.reqs.slice(start).filter(cmd => cmd.type === "chat.snapshot")).toEqual([]);
+  });
+
+  it("opens a cold bot by itself and applies a changed stream page without a second workspace read", async () => {
+    const target = "bot:b2";
+    let hydrate: (() => void) | undefined;
+    const r = await rig((s) => {
+      s.append(target, "message.added", { botId: "b2", message: line("tail", "before") });
+      intercept(s, (frame, send) => {
+        if (frame.t === "snap" && frame.stream === target) hydrate = () => send({
+          ...frame, view: { ...s.snapView(target), messages: [line("tail", "edited")] },
+        });
+        else send(frame);
+      });
+    }, { narrow: true });
+    await openLiveChat(r);
+    const epoch = r.adapter.currentEpoch;
+    const from = r.reqs.length;
+    const resyncs = r.store.getView().resyncs;
+    await r.store.select("b2");
+    await flush();
+    expect(r.chat()).toEqual([line("tail", "before")]);
+    expect(hydrate).toBeDefined();
+    hydrate!();
+    await flush();
+    expect(r.chat()).toEqual([line("tail", "edited")]); // The last id stayed the same.
+    expect(r.events.filter(e => e.event.type === "chat.page")).toHaveLength(1);
+    expect(r.adapter.currentEpoch).toBe(epoch);
+    expect(r.store.getView().resyncs - resyncs).toBe(1);
+    expect(r.reqs.slice(from).map(cmd => cmd.type)).toEqual(["chat.open"]);
+
+    let release: (() => void) | undefined;
+    const metaStart = r.reqs.length;
+    intercept(r.server, (frame, send) => {
+      if (frame.t === "res" && frame.ok) release = () => send(frame);
+      else send(frame);
+    });
+    await r.store.select("b1");
+    await flush();
+    expect(release).toBeDefined();
+    r.server.append(BOT, "chat.pluginData", { botId: "b1", plugin: "example", data: "new event" });
+    await flush();
+    release!();
+    await flush();
+    expect(r.store.getView().chat?.pluginData).toEqual({ example: "new event" });
+    expect(r.reqs.slice(metaStart).map(cmd => cmd.type)).toEqual(["chat.meta"]);
+    console.info("switch calls (cold: 1 chat.open + 1 stream snap, warm: 1 chat.meta and 0 workspace snapshots)");
   });
 
   it("asks the server with the component list version it holds and leaves the templates out of the renderer's answer while both hold it; a library event drops that version", async () => {
@@ -401,7 +460,7 @@ describe("snapshots", () => {
     expect(r.store.getView().bots.map((b) => b.id)).toEqual(["b1"]);
     expect(r.ids()).toEqual(["m1", "m2"]);
     expect(r.adapter.followed()).toEqual(["b1"]);
-    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot", "chat.snapshot"]);
+    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot"]);
     const resyncs = r.store.getView().resyncs;
     r.server.append(BOT, "message.added", { botId: "b1", message: line("m3") });
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "edited") });

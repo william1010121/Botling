@@ -203,7 +203,10 @@ const core = new CoreClient({
   ledgerFile: join(dataDir, "core", "children.json"),
   env: coreEnvironment(),
   onEvent: onCoreEvent,
-  audit: note,
+  audit: (entry) => {
+    if (entry.startsWith("perf adapter.snap ")) startup.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
+    else note(entry);
+  },
   milestone: (name) => startup.mark(name),
   // Another Botling owns this data folder (its core holds core/core.lock): this app is the extra one.
   // It quits rather than run a window on nobody's data; the other one keeps the folder.
@@ -462,6 +465,18 @@ ipcMain.on("botling:post", createPostHandler({
 // Every web contents: no popups, no navigation away, no <webview>.
 
 app.on("web-contents-created", (_, contents: WebContents) => {
+  contents.on("console-message", ({ message, frame }) => {
+    const prefix = "Botling perf ";
+    if (!message.startsWith(prefix) || message.length > 512 || !frame) return;
+    const url = frame.url.split("?")[0];
+    const shell = appContents.has(contents.id);
+    const chat = url === "botling-chat://chat/chat.html";
+    if (frame === contents.mainFrame ? !(shell || (chat && isNativeEditorHost(contents))) : !(shell && chat && frame.parent === contents.mainFrame)) return;
+    try {
+      const { mark, ...detail } = JSON.parse(message.slice(prefix.length));
+      if (/^(switch\.(click|applied|railPaint)|chat\.(schedule|flush)|web\.(setState|firstPaint))$/.test(mark)) startup.record(mark, detail);
+    } catch { /* Diagnostics must not interrupt the window. */ }
+  });
   contents.setWindowOpenHandler(({ url }) => {
     note(`blocked a popup to ${url} from ${contents.getURL()}`);
     return { action: "deny" };

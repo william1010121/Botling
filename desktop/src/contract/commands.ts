@@ -179,6 +179,7 @@ export const PluginsView = z.strictObject({
 export type PluginsView = z.infer<typeof PluginsView>;
 
 const PluginCodeHash = z.string().min(1).max(100).regex(/^[A-Za-z0-9:_.-]+$/);
+const switchTrace = z.string().regex(/^[a-z0-9-]{1,64}$/).optional();
 const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("project.files"), botId, query: z.string().max(200) }),
   z.strictObject({ type: z.literal("project.preview"), botId, path: z.string().min(1).max(4096) }),
@@ -188,7 +189,11 @@ const BASE_COMMANDS = [
     type: z.literal("chat.snapshot"), botId: botId.optional(),
     /** The component list version the caller holds (an earlier answer's `componentsStamp`): when it is still the library's, `components` comes back empty with `componentsUnchanged`. */
     haveComponents: z.string().min(1).max(100).optional(),
+    // Window-to-main only. The adapter strips this before requesting a workspace snapshot.
+    switchTrace,
   }),
+  z.strictObject({ type: z.literal("chat.open"), botId, switchTrace }),
+  z.strictObject({ type: z.literal("chat.meta"), botId, switchTrace }),
   /**
    * A page of older lines (the snapshot holds only the newest, `ChatSnapshot.history`): those before the line `before`,
    * about `bytes` of them (default 1 MiB). With `until`, the page reaches back far enough to hold that line.

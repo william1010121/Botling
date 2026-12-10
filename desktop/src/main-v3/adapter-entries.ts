@@ -38,6 +38,7 @@ export class AdapterEntries {
    */
   componentsStamp: string | null = null;
   componentEvents = 0;
+  componentsPartial = false;
   /** Renderer requests waiting for a slot's outcome, by slot key. */
   readonly waiting = new Map<string, (answer: AdapterAnswer) => void>();
   /** Outcomes no request waited for (yet), by slot key; bounded. */
@@ -73,16 +74,20 @@ export class AdapterEntries {
       return;
     }
     const view = parsed.data;
-    const replaced = model.ready || model.servedFallback;
+    const replaced = model.ready || model.resetting;
+    const server = this.chatBase.get(model.botId);
+    const fallback = model.servedFallback && server ? this.fallbackMessages(model, server) : null;
     this.confirmationReads.delete(model.botId);
     this.confirmationAnchors.delete(model);
     model.ready = true;
+    model.resetting = false;
     model.servedFallback = false;
     model.followFailed = false;
-    model.chat = { ...emptyChat(model.botId), messages: view.messages, ...(view.history.hasMore ? { history: view.history } : {}) };
+    const { history: _history, ...held } = model.chat;
+    model.chat = { ...held, messages: view.messages, ...(view.history.hasMore ? { history: view.history } : {}) };
     model.known = new Set(view.messages.map((message) => message.id));
     model.committed = new Map(view.messages.map((message) => [message.id, message.text]));
-    model.turns = new Map();
+    model.turns = new Map((model.chat.runs ?? []).map(run => [run.turnId, run.messageId]));
     model.live = null;
     model.liveWaiting = null;
     // Pending lines of this chat are drawn again over the new lines.
@@ -91,6 +96,13 @@ export class AdapterEntries {
     if (replaced) this.bumpEpoch();
     this.reconcile();
     this.renderNotice();
+    if (fallback && server && !replaced && this.host.shown() === model.botId) {
+      const { messages, history } = model.chat;
+      if (fallback.length !== messages.length || messages.some((message, index) => !sameLine(fallback[index], message))
+        || (server.history?.older ?? 0) !== (history?.older ?? 0) || !!server.history?.hasMore !== !!history?.hasMore) {
+        this.emitEvent({ type: "chat.page", botId: model.botId, messages, ...(history ? { history } : {}) }, model);
+      }
+    }
   }
 
   onSubError(stream: StreamId): void {
@@ -537,7 +549,11 @@ export class AdapterEntries {
     if (!checked.success) { this.audit(`dropped an event the renderer would refuse: ${event.type}`); return; }
     this.seq += 1;
     if (event.type === "plugins.updated") this.pluginsWeb = null;
-    if (event.type === "components.updated") { this.componentsStamp = null; this.componentEvents += 1; }
+    if (event.type === "components.updated") {
+      this.componentsStamp = null;
+      this.componentsPartial = !!event.partial;
+      this.componentEvents += 1;
+    }
     this.mirror(event, model);
     this.options.emit(checked.data);
   }

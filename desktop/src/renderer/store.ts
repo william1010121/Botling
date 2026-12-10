@@ -1,3 +1,4 @@
+import { switchClock, switchPerf, type SwitchTrace } from "../../../Web/src/switch-perf";
 import { workflowViewKey } from "./workflow-view";
 // The workspace as the renderer knows it: every bot (for the left column) and the chat of the bot
 // on screen, from a snapshot plus the events after it. Events carry the core's epoch and a
@@ -33,6 +34,8 @@ export class WorkspaceStore {
   private selectionGeneration = 0;
   private again = false;
   private wanted: string | undefined;
+  private navigation: SwitchTrace | undefined;
+  private appliedNavigation: SwitchTrace | undefined;
   private buffer: EventEnvelope[] = [];
   private listeners = new Set<() => void>();
 
@@ -43,7 +46,10 @@ export class WorkspaceStore {
    */
   private componentsStamp: string | null = null;
 
-  constructor(private fetchSnapshot: (botId?: string, haveComponents?: string) => Promise<Snapshot>, private fetchHistory?: (botId: string, before: string, until?: string) => Promise<ResultOf<"chat.history">>) {}
+  constructor(
+    private fetchSnapshot: (botId?: string, haveComponents?: string, switchTrace?: string) => Promise<Snapshot>,
+    private fetchHistory?: (botId: string, before: string, until?: string) => Promise<ResultOf<"chat.history">>,
+  ) {}
 
   /** A second chat can follow the same event feed with its own selection and history. */
   chatPane(): WorkspaceStore { return new WorkspaceStore(this.fetchSnapshot, this.fetchHistory); }
@@ -128,8 +134,12 @@ export class WorkspaceStore {
     this.again = false;
     this.buffer = [];
     this.wanted = botId;
-    if (this.view.subagent) this.set({ ...this.view, subagent: null });
-    return this.resync();
+    const trace = { id: crypto.randomUUID(), startMs: switchClock() };
+    this.navigation = trace;
+    switchPerf("switch.click", trace, botId, { gen: this.selectionGeneration });
+    // Give subscribers an immutable snapshot for the rail even though the current chat did not change.
+    this.set({ ...this.view, subagent: null });
+    return this.resync(trace);
   }
 
 
@@ -147,16 +157,21 @@ export class WorkspaceStore {
     return this.wanted ?? this.view.chat?.botId;
   }
 
-  async resync(): Promise<void> {
+  get railTrace() { return this.navigation; }
+  get chatTrace() { return this.appliedNavigation; }
+
+  async resync(navigation?: SwitchTrace): Promise<void> {
     if (this.syncing) {
       this.again = true;
       return;
     }
     this.syncing = true;
     const generation = this.selectionGeneration;
+    let refusal: { error: unknown } | undefined;
     try {
       const held = this.componentsStamp;
-      const snapshot = await (held ? this.fetchSnapshot(this.wanted, held) : this.fetchSnapshot(this.wanted));
+      const snapshot = await (navigation ? this.fetchSnapshot(this.wanted, held ?? undefined, navigation.id)
+        : held ? this.fetchSnapshot(this.wanted, held) : this.fetchSnapshot(this.wanted));
       if (generation !== this.selectionGeneration) return;
       // Events wait in the buffer while a snapshot is asked, so the list is still the one `held` names.
       // An answer that leaves the list out always keeps the one shown (never an empty list); when it is not the version asked
@@ -169,11 +184,20 @@ export class WorkspaceStore {
       this.seq = snapshot.seq;
       const subagent = this.view.subagent && snapshot.chat?.botId === this.view.chat?.botId ? this.view.subagent : null;
       const chat = snapshot.chat ? { ...snapshot.chat, runs: (snapshot.chat.runs ?? []).map((run) => ({ ...run })) } : null;
+      if (this.view.chat?.botId !== chat?.botId) this.appliedNavigation = undefined;
+      if (navigation && chat) {
+        this.appliedNavigation = navigation;
+        switchPerf("switch.applied", navigation, chat.botId, { gen: generation });
+      }
       this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;
-      throw error;
+      if (!navigation) throw error;
+      refusal = { error };
+      this.navigation = undefined;
+      this.wanted = this.view.chat?.botId;
+      this.set({ ...this.view });
     } finally {
       if (generation === this.selectionGeneration) this.syncing = false;
     }
@@ -181,6 +205,7 @@ export class WorkspaceStore {
     const buffered = this.buffer;
     this.buffer = [];
     for (const envelope of buffered) this.receive(envelope);
+    if (refusal) throw refusal.error;
     if (this.again) {
       this.again = false;
       await this.resync();
@@ -211,6 +236,8 @@ export class WorkspaceStore {
     if (event.type === "bot.removed") {
       if (this.selected === event.botId) {
         this.wanted = undefined;
+        this.navigation = undefined;
+        this.appliedNavigation = undefined;
         this.set({ ...this.view, bots: this.view.bots.filter((bot) => bot.id !== event.botId), subagent: null });
         void this.resync();
         return;

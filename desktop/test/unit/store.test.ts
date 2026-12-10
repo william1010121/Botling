@@ -66,7 +66,7 @@ describe("WorkspaceStore", () => {
     const store = new WorkspaceStore(snapshot);
     await store.resync();
     await store.select("B");
-    expect(snapshot).toHaveBeenLastCalledWith("B");
+    expect(snapshot).toHaveBeenLastCalledWith("B", undefined, expect.any(String));
     expect(store.getView().chat!.botId).toBe("B");
     const step = { id: "s1", kind: "tool" as const, tool: "Bash", title: "Run ls", detail: "ls", output: null, failed: false, done: false };
     store.receive({ v: 10, epoch: "e1", seq: 2, event: { type: "turn.steps", botId: "B", turnId: "t1", messageId: "m1", steps: [step] } });

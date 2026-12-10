@@ -65,7 +65,7 @@ export interface RendererAdapterOptions {
  * does not fit one log entry is kept by the owner and fetched with one more round trip (`slot.result`, N2).
  */
 export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
-  "chat.snapshot", "chat.history", "chat.read", "chat.shown", "tabs.list", "chat.htmlRender", "task.output", "subagent.view", "turn.await", "routines.list",
+  "chat.snapshot", "chat.open", "chat.meta", "chat.history", "chat.read", "chat.shown", "tabs.list", "chat.htmlRender", "task.output", "subagent.view", "turn.await", "routines.list",
   "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "engine.models", "codex.models",
   "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",
   "plugins.panel", "plugins.web", "plugins.file", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice", "card.image",
@@ -166,6 +166,7 @@ export interface BotModel {
   stream: StreamId;
   /** A `snap` was applied: `chat` mirrors the renderer's lines. */
   ready: boolean;
+  resetting?: boolean;
   chat: ChatView;
   /** Message ids the renderer may hold for this chat (lines, history pages, pending lines, notice). */
   known: Set<string>;
@@ -176,7 +177,7 @@ export interface BotModel {
   live: LiveOverlay | null;
   /** A live view that came before its `turn.started`. */
   liveWaiting: { turnId: string; seg: number; text: string } | null;
-  /** A snapshot answered without this stream's snap: the snap, when it comes, makes a new epoch. */
+  /** A Core fallback page was shown while waiting for this stream's first snap. */
   servedFallback: boolean;
   /** The stream can be followed again on the next selection. */
   followFailed: boolean;

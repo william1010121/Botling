@@ -629,11 +629,9 @@ export class PluginRegistry {
     return out;
   }
 
-  /** Panels from enabled plugins with a web part, in order. */
   panels(): { plugin: InstalledPlugin; panel: PluginPanel }[] {
     return this.plugins.flatMap((plugin) => (plugin.enabled && !plugin.failure && plugin.manifest.ccb?.web ? (plugin.manifest.ccb.contributes?.panels ?? []).map((panel) => ({ plugin, panel })) : []));
   }
-
   /** A plugin's web part, as module text (for its sandboxed panel frame), with its non-secret settings. */
   webPart(name: string): { source: string; settings: Record<string, JSONValue> } | null {
     const plugin = this.plugin(name);
@@ -646,10 +644,12 @@ export class PluginRegistry {
     }
   }
 
-  // ------------------------------------------------------------------------------------------
-  // Watching
-
-  /** What decides whether a plugin reloads: its manifest and the files it names (`fingerprint`). */
+  hasWebPart(name: string): boolean {
+    const plugin = this.plugin(name);
+    const web = plugin?.manifest.ccb?.web;
+    try { return !!(plugin?.enabled && !plugin.failure && web && statSync(join(plugin.folder, web)).isFile()); }
+    catch { return false; }
+  }
   static fingerprint(folder: string, manifest: PluginManifest): string {
     const files = ["package.json", manifest.ccb?.web, manifest.ccb?.host, ...(manifest.ccb?.styles ?? [])].filter((file): file is string => !!file);
     if (manifest.ccb?.claude) files.push(...filesIn(join(folder, manifest.ccb.claude)).map((file) => `${manifest.ccb!.claude}/${file}`));

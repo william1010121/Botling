@@ -140,13 +140,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         attachments: null, replyTo: null, replyPreview: null, openable: false, reactionEnabled: false }));
     }
     const traceId = inputTrace()?.mark("shell.state.send", () => ({ chat: state.botID, ...inputTrace()!.snapshot() }));
-    return { state, extras, libraryVersion: current.libraryVersion, resyncs: current.resyncs,
+    return { state, extras, libraryVersion: current.libraryVersion, resyncs: current.resyncs, switchTrace: store.chatTrace,
       ...(traceId ? { traceId } : {}) };
   }, postToChat), [store, editor, postToChat]);
   const push = useCallback(() => channel.flush(true), [channel]);
   // A slot of the kernel changed (the chat plugin came or went, the feed caught up with a new plugin list): the menus are sent again.
   const slots = useChatSlotsVersion();
-  useEffect(() => { channel.schedule(); }, [channel, view, replying, askAbout, slots]);
+  useEffect(() => { channel.update(view.chat?.botId, store.chatTrace); }, [channel, store, view, replying, askAbout, slots]);
   useEffect(() => channel.reset, [channel]);
 
   // Plugins' web parts, asked for again whenever the library changes (only what changed reloads in the page).

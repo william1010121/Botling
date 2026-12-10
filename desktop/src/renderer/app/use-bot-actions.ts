@@ -27,7 +27,7 @@ export function useBotActions({ client, store, fail, setError, chat, setClosingS
   /** A bot's chat again. */
   const selectBot = useCallback((botId: string, fullChat = false) => {
     setError(null);
-    if (fullChat || !openWorkflowChat(store, botId, fail)) void store.select(botId);
+    if (fullChat || !openWorkflowChat(store, botId, fail)) void store.select(botId).catch(fail);
   }, [store, fail, setError]);
 
   // "Add project": main's folder picker; the new (or existing) project's chat is shown.

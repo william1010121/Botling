@@ -6,7 +6,7 @@ import { routeOf } from "../intents";
 import type { LiveSubscription } from "../live";
 import { readStream, SnapTooLargeError, type LogReader } from "../log";
 import { LiveGate } from "./live-gate";
-import { errorText, SessionCommands } from "./session-commands";
+import { errorText, SessionCommands, type RequestTiming } from "./session-commands";
 import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
 
 export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
@@ -56,7 +56,7 @@ export abstract class SessionCore {
     this.commands = new SessionCommands({
       host, self: this,
       kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal,
-      send: (message, what) => this.send(message, what), sendRes: (message, command) => this.sendRes(message, command),
+      send: (message, what) => this.send(message, what), sendRes: (message, command, timing) => this.sendRes(message, command, timing),
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
       cancelRefusal: (message) => this.cancelRefusal(message),
@@ -107,10 +107,27 @@ export abstract class SessionCore {
     return this.writeTexts([encoded.text], message.t);
   }
 
-  protected sendRes(message: MessageOf<"res">, command: string): boolean {
+  protected sendRes(message: MessageOf<"res">, command: string, timing?: RequestTiming): boolean {
     if (this.state === "closed" || !this.writable) return false;
+    const encoding = performance.now();
     const encoded = encodeResFrames(message, "server", this.kind);
-    if (encoded.ok) return this.writeTexts(encoded.texts, encoded.texts.length > 1 ? "res.part" : "res", command);
+    const encodedAt = performance.now();
+    if (encoded.ok) {
+      const sent = this.writeTexts(encoded.texts, encoded.texts.length > 1 ? "res.part" : "res", command);
+      if (timing) {
+        const ended = performance.now();
+        if (ended - timing.started >= 30 || timing.traceId) {
+          const bytes = encoded.texts.reduce((total, text) => total + 4 + Buffer.byteLength(text), 0);
+          this.host.log(`perf req.timing ${JSON.stringify({
+            command, req: message.req, traceId: timing.traceId, runMs: Math.round(encoding - timing.started),
+            encodeMs: Math.round(encodedAt - encoding), writeMs: Math.round(ended - encodedAt),
+            bytes, frames: encoded.texts.length, ok: message.ok, sent,
+            atMs: performance.timeOrigin + timing.started,
+          })}`);
+        }
+      }
+      return sent;
+    }
     this.host.log(`session: cannot send res (${command}): ${encoded.detail}`);
     if (!message.ok) return false;
     return this.send({ t: "res", req: message.req, ok: false, error: { code: "internal", message: `The answer to ${command} is too large to send: ${encoded.detail}`.slice(0, 2_000) } }, command);

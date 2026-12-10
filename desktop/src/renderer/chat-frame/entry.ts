@@ -1,3 +1,4 @@
+import { switchPerf } from "../../../../Web/src/switch-perf";
 import { setMermaidRenderer } from "../../../../Web/src/markdown-cards";
 import { drawDiagram, setDiagramRenderer } from "../../../../Web/src/report-block";
 import { plotImage } from "../../../../Web/src/plotly-chart";
@@ -110,6 +111,7 @@ onTransportDisconnect(() => workflowDock?.show("", []));
 let stateRevision = 0;
 let receivedRevision = 0;
 let receivedState: ChatState | null = null;
+let lastSwitch: string | undefined;
 fromShell(message => {
   if (!message || typeof message !== "object") return;
   if (message.botling === "state" || message.botling === "stateDelta") {
@@ -132,7 +134,7 @@ fromShell(message => {
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
     syncWorkflowDefault(state.botID, state.workflowEnabled ? state.workflowDefaultEngine : undefined);
-    window.ccb.setState(state);
+    window.ccb.setState(state, packet.switchTrace);
     workflowDock?.show(state.botID, state.workflowDock ?? []);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
@@ -141,6 +143,13 @@ fromShell(message => {
     document.documentElement.dataset.chat = state.botID;
     inputTrace()?.mark("frame.state.complete", () => inputTrace()!.snapshot());
     decorate(packet.extras);
+    const trace = packet.switchTrace;
+    if (trace) {
+      lastSwitch = trace.id;
+      requestAnimationFrame(() => {
+        if (lastSwitch === trace.id && shownChat === state.botID) switchPerf("web.firstPaint", trace, state.botID);
+      });
+    }
     if (nativeChat) {
       // Initial focus is set in this root document before main reveals its native surface.
       if (stateRevision === 0) window.ccb.focus();

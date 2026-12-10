@@ -35,6 +35,8 @@ const machine: CommandScope = "machine";
 export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   // Reading a chat and its views.
   "chat.snapshot": read,
+  "chat.open": read,
+  "chat.meta": read,
   "chat.history": read,
   "tabs.list": read,
   "chat.htmlRender": read,

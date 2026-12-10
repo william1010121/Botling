@@ -61,7 +61,7 @@ import { dirname } from "node:path";
 import { appendEntries, evictEntries, readEntries, readStream, type AppendItem } from "../log/log-store";
 import { LATEST_SCHEMA_VERSION, schemaVersion } from "./schema";
 import type { Db } from "./sqlite";
-import { WriterClosedError } from "./writer";
+import { WriterClosedError, type WriterLabel } from "./writer";
 
 export const PRUNED_KEY = "compaction.pruned";
 export const VACUUMED_KEY = "compaction.vacuumed";
@@ -269,7 +269,7 @@ export interface PruneReport {
 
 export interface PruneDeps extends CompactionOptions {
   /** Runs a synchronous command inside the writer (`store.submit`): one short transaction. */
-  submit<T>(command: (db: Db) => T): Promise<T>;
+  submit<T>(command: (db: Db) => T, label?: WriterLabel): Promise<T>;
   /** Entries evicted per command (default 200). */
   batchEntries?: number;
   /** Seqs scanned per command when looking for the latest state of the `srv:` stream (default 200). */
@@ -299,7 +299,10 @@ const pausing = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
 export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
   const log = deps.log ?? (() => undefined);
   const report: PruneReport = { ran: false, skipped: null, streams: [], failed: [], stopped: false, commands: 0 };
-  const run = <T>(command: (db: Db) => T): Promise<T> => { report.commands += 1; return deps.submit(command); };
+  const run: PruneDeps["submit"] = (command, label = "prune:scan") => {
+    report.commands += 1;
+    return deps.submit(command, label);
+  };
   const stopped = () => deps.stopped?.() === true;
   try {
     const gate = await run((db) => {
@@ -356,7 +359,7 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
  * so nothing else waits for long) when the file is `auto_vacuum = INCREMENTAL`; a file that is not keeps them for reuse.
  * Stops at `maxReclaimPages`, at the end of the free pages, or when asked. Returns the pages given back.
  */
-async function reclaimFreePages(deps: PruneDeps, run: <T>(command: (db: Db) => T) => Promise<T>, stopped: () => boolean): Promise<number> {
+async function reclaimFreePages(deps: PruneDeps, run: PruneDeps["submit"], stopped: () => boolean): Promise<number> {
   const step = Math.max(1, deps.reclaimPages ?? 1_000);
   const budget = Math.max(0, deps.maxReclaimPages ?? 50_000);
   const pause = deps.pause ?? pausing;
@@ -371,7 +374,7 @@ async function reclaimFreePages(deps: PruneDeps, run: <T>(command: (db: Db) => T
         // `.all()` runs it to the end: `pragma()` would take one step only.
         db.prepare(`PRAGMA incremental_vacuum(${n})`).all();
         return n;
-      });
+      }, "prune:vacuum");
       if (pages <= 0) break;
       given += pages;
       await pause();
@@ -382,7 +385,7 @@ async function reclaimFreePages(deps: PruneDeps, run: <T>(command: (db: Db) => T
   return given;
 }
 
-async function pruneStream(deps: PruneDeps, run: <T>(command: (db: Db) => T) => Promise<T>, stream: string): Promise<{ result: StreamPrune; stopped: boolean }> {
+async function pruneStream(deps: PruneDeps, run: PruneDeps["submit"], stream: string): Promise<{ result: StreamPrune; stopped: boolean }> {
   const keep: Keep = { keepEntries: deps.keepEntries ?? 500, keepBytes: deps.keepBytes ?? 8 * MIB, minKeepEntries: deps.minKeepEntries ?? 50 };
   const batch = Math.max(1, deps.batchEntries ?? 200);
   const span = Math.max(1, deps.scanSpan ?? 200);
@@ -419,7 +422,7 @@ async function pruneStream(deps: PruneDeps, run: <T>(command: (db: Db) => T) => 
       if (row.tail >= plan.cut) return { count: 0, done: true };
       const to = Math.min(plan.cut, row.tail + batch);
       return { count: evictEntries(db, stream, to), done: to >= plan.cut };
-    });
+    }, "prune:evict");
     evicted += step.count;
     if (step.done) break;
     await pause();

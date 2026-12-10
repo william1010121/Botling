@@ -1,3 +1,4 @@
+import type { SwitchTrace } from "../../../../Web/src/switch-perf";
 import type { ChatDiagram } from "../../contract/chat-diagram";
 // What the app page (the React shell) and its chat frame (the reused Web/src chat page) say to
 // each other with postMessage. Both are the app's own code on distinct origins; each side still
@@ -83,9 +84,9 @@ export type ShellMessage =
   | { botling: "shortcuts"; bindings: Record<string, string>; commands?: Record<string, string> }
   /** Run a plugin command a web part registered in the page (a key or menu in the app page asked for it). */
   | { botling: "runCommand"; id: string }
-  | { botling: "state"; avatarSources?: string[]; state: ChatState; revision?: number; extras: FrameExtras; traceId?: string }
+  | { botling: "state"; avatarSources?: string[]; state: ChatState; revision?: number; extras: FrameExtras; traceId?: string; switchTrace?: SwitchTrace }
   /** Sequenced delta against the last full snapshot or delta in this page. */
-  | { botling: "stateDelta"; avatarSources?: string[]; botID: string; baseRevision: number; revision: number; patch: StatePatch; extras: FrameExtras; traceId?: string }
+  | { botling: "stateDelta"; avatarSources?: string[]; botID: string; baseRevision: number; revision: number; patch: StatePatch; extras: FrameExtras; traceId?: string; switchTrace?: SwitchTrace }
   /** The composer's Both/Claude/Codex pick was saved (`ccb.answerWithSaved`). */
   | { botling: "answerWithSaved"; botID: string; requestID: number; chosen: string }
   /** Where a component frame's page is served (null: refused). */

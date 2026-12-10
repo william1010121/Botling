@@ -33,12 +33,12 @@
 import { encodeLine, foldLines, indexEntry, READ_TAIL_BYTES, type SubagentHistory, type SubagentLine } from "../../core/store/subagent-store";
 import { StoreError, type BotStore, type ChatFile, type HeadState } from "../../core/store/bot-store";
 import { HISTORY_LIMIT, isChatRecord, type ChatRecord } from "../../core/store/records";
-import type { Command } from "../store/writer";
+import type { Command, WriterLabel } from "../store/writer";
 import type { Db } from "../store/sqlite";
 
 /** What a host needs of the server store (`openServerStore` gives it). */
 export interface BotStoreBackend {
-  submit<T>(command: Command<T>): Promise<T>;
+  submit<T>(command: Command<T>, label?: WriterLabel): Promise<T>;
   openReader(): Db;
 }
 
@@ -140,10 +140,10 @@ export class DbBotStores {
   }
 
   /** @internal Submits one synchronous command for `state`'s bot. Throws the bot's earlier failure, if any. */
-  write(state: BotState, command: Command<void>, settled?: (ok: boolean) => void): void {
+  write(state: BotState, command: Command<void>, settled?: (ok: boolean) => void, label?: WriterLabel): void {
     if (state.failure) throw state.failure;
     if (this.closed) throw new Error("bot stores are closed");
-    const promise = this.backend.submit(command).then(
+    const promise = this.backend.submit(command, label).then(
       () => {
         state.inflight.delete(promise);
         settled?.(true);
@@ -275,7 +275,7 @@ export class DbBotStore implements BotStore {
       const put = db.prepare(SQL.putRow), drop = db.prepare(SQL.dropRow);
       for (const key of drops) drop.run(stream, key);
       for (const [key, rev, body] of bodies) put.run(stream, key, rev, body);
-    });
+    }, undefined, "botstore:save");
     this.state.messages = next;
     this.state.maxSeq = maxSeq;
   }

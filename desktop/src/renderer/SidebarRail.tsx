@@ -7,6 +7,7 @@
 //   - the host never touched it (a page without the shell, a component test, the first draw before the shell's host started): the
 //     column is drawn directly, which is exactly the markup the slot draws (the same component).
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { switchPerf, type SwitchTrace } from "../../../Web/src/switch-perf";
 import { isMaintainer, type BotView, type SubagentRowView } from "../contract";
 import type { Client } from "./client";
 import type { WorkspaceView } from "./store";
@@ -30,6 +31,7 @@ import { RAIL_SLOT, SIDEBAR_PLUGIN } from "./sidebar-names";
 
 /** What the column needs from the page: the page's data and its handlers (App.tsx builds it, `RailSlot` provides it). */
 export interface SidebarRailProps {
+  switchTrace?: SwitchTrace;
   client: Client;
   view: WorkspaceView;
   web: WebChrome | undefined;
@@ -92,6 +94,13 @@ export function RailSlot({ value }: { value: SidebarRailProps }) {
 function Column(props: SidebarRailProps) {
   const { client, view, web, now, collapsed, pinned, idle, chatBotId, bot, watching, query, setQuery, search, makingBot, setMakingBot, creating, viewedWorkers, settingsOpen } = props;
   const { onOpenSettings, onCreateBot, onSelectBot, onAddProject, onToggleRail, onTogglePin, onSetIdle, onMenu, onOpenSubagent, onSettleSubagent } = props;
+  const trace = props.switchTrace;
+  useEffect(() => {
+    if (!trace || !chatBotId || watching) return;
+    const frame = requestAnimationFrame(() => switchPerf("switch.railPaint", trace, chatBotId));
+    return () => cancelAnimationFrame(frame);
+  }, [trace, chatBotId, watching]);
+  const selectedBot = bot?.id === chatBotId ? bot : view.bots.find(candidate => candidate.id === chatBotId);
   const [idleOpen, setIdleOpen] = useState(false);
   // The worker list under each bot row (rail-workers.ts): the list's first start (older ones count as opened), the fold (kept across
   // restarts) and the bots whose "N more" is open (this window only).
@@ -159,8 +168,8 @@ function Column(props: SidebarRailProps) {
                   <BotRow
                     bot={candidate}
                     look={look}
-                    selected={(candidate.id === chatBotId || (!!bot?.parent && candidate.id === bot.parent)) && !watching}
-                    inside={bot?.parent === candidate.id && !watching ? bot.name : undefined}
+                    selected={(candidate.id === chatBotId || candidate.id === selectedBot?.parent) && !watching}
+                    inside={selectedBot?.parent === candidate.id && !watching ? selectedBot.name : undefined}
                     waiting={view.waiting.items.some((item) => item.botId === candidate.id)}
                     counts={counts}
                     // A click opens the chat; its workers are listed under the row (no card on hover any more).

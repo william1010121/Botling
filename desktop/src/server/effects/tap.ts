@@ -191,7 +191,7 @@ export class EventTap {
 
   private submitFlush(): void {
     // An empty command: TxScope.onEnter writes what waits.
-    this.options.scope.submit(() => undefined).catch((error) => {
+    this.options.scope.submit(() => undefined, "tap").catch((error) => {
       this.scheduled = false;
       this.options.log?.(`event tap: storing events failed (${error instanceof Error ? error.message : String(error)}); they wait for the next command`);
     });
@@ -209,7 +209,7 @@ export class EventTap {
       this.pending.unshift(...taken);
       if (!this.scheduled) {
         this.scheduled = true;
-        setImmediate(() => { this.options.scope.submit(() => undefined).catch(() => { this.scheduled = false; }); });
+        setImmediate(() => { this.options.scope.submit(() => undefined, "tap").catch(() => { this.scheduled = false; }); });
       }
     });
     // Startup timing: what storing the waiting events cost, written only when it took 100 ms or more.
