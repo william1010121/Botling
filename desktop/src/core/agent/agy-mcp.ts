@@ -11,6 +11,7 @@ import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, statSyn
 import { tmpdir, homedir } from 'node:os';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { processTreeAdapter, type ManagedProcess } from '../process/tree';
+import { HtmlPreviewOutput } from "../app-tools/html-preview";
 import { isHtmlVisualTool } from "../../contract/html-render";
 import { appTools, workerAppTools, type AppToolOptions } from '../app-tools/registry';
 import { isBotTool, type BotToolName } from '../bot-tools';
@@ -247,13 +248,19 @@ export class AgyMcpBridge {
       this.onToolEvent!({kind:'toolUse',id,tool:'other',title:`botling_${name}`,detail:JSON.stringify(args),input:args,parent:null});
     }
     let output: string, failed: boolean;
+    let image: { type: "image"; data: string; mimeType: "image/png" } | undefined;
     this.calls++;
-    try { const result=await this.invoke(name,args);failed=name==='run_command'&&(result as {exitCode:number|null}).exitCode!==0;output=typeof result==='string'?result:JSON.stringify(result); }
+    try {
+      const result = await this.invoke(name, args);
+      failed = name === "run_command" && (result as { exitCode: number | null }).exitCode !== 0;
+      output = typeof result === "string" ? result : JSON.stringify(result);
+      if (result instanceof HtmlPreviewOutput) image = { type: "image", data: result.png.toString("base64"), mimeType: "image/png" };
+    }
     catch(error){failed=true;output=(error as Error).message;}
     finally{this.calls--;}
     if (observed) this.onToolEvent!({kind:'toolResult',id,output,failed,parent:null,launch:null});
     const extra = this.stopped ? undefined : this.attach?.();
-    return {isError:failed,content:[{type:'text',text:output},...(extra ? [{type:'text',text:extra}] : [])]};
+    return {isError:failed,content:[{type:'text',text:output},...(image ? [image] : []),...(extra ? [{type:'text',text:extra}] : [])]};
   }
   /** Exact grants by default; local tools alone may use this head's negotiated active-turn capability. */
   async invoke(name:string,args:Args):Promise<unknown> {

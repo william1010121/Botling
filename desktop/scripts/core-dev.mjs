@@ -1,4 +1,4 @@
-import { chartPreviewRuntime, stageChartPreviewRuntime } from "./chart-preview-runtime.mjs";
+import { stageChartPreviewRuntime } from "./chart-preview-runtime.mjs";
 // Build only the core (and the plugin host and check it starts) for a core hot swap
 // (the core runs the same way under Electron). Never deletes out/ and never starts or restarts Electron.
 // Output is written next to the target first and then moved in, so a swap never sees half a build.
@@ -17,7 +17,7 @@ const stage = `${outdir}.core-${process.pid}`;
 rmSync(stage, { recursive: true, force: true });
 const web = join(here, "..", "Web");
 stageChartPreviewRuntime(here, stage);
-const node = { plugins: [chartPreviewRuntime], bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
+const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
   build({ ...node, entryPoints: [join(here, "src/core/main.ts")], outfile: join(stage, "core/main.cjs") }),
   build({ entryPoints: [join(web, "host/src/host.ts")], bundle: true, platform: "node", format: "esm", target: "node20", legalComments: "eof", outfile: join(stage, "host/host.mjs") }),

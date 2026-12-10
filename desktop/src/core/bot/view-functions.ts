@@ -33,7 +33,8 @@ export function union(a: string[] | undefined, b: string[] | undefined): string[
   return out.length ? out : undefined;
 }
 
-export const firstLine = (text: string) => text.split(/\r?\n/).find((part) => part.length) ?? text;
+export const withoutRenderMarkers = (text: string) => text.replace(/^[ \t]*<render[ \t]+id[ \t]*=[ \t]*(?:"[^"\r\n]*"|'[^'\r\n]*')[ \t]*\/>[ \t]*$/gm, "");
+export const firstLine = (text: string) => withoutRenderMarkers(text).split(/\r?\n/).find((part) => part.length) ?? "";
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The id claude's command_lifecycle names a turn's message by (the one it was sent with), lowercased. */
@@ -41,14 +42,14 @@ export const turnCommandId = (turn: Turn) => (turn.userId ?? turn.messageId).toL
 
 /** `Bot.preview(of:)`: a line's first line, ≤ 60 characters (what a reply to it quotes). */
 export function preview(record: ChatRecord): string {
-  const line = record.text.split(/[\n\r\u2028\u2029]+/).find((part) => part.length > 0) ?? decodeURIComponent(record.attachments?.[0]?.url.split("/").pop() ?? "");
+  const line = withoutRenderMarkers(record.text).split(/[\n\r\u2028\u2029]+/).find((part) => part.length > 0) ?? decodeURIComponent(record.attachments?.[0]?.url.split("/").pop() ?? "");
   return characterCount(line) > 60 ? `${characterPrefix(line, 60)}…` : line;
 }
 
 /** Tags held back while still being written, and those that end with their opening `>` (attributes only). */
 const BLOCK_TAGS = ["choices", "show", "component", "new-bot", "sub-bot", "remove-sub-bot", "remove-bot", "new-project", "plugin", "install", "need-folder",
   "give-component", "take-component", "suggest-component", "component-spec", "component-declined", "open-question", "no-reply",
-  "task", "reaction", "decision-ref", "end", "block", "agent-message", "agent-stop", "card"];
+  "task", "reaction", "decision-ref", "end", "block", "agent-message", "agent-stop", "card", "render"];
 const ATTRIBUTE_TAGS = new Set(["task", "reaction", "decision-ref", "open-question", "agent-stop", "remove-sub-bot", "remove-bot"]);
 
 /**

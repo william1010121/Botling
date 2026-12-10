@@ -1,3 +1,4 @@
+import { withoutRenderMarkers } from "../bot/view-functions";
 // M7-S66: `CorePluginSide` cut out of `Core` (core/server.ts). The plugins' side of the core: how plugins see a bot, the events plugins hear, who writes into the plugin folder, a reply's fan-out, and the calls Botling 3's server makes on the core. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core`
 // is the narrow `PluginSideHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
 import type { Core } from "../server";
@@ -105,8 +106,9 @@ export class CorePluginSide {
       const reports = this.reportsOf(() => this.host.bots.get(owner)?.turn);
       this.host.plugins.event("turnStarted", { botId, turnId: event.turnId, ...(reports.length ? { reports } : {}) });
     } else if (event.type === "turn.finished") {
-      if (event.status === "done" && event.text) this.host.plugins.event("messagePosted", { botId, role: "bot", text: event.text, id: event.messageId });
-      this.host.plugins.event("turnFinished", { botId, ok: event.status === "done", reply: event.text });
+      const text = withoutRenderMarkers(event.text);
+      if (event.status === "done" && text.trim()) this.host.plugins.event("messagePosted", { botId, role: "bot", text, id: event.messageId });
+      this.host.plugins.event("turnFinished", { botId, ok: event.status === "done", reply: text });
     } else if (event.type === "subagent.updated") {
       // Keyed by the worker and its run: the copy for an agent's owner, and views sent again, are not new ends.
       const key = `${event.subagent.id}/${event.subagent.execution?.run ?? 0}`;

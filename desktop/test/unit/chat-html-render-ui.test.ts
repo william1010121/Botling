@@ -219,7 +219,7 @@ it.each([
   (marker: string) => `\`\`\`html\n${marker}\n\`\`\``,
   (marker: string) => `    ${marker}`,
   (marker: string) => `> ${marker}`,
-  (marker: string) => `> Quoted paragraph\n${marker}`,
+  (marker: string) => `> Quoted paragraph\n> ${marker}`,
   (marker: string) => `~~~\n${marker}`,
 ])("treats markers in quoted or code text as literal text", wrap => {
   const bubble = reply(wrap(tag()));
@@ -227,6 +227,16 @@ it.each([
   expect(bubble.querySelectorAll(".chat-html-render")).toHaveLength(1);
   expect(bubble.querySelector(".markdown")?.textContent).toContain(tag());
 });
+
+it.each(["- List item", "1. Numbered item", "| Column |\n| --- |\n| Value |", "> Quoted", "- List item\n  "])(
+  "places a chart immediately after %j", prefix => {
+    const line = prefix.endsWith("  ") ? prefix : prefix + "\n";
+    const bubble = reply(`${line}${tag()}\nAfter`);
+    expect(bubble.children[1]?.matches(".chat-html-render")).toBe(true);
+    expect(bubble.textContent).not.toContain("<render");
+    expect(bodyParts(bubble).at(-1)).toBe("After");
+  },
+);
 
 it("uses the persisted height before loading and keeps a long reply open", async () => {
   setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => null);

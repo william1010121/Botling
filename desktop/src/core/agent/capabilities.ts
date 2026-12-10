@@ -162,7 +162,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
-    toolResultImages: false, // ACP bridge image delivery is unverified
+    toolResultImages: false, // ACP offloads MCP image blocks to files; the model opens them with native read_file
     toolInventoryKeepsSession: false, // Conservative pending validation of changed MCP tools on session/load.
     forkContext: false, // ACP has no session fork
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39

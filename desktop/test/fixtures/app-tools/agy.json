@@ -696,7 +696,7 @@
  },
  {
   "name": "html_render",
-  "description": "Attach self-contained offline HTML or SVG to the current reply. Call html_preview first and inspect the result. Place it with a standalone <render id=\"ID\"/> line. Unreferenced charts appear above the reply. Reuse requestId only to retry the same attachment. Frame width is 728px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding. Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels around 12–14px. Prefer HTML layout with KPI tiles, labelled comparison rows, and a footnote where appropriate. Use theme vars --fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
+  "description": "Attach self-contained offline HTML or SVG to the current reply. Call html_preview first and inspect the result. Place it with a standalone <render id=\"ID\"/> line. Unreferenced charts appear above the reply. Reuse requestId only to retry the same attachment.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -716,9 +716,7 @@
     },
     "height": {
      "type": "integer",
-     "minimum": 80,
-     "maximum": 2000,
-     "description": "Reserve this many CSS pixels. Use contentHeight from html_preview."
+     "description": "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000."
     }
    },
    "required": [
@@ -731,7 +729,7 @@
  },
  {
   "name": "html_preview",
-  "description": "Preview self-contained offline HTML before html_render. Inspect the PNG when available and fix warnings. Returns contentHeight and console diagnostics. Frame width is 728px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding. Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels around 12–14px. Prefer HTML layout with KPI tiles, labelled comparison rows, and a footnote where appropriate. Use theme vars --fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
+  "description": "Preview self-contained offline HTML before html_render. Inspect the PNG when available and fix warnings. Returns contentHeight and console diagnostics. Frame width is 728px (about 360px on phones). Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding. Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels around 12–14px. Prefer HTML layout with KPI tiles, labelled comparison rows, and a footnote where appropriate. Use theme vars --fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono. Open the offloaded PNG with native read_file using the absolute path from the file URI.",
   "inputSchema": {
    "type": "object",
    "properties": {

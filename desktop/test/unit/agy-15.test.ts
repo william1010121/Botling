@@ -12,6 +12,7 @@ import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { AgyWorkers, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import {
   agy15AllowedTools,
+  agy15PermissionAction,
   agySpawnArgs,
   buildAgy15PolicyHooks,
   denyToolsMatcher,
@@ -154,6 +155,13 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     expect(extractBotlingToolName("call_mcp_tool", "MCP Tool read_file", { ToolName: "read_file" })).toBe("read_file");
   });
 
+  it("allows a native preview read in Full permission and asks in Approval mode", () => {
+    const request = { toolName: "read_file", botlingName: "", autoApp: false, isLocalBridge: false, worker: false };
+    expect(agy15PermissionAction({ ...request, full: true, fullPermissionActive: true })).toBe("allow");
+    expect(agy15PermissionAction({ ...request, full: false, fullPermissionActive: false })).toBe("ask");
+    expect(agy15PermissionAction({ ...request, toolName: "write_file", full: true, fullPermissionActive: true })).toBe("deny");
+  });
+
   it("generates RE2-safe default-deny PreToolUse hooks for Head and Worker boundaries", () => {
     const headHooks = buildAgy15PolicyHooks({ worker: false, full: true }) as any;
     const headMatcher = headHooks["botling-policy"].PreToolUse[0].matcher as string;
@@ -163,7 +171,8 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
     expect(headRe.test("mcp_botling_read_file")).toBe(false);
     expect(headRe.test("finish")).toBe(false);
     expect(headRe.test("call_mcp_tool")).toBe(false);
-    for (const blocked of ["read_file", "write_file", "edit_file", "run_command", "invoke_subagent", "define_subagent", "manage_subagents", "send_message", "swarm", "schedule", "run_workflow", "ask_question", "future_builtin_tool"]) {
+    expect(headRe.test("read_file")).toBe(false);
+    for (const blocked of ["write_file", "edit_file", "run_command", "invoke_subagent", "define_subagent", "manage_subagents", "send_message", "swarm", "schedule", "run_workflow", "ask_question", "future_builtin_tool"]) {
       expect(headRe.test(blocked), `head should deny ${blocked}`).toBe(true);
     }
 
@@ -251,7 +260,8 @@ describe("AgyAcpProtocol on ACP 1.5.x", () => {
     await tick();
     const sessionNew = h1.frames.at(-1);
     expect(sessionNew.method).toBe("session/new");
-    expect(sessionNew.params._meta.disableBuiltInTools).toBe(true);
+    expect(sessionNew.params._meta.disableBuiltInTools).toBe(false);
+    expect(sessionNew.params._meta.antigravity.enabledTools).toContain("read_file");
     h1.reply({
       sessionId: "s1",
       models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-4-neon-xhigh" }, { modelId: "gemini-pro-orchestrator-neon" }] },

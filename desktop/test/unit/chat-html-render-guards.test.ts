@@ -1,3 +1,5 @@
+import { previewChatHtml } from "../../src/core/app-tools/html-preview";
+import { firstLine, preview, streamingText, withoutRenderMarkers } from "../../src/core/bot/view-functions";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +13,7 @@ import { Bot } from "../../src/core/bot";
 import type { ToolCaller } from "../../src/core/bot-tools";
 import type { BotContext } from "../../src/core/bot/context";
 import { BotHead } from "../../src/core/bot/head";
-import type { AgentHead, Turn } from "../../src/core/bot/types";
+import type { AgentHead, BotOptions, Turn } from "../../src/core/bot/types";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { newId, toSwiftDate, type ChatRecord } from "../../src/core/store/records";
 import { mainProfile } from "../../src/core/store/workspace";
@@ -25,6 +27,11 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
     beforeParse(window: Window & typeof globalThis): void;
   }) => { window: Window & typeof globalThis };
 };
+
+vi.mock("../../src/core/app-tools/html-preview", async importOriginal => ({
+  ...await importOriginal<typeof import("../../src/core/app-tools/html-preview")>(),
+  previewChatHtml: vi.fn(),
+}));
 
 const args = { requestId: "chart", title: "Counts", html: "<svg><text>First chart</text></svg>" };
 const dirs: string[] = [];
@@ -75,6 +82,35 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
   },
 );
 
+it("gives only the active coordinator a preview and expires it when its turn changes", async () => {
+  const head = fake<AgentHead>({ running: true });
+  const host = fake<Bot>({ turn: fake<Turn>({ head, open: true, origin: "user" }) });
+  const options = fake<BotOptions>({ htmlPreviewTheme: () => "light" });
+  const subject = new BotHead(host, fake<BotContext>({ options }));
+  subject.attach(head);
+  const input = { html: "<p>Chart</p>" };
+  const capture = vi.mocked(previewChatHtml);
+  await expect(subject["botTool"](head, "html_preview", input, "worker")).rejects.toThrow(/current coordinator/);
+  expect(capture).not.toHaveBeenCalled();
+  capture.mockImplementationOnce(async (_input, theme, live) => {
+    expect(theme).toBe("light");
+    expect(live()).toBe(true);
+    host.turn = fake<Turn>({ head, open: true, origin: "user" });
+    expect(live()).toBe(false);
+    throw new Error("Preview scope expired.");
+  });
+  await expect(subject["botTool"](head, "html_preview", input, "coordinator")).rejects.toThrow(/scope expired/);
+});
+
+it("holds partial placements, keeps complete ones for chat, and omits them from text summaries", () => {
+  const tag = `<render id="${"a".repeat(64)}"/>`;
+  expect(streamingText('Before\n<render id="aa')).toBe("Before");
+  expect(streamingText(`Before\n${tag}\nAfter`)).toContain(tag);
+  expect(firstLine(`${tag}\nAfter`)).toBe("After");
+  expect(preview(fake<ChatRecord>({ text: `${tag}\nAfter` }))).toBe("After");
+  expect(withoutRenderMarkers(`Before\n${tag}\nAfter`)).toBe("Before\n\nAfter");
+});
+
 it("keeps both documents when separate replies reuse a requestId", () => {
   const dir = folder();
   const first = attachHtmlRender(dir, "reply-one", [], args);
@@ -86,12 +122,16 @@ it("keeps both documents when separate replies reuse a requestId", () => {
   expect(readHtmlRender(dir, "reply-two", first.id)).toBeNull();
 });
 
-it("validates reserved height and keeps the initial height on retries", () => {
+it("clamps reserved height and keeps the initial height on retries", () => {
   const dir = folder();
-  for (const height of [79, 2001, 100.5, "280"]) {
-    expect(() => attachHtmlRender(dir, "reply", [], { ...args, height })).toThrow(/requires/);
+  for (const height of [100.5, "280"]) {
+    expect(() => attachHtmlRender(dir, "reply", [], { ...args, height })).toThrow(/integer in CSS pixels/);
   }
   expect(readdirSync(dir)).toEqual([]);
+  const short = attachHtmlRender(dir, "short", [], { ...args, height: 48 });
+  expect(short.height).toBe(80);
+  expect(attachHtmlRender(dir, "short", [short], { ...args, height: 80 })).toBe(short);
+  expect(attachHtmlRender(dir, "tall", [], { ...args, height: 2100 }).height).toBe(2000);
   const ref = attachHtmlRender(dir, "reply", [], { ...args, height: 280 });
   expect(ref.height).toBe(280);
   expect(attachHtmlRender(dir, "reply", [ref], { ...args, height: 280 })).toBe(ref);

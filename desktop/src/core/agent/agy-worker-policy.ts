@@ -72,7 +72,8 @@ export const AGY_15_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["write_file"
 export function agy15AllowedTools(options: { worker: boolean; full: boolean }): string[] {
   // ACP 1.5.27 routes both roles through the session's Botling MCP bridge, which gates each tool.
   const base = ["finish", "call_mcp_tool"];
-  if (!options.worker || !AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
+  if (!options.worker) return [...base, "read_file"];
+  if (!AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
   return [...base, ...AGY_15_WORKER_NATIVE_READ_TOOLS, ...AGY_15_WORKER_NATIVE_WRITE_TOOLS];
 }
 
@@ -131,7 +132,7 @@ export function denyToolsMatcher(exact: readonly string[], prefixes: readonly st
 }
 
 /**
- * Profile `config/hooks.json` written for ACP 1.5.x sessions. Enforces Botling's strict Head (no local built-ins)
+ * Profile `config/hooks.json` written for ACP 1.5.x sessions. Enforces Botling's Head (native read_file for preview images)
  * and Worker (allowlisted read/write only in Full permission; never shell/subagent/swarm) policy
  * via `PreToolUse` before any tool can execute.
  */
@@ -139,7 +140,7 @@ export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean 
   const allowed = agy15AllowedTools(options);
   const reason = options.worker
     ? "Blocked by Botling worker policy: use Botling MCP tools (no native shell, subagents, or unauthorized writes)."
-    : "Blocked by Botling coordinator policy: use only Botling MCP tools; built-in local tools and native subagents are disabled.";
+    : "Blocked by Botling coordinator policy: use Botling MCP tools and native read_file. Shell commands, writes and native subagents are disabled.";
   const payload = JSON.stringify({ decision: "deny", reason });
   return {
     "botling-policy": {
@@ -220,5 +221,5 @@ export function agy15PermissionAction(params: {
   }
   const allowed = agy15AllowedTools({ worker: params.worker, full: params.full });
   if (!params.toolName || !allowed.includes(params.toolName)) return "deny";
-  return params.worker && params.fullPermissionActive ? "allow" : "ask";
+  return params.fullPermissionActive && (params.worker || params.toolName === "read_file") ? "allow" : "ask";
 }

@@ -119,11 +119,10 @@ export class AgyAcpProtocol {
     return this.initialization ??= this.initialize().catch(error => { this.fail(error); throw error; });
   }
   /**
-   * This session's builtin inventory (`enabledTools`). The head's stays `ACP_TOOLS`. A worker in Full permission gets the larger
-   * list (agy-worker-policy.ts).
+   * The coordinator can open offloaded preview PNGs in ACP 1.5. Workers keep their separate inventory.
    */
   private sessionTools(): string[] {
-    if (this.config.worker !== true) return ACP_TOOLS;
+    if (this.config.worker !== true) return this.acpVersion === "1.5" ? [...ACP_TOOLS, "read_file"] : ACP_TOOLS;
     return agyWorkerEnabledTools({ full: this.mode === "yolo" });
   }
   private recordConfigOptions(options: unknown) { if (Array.isArray(options)) this.configOptions = options.map(obj); }
@@ -157,7 +156,7 @@ export class AgyAcpProtocol {
     this.acpVersion = version;
     if (this.config.resume && init.agentCapabilities?.loadSession !== true) throw new Error("ACP cannot restore this conversation.");
     const meta: Obj = { antigravity: { enabledTools: this.sessionTools() } };
-    if (version === "1.5") meta.disableBuiltInTools = this.config.worker !== true || this.mode !== "yolo";
+    if (version === "1.5") meta.disableBuiltInTools = this.config.worker === true && this.mode !== "yolo";
     if (this.config.systemPrompt) meta.antigravity.systemPrompt = { append: this.config.systemPrompt };
     const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: meta };
     if (this.config.resume) params.sessionId = this.config.sessionId;

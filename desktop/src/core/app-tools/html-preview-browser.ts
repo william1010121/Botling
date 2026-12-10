@@ -1,17 +1,19 @@
 // The sandboxed Chromium preview from core-v5/src/visuals/preview.ts, using the chat document and frame size.
 import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium, errors, type BrowserServer } from "playwright-core";
+import { join } from "node:path";
+import type { BrowserServer, BrowserType } from "playwright-core";
 import { HTML_MAX_HEIGHT, HTML_RENDER_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
-const launchLimit = 3_000;
-const renderLimit = 3_000;
+const launchLimit = 10_000;
+const renderLimit = 10_000;
 const exitLimit = 2_000;
 const timeout = new Error("HTML preview timed out.");
 const systemBrowsers = new Map([
-  ["darwin", ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]],
+  ["darwin", ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"]
+    .map(name => `/Applications/${name}.app/Contents/MacOS/${name}`)],
   ["linux", ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"]],
 ]);
 
@@ -22,39 +24,19 @@ async function within<T>(operation: Promise<T>, ms: number, error = timeout): Pr
   } finally { timer.abort(); }
 }
 
-async function retire(server: BrowserServer, force: boolean) {
-  const pid = server.process().pid;
-  if (force) await within(server.kill(), exitLimit);
-  else await within(server.close(), exitLimit).catch(() => within(server.kill(), exitLimit));
-  if (!pid || process.platform === "win32") return;
-  const deadline = performance.now() + exitLimit;
-  const forceAt = force ? performance.now() : deadline - exitLimit / 2;
-  let signalled = false;
-  while (true) {
-    try {
-      process.kill(-pid, 0);
-      if (!signalled && performance.now() >= forceAt) {
-        process.kill(-pid, "SIGKILL");
-        signalled = true;
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
-      throw error;
-    }
-    if (performance.now() >= deadline) throw new Error("Preview process group exit unconfirmed.");
-    await delay(20);
-  }
-}
+// Bundles stage the intact package beside the entry directories. Resolve it at runtime so
+// packagers and tests can bundle the core without traversing Playwright's optional drivers.
+const loadRuntime = () => require(join(__dirname, "../chart-preview-runtime/index.js")) as typeof import("playwright-core");
 
 export type PreviewTheme = "light" | "dark" | "system";
 export type PreviewDiagnostics = { console: string[]; pageErrors: string[]; blockedRequests: number };
 export type PreviewCapture = { contentHeight: number; screenshotHeight: number; png: Buffer };
 
-async function screenshot(server: BrowserServer, html: string, theme: PreviewTheme,
+async function screenshot(chromium: BrowserType, server: BrowserServer, html: string, theme: PreviewTheme,
   diagnostics: PreviewDiagnostics, live: () => boolean): Promise<PreviewCapture> {
   const browser = await chromium.connect(server.wsEndpoint(), { timeout: renderLimit });
   const context = await browser.newContext({
-    viewport: { width: HTML_RENDER_WIDTH, height: 1 }, colorScheme: theme === "system" ? null : theme,
+    viewport: { width: HTML_RENDER_WIDTH, height: HTML_RESERVED_HEIGHT_MAX }, colorScheme: theme === "system" ? null : theme,
     offline: true, serviceWorkers: "block", acceptDownloads: false,
   });
   let served = false;
@@ -109,29 +91,26 @@ async function screenshot(server: BrowserServer, html: string, theme: PreviewThe
   if (textOverflow) collect(diagnostics.console, "warning: Text extends past the right edge of the frame.");
   if (height > HTML_RESERVED_HEIGHT_MAX) collect(diagnostics.console, `warning: Only the first ${HTML_RESERVED_HEIGHT_MAX}px are captured.`);
   const screenshotHeight = Math.max(1, Math.min(height, HTML_RESERVED_HEIGHT_MAX));
-  await page.setViewportSize({ width: HTML_RENDER_WIDTH, height: screenshotHeight });
-  const png = await page.screenshot({ animations: "disabled", timeout: renderLimit });
+  // Crop a fixed viewport. Resizing it before capture can leave Chromium's screenshot on a stale paint.
+  const png = await page.screenshot({
+    animations: "disabled", timeout: renderLimit,
+    clip: { x: 0, y: 0, width: HTML_RENDER_WIDTH, height: screenshotHeight },
+  });
   if (png.length > 3 * 1024 * 1024) throw new Error("Preview exceeds image size limit.");
   return { contentHeight: height, screenshotHeight, png };
 }
 
-let running = false;
-let retiring: BrowserServer | undefined;
+let queue: Promise<unknown> = Promise.resolve();
 
-export async function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostics: PreviewDiagnostics,
-  live: () => boolean): Promise<PreviewCapture> {
-  if (running) throw new Error("HTML preview is busy.");
-  running = true;
-  let force = true;
-  try {
-    if (retiring) {
-      await retire(retiring, true);
-      retiring = undefined;
-    }
+export function captureHtmlPreview(html: string, theme: PreviewTheme, diagnostics: PreviewDiagnostics,
+  live: () => boolean, load = loadRuntime): Promise<PreviewCapture> {
+  const result = queue.then(async () => {
     if (!live()) throw new Error("Preview scope expired.");
+    const { chromium, errors } = load();
     const executablePath = process.env.BOTLING_HTML_CHROMIUM ?? systemBrowsers.get(process.platform)?.find(existsSync);
+    let server: BrowserServer;
     try {
-      retiring = await chromium.launchServer({
+      server = await chromium.launchServer({
         executablePath, host: "127.0.0.1", headless: true, timeout: launchLimit, chromiumSandbox: true,
         handleSIGTERM: false, handleSIGINT: false, handleSIGHUP: false,
         args: ["--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
@@ -140,16 +119,12 @@ export async function captureHtmlPreview(html: string, theme: PreviewTheme, diag
       if (error instanceof errors.TimeoutError) throw timeout;
       throw new Error("Sandboxed Chromium is unavailable. Install Chrome or configure BOTLING_HTML_CHROMIUM on the Botling host.");
     }
-    if (!live()) throw new Error("Preview scope expired.");
-    const result = await within(screenshot(retiring, html, theme, diagnostics, live), renderLimit);
-    force = false;
-    return result;
-  } finally {
     try {
-      if (retiring) {
-        await retire(retiring, force);
-        retiring = undefined;
-      }
-    } finally { running = false; }
-  }
+      return await within(screenshot(chromium, server, html, theme, diagnostics, live), renderLimit);
+    } finally {
+      await within(server.close(), exitLimit).catch(() => within(server.kill(), exitLimit));
+    }
+  });
+  queue = result.catch(() => undefined);
+  return result;
 }

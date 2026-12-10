@@ -13,7 +13,7 @@
 
 import {
   HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_RENDER_WIDTH, HTML_REQUEST_ID,
-  HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
+  HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
 import { z } from "zod";
 import {
@@ -55,7 +55,7 @@ const PARAMS = {
   requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
-  height: () => ({ type: "integer", minimum: HTML_RESERVED_HEIGHT_MIN, maximum: HTML_RESERVED_HEIGHT_MAX, description: "Reserve this many CSS pixels. Use contentHeight from html_preview." }),
+  height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000." }),
   steps: () => z.toJSONSchema(WorkflowPlanArgs).properties!.steps as JsonSchema,
   summary: () => ({ ...text, minLength: 1, maxLength: WORKFLOW_SUMMARY_MAX_CHARS }),
   name: () => text,
@@ -151,7 +151,7 @@ const htmlPreviewForm: ToolForm = {
 const htmlRenderForm: ToolForm = {
   description: 'Attach self-contained offline HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
-    'Reuse requestId only to retry the same attachment. ' + htmlLayout,
+    'Reuse requestId only to retry the same attachment.',
   params: ["requestId", "html", "title", "height"], required: ["requestId", "html", "title"],
 };
 
@@ -208,7 +208,10 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
-  { name: HTML_PREVIEW_TOOL, forms: { claude: htmlPreviewForm, codex: htmlPreviewForm, agy: htmlPreviewForm } },
+  { name: HTML_PREVIEW_TOOL, forms: {
+    claude: htmlPreviewForm, codex: htmlPreviewForm,
+    agy: { ...htmlPreviewForm, description: htmlPreviewForm.description + " Open the offloaded PNG with native read_file using the absolute path from the file URI." },
+  } },
   { name: HTML_RENDER_TOOL, forms: { claude: htmlRenderForm, codex: htmlRenderForm, agy: htmlRenderForm } },
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },

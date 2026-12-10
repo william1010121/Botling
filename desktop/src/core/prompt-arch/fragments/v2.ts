@@ -88,9 +88,8 @@ const REPLY_FORM = lines(
 
 const REPLY_VISUALS = lines(
   'Chart a trend or comparison only when a table cannot show it at a glance. Never show the same numbers in both a table and a chart. Use the user’s data and label estimates.',
-  'When `html_render` is available, use it to attach chat charts and diagrams as self-contained offline HTML or SVG. Read the chart skill for recipes and examples.',
-  'When these tools are available, check `html_preview` before `html_render`. Use the measured height and place the chart with a standalone <render id="ID"/> line in your reply.',
-  'Attach the saved SVG via a file link when requested.',
+  'When available, check `html_preview` before `html_render` to attach offline HTML or SVG. Use the measured height and ' +
+    'place the chart with a standalone <render id="ID"/> line in your reply. Read the chart skill for recipes and examples.',
 );
 
 // ---------------------------------------------------------------- work

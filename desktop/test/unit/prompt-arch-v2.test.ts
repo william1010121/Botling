@@ -236,7 +236,6 @@ describe("what the sections say", () => {
     expect(reply).toContain("Chart a trend or comparison only when a table cannot show it at a glance.");
     expect(reply).toContain("Never show the same numbers in both a table and a chart.");
     expect(reply).toContain("check `html_preview` before `html_render`");
-    expect(reply).toContain("When `html_render` is available, use it to attach chat charts and diagrams as self-contained offline HTML or SVG.");
     expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
     expect(reply).toContain('<render id="ID"/>');
     expect(reply).not.toContain("with a viewBox");

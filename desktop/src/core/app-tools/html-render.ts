@@ -21,7 +21,8 @@ export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
   html: inlineHtml,
   title: z.string().trim().min(1).max(HTML_TITLE_LIMIT),
-  height: z.number().int().min(HTML_RESERVED_HEIGHT_MIN).max(HTML_RESERVED_HEIGHT_MAX).optional(),
+  height: z.number().int()
+    .transform(height => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, height))).optional(),
 });
 
 // Ported from core-v5/src/visuals/document.ts. The generated policy and bootstrap run ahead of author markup.
@@ -74,7 +75,6 @@ html{scrollbar-width:none;-webkit-font-smoothing:antialiased;-webkit-text-size-a
 html::-webkit-scrollbar{display:none}
 body{margin:0;display:flow-root;font:14px var(--font);color:var(--fg)}
 svg,img,canvas{max-width:100%}
-svg{height:auto}
 svg text{font-variant-numeric:tabular-nums}
 pre,code,kbd,samp{font-family:var(--mono)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -167,7 +167,7 @@ function renderFile(directory: string, id: string) {
 
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
-  if (!args.success) throw new Error("html_render requires a requestId, title, and HTML document.");
+  if (!args.success) throw new Error("html_render requires a valid requestId, title, and inline HTML. Height, if supplied, must be an integer in CSS pixels.");
   const { requestId, title, html, height } = args.data;
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);

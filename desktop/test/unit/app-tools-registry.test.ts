@@ -26,7 +26,7 @@ describe("app tools, byte for byte", () => {
     for (const inventory of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) {
       expect(inventory.find(tool => tool.name === name)?.inputSchema).toMatchObject({
         required: ["requestId", "html", "title"], additionalProperties: false,
-        properties: { height: { minimum: 80, maximum: 2000 } },
+        properties: { height: { type: "integer", description: expect.stringContaining("Clamped") } },
       });
       expect(inventory.find(tool => tool.name === preview)).toMatchObject({
         description: expect.stringContaining("728px"),
@@ -53,7 +53,7 @@ describe("app tools, byte for byte", () => {
     await expect(bridge.invoke(name, args)).resolves.toEqual({ tool: name, args });
   });
 
-  it("returns Antigravity preview diagnostics as text without sending image bytes", async () => {
+  it("returns Antigravity preview text and the native image block for offloading", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "botling-visual-tools-"));
     dirs.push(cwd);
     const bridge = new AgyMcpBridge(cwd, cwd, undefined, undefined, undefined, undefined, undefined,
@@ -67,7 +67,10 @@ describe("app tools, byte for byte", () => {
         jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "html_preview", arguments: { html: "<p>Chart</p>" } },
       }) });
       const { result } = await response.json();
-      expect(result.content).toEqual([{ type: "text", text: expect.any(String) }]);
+      expect(result.content).toEqual([
+        { type: "text", text: expect.any(String) },
+        { type: "image", mimeType: "image/png", data: Buffer.from("PNG fixture").toString("base64") },
+      ]);
       expect(JSON.parse(result.content[0].text)).toMatchObject({
         width: 728, contentHeight: 382, console: ["warning: labels overflow"],
       });
@@ -133,6 +136,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("f469ea5f022aeef4e844b1bc92ba20974e781e7f89f9f2f8825131fea00a0885");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("f52385470b57b4497aa0d74ab59cd14dfb7d9ef5477b4cf13341280d4261952f");
   });
 });
