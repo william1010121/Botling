@@ -342,7 +342,7 @@ export class RendererAdapter {
         // The renderer drops obsolete replies. Keep their chat selection and workspace out of the adapter too.
         if (generation !== this.snapshotGeneration) return { ...rest, components, epoch: this.epoch, seq: this.seq, chat };
         this.base = { ...rest, components };
-        if (epoch === this.epoch) this.baseEpoch = epoch;
+        this.baseEpoch = epoch === this.epoch && eventsBefore === this.componentEvents ? epoch : null;
         if (eventsBefore === this.componentEvents) this.entries.componentsPartial = false;
         this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
         if (chat) this.chatBase.set(chat.botId, chat);
@@ -434,7 +434,8 @@ export class RendererAdapter {
 
   private async history(cmd: Extract<Command, { type: "chat.history" }>): Promise<ResultOf<"chat.history">> {
     if (!this.attached()) throw Object.assign(new Error("not attached"), { wire: { code: "core_unavailable", message: "The Botling server is not connected." } satisfies WireError });
-    if (!this.models.get(cmd.botId)?.ready) {
+    const tracked = this.models.get(cmd.botId);
+    if (!tracked?.ready || tracked.resetting) {
       return await this.options.link.request(cmd) as ResultOf<"chat.history">;
     }
     const stream = streamOf(cmd.botId);

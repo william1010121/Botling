@@ -6,8 +6,11 @@ export function observeLoopTiming(log: (line: string) => void): () => void {
   delay.enable();
   const gc = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
-      if (entry.duration >= 50) log(`perf gc ${JSON.stringify({
-        kind: entry.detail?.kind, durationMs: Math.round(entry.duration),
+      if (entry.duration < 50) continue;
+      const detail = "detail" in entry ? entry.detail : null;
+      const kind = detail && typeof detail === "object" && "kind" in detail && typeof detail.kind === "number" ? detail.kind : null;
+      log(`perf gc ${JSON.stringify({
+        kind, durationMs: Math.round(entry.duration),
         heapUsed: process.memoryUsage().heapUsed, atMs: performance.timeOrigin + entry.startTime,
       })}`);
     }

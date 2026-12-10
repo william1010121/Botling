@@ -102,7 +102,7 @@ const acquireStore = Effect.fn("ServerStore.open")(function* (dataDir: string, o
     migrated,
     diskNote,
     lostTail: lost,
-    submit: (command, label) => writer.submit(command, label),
+    submit: writer.submit.bind(writer),
     meta: (key) => readMeta(db, key),
     openReader: () => openReaderDb(file),
     backup: (kind = "manual") => takeBackup(file, backupsDir, kind),
