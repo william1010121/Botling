@@ -293,7 +293,7 @@ it("falls back to sidebar search when the tab bar is hidden", async () => {
   host.querySelector(".shell")!.classList.add("browser-mini");
   await act(async () => window.dispatchEvent(key("k", { metaKey: true })));
   expect(host.querySelector(".tab-arrange-panel")).toBeNull();
-  expect(document.activeElement?.getAttribute("type")).toBe("search");
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[aria-label="Search bots"]')));
 });
 
 it("Esc rolls back a panel drag and the subsequent pointer release cannot save it", async () => {

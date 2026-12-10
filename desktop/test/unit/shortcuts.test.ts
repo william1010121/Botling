@@ -163,10 +163,12 @@ it("keeps saved app and plugin assignments ahead of introduced or moved defaults
     if (displaced === "search") Reflect.deleteProperty(saved, "search");
     expect(normalizeOverrides(saved)).toEqual(saved);
     expect(bindingsFor(saved)[displaced]).toBe("");
+    expect(bindingsFor(bindingsFor(saved))[displaced]).toBe("");
     expect(bindingsFor(saved)[id]).toBe(combo);
   }
   const saved = { "uptime.refresh": "Mod+K" };
   expect(normalizeOverrides(saved)).toEqual(saved);
   expect(bindingsFor(saved).tabSwitcher).toBe("");
+  expect(bindingsFor(bindingsFor(saved)).tabSwitcher).toBe("");
   expect(commandBindings([{ command: "uptime.refresh", key: "Mod+U", plugin: "uptime", title: "Refresh" }], saved)["uptime.refresh"]).toBe("Mod+K");
 });

@@ -130,7 +130,7 @@ export function bindingsFor(overrides: unknown): Bindings {
   for (const id of SHORTCUT_IDS) {
     const combo = canonical(saved[id]);
     if (combo && !fixedConflict(combo)) out[id] = combo;
-    else if (yieldsToSaved(id) && claims.has(out[id])) out[id] = "";
+    else if (yieldsToSaved(id) && (saved[id] === "" || claims.has(out[id]))) out[id] = "";
   }
   return out;
 }

@@ -57,7 +57,7 @@ it('mounts App with a placeholder, routes state/send through the authenticated p
  const commands:any[]=[];let respond:(message:unknown)=>void=()=>{};
  const client=new Client({protocol:PROTOCOL_VERSION,subscribe(fn){respond=fn;return()=>{};},post(envelope:any){
   commands.push(envelope.cmd);
-  queueMicrotask(()=>respond({v:PROTOCOL_VERSION,id:envelope.id,ok:true,result:envelope.cmd.type==='plugins.web'?{specs:[]}: {}}));
+  queueMicrotask(()=>respond({v:PROTOCOL_VERSION,id:envelope.id,ok:true,result:envelope.cmd.type==='plugins.web'?{specs:[]}:envelope.cmd.type==='storage.list'?{items:[],artifacts:null}:{}}));
  }});
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
  (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
