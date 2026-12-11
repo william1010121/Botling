@@ -88,7 +88,9 @@ export class CorePluginWorld {
         send: (botId, text, via, from, tabContext) => {
           const bot = this.host.pluginBot(botId);
           if (!bot) throw new Error("No such bot.");
-          return { messageId: bot.send(text, { ...(via ? { via } : {}), ...(from ? { from } : {}), tabContext }).messageId };
+          return { messageId: bot.send(text, {
+            ...(via ? { via } : {}), ...(from ? { from } : {}), ...(tabContext === undefined ? {} : { tabContext }),
+          }).messageId };
         },
         interrupt: async (botId) => {
           const bot = this.host.pluginBot(botId);
