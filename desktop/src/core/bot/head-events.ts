@@ -166,11 +166,13 @@ export class HeadEvents {
     return turn;
   }
 
-  private confirmAppDelivery(turn: Turn | null, head: AgentHead) {
+  private confirmAppDelivery(turn: Turn | null, head: AgentHead, ticketOnly = false) {
     if (!turn?.open || turn.head !== head) return;
     try {
-      turn.reportReceived?.();
-      turn.reportReceived = undefined;
+      if (!ticketOnly) {
+        turn.reportReceived?.();
+        turn.reportReceived = undefined;
+      }
       if (turn.tabRequestId) this.host.group.delivered(turn);
     } catch { this.log("The app message reached its head, but the receipt could not be saved."); }
   }
@@ -238,7 +240,7 @@ export class HeadEvents {
     if (item.kind === "rateLimits") { this.options.rateLimits?.(item.engine, item.limits); return; }
     if (item.kind === "command") {
       if (item.state === "started" && this.turn && item.id.toLowerCase() === this.turn.messageId.toLowerCase()) {
-        this.confirmAppDelivery(this.turn, head);
+        this.confirmAppDelivery(this.turn, head, true);
       }
       if (commandEnded(item.state)) { this.commandEnded(head, item.id, item.state); return; }
       const mid = this.claudeMidTurn.has(head);
@@ -330,7 +332,9 @@ export class HeadEvents {
       turn = this.backgroundTurn(head);
     }
     if (item.kind === "delta" || item.kind === "assistantText" || item.kind === "stepText" || item.kind === "toolUse"
-      || item.kind === "permission" || (item.kind === "result" && item.ok)) this.confirmAppDelivery(turn, head);
+      || item.kind === "permission" || (item.kind === "result" && item.ok)) {
+      this.confirmAppDelivery(turn, head, item.kind === "assistantText" && item.apiError);
+    }
     if (item.kind === "permission") return this.ask(head, item, turn);
     if (item.kind === "scheduleResult") {
       const call = this.scheduleCalls.get(item.id);
@@ -399,6 +403,11 @@ export class HeadEvents {
         // An API error that passes (a Cloudflare block, an overload): the turn is tried again in the same session after a
         // wait, with a short line instead of claude's words; once every try failed, one plain failed line.
         if (end.status === "failed" && item.apiPassing && turn.origin !== "tidy") {
+          // An unconfirmed worker report retries through its ledger, with the same bound as a failed send.
+          if (turn.reportReceived) {
+            this.finishTurn(turn, "failed", item.error || item.text);
+            return;
+          }
           if (this.retryApiLater(turn)) return;
           this.progress.apiRetriesReset();
           turn.reply = new ReplyText();

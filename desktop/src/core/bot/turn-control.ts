@@ -9,6 +9,7 @@
 // delegate for every name moved here that something outside this class reaches, and an accessor for every field.
 // Not moved (still in `Bot`): `redrawQueued` (the decisions card). `begin` is `launch` here (M7-S60) and stays in `Bot` as its delegate,
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
+import { prepareWorkerReport } from "./worker-report";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
@@ -204,6 +205,11 @@ export class TurnControl {
       this.next();
       return;
     }
+    if (!prepareWorkerReport(turn)) {
+      turn.open = false;
+      this.settle(turn, "stopped");
+      return;
+    }
     this.start(turn);
     if (!turn.tabRequestId) this.delivered(turn);
     this.redrawQueued(turn);
@@ -260,7 +266,7 @@ export class TurnControl {
     if (current && (this.modelSettingsPending || this.folderPending || this.tidying)) { this.enqueue(turn); return turn; }
     // A scoped chart reader belongs to one provider turn. Keep chat sends on either side separate.
     // A workflow finish receipt likewise belongs to its original caller, including during reopen.
-    if (current && (current.chart || turn.chart || current.workflowFinish || turn.tabRequestId || turn.prepareReport)) { this.enqueue(turn); return turn; }
+    if (current && (current.chart || turn.chart || current.workflowFinish || turn.tabRequestId)) { this.enqueue(turn); return turn; }
     if (current && this.canPause(current, turn)) return this.pause(current, turn);
     if (current && this.canSteer(current, turn) && this.steerInto(current, turn)) return current;
     if (current && this.offerInsert(current, turn)) {
@@ -544,7 +550,7 @@ export class TurnControl {
       }
       const waiting = this.dequeue();
       if (!waiting) {
-        this.host.workers.redeliverReports();
+        this.host.workers.claudeWorkerHost?.redeliver();
         this.scheduleIdle();
         return;
       }

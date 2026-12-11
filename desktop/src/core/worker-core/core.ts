@@ -64,6 +64,7 @@ export interface WorkerCoreOptions {
   port: CoordinatorPort;
   /** Reports with an individual return route must keep a turn of their own. */
   canBatchReport?(report: ReportRef): boolean;
+  appReportsUnresolved?(reports: readonly ReportRef[]): void;
   sink: WorkerSink;
   /** The first is the member's own kind (`workerHostKind`); a Codex member adds the component editor. */
   adapters: WorkerAdapter[];
@@ -711,6 +712,7 @@ export class WorkerCore implements WorkerHost {
 
   beginReport(id: string, run: number): boolean { return this.runs.beginReport(id, run); }
   beginReportBatch(report: ReportRef, queued?: ReadonlyMap<string, number>): WorkerReport[] { return this.runs.beginReportBatch(report, queued); }
+  get hasQueuedReport(): boolean { return this.queued.size > 0; }
   releaseQueuedReport({ id, run }: ReportRef): void {
     if (this.records.get(id)?.run === run) this.queued.delete(id);
   }

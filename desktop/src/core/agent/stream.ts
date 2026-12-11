@@ -26,7 +26,7 @@ export type StreamItem =
   /** A new text block started (after a tool call): the next text is a new paragraph. */
   | { kind: "textBlock" }
   /** A whole assistant message's text (used only when no deltas came). */
-  | { kind: "assistantText"; text: string }
+  | { kind: "assistantText"; text: string; apiError?: true }
   | { kind: "toolUse"; id: string; tool: string; title: string; detail: string; parent: string | null; input: Record<string, unknown> }
   /** What a tool call gave back; `parent`: a subagent's call. `launch`: an Agent call's structured result. */
   | { kind: "toolResult"; id: string; output: string; failed: boolean; parent: string | null; launch: Launch | null }
@@ -274,8 +274,9 @@ export function parseLine(line: string): StreamItem[] {
       }
       const text = content.filter((part) => part?.type === "text").map((part) => String(part.text ?? "")).join("");
       // claude's words for an API error that passes are no reply: the app says it its own way (api-retry.ts).
-      if (message.is_api_error_message === true && passingApiError(typeof message.api_error_status === "number" ? message.api_error_status : null, text)) return items;
-      if (text && !parent) items.push({ kind: "assistantText", text });
+      const apiError = message.is_api_error_message === true;
+      if (apiError && passingApiError(typeof message.api_error_status === "number" ? message.api_error_status : null, text)) return items;
+      if (text && !parent) items.push(apiError ? { kind: "assistantText", text, apiError } : { kind: "assistantText", text });
       if (text.trim() && parent) items.push({ kind: "subagentText", parent, text });
       return items;
     }

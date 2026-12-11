@@ -1,4 +1,10 @@
 import { isTabTool } from "../app-tools/tab-tools";
+// The turn and tool half of `CodexSession` (codex.ts): the coordinator's turns (start, learn, complete, next), report delivery,
+// command monitors, the app-managed tools (`managedTool`), worker follow-ups and restart checks, and the items a turn is made of.
+// Moved out of codex.ts as it was (M7-S73). `CodexSession` keeps the state both halves share and the views over its workers;
+// this class reaches them through the bridge block below, one forwarder per name, over `CodexTurnsHost` (the shape
+// `CodexSession` has, so no import cycle). Its own state (the call counter, tool receipts, the pending flag, the report
+// hand-over flag and the next task id) is declared here.
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { CodexRequestTracker } from "../token-speed";
 import { type ClaudeRestartOutcome } from '../claude-restart';
@@ -23,8 +29,8 @@ import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
-import { reportPayload, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
-
+import { codexReportPayload } from "./codex-report";
+import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
   readonly config: CodexConfig;
@@ -109,7 +115,6 @@ export class CodexSessionTurns {
   private turnSettings(params: Record<string, unknown>) { this.host.turnSettings(params); }
   private nextReviewer(params: Record<string, unknown>) { this.host.nextReviewer(params); }
   private closeApprovals(matches: (approval: Approval) => boolean, deny = false) { return this.host.closeApprovals(matches, deny); }
-
   coordinatorReady(thread: string): CodexOutput[] {
     if (this.stopped) return [];
     this.threadId = thread;
@@ -127,7 +132,6 @@ export class CodexSessionTurns {
     out.push(...this.pendingChanged());
     return out;
   }
-
   startTurn(input: Input): CodexOutput[] {
     if (!this.threadId) {
       this.inbox.unshift(input);
@@ -211,7 +215,7 @@ export class CodexSessionTurns {
     out.push(...this.next());
     return out;
   }
-
+  /** What a report turn's fallback keeps of the reports it showed. */
   reportFallback(shown: readonly ReportRef[], reason: string): string {
     return shown.flatMap(ref => {
       const r = this.core.get(ref.id);
@@ -220,7 +224,10 @@ export class CodexSessionTurns {
     }).join("\n\n") || reason;
   }
 
-  /** Each report keeps its own checkpoint and its one reconciliation attempt. */
+  /**
+   * A report turn ended without a decision on one or more reports: completed, cut short, or never started.
+   * Codex has no reconcile tool. Each undecided report gets one more chance, then becomes unresolved.
+   */
   settleReport(shown: readonly ReportRef[] | null, _completed: boolean): CodexOutput[] {
     if (!shown?.length) return [];
     this.settling = true;
@@ -230,13 +237,17 @@ export class CodexSessionTurns {
     return this.take();
   }
 
+  /**
+   * The coordinator end of report delivery (CoordinatorPort, checkpoint policy). When free, the coordinator
+   * takes eligible reports in one turn with the `app_task_result` output. Otherwise they wait in the core.
+   */
   deliver(report: WorkerReport): "taken" | "queued" | "busy" {
     if (this.settling || this.turn || this.stopped || !this.threadId || this.restartCoordinatorPending || this.inbox.length) return "busy";
     const reports = this.core.beginReportBatch(report);
     if (!reports.length) return "busy";
     this.report = reports.map(({ id, run }) => ({ id, run }));
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
-    const payloads = reports.map(each => this.reportPayload(each));
+    const payloads = reports.map(each => codexReportPayload(each, this.core.get(each.id)!));
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], environments: [],
       toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payloads.length === 1 ? payloads[0] : { reports: payloads }, null, 2) },
@@ -244,17 +255,10 @@ export class CodexSessionTurns {
     this.turnSettings(params);
     this.nextReviewer(params);
     const otherTaskIds = reports.slice(1).map(each => each.id);
-    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}) }), this.request("turn/start", params, { kind: "turn" }));
+    const started = this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}) });
+    this.out.push(started, this.request("turn/start", params, { kind: "turn" }));
     this.flushExternal();
     return "queued";
-  }
-
-  private reportPayload(report: WorkerReport) {
-    const r = this.core.get(report.id)!;
-    const turnId = typeof r.engineData.turn === "string" ? r.engineData.turn : null;
-    const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId, reconciliationAttempt: r.report.attempts });
-    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
-    return payload;
   }
 
   private flushExternal() {
@@ -311,9 +315,7 @@ export class CodexSessionTurns {
     return this.item({ kind: "result", ok, text: ok ? text : "", error: ok ? "" : text, subtype: ok ? "success" : "error", how });
   }
 
-  // ------------------------------------------------------------------------------------------
   // Command monitors and routines
-
   private monitorTool(tool: string, args: any): { payload: unknown; success: boolean; out: CodexOutput[] } {
     const command = typeof args.command === "string" ? args.command : null;
     if (tool === "app_monitor_start" && command !== null && command.trim() && Buffer.byteLength(command) <= 16_384 && !command.includes("\0")) {
@@ -782,9 +784,7 @@ export class CodexSessionTurns {
     return this.take();
   }
 
-  // ------------------------------------------------------------------------------------------
   // Items
-
   /** An item of the coordinator's turn done: words it said (commentary is a step, the final answer the reply), or a tool's result. */
   completed(item: any): HeadItem[] {
     if (item?.type === "agentMessage" && typeof item.id === "string") {

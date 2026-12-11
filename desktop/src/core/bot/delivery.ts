@@ -189,14 +189,7 @@ export class BotDelivery {
       turn.briefed = briefed;
     }
     const brief = waking && this.briefing;
-    let report: ReturnType<NonNullable<Turn["prepareReport"]>> = null;
     try {
-      report = turn.prepareReport?.() ?? null;
-      if (turn.prepareReport && !report) {
-        this.finishTurn(turn, "stopped");
-        return;
-      }
-      if (report) turn.words = [turn.words, report.text].filter(Boolean).join("\n\n");
       const words = this.compose(turn, brief, workflowForkGoal(head, turn.userId));
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
@@ -206,15 +199,6 @@ export class BotDelivery {
       const chart = turn.chart === "index" ? undefined : turn.chart;
       const receipt = turn.tabRequestId ? ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId) : null;
       receipt?.beforeSend();
-      if (report) {
-        const dispatch = report;
-        turn.reportReceived = () => dispatch.settle(true);
-        void turn.done.then(() => {
-          if (!turn.reportReceived) return;
-          turn.reportReceived = undefined;
-          dispatch.uncertain();
-        });
-      }
       try {
         head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
       } catch (error) {
@@ -222,15 +206,7 @@ export class BotDelivery {
         catch { this.log("Could not save the ticket's rejected delivery."); }
         throw error;
       }
-    } catch (error) {
-      if (report) {
-        turn.reportReceived = undefined;
-        const rejected = report;
-        queueMicrotask(() => rejected.settle(false));
-      }
-      this.finishTurn(turn, "failed", (error as Error).message);
-      return;
-    }
+    } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();
     const seen = [...(turn.briefed ?? []), ...turn.about, ...(turn.userId ? [turn.userId] : [])];

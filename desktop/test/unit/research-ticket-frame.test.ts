@@ -59,8 +59,10 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(button("送出工單").querySelector("path")?.getAttribute("d")).toBe(chromeIconPaths.arrowUp);
-    expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/4 · 1");
-    expect(root.querySelector(".worker-capacity path")?.getAttribute("d")).toBe(chromeIconPaths.workers);
+    expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/41");
+    expect([...root.querySelectorAll(".worker-capacity path")].map(path => path.getAttribute("d")))
+      .toEqual([chromeIconPaths.workers, chromeIconPaths.queue]);
+    expect(root.querySelector(".worker-capacity")?.getAttribute("aria-label")).toBe("Worker 執行中 4，上限 4，排隊中 1");
     expect(root.querySelector(".ticket-row")?.textContent).toContain("排隊中");
     root.querySelector<HTMLButtonElement>(".ticket-row")!.click();
     await vi.advanceTimersByTimeAsync(0);
@@ -75,7 +77,7 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       rows = [{ ...rows[0]!, steps: [{ step: "1/3", note: "Worker progress" }] }];
       await vi.advanceTimersByTimeAsync(2500);
       expect(root.textContent).toContain("Worker progress");
-      expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/4 · 0");
+      expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/40");
       expect(root.querySelector(".pinned .state")?.textContent).not.toContain("排隊中");
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);

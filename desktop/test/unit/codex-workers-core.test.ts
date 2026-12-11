@@ -502,3 +502,12 @@ it("checks Codex tab tool calls against the caller turn, role and advertised inv
   h.answer(next.id, { turn: { id: "pt1" } });
   refused(invoke("plugin-thread", "pt1", "tab_read"));
 });
+
+it("refuses a stale offer without opening an empty Codex turn", () => {
+  const h = session();
+  const report = { id: "already-consumed", run: 1, engine: "codex", status: "done", text: "Old evidence" } as const;
+  expect(h.s.deliver(report)).toBe("busy");
+  expect(h.take(h.s.take()).method("turn/start")).toBeUndefined();
+  h.coordinatorTurn("Still accepts new work");
+  expect(h.endCoordinator().of("result")).toMatchObject([{ ok: true, text: "ok" }]);
+});

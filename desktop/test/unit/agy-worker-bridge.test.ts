@@ -10,6 +10,7 @@ vi.mock('../../src/core/agent/agy-worker-router',()=>({createAgyWorkerHead:(conf
  const worker={config,handlers,answers:[] as any[],stopped:false,start(){handlers.onItem({kind:'init',sessionId:config.sessionId});},send(){},answer(...args:any[]){this.answers.push(args);},async terminate(){this.stopped=true;return {killed:[],forced:false};}};fixture.workers.push(worker);return worker;
 }}));
 import type { BotToolRunner } from '../../src/core/bot-tools';
+import type { AgyWorkers } from '../../src/core/agent/agy-workers';
 import {AgyAcpHead} from '../../src/core/agent/agy-acp-head';
 const heads:AgyAcpHead[]=[];
 afterEach(async()=>{await Promise.all(heads.splice(0).map(h=>h.terminate()));fixture.workers.length=0;});
@@ -42,6 +43,8 @@ it('connects the agy worker through exact grants and owner-specific cards, then 
 });
 it('delivers every waiting ACP worker report in the same prompt', async () => {
   const h = await setup();
+  const workers: AgyWorkers = Reflect.get(h.head, 'workers');
+  const claim = vi.spyOn(workers, 'beginReportBatch');
   const tasks = [];
   for (const instructions of ['First', 'Second']) {
     const args = { engine: 'agy', instructions };
@@ -55,10 +58,32 @@ it('delivers every waiting ACP worker report in the same prompt', async () => {
   expect(h.prompts).toEqual([]);
   h.acknowledged.available = true;
   await Reflect.get(h.head, 'drain').call(h.head);
+  expect(claim).toHaveBeenCalledTimes(1);
   expect(h.prompts).toHaveLength(1);
   expect(h.prompts[0]).toContain(`task_id="${tasks[0].task_id}"`);
   expect(h.prompts[0]).toContain(`task_id="${tasks[1].task_id}"`);
   expect(h.head.completionDependencies).toEqual([]);
+});
+
+it("clears every active ACP receipt when a digest prompt throws", async () => {
+  const h = await setup();
+  const tasks = [];
+  for (const instructions of ["First", "Second"]) {
+    const args = { engine: "agy", instructions };
+    h.bridge.grant("botling_app_handoff", args);
+    tasks.push(await h.bridge.invoke("app_handoff", args));
+  }
+  const workers: AgyWorkers = Reflect.get(h.head, "workers");
+  const finish = vi.spyOn(workers, "finishReport");
+  const protocol = Reflect.get(h.head, "protocol");
+  protocol.send = async () => { throw new Error("ACP transport failed synchronously"); };
+  for (const worker of fixture.workers) {
+    worker.handlers.onItem({ kind: "result", ok: true, text: "Evidence retained", error: "", subtype: "end_turn" });
+  }
+  await vi.waitFor(() => expect(h.head.completionDependencies.map(d => d.state)).toEqual(["reportQueued", "reportQueued"]));
+  h.acknowledged.available = true;
+  await Reflect.get(h.head, "drain").call(h.head);
+  expect(finish.mock.calls).toEqual(tasks.map(task => [task.task_id, 1, false]));
 });
 
 it('uncertain report reconciliation needs no approval card and never replays the worker task',async()=>{

@@ -215,7 +215,8 @@ function capacityBadge(capacity: TicketWorkerCapacity) {
   badge.title = `Worker 執行中 ${running}，上限 ${slots}，排隊中 ${queued}`;
   badge.setAttribute("role", "img");
   badge.setAttribute("aria-label", badge.title);
-  badge.append(svgIcon("workers"), document.createTextNode(`${running}/${slots} · ${queued}`));
+  badge.append(svgIcon("workers"), document.createTextNode(`${running}/${slots}`),
+    svgIcon("queue"), document.createTextNode(String(queued)));
   return badge;
 }
 

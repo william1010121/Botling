@@ -401,3 +401,78 @@ describe("report digests", () => {
     expect(reports.map(report => report.id)).toEqual([tasks[0]!.task_id, tasks[2]!.task_id]);
   });
 });
+
+it("keeps a digest within the encoded byte budget without truncating the following report", async () => {
+  const { core, adapter, port } = setup();
+  port.answer = "busy";
+  const large = "界".repeat(180_000);
+  const refs = [];
+  for (const instructions of ["First", "Second"]) {
+    const { task_id: id, run } = await core.handoff("claude-process", { instructions });
+    adapter.emit(id, normal(large));
+    refs.push({ id, run });
+  }
+  const first = core.beginReportBatch(refs[0]!);
+  expect(first.map(report => report.id)).toEqual([refs[0]!.id]);
+  expect(core.get(refs[1]!.id)?.report).toMatchObject({ state: "pending", text: large });
+  expect(core.beginReportBatch(refs[1]!)[0]?.text).toBe(large);
+});
+
+it("rejects a persisted pending report that already has an owner or has exhausted its attempts", async () => {
+  const { core, adapter, port, store } = setup();
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  const r = store.get(id);
+  r.owner = { botId: "owner", name: "Next owner", agentId: "foreign" };
+  expect(setup({ store }).core.beginReportBatch({ id, run })).toEqual([]);
+  delete r.owner;
+  r.report.attempts = 2;
+  expect(setup({ store }).core.beginReportBatch({ id, run })).toEqual([]);
+});
+
+it("a receipt can only settle its active report, even if its task is still in the ledger", async () => {
+  const { core, adapter, port, store } = setup();
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  core.beginReportBatch({ id, run });
+  // The persisted dispatch has no active receipt on the reopened core.
+  const reopened = setup({ store }).core;
+  reopened.settleAppReports([{ id, run }], true);
+  expect(reopened.get(id)?.report).toMatchObject({ state: "dispatching", attempts: 0 });
+  // Exercise a stale active marker with overwritten report state as a defensive consistency check.
+  const records: Map<string, WorkerLedgerRecord> = Reflect.get(core, "records");
+  records.get(id)!.report.state = "unresolved";
+  core.settleAppReports([{ id, run }], true);
+  expect(core.get(id)?.report.state).toBe("unresolved");
+});
+
+it("a delayed release from run 1 cannot release an offer for run 2", async () => {
+  const { core, adapter, port } = setup();
+  port.answer = "queued";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "First run" });
+  adapter.emit(id, normal("First evidence"));
+  expect(await core.sendToWorker(id, "Second run")).toEqual({ ok: true, how: "newRun", run: run + 1 });
+  adapter.emit(id, normal("Second evidence"));
+  expect(port.delivered).toHaveLength(2);
+  core.releaseQueuedReport({ id, run });
+  core.redeliver();
+  expect(port.delivered).toHaveLength(2);
+  core.releaseQueuedReport({ id, run: run + 1 });
+  core.redeliver();
+  expect(port.delivered).toHaveLength(3);
+});
+
+it("leaves an interrupted checkpoint delivery for engine reconciliation", async () => {
+  const { core, adapter, port, store } = setup({ port: new FakePort("checkpoint") });
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  core.beginReportBatch({ id, run });
+
+  const reopened = setup({ store, port: new FakePort("checkpoint") });
+  reopened.core.redeliver();
+  expect(reopened.port.delivered).toEqual([]);
+  expect(reopened.core.get(id)?.report).toMatchObject({ state: "dispatching", attempts: 0 });
+});

@@ -154,17 +154,34 @@ export class WorkerLives {
 
   /** The app-message port needs a delivery receipt, with no coordinator checkpoint. */
   settleAppReports(reports: readonly ReportRef[], sent: boolean) {
-    let changed = false;
+    const active: WorkerLedgerRecord[] = [];
     for (const { id, run } of reports) {
       if (this.activeReports.get(id) !== run) continue;
       this.activeReports.delete(id);
       const r = this.records.get(id);
       if (this.closed || !r || r.run !== run || r.report.state !== "dispatching") continue;
-      r.report.state = sent ? "acknowledged" : "pending";
-      if (sent) r.report.attempts += 1;
-      changed = true;
+      active.push(r);
     }
-    if (changed) this.save();
+    this.finishAppAttempts(active, sent);
+  }
+
+  private finishAppAttempts(records: WorkerLedgerRecord[], sent: boolean) {
+    if (!records.length) return;
+    for (const { report } of records) {
+      report.attempts += 1;
+      report.state = sent ? "acknowledged" : report.attempts < 2 ? "pending" : "unresolved";
+    }
+    this.save();
+    const unresolved = records.filter(r => r.report.state === "unresolved").map(({ id, run }) => ({ id, run }));
+    if (unresolved.length) this.options.appReportsUnresolved?.(unresolved);
+  }
+
+  /** A report left in dispatch after stop/restart has used one of its two attempts. */
+  private recoverAppReports() {
+    if (this.closed || this.options.port.ack !== "none") return;
+    const abandoned = [...this.records.values()].filter(r =>
+      this.visible(r) && !r.owner && r.report.state === "dispatching" && this.activeReports.get(r.id) !== r.run);
+    this.finishAppAttempts(abandoned, false);
   }
 
   /**
@@ -217,6 +234,7 @@ export class WorkerLives {
 
   /** Reports that did not reach the coordinator (it was busy, or the app stopped first): handed over again, once each. */
   redeliver(): void {
+    this.recoverAppReports();
     for (const r of this.records.values()) if (this.visible(r) && !this.queued.has(r.id)) this.deliver(r);
   }
 
