@@ -124,7 +124,8 @@ function readFile(path: string, limit: number, checkParent: () => void) {
   } finally { closeSync(fd); }
 }
 
-// A suspended writer still owns its lock. Never steal it solely because its timestamp is old.
+// Allow long pauses of a live writer while bounding how long a reused PID can retain a stale lock.
+const ticketLockStaleMs = 15 * 60_000;
 async function change<T>(folder: string, edit: (book: TicketBook, root: string) => T): Promise<T> {
   const root = projectRoot(folder);
   const bot = join(root, ".bot");
@@ -140,7 +141,7 @@ async function change<T>(folder: string, edit: (book: TicketBook, root: string) 
     if (Buffer.byteLength(text) > storeLimit) throw new Error("tickets.json exceeds the size limit.");
     writeFileAtomic(path, text, checkParent);
     return result;
-  }, { checkDirectory: checkParent, staleMs: Number.POSITIVE_INFINITY, timeoutMs: 1000 });
+  }, { checkDirectory: checkParent, staleMs: ticketLockStaleMs, timeoutMs: 1000 });
 }
 
 function load(path: string, checkParent: () => void): TicketBook {

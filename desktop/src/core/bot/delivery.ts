@@ -197,8 +197,15 @@ export class BotDelivery {
       if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) throw new Error(WORKFLOW_RECOVERY_PAUSED);
       this.options.workflowStartClaim?.(this.host, turn.userId);
       const chart = turn.chart === "index" ? undefined : turn.chart;
-      if (turn.tabRequestId) ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId).beforeSend();
-      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
+      const receipt = turn.tabRequestId ? ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId) : null;
+      receipt?.beforeSend();
+      try {
+        head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
+      } catch (error) {
+        try { receipt?.sendRejected(); }
+        catch { this.log("Could not save the ticket's rejected delivery."); }
+        throw error;
+      }
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();

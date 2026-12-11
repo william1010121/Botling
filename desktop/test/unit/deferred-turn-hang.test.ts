@@ -27,6 +27,8 @@ const fixture=vi.hoisted(()=>{
 });
 vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<Record<string,unknown>>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } }}; });
 import {Bot} from '../../src/core/bot';
+import { ticketDelivery } from '../../src/core/bot/ticket-delivery';
+import { takeHandover, writeHandover } from '../../src/core/hot-swap';
 import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
 import {tempDir,until} from '../helpers';
@@ -157,4 +159,71 @@ it("keeps a hidden research judgement user-authored when it is queued and when a
  await until(() => fixture.heads[1]?.sent.length === 1);
  expect(restarted.turn).toMatchObject({ origin: "user", userId: null, tabRequestId: requestId });
  expect(fixture.heads[1].sent[0]?.text).toContain("\n\n走 A");
+});
+
+it("validates the swap handover ticket ID and restores the user turn and its delivery receipt", async () => {
+  const handoverFolder = tempDir("ticket-handover");
+  const requestId = "B0000000-0000-4000-8000-000000000005";
+  const { b } = make();
+  writeHandover(handoverFolder, [{
+    botId: b.id, engine: "claude", sessionId: null, continue: false, queued: [
+      { words: "走 A", origin: "user", userId: null, tabRequestId: requestId },
+      { words: "Invalid ticket", origin: "user", userId: null, tabRequestId: "../invalid" },
+    ],
+  }]);
+  const handover = takeHandover(handoverFolder)!;
+  expect(handover.entries[0]?.queued).toEqual([
+    { words: "走 A", origin: "user", userId: null, tabRequestId: requestId },
+    { words: "Invalid ticket", origin: "user", userId: null },
+  ]);
+
+  b.adoptSwap([{ ...handover.entries[0]!, queued: handover.entries[0]!.queued.slice(0, 1) }]);
+  expect(b.turn).toMatchObject({ origin: "user", userId: null, tabRequestId: requestId });
+  await until(() => fixture.heads[0]?.sent.length === 1);
+  const head = fixture.heads[0];
+  expect(head.sent[0]?.text).toContain("走 A");
+  head.item(fakeItem({ kind: "command", id: head.sent[0]!.id, state: "started" }));
+  expect(ticketDelivery(b.profile.storeDir, requestId).read()).toBe("sent");
+});
+
+it("queues a hidden ticket behind a live chat turn even when ordinary user words can steer it", async () => {
+  const { b } = make();
+  b.send("Current question");
+  await until(() => fixture.heads[0]?.sent.length === 1);
+  const head = fixture.heads[0];
+  head.item(fakeItem({ kind: "command", id: head.sent[0]!.id.toLowerCase(), state: "started" }));
+  const current = b.turn;
+  const context = { text: "Review T-01", requestId: "B0000000-0000-4000-8000-000000000006" };
+
+  expect(b.group.deliverTicket("走 B", context, false)).toBe("sending");
+  expect(b.turn).toBe(current);
+  expect(b.queue).toMatchObject([{ origin: "user", userId: null, tabRequestId: context.requestId }]);
+  expect(head.sent).toHaveLength(1);
+  head.item(fakeItem({ kind: "result", ok: true, text: "First answer", subtype: "end_turn" }));
+  await until(() => head.sent.length === 2);
+  expect(head.sent[1]?.text).toContain("走 B");
+  expect(b.turn?.id).not.toBe(current?.id);
+});
+
+it("lets the user retry a ticket when the engine rejects the send synchronously", async () => {
+  const { b } = make();
+  b.send("Warm the engine");
+  await until(() => fixture.heads[0]?.sent.length === 1);
+  const head = fixture.heads[0];
+  head.item(fakeItem({ kind: "result", ok: true, text: "Ready", subtype: "end_turn" }));
+  await until(() => b.turn === null);
+  const send = vi.spyOn(head, "send").mockImplementationOnce(() => { throw new Error("Input was closed"); });
+  const context = { text: "Review T-01", requestId: "B0000000-0000-4000-8000-000000000007" };
+  const receipt = ticketDelivery(b.profile.storeDir, context.requestId);
+  expect(b.group.deliverTicket("走 C", context, false)).toBe("sending");
+  await until(() => b.turn === null);
+  expect(receipt.read()).toBe("failed");
+  expect(b.group.deliverTicket("走 C", context, false)).toBe("failed");
+
+  expect(b.group.deliverTicket("走 C", context, true)).toBe("sending");
+  await until(() => head.sent.length === 2);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(head.sent[1]?.text).toContain("走 C");
+  head.item(fakeItem({ kind: "command", id: head.sent[1]!.id, state: "started" }));
+  expect(receipt.read()).toBe("sent");
 });

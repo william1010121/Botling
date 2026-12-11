@@ -198,6 +198,16 @@ it("a CLI writer clears a dead process's ticket lock", async () => {
   expect(existsSync(lock)).toBe(false);
 });
 
+it("clears an expired ticket lock even when its PID has been reused", async () => {
+  const folder = tempDir("ticket-reused-pid");
+  await createTicket(folder, ticket());
+  const lock = join(folder, ".bot", "tickets.json.lock");
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, boot: "previous-process", at: Date.now() - 16 * 60_000 }));
+
+  await expect(createTicket(folder, ticket("After reboot"))).resolves.toMatchObject({ id: "T-02" });
+  expect(existsSync(lock)).toBe(false);
+});
+
 it("classifies from project keywords and persists a user's topic change", async () => {
   const folder = tempDir("ticket-topics");
   const uncategorized = await createTicket(folder, ticket());

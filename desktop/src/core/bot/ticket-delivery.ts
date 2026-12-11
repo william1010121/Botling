@@ -21,9 +21,12 @@ export function ticketDelivery(storeDir: string, id: string) {
       if (status === "sent" || status === "uncertain") throw new Error("This ticket already reached the dispatch boundary.");
       file.write("uncertain");
     }),
-    onDelivery: (delivered: boolean) => {
+    sendRejected: () => withFileLock(path, () => {
+      if (file.read() === "uncertain") file.write("failed");
+    }),
+    onDelivery: (delivered: boolean) => withFileLock(path, () => {
       if (delivered) file.write("sent");
       else if (file.read() === null) file.write("failed");
-    },
+    }),
   };
 }

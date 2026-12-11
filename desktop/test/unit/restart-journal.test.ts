@@ -139,3 +139,28 @@ it('a paused entry names the messages that waited behind it, which nothing sends
  expect(text).toContain('- your message "Web page readers 這一個處理到哪裡了。"');
  expect(restartPausedNotice(entry('bot'),'why')).toBe('Restart continuation paused (claude, bot): why');
 });
+
+it.each([
+  { origin: "app", userId: null, tabRequestId: "B0000000-0000-4000-8000-000000000005" },
+  { origin: "user", userId: "chat-message", tabRequestId: "B0000000-0000-4000-8000-000000000005" },
+  { origin: "user", userId: null, tabRequestId: "../invalid" },
+])("rejects an invalid queued research ticket in the restart journal ($origin, $userId, $tabRequestId)", fields => {
+  const dir = tempDir("restart-invalid-ticket");
+  const journal = new RestartJournal(dir);
+  journal.prepare([{ ...entry("bot"), queued: [{
+    words: "走 A", origin: "user", userId: null, tabRequestId: "B0000000-0000-4000-8000-000000000005",
+    turnId: "turn", messageId: "message", handoffId: null, conducted: false,
+  }] }]);
+  journal.ready();
+  const path = join(dir, RESTART_FILE);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  Object.assign(saved.entries[0].queued[0], fields);
+  const corrupted = JSON.stringify(saved);
+  writeFileSync(path, corrupted);
+
+  const deliver = vi.fn(), notice = vi.fn();
+  expect(() => new RestartJournal(dir).recover(deliver, notice)).toThrow(/unreadable/);
+  expect(deliver).not.toHaveBeenCalled();
+  expect(notice).not.toHaveBeenCalled();
+  expect(readFileSync(path, "utf8")).toBe(corrupted);
+});
