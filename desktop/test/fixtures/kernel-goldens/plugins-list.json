@@ -499,6 +499,28 @@
       "panels": []
     },
     {
+      "name": "botling.tickets",
+      "title": "研究工單",
+      "version": "1.0.0",
+      "description": "Project research tickets, worker progress, and offline HTML reports.",
+      "enabled": true,
+      "failure": null,
+      "hostState": "starting",
+      "installedFrom": null,
+      "builtIn": true,
+      "permissions": [
+        "bots",
+        "files"
+      ],
+      "parts": [
+        "web",
+        "host"
+      ],
+      "settings": [],
+      "commands": [],
+      "panels": []
+    },
+    {
       "name": "botling.usage",
       "title": "Usage",
       "version": "1.0.0",
@@ -805,6 +827,14 @@
       "title": "Note",
       "icon": "note.text",
       "forRole": "any"
+    },
+    {
+      "plugin": "botling.tickets",
+      "id": "botling.tickets.tab",
+      "title": "研究工單",
+      "icon": "list.bullet.rectangle",
+      "forRole": "project",
+      "chat": "float"
     },
     {
       "plugin": "botling.whiteboard",

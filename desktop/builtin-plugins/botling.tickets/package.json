@@ -1,0 +1,21 @@
+{
+  "name": "botling.tickets",
+  "displayName": "研究工單",
+  "version": "1.0.0",
+  "description": "Project research tickets, worker progress, and offline HTML reports.",
+  "license": "GPL-3.0-or-later",
+  "publisher": "Botling",
+  "engines": { "ccb": "^2.7.0" },
+  "ccb": {
+    "kernel": 1,
+    "permissions": ["bots", "files"],
+    "host": "dist/host.mjs",
+    "web": "dist/web.js",
+    "contributes": {
+      "views": [
+        { "id": "botling.tickets.tab", "title": "研究工單", "icon": "list.bullet.rectangle", "where": "mainTab", "forRole": "project", "chat": "float" }
+      ],
+      "skills": "skills"
+    }
+  }
+}

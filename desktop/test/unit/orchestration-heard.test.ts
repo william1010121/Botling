@@ -317,6 +317,15 @@ describe("F6 in the real core: a message from a plugin that is not shipped carri
     expect(from()).toBe("written");
   });
 
+  it("refuses hidden tab sends from installed plugins or without the user's role", async () => {
+    const t = realCore();
+    const args = { bot: "main", text: "走 A", tabContext: "tab", as: "user" };
+    await expect(t.ask("bots.send", { ...args, plugin: "plain" })).rejects.toThrow(/Only shipped plugins/);
+    await expect(t.ask("bots.send", { ...args, plugin: "shipped", as: "plugin" })).rejects.toThrow(/Only shipped plugins/);
+    await expect(t.ask("bots.send", { ...args, plugin: "shipped", tabContext: "" })).rejects.toThrow();
+    expect(t.sent).not.toHaveBeenCalled();
+  });
+
   it("a turn that stems from a plugin cannot start a worker without the grant; a turn nobody's plugin made starts as before", async () => {
     const t = realCore();
     const free = t.admit("claude-process", { instructions: "mine" });

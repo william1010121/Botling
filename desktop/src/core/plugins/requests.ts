@@ -125,7 +125,12 @@ export async function requested(this: RequestHost, method: string, params: unkno
     case "bots.send": {
       const { plugin, data } = this.asked(SendParams, params);
       if (data.as === "user") this.needs(plugin, "bots", "Sending as the user");
-      return world.send(data.bot, data.text, data.as === "user" ? null : title(plugin.manifest), this.heardFrom(plugin.manifest.name));
+      const from = this.heardFrom(plugin.manifest.name);
+      if (data.tabContext !== undefined) {
+        if (data.as !== "user" || from) throw new Error("Only shipped plugins may send a user message from a tab without a chat line.");
+        return world.send(data.bot, data.text, null, undefined, data.tabContext);
+      }
+      return world.send(data.bot, data.text, data.as === "user" ? null : title(plugin.manifest), from);
     }
     case "bots.wake": {
       const { plugin, data } = this.asked(WakeParams, params);

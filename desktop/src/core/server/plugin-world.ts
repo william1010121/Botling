@@ -85,10 +85,10 @@ export class CorePluginWorld {
       ...(options.pluginAsks ? { pluginAsks: options.pluginAsks } : {}),
       world: {
         bots: () => this.host.order.filter((id) => !this.host.isSubBot(id)).map((id) => this.host.botInfo(this.host.bots.get(id)!)),
-        send: (botId, text, via, from) => {
+        send: (botId, text, via, from, tabContext) => {
           const bot = this.host.pluginBot(botId);
           if (!bot) throw new Error("No such bot.");
-          return { messageId: bot.send(text, { ...(via ? { via } : {}), ...(from ? { from } : {}) }).messageId };
+          return { messageId: bot.send(text, { ...(via ? { via } : {}), ...(from ? { from } : {}), tabContext }).messageId };
         },
         interrupt: async (botId) => {
           const bot = this.host.pluginBot(botId);

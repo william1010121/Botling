@@ -13,6 +13,7 @@
 // Shared by the tests and the renderer-free core.
 
 import { NOTE_PLUGIN } from "../../contract/note-shapes";
+import { TICKETS_PLUGIN } from "./catalog";
 
 export const BOARD_PLUGIN = "botling.board";
 export const CARDS_PLUGIN = "botling.cards";
@@ -160,6 +161,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   [TERMINAL_PLUGIN]: [
     "api.bots.folder",
   ],
+  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.bots.send"],
   "botling.usage": [
     "api.usage.view",
   ],

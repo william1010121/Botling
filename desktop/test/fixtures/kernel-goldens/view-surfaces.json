@@ -8,6 +8,14 @@
       "forRole": "any"
     },
     {
+      "plugin": "botling.tickets",
+      "id": "botling.tickets.tab",
+      "title": "研究工單",
+      "icon": "list.bullet.rectangle",
+      "forRole": "project",
+      "chat": "float"
+    },
+    {
       "plugin": "botling.whiteboard",
       "id": "botling.whiteboard",
       "title": "Whiteboard",

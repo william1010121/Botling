@@ -12,7 +12,10 @@ const NotifyMore = z.object({
   level: z.enum(["info", "warn", "error"]).optional(),
   actions: z.array(z.object({ title: str(200).min(1), command: str(200).min(1) })).max(5).optional(),
 });
-const SendParams = z.object({ plugin: str(214), bot: str(64), text: z.string().min(1).max(100_000), as: z.enum(["plugin", "user"]).default("plugin") });
+const SendParams = z.object({
+  plugin: str(214), bot: str(64), text: z.string().min(1).max(100_000),
+  as: z.enum(["plugin", "user"]).default("plugin"), tabContext: z.string().trim().min(1).max(16_000).optional(),
+});
 const BotParams = z.object({ plugin: str(214), bot: str(64) });
 const NoteWriteParams = BotParams.extend({ text: z.string().max(NOTE_MAX), base: z.number().finite().optional() });
 const NoteAssetParams = z.union([

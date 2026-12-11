@@ -8,7 +8,7 @@
 // Lock: `<file>.lock` created with O_EXCL holding {pid, boot, at}. A lock whose holder process is
 // gone is stale and is broken. A lock held longer than `staleMs` by a live pid is also broken,
 // since no transaction here takes that long; pids can be reused, so `boot` identifies the run.
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ignore } from "../error-text";
@@ -27,15 +27,22 @@ function sleepSync(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export function writeFileAtomic(file: string, text: string): void {
+/** The optional check verifies a caller's directory identity before staging and replacing. */
+export function writeFileAtomic(file: string, text: string, checkDirectory?: () => void): void {
   const dir = dirname(file);
-  mkdirSync(dir, { recursive: true });
+  if (checkDirectory) checkDirectory();
+  else mkdirSync(dir, { recursive: true });
   const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
       writeSync(fd, text);
       fsyncSync(fd);
+      if (checkDirectory) {
+        checkDirectory();
+        const opened = fstatSync(fd), named = lstatSync(temp);
+        if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error("Atomic staging file changed.");
+      }
     } catch (error) {
       try { closeSync(fd); } catch (closeError) { ignore("atomic-write: close after failure", closeError); }
       throw error;

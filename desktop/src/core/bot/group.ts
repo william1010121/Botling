@@ -25,6 +25,7 @@ interface SendOptions {
   replyTo?: string;
   to?: AnswerTarget;
   appNote?: string;
+  tabContext?: string;
   chart?: ChartTurn;
   decisionOwner?: Engine;
   files?: string[];
@@ -132,7 +133,7 @@ export class BotGroup {
    */
   send(text: string, options: SendOptions = {}): ResultOf<"chat.send"> {
     if (this.options.primary) return this.options.primary.send(text, options);
-    const { replyTo, to, appNote, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
+    const { replyTo, to, appNote, tabContext, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
     this.refuseIfClosed();
     const words = text.trim();
     if (!words && !files?.length) throw new ContractError("bad_request", "Nothing to send.");
@@ -143,6 +144,13 @@ export class BotGroup {
     if (!words && !kept.length) throw new ContractError("bad_request", "The files could not be read.");
     if (!from) this.options.workflowResume?.(this.host);
     const two = hasTwo(this.headsSettings);
+    if (tabContext !== undefined) {
+      const head = resolvePrimary(this.headsSettings, this.appPrimary());
+      const turn = this.deliverTo(head, `${tabContext}
+
+${words}`, null, { origin: "user" });
+      return { messageId: turn.messageId, turnId: turn.id };
+    }
     const { record: made, target, quoted } = this.userRecord(ids?.userId ?? newId(), words, toSwiftDate(), { replyTo, to: decisionOwner ?? to, via });
     if (kept.length) made.attachments = kept.map((file) => ({ url: file.url, kind: file.kind }));
     // Botling 3's server put the line in the chat already, with its intent (`presetUserLine`): it is that line, brought

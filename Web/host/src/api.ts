@@ -79,7 +79,10 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     bots: {
       list: async () => (await ask("bots.list")) as BotInfo[],
       folder: async (botId) => (await ask("bots.folder", { bot: botId })) as string | null,
-      send: (botId, text, opts = {}) => quiet(ask("bots.send", { bot: botId, text, as: opts.as === "user" ? "user" : "plugin" }) as Promise<{ messageId: string }>),
+      send: (botId, text, opts = {}) => quiet(ask("bots.send", {
+        bot: botId, text, as: opts.as === "user" ? "user" : "plugin",
+        ...(opts.tabContext === undefined ? {} : { tabContext: opts.tabContext }),
+      }) as Promise<{ messageId: string }>),
       wake: async (botId, prompt) => { await ask("bots.wake", { bot: botId, ...(prompt === undefined ? {} : { prompt }) }); },
       interrupt: async (botId) => { await ask("bots.interrupt", { bot: botId }); },
       create: async (bot) => (await ask("bots.create", { name: bot?.name, job: bot?.job, avatar: bot?.avatar, parent: bot?.parent, instructions: bot?.instructions, delegation: bot?.delegation })) as BotInfo,

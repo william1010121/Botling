@@ -17,6 +17,13 @@
     "settings": {}
   },
   {
+    "name": "botling.tickets",
+    "id": "botling.tickets.tab",
+    "title": "研究工單",
+    "source": "<source of botling.tickets>",
+    "settings": {}
+  },
+  {
     "name": "botling.whiteboard",
     "id": "botling.whiteboard",
     "title": "Whiteboard",

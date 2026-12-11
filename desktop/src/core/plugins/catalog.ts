@@ -19,6 +19,7 @@ import { compareVersions } from "./versions";
 
 /** The catalog Botling trusts by default. */
 export const OFFICIAL = { owner: "william1010121", repo: "botling-plugins", ref: "main" } as const;
+export const TICKETS_PLUGIN = "botling.tickets";
 export const OFFICIAL_INDEX_URL = `https://raw.githubusercontent.com/${OFFICIAL.owner}/${OFFICIAL.repo}/${OFFICIAL.ref}/index.json`;
 /** These former shipped names may enter as ordinary library plugins from the official catalog. */
 const migratedNames = new Set([
