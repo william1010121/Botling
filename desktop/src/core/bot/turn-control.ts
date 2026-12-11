@@ -246,6 +246,7 @@ export class TurnControl {
 
   routeTurn(turn: Turn): Turn {
     this.requireEngineRoute(this.engine, this.owner.engine);
+    // Worker report offers rely on deliverWorkerReport's idle pre-check.
     const current = this.turn;
     // The core is being swapped (hot-swap.ts): nothing new begins; it waits and is handed over.
     if (this.swapHold) { this.enqueue(turn); return turn; }

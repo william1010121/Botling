@@ -19,7 +19,7 @@ export function deliverWorkerReport(host: ReportHost, core: WorkerCore, ref: Rep
       if (!reports.length) return null;
       return {
         text: reports.slice(1).map(report => reportTag(report, "none")).join("\n\n"),
-        settle: sent => core.settleAppReports(reports, sent),
+        settle: (sent, retryDelayMs) => core.settleAppReports(reports, sent, retryDelayMs),
       };
     },
   });
@@ -42,7 +42,7 @@ export function prepareWorkerReport(turn: Turn): boolean {
   void turn.done.then(() => {
     if (!turn.reportReceived) return;
     turn.reportReceived = undefined;
-    dispatch.settle(false);
+    dispatch.settle(false, turn.reportRetryDelayMs);
   });
   return true;
 }

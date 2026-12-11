@@ -234,9 +234,9 @@ it("lets the user retry a ticket when the engine rejects the send synchronously"
 const reportId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 function reportBot(options: {
   count?: number; state?: "pending" | "dispatching"; attempts?: number; damagedChat?: boolean;
-  deferTurn?: DeferredTurnHandler;
+  deferTurn?: DeferredTurnHandler; callInFollowUpMissed?: BotOptions["callInFollowUpMissed"];
 } = {}) {
-  const { b, events } = make(options.deferTurn ? { deferTurn: options.deferTurn } : {}, dir => {
+  const { b, events } = make({ deferTurn: options.deferTurn, callInFollowUpMissed: options.callInFollowUpMissed }, dir => {
     if (options.damagedChat) writeFileSync(join(dir, "chat.json"), "{}");
     new WorkerLedger(join(dir, "worker-ledger.json")).save(Array.from({ length: options.count ?? 1 }, (_, index) => ({
       v: 3, id: reportId(index + 1), engine: "claude", adapter: "claude-process", name: "Research", instructions: "Check the baseline.",
@@ -287,23 +287,40 @@ it("retries an unconfirmed report after the user stops it, even if the command b
   expect(h.record()).toMatchObject({ state: "acknowledged", attempts: 2 });
 });
 
-it("counts a pre-reply API failure, retries once, then surfaces the retained evidence", async () => {
-  const h = reportBot();
-  h.workers.redeliver();
-  const head = fixture.heads[0]!;
-  const failedTurnId = h.b.turn!.id;
-  head.item(apiError());
-  await settle();
-  expect(finished(h.events, failedTurnId)).toMatchObject({ status: "failed" });
-  expect(head.sent).toHaveLength(2);
-  expect(h.record()).toMatchObject({ state: "dispatching", attempts: 1 });
-  head.item(fakeItem({ kind: "assistantText", text: "API error: permission denied", apiError: true }));
-  expect(h.record()).toMatchObject({ state: "dispatching", attempts: 1 });
-  head.item(fakeItem({ kind: "result", ok: false, error: "API error: permission denied", text: "", subtype: "error" }));
-  await settle();
-  expect(h.record()).toMatchObject({ state: "unresolved", attempts: 2, text: "Evidence 1" });
-  expect(h.b.records.filter(row => row.role === "notice").map(row => row.text)).toContainEqual(expect.stringContaining(reportId(1)));
-  expect(head.sent).toHaveLength(2);
+it("backs off an API failure before retrying the report once and notifying its caller", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubEnv("BOTLING_API_RETRY_MS", "1000");
+  try {
+    const missed = vi.fn();
+    const h = reportBot({ callInFollowUpMissed: missed });
+    h.b.workers.callInWork.link(reportId(1), "caller", "Review", undefined, 1);
+    h.workers.redeliver();
+    const head = fixture.heads[0]!;
+    const failedTurnId = h.b.turn!.id;
+    head.item(apiError());
+    await settle();
+    expect(finished(h.events, failedTurnId)).toMatchObject({ status: "failed" });
+    expect(h.record()).toMatchObject({ state: "pending", attempts: 1 });
+    await vi.advanceTimersByTimeAsync(999);
+    h.workers.redeliver();
+    expect(head.sent).toHaveLength(1);
+    expect(missed).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(head.sent).toHaveLength(2);
+    expect(h.record()).toMatchObject({ state: "dispatching", attempts: 1 });
+    head.item(fakeItem({ kind: "assistantText", text: "API error: permission denied", apiError: true }));
+    expect(h.record()).toMatchObject({ state: "dispatching", attempts: 1 });
+    head.item(fakeItem({ kind: "result", ok: false, error: "API error: permission denied", text: "", subtype: "error" }));
+    await settle();
+    expect(h.record()).toMatchObject({ state: "unresolved", attempts: 2, text: "Evidence 1" });
+    expect(h.b.records.filter(row => row.role === "notice").map(row => row.text)).toContainEqual(expect.stringContaining(reportId(1)));
+    expect(missed).toHaveBeenCalledExactlyOnceWith("caller", "Review", expect.stringContaining("worker report delivery failed twice"), undefined);
+    expect(head.sent).toHaveLength(2);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
 });
 
 it.each(["head startup", "head send"])("bounds attempts when %s rejects synchronously", async where => {

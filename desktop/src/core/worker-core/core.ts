@@ -429,6 +429,7 @@ export class WorkerCore implements WorkerHost {
     if (this.closed) return this.closing;
     const by = this.options.closeReason?.() ?? "quit";
     this.closingBy = by;
+    this.runs.clearReportRetry();
     for (const r of this.records.values()) {
       if (r.status !== "running") continue;
       if (by === "restart") {
@@ -714,9 +715,12 @@ export class WorkerCore implements WorkerHost {
   beginReportBatch(report: ReportRef, queued?: ReadonlyMap<string, number>): WorkerReport[] { return this.runs.beginReportBatch(report, queued); }
   get hasQueuedReport(): boolean { return this.queued.size > 0; }
   releaseQueuedReport({ id, run }: ReportRef): void {
-    if (this.records.get(id)?.run === run) this.queued.delete(id);
+    const record = this.records.get(id);
+    if (!record || record.run === run) this.queued.delete(id);
   }
-  settleAppReports(reports: readonly ReportRef[], sent: boolean): void { this.runs.settleAppReports(reports, sent); }
+  settleAppReports(reports: readonly ReportRef[], sent: boolean, retryDelayMs?: number): void {
+    this.runs.settleAppReports(reports, sent, retryDelayMs);
+  }
   finishReport(id: string, run: number, completed: boolean): void { this.runs.finishReport(id, run, completed); }
   retryUncertain(id: string, run: number): boolean { return this.runs.retryUncertain(id, run); }
   redeliver(): void { this.runs.redeliver(); }

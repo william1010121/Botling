@@ -21,7 +21,7 @@ import type { Bot, Status } from "../bot";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
-import { CallInWorkBook, type CallInRelay } from "../call-in-work";
+import { CallInWorkBook, type CallInRelay, type TurnEnd } from "../call-in-work";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
 import { ENGINES, isEngine, type Engine } from "../heads";
@@ -273,7 +273,13 @@ export class BotWorkers {
       // M7-O05: the plugin the turn under way stems from (fixed when that turn was made), not the bot's last heard one.
       pluginTurn: () => !!this.turn?.plugin,
       canBatchReport: ({ id, run }) => !this.managedTaskHandoffs.has(id) && !this.callInWork.relay(id, "report", run),
-      appReportsUnresolved: reports => this.owner.notice(`Worker report delivery failed twice. Evidence is retained for task ${reports.map(report => report.id).join(", ")}.`),
+      appReportsUnresolved: reports => {
+        this.owner.notice(`Worker report delivery failed twice. Evidence is retained for task ${reports.map(report => report.id).join(", ")}.`);
+        for (const { id, run } of reports) {
+          const relay = this.callInWork.relay(id, "report", run);
+          if (relay) this.sendCallInFollowUp(relay, { status: "failed", visible: false, error: "worker report delivery failed twice" }, null);
+        }
+      },
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
@@ -495,7 +501,11 @@ export class BotWorkers {
   relayFollowUp(turn: Turn, status: Status, record: ChatRecord | null, error?: string) {
     const relay = turn.relayTo;
     if (!relay || turn.reportReceived) return;
-    const told = this.callInWork.followUp(relay, { status: status === "done" ? "done" : status === "stopped" ? "stopped" : "failed", visible: !!record, error: error ?? null });
+    this.sendCallInFollowUp(relay, { status: status === "done" ? "done" : status === "stopped" ? "stopped" : "failed", visible: !!record, error }, record);
+  }
+
+  private sendCallInFollowUp(relay: CallInRelay, end: TurnEnd, record: ChatRecord | null) {
+    const told = this.callInWork.followUp(relay, end);
     if (!told) return;
     if (told.kind === "reply" && record) this.owner.options.callInFollowUp?.(relay.caller, relay.asked, record, relay.by);
     else if (told.kind === "noReply") this.owner.options.callInFollowUpMissed?.(relay.caller, relay.asked, told.why, relay.by);

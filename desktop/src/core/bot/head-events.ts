@@ -403,8 +403,9 @@ export class HeadEvents {
         // An API error that passes (a Cloudflare block, an overload): the turn is tried again in the same session after a
         // wait, with a short line instead of claude's words; once every try failed, one plain failed line.
         if (end.status === "failed" && item.apiPassing && turn.origin !== "tidy") {
-          // An unconfirmed worker report retries through its ledger, with the same bound as a failed send.
+          // An unconfirmed report retries through its ledger after the initial API backoff.
           if (turn.reportReceived) {
+            turn.reportRetryDelayMs = apiRetryDelays()[0];
             this.finishTurn(turn, "failed", item.error || item.text);
             return;
           }

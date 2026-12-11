@@ -81,6 +81,7 @@ export class WorkerLives {
   activeReports = new Map<string, number>();
   /** The synchronous port can call back into the core before returning its disposition. */
   private readonly delivering = new Set<WorkerLedgerRecord["report"]>();
+  private reportRetryTimer: NodeJS.Timeout | null = null;
 
   constructor(private host: LivesHost) {}
 
@@ -102,7 +103,7 @@ export class WorkerLives {
   /** The report still belongs to this coordinator and run at the point of dispatch. */
   private pendingReport(ref: ReportRef): WorkerLedgerRecord | undefined {
     const r = this.records.get(ref.id);
-    if (this.closed || !this.visible(r) || r.owner || r.run !== ref.run || r.report.state !== "pending"
+    if (this.closed || this.reportRetryTimer || !this.visible(r) || r.owner || r.run !== ref.run || r.report.state !== "pending"
       || r.status === "running" || r.cleanup === "pending" || r.report.attempts >= 2) return;
     return r;
   }
@@ -153,7 +154,7 @@ export class WorkerLives {
   }
 
   /** The app-message port needs a delivery receipt, with no coordinator checkpoint. */
-  settleAppReports(reports: readonly ReportRef[], sent: boolean) {
+  settleAppReports(reports: readonly ReportRef[], sent: boolean, retryDelayMs = 0) {
     const active: WorkerLedgerRecord[] = [];
     for (const { id, run } of reports) {
       if (this.activeReports.get(id) !== run) continue;
@@ -162,18 +163,30 @@ export class WorkerLives {
       if (this.closed || !r || r.run !== run || r.report.state !== "dispatching") continue;
       active.push(r);
     }
-    this.finishAppAttempts(active, sent);
+    this.finishAppAttempts(active, sent, retryDelayMs);
   }
 
-  private finishAppAttempts(records: WorkerLedgerRecord[], sent: boolean) {
+  private finishAppAttempts(records: WorkerLedgerRecord[], sent: boolean, retryDelayMs = 0) {
     if (!records.length) return;
     for (const { report } of records) {
       report.attempts += 1;
       report.state = sent ? "acknowledged" : report.attempts < 2 ? "pending" : "unresolved";
     }
+    if (retryDelayMs > 0 && records.some(r => r.report.state === "pending")) {
+      this.clearReportRetry();
+      this.reportRetryTimer = setTimeout(() => {
+        this.reportRetryTimer = null;
+        this.redeliver();
+      }, retryDelayMs).unref();
+    }
     this.save();
     const unresolved = records.filter(r => r.report.state === "unresolved").map(({ id, run }) => ({ id, run }));
     if (unresolved.length) this.options.appReportsUnresolved?.(unresolved);
+  }
+
+  clearReportRetry() {
+    if (this.reportRetryTimer) clearTimeout(this.reportRetryTimer);
+    this.reportRetryTimer = null;
   }
 
   /** A report left in dispatch after stop/restart has used one of its two attempts. */
@@ -470,6 +483,7 @@ export class WorkerLives {
       this.emit(ownedWorkerReport({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(report.status), report: report.text }));
       return;
     }
+    if (this.reportRetryTimer) return;
     const attempts = disposition.attempts;
     this.delivering.add(disposition);
     try {
