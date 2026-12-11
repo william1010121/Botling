@@ -291,8 +291,10 @@ it("counts a pre-reply API failure, retries once, then surfaces the retained evi
   const h = reportBot();
   h.workers.redeliver();
   const head = fixture.heads[0]!;
+  const failedTurnId = h.b.turn!.id;
   head.item(apiError());
   await settle();
+  expect(finished(h.events, failedTurnId)).toMatchObject({ status: "failed" });
   expect(head.sent).toHaveLength(2);
   expect(h.record()).toMatchObject({ state: "dispatching", attempts: 1 });
   head.item(fakeItem({ kind: "assistantText", text: "API error: permission denied", apiError: true }));
@@ -395,4 +397,23 @@ it("settles a stale offer before emitting a turn or sending an empty prompt", as
   await expect(result.done).resolves.toBe("stopped");
   expect(h.events.filter(event => event.type === "turn.started")).toEqual([]);
   expect(fixture.heads).toHaveLength(0);
+});
+
+it("drains another report when a stale deferred offer finishes without starting", async () => {
+  const held: DeferredTurn[] = [];
+  const h = reportBot({ count: 2, deferTurn: turn => held.length === 0 && !!held.push(turn) });
+  h.workers.redeliver();
+  const first = { id: reportId(1), run: 1 };
+  expect(h.workers.core.beginReport(first.id, first.run)).toBe(true);
+  h.workers.core.settleAppReports([first], true);
+
+  const stale = held[0]!;
+  await expect(stale.release().done).resolves.toBe("stopped");
+  await settle();
+  expect(h.events.filter(event => event.type === "turn.started").map(event => event.turnId)).not.toContain(stale.turnId);
+  const head = fixture.heads[0]!;
+  expect(head.sent).toHaveLength(1);
+  expect(head.sent[0]!.text).toContain(reportId(2));
+  head.item(okReply());
+  expect(h.workers.core.get(reportId(2))?.report.state).toBe("acknowledged");
 });
