@@ -9,7 +9,9 @@ import type { RunStatus } from "./classify";
 /** How a coordinator settles a report: "none" (taken = done with it: Claude), "checkpoint" (it must decide: Codex, Antigravity). */
 export type AckPolicy = "none" | "checkpoint";
 
-export interface WorkerReport { id: string; run: number; engine: Engine; status: RunStatus; text: string }
+export interface ReportRef { id: string; run: number }
+
+export interface WorkerReport extends ReportRef { engine: Engine; status: RunStatus; text: string }
 
 /** A report's text is cut to this many characters. */
 export const REPORT_LIMIT = 200_000;

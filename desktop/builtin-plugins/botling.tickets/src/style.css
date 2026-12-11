@@ -15,6 +15,8 @@ html, body { height: 100%; margin: 0; background: var(--bubble); color: var(--te
 .tickets .muted { color: var(--muted); }
 .tickets .id { color: var(--muted); font: 11px ui-monospace, "SF Mono", monospace; white-space: nowrap; }
 .toolbar { display: flex; align-items: center; gap: 4px; min-height: 42px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
+.worker-capacity svg:nth-of-type(2) { margin-inline-start: 4px; }
+.worker-capacity { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .spacer { flex: 1; }
 .ticket-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .empty { margin: 18px 4px; }

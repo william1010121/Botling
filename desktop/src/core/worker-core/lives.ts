@@ -14,7 +14,7 @@ import type { RunEnd, RunHandle, WorkerEvent } from "./events";
 import { MAX_PROCESSES, MAX_WORKER_RECORDS, trimRecords, type WorkerLedgerRecord } from "./ledger";
 import type { Maybe, WorkerOperations } from "./operations";
 import { RunPipeline, type ControlEvent } from "./pipeline";
-import { ownedWorkerReport, REPORT_LIMIT, reportTag, wireStatus, withDeniedNote, type WorkerReport } from "./report";
+import { ownedWorkerReport, REPORT_LIMIT, reportTag, wireStatus, withDeniedNote, type ReportRef, type WorkerReport } from "./report";
 import { reportOwed } from "./status";
 import { shownName } from "./started-by";
 
@@ -68,6 +68,10 @@ export interface LivesHost {
   readonly operations: WorkerOperations;
 }
 
+function reportOf(r: WorkerLedgerRecord): WorkerReport {
+  return { id: r.id, run: r.run, engine: r.engine, status: r.report.status ?? "failed", text: r.report.text ?? "" };
+}
+
 export class WorkerLives {
   /** The run under way (or the latest, ended) on each worker. */
   lives = new Map<string, Live>();
@@ -77,6 +81,7 @@ export class WorkerLives {
   activeReports = new Map<string, number>();
   /** The synchronous port can call back into the core before returning its disposition. */
   private readonly delivering = new Set<WorkerLedgerRecord["report"]>();
+  private reportRetryTimer: NodeJS.Timeout | null = null;
 
   constructor(private host: LivesHost) {}
 
@@ -95,15 +100,101 @@ export class WorkerLives {
   // ------------------------------------------------------------------------------------------
   // Coordinator port callbacks
 
-  /** The port is about to show this report in a coordinator turn. False: it is not to be shown (moved, settled, stale, too many attempts). */
-  beginReport(id: string, run: number): boolean {
-    const r = this.records.get(id);
-    if (this.closed || !r || r.owner || r.run !== run || r.report.state !== "pending" || r.status === "running" || r.cleanup === "pending" || r.report.attempts >= 2) return false;
-    this.queued.delete(id);
-    r.report.state = "dispatching";
-    this.activeReports.set(id, run);
+  /** The report still belongs to this coordinator and run at the point of dispatch. */
+  private pendingReport(ref: ReportRef): WorkerLedgerRecord | undefined {
+    const r = this.records.get(ref.id);
+    if (this.closed || this.reportRetryTimer || !this.visible(r) || r.owner || r.run !== ref.run || r.report.state !== "pending"
+      || r.status === "running" || r.cleanup === "pending" || r.report.attempts >= 2) return;
+    return r;
+  }
+
+  private startReports(records: WorkerLedgerRecord[]) {
+    for (const r of records) {
+      this.queued.delete(r.id);
+      r.report.state = "dispatching";
+      this.activeReports.set(r.id, r.run);
+    }
     this.save();
+  }
+
+  beginReport(id: string, run: number): boolean {
+    const r = this.pendingReport({ id, run });
+    if (!r) return false;
+    this.startReports([r]);
     return true;
+  }
+
+  /** Claim compatible durable reports together. A port with an inbox supplies the adjacent report IDs. */
+  beginReportBatch(ref: ReportRef, queued?: ReadonlyMap<string, number>): WorkerReport[] {
+    const first = this.pendingReport(ref);
+    if (!first) return [];
+    const batch = [first];
+    if (this.canBatch(first)) {
+      // Keep pathological reports from filling one provider request. The remainder stay pending.
+      let size = this.reportBytes(first);
+      for (const r of this.records.values()) {
+        if (r === first || (queued ? queued.get(r.id) !== r.run : this.queued.has(r.id)) || !this.pendingReport(r)) continue;
+        if (!this.canBatch(r)) break;
+        size += this.reportBytes(r);
+        if (size > 768 * 1024) break;
+        batch.push(r);
+      }
+    }
+    const reports = batch.map(reportOf);
+    this.startReports(batch);
+    return reports;
+  }
+
+  private reportBytes(r: WorkerLedgerRecord) {
+    return Buffer.byteLength(JSON.stringify(reportTag(reportOf(r), this.options.port.ack)));
+  }
+
+  private canBatch(r: WorkerLedgerRecord) {
+    return !r.startedBy && r.adapter !== "component-editor" && (this.options.canBatchReport?.(r) ?? true);
+  }
+
+  /** The app-message port needs a delivery receipt, with no coordinator checkpoint. */
+  settleAppReports(reports: readonly ReportRef[], sent: boolean, retryDelayMs = 0) {
+    const active: WorkerLedgerRecord[] = [];
+    for (const { id, run } of reports) {
+      if (this.activeReports.get(id) !== run) continue;
+      this.activeReports.delete(id);
+      const r = this.records.get(id);
+      if (this.closed || !r || r.run !== run || r.report.state !== "dispatching") continue;
+      active.push(r);
+    }
+    this.finishAppAttempts(active, sent, retryDelayMs);
+  }
+
+  private finishAppAttempts(records: WorkerLedgerRecord[], sent: boolean, retryDelayMs = 0) {
+    if (!records.length) return;
+    for (const { report } of records) {
+      report.attempts += 1;
+      report.state = sent ? "acknowledged" : report.attempts < 2 ? "pending" : "unresolved";
+    }
+    if (retryDelayMs > 0 && records.some(r => r.report.state === "pending")) {
+      this.clearReportRetry();
+      this.reportRetryTimer = setTimeout(() => {
+        this.reportRetryTimer = null;
+        this.redeliver();
+      }, retryDelayMs).unref();
+    }
+    this.save();
+    const unresolved = records.filter(r => r.report.state === "unresolved").map(({ id, run }) => ({ id, run }));
+    if (unresolved.length) this.options.appReportsUnresolved?.(unresolved);
+  }
+
+  clearReportRetry() {
+    if (this.reportRetryTimer) clearTimeout(this.reportRetryTimer);
+    this.reportRetryTimer = null;
+  }
+
+  /** A report left in dispatch after stop/restart has used one of its two attempts. */
+  private recoverAppReports() {
+    if (this.closed || this.options.port.ack !== "none") return;
+    const abandoned = [...this.records.values()].filter(r =>
+      this.visible(r) && !r.owner && r.report.state === "dispatching" && this.activeReports.get(r.id) !== r.run);
+    this.finishAppAttempts(abandoned, false);
   }
 
   /**
@@ -156,6 +247,7 @@ export class WorkerLives {
 
   /** Reports that did not reach the coordinator (it was busy, or the app stopped first): handed over again, once each. */
   redeliver(): void {
+    this.recoverAppReports();
     for (const r of this.records.values()) if (this.visible(r) && !this.queued.has(r.id)) this.deliver(r);
   }
 
@@ -383,7 +475,7 @@ export class WorkerLives {
     const disposition = r.report;
     if (this.closed || disposition.state !== "pending" || r.status === "running" || r.cleanup === "pending"
       || this.queued.has(r.id) || this.delivering.has(disposition)) return;
-    const report: WorkerReport = { id: r.id, run: r.run, engine: r.engine, status: disposition.status ?? "failed", text: disposition.text ?? "" };
+    const report = reportOf(r);
     if (r.owner) {
       // Another bot owns it: the app routes the report there (the coordinator never sees it).
       disposition.state = "routed";
@@ -391,6 +483,7 @@ export class WorkerLives {
       this.emit(ownedWorkerReport({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(report.status), report: report.text }));
       return;
     }
+    if (this.reportRetryTimer) return;
     const attempts = disposition.attempts;
     this.delivering.add(disposition);
     try {

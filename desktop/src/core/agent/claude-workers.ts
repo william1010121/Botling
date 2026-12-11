@@ -1,3 +1,4 @@
+import type { ReportRef } from "../worker-core";
 import { isTabTool, tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Claude's app-managed workers (spec X, now the default): every Claude subagent is a worker of its own, a
 // separate `claude -p` process with its own session, started and steered by the app through the same app tools
@@ -54,6 +55,7 @@ export interface ClaudeWorkerHead {
 }
 
 export interface ClaudeWorkersOptions {
+  reportBatch?(core: WorkerCore, report: ReportRef, text: string): boolean;
   tabTools?(): TabMcpTool[];
   /** claude-workers.json: imported once into the member's ledger; the journal itself when no core is injected. */
   file: string;
@@ -575,7 +577,10 @@ export class ClaudeWorkers implements WorkerHost {
     const core: WorkerCoreOptions = {
       store: new ClaudeJournal(options.file),
       // A Claude coordinator is done with a report once it has it (decision D4: no checkpoint).
-      port: { ack: "none", deliver: (r, text) => (report(r.id, text, r.run) ? "taken" : "busy") },
+      port: { ack: "none", deliver: (r, text) => {
+        if (options.reportBatch) return options.reportBatch(this.core, r, text) ? "queued" : "busy";
+        return report(r.id, text, r.run) ? "taken" : "busy";
+      } },
       sink: { item: emit },
       adapters: [this.adapter],
       ownerSessionId: () => options.ownerSessionId(),

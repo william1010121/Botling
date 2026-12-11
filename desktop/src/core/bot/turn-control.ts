@@ -9,6 +9,7 @@
 // delegate for every name moved here that something outside this class reaches, and an accessor for every field.
 // Not moved (still in `Bot`): `redrawQueued` (the decisions card). `begin` is `launch` here (M7-S60) and stays in `Bot` as its delegate,
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
+import { prepareWorkerReport } from "./worker-report";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
@@ -204,6 +205,11 @@ export class TurnControl {
       this.next();
       return;
     }
+    if (!prepareWorkerReport(turn)) {
+      turn.open = false;
+      this.settle(turn, "stopped");
+      return;
+    }
     this.start(turn);
     if (!turn.tabRequestId) this.delivered(turn);
     this.redrawQueued(turn);
@@ -240,6 +246,7 @@ export class TurnControl {
 
   routeTurn(turn: Turn): Turn {
     this.requireEngineRoute(this.engine, this.owner.engine);
+    // Worker report offers rely on deliverWorkerReport's idle pre-check.
     const current = this.turn;
     // The core is being swapped (hot-swap.ts): nothing new begins; it waits and is handed over.
     if (this.swapHold) { this.enqueue(turn); return turn; }
@@ -544,6 +551,7 @@ export class TurnControl {
       }
       const waiting = this.dequeue();
       if (!waiting) {
+        this.host.workers.claudeWorkerHost?.redeliver();
         this.scheduleIdle();
         return;
       }

@@ -1,10 +1,12 @@
+import { join } from "node:path";
+import { tempDir } from "../helpers";
 // M7-S83: characterization of the run life-cycle half of WorkerCore (launch, begin, ended, the queued start, the
 // slot limit, the report port callbacks). Written on the base commit, before the half moved to worker-core/lives.ts;
 // it reads only the shared output (items, saved records, adapter and port calls), so it holds on both sides of the move.
 import { describe, expect, it, vi } from "vitest";
 import type { HeadItem } from "../../src/core/agent/codex";
 import {
-  WorkerCore, type CoordinatorPort, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerEvent,
+  WorkerCore, WorkerLedger, type CoordinatorPort, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerEvent,
   type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
 } from "../../src/core/worker-core";
 
@@ -331,4 +333,146 @@ describe("report disposition after a reentrant port call", () => {
     expect(port.delivered.at(-1)?.report).toMatchObject({ id: task_id, run: run + 1, text: "new report" });
     expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
   });
+});
+
+
+describe("report digests", () => {
+  it("keeps the backlog on disk and persists every report when claiming and acknowledging the digest", async () => {
+    const file = join(tempDir("worker-digest"), "worker-ledger.json");
+    const store = new WorkerLedger(file);
+    const { core, adapter, port } = setup({ store });
+    port.answer = "busy";
+    const tasks = await Promise.all(["First", "Second", "Third"].map(instructions => core.handoff("claude-process", { instructions })));
+    for (const task of tasks) adapter.emit(task.task_id, normal(`Evidence for ${task.task_id}`));
+    expect(store.load().map(record => record.report.state)).toEqual(["pending", "pending", "pending"]);
+
+    const reopened = new WorkerLedger(file);
+    const restored = setup({ store: reopened });
+    restored.port.answer = "busy";
+    restored.core.redeliver();
+    const seed = restored.port.delivered[0]!.report;
+    const reports = restored.core.beginReportBatch(seed);
+    expect(reports).toMatchObject(tasks.map(({ task_id: id, run }) => ({ id, run, text: `Evidence for ${id}` })));
+    expect(new WorkerLedger(file).load().map(record => record.report.state)).toEqual(["dispatching", "dispatching", "dispatching"]);
+    expect(restored.core.beginReportBatch(seed)).toEqual([]);
+
+    restored.core.settleAppReports(reports, true);
+    const next = setup({ store: new WorkerLedger(file) });
+    next.core.redeliver();
+    expect(next.port.delivered).toEqual([]);
+    expect(next.core.all().map(record => record.report)).toMatchObject(tasks.map(() => ({ state: "acknowledged", attempts: 1 })));
+  });
+
+  it("keeps reports with a return route separate and requeues only the dispatch attempt that was rejected", async () => {
+    const routed = new Set<string>();
+    const { core, adapter, port } = setup({ canBatchReport: ({ id }) => !routed.has(id) });
+    port.answer = "busy";
+    const special = await core.handoff("claude-process", { instructions: "Special" });
+    routed.add(special.task_id);
+    const normalTask = await core.handoff("claude-process", { instructions: "Regular" });
+    for (const { task_id } of [special, normalTask]) adapter.emit(task_id, normal("Evidence"));
+    const [first, second] = port.delivered.map(item => item.report);
+    expect(core.beginReportBatch({ ...first!, run: 9 })).toEqual([]);
+    expect(core.beginReportBatch(first!)).toEqual([first]);
+    expect(core.beginReportBatch(second!)).toEqual([second]);
+    core.settleAppReports([first!], false);
+    core.settleAppReports([second!], true);
+    port.delivered.length = 0;
+    core.redeliver();
+    expect(port.delivered.map(item => item.report)).toEqual([first]);
+  });
+
+  it("keeps cleanup, a different session and an old queue entry out of a digest", async () => {
+    let ownerSessionId = "first";
+    const adapter = new FakeAdapter() as FakeAdapter & Pick<WorkerAdapter, "cleanup">;
+    const { core, port } = setup({ adapter, sessionScoped: true, ownerSessionId: () => ownerSessionId });
+    port.answer = "busy";
+    const foreign = await core.handoff("claude-process", { instructions: "Foreign" });
+    adapter.emit(foreign.task_id, normal("Foreign evidence"));
+    ownerSessionId = "second";
+    const tasks = await Promise.all(["Seed", "Stale", "Other", "Cleanup"].map(instructions => core.handoff("claude-process", { instructions })));
+    for (const task of tasks.slice(0, -1)) adapter.emit(task.task_id, normal("Evidence"));
+    adapter.cleanup = () => new Promise(() => {});
+    adapter.emit(tasks[3]!.task_id, normal("Cleaning up"));
+    const refs = new Map(tasks.map(({ task_id, run }) => [task_id, run]));
+    refs.set(foreign.task_id, foreign.run);
+    refs.set(tasks[1]!.task_id, 0);
+    const reports = core.beginReportBatch({ id: tasks[0]!.task_id, run: 1 }, refs);
+    expect(reports.map(report => report.id)).toEqual([tasks[0]!.task_id, tasks[2]!.task_id]);
+  });
+});
+
+it("keeps a digest within the encoded byte budget without truncating the following report", async () => {
+  const { core, adapter, port } = setup();
+  port.answer = "busy";
+  const large = "界".repeat(180_000);
+  const refs = [];
+  for (const instructions of ["First", "Second"]) {
+    const { task_id: id, run } = await core.handoff("claude-process", { instructions });
+    adapter.emit(id, normal(large));
+    refs.push({ id, run });
+  }
+  const first = core.beginReportBatch(refs[0]!);
+  expect(first.map(report => report.id)).toEqual([refs[0]!.id]);
+  expect(core.get(refs[1]!.id)?.report).toMatchObject({ state: "pending", text: large });
+  expect(core.beginReportBatch(refs[1]!)[0]?.text).toBe(large);
+});
+
+it("rejects a persisted pending report that already has an owner or has exhausted its attempts", async () => {
+  const { core, adapter, port, store } = setup();
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  const r = store.get(id);
+  r.owner = { botId: "owner", name: "Next owner", agentId: "foreign" };
+  expect(setup({ store }).core.beginReportBatch({ id, run })).toEqual([]);
+  delete r.owner;
+  r.report.attempts = 2;
+  expect(setup({ store }).core.beginReportBatch({ id, run })).toEqual([]);
+});
+
+it("a receipt can only settle its active report, even if its task is still in the ledger", async () => {
+  const { core, adapter, port, store } = setup();
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  core.beginReportBatch({ id, run });
+  // The persisted dispatch has no active receipt on the reopened core.
+  const reopened = setup({ store }).core;
+  reopened.settleAppReports([{ id, run }], true);
+  expect(reopened.get(id)?.report).toMatchObject({ state: "dispatching", attempts: 0 });
+  // Exercise a stale active marker with overwritten report state as a defensive consistency check.
+  const records: Map<string, WorkerLedgerRecord> = Reflect.get(core, "records");
+  records.get(id)!.report.state = "unresolved";
+  core.settleAppReports([{ id, run }], true);
+  expect(core.get(id)?.report.state).toBe("unresolved");
+});
+
+it("a delayed release from run 1 cannot release an offer for run 2", async () => {
+  const { core, adapter, port } = setup();
+  port.answer = "queued";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "First run" });
+  adapter.emit(id, normal("First evidence"));
+  expect(await core.sendToWorker(id, "Second run")).toEqual({ ok: true, how: "newRun", run: run + 1 });
+  adapter.emit(id, normal("Second evidence"));
+  expect(port.delivered).toHaveLength(2);
+  core.releaseQueuedReport({ id, run });
+  core.redeliver();
+  expect(port.delivered).toHaveLength(2);
+  core.releaseQueuedReport({ id, run: run + 1 });
+  core.redeliver();
+  expect(port.delivered).toHaveLength(3);
+});
+
+it("leaves an interrupted checkpoint delivery for engine reconciliation", async () => {
+  const { core, adapter, port, store } = setup({ port: new FakePort("checkpoint") });
+  port.answer = "busy";
+  const { task_id: id, run } = await core.handoff("claude-process", { instructions: "Check the evidence" });
+  adapter.emit(id, normal("Evidence"));
+  core.beginReportBatch({ id, run });
+
+  const reopened = setup({ store, port: new FakePort("checkpoint") });
+  reopened.core.redeliver();
+  expect(reopened.port.delivered).toEqual([]);
+  expect(reopened.core.get(id)?.report).toMatchObject({ state: "dispatching", attempts: 0 });
 });

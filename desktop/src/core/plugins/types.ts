@@ -32,7 +32,7 @@ export interface NoteComponents { folder: string; readOnly: boolean; components:
 export type { LineContentRef } from "../../contract/plugin-chat-shapes";
 
 /** What the core lends the plugins. */
-import type { TicketDeliveryStatus } from "../../contract/research-tickets";
+import type { TicketDeliveryStatus, TicketWorkerCapacity } from "../../contract/research-tickets";
 
 export interface PluginWorld {
   bots(): BotInfo[];
@@ -41,6 +41,7 @@ export interface PluginWorld {
    * `from`: the plugin, when it is not shipped with Botling (M7-O05: it stays with the message, and the turn that answers it is checked as that plugin's).
    */
   send(botId: string, text: string, via: string | null, from?: string): { messageId: string };
+  ticketWorkerCapacity?(botId: string): TicketWorkerCapacity;
   deliverTicket?(input: { bot: string; text: string; context: string; requestId: string; retry: boolean }): TicketDeliveryStatus;
   /** Stops every turn a bot has under way, as its stop button does (null: no such bot). */
   interrupt(botId: string): Promise<boolean | null>;

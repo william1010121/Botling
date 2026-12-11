@@ -11,6 +11,7 @@ import { readSettings, settingsView } from "../settings";
 import { Layout } from "../store/workspace";
 import { usageView } from "../usage";
 import type { Plugins } from "../plugins";
+import { capabilitiesOf } from "../agent/capabilities";
 import { CoreTabs, type TabHost } from "../tabs/service";
 
 /**
@@ -89,6 +90,20 @@ export class CorePluginWorld {
           const bot = this.host.pluginBot(botId);
           if (!bot) throw new Error("No such bot.");
           return { messageId: bot.send(text, { ...(via ? { via } : {}), ...(from ? { from } : {}) }).messageId };
+        },
+        ticketWorkerCapacity: (botId) => {
+          const bot = this.host.pluginBot(botId);
+          if (!bot || bot.profile.role !== "manager" || bot.profile.parent || bot.id === this.host.maintainerId) {
+            throw new Error("Worker capacity needs its project coordinator.");
+          }
+          const workers = bot.members.flatMap(member => member.workers.workerHost?.listWorkers() ?? []);
+          const limited = bot.members.every(member => capabilitiesOf(member.engine).workersRunIn === "own-process" && member.workers.claudeWorkersOn());
+          const limit = limited ? settingsView(readSettings(Layout.settings(options.dataDir))).claudeWorkerLimit : null;
+          return {
+            limit,
+            running: workers.filter(worker => worker.state === "running" && !worker.queued).length,
+            queuedTaskIds: workers.filter(worker => worker.queued).map(worker => worker.id),
+          };
         },
         deliverTicket: ({ bot: botId, text, context, requestId, retry }) => {
           const bot = this.host.pluginBot(botId);

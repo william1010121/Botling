@@ -25,12 +25,14 @@ describe("the Claude worker limit", () => {
     const b: any = await h.workers.tool("app_handoff", { instructions: "B", name: "B" });
     const c: any = await h.workers.tool("app_handoff", { instructions: "C", name: "C" });
     expect(h.heads).toHaveLength(2);
-    expect(h.workers.listWorkers().find((w) => w.id === c.task_id)!.state).toBe("running");
+    expect(h.workers.listWorkers().filter(worker => worker.queued).map(worker => worker.id)).toEqual([c.task_id]);
+    expect(h.workers.listWorkers().filter(worker => worker.state === "running" && !worker.queued)).toHaveLength(2);
     expect(h.items).toContainEqual(expect.objectContaining({ kind: "subagentText", parent: c.task_id, text: expect.stringMatching(/Waiting for a free worker slot/) }));
     // Words for it while it waits join its first run.
     expect(h.workers.sendToWorker(c.task_id, "Also D.")).toEqual({ ok: true, how: "steered", run: 1 });
     h.result(h.heads[0]!, "A done.");
     expect(h.heads).toHaveLength(3);
+    expect(h.workers.listWorkers().filter(worker => worker.queued)).toEqual([]);
     expect(h.heads[2]!.sent[0]!.text).toBe("C\n\nAlso D.");
     expect(h.reports.map((r) => r.id)).toEqual([a.task_id]);
     void b;

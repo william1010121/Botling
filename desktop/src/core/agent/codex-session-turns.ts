@@ -29,8 +29,8 @@ import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
-import { reportPayload, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type WorkerReport } from "../worker-core";
-
+import { codexReportPayload } from "./codex-report";
+import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
   readonly config: CodexConfig;
@@ -53,7 +53,7 @@ export interface CodexTurnsHost {
   turn: Turn | null;
   stopped: boolean;
   restartCoordinatorPending: boolean;
-  report: { id: string; run: number } | null;
+  report: ReportRef[] | null;
   activeMonitor: string | null;
   workerItem(item: HeadItem): CodexOutput;
   take(): CodexOutput[];
@@ -107,7 +107,7 @@ export class CodexSessionTurns {
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
   private get report() { return this.host.report; }
-  private set report(value: { id: string; run: number } | null) { this.host.report = value; }
+  private set report(value: ReportRef[] | null) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
   private workerItem(item: HeadItem) { return this.host.workerItem(item); }
@@ -115,7 +115,6 @@ export class CodexSessionTurns {
   private turnSettings(params: Record<string, unknown>) { this.host.turnSettings(params); }
   private nextReviewer(params: Record<string, unknown>) { this.host.nextReviewer(params); }
   private closeApprovals(matches: (approval: Approval) => boolean, deny = false) { return this.host.closeApprovals(matches, deny); }
-
   coordinatorReady(thread: string): CodexOutput[] {
     if (this.stopped) return [];
     this.threadId = thread;
@@ -133,7 +132,6 @@ export class CodexSessionTurns {
     out.push(...this.pendingChanged());
     return out;
   }
-
   startTurn(input: Input): CodexOutput[] {
     if (!this.threadId) {
       this.inbox.unshift(input);
@@ -168,12 +166,13 @@ export class CodexSessionTurns {
     if (current.id && typeof finished.id === "string" && finished.id !== current.id) return [];
     if (typeof finished.id === "string") this.completedTurns.add(finished.id);
     this.turn = null;
-    const handback = this.report;
+    const shown = this.report ?? [];
     this.report = null;
-    // The report it was shown, and whether the coordinator decided on it in this turn (a checkpoint or a follow-up).
-    const shown = handback ? this.core.get(handback.id) : undefined;
-    const evidence = handback ? this.evidence(handback) : null;
-    const undecided = !!shown && shown.run === handback!.run && shown.report.state === "dispatching";
+    const undecided = shown.filter(ref => {
+      const record = this.core.get(ref.id);
+      return record?.run === ref.run && record.report.state === "dispatching";
+    });
+    const fallback = (reason: string) => this.reportFallback(shown, reason);
     const monitor = this.activeMonitor ? this.monitors.get(this.activeMonitor) ?? null : null;
     this.activeMonitor = null;
     const out: CodexOutput[] = this.closeApprovals((approval) => approval.thread === this.threadId
@@ -187,72 +186,77 @@ export class CodexSessionTurns {
       case "interrupted":
         // Stopped by the app (`interrupt`): an error result the bot does not show.
         out.push(this.result(false, monitor ? `Monitor continuation was interrupted: ${json(monitorPayload(monitor))}`
-          : evidence ? handbackFallback(evidence, "The summary turn was interrupted.") : current.interruptAsked ? "" : "Codex stopped this turn.", "cancelled"));
+          : shown.length ? fallback("The summary turn was interrupted.") : current.interruptAsked ? "" : "Codex stopped this turn.", "cancelled"));
         break;
       case "failed": {
         const reason = typeof finished.error?.message === "string" ? finished.error.message : "Codex failed.";
-        out.push(this.result(false, monitor ? `Monitor continuation failed: ${json(monitorPayload(monitor))}\n${reason}` : evidence ? handbackFallback(evidence, reason) : reason));
+        out.push(this.result(false, monitor ? `Monitor continuation failed: ${json(monitorPayload(monitor))}\n${reason}` : shown.length ? fallback(reason) : reason));
         break;
       }
       default:
         if (monitor && !reply(current.said)) {
           out.push(this.result(true, `Monitor result: ${json(monitorPayload(monitor))}`));
-        } else if (evidence && !final) {
-          out.push(this.result(false, handbackFallback(evidence, "The summary ended without a final answer.")));
-        } else if (evidence && undecided && !this.stopped) {
-          if (shown!.report.attempts === 0) {
-            // One event-driven decision turn, never a timer or an execution retry. As in 1.x the
-            // turn that recorded no decision says nothing; the next one decides.
+        } else if (shown.length && !final) {
+          out.push(this.result(false, fallback("The summary ended without a final answer.")));
+        } else if (undecided.length && !this.stopped) {
+          const exhausted = undecided.filter(ref => this.core.get(ref.id)?.report.attempts === 1);
+          if (exhausted.length) {
+            const reason = "No acceptance checkpoint or next owner action was recorded after one reconciliation. The user objective remains unverified; no automatic retry is scheduled.";
+            out.push(this.result(false, this.reportFallback(exhausted, reason)));
+          } else {
             out.push(this.item({ kind: "stepText", text: "Worker turn ended; reconciling acceptance and next owner action." }));
             out.push(this.result(true, ""));
-          } else {
-            out.push(this.result(false, handbackFallback(evidence, "No acceptance checkpoint or next owner action was recorded after one reconciliation. The user objective remains unverified; no automatic retry is scheduled.")));
           }
         } else {
           out.push(this.result(true, reply(current.said)));
         }
     }
-    if (undecided) out.push(...this.settleReport(handback, finished.status === "completed" && !!final && !this.stopped));
+    if (undecided.length) out.push(...this.settleReport(undecided, finished.status === "completed" && !!final && !this.stopped));
     out.push(...this.next());
     return out;
   }
-
-  /** What a report turn's fallback keeps of the report it showed. */
-  evidence(shown: { id: string; run: number }): { name: string; task: string; status: string; report: string } | null {
-    const r = this.core.get(shown.id);
-    return r ? { name: r.name, task: r.id, status: wireStatus(r.report.status ?? "failed"), report: r.report.text ?? "" } : null;
+  /** What a report turn's fallback keeps of the reports it showed. */
+  reportFallback(shown: readonly ReportRef[], reason: string): string {
+    return shown.flatMap(ref => {
+      const r = this.core.get(ref.id);
+      if (r?.run !== ref.run) return [];
+      return handbackFallback({ name: r.name, task: r.id, status: wireStatus(r.report.status ?? "failed"), report: r.report.text ?? "" }, reason);
+    }).join("\n\n") || reason;
   }
 
   /**
-   * A report turn ended with no decision on its report: completed, cut short (interrupted, failed, no final answer: its
-   * evidence also went to the chat) or never started. The coordinator has no reconcile tool, so each is one attempt
-   * without a decision: shown once more, then unresolved (the core's rule). Never taken as handed over.
+   * A report turn ended without a decision on one or more reports: completed, cut short, or never started.
+   * Codex has no reconcile tool. Each undecided report gets one more chance, then becomes unresolved.
    */
-  settleReport(shown: { id: string; run: number } | null, _completed: boolean): CodexOutput[] {
-    if (!shown) return [];
+  settleReport(shown: readonly ReportRef[] | null, _completed: boolean): CodexOutput[] {
+    if (!shown?.length) return [];
     this.settling = true;
-    try { this.core.finishReport(shown.id, shown.run, true); } catch { /* settled meanwhile */ } finally { this.settling = false; }
+    try {
+      for (const { id, run } of shown) this.core.finishReport(id, run, true);
+    } finally { this.settling = false; }
     return this.take();
   }
 
   /**
-   * The coordinator end of report delivery (CoordinatorPort, checkpoint policy): a report is shown in an app turn of
-   * its own with the `app_task_result` tool output, when the coordinator is free; else it waits in the core.
+   * The coordinator end of report delivery (CoordinatorPort, checkpoint policy). When free, the coordinator
+   * takes eligible reports in one turn with the `app_task_result` output. Otherwise they wait in the core.
    */
   deliver(report: WorkerReport): "taken" | "queued" | "busy" {
     if (this.settling || this.turn || this.stopped || !this.threadId || this.restartCoordinatorPending || this.inbox.length) return "busy";
-    if (!this.core.beginReport(report.id, report.run)) return "busy";
-    const r = this.core.get(report.id)!;
-    this.report = { id: report.id, run: report.run };
+    const reports = this.core.beginReportBatch(report);
+    if (!reports.length) return "busy";
+    this.report = reports.map(({ id, run }) => ({ id, run }));
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
-    const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId: typeof r.engineData.turn === "string" ? r.engineData.turn : null, reconciliationAttempt: r.report.attempts });
-    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
+    const payloads = reports.map(each => codexReportPayload(each, this.core.get(each.id)!));
     const params: Record<string, unknown> = {
-      threadId: this.threadId, input: [], toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payload, null, 2) }, environments: [],
+      threadId: this.threadId, input: [], environments: [],
+      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payloads.length === 1 ? payloads[0] : { reports: payloads }, null, 2) },
     };
     this.turnSettings(params);
     this.nextReviewer(params);
-    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run }), this.request("turn/start", params, { kind: "turn" }));
+    const otherTaskIds = reports.slice(1).map(each => each.id);
+    const started = this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}) });
+    this.out.push(started, this.request("turn/start", params, { kind: "turn" }));
     this.flushExternal();
     return "queued";
   }
@@ -311,9 +315,7 @@ export class CodexSessionTurns {
     return this.item({ kind: "result", ok, text: ok ? text : "", error: ok ? "" : text, subtype: ok ? "success" : "error", how });
   }
 
-  // ------------------------------------------------------------------------------------------
   // Command monitors and routines
-
   private monitorTool(tool: string, args: any): { payload: unknown; success: boolean; out: CodexOutput[] } {
     const command = typeof args.command === "string" ? args.command : null;
     if (tool === "app_monitor_start" && command !== null && command.trim() && Buffer.byteLength(command) <= 16_384 && !command.includes("\0")) {
@@ -666,7 +668,7 @@ export class CodexSessionTurns {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {
           const report = this.report, turn = this.turn;
-          const receiving = report?.id === args.task_id && turn?.id && turn.id === params.turnId
+          const receiving = report?.some(ref => ref.id === args.task_id) && turn?.id && turn.id === params.turnId
             ? () => this.report === report && this.turn === turn : undefined;
           const sent = await this.core.message(args, receiving);
           return { task_id: sent.task_id, status: sent.status === "steered" ? "queued" : sent.status };
@@ -782,9 +784,7 @@ export class CodexSessionTurns {
     return this.take();
   }
 
-  // ------------------------------------------------------------------------------------------
   // Items
-
   /** An item of the coordinator's turn done: words it said (commentary is a step, the final answer the reply), or a tool's result. */
   completed(item: any): HeadItem[] {
     if (item?.type === "agentMessage" && typeof item.id === "string") {

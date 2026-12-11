@@ -243,6 +243,30 @@ describe("Codex workers on the shared core", () => {
     expect(h.s.core.get(task)).toMatchObject({ run: 1 });
   });
 
+  it("wakes once for twelve waiting reports and retries only the report the coordinator left unresolved", () => {
+    const h = session();
+    h.coordinatorTurn();
+    const tasks = Array.from({ length: 12 }, (_, i) => h.worker(`Job ${i}`, `w-${i}`, `wt-${i}`));
+    for (const [i] of tasks.entries()) expect(h.finish(`w-${i}`, `wt-${i}`, `Result ${i}`).of("backgroundTurn")).toEqual([]);
+    const batch = h.endCoordinator();
+    const requests = batch.writes.filter(write => write.method === "turn/start");
+    expect(requests).toHaveLength(1);
+    expect(batch.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: tasks[0], run: 1, otherTaskIds: tasks.slice(1) }]);
+    expect(JSON.parse(requests[0].params.toolOutput.output).reports).toMatchObject(
+      tasks.map((task_id, i) => ({ task_id, report: `Result ${i}`, run: 1, reconciliation_attempt: 0 })),
+    );
+    h.answer(requests[0].id, { turn: { id: "digest" } });
+    for (const task_id of tasks.slice(0, -1)) {
+      const checkpoint = h.tool("app_task_checkpoint", { task_id, run: 1, outcome: "complete", evidence: "Checked the report." }, "digest");
+      expect(h.receipt(checkpoint)).toMatchObject({ task_id, outcome: "complete" });
+    }
+    const retry = h.endCoordinator("digest").method("turn/start");
+    expect(JSON.parse(retry.params.toolOutput.output)).toMatchObject({ task_id: tasks.at(-1), reconciliation_attempt: 1 });
+    h.answer(retry.id, { turn: { id: "retry" } });
+    h.tool("app_task_checkpoint", { task_id: tasks.at(-1), run: 1, outcome: "complete", evidence: "Verified the last result." }, "retry");
+    expect(h.endCoordinator("retry").method("turn/start")).toBeUndefined();
+  });
+
   it("a report waits for the coordinator's turn; a report with no decision is shown once more, then unresolved", () => {
     const h = session();
     h.coordinatorTurn();
@@ -477,4 +501,13 @@ it("checks Codex tab tool calls against the caller turn, role and advertised inv
   const next = h.answer(start.id, { thread: { id: "plugin-thread" } }).method("turn/start");
   h.answer(next.id, { turn: { id: "pt1" } });
   refused(invoke("plugin-thread", "pt1", "tab_read"));
+});
+
+it("refuses a stale offer without opening an empty Codex turn", () => {
+  const h = session();
+  const report = { id: "already-consumed", run: 1, engine: "codex", status: "done", text: "Old evidence" } as const;
+  expect(h.s.deliver(report)).toBe("busy");
+  expect(h.take(h.s.take()).method("turn/start")).toBeUndefined();
+  h.coordinatorTurn("Still accepts new work");
+  expect(h.endCoordinator().of("result")).toMatchObject([{ ok: true, text: "ok" }]);
 });
