@@ -8,7 +8,7 @@
 // Lock: `<file>.lock` created with O_EXCL holding {pid, boot, at}. A lock whose holder process is
 // gone is stale and is broken. A lock held longer than `staleMs` by a live pid is also broken,
 // since no transaction here takes that long; pids can be reused, so `boot` identifies the run.
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ignore } from "../error-text";
@@ -27,15 +27,22 @@ function sleepSync(ms: number) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export function writeFileAtomic(file: string, text: string): void {
+/** The optional check verifies a caller's directory identity before staging and replacing. */
+export function writeFileAtomic(file: string, text: string, checkDirectory?: () => void): void {
   const dir = dirname(file);
-  mkdirSync(dir, { recursive: true });
+  if (checkDirectory) checkDirectory();
+  else mkdirSync(dir, { recursive: true });
   const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
       writeSync(fd, text);
       fsyncSync(fd);
+      if (checkDirectory) {
+        checkDirectory();
+        const opened = fstatSync(fd), named = lstatSync(temp);
+        if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error("Atomic staging file changed.");
+      }
     } catch (error) {
       try { closeSync(fd); } catch (closeError) { ignore("atomic-write: close after failure", closeError); }
       throw error;
@@ -79,17 +86,19 @@ function pidAlive(pid: number): boolean {
 export class LockTimeout extends Error {}
 
 /** Runs `body` holding `<file>.lock`. Synchronous: transactions are short and must not interleave. */
-export function withFileLock<T>(file: string, body: () => T, { timeoutMs = 5_000, staleMs = 10_000 } = {}): T {
+export function withFileLock<T>(file: string, body: () => T, { timeoutMs = 5_000, staleMs = 10_000, checkDirectory }: { timeoutMs?: number; staleMs?: number; checkDirectory?: () => void } = {}): T {
   const lock = `${file}.lock`;
-  mkdirSync(dirname(lock), { recursive: true });
+  if (checkDirectory) checkDirectory();
+  else mkdirSync(dirname(lock), { recursive: true });
   const start = Date.now();
   for (let attempt = 0; ; attempt++) {
+    checkDirectory?.();
     let fd: number;
     try {
       fd = openSync(lock, "wx", 0o600);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (breakIfStale(lock, staleMs)) continue;
+      if (breakIfStale(lock, staleMs, checkDirectory)) continue;
       if (Date.now() - start > timeoutMs) throw new LockTimeout(`Could not lock ${basename(file)} within ${timeoutMs} ms.`);
       sleepSync(Math.min(5 + attempt * 2, 50));
       continue;
@@ -102,28 +111,43 @@ export function withFileLock<T>(file: string, body: () => T, { timeoutMs = 5_000
       closeSync(fd);
     }
     try {
+      checkDirectory?.();
       return body();
     } finally {
       // Only remove the lock if it is still ours (a stale-breaker may have taken it over).
       try {
-        const owner = JSON.parse(readFileSync(lock, "utf8")) as LockOwner;
+        checkDirectory?.();
+        const owner = JSON.parse(readLock(lock, checkDirectory)) as LockOwner;
         if (owner.boot === BOOT_ID) unlinkSync(lock);
       } catch { /* gone already */ }
     }
   }
 }
 
-function breakIfStale(lock: string, staleMs: number): boolean {
+function readLock(path: string, checkDirectory?: () => void): string {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    checkDirectory?.();
+    const stat = fstatSync(fd), named = lstatSync(path);
+    if (!stat.isFile() || stat.size > 4096 || stat.ino !== named.ino || stat.dev !== named.dev) {
+      throw new Error("Invalid lock file.");
+    }
+    return readFileSync(fd, "utf8");
+  } finally { closeSync(fd); }
+}
+
+function breakIfStale(lock: string, staleMs: number, checkDirectory?: () => void): boolean {
   const judge = (): { stale: boolean; key: string } | null => {
     let text: string;
     try {
-      text = readFileSync(lock, "utf8");
+      text = readLock(lock, checkDirectory);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; // Released meanwhile.
       throw error;
     }
     try {
       const owner = JSON.parse(text) as LockOwner;
+      if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0 || !Number.isFinite(owner.at) || !owner.boot) throw new Error("Incomplete lock owner.");
       return { stale: !pidAlive(owner.pid) || Date.now() - owner.at > staleMs, key: text };
     } catch {
       // Created but not written yet (or its creator died in between): stale once it is old.
@@ -139,11 +163,13 @@ function breakIfStale(lock: string, staleMs: number): boolean {
   const breaker = `${lock}.break`;
   let fd: number;
   try {
+    checkDirectory?.();
     fd = openSync(breaker, "wx", 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     try {
-      if (Date.now() - statSync(breaker).mtimeMs > staleMs) unlinkSync(breaker);
+      checkDirectory?.();
+      if (Date.now() - lstatSync(breaker).mtimeMs > Math.min(staleMs, 1_000)) unlinkSync(breaker);
     } catch { /* gone */ }
     return false;
   }

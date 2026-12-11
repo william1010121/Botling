@@ -232,6 +232,8 @@ export interface HostPluginSpec {
   storageDir: string;
   /** Botling's data folder (built-in plugins only). */
   appDataDir?: string;
+  /** The core grants the shipped research tickets host its private delivery method. */
+  researchTickets?: true;
 }
 
 /** A loaded plugin's registrations, which the host routes to. */

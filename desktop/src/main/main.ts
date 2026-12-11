@@ -46,7 +46,7 @@ import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
-import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation } from "./card-page";
+import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation, panelReportNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
@@ -431,9 +431,9 @@ installShellStorageIpc(ipcMain, dataDir, fromAppFrame);
  */
 const pages = new CardPages(400);
 /** `markdown`: a Markdown file drawn as a report page (markdown-page.ts), served under MARKDOWN_CSP (no scripts at all). */
-function addPage(html: string, panel = false, markdown = false): string {
+function addPage(html: string, panel = false, markdown = false, panelId?: string): string {
   // A component shot measures every component page: the probe goes first in its head.
-  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text))}`;
+  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text), panelId)}`;
 }
 
 /** Tests: the results main opened (BOTLING_NO_EXTERNAL=1 opens nothing for real). */
@@ -509,6 +509,9 @@ app.on("web-contents-created", (_, contents: WebContents) => {
       allowed = allowShellChatNavigation({ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost(contents), shell: mainFrame });
     } else if (isInlineVisualUrl(details.url)) {
       allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
+    } else if (details.url === "about:srcdoc") {
+      allowed = panelReportNavigation(details.url, parent ? { url: parent.url, childOfApp: parent.parent === mainFrame } : null,
+        !initiator || initiator === parent, token => pages.isTicketPanel(token));
     } else if (details.url.startsWith(PAGE_PREFIX)) {
       allowed = (!initiator || initiator === mainFrame || chatFrame(initiator)) && (parent === mainFrame || chatFrame(parent));
       // A tile a plugin's panel asked for (`ccb.tile`), inside that panel.

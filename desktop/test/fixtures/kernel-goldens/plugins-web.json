@@ -126,6 +126,15 @@
     ]
   },
   {
+    "name": "botling.tickets",
+    "version": "1.0.0",
+    "source": "<source of botling.tickets>",
+    "styles": [],
+    "settings": {},
+    "builtIn": true,
+    "commands": []
+  },
+  {
     "name": "botling.usage",
     "version": "1.0.0",
     "source": "<source of botling.usage>",

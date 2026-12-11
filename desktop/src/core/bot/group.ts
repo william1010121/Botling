@@ -17,14 +17,18 @@ import type { BotContext } from "./context";
 import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
+import { ticketDelivery } from "./ticket-delivery";
+import type { TicketDeliveryStatus } from "../../contract/research-tickets";
+
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart"
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "tabRequestId"
 >> & { ids?: PresetTurnIds };
 
 interface SendOptions {
   replyTo?: string;
   to?: AnswerTarget;
   appNote?: string;
+  tabContext?: { text: string; requestId: string };
   chart?: ChartTurn;
   decisionOwner?: Engine;
   files?: string[];
@@ -132,7 +136,7 @@ export class BotGroup {
    */
   send(text: string, options: SendOptions = {}): ResultOf<"chat.send"> {
     if (this.options.primary) return this.options.primary.send(text, options);
-    const { replyTo, to, appNote, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
+    const { replyTo, to, appNote, tabContext, chart, decisionOwner, files, originals, via, from, onDelivery, ids } = options;
     this.refuseIfClosed();
     const words = text.trim();
     if (!words && !files?.length) throw new ContractError("bad_request", "Nothing to send.");
@@ -143,6 +147,13 @@ export class BotGroup {
     if (!words && !kept.length) throw new ContractError("bad_request", "The files could not be read.");
     if (!from) this.options.workflowResume?.(this.host);
     const two = hasTwo(this.headsSettings);
+    if (tabContext !== undefined) {
+      const head = resolvePrimary(this.headsSettings, this.appPrimary());
+      const turn = this.deliverTo(head, `${tabContext.text}\n\n${words}`, null, {
+        origin: "user", tabRequestId: tabContext.requestId,
+      });
+      return { messageId: turn.messageId, turnId: turn.id };
+    }
     const { record: made, target, quoted } = this.userRecord(ids?.userId ?? newId(), words, toSwiftDate(), { replyTo, to: decisionOwner ?? to, via });
     if (kept.length) made.attachments = kept.map((file) => ({ url: file.url, kind: file.kind }));
     // Botling 3's server put the line in the chat already, with its intent (`presetUserLine`): it is that line, brought
@@ -179,6 +190,23 @@ export class BotGroup {
     }
     const turn = this.deliverTo(target, message, user.id, { delivery: onDelivery, ids, chart, ...(from ? { plugin: from } : {}) });
     return { messageId: turn.messageId, turnId: turn.id };
+  }
+
+  deliverTicket(text: string, context: NonNullable<SendOptions["tabContext"]>, retry: boolean): TicketDeliveryStatus {
+    const status = ticketDelivery(this.owner.profile.storeDir, context.requestId).read();
+    if (status === "sent") return status;
+    const live = this.members.some(bot => [bot.turn, bot.deferred, ...bot.queue].some(turn =>
+      turn?.open && turn.tabRequestId === context.requestId));
+    if (live) return "sending";
+    if (status && !(retry && status === "failed")) return status;
+    this.send(text, { tabContext: context });
+    return "sending";
+  }
+
+  watchTicketDelivery(turn: Turn, requestId: string) {
+    turn.tabRequestId = requestId;
+    const receipt = ticketDelivery(this.owner.profile.storeDir, requestId);
+    return this.watchDelivery(turn, receipt.onDelivery);
   }
 
   /** Your line as `send` makes it (who it goes to with two heads, the line it answers); `to`: the head asked for. */
@@ -233,6 +261,7 @@ export class BotGroup {
     if (!bot) throw new ContractError("conflict", "Requested engine could not be created; nothing was rerouted.");
     const turn = bot.newTurn(extra.origin ?? (userId ? "user" : "app"), words, userId, extra.ids);
     if (extra.plugin) turn.plugin = extra.plugin;
+    if (extra.tabRequestId) bot.group.watchTicketDelivery(turn, extra.tabRequestId);
     if (extra.chart) turn.chart = extra.chart;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;
@@ -241,7 +270,7 @@ export class BotGroup {
     if (extra.handoffId) turn.handoffId = extra.handoffId;
     if (extra.about) turn.about = extra.about;
     if (extra.briefed) turn.briefed = extra.briefed;
-    return () => bot.route(bot.group.watchDelivery(turn, extra.delivery));
+    return () => bot.route(extra.tabRequestId ? turn : bot.group.watchDelivery(turn, extra.delivery));
   }
 
   /** `turn` tells `delivery` once whether it reached the head: it begins or is read into the turn under way
@@ -249,7 +278,8 @@ export class BotGroup {
   watchDelivery(turn: Turn, delivery?: (delivered: boolean) => void): Turn {
     if (!delivery) return turn;
     turn.delivery = delivery;
-    void turn.done.then(() => { const tell = turn.delivery; turn.delivery = undefined; tell?.(false); });
+    void turn.done.then(() => { const tell = turn.delivery; turn.delivery = undefined; tell?.(false); })
+      .catch(() => this.log("Could not save the delivery result."));
     return turn;
   }
 

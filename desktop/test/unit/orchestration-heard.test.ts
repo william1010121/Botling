@@ -7,6 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core as RealCore } from "../../src/core/server";
+import { randomUUID } from "node:crypto";
+import { TICKETS_PLUGIN } from "../../src/core/plugins/catalog";
 import { mainProfile } from "../../src/core/store/workspace";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { CodexHead, type CodexOutput } from "../../src/core/agent/codex";
@@ -268,11 +270,12 @@ function plugin(dir: string, name: string, permissions: string[], root: "plugins
   writeFileSync(join(folder, "dist", "host.mjs"), "export function activate() {}");
 }
 
-function realCore(options: { grant?: boolean | undefined; codex?: boolean } = {}) {
+function realCore(options: { grant?: boolean | undefined; codex?: boolean; installedTickets?: boolean } = {}) {
   const dir = tempDir("o04-heard");
   plugin(dir, "shipped", ALL, "builtin");
   plugin(dir, "written", ALL, "plugins");
   plugin(dir, "plain", ["bots"], "plugins");
+  if (options.installedTickets) plugin(dir, TICKETS_PLUGIN, ["bots"], "plugins");
   const fake = coreProcessOptions({ dataDir: dir, outDir: dir, emit() {}, log() {}, node: null, sealer: null, app: undefined as never,
     env: { BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: join(__dirname, "../fixtures/fake-claude.mjs"), BOTLING_FAKE_CODEX: join(__dirname, "../fixtures/fake-codex.mjs") } });
   if (options.codex) {
@@ -315,6 +318,26 @@ describe("F6 in the real core: a message from a plugin that is not shipped carri
     expect(from()).toBe("plain");
     await t.ask("bots.wake", { plugin: "written", bot: "main", prompt: "wake" });
     expect(from()).toBe("written");
+  });
+
+  it("refuses an installed plugin using the shipped tickets name", async () => {
+    const t = realCore({ installedTickets: true });
+    expect(t.core.plugins.loaded(TICKETS_PLUGIN)?.builtIn).toBe(false);
+    const deliver = vi.spyOn(t.core.plugins.options.world, "deliverTicket");
+    await expect(t.ask("tickets.deliver", {
+      plugin: TICKETS_PLUGIN, bot: "main", text: "走 A", context: "tab", requestId: randomUUID(), retry: false,
+    })).rejects.toThrow(/Only the shipped research tickets plugin/);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("refuses the ticket delivery channel for other shipped and installed plugins", async () => {
+    const t = realCore();
+    const args = { bot: "main", text: "走 A", context: "tab", requestId: randomUUID(), retry: false };
+    for (const plugin of ["plain", "shipped"]) {
+      await expect(t.ask("tickets.deliver", { ...args, plugin })).rejects.toThrow(/Only the shipped research tickets plugin/);
+      await expect(t.ask("bots.send", { plugin, bot: "main", text: "走 A", tabContext: "tab", as: "user" })).rejects.toThrow();
+    }
+    expect(t.sent).not.toHaveBeenCalled();
   });
 
   it("a turn that stems from a plugin cannot start a worker without the grant; a turn nobody's plugin made starts as before", async () => {

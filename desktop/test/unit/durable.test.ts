@@ -65,6 +65,37 @@ describe("durable file writes", () => {
     }
   });
 
+  it("checks directory identity again before committing and cleans up if the check throws", () => {
+    const dir = tempDir("durable-directory-race");
+    const target = join(dir, "settings.json");
+    writeFileSync(target, "committed");
+    const failure = new Error("Directory was replaced");
+    const check = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw failure; });
+
+    expect(() => writeFileAtomic(target, "replacement", check)).toThrow(failure);
+    expect(readFileSync(target, "utf8")).toBe("committed");
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+  });
+
+  it("refuses to rename a symlink swapped in for its staging file", () => {
+    const dir = tempDir("durable-staging-race");
+    const outside = tempDir("durable-staging-outside");
+    const target = join(dir, "settings.json");
+    const referent = join(outside, "referent");
+    writeFileSync(target, "committed");
+    writeFileSync(referent, "outside bytes");
+    const check = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => {
+      const staged = join(dir, readdirSync(dir).find(name => name.endsWith(".tmp"))!);
+      fs.renameSync(staged, join(outside, "moved"));
+      symlinkSync(referent, staged);
+    });
+
+    expect(() => writeFileAtomic(target, "replacement", check)).toThrow(/staging file changed/);
+    expect(readFileSync(target, "utf8")).toBe("committed");
+    expect(readFileSync(referent, "utf8")).toBe("outside bytes");
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+  });
+
   it("replaces a target symlink without modifying its referent", () => {
     const dir = tempDir("durable-symlink");
     const target = join(dir, "settings.json");

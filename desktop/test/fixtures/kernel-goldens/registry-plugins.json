@@ -105,6 +105,13 @@
     "skipped": []
   },
   {
+    "name": "botling.tickets",
+    "builtIn": true,
+    "enabled": true,
+    "folder": "<builtins>/botling.tickets",
+    "skipped": []
+  },
+  {
     "name": "botling.usage",
     "builtIn": true,
     "enabled": true,

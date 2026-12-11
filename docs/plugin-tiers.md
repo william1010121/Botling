@@ -1,16 +1,17 @@
 # Built-in Plugin & Distributed Surface Tiers
 
-Botling ships **18** built-in plugins under `desktop/builtin-plugins/` plus one cross-machine surface (the SSH-managed remote `botlingd`). To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
+Botling ships **19** built-in plugins under `desktop/builtin-plugins/` plus one cross-machine surface (the SSH-managed remote `botlingd`). To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
 
 Updated 2026-12-01 for Botling 4.0.0 (architecture review): `botling.report` is core-interactive, the SSH-managed remote `botlingd` is Tier 1, and the stale distributed rows are gone (see below).
 
-## Tier 1 — Active Core (8 built-in plugins + the SSH-managed remote server)
+## Tier 1 — Active Core (9 built-in plugins + the SSH-managed remote server)
 
 Actively maintained, refined, and evolved alongside the Botling core.
 
-### Core interactive plugins (6)
+### Core interactive plugins (7)
 | Plugin | Scope |
 |---|---|
+| `botling.tickets` | Project research tickets, typed review replies, worker progress, and offline HTML reports. |
 | `botling.note` | Per-bot structured Note tab (`.bot/note.md`, `note.db`, cells/branches/routes, `note` skill). |
 | `botling.board` | Pinned component chips above composer, floating pins, and card pin/refresh toolbar. |
 | `botling.cards` | Built-in chat card templates (`網頁預覽卡片` web preview card). |
@@ -60,11 +61,11 @@ Mobile over public HTTPS is a possible phase 2 of the remote server and needs it
 
 ## Plugin split-out plan
 
-The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 18, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
+The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 19, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
 
 - **Split out first** (small, Tier 2, rarely changed, little vendored code): `botling.deps`, `botling.whiteboard`, `botling.usage`. They prove the catalog flow.
 - **Wait for the plugin SDK** (`@botling/plugin-sdk`, skeleton in `desktop/plugin-sdk` (P14a)): `botling.report`, `botling.catchup`, `botling.cards` (Tier 1, changing daily; splitting them now means every change touches two repos), and `botling.pin-area`, `botling.chat-extras`, `ccb-latex` (large vendored copies). They move when the SDK has cut the vendored copy to close to nothing.
-- **Stay built in:** `botling.note`, `botling.board`, `botling.routines`, `botling.orchestration`, `botling.design`, and the Tier 2 plugins not named above (`botling.git`, `botling.terminal`, `botling.component-studio`, `botling.dev`) until someone decides otherwise.
+- **Stay built in:** `botling.tickets`, `botling.note`, `botling.board`, `botling.routines`, `botling.orchestration`, `botling.design`, and the Tier 2 plugins not named above (`botling.git`, `botling.terminal`, `botling.component-studio`, `botling.dev`) until someone decides otherwise.
 
 ## Governance Rules
 

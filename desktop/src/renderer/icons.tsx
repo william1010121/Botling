@@ -1,7 +1,10 @@
 // Small line icons standing in for the SF Symbols 1.x draws (sidebar.right, sparkles, plus,
 // arrow.turn.down.right, clock.badge.checkmark, arrow.uturn.backward, exclamationmark.bubble,
 // arrow.up.right, safari, checkmark.circle, slider.horizontal.3). Drawn in the current colour.
+import { chromeIconPaths } from "../contract/chrome-icon-paths";
+
 const paths: Record<string, string> = {
+  ...chromeIconPaths,
   bubble: "M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2v-2H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
   grid: "M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z",
   sidebarRight: "M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM10 3.5v9M11.6 6h1.4M11.6 8h1.4",
@@ -11,22 +14,15 @@ const paths: Record<string, string> = {
   plus: "M8 3v10M3 8h10",
   camera: "M2.5 5.5a1 1 0 0 1 1-1h2l1-1.5h3l1 1.5h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM8 6.5a2 2 0 1 0 0 4a2 2 0 1 0 0-4z",
   download: "M8 2.8v7.2M5 7.4l3 3 3-3M3 13h10",
-  turnDownRight: "M4 3v5.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 7.5L12 10l-2.5 2.5",
   clock: "M7 13.2A5.2 5.2 0 1 1 12.2 8M7 5v3l2 1.2",
   uturn: "M6 4L3 7l3 3M3 7h6.5a3.5 3.5 0 0 1 0 7H8",
   bubbleAlert: "M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM8 5.5v2.7M8 9.8v.2",
   arrowUpRight: "M5 11l6-6M6 5h5v5",
   safari: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM10.4 5.6L9 9 5.6 10.4 7 7z",
-  checkCircle: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM5.6 8.1l1.6 1.6 3.2-3.4",
   sliders: "M3 5h4M10 5h3M3 11h2M8 11h5M7 3.5v3M5 9.5v3",
-  chevronLeft: "M10 3.5L5.5 8l4.5 4.5",
   // Compact chrome (the sidebar's bottom row, the title bar's icons, the bot card).
-  chevronRight: "M6 3.5l4.5 4.5L6 12.5",
   grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
   home: "M2.5 7.5L8 2.8l5.5 4.7M4.5 6v7h7V6",
-  pencil: "M4 10l6.8-6.8 2 2L6 12H4z",
-  eyeSlash: "M2 8s2-4 6-4c1.2 0 2.2.4 3.1 1M14 8s-2 4-6 4c-1.2 0-2.2-.4-3.1-1M3 13L13 3",
-  chevronDown: "M3.8 6.2L8 10.4l4.2-4.2",
   cog: "M6.9 1.8h2.2l.35 1.55 1.1.45 1.35-.85 1.55 1.55-.85 1.35.45 1.1 1.55.35v2.2l-1.55.35-.45 1.1.85 1.35-1.55 1.55-1.35-.85-1.1.45-.35 1.55H6.9l-.35-1.55-1.1-.45-1.35.85-1.55-1.55.85-1.35-.45-1.1L1.4 9.1V6.9l1.55-.35.45-1.1-.85-1.35 1.55-1.55 1.35.85 1.1-.45zM8 5.9a2.1 2.1 0 1 1 0 4.2 2.1 2.1 0 0 1 0-4.2z",
   sun: "M8 5.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6zM8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M3.5 12.5l1-1M11.5 4.5l1-1",
   terminal: "M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM4.8 6.2L6.8 8l-2 1.8M8.2 10h2.6",
@@ -49,9 +45,7 @@ const paths: Record<string, string> = {
   play: "M5.5 3.5l7 4.5-7 4.5z",
   pause: "M5.5 3.5v9M10.5 3.5v9",
   stop: "M4.5 4.5h7v7h-7z",
-  arrowUp: "M8 13V3.5M4 7.5l4-4 4 4",
   chip: "M5 5h6v6H5zM6.5 2.5v2.5M9.5 2.5v2.5M6.5 11v2.5M9.5 11v2.5M2.5 6.5H5M2.5 9.5H5M11 6.5h2.5M11 9.5h2.5",
-  refresh: "M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.5h-2.5",
   // Delete (the /discuss leave dialog).
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v3.5M9 7v3.5",
 };

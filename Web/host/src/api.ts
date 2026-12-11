@@ -67,7 +67,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   own(() => plugin.children.endAll());
   const where = { get cwd() { return plugin.spec.storageDir; } };
 
-  return addTableMethods({
+  const api: BotlingApi = addTableMethods({
     plugin: {
       name, version: plugin.spec.version, dir: plugin.spec.dir ?? dirname(plugin.spec.main), storageDir: plugin.spec.storageDir,
       ...(plugin.spec.appDataDir ? { appDataDir: plugin.spec.appDataDir } : {}),
@@ -278,4 +278,9 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     web: { handle: expose },
     notify: (text) => notify(text),
   }, calls);
+  if (!plugin.spec.researchTickets) return api;
+  return Object.assign(api, {
+    tickets: { deliver: (bot: string, text: string, context: string, requestId: string, retry: boolean) =>
+      ask("tickets.deliver", { bot, text, context, requestId, retry }) },
+  });
 }

@@ -20,7 +20,7 @@ export interface MainCommandContext {
   /** The in-app browser of the window that owns `contents`. */
   browserFor(contents: WebContents): Pick<BrowserHost, "open" | "openFile"> | null;
   /** Serves `html` once from `botling-card://page/<token>`; returns that URL. */
-  addPage(html: string, panel?: boolean, markdown?: boolean): string;
+  addPage(html: string, panel?: boolean, markdown?: boolean, panelId?: string): string;
   /** The chat's and KaTeX's stylesheets a Markdown result page is drawn with. */
   markdownStyles(): { chatCSS: string; katexCSS: string };
   /** Settings → Appearance → Report pages, now. */

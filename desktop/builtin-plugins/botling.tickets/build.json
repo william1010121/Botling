@@ -1,0 +1,8 @@
+{
+  "loaders": { ".css": "text" },
+  "alias": { "tickets-theme": "../Web/src/tokens.css" },
+  "bundles": [{
+    "entry": "builtin-plugins/botling.tickets/src/cli.ts",
+    "outfile": "bin/ticket.cjs"
+  }]
+}

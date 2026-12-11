@@ -20,6 +20,7 @@ import { newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Turn } from "./types";
 import { sleep } from "./view-functions";
+import { ticketDelivery } from "./ticket-delivery";
 
 const SHARED_HISTORY_ROWS = 20;
 const SHARED_HISTORY_BYTES = 8 * 1024;
@@ -196,7 +197,15 @@ export class BotDelivery {
       if (turn.automaticRecovery && workflowRecoveryPaused(this.owner.profile.workflow)) throw new Error(WORKFLOW_RECOVERY_PAUSED);
       this.options.workflowStartClaim?.(this.host, turn.userId);
       const chart = turn.chart === "index" ? undefined : turn.chart;
-      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
+      const receipt = turn.tabRequestId ? ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId) : null;
+      receipt?.beforeSend();
+      try {
+        head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
+      } catch (error) {
+        try { receipt?.sendRejected(); }
+        catch { this.log("Could not save the ticket's rejected delivery."); }
+        throw error;
+      }
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();

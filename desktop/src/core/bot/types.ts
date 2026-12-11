@@ -225,6 +225,7 @@ export interface Turn {
   /** The user's line this turn answers (null for the app's own and claude's own turns). */
   userId: string | null;
   origin: Origin;
+  tabRequestId?: string;
   /** What goes to claude before the briefing and reactions are added (the user's lines, or the app's note). */
   words: string;
   /** Retries on this turn await the original finish, even after a follow-up reopens its workflow. */

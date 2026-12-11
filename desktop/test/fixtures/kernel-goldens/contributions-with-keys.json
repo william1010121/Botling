@@ -427,6 +427,29 @@
   },
   {
     "kind": "view",
+    "plugin": "botling.tickets",
+    "id": "botling.tickets.tab",
+    "title": "研究工單",
+    "icon": "list.bullet.rectangle",
+    "where": "mainTab",
+    "forRole": "project",
+    "chat": "float"
+  },
+  {
+    "kind": "agent",
+    "plugin": "botling.tickets",
+    "claude": null,
+    "mcp": null,
+    "skills": [
+      {
+        "name": "research-tickets",
+        "dir": "skills/research-tickets"
+      }
+    ],
+    "agents": []
+  },
+  {
+    "kind": "view",
     "plugin": "botling.usage",
     "id": "botling.usage.quota",
     "title": "Subscription usage",

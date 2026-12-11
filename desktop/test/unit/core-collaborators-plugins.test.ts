@@ -215,12 +215,13 @@ describe("CorePluginWorld on PluginWorldHost", () => {
 
   it("world.send goes to the host's plugin bot, and refuses a bot the host does not know", () => {
     const { world, plugins } = worldHost();
-    const send = vi.fn(() => ({ messageId: "m1" }));
+    const send = vi.fn((_words: string, _options: object) => ({ messageId: "m1" }));
     plugins.set("B1", botDouble("B1", { send }));
     const { world: seen } = world();
     expect(() => seen.send("nope", "hi", null)).toThrow("No such bot.");
     expect(seen.send("B1", "hi", null)).toEqual({ messageId: "m1" });
     expect(send).toHaveBeenCalledWith("hi", {});
+    expect(Object.hasOwn(send.mock.calls[0]![1], "tabContext")).toBe(false);
   });
 
   it("a plugin's workers on Maintainer are refused unless it is named in MAINTAINER_WORKER_PLUGINS; on any other bot they are not", () => {

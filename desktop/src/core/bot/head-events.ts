@@ -166,6 +166,12 @@ export class HeadEvents {
     return turn;
   }
 
+  private confirmTicketDelivery(turn: Turn | null, head: AgentHead) {
+    if (!turn?.tabRequestId || !turn.open || turn.head !== head) return;
+    try { this.host.group.delivered(turn); }
+    catch { this.log("The ticket reached its head, but the receipt could not be saved."); }
+  }
+
   onItem(head: AgentHead, item: HeadItem) {
     if (head !== this.head || this.ending.has(head)) return;
     // Workers' own items come through `onWorkerOutput` only.
@@ -228,6 +234,9 @@ export class HeadEvents {
     }
     if (item.kind === "rateLimits") { this.options.rateLimits?.(item.engine, item.limits); return; }
     if (item.kind === "command") {
+      if (item.state === "started" && this.turn && item.id.toLowerCase() === this.turn.messageId.toLowerCase()) {
+        this.confirmTicketDelivery(this.turn, head);
+      }
       if (commandEnded(item.state)) { this.commandEnded(head, item.id, item.state); return; }
       const mid = this.claudeMidTurn.has(head);
       if (item.state === "started") this.turns.midTurnStarted(head);
@@ -317,6 +326,8 @@ export class HeadEvents {
       if (item.kind === "textBlock") return;
       turn = this.backgroundTurn(head);
     }
+    if (item.kind === "delta" || item.kind === "assistantText" || item.kind === "stepText" || item.kind === "toolUse"
+      || item.kind === "permission" || (item.kind === "result" && item.ok)) this.confirmTicketDelivery(turn, head);
     if (item.kind === "permission") return this.ask(head, item, turn);
     if (item.kind === "scheduleResult") {
       const call = this.scheduleCalls.get(item.id);

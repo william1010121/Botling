@@ -1,3 +1,5 @@
+import { TicketRequestId } from "../../contract/research-tickets";
+import { TICKETS_PLUGIN } from "./catalog";
 import { TabId } from "../../contract/tabs";
 // The request switch of the plugin host (M7-S75): what the plugin host process may ask of the core, one `case` per
 // method, each checked first (the plugin it names must be loaded and may act for the host that asked; a capability
@@ -126,6 +128,17 @@ export async function requested(this: RequestHost, method: string, params: unkno
       const { plugin, data } = this.asked(SendParams, params);
       if (data.as === "user") this.needs(plugin, "bots", "Sending as the user");
       return world.send(data.bot, data.text, data.as === "user" ? null : title(plugin.manifest), this.heardFrom(plugin.manifest.name));
+    }
+    case "tickets.deliver": {
+      const { plugin, data } = this.asked(PluginOnly.extend({
+        bot: str(64), text: z.string().trim().min(1).max(4000), context: z.string().trim().min(1).max(16_000),
+        requestId: TicketRequestId, retry: z.boolean(),
+      }), params, owner);
+      if (plugin.manifest.name !== TICKETS_PLUGIN || !this.shipped(plugin.manifest.name) || !world.deliverTicket) {
+        throw new Error("Only the shipped research tickets plugin may deliver research tickets.");
+      }
+      this.needs(plugin, "bots", "Delivering a research ticket");
+      return world.deliverTicket(data);
     }
     case "bots.wake": {
       const { plugin, data } = this.asked(WakeParams, params);

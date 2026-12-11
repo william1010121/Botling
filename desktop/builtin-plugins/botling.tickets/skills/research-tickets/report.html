@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工單研究報告</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bubble: #1b1b1f;
+  --card: #232328;
+  --text: #ededf0;
+  --muted: #a0a0a8;
+  --border: #2e2e35;
+  --blue: #4c8dff;
+  --green: #4cc38a;
+  --orange: #f2a64a;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bubble: #fff; --card: #f5f5f7; --text: #1c1c1f; --muted: #5f5f68;
+    --border: #e3e3e8; --blue: #2f6fe0; --green: #1e8a55; --orange: #b26a00;
+  }
+}
+* { box-sizing: border-box; }
+body { max-width: 920px; margin: 0 auto; padding: 10px 14px; color: var(--text); background: var(--bubble); font: 14px/1.5 system-ui, sans-serif; }
+h1 { margin: 0 0 6px; font-size: 16px; }
+h2 { margin: 0 0 6px; font-size: 14px; }
+section, blockquote { margin: 0 0 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+blockquote { white-space: pre-wrap; border-inline-start: 3px solid var(--blue); }
+figure { margin: 0 0 7px; }
+figure svg, figure img { max-width: 100%; height: auto; }
+figcaption { font-size: 12px; color: var(--muted); }
+.flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; text-align: center; }
+.flow p { grid-column: 1 / -1; margin: 0; }
+.branch { border: 1px solid var(--border); border-radius: 6px; padding: 5px; }
+</style>
+</head>
+<body>
+<h1>使用者原文</h1>
+<blockquote><!-- Paste the original question as escaped HTML text. --></blockquote>
+<section>
+  <h2>研究現況</h2>
+  <figure>
+    <!-- Inline SVG or a data image. Repeat this figure for each chart. -->
+    <figcaption><!-- Measure, comparison and source. --></figcaption>
+  </figure>
+</section>
+<section>
+  <h2>研究流程</h2>
+  <div class="flow">
+    <p><!-- First check or experiment. --></p>
+    <p aria-hidden="true">↓</p>
+    <div class="branch"><!-- If A → X. --></div>
+    <div class="branch"><!-- If B → Y. --></div>
+  </div>
+</section>
+<section>
+  <h2>何時改變方向</h2>
+  <!-- Observations or thresholds that would change the plan. -->
+</section>
+</body>
+</html>

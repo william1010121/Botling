@@ -27,6 +27,6 @@ export function appCommands(ctx: MainCommandContext): CommandHandlers {
       if (process.env.BOTLING_NO_EXTERNAL !== "1") await shell.openExternal(page);
       return { opened: true };
     },
-    "card.page": (cmd) => ({ url: ctx.addPage(cmd.html, cmd.panel === true) }),
+    "card.page": (cmd) => ({ url: ctx.addPage(cmd.html, cmd.panel === true, false, cmd.panelId) }),
   };
 }

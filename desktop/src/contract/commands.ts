@@ -356,7 +356,7 @@ const BASE_COMMANDS = [
   /** Puts back a component's version from before its last change (git; 1.x's `revert`). */
   z.strictObject({ type: z.literal("component.revert"), name: z.string().min(1).max(200) }),
   /** Main only: a component page for a sandboxed frame, served from botling-card://page/<token>. `panel`: a plugin panel (its web part loads as a module). */
-  z.strictObject({ type: z.literal("card.page"), html: z.string().max(4_000_000), panel: z.boolean().optional() }),
+  z.strictObject({ type: z.literal("card.page"), html: z.string().max(4_000_000), panel: z.boolean().optional(), panelId: z.string().min(1).max(256).optional() }),
   /** The plugin library: every plugin, what is broken, and the plugin host. */
   z.strictObject({ type: z.literal("plugins.list") }),
   /** Turns a plugin on or off (on again gives a broken one another try). */
