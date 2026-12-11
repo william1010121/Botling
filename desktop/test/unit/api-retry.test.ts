@@ -36,10 +36,10 @@ describe("an API error that passes", () => {
     expect(assistant).toEqual([]);
     const [result] = parseLine(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 403, result: CLOUDFLARE, session_id: "s" }));
     expect(result).toMatchObject({ kind: "result", ok: false, error: CLOUDFLARE, apiPassing: true });
-    // A real sign-in problem stays as it was: its words show, and it is not tried again.
+    // A real sign-in problem stays visible, without confirming that the model received the prompt.
     const text = 'Failed to authenticate. API Error: 401 {"error":{"type":"authentication_error"}}';
     expect(parseLine(JSON.stringify({ type: "assistant", parent_tool_use_id: null, is_api_error_message: true, api_error_status: 401, message: { role: "assistant", content: [{ type: "text", text }] } })))
-      .toEqual([{ kind: "assistantText", text }]);
+      .toEqual([{ kind: "assistantText", text, apiError: true }]);
     const [denied] = parseLine(JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: text }));
     expect(denied).not.toHaveProperty("apiPassing");
   });
