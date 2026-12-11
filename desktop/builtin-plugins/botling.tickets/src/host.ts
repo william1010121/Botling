@@ -29,7 +29,7 @@ export function activate(api: ResearchTicketsApi) {
     const tabContext = [
       `〔研究工單 ${target}〕使用者在研究工單分頁送出下方原文。`,
       `先讀工單指南 ${JSON.stringify(guide)}。CLI：${JSON.stringify(cli)}。專案：${JSON.stringify(folder)}。`,
-      "工單全文與報告留在分頁。新工單派工後保持 Chat 安靜，需要使用者、卡住或完成時才發一行通知。",
+      "工單全文與報告留在分頁。Chat 通知依工單指南處理。",
     ].join("\n");
     // The core owns deduplication. Polling the same submission recovers an interrupted request.
     const result = await api.tickets.deliver(botId, ticket.text, tabContext, ticket.requestId, retry);

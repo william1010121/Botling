@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { WorkerLedger, type WorkerLedgerRecord } from "../../src/core/worker-core";
 import { alive, tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 
@@ -72,6 +73,29 @@ describe("Claude's app-managed workers", () => {
     const ledger = JSON.parse(readFileSync(join(dir, "main", "worker-ledger.json"), "utf8"));
     expect(ledger.records[0]).toMatchObject({ id: taskId, run: 1, status: "done", report: { state: "acknowledged", status: "done" } });
     expect(existsSync(join(dir, "main", "claude-workers.json"))).toBe(false);
+  });
+
+  it("wakes once with all of the worker reports left pending across a restart", async () => {
+    const dir = tempDir("claude-worker-digest");
+    mkdirSync(join(dir, "main"), { recursive: true });
+    const ledger = new WorkerLedger(join(dir, "main", "worker-ledger.json"));
+    const records: WorkerLedgerRecord[] = [1, 2, 3].map(number => ({
+      v: 3, id: `10000000-0000-4000-8000-00000000000${number}`, engine: "claude", adapter: "claude-process",
+      name: `Research ${number}`, instructions: "Check the baseline.", type: null, ownerSessionId: "old-session", run: 1, status: "done",
+      report: { state: "pending", text: `Evidence ${number}`, status: "done", attempts: 0 },
+      conversationId: null, processes: [], createdAt: 1, runStartedAt: 2, endedAt: 3, engineData: {},
+    }));
+    ledger.save(records);
+    const c = core(dir);
+    const report = await until(() => c.of("turn.finished").map(each => each.event).find(event => event.type === "turn.finished"
+      && event.text.includes("app_task_result")), { what: "the restored worker reports" });
+    if (report.type !== "turn.finished") throw new Error("Expected a finished report turn");
+    for (const record of records) {
+      expect(report.text.split(`task_id="${record.id}"`)).toHaveLength(2);
+      expect(report.text).toContain(record.report.text);
+    }
+    expect(ledger.load().map(record => record.report.state)).toEqual(["acknowledged", "acknowledged", "acknowledged"]);
+    expect(c.of("turn.started")).toHaveLength(1);
   });
 
   it("the bot's Stop leaves a running worker alone; quitting the app ends it and marks it interrupted", async () => {

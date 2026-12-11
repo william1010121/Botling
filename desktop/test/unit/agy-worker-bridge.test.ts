@@ -21,7 +21,7 @@ async function setup(worker=false,routines?:(args:Record<string,unknown>)=>unkno
  await (head as any).connectTools(cwd,home);
  (head as any).protocol={send:async(text:string)=>{
    prompts.push(text);
-   if(acknowledged.ok&&acknowledged.decide){const match=/task_id="([^"]+)" run="(\d+)"/.exec(text);if(match){
+   if(acknowledged.ok&&acknowledged.decide){for(const match of text.matchAll(/<app_task_result task_id="([^"]+)" run="(\d+)"/g)){
      const args={task_id:match[1],run:Number(match[2]),outcome:'blocked',evidence:'fixture report reviewed; refusal preserved'};
      (head as any).bridge.grant('botling_app_task_checkpoint',args);
      await (head as any).bridge.invoke('app_task_checkpoint',args);
@@ -40,6 +40,27 @@ it('connects the agy worker through exact grants and owner-specific cards, then 
  h.acknowledged.available=true;await (h.head as any).drain();await settle();
  expect(h.prompts[0]).toContain(`task_id="${task.task_id}" run="1" engine="agy" status="completed">\n(1 approval was denied during this run.)\nDid the rest without writing.`);expect(h.head.completionDependencies).toEqual([]);expect(child.stopped).toBe(true);
 });
+it('delivers every waiting ACP worker report in the same prompt', async () => {
+  const h = await setup();
+  const tasks = [];
+  for (const instructions of ['First', 'Second']) {
+    const args = { engine: 'agy', instructions };
+    h.bridge.grant('botling_app_handoff', args);
+    tasks.push(await h.bridge.invoke('app_handoff', args));
+  }
+  for (const [index, worker] of fixture.workers.entries()) {
+    worker.handlers.onItem({ kind: 'result', ok: true, text: `Evidence ${index}`, error: '', subtype: 'end_turn' });
+  }
+  await vi.waitFor(() => expect(h.head.completionDependencies.map(d => d.state)).toEqual(['reportQueued', 'reportQueued']));
+  expect(h.prompts).toEqual([]);
+  h.acknowledged.available = true;
+  await Reflect.get(h.head, 'drain').call(h.head);
+  expect(h.prompts).toHaveLength(1);
+  expect(h.prompts[0]).toContain(`task_id="${tasks[0].task_id}"`);
+  expect(h.prompts[0]).toContain(`task_id="${tasks[1].task_id}"`);
+  expect(h.head.completionDependencies).toEqual([]);
+});
+
 it('uncertain report reconciliation needs no approval card and never replays the worker task',async()=>{
  const h=await setup(),args={instructions:'offline'},task=await(async()=>{h.bridge.grant('botling_app_handoff',args);return h.bridge.invoke('app_handoff',args);})();
  fixture.workers[0].handlers.onItem({kind:'result',ok:true,text:'report',error:'',subtype:'end_turn'});await settle();h.acknowledged.available=true;h.acknowledged.ok=false;await (h.head as any).drain();await settle();

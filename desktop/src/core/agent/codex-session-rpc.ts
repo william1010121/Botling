@@ -42,7 +42,7 @@ export interface CodexSessionHost {
   stopped: boolean;
   finishing: boolean;
   restartCoordinatorPending: boolean;
-  report: { id: string; run: number } | null;
+  report: ReportRef[] | null;
   activeMonitor: string | null;
   tokensTotal: TokenUsage;
   request(method: string, params: Record<string, unknown>, call: Call): CodexOutput;
