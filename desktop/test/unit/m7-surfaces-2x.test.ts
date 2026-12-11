@@ -138,9 +138,10 @@ const siteLike: BotView = { id: BOT, name: "Site", role: "manager", avatar: "squ
 /** app-dom-golden.test.ts's page: the step-1 view surfaces as the plugin list, a manager bot with a chat, or no bot and no plugin list. */
 async function appDomMarkup(bots: BotView[], plugins: PluginsView | null): Promise<string> {
   localStorage.setItem("botling.mainWhiteboard", "0");
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
-  const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+  const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() });
   const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
     if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
     if (command.type === "card.page") return { url: "botling-card://page/1" };
@@ -319,8 +320,8 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
   it("every page's nav and header, three whole dialogs and the gear, as the golden recorded before the settings plugin", async () => {
     await started();
     // dom.json was recorded from the 18-plugin list with three plugin pages; botling.deps (its settings page) and botling.pin-area
-    // came into the shared fixture later, so this golden reads the list without them (the feed still holds every row it is given)
-    const LATER = new Set(["botling.deps", "botling.pin-area"]);
+    // came into the shared fixture later, as did botling.tickets. This historical fixture keeps its original plugin population.
+    const LATER = new Set(["botling.deps", "botling.pin-area", "botling.tickets"]);
     const full = fixtureView();
     const view: PluginsView = { ...full, plugins: full.plugins.filter((plugin) => !LATER.has(plugin.name)), settingsSections: (full.settingsSections ?? []).filter((row) => !LATER.has(row.plugin)) };
     expect(full.settingsSections!.map((row) => row.plugin)).toEqual(["botling.deps", "botling.git", "botling.usage", "zed.tools"]);
@@ -334,7 +335,7 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
     const got: Record<string, string> = {};
     for (const id of [...pages, ...PLUGIN_PAGES]) { await mountSheet(view, id as SettingsSection); got[`page:${id}`] = navAndHeader(); }
     // the Plugins list and the gear's count were re-recorded with all 20 plugins (d26e08bc); the settings pages stay the three of the 18-plugin record
-    const all: PluginsView = { ...full, settingsSections: view.settingsSections };
+    const all: PluginsView = { ...full, plugins: full.plugins.filter(plugin => plugin.name !== "botling.tickets"), settingsSections: view.settingsSections };
     for (const id of ["general", "botling.usage/botling.usage.settings", "plugins"] as const) { await mountSheet(id === "plugins" ? all : view, id as SettingsSection); got[`dialog:${id}`] = ids(q(".settings")!.outerHTML); }
     await act(async () => root.render(createElement(SidebarSettings, { client: client(), settings: settingsView({}), plugins: all, settingsOpen: false, onOpen() {} })));
     got["gear:closed"] = ids(q(".sidebar-settings")!.outerHTML);

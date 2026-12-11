@@ -54,13 +54,14 @@ export interface Page {
 export async function drawPage(options: PageOptions = {}): Promise<Page> {
   if (options.whiteboard === null) localStorage.removeItem("botling.mainWhiteboard"); else localStorage.setItem("botling.mainWhiteboard", "0");
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
-  const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+  const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+  const defaults = backingStore.getView();
   let held: Required<PageOptions> = { bots: [siteBot], shown: SITE, plugins: fixtureView(), mainTabs: {}, whiteboard: "0", failing: [], web: undefined, ...options } as Required<PageOptions>;
   const viewOf = (): WorkspaceView => ({ ...defaults, ready: true, bots: held.bots, settings: settingsView({ mainTabs: held.mainTabs }), plugins: held.plugins,
     chat: { botId: held.shown, messages: [], running: null, live: [] } });
   let current = viewOf();
   const listeners = new Set<() => void>();
-  const store = { getView: () => current, getChatView: () => current, subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, subscribeChat: () => () => {}, showBoard: () => {}, select: vi.fn(async () => {}) } as unknown as WorkspaceStore;
+  const store = { getView: () => current, getChatView: () => current, subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; }, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane(), select: vi.fn(async () => {}) } as unknown as WorkspaceStore;
   const requests: Page["requests"] = [];
   const client = {
     request: vi.fn(async (command: any) => {

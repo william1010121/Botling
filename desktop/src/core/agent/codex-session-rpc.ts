@@ -1,4 +1,5 @@
 import type { ReportRef } from "../worker-core";
+import { activeReportRefs, type CodexReport } from "./codex-report";
 import { tabMcpTools } from "../app-tools/tab-tools";
 import { codexDynamicTools } from "../app-tools/registry";
 // The RPC half of `CodexSession` (codex.ts): what the bot sends in (start, send, answer, stop...) and what codex sends back
@@ -42,7 +43,7 @@ export interface CodexSessionHost {
   stopped: boolean;
   finishing: boolean;
   restartCoordinatorPending: boolean;
-  report: ReportRef[] | null;
+  report: CodexReport;
   activeMonitor: string | null;
   tokensTotal: TokenUsage;
   request(method: string, params: Record<string, unknown>, call: Call): CodexOutput;
@@ -103,7 +104,7 @@ export class CodexSessionRpc {
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
   private get report() { return this.host.report; }
-  private set report(value: ReportRef[] | null) { this.host.report = value; }
+  private set report(value: CodexReport) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
   private get tokensTotal() { return this.host.tokensTotal; }
@@ -376,9 +377,9 @@ export class CodexSessionRpc {
         if (error) {
           // The turn never started: its message gets an error reply, and the next goes.
           this.turn = null;
-          const shown = this.report;
+          const shown = activeReportRefs(this.report);
           const text = monitor ? `Monitor callback could not start: ${json(monitorPayload(monitor))}\n${message(error)}`
-            : shown ? this.host.reportFallback(shown, message(error)) : message(error);
+            : shown.length ? this.host.reportFallback(shown, message(error)) : message(error);
           this.report = null;
           this.activeMonitor = null;
           return [this.result(false, text), ...this.settleReport(shown, false), ...this.next()];

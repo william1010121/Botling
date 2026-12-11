@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Kernel, ROOT_SLOTS, canonicalSlot, slotName, type KernelEvent } from "../../../Web/src/plugin-kernel";
-import type { PluginsView } from "../../src/contract";
+import type { BotView, PluginsView } from "../../src/contract";
+import { mainTabsFor } from "../../src/renderer/main-tabs";
 import { FEED_MENU_SLOTS, FEED_SLOTS, FEED_VIEWS, PLUGIN_OWNED_SLOTS } from "../../src/renderer/shell/feed-slots";
 import { PluginFeed, type FeedEntry } from "../../src/renderer/shell/plugin-feed";
 import { desktop, envCount } from "../helpers";
@@ -56,6 +57,16 @@ function expectedRows(view: PluginsView, slot: string): unknown[] {
 const allSlots = (): string[] => [...FEED_VIEWS.map(([, slot]) => slot), ...FEED_MENU_SLOTS];
 
 describe("the plugin feed holds the plugin list in the kernel", () => {
+  it("offers the tickets main tab only within a project", () => {
+    const view = fixture();
+    const tickets = (role: BotView["role"], parent?: string) =>
+      mainTabsFor(view, { role, parent }).filter(tab => tab.plugin === "botling.tickets");
+    expect(tickets("manager")).toMatchObject([{ id: "botling.tickets.tab" }]);
+    expect(tickets("bot", "project")).toHaveLength(1);
+    expect(tickets("main")).toEqual([]);
+    expect(tickets("bot")).toEqual([]);
+  });
+
   it("has each slot's rows equal the PluginsView array they mirror, same order, under either name of the slot", () => {
     const { feed, kernel } = setup();
     const view = fixture();
@@ -235,7 +246,7 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
   it("keeps every slot's order as a fresh load gives it after `refresh` (a plugin with a settings row is reloaded; its other slots must not move)", () => {
     const { feed, kernel } = setup({ settings: false });
     const view = fixture();
-    // botling.note comes before botling.whiteboard in `view/mainTab`; give it a settings row, so the refresh reloads it (and botling.git, botling.usage, zed.tools).
+    // botling.note comes before the other shipped main tabs; give it a settings row, so the refresh reloads it (and botling.git, botling.usage, zed.tools).
     view.settingsSections = [...view.settingsSections!, { ...view.settingsSections![0]!, plugin: "botling.note", id: "botling.note.settings", title: "Note" }];
     feed.reconcile(view);
     startSettings(kernel);
@@ -243,7 +254,7 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
     feed.refresh(["settings/section", "settings/quick", ...PLUGIN_OWNED_SLOTS]);
     const fresh = setup().feed;
     fresh.reconcile(view);
-    expect(fresh.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin).slice(0, 2)).toEqual(["botling.note", "botling.whiteboard"]);
+    expect(fresh.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin).slice(0, 3)).toEqual(["botling.note", "botling.tickets", "botling.whiteboard"]);
     for (const slot of allSlots()) expect(feed.rows(slot), slot).toEqual(fresh.rows(slot));
     expect(feed.loaded().sort()).toEqual(fresh.loaded().sort());
     // And a second refresh, and a refresh after a reconcile with a changed view, keep it too.
@@ -259,7 +270,7 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
     // The plugins depend on the shell's slots: they go first.
     expect(kernel.state("zed.tools")).toBe("absent");
     // The tabs of plugins that have rows only in places another plugin owns stay (main/tab is botling.chat's, M7-07a; the stand-in owner is up).
-    expect(feed.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin)).toEqual(["botling.note", "botling.whiteboard"]);
+    expect(feed.rows("view/mainTab").map((row) => (row as { plugin: string }).plugin)).toEqual(["botling.note", "botling.tickets", "botling.whiteboard"]);
     expect(() => feed.reconcile(view)).not.toThrow();
     await kernel.load(SHELL);
     // Registration order (P2), exactly: a plugin whose rows are all in slots another plugin owns (the settings slots) did not wait for the shell,

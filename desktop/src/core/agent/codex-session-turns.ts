@@ -29,7 +29,7 @@ import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
-import { codexReportPayload } from "./codex-report";
+import { activeReportRefs, activeReportState, codexReportPayload, type CodexReport } from "./codex-report";
 import { STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
@@ -53,7 +53,7 @@ export interface CodexTurnsHost {
   turn: Turn | null;
   stopped: boolean;
   restartCoordinatorPending: boolean;
-  report: ReportRef[] | null;
+  report: CodexReport;
   activeMonitor: string | null;
   workerItem(item: HeadItem): CodexOutput;
   take(): CodexOutput[];
@@ -107,7 +107,7 @@ export class CodexSessionTurns {
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
   private get report() { return this.host.report; }
-  private set report(value: ReportRef[] | null) { this.host.report = value; }
+  private set report(value: CodexReport) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
   private workerItem(item: HeadItem) { return this.host.workerItem(item); }
@@ -166,7 +166,7 @@ export class CodexSessionTurns {
     if (current.id && typeof finished.id === "string" && finished.id !== current.id) return [];
     if (typeof finished.id === "string") this.completedTurns.add(finished.id);
     this.turn = null;
-    const shown = this.report ?? [];
+    const shown = activeReportRefs(this.report);
     this.report = null;
     const undecided = shown.filter(ref => {
       const record = this.core.get(ref.id);
@@ -245,7 +245,7 @@ export class CodexSessionTurns {
     if (this.settling || this.turn || this.stopped || !this.threadId || this.restartCoordinatorPending || this.inbox.length) return "busy";
     const reports = this.core.beginReportBatch(report);
     if (!reports.length) return "busy";
-    this.report = reports.map(({ id, run }) => ({ id, run }));
+    this.report = activeReportState(reports);
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
     const payloads = reports.map(each => codexReportPayload(each, this.core.get(each.id)!));
     const params: Record<string, unknown> = {
@@ -668,7 +668,7 @@ export class CodexSessionTurns {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {
           const report = this.report, turn = this.turn;
-          const receiving = report?.some(ref => ref.id === args.task_id) && turn?.id && turn.id === params.turnId
+          const receiving = activeReportRefs(report).some(ref => ref.id === args.task_id) && turn?.id && turn.id === params.turnId
             ? () => this.report === report && this.turn === turn : undefined;
           const sent = await this.core.message(args, receiving);
           return { task_id: sent.task_id, status: sent.status === "steered" ? "queued" : sent.status };

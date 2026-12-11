@@ -1,4 +1,5 @@
 import type { ReportRef } from "../worker-core";
+import type { CodexReport } from "./codex-report";
 import { type HotSettings } from "./hot-settings";
 import { type ClaudeRestartOutcome } from '../claude-restart';
 // A bot's Codex head: one long-lived `codex app-server` (JSON-RPC, one JSON object a line on
@@ -78,7 +79,7 @@ export class CodexSession implements CoordinatorPort {
   /** What the core, the adapters and the report port said since the last call returned (in order). */
   out: CodexOutput[] = [];
   /** The report turn under way: whose report the coordinator is shown now. */
-  report: ReportRef[] | null = null;
+  report: CodexReport = null;
   /** The RPC half: what the bot sends in and what codex sends back (codex-session-rpc.ts). */
   private readonly rpc = new CodexSessionRpc(this);
   /** The turn and tool half: the coordinator's turns, reports, monitors and managed tools (codex-session-turns.ts). */
