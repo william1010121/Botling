@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
+import { TICKETS_PLUGIN } from "../../src/core/plugins/catalog";
 import { testSealer } from "../../src/core/plugins/secrets";
 import { PLUGIN_API_TABLE } from "../../src/contract/plugin-api-table";
 import { StudioParams, type StudioWorld } from "../../src/core/plugins/studio-seam";
@@ -74,6 +75,11 @@ const CONTRIBUTES = {
 
 const known = (botId: string) => { if (botId !== "main") throw new Error("No such bot."); };
 const HASH = `sha256:${"ab".repeat(32)}`;
+const TICKET_DELIVERY = {
+  plugin: TICKETS_PLUGIN, bot: "B1", text: "走 A", context: "Review T-01",
+  requestId: "577eddda-d24a-4050-b958-4265e6ef7fd2", retry: false,
+};
+const TICKET_SHIPPED_ONLY = "Only the shipped research tickets plugin may deliver research tickets.";
 const TAB_ID = "T-577eddda-d24a-4050-b958-4265e6ef7fd2";
 const REF = { owner: "srvaaaaaaaaaaaaaaaaaaaaaaa", id: HASH, entry: { stream: "bot:b1", seq: 1 } };
 const BOT = { id: "main", name: "Main bot", role: "main" as const, awake: true };
@@ -97,12 +103,13 @@ interface Env {
 const running: Plugins[] = [];
 afterEach(async () => { for (const plugins of running.splice(0)) await plugins.shutdown(); });
 
-async function setup(): Promise<Env> {
+async function setup({ ticketRoot = "builtin", ticketPermissions = ["bots"] } = {}): Promise<Env> {
   const dir = tempDir("plugin-requests-table");
   plugin(join(dir, "builtin"), A, ALL_PERMISSIONS, { web: true, contributes: CONTRIBUTES, owns: ["note"] });
   plugin(join(dir, "builtin"), "botling.bare", []);
   plugin(join(dir, "plugins"), L, []);
   plugin(join(dir, "plugins"), F, ALL_PERMISSIONS, { web: true });
+  plugin(join(dir, ticketRoot), TICKETS_PLUGIN, ticketPermissions);
   const calls: unknown[][] = [];
   const answers: unknown[] = [];
   const note = join(dir, "project", ".bot", "note.md");
@@ -137,6 +144,7 @@ async function setup(): Promise<Env> {
   const world: PluginWorld = {
     bots: () => [BOT],
     send: (botId, text, via) => { known(botId); calls.push(["send", botId, text, via]); return { messageId: `M${calls.length}` }; },
+    deliverTicket: (input) => { calls.push(["deliverTicket", input]); return "sending"; },
     interrupt: async (botId) => { if (botId !== "main") return null; calls.push(["interrupt", botId]); return true; },
     notice: () => {},
     ask: (question) => { calls.push(["ask", question]); return Promise.resolve(answers.shift() as never); },
@@ -298,6 +306,11 @@ const ROWS: Row[] = [
     ok: { params: { plugin: A, name: "Reader", job: "Read with me", parent: "P1", delegation: "onRequest" }, reply: { id: "S1", name: "Reader", role: "bot", awake: false, created: true },
       calls: [["createBot", A, "All", "Reader", "Read with me", undefined, { parent: "P1", delegation: "onRequest" }]] },
     refuse: { params: { plugin: L, name: "R", job: "j" }, error: 'Creating bots needs the "bots" permission in package.json.' } },
+
+  { method: "tickets.deliver",
+    ok: { params: { ...TICKET_DELIVERY, text: " 走 A ", context: " Review T-01 " }, owner: TICKETS_PLUGIN, reply: "sending",
+      calls: [["deliverTicket", TICKET_DELIVERY]] },
+    refuse: { params: { ...TICKET_DELIVERY, plugin: A }, error: TICKET_SHIPPED_ONLY } },
 
   // a bot's note
   { method: "notes.read",
@@ -603,7 +616,7 @@ describe("every plugin request: one accepted call and one refused call", () => {
     // A refused call reached the world only up to the check that refused it: nothing a plugin may not do was done.
     expect(env.calls.slice(before).filter((call) => [
       "send", "interrupt", "createBot", "addRoutine", "routinesChange", "installAndRestart", "cards.run",
-      "dataChanged", "decorated", "noteCards.run", "tabBot",
+      "dataChanged", "decorated", "noteCards.run", "tabBot", "deliverTicket",
     ].includes(call[0] as string))).toEqual([]);
   });
 });
@@ -611,6 +624,7 @@ describe("every plugin request: one accepted call and one refused call", () => {
 // A case with more than one guard: each guard has a refused call of its own (a guard taken out must fail a test, L-010).
 const BIG = "x".repeat(1_100_000);
 const EXTRA_REFUSALS: [string, string, Record<string, unknown>, string | RegExp][] = [
+  ["tickets.deliver", "an invalid request ID", { ...TICKET_DELIVERY, requestId: "../invalid" }, NOT_REQUEST],
   ["chat.decorate", "an unknown bot", { plugin: A, bot: "B9", decorations: [] }, NO_BOT],
   ["chat.decorate", "two decorations with one key", { plugin: A, bot: "main", decorations: [{ key: "a" }, { key: "a" }] }, "Each decoration needs a key of its own."],
   ["chat.decorate", "more than a chat may hold", { plugin: A, bot: "main", decorations: [{ key: "a", data: BIG }] }, "Too much to draw in one chat (1 MB at most)."],
@@ -654,6 +668,29 @@ describe("a case with more than one guard: each guard has its own refused call",
   it("covers a method of the table only (a typo here would test nothing)", () => {
     const methods = new Set(ROWS.map((row) => row.method));
     for (const [method] of EXTRA_REFUSALS) expect(methods.has(method), method).toBe(true);
+  });
+});
+
+describe("the private ticket delivery request", () => {
+  it("requires bots permission even if the shipped plugin has files permission", async () => {
+    const env = await setup({ ticketPermissions: ["files"] });
+    await expect(env.ask("tickets.deliver", TICKET_DELIVERY))
+      .rejects.toThrow(exactly(needs("Delivering a research ticket", "bots")));
+    expect(env.calls).toEqual([]);
+  });
+
+  it("refuses a same-name library plugin even with bots permission", async () => {
+    const env = await setup({ ticketRoot: "plugins" });
+    expect(env.plugins.loaded(TICKETS_PLUGIN)?.builtIn).toBe(false);
+    await expect(env.ask("tickets.deliver", TICKET_DELIVERY)).rejects.toThrow(exactly(TICKET_SHIPPED_ONLY));
+    expect(env.calls).toEqual([]);
+  });
+
+  it("refuses delivery if the world does not provide it", async () => {
+    const env = await setup();
+    env.world.deliverTicket = undefined;
+    await expect(env.ask("tickets.deliver", TICKET_DELIVERY)).rejects.toThrow(exactly(TICKET_SHIPPED_ONLY));
+    expect(env.calls).toEqual([]);
   });
 });
 

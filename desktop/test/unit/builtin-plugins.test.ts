@@ -235,12 +235,12 @@ describe("botling.routines", () => {
 });
 
 describe("botling.terminal", () => {
-  it("brings the Terminal panel under the chat with its toggle command and key (Mod+J), runs shells through node-pty staged beside its program part, and may only run things (\"exec\")", async () => {
+  it("brings the Terminal panel under the chat with its toggle command and key (Mod+J), runs shells through node-pty staged beside its program part, and declares permissions to run shells and resolve bot folders", async () => {
     const { viewSurfaces } = await import("../../src/core/plugins/views");
     const plugins = registry(join(tempDir("builtin-terminal"), "plugins"));
     const terminal = plugins.plugin("botling.terminal")!;
     expect(terminal.builtIn).toBe(true);
-    expect(terminal.manifest.ccb?.permissions).toEqual(["exec"]);
+    expect(terminal.manifest.ccb?.permissions).toEqual(["exec", "files"]);
     const surfaces = viewSurfaces(plugins.contributions(), (name) => !!plugins.webPart(name));
     expect(surfaces.bottomPanels).toEqual([{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }]);
     expect(commandSurfaces(plugins.contributions()).keybindings).toContainEqual({ command: "botling.terminal.toggle", key: "Mod+J", plugin: "botling.terminal", title: "Toggle terminal" });
