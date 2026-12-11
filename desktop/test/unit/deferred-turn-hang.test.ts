@@ -136,3 +136,25 @@ it('a paused restart shows your own words behind it and sends what waited at you
  // A second pick sends nothing again.
  expect(b.choose(id,0)).toMatchObject({accepted:false});
 });
+
+it("keeps a hidden research judgement user-authored when it is queued and when a restart resends it", async () => {
+ const requestId = "B0000000-0000-4000-8000-000000000005";
+ const {b:fresh} = make();
+ fresh.group.deliverTicket("走 A", { text: "Review T-01", requestId }, false);
+ expect(fresh.turn).toMatchObject({ origin: "user", userId: null, tabRequestId: requestId });
+ await until(() => fixture.heads[0]?.sent.length === 1);
+
+ const {b:restarted} = make();
+ const id = restarted.restartPaused({
+  botId: restarted.id, engine: "claude", sessionId: "s-1", continue: true, queued: [{
+   words: "Review T-01\n\n走 A", origin: "user", userId: null, turnId: "waiting",
+   messageId: "waiting-message", handoffId: null, conducted: false, tabRequestId: requestId,
+  }],
+ }, "Recovery paused.");
+ expect(restarted.records.find(row => row.id === id)?.text).toContain("a research ticket submission");
+ expect(restarted.records.find(row => row.id === id)?.text).not.toContain("走 A");
+ expect(restarted.choose(id, 0)).toMatchObject({ accepted: true });
+ await until(() => fixture.heads[1]?.sent.length === 1);
+ expect(restarted.turn).toMatchObject({ origin: "user", userId: null, tabRequestId: requestId });
+ expect(fixture.heads[1].sent[0]?.text).toContain("\n\n走 A");
+});

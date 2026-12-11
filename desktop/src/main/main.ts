@@ -431,9 +431,9 @@ installShellStorageIpc(ipcMain, dataDir, fromAppFrame);
  */
 const pages = new CardPages(400);
 /** `markdown`: a Markdown file drawn as a report page (markdown-page.ts), served under MARKDOWN_CSP (no scripts at all). */
-function addPage(html: string, panel = false, markdown = false): string {
+function addPage(html: string, panel = false, markdown = false, panelId?: string): string {
   // A component shot measures every component page: the probe goes first in its head.
-  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text))}`;
+  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text), panelId)}`;
 }
 
 /** Tests: the results main opened (BOTLING_NO_EXTERNAL=1 opens nothing for real). */
@@ -511,7 +511,7 @@ app.on("web-contents-created", (_, contents: WebContents) => {
       allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
     } else if (details.url === "about:srcdoc") {
       allowed = panelReportNavigation(details.url, parent ? { url: parent.url, childOfApp: parent.parent === mainFrame } : null,
-        !initiator || initiator === parent, token => pages.get(token)?.panel === true);
+        !initiator || initiator === parent, token => pages.isTicketPanel(token));
     } else if (details.url.startsWith(PAGE_PREFIX)) {
       allowed = (!initiator || initiator === mainFrame || chatFrame(initiator)) && (parent === mainFrame || chatFrame(parent));
       // A tile a plugin's panel asked for (`ccb.tile`), inside that panel.

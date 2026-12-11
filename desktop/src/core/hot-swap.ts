@@ -21,7 +21,9 @@ export const SWAP_MAX_AGE_MS = 15 * 60_000;
 export const CONTINUE_NOTE = NOTE_CONTINUE;
 
 /** `plugin`: the plugin (not shipped) the turn stems from (M7-O05, `Turn.plugin`): it goes with the turn, so a swap does not make it the user's. */
-export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind }
+import { TicketRequestId } from "../contract/research-tickets";
+
+export interface SwapQueued { tabRequestId?: string; words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine; automaticRecovery?: true; chart?: ChartKind }
 
 export interface SwapEntry {
   /** The bot whose chat it is (the primary's id for a partner head). */
@@ -125,6 +127,7 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
     const queued = Array.isArray(item.queued) ? item.queued.slice(0, 50).flatMap((turn: Partial<SwapQueued>) =>
       turn && typeof turn.words === "string" && typeof turn.origin === "string" && (turn.routineEngine === undefined || isEngine(turn.routineEngine))
         ? [{ words: turn.words.slice(0, 200_000), userId: typeof turn.userId === "string" ? turn.userId : null, origin: turn.origin,
+          ...(TicketRequestId.safeParse(turn.tabRequestId).success ? { tabRequestId: turn.tabRequestId } : {}),
           ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
           ...(turn.automaticRecovery === true ? { automaticRecovery: true as const } : {}),
           ...(isChartKind(turn.chart) ? { chart: turn.chart } : {}), ...pluginOf(turn.plugin) }] : []) : [];

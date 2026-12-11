@@ -20,3 +20,7 @@ Only the user creates tickets and writes ticket text, including follow-ups. Neve
 - Use `node "$CLI" --project "$PROJECT" step T-07 1/3 "Compare the current baseline"` for small progress updates. Include relevant results and blockers in the note. Use the tools and file access available to your assignment.
 - Write one short self-contained HTML file at `$PROJECT/.bot/tickets/T-07/report.html`; put scratch in the same ticket directory. Start from [the ticket report template](report.html) or use its CSS variables and structure. Put the original user question at the top, the current-state charts you need, a plan flowchart with explicit branches, and a few lines about what observations would change direction. Inline the CSS, SVG and images. Keep the file within 128 KiB and use static HTML.
 - Run `node "$CLI" --project "$PROJECT" report T-07` after saving the report and after any revision. Return only the ticket ID and a short completion or blocker signal to the coordinator. The coordinator owns assignment and state updates.
+
+Projects can opt into topic rules by setting `"topics": [{"name": "Methods", "keywords": ["baseline", "method"]}]`
+in `.bot/tickets.json`. The first matching keyword determines the topic of a new root ticket. A user can change
+the topic of any existing ticket from its detail view.

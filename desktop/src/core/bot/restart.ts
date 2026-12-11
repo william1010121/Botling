@@ -6,6 +6,7 @@
 // of `core/bot/context.ts`: the moved bodies are what they were in `Bot` and say `this.owner`, `this.head`, `this.next()`;
 // the BRIDGE BLOCK below is every name it borrows, one forwarder each: the shared names through `ctx`, `Bot`'s own through
 // `host`. `Bot` keeps a one-line delegate (and accessors for the fields) for every name moved here.
+import { TicketRequestId } from "../../contract/research-tickets";
 import { workflowRecoveryPaused, workflowStartState } from "../../contract/workflow";
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
@@ -37,6 +38,7 @@ function chartSnapshot(turn: Turn | null): { chart?: ChartKind } {
 
 function queuedSnapshot(turn: Turn): SwapQueued {
   return { words: turn.words, userId: turn.userId, origin: turn.origin,
+    ...(turn.tabRequestId ? { tabRequestId: turn.tabRequestId } : {}),
     ...(turn.automaticRecovery ? { automaticRecovery: true } : {}),
     ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}),
     ...chartSnapshot(turn) };
@@ -483,7 +485,10 @@ export class BotRestart {
       // As a continued restart sends them (`adoptRestart`): in their order, each a turn of its own, after any under way.
       for (const saved of waiting) {
         const userId = saved.userId && this.owner.records.some((record) => record.id === saved.userId) ? saved.userId : null;
-        const turn = bot.newTurn(userId ? saved.origin as Origin : saved.origin === "user" ? "app" : saved.origin as Origin, saved.words, userId);
+        const tabRequestId = TicketRequestId.safeParse(saved.tabRequestId);
+        const origin = userId || tabRequestId.success ? saved.origin : saved.origin === "user" ? "app" : saved.origin;
+        const turn = bot.newTurn(origin as Origin, saved.words, userId);
+        if (tabRequestId.success) bot.group.watchTicketDelivery(turn, tabRequestId.data);
         turn.id = saved.turnId; turn.messageId = saved.messageId; turn.handoffId = saved.handoffId; turn.conducted = saved.conducted;
         Object.assign(turn, restoredRoutine(saved));
         if (saved.automaticRecovery === true) turn.automaticRecovery = true;
@@ -525,6 +530,8 @@ export class BotRestart {
     for(const saved of entry.queued){
       if(!["user","app","background"].includes(saved.origin))throw Error("Queued work origin requires reconciliation.");
       const turn=bot.newTurn(saved.origin as Origin,saved.words,saved.userId);
+      const tabRequestId = TicketRequestId.safeParse(saved.tabRequestId);
+      if (tabRequestId.success) bot.group.watchTicketDelivery(turn, tabRequestId.data);
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
       Object.assign(turn, restoredRoutine(saved));
       if (saved.automaticRecovery === true) turn.automaticRecovery = true;
@@ -574,7 +581,8 @@ export class BotRestart {
         const userId = turn.userId && this.owner.records.some((record) => record.id === turn.userId) ? turn.userId : null;
         try {
           this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, {
-            ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin,
+            ...restoredRoutine(turn), origin: userId || turn.tabRequestId ? origin : origin === "user" ? "app" : origin,
+            tabRequestId: turn.tabRequestId,
             chart: chart?.chart,
             ...(turn.automaticRecovery === true ? { automaticRecovery: true } : {}), ...(turn.plugin ? { plugin: turn.plugin } : {}),
           });

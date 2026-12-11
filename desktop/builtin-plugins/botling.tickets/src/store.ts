@@ -1,16 +1,16 @@
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
-  readSync, realpathSync, unlinkSync, writeFileSync, type Stats,
+  readSync, realpathSync, type Stats,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { writeFileAtomic } from "../../../plugin-sdk/storage";
+import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import { STATES, TEXT_LIMIT, TYPES, topicFor } from "./model";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 const textSchema = z.string().trim().min(1).max(TEXT_LIMIT)
   .refine(text => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text));
+export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
 const stateSchema = z.enum(STATES);
 const reportName = "report.html";
@@ -40,17 +40,21 @@ export const submissionSchema = z.strictObject({
 const ticketSchema = z.strictObject({
   id: idSchema,
   ...submissionSchema.shape,
-  topic: z.string().min(1).max(100),
+  topic: topicName,
   state: stateSchema,
   steps: z.array(stepSchema).max(40),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
-  delivery: z.enum(["pending", "sending", "sent", "failed"]),
+  delivery: z.enum(["pending", "sending", "sent", "failed", "uncertain"]),
+  deliveryVersion: z.literal(1).optional(),
   createdAt: stamp,
   updatedAt: stamp,
 }).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`);
 
-const documentSchema = z.strictObject({ version: z.literal(1), tickets: z.array(ticketSchema) }).refine(({ tickets }) => {
+const documentSchema = z.strictObject({
+  version: z.literal(1), tickets: z.array(ticketSchema),
+  topics: z.array(z.strictObject({ name: topicName, keywords: z.array(z.string().trim().min(1).max(100)).max(50) })).max(100).optional(),
+}).refine(({ tickets }) => {
   const ids = new Set<string>();
   const requests = new Set<string>();
   for (const ticket of tickets) {
@@ -129,32 +133,14 @@ async function change<T>(folder: string, edit: (book: TicketBook, root: string) 
     if (!sameFile(parent, directory(bot, false))) throw new Error("Ticket directory changed.");
   };
   const path = join(bot, "tickets.json");
-  const lock = `${path}.lock`;
-  const until = Date.now() + 1500;
-  let fd: number;
-  for (;;) {
-    checkParent();
-    try { fd = openSync(lock, "wx", 0o600); break; }
-    catch (error) {
-      if (errno(error) !== "EEXIST") throw error;
-      if (Date.now() >= until) throw new Error("tickets.json is locked. Retry after its writer exits.");
-      await delay(25);
-    }
-  }
-  const identity = fstatSync(fd);
-  try {
-    writeFileSync(fd, String(process.pid));
+  return withFileLock(path, () => {
     const book = load(path, checkParent);
     const result = edit(book, root);
     const text = JSON.stringify(book, null, 2) + "\n";
     if (Buffer.byteLength(text) > storeLimit) throw new Error("tickets.json exceeds the size limit.");
     writeFileAtomic(path, text, checkParent);
     return result;
-  } finally {
-    closeSync(fd);
-    checkParent();
-    if (sameFile(identity, lstatSync(lock, { throwIfNoEntry: false }))) unlinkSync(lock);
-  }
+  }, { checkDirectory: checkParent, staleMs: Number.POSITIVE_INFINITY, timeoutMs: 1000 });
 }
 
 function load(path: string, checkParent: () => void): TicketBook {
@@ -190,7 +176,7 @@ export function createTicket(folder: string, input: Submission) {
     ticketDir(root, id, true);
     const createdAt = now();
     const ticket: Ticket = {
-      ...data, id, state: "規劃中", topic: parent?.topic ?? topicFor(data.text), steps: [], assigned: null,
+      ...data, id, state: "規劃中", topic: parent?.topic ?? topicFor(data.text, book.topics ?? []), steps: [], assigned: null,
       reportPath: null, delivery: "pending", createdAt, updatedAt: createdAt,
     };
     book.tickets.push(ticket);
@@ -201,16 +187,30 @@ export function createTicket(folder: string, input: Submission) {
 export function claimDelivery(folder: string, id: string, retry: boolean) {
   return change(folder, book => {
     const ticket = findTicket(book, id);
+    // A pre-receipt build may already have dispatched these. There is no safe automatic replay.
+    if (ticket.delivery === "sending" && !ticket.deliveryVersion) ticket.delivery = "uncertain";
+    if (ticket.delivery === "sending") return { ticket, claimed: true };
     if (ticket.delivery !== "pending" && !(retry && ticket.delivery === "failed")) return { ticket, claimed: false };
     ticket.delivery = "sending";
+    ticket.deliveryVersion = 1;
     return { ticket, claimed: true };
   });
 }
 
-export function finishDelivery(folder: string, id: string, delivery: "sent" | "failed") {
+export function finishDelivery(folder: string, id: string, delivery: "sent" | "failed" | "uncertain") {
   return change(folder, book => {
     const ticket = findTicket(book, id);
     if (ticket.delivery === "sending") ticket.delivery = delivery;
+    return ticket;
+  });
+}
+
+export function setTopic(folder: string, id: string, topic: string) {
+  const name = topicName.parse(topic);
+  return change(folder, book => {
+    const ticket = findTicket(book, id);
+    ticket.topic = name;
+    ticket.updatedAt = now();
     return ticket;
   });
 }

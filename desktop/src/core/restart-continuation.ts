@@ -10,6 +10,7 @@ import { HEAD_CAPABILITIES } from "./agent/head-adapter";
 import { isEngine } from "./heads";
 import type { WorkerRecord } from "./agent/codex";
 import { isChartKind } from "./chart-skill";
+import { TicketRequestId } from "../contract/research-tickets";
 
 export const RESTART_FILE = "restart-continuation.json";
 /** A ready journal older than this is stale (an old quit the user may have meant to be final): not resumed. */
@@ -87,6 +88,7 @@ export function restartPausedNotice(entry: RestartEntry, reason: string, own?: (
   if (!waiting.length) return head;
   const clip = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit)}…` : text;
   const shown = waiting.slice(0, 5).map((q) => {
+    if (q.tabRequestId) return "- a research ticket submission";
     const words = q.words.replace(/\s+/g, " ").trim();
     const task = /^<app_task_result\b[^>]*\btask_id="([^"]+)"/.exec(words)?.[1];
     if (/^<app_task_result\b/.test(words)) return `- a worker's report${task ? ` (task ${task})` : ""}`;
@@ -112,6 +114,7 @@ function validEntry(e: RestartEntry): boolean {
     && (e.sessionStarted === undefined || typeof e.sessionStarted === "boolean")
     && (e.providerTurnId === undefined || typeof e.providerTurnId === "string")
     && Array.isArray(e.queued) && e.queued.every(q => q && typeof q.words === "string"
+      && (q.tabRequestId === undefined || (q.origin === "user" && q.userId === null && TicketRequestId.safeParse(q.tabRequestId).success))
       && (q.routineEngine === undefined || isEngine(q.routineEngine))
       && (q.chart === undefined || isChartKind(q.chart))
       && ["user", "app", "background"].includes(q.origin) && typeof q.turnId === "string"

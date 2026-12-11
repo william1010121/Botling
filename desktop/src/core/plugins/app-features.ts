@@ -36,6 +36,7 @@ const area = (side: FeatureSide, name: string, title: string, members: string[])
 
 /** The app's surface, by area, in the order the board lists them. */
 export const FEATURE_AREAS: readonly FeatureArea[] = [
+  area("host", "tickets", "Research tickets", ["deliver"]),
   area("host", "bots", "Bots", ["list", "folder", "send", "wake", "interrupt", "create", "onReply"]),
   area("host", "chat", "Chat messages", ["messages", "decorate", "setData"]),
   area("host", "sessions", "Sessions and folders", ["setFolder", "syncFolders", "bots"]),
@@ -161,7 +162,7 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
   [TERMINAL_PLUGIN]: [
     "api.bots.folder",
   ],
-  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.bots.send"],
+  [TICKETS_PLUGIN]: ["api.bots.folder", "api.bots.list", "api.tickets.deliver"],
   "botling.usage": [
     "api.usage.view",
   ],

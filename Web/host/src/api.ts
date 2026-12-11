@@ -67,7 +67,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   own(() => plugin.children.endAll());
   const where = { get cwd() { return plugin.spec.storageDir; } };
 
-  return addTableMethods({
+  const api: BotlingApi = addTableMethods({
     plugin: {
       name, version: plugin.spec.version, dir: plugin.spec.dir ?? dirname(plugin.spec.main), storageDir: plugin.spec.storageDir,
       ...(plugin.spec.appDataDir ? { appDataDir: plugin.spec.appDataDir } : {}),
@@ -79,10 +79,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     bots: {
       list: async () => (await ask("bots.list")) as BotInfo[],
       folder: async (botId) => (await ask("bots.folder", { bot: botId })) as string | null,
-      send: (botId, text, opts = {}) => quiet(ask("bots.send", {
-        bot: botId, text, as: opts.as === "user" ? "user" : "plugin",
-        ...(opts.tabContext === undefined ? {} : { tabContext: opts.tabContext }),
-      }) as Promise<{ messageId: string }>),
+      send: (botId, text, opts = {}) => quiet(ask("bots.send", { bot: botId, text, as: opts.as === "user" ? "user" : "plugin" }) as Promise<{ messageId: string }>),
       wake: async (botId, prompt) => { await ask("bots.wake", { bot: botId, ...(prompt === undefined ? {} : { prompt }) }); },
       interrupt: async (botId) => { await ask("bots.interrupt", { bot: botId }); },
       create: async (bot) => (await ask("bots.create", { name: bot?.name, job: bot?.job, avatar: bot?.avatar, parent: bot?.parent, instructions: bot?.instructions, delegation: bot?.delegation })) as BotInfo,
@@ -281,4 +278,9 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
     web: { handle: expose },
     notify: (text) => notify(text),
   }, calls);
+  if (!plugin.spec.researchTickets) return api;
+  return Object.assign(api, {
+    tickets: { deliver: (bot: string, text: string, context: string, requestId: string, retry: boolean) =>
+      ask("tickets.deliver", { bot, text, context, requestId, retry }) },
+  });
 }

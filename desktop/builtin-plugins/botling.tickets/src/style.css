@@ -61,3 +61,9 @@ html, body { height: 100%; margin: 0; background: var(--bubble); color: var(--te
   .board { grid-template-columns: minmax(0, 1fr); }
   .composer { flex-wrap: wrap; }
 }
+
+.detail-slot { display: contents; }
+.tickets .icon { display: inline-grid; place-items: center; }
+.parent:not([hidden]) { display: inline-flex; align-items: center; gap: 3px; }
+.topic-editor { margin-top: 7px; }
+.topic-editor input { color: inherit; background: var(--bubble); border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; font: inherit; }

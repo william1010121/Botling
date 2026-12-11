@@ -1,4 +1,5 @@
 import type { Submission, Ticket } from "./store";
+import { chromeIconPaths } from "../../../plugin-sdk/icons";
 import { STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
 import { reportFrame } from "./report-frame";
 import css from "./style.css";
@@ -24,8 +25,26 @@ function button(text: string, action: () => void, cssClass = "") {
   return node;
 }
 
-function icon(glyph: string, label: string, action: () => void) {
-  const node = button(glyph, action, "icon");
+function svgIcon(name: keyof typeof chromeIconPaths) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.4");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", chromeIconPaths[name]);
+  svg.append(path);
+  return svg;
+}
+
+function icon(name: keyof typeof chromeIconPaths, label: string, action: () => void) {
+  const node = button("", action, "icon");
+  node.append(svgIcon(name));
   node.title = label;
   node.setAttribute("aria-label", label);
   return node;
@@ -63,7 +82,7 @@ function tree(
   for (const ticket of tickets) {
     let parent = ticket.parentId;
     while (parent && !visible.has(parent)) parent = index.get(parent)?.parentId ?? null;
-    if (parent) children.set(parent, [...(children.get(parent) ?? []), ticket]);
+    if (parent && index.get(parent)?.topic === ticket.topic) children.set(parent, [...(children.get(parent) ?? []), ticket]);
     else topics.set(ticket.topic, [...(topics.get(ticket.topic) ?? []), ticket]);
   }
   const cards = el("div", "topics");
@@ -82,14 +101,14 @@ function tree(
     const container = el("div", "branch");
     const head = el("div", "branch-head");
     const nested = el("div", "children");
-    const toggle = icon("", "展開接續工單", () => {
+    const toggle = icon("chevronRight", "展開接續工單", () => {
       if (folds.delete(ticket.id)) update();
       else { folds.add(ticket.id); update(); }
     });
     function update() {
       const folded = folds.has(ticket.id);
       nested.hidden = folded;
-      toggle.textContent = folded ? "▸" : "▾";
+      toggle.replaceChildren(svgIcon(folded ? "chevronRight" : "chevronDown"));
       toggle.title = folded ? "展開接續工單" : "收合接續工單";
       toggle.setAttribute("aria-label", toggle.title);
       toggle.setAttribute("aria-expanded", String(!folded));
@@ -126,27 +145,43 @@ function board(tickets: Ticket[], open: (id: string) => void, showSolved: boolea
   return group;
 }
 
-function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry: () => void) {
-  const group = el("article", "detail");
+function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry: () => void, changeTopic: (topic: string) => void) {
   const pinned = el("header", "pinned");
   const meta = el("div", "meta");
   meta.append(el("strong", "id", ticket.id), el("span", "chip", ticket.type), el("span", "muted", ticket.topic), stateLabel(ticket));
   if (ticket.parentId) {
     const parent = ticket.parentId;
-    meta.append(button(`↳ ${parent}`, () => open(parent), "parent"));
+    const link = button(parent, () => open(parent), "parent");
+    link.prepend(svgIcon("turnDownRight"));
+    meta.append(link);
   }
   pinned.append(meta, el("p", "question", ticket.text));
-  group.append(pinned);
+  const editor = el("form", "topic-editor");
+  editor.hidden = true;
+  const topic = el("input");
+  topic.setAttribute("aria-label", "工單主題");
+  topic.value = ticket.topic;
+  topic.required = true;
+  topic.maxLength = 100;
+  const save = el("button", "", "儲存");
+  editor.append(topic, save);
+  editor.onsubmit = event => {
+    event.preventDefault();
+    if (topic.value.trim()) changeTopic(topic.value.trim());
+  };
+  meta.append(icon("pencil", "變更主題", () => { editor.hidden = !editor.hidden; if (!editor.hidden) topic.select(); }));
+  pinned.append(editor);
 
   const progress = el("section", "progress");
   progress.append(el("h2", "", "進度"));
   if (ticket.assigned) progress.append(el("p", "muted", `${ticket.assigned.worker} · ${ticket.assigned.taskId}`));
   if (ticket.delivery !== "sent") {
-    const canRetry = ticket.delivery === "failed" || ticket.delivery === "pending";
-    const label = canRetry ? "主 bot 尚未收到工單" : "已送交 Botling，等待傳送確認";
+    const canRetry = ticket.delivery !== "uncertain";
+    const label = ticket.delivery === "sending" ? "等待主 bot 接收"
+      : ticket.delivery === "uncertain" ? "傳送結果未確認，請查閱主 bot 的會話" : "主 bot 尚未收到工單";
     const delivery = el("div", "meta");
     delivery.append(el("span", "muted", label));
-    if (canRetry) delivery.append(icon("↻", "重新傳送工單", retry));
+    if (canRetry) delivery.append(icon("refresh", "重新確認傳送", retry));
     progress.append(delivery);
   }
   if (!ticket.steps.length && !ticket.assigned && ticket.delivery === "sent") progress.append(el("p", "muted", "等待 worker 回報"));
@@ -159,20 +194,14 @@ function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry
     }
     progress.append(steps);
   }
-  group.append(progress);
-
-  const report = el("section", "report");
-  report.append(el("h2", "", "研究報告"), el("p", "muted", ticket.reportPath ? "正在載入報告…" : "等待 worker 附上報告"));
-  group.append(report);
-
   const children = all.filter(row => row.parentId === ticket.id);
+  const block = el("section", "follow-ups");
+  block.hidden = !children.length;
   if (children.length) {
-    const block = el("section", "follow-ups");
     block.append(el("h2", "", "接續工單"));
     for (const child of children) block.append(ticketRow(child, open));
-    group.append(block);
   }
-  return { group, report };
+  return { pinned, progress, children: block };
 }
 
 export function activate(ccb: Ccb) {
@@ -186,14 +215,15 @@ export function activate(ccb: Ccb) {
     const status = el("div", "feedback");
     status.setAttribute("role", "status");
     const form = el("form", "composer");
-    const parentLabel = el("span", "id composer-parent");
+    const parentLabel = el("span", "id composer-parent parent");
     const mode = select("接續方式", ["子工單", "審視回覆"] as const);
     const type = select("工單類型", TYPES);
     const input = el("textarea");
     input.rows = 1;
     input.maxLength = TEXT_LIMIT;
     input.setAttribute("aria-label", "工單原文");
-    const send = el("button", "icon submit", "↑");
+    const send = el("button", "icon submit");
+    send.append(svgIcon("arrowUp"));
     send.title = "送出工單";
     send.setAttribute("aria-label", send.title);
     form.append(parentLabel, mode, type, input, send);
@@ -203,8 +233,15 @@ export function activate(ccb: Ccb) {
     let tickets: Ticket[] = [], selected: string | null = null, topic: string | null = null;
     let showSolved = false, focus = false, busy = false, disposed = false, refreshing = false;
     let request: Submission | null = null;
-    let reportBox: HTMLElement | undefined, reportSource: string | null = null, renderedReport = "";
+    const detailPage = el("article", "detail");
+    const pinnedSlot = el("div", "detail-slot");
+    const progressSlot = el("div", "detail-slot");
+    const reportBox = el("section", "report");
+    const childrenSlot = el("div", "detail-slot");
+    detailPage.append(pinnedSlot, progressSlot, reportBox, childrenSlot);
+    let reportSource: string | null = null, renderedReport = "";
     const folds = new Set<string>();
+    let reportTicket: string | null = null;
     const call = (method: string, params: object = {}) => ccb.host.call(method, { botId, ...params });
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
@@ -212,7 +249,7 @@ export function activate(ccb: Ccb) {
     function open(id: string | null) {
       selected = id;
       parentLabel.hidden = mode.hidden = !id;
-      parentLabel.textContent = id ? `↳ 接續 ${id}` : "";
+      parentLabel.replaceChildren(...(id ? [svgIcon("turnDownRight"), document.createTextNode(`接續 ${id}`)] : []));
       mode.value = current()?.state === "待審視" ? "審視回覆" : "子工單";
       input.placeholder = id ? "寫下追問或判斷，按 Enter 送出" : "寫下研究問題，按 Enter 開工單";
       if (!input.value.trim()) status.textContent = "";
@@ -225,27 +262,32 @@ export function activate(ccb: Ccb) {
     function draw() {
       if (disposed) return;
       const toolbar = [];
-      if (selected) toolbar.push(icon("←", "返回工單列表", () => open(null)));
+      if (selected) toolbar.push(icon("chevronLeft", "返回工單列表", () => open(null)));
       else {
         const treeTab = button("問題樹", () => { focus = false; draw(); });
         const boardTab = button("未解聚焦", () => { focus = true; draw(); });
         treeTab.setAttribute("aria-pressed", String(!focus));
         boardTab.setAttribute("aria-pressed", String(focus));
-        const solved = icon(showSolved ? "◉" : "◌", showSolved ? "隱藏已解工單" : "顯示已解工單", () => { showSolved = !showSolved; draw(); });
+        const solved = icon(showSolved ? "eyeSlash" : "checkCircle", showSolved ? "隱藏已解工單" : "顯示已解工單", () => { showSolved = !showSolved; draw(); });
         solved.setAttribute("aria-pressed", String(showSolved));
         toolbar.push(treeTab, boardTab, el("span", "spacer"), el("span", "muted", `${tickets.filter(t => t.state !== "已解").length} 未解`), solved);
       }
       header.replaceChildren(...toolbar);
       const ticket = current();
       if (ticket) {
-        const old = reportBox;
-        const page = detail(ticket, tickets, open, () => { void retry(ticket.id); });
-        reportBox = page.report;
-        if (old && reportSource !== null && renderedReport === ticket.id) page.report.replaceChildren(...old.childNodes);
-        body.replaceChildren(page.group);
+        const page = detail(ticket, tickets, open, () => { void retry(ticket.id); }, name => { void changeTopic(ticket.id, name); });
+        pinnedSlot.replaceChildren(page.pinned);
+        progressSlot.replaceChildren(page.progress);
+        childrenSlot.replaceChildren(page.children);
+        if (reportTicket !== ticket.id || !ticket.reportPath) {
+          reportBox.replaceChildren(el("h2", "", "研究報告"), el("p", "muted", ticket.reportPath ? "正在載入報告…" : "等待 worker 附上報告"));
+          renderedReport = "";
+          reportTicket = ticket.id;
+        }
+        if (body.firstChild !== detailPage) body.replaceChildren(detailPage);
         return;
       }
-      reportBox = undefined;
+      reportTicket = null;
       const rows = visible();
       if (!rows.length) body.replaceChildren(el("p", "empty muted", tickets.length ? "目前沒有未解工單。" : "在下方輸入第一張研究工單。"));
       else if (focus) body.replaceChildren(board(rows, open, showSolved));
@@ -263,7 +305,7 @@ export function activate(ccb: Ccb) {
         if (!ticket?.reportPath) return;
         try {
           const html = await call("report", { id: ticket.id }) as string | null;
-          if (disposed || selected !== ticket.id || !reportBox) return;
+          if (disposed || selected !== ticket.id) return;
           if (html !== reportSource || renderedReport !== ticket.id) {
             const content = html ? reportFrame(html) : el("p", "muted", "找不到已附上的報告。");
             reportBox.replaceChildren(el("h2", "", "研究報告"), content);
@@ -272,13 +314,20 @@ export function activate(ccb: Ccb) {
           }
         } catch {
           if (!disposed && selected === ticket.id) {
-            reportBox?.replaceChildren(el("h2", "", "研究報告"), el("p", "muted", "無法讀取報告，稍後重試。"));
-            renderedReport = "";
+            if (!reportBox.querySelector("iframe")) reportBox.replaceChildren(el("h2", "", "研究報告"), el("p", "muted", "無法讀取報告，稍後重試。"));
           }
         }
       } catch (error) {
         if (!disposed && !busy) status.textContent = error instanceof Error ? error.message : "無法讀取工單。";
       } finally { refreshing = false; }
+    }
+
+    async function changeTopic(id: string, name: string) {
+      try {
+        const updated = await call("setTopic", { id, topic: name }) as Ticket;
+        tickets = tickets.map(ticket => ticket.id === id ? updated : ticket);
+        draw();
+      } catch { status.textContent = "無法儲存主題。"; }
     }
 
     async function retry(id: string) {

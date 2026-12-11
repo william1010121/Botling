@@ -14,7 +14,7 @@ const NotifyMore = z.object({
 });
 const SendParams = z.object({
   plugin: str(214), bot: str(64), text: z.string().min(1).max(100_000),
-  as: z.enum(["plugin", "user"]).default("plugin"), tabContext: z.string().trim().min(1).max(16_000).optional(),
+  as: z.enum(["plugin", "user"]).default("plugin"), tabContext: z.never().optional(),
 });
 const BotParams = z.object({ plugin: str(214), bot: str(64) });
 const NoteWriteParams = BotParams.extend({ text: z.string().max(NOTE_MAX), base: z.number().finite().optional() });

@@ -1,17 +1,22 @@
+import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { CoreHarness, MAIN } from "../core-harness";
 import { desktop, tempDir, until } from "../helpers";
 import { saveProjectRow } from "../../src/core/projects";
 import { projectProfile } from "../../src/core/store/workspace";
 import { panelReportNavigation } from "../../src/main/card-page";
-import { createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
+import { CardPages } from "../../src/main/card-pages";
+import { RESEARCH_TICKETS_VIEW } from "../../src/contract/research-tickets";
+import { attachReport, claimDelivery, createTicket, listTickets, readReport, setTopic } from "../../builtin-plugins/botling.tickets/src/store";
 
 const PLUGIN = "botling.tickets";
+vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
+
 const PROJECT = "B0000000-0000-4000-8000-000000000001";
 const built = join(desktop, "out", "builtin-plugins", PLUGIN);
 const cli = join(built, "bin", "ticket.mjs");
@@ -21,7 +26,7 @@ const ticket = (text = "為什麼 SPD 的結果不同？") => ({
 });
 
 let core: CoreHarness | undefined;
-afterEach(async () => { await core?.kill(); core = undefined; });
+afterEach(async () => { vi.restoreAllMocks(); await core?.kill(); core = undefined; });
 
 it("wakes the project coordinator from the shipped tab, hands off to Codex, and receives the user's own review words", async () => {
   const dir = tempDir("ticket-core");
@@ -29,6 +34,9 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   const row = { id: PROJECT, folder, name: "Research", avatar: "triangle" };
   saveProjectRow(dir, row);
   const bot = projectProfile(dir, row);
+  const stranger = { ...row, id: "B0000000-0000-4000-8000-000000000002",
+    folder: tempDir("ticket-other-bot"), job: "Independent bot" };
+  saveProjectRow(dir, stranger);
   mkdirSync(bot.storeDir, { recursive: true });
   writeFileSync(join(bot.storeDir, "bot.json"), JSON.stringify({ engine: "codex", heads: { engines: ["codex"], answerWith: "codex" } }));
   const log = join(dir, "codex-input");
@@ -45,10 +53,13 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
     (plugin: { name: string; hostState: string }) => plugin.name === PLUGIN && plugin.hostState === "running",
   ));
   await expect(call("submit", { submission: ticket() }, MAIN)).rejects.toThrow(/專案主 bot/);
+  await expect(call("submit", { submission: ticket() }, stranger.id)).rejects.toThrow(/專案主 bot/);
+  expect(existsSync(join(stranger.folder, ".bot", "tickets.json"))).toBe(false);
   const submission = ticket("/worker Examine the SPD baseline");
   const [first, repeated] = await Promise.all([call("submit", { submission }), call("submit", { submission })]);
   expect(first.id).toBe("T-01");
   expect(repeated.id).toBe(first.id);
+  await until(async () => (await call("list"))[0]?.delivery === "sent");
   expect((await call("list"))).toMatchObject([{ id: "T-01", text: submission.text, delivery: "sent" }]);
   const logged = () => existsSync(log)
     ? readFileSync(log, "utf8").trimEnd().split("\n").map(line => JSON.parse(line) as { kind: string; text: string })
@@ -60,7 +71,7 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
 
   await exec(process.execPath, [cli, "--project", folder, "state", "T-01", "待審視"]);
   const review = { ...ticket("走 A"), parentId: "T-01", judgement: true };
-  await expect(call("submit", { submission: review })).resolves.toMatchObject({ id: "T-02", parentId: "T-01", delivery: "sent" });
+  await expect(call("submit", { submission: review })).resolves.toMatchObject({ id: "T-02", parentId: "T-01" });
   writeFileSync(gate, "");
   await until(() => logged().some(line => line.kind === "turn" && line.text.includes("審視 T-01") && line.text.split("\n\n").includes("走 A")));
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
@@ -107,7 +118,7 @@ it("refuses malformed stores, symlinked ticket paths, nonregular reports, and ov
   const outsideReport = join(outside, "report.html");
   writeFileSync(outsideReport, "<p>Outside</p>");
   symlinkSync(outsideReport, report);
-  const attach = () => exec(process.execPath, [cli, "--project", folder, "report", created.id]);
+  const attach = () => exec(process.execPath, [cli, "--project", folder, "report", created.id], { timeout: 3000 });
   await expect(attach()).rejects.toThrow();
   unlinkSync(report);
   expect(spawnSync("mkfifo", [report]).status).toBe(0);
@@ -122,13 +133,168 @@ it("refuses malformed stores, symlinked ticket paths, nonregular reports, and ov
   expect(readFileSync(store, "utf8")).toBe("{ corrupt");
 });
 
+it("recovers an abandoned claim and an unwritten receipt without dispatching either ticket twice", async () => {
+  const home = tempDir("ticket-recovery-core");
+  const folder = tempDir("ticket-recovery-project");
+  const row = { id: PROJECT, folder, name: "Research", avatar: "triangle" };
+  saveProjectRow(home, row);
+  const bot = projectProfile(home, row);
+  mkdirSync(bot.storeDir, { recursive: true });
+  writeFileSync(join(bot.storeDir, "bot.json"), JSON.stringify({ engine: "codex" }));
+  const input = join(home, "codex-input");
+  const gate = join(home, "finish-turn");
+  const queued = await createTicket(folder, ticket("Recover this question"));
+  const uncertain = await createTicket(folder, ticket("Reconcile this question"));
+  await claimDelivery(folder, queued.id, false);
+  await claimDelivery(folder, uncertain.id, false);
+  writeFileSync(join(bot.storeDir, `ticket-${uncertain.requestId}.json`), JSON.stringify("uncertain"));
 
-it("allows only a direct plugin panel to place its inline report iframe", () => {
-  const panel = { url: "botling-card://page/PANEL", childOfApp: true };
-  const isPanel = (token: string) => token === "PANEL";
-  expect(panelReportNavigation("about:srcdoc", panel, true, isPanel)).toBe(true);
-  expect(panelReportNavigation("about:srcdoc", panel, false, isPanel)).toBe(false);
-  expect(panelReportNavigation("about:srcdoc", { ...panel, childOfApp: false }, true, isPanel)).toBe(false);
-  expect(panelReportNavigation("about:srcdoc", { ...panel, url: "botling-card://page/CARD" }, true, isPanel)).toBe(false);
-  expect(panelReportNavigation("https://example.invalid", panel, true, isPanel)).toBe(false);
+  const environment = { BOTLING_TEST_SEAL_KEY: "ticket-key", FAKE_CODEX_INPUT: input, FAKE_CODEX_TURN_GATE: gate };
+  const start = async () => {
+    const app = core = new CoreHarness(home, environment);
+    await until(async () => (await app.call({ type: "plugins.list" })).plugins.some(
+      (plugin: { name: string; hostState: string }) => plugin.name === PLUGIN && plugin.hostState === "running",
+    ));
+    return app;
+  };
+  const list = async (app: CoreHarness) => (await app.call({
+    type: "plugins.call", name: PLUGIN, method: "list", from: "frame", params: { botId: PROJECT },
+  })).result;
+  const delivered = () => existsSync(input)
+    ? readFileSync(input, "utf8").trimEnd().split("\n").map(line => JSON.parse(line) as { kind: string; text: string })
+      .filter(line => line.kind === "turn").map(line => line.text)
+    : [];
+
+  const app = await start();
+  await app.call({ type: "chat.send", botId: PROJECT, text: "Hold the coordinator" });
+  await until(() => delivered().some(text => text.includes("Hold the coordinator")));
+  for (let refresh = 0; refresh < 2; refresh++) {
+    expect(await list(app)).toMatchObject([{ delivery: "sending" }, { delivery: "uncertain" }]);
+  }
+  expect(delivered()).toHaveLength(1);
+  writeFileSync(gate, "");
+  await until(async () => (await list(app))[0]?.delivery === "sent");
+  expect(delivered().filter(text => text.includes(queued.text))).toHaveLength(1);
+  await app.kill();
+
+  const book = join(folder, ".bot", "tickets.json");
+  // Reproduce termination after the head acknowledged delivery, before the plugin could update its own file.
+  writeFileSync(book, readFileSync(book, "utf8").replace('"delivery": "sent"', '"delivery": "sending"'));
+  const restarted = await start();
+  expect(await list(restarted)).toMatchObject([{ delivery: "sent" }, { delivery: "uncertain" }]);
+  expect(delivered().filter(text => text.includes(queued.text))).toHaveLength(1);
+  expect(delivered().some(text => text.includes(uncertain.text))).toBe(false);
+}, 25_000);
+
+it("a CLI writer clears a dead process's ticket lock", async () => {
+  const folder = tempDir("ticket-stale-lock");
+  const created = await createTicket(folder, ticket());
+  const dead = spawnSync(process.execPath, ["-e", ""]);
+  expect(dead.status).toBe(0);
+  const lock = join(folder, ".bot", "tickets.json.lock");
+  writeFileSync(lock, JSON.stringify({ pid: dead.pid, boot: "terminated-run", at: Date.now() }));
+  await exec(process.execPath, [cli, "--project", folder, "step", created.id, "1/2", "Recovered"]);
+  expect(listTickets(folder)[0]?.steps).toMatchObject([{ step: "1/2", note: "Recovered" }]);
+  expect(existsSync(lock)).toBe(false);
+});
+
+it("classifies from project keywords and persists a user's topic change", async () => {
+  const folder = tempDir("ticket-topics");
+  const uncategorized = await createTicket(folder, ticket());
+  expect(uncategorized.topic).toBe("待歸類");
+  const path = join(folder, ".bot", "tickets.json");
+  const rules = [{ name: "輸入品質", keywords: ["Calibration"] }];
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), topics: rules }));
+
+  const matched = await createTicket(folder, ticket("Does calibration help?"));
+  expect(matched.topic).toBe("輸入品質");
+  await setTopic(folder, matched.id, "  實驗設計  ");
+  const child = await createTicket(folder, { ...ticket(), parentId: matched.id });
+  expect(child.topic).toBe("實驗設計");
+  expect(listTickets(folder).find(row => row.id === matched.id)?.topic).toBe("實驗設計");
+  expect(JSON.parse(readFileSync(path, "utf8")).topics).toEqual(rules);
+});
+
+async function reportFixture() {
+  const folder = tempDir("ticket-report");
+  const created = await createTicket(folder, ticket());
+  const dir = join(folder, ".bot", "tickets", created.id);
+  const path = join(dir, "report.html");
+  writeFileSync(path, "<p>Evidence</p>");
+  return { folder, id: created.id, dir, path };
+}
+
+it("only serves the worker's report after the worker attaches it", async () => {
+  const f = await reportFixture();
+  expect(readReport(f.folder, f.id)).toBeNull();
+  await attachReport(f.folder, f.id);
+  expect(readReport(f.folder, f.id)).toBe("<p>Evidence</p>");
+});
+
+it("opens reports without following a symlink swapped in after validation", async () => {
+  const f = await reportFixture();
+  await attachReport(f.folder, f.id);
+  const outside = join(f.folder, "followed.html");
+  writeFileSync(outside, "<p>Outside</p>");
+  const open = fs.openSync;
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    if (path !== f.path) return open(path, flags, mode);
+    fs.renameSync(f.path, `${f.path}.saved`);
+    symlinkSync(outside, f.path);
+    try { return open(path, flags, mode); }
+    finally {
+      unlinkSync(f.path);
+      fs.renameSync(outside, f.path);
+    }
+  });
+  expect(() => readReport(f.folder, f.id)).toThrow(expect.objectContaining({ code: "ELOOP" }));
+});
+
+it("rejects a replaced report filename even though the original descriptor is readable", async () => {
+  const f = await reportFixture();
+  await attachReport(f.folder, f.id);
+  const open = fs.openSync;
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    const fd = open(path, flags, mode);
+    if (path === f.path) {
+      fs.renameSync(f.path, `${f.path}.saved`);
+      writeFileSync(f.path, "<p>Replacement</p>");
+    }
+    return fd;
+  });
+  expect(() => readReport(f.folder, f.id)).toThrow(/file changed/);
+});
+
+it("rejects a replaced report directory even though its report has the same inode", async () => {
+  const f = await reportFixture();
+  await attachReport(f.folder, f.id);
+  const open = fs.openSync;
+  vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+    const fd = open(path, flags, mode);
+    if (path === f.path) {
+      const moved = `${f.dir}.saved`;
+      fs.renameSync(f.dir, moved);
+      mkdirSync(f.dir);
+      fs.linkSync(join(moved, "report.html"), f.path);
+    }
+    return fd;
+  });
+  expect(() => readReport(f.folder, f.id)).toThrow(/Report directory changed/);
+});
+
+it("only lets the shipped tickets panel place its inline report iframe", () => {
+  const pages = new CardPages();
+  const knownId = `${PLUGIN}/${RESEARCH_TICKETS_VIEW}`;
+  const ticketPanel = pages.add("panel", true, false, undefined, knownId);
+  const otherPanel = pages.add("panel", true, false, undefined, `other-plugin/${RESEARCH_TICKETS_VIEW}`);
+  const card = pages.add("panel", false, false, undefined, knownId);
+  const panel = { url: `botling-card://page/${ticketPanel}`, childOfApp: true };
+  const isTicketPanel = (token: string) => pages.isTicketPanel(token);
+  expect(panelReportNavigation("about:srcdoc", panel, true, isTicketPanel)).toBe(true);
+  expect(panelReportNavigation("about:srcdoc", panel, false, isTicketPanel)).toBe(false);
+  expect(panelReportNavigation("about:srcdoc", { ...panel, childOfApp: false }, true, isTicketPanel)).toBe(false);
+  for (const token of [otherPanel, card]) {
+    expect(panelReportNavigation("about:srcdoc", { ...panel, url: `botling-card://page/${token}` }, true, isTicketPanel)).toBe(false);
+  }
+  expect(panelReportNavigation("https://example.invalid", panel, true, isTicketPanel)).toBe(false);
 });

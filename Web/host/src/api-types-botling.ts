@@ -28,7 +28,7 @@ export interface BotlingApi {
      * A message to a bot. By default it shows as sent by this plugin; `as: "user"` sends it as the
      * user's own and needs the "bots" capability.
      */
-    send(botId: string, text: string, opts?: { as?: "plugin" | "user"; tabContext?: string }): Promise<{ messageId: string }>;
+    send(botId: string, text: string, opts?: { as?: "plugin" | "user" }): Promise<{ messageId: string }>;
     /** Wakes a bot with `prompt` as a message from this plugin (a wake without one is not offered yet). */
     wake(botId: string, prompt?: string): Promise<void>;
     /** Stops what the bot is doing, as its stop button does. Needs "bots". */
@@ -232,6 +232,8 @@ export interface HostPluginSpec {
   storageDir: string;
   /** Botling's data folder (built-in plugins only). */
   appDataDir?: string;
+  /** The core grants the shipped research tickets host its private delivery method. */
+  researchTickets?: true;
 }
 
 /** A loaded plugin's registrations, which the host routes to. */

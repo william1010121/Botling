@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core as RealCore } from "../../src/core/server";
+import { randomUUID } from "node:crypto";
 import { mainProfile } from "../../src/core/store/workspace";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { CodexHead, type CodexOutput } from "../../src/core/agent/codex";
@@ -317,12 +318,13 @@ describe("F6 in the real core: a message from a plugin that is not shipped carri
     expect(from()).toBe("written");
   });
 
-  it("refuses hidden tab sends from installed plugins or without the user's role", async () => {
+  it("refuses the ticket delivery channel for other shipped and installed plugins", async () => {
     const t = realCore();
-    const args = { bot: "main", text: "走 A", tabContext: "tab", as: "user" };
-    await expect(t.ask("bots.send", { ...args, plugin: "plain" })).rejects.toThrow(/Only shipped plugins/);
-    await expect(t.ask("bots.send", { ...args, plugin: "shipped", as: "plugin" })).rejects.toThrow(/Only shipped plugins/);
-    await expect(t.ask("bots.send", { ...args, plugin: "shipped", tabContext: "" })).rejects.toThrow();
+    const args = { bot: "main", text: "走 A", context: "tab", requestId: randomUUID(), retry: false };
+    for (const plugin of ["plain", "shipped"]) {
+      await expect(t.ask("tickets.deliver", { ...args, plugin })).rejects.toThrow(/Only the shipped research tickets plugin/);
+      await expect(t.ask("bots.send", { plugin, bot: "main", text: "走 A", tabContext: "tab", as: "user" })).rejects.toThrow();
+    }
     expect(t.sent).not.toHaveBeenCalled();
   });
 

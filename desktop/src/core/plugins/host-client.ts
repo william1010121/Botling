@@ -16,6 +16,7 @@ import { z } from "zod";
 import { ndjsonLines, type NdjsonSplitter } from "../agent/ndjson";
 import { processTreeAdapter, type ManagedProcess } from "../process/tree";
 import { HostConnection, sleepUnref } from "./host-connection";
+import { TICKETS_PLUGIN } from "./catalog";
 import type { HostSpec } from "./registry";
 
 export interface HostCommand {
@@ -501,7 +502,9 @@ export class PluginHostClient {
     const load = ++this.loads;
     const loadStarted = Date.now();
     try {
-      result = await this.request("load", { plugins: asked }, null, this.timing.load);
+      const plugins = asked.map(spec => spec.name === TICKETS_PLUGIN && spec.appDataDir !== undefined
+        ? { ...spec, researchTickets: true } : spec);
+      result = await this.request("load", { plugins }, null, this.timing.load);
     } catch {
       this.log("plugin host: loading failed");
       return;

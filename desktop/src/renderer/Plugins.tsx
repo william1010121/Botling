@@ -565,7 +565,7 @@ function usePluginFrame(client: Client, plugin: string, panel: string, onBuiltin
     client.request({ type: "plugins.list" })
       .then((list) => { if (live) built.current = pluginStamp(list.plugins.find((entry) => entry.name === plugin)); }, () => { /* no stamp: this frame never reloads */ });
     client.request({ type: "plugins.panel", name: plugin, panel })
-      .then((part) => client.request({ type: "card.page", html: panelPage(plugin, panel, part.source, part.settings, fit, context), panel: true }))
+      .then((part) => client.request({ type: "card.page", html: panelPage(plugin, panel, part.source, part.settings, fit, context), panel: true, panelId: `${plugin}/${panel}` }))
       .then((page) => { if (live) { setProblem(null); setUrl(page.url); } }, (failure) => { if (live) setProblem(why(failure)); });
     return () => { live = false; };
   }, [client, plugin, panel, reloads]);

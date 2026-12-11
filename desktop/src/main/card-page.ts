@@ -45,10 +45,10 @@ export function tileNavigation(url: string, parent: { url: string; childOfApp: b
 
 /** A registered panel may put a static inline document in its own iframe (research ticket reports). */
 export function panelReportNavigation(
-  url: string, parent: { url: string; childOfApp: boolean } | null, byParent: boolean, isPanel: (token: string) => boolean,
+  url: string, parent: { url: string; childOfApp: boolean } | null, byParent: boolean, isTicketPanel: (token: string) => boolean,
 ): boolean {
   if (url !== "about:srcdoc" || !parent?.childOfApp || !byParent || !parent.url.startsWith(PAGE_URL)) return false;
-  return isPanel(parent.url.slice(PAGE_URL.length));
+  return isTicketPanel(parent.url.slice(PAGE_URL.length));
 }
 
 /**

@@ -1,1 +1,1 @@
-export { writeFileAtomic } from "../src/core/durable/atomic";
+export { withFileLock, writeFileAtomic } from "../src/core/durable/atomic";

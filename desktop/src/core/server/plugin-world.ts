@@ -85,12 +85,17 @@ export class CorePluginWorld {
       ...(options.pluginAsks ? { pluginAsks: options.pluginAsks } : {}),
       world: {
         bots: () => this.host.order.filter((id) => !this.host.isSubBot(id)).map((id) => this.host.botInfo(this.host.bots.get(id)!)),
-        send: (botId, text, via, from, tabContext) => {
+        send: (botId, text, via, from) => {
           const bot = this.host.pluginBot(botId);
           if (!bot) throw new Error("No such bot.");
-          return { messageId: bot.send(text, {
-            ...(via ? { via } : {}), ...(from ? { from } : {}), ...(tabContext === undefined ? {} : { tabContext }),
-          }).messageId };
+          return { messageId: bot.send(text, { ...(via ? { via } : {}), ...(from ? { from } : {}) }).messageId };
+        },
+        deliverTicket: ({ bot: botId, text, context, requestId, retry }) => {
+          const bot = this.host.pluginBot(botId);
+          if (!bot || bot.profile.role !== "manager" || bot.profile.parent || bot.id === this.host.maintainerId) {
+            throw new Error("A research ticket needs its project coordinator.");
+          }
+          return bot.group.deliverTicket(text, { text: context, requestId }, retry);
         },
         interrupt: async (botId) => {
           const bot = this.host.pluginBot(botId);
