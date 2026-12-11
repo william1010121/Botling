@@ -87,6 +87,10 @@ Check: For a changed read of a file under a folder another party can change (a p
 Why: A worker brief told workers in other projects to run `where.mjs`, which only this repo has (2026-11-16). Bot prompts told engines about abilities they did not have: file tools for Codex main, an Antigravity-only handoff, inline blocks for workers without them (2026-11-18). The shared prompt told every coordinator to draw with `html_render`, which some heads do not get (2026-12-10, `420fe8255`).
 Check: For an added or changed sentence of this kind, the reviewer lists who receives it (engine, head or worker kind, restricted heads, projects without the repo's scripts). Where a recipient lacks the ability, a test renders that recipient's text and asserts the sentence is absent, or the sentence itself says "when X is available". The reviewer reads the sentence or that test.
 
+## CS-20 · A change that speeds something up by skipping work, sending only a difference or showing a result early names what the shortcut does not carry, and a test changes exactly that state   (from L-027, proposed 2026-12-12)
+Why: The start-up re-projection skipped unchanged workers and crash-cut workers stayed "running" (2026-11-18, `97bdfe17`). The bot switch snapshot that left the component list out emptied the renderer's list, and an optimistic tab pick was undone by an unrelated settings echo (2026-11-19, `5d0e2f5c9`, `679842187`). The faster bot switch stopped re-reading everything, so a deleted bot stayed in the sidebar, a turn that ended in the gap showed "running", and a restore from backup showed the old state (2026-12-10, `b478e7017`).
+Check: For a change of this kind the reviewer reads the note for the list of what the shortcut leaves out (a deleted item, a change that lands between the read and the first event, a restore, an unrelated echo) and finds a test in which each of those changes during the shortcut. A snapshot that omits a field is read as "unchanged", never "empty".
+
 Format of a rule:
 
 ```markdown
@@ -303,6 +307,7 @@ never fails, so it is not counted as a check.
 | CS-13 test pending report delivery | reviewer reads the test | [review] |
 | CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | [review] |
 | CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | [review] |
+| CS-20 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them

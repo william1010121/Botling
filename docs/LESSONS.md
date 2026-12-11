@@ -640,7 +640,7 @@ Three kinds of mistakes, one category per evidence line:
   snapshot that sent the component list only when its version changed could empty the renderer's list; the optimistic
   tab pick was undone by an unrelated `settings.updated` echo.
 - Tags: ui, wire, test
-- Status: open · days 3 of 3 (2026-11-18, 2026-11-19, 2026-12-10)
+- Status: proposed → CS-20 (days 3 of 3: 2026-11-18, 2026-11-19, 2026-12-10)
 - Evidence:
   - 2026-11-18 | rework | (no review file; commit messages) the start-up re-projection skipped unchanged workers and the review found crash-cut workers stayed "running" | fix `97bdfe17`, from `1a7135ac`
   - 2026-11-19 | rework | (no review file; commit messages) the switch snapshot that leaves the component list out emptied the renderer's list; probes for the epoch in the version and a library event during the snapshot | fix `5d0e2f5c9`, from `120488d0d`
