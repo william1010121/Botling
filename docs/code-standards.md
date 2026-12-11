@@ -87,6 +87,10 @@ Check: For a changed read of a file under a folder another party can change (a p
 Why: A worker brief told workers in other projects to run `where.mjs`, which only this repo has (2026-11-16). Bot prompts told engines about abilities they did not have: file tools for Codex main, an Antigravity-only handoff, inline blocks for workers without them (2026-11-18). The shared prompt told every coordinator to draw with `html_render`, which some heads do not get (2026-12-10, `420fe8255`).
 Check: For an added or changed sentence of this kind, the reviewer lists who receives it (engine, head or worker kind, restricted heads, projects without the repo's scripts). Where a recipient lacks the ability, a test renders that recipient's text and asserts the sentence is absent, or the sentence itself says "when X is available". The reviewer reads the sentence or that test.
 
+## CS-19 · A built-in plugin change that adds or changes a feature it uses, a permission it declares or a request it makes updates every declaration and the test that pins it, in the same commit   (from L-021, proposed 2026-12-12)
+Why: `botling.note` and the Pin area called features they had not declared, so `app-features` failed on main (2026-11-17, `4ec5eb71`); Catch-up's viewer draw was undeclared and the built-bundle feature scan failed (2026-11-18, `42b30bc6`); the new private ticket request was missing from the request table test and the Terminal manifest test still pinned the old permissions, and only the final confirmation after the merge found both (2026-12-12, `045b75ff8`).
+Check: For a changed built-in plugin, the reviewer lists what it now calls, declares or requests (`api.*` and `ccb.*` features, `ccb.permissions`, a private request) and finds each place that names it: `app-features.ts`, the manifest, `plugin-requests-table.test.ts` and any test that pins the permission list. Each one is updated in the diff, and the related tests of those files are among the ones run.
+
 Format of a rule:
 
 ```markdown
@@ -303,6 +307,7 @@ never fails, so it is not counted as a check.
 | CS-13 test pending report delivery | reviewer reads the test | [review] |
 | CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | [review] |
 | CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | [review] |
+| CS-19 a plugin's changed feature, permission or request is declared and pinned in the same commit | reviewer lists what the plugin now calls, declares or requests and finds each declaration and pinning test in the diff | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
