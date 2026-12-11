@@ -1,3 +1,4 @@
+import { reportTag } from "../worker-core";
 import * as Effect from "effect/Effect";
 import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyWorkersBusy } from "../prompt-arch/notes";
 import { agySignInEnv } from "../agy-quota-api";
@@ -275,7 +276,7 @@ export class AgyAcpHead implements HeadAdapter {
   }
   private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {
     if (!this.config.worker && agyWorkerRuntimeEnabled()) this.workers = new AgyWorkers(this.config, this.wiring.sink ?? this.handlers.onItem,
-      (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); void this.drain(); },
+      (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); queueMicrotask(() => { void this.drain(); }); },
       (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
     this.bridge = new AgyMcpBridge(
       cwd,
@@ -311,11 +312,16 @@ export class AgyAcpHead implements HeadAdapter {
     }
     clearTimeout(this.reportTimer); this.reportTimer = undefined;
     this.queue.shift();
-    if (request.taskId && (request.taskRun === undefined || !this.workers?.beginReport(request.taskId, request.taskRun))) {
-      void this.drain(); return; // stale, duplicate or uncertain report; never submit a model task.
-    }
+    const reports = request.taskId && request.taskRun !== undefined
+      ? this.workers?.beginReportBatch(request.taskId, request.taskRun, this.waitingReports()) ?? [] : [];
+    if (request.taskId && !reports.length) { void this.drain(); return; }
     this.sending = true;
-    if (request.taskId) this.handlers.onItem({kind:"backgroundTurn", taskId:request.taskId, run:request.taskRun});
+    if (request.taskId) {
+      const claimed = new Map(reports.map(report => [report.id, report.run]));
+      this.queue = this.queue.filter(q => !q.taskId || claimed.get(q.taskId) !== q.taskRun);
+      const otherTaskIds = reports.slice(1).map(report => report.id);
+      this.handlers.onItem({ kind: "backgroundTurn", taskId: request.taskId, run: request.taskRun, ...(otherTaskIds.length ? { otherTaskIds } : {}) });
+    }
     // Read as the turn goes out, not when it was queued: a worker may have reported in between.
     const atWork = this.stillAtWorkNote(request.taskId);
     this.inserts = []; this.insertOpen = true;
@@ -325,7 +331,8 @@ export class AgyAcpHead implements HeadAdapter {
       return protocol.send(access ? `${text}\n\n${access.instruction}` : text, id, images, access?.activate);
     };
     try {
-      let sent = atWork ? `${atWork}\n\n${request.text}` : request.text;
+      const text = reports.length ? reports.map(report => reportTag(report, "checkpoint")).join("\n\n") : request.text;
+      let sent = atWork ? `${atWork}\n\n${text}` : text;
       let chart = request.chart;
       let completed = await submit(sent, request.uuid, request.images, chart);
       // Cancelled for words no tool result carried: the same turn again, the words added (a turn that ended on its
@@ -340,15 +347,28 @@ export class AgyAcpHead implements HeadAdapter {
         this.handlers.onItem({ kind: "textBlock" });
         completed = await submit(sent, randomUUID(), [], chart);
       }
-      if (request.taskId && request.taskRun !== undefined) this.workers?.finishReport(request.taskId, request.taskRun, completed === true);
+      for (const report of reports) this.workers?.finishReport(report.id, report.run, completed === true);
     }
-    catch (error) { this.failure = (error as Error).message; await this.terminate(); }
+    catch (error) {
+      for (const report of reports) this.workers?.finishReport(report.id, report.run, false);
+      this.failure = (error as Error).message;
+      await this.terminate();
+    }
     finally {
       this.closeInserts(); this.bridge?.revoke(); this.sending = false;
       this.handlers.onItem({kind:"managedPending",pending:!!this.workers?.hostedLive.length || this.queue.some(q=>!!q.taskId)});
       void this.drain();
     }
   }
+  private waitingReports() {
+    const waiting = new Map<string, number>();
+    for (const request of this.queue) {
+      if (!request.taskId || request.taskRun === undefined) break;
+      waiting.set(request.taskId, request.taskRun);
+    }
+    return waiting;
+  }
+
   /**
    * Its own workers still at work (`reportingTask`, the one whose report this turn carries, left out). Without it a
    * turn says nothing of them, and the model took a worker it had just sent off for done: "already written", of a

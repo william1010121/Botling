@@ -260,7 +260,7 @@ export class TurnControl {
     if (current && (this.modelSettingsPending || this.folderPending || this.tidying)) { this.enqueue(turn); return turn; }
     // A scoped chart reader belongs to one provider turn. Keep chat sends on either side separate.
     // A workflow finish receipt likewise belongs to its original caller, including during reopen.
-    if (current && (current.chart || turn.chart || current.workflowFinish || turn.tabRequestId)) { this.enqueue(turn); return turn; }
+    if (current && (current.chart || turn.chart || current.workflowFinish || turn.tabRequestId || turn.prepareReport)) { this.enqueue(turn); return turn; }
     if (current && this.canPause(current, turn)) return this.pause(current, turn);
     if (current && this.canSteer(current, turn) && this.steerInto(current, turn)) return current;
     if (current && this.offerInsert(current, turn)) {
@@ -544,6 +544,7 @@ export class TurnControl {
       }
       const waiting = this.dequeue();
       if (!waiting) {
+        this.host.workers.redeliverReports();
         this.scheduleIdle();
         return;
       }

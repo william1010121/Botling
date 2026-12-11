@@ -129,6 +129,14 @@ export async function requested(this: RequestHost, method: string, params: unkno
       if (data.as === "user") this.needs(plugin, "bots", "Sending as the user");
       return world.send(data.bot, data.text, data.as === "user" ? null : title(plugin.manifest), this.heardFrom(plugin.manifest.name));
     }
+    case "tickets.workerCapacity": {
+      const { plugin, data } = this.asked(PluginOnly.extend({ bot: str(64).min(1) }), params, owner);
+      if (plugin.manifest.name !== TICKETS_PLUGIN || !this.shipped(plugin.manifest.name) || !world.ticketWorkerCapacity) {
+        throw new Error("Only the shipped research tickets plugin may read worker capacity.");
+      }
+      this.needs(plugin, "bots", "Reading research worker capacity");
+      return world.ticketWorkerCapacity(data.bot);
+    }
     case "tickets.deliver": {
       const { plugin, data } = this.asked(PluginOnly.extend({
         bot: str(64), text: z.string().trim().min(1).max(4000), context: z.string().trim().min(1).max(16_000),

@@ -1,3 +1,4 @@
+import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Submission, Ticket } from "./store";
 import { chromeIconPaths } from "../../../plugin-sdk/icons";
 import { STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
@@ -57,13 +58,15 @@ function select<T extends string>(label: string, options: readonly T[]) {
   return node;
 }
 
-function stateLabel(ticket: Ticket) {
-  const node = el("span", "state", ticket.state);
+type TicketRow = Ticket & { queued?: boolean };
+
+function stateLabel(ticket: TicketRow) {
+  const node = el("span", "state", ticket.queued ? `${ticket.state} · 排隊中` : ticket.state);
   node.dataset.state = ticket.state;
   return node;
 }
 
-function ticketRow(ticket: Ticket, open: (id: string) => void) {
+function ticketRow(ticket: TicketRow, open: (id: string) => void) {
   const node = button("", () => open(ticket.id), "ticket-row");
   node.append(el("span", "id", ticket.id), el("span", "row-text", ticket.text), stateLabel(ticket));
   const progress = ticket.steps.at(-1);
@@ -72,11 +75,11 @@ function ticketRow(ticket: Ticket, open: (id: string) => void) {
 }
 
 function tree(
-  tickets: Ticket[], all: Ticket[], open: (id: string) => void, folds: Set<string>, topic: string | null, filter: (topic: string | null) => void,
+  tickets: TicketRow[], all: TicketRow[], open: (id: string) => void, folds: Set<string>, topic: string | null, filter: (topic: string | null) => void,
 ) {
   const group = el("div", "tree");
-  const topics = new Map<string, Ticket[]>();
-  const children = new Map<string, Ticket[]>();
+  const topics = new Map<string, TicketRow[]>();
+  const children = new Map<string, TicketRow[]>();
   const index = new Map(all.map(ticket => [ticket.id, ticket]));
   const visible = new Set(tickets.map(ticket => ticket.id));
   for (const ticket of tickets) {
@@ -94,7 +97,7 @@ function tree(
     cards.append(card);
   }
   group.append(cards);
-  function branch(ticket: Ticket): HTMLElement {
+  function branch(ticket: TicketRow): HTMLElement {
     const row = ticketRow(ticket, open);
     const descendants = children.get(ticket.id);
     if (!descendants?.length) return row;
@@ -131,7 +134,7 @@ function tree(
   return group;
 }
 
-function board(tickets: Ticket[], open: (id: string) => void, showSolved: boolean) {
+function board(tickets: TicketRow[], open: (id: string) => void, showSolved: boolean) {
   const group = el("div", "board");
   for (const state of [STATES[1], STATES[0], STATES[2], ...(showSolved ? [STATES[3]] : [])]) {
     const section = el("section", state === "已解" ? "column solved" : "column");
@@ -145,7 +148,7 @@ function board(tickets: Ticket[], open: (id: string) => void, showSolved: boolea
   return group;
 }
 
-function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry: () => void, changeTopic: (topic: string) => void) {
+function detail(ticket: TicketRow, all: TicketRow[], open: (id: string) => void, retry: () => void, changeTopic: (topic: string) => void) {
   const pinned = el("header", "pinned");
   const meta = el("div", "meta");
   meta.append(el("strong", "id", ticket.id), el("span", "chip", ticket.type), el("span", "muted", ticket.topic), stateLabel(ticket));
@@ -204,6 +207,17 @@ function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry
   return { pinned, progress, children: block };
 }
 
+function capacityBadge(capacity: TicketWorkerCapacity) {
+  const { limit, running, queuedTaskIds } = capacity;
+  const queued = queuedTaskIds.length;
+  const badge = el("span", "worker-capacity muted");
+  const slots = limit ?? "∞";
+  badge.title = `Worker 執行中 ${running}，上限 ${slots}，排隊中 ${queued}`;
+  badge.setAttribute("aria-label", badge.title);
+  badge.append(svgIcon("workers"), document.createTextNode(`${running}/${slots} · ${queued}`));
+  return badge;
+}
+
 export function activate(ccb: Ccb) {
   ccb.panels.register(VIEW, root => {
     const botId = ccb.context?.botId ?? "";
@@ -230,7 +244,8 @@ export function activate(ccb: Ccb) {
     shell.append(header, body, status, form);
     root.append(shell);
 
-    let tickets: Ticket[] = [], selected: string | null = null, topic: string | null = null;
+    let capacity: TicketWorkerCapacity | null = null;
+    let tickets: TicketRow[] = [], selected: string | null = null, topic: string | null = null;
     let showSolved = false, focus = false, busy = false, disposed = false, refreshing = false;
     let request: Submission | null = null;
     const detailPage = el("article", "detail");
@@ -272,6 +287,10 @@ export function activate(ccb: Ccb) {
         solved.setAttribute("aria-pressed", String(showSolved));
         toolbar.push(treeTab, boardTab, el("span", "spacer"), el("span", "muted", `${tickets.filter(t => t.state !== "已解").length} 未解`), solved);
       }
+      if (capacity) {
+        if (selected) toolbar.push(el("span", "spacer"));
+        toolbar.push(capacityBadge(capacity));
+      }
       header.replaceChildren(...toolbar);
       const ticket = current();
       if (ticket) {
@@ -298,9 +317,18 @@ export function activate(ccb: Ccb) {
       if (disposed || refreshing) return;
       refreshing = true;
       try {
-        const next = await call("list") as Ticket[];
+        const [rows, workers] = await Promise.all([
+          call("list") as Promise<Ticket[]>,
+          (call("workerCapacity") as Promise<TicketWorkerCapacity>).catch(() => null),
+        ]);
         if (disposed) return;
-        if (JSON.stringify(next) !== JSON.stringify(tickets)) { tickets = next; draw(); }
+        const queued = new Set(workers?.queuedTaskIds);
+        const next = rows.map(row => ({ ...row, queued: !!row.assigned && queued.has(row.assigned.taskId) }));
+        if (JSON.stringify([next, workers]) !== JSON.stringify([tickets, capacity])) {
+          tickets = next;
+          capacity = workers;
+          draw();
+        }
         const ticket = current();
         if (!ticket?.reportPath) return;
         try {

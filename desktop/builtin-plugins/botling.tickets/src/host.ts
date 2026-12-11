@@ -37,6 +37,10 @@ export function activate(api: ResearchTicketsApi) {
   }
 
   api.subscriptions.push(
+    api.ui.expose("workerCapacity", async input => {
+      const { botId } = Bot.parse(input);
+      return api.tickets.workerCapacity(botId);
+    }),
     api.ui.expose("list", async input => {
       const { botId } = Bot.parse(input);
       const folder = await project(botId);

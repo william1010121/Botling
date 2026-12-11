@@ -1,3 +1,4 @@
+import type { ReportRef } from "../worker-core";
 import { tabMcpTools } from "../app-tools/tab-tools";
 import { codexDynamicTools } from "../app-tools/registry";
 // The RPC half of `CodexSession` (codex.ts): what the bot sends in (start, send, answer, stop...) and what codex sends back
@@ -9,7 +10,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, PROJECT_WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, codexWorkerTools, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKFLOW_COORDINATOR_TOOLS, PROJECT_WORKFLOW_COORDINATOR_TOOLS, WORKFLOW_PLANNING_TOOLS, codexWorkerTools, codexWorkerTier, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -57,8 +58,8 @@ export interface CodexSessionHost {
   completeMonitor(id: string, result: any, error: any): CodexOutput[];
   approveMonitor(id: string, allow: boolean): CodexOutput[];
   cancelMonitors(ids?: Set<string>): CodexOutput[];
-  evidence(shown: { id: string; run: number }): { name: string; task: string; status: string; report: string } | null;
-  settleReport(shown: { id: string; run: number } | null, completed: boolean): CodexOutput[];
+  reportFallback(shown: readonly ReportRef[], reason: string): string;
+  settleReport(shown: readonly ReportRef[] | null, completed: boolean): CodexOutput[];
   learnTurn(id: string): CodexOutput[];
   completed(item: any): HeadItem[];
   turnCompleted(finished: any): CodexOutput[];
@@ -102,7 +103,7 @@ export class CodexSessionRpc {
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
   private get report() { return this.host.report; }
-  private set report(value: { id: string; run: number } | null) { this.host.report = value; }
+  private set report(value: ReportRef[] | null) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
   private get tokensTotal() { return this.host.tokensTotal; }
@@ -120,8 +121,7 @@ export class CodexSessionRpc {
   private completeMonitor(id: string, result: any, error: any) { return this.host.completeMonitor(id, result, error); }
   private approveMonitor(id: string, allow: boolean) { return this.host.approveMonitor(id, allow); }
   private cancelMonitors(ids?: Set<string>) { return this.host.cancelMonitors(ids); }
-  private evidence(shown: { id: string; run: number }) { return this.host.evidence(shown); }
-  private settleReport(shown: { id: string; run: number } | null, completed: boolean) { return this.host.settleReport(shown, completed); }
+  private settleReport(shown: readonly ReportRef[] | null, completed: boolean) { return this.host.settleReport(shown, completed); }
   private learnTurn(id: string) { return this.host.learnTurn(id); }
   private completed(item: any) { return this.host.completed(item); }
   private turnCompleted(finished: any) { return this.host.turnCompleted(finished); }
@@ -377,9 +377,8 @@ export class CodexSessionRpc {
           // The turn never started: its message gets an error reply, and the next goes.
           this.turn = null;
           const shown = this.report;
-          const evidence = shown ? this.evidence(shown) : null;
           const text = monitor ? `Monitor callback could not start: ${json(monitorPayload(monitor))}\n${message(error)}`
-            : evidence ? handbackFallback(evidence, message(error)) : message(error);
+            : shown ? this.host.reportFallback(shown, message(error)) : message(error);
           this.report = null;
           this.activeMonitor = null;
           return [this.result(false, text), ...this.settleReport(shown, false), ...this.next()];

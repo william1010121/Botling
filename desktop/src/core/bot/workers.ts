@@ -39,6 +39,7 @@ import { totalTokens } from "../usage";
 import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
 import { WorkerCore, WorkerLedger, workerNoteLine, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { projectWorker } from "../worker-projection";
+import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
 import { subagentView } from "./view-functions";
@@ -244,11 +245,7 @@ export class BotWorkers {
   /** Workers whose row `projectLedgerAtStart` changed without telling anyone (see `projectWorker`). */
   private readonly changedAtStart = new Set<string>();
 
-  /**
-   * This member's worker core, as its facade makes it (ClaudeWorkers, its Codex or Antigravity head): the member's
-   * ledger (the old journals imported once, then never written), every transition projected, and a restart told from
-   * a quit. One live core per member: a head's core goes with its head.
-   */
+  /** One live worker core per member, with its own ledger and projections. */
   readonly workerCore: WorkerCoreFactory = (options, legacy) => {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
@@ -271,6 +268,7 @@ export class BotWorkers {
       log: (line) => this.log(line),
       // M7-O05: the plugin the turn under way stems from (fixed when that turn was made), not the bot's last heard one.
       pluginTurn: () => !!this.turn?.plugin,
+      canBatchReport: ({ id, run }) => !this.managedTaskHandoffs.has(id) && !this.callInWork.relay(id, "report", run),
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
@@ -334,6 +332,7 @@ export class BotWorkers {
       pluginDirs: () => this.options.plugins?.().dirs ?? [],
       processStarted: (pid) => this.options.ledger.record(pid),
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,
+      reportBatch: (core, report, text) => deliverWorkerReport(this.host, core, report, text),
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       siteToolsFolder: () => this.options.siteToolsFolder,
       tabTools: this.options.tabTools,
@@ -650,6 +649,8 @@ export class BotWorkers {
       setTimeout(() => { if (!this.shuttingDown) workers.redeliver(); }, 0).unref?.();
     }
   }
+
+  redeliverReports() { this.claudeWorkerHost?.redeliver(); }
 
   /** This head's app-managed workers, whatever the engine (workers.ts): its Codex or Antigravity head, or its Claude workers. */
   get workerHost(): WorkerHost | null {

@@ -79,6 +79,8 @@ const TICKET_DELIVERY = {
   plugin: TICKETS_PLUGIN, bot: "B1", text: "走 A", context: "Review T-01",
   requestId: "577eddda-d24a-4050-b958-4265e6ef7fd2", retry: false,
 };
+const CAPACITY = { limit: 4, running: 4, queuedTaskIds: ["w-5"] };
+const CAPACITY_SHIPPED_ONLY = "Only the shipped research tickets plugin may read worker capacity.";
 const TICKET_SHIPPED_ONLY = "Only the shipped research tickets plugin may deliver research tickets.";
 const TAB_ID = "T-577eddda-d24a-4050-b958-4265e6ef7fd2";
 const REF = { owner: "srvaaaaaaaaaaaaaaaaaaaaaaa", id: HASH, entry: { stream: "bot:b1", seq: 1 } };
@@ -144,6 +146,7 @@ async function setup({ ticketRoot = "builtin", ticketPermissions = ["bots"] } = 
   const world: PluginWorld = {
     bots: () => [BOT],
     send: (botId, text, via) => { known(botId); calls.push(["send", botId, text, via]); return { messageId: `M${calls.length}` }; },
+    ticketWorkerCapacity: (botId) => { calls.push(["ticketWorkerCapacity", botId]); return CAPACITY; },
     deliverTicket: (input) => { calls.push(["deliverTicket", input]); return "sending"; },
     interrupt: async (botId) => { if (botId !== "main") return null; calls.push(["interrupt", botId]); return true; },
     notice: () => {},
@@ -307,6 +310,10 @@ const ROWS: Row[] = [
       calls: [["createBot", A, "All", "Reader", "Read with me", undefined, { parent: "P1", delegation: "onRequest" }]] },
     refuse: { params: { plugin: L, name: "R", job: "j" }, error: 'Creating bots needs the "bots" permission in package.json.' } },
 
+  { method: "tickets.workerCapacity",
+    ok: { params: { plugin: TICKETS_PLUGIN, bot: "main" }, owner: TICKETS_PLUGIN, reply: CAPACITY,
+      calls: [["ticketWorkerCapacity", "main"]] },
+    refuse: { params: { plugin: A, bot: "main" }, error: CAPACITY_SHIPPED_ONLY } },
   { method: "tickets.deliver",
     ok: { params: { ...TICKET_DELIVERY, text: " 走 A ", context: " Review T-01 " }, owner: TICKETS_PLUGIN, reply: "sending",
       calls: [["deliverTicket", TICKET_DELIVERY]] },
@@ -616,7 +623,7 @@ describe("every plugin request: one accepted call and one refused call", () => {
     // A refused call reached the world only up to the check that refused it: nothing a plugin may not do was done.
     expect(env.calls.slice(before).filter((call) => [
       "send", "interrupt", "createBot", "addRoutine", "routinesChange", "installAndRestart", "cards.run",
-      "dataChanged", "decorated", "noteCards.run", "tabBot", "deliverTicket",
+      "dataChanged", "decorated", "noteCards.run", "tabBot", "deliverTicket", "ticketWorkerCapacity",
     ].includes(call[0] as string))).toEqual([]);
   });
 });
@@ -668,6 +675,26 @@ describe("a case with more than one guard: each guard has its own refused call",
   it("covers a method of the table only (a typo here would test nothing)", () => {
     const methods = new Set(ROWS.map((row) => row.method));
     for (const [method] of EXTRA_REFUSALS) expect(methods.has(method), method).toBe(true);
+  });
+});
+
+describe("the private worker capacity request", () => {
+  const request = { plugin: TICKETS_PLUGIN, bot: "main" };
+  it("refuses a same-name library plugin", async () => {
+    const env = await setup({ ticketRoot: "plugins" });
+    await expect(env.ask("tickets.workerCapacity", request)).rejects.toThrow(exactly(CAPACITY_SHIPPED_ONLY));
+    expect(env.calls).toEqual([]);
+  });
+  it("requires the existing bots permission", async () => {
+    const env = await setup({ ticketPermissions: ["files"] });
+    await expect(env.ask("tickets.workerCapacity", request)).rejects.toThrow(exactly(needs("Reading research worker capacity", "bots")));
+    expect(env.calls).toEqual([]);
+  });
+  it("refuses the request when the world cannot provide a snapshot", async () => {
+    const env = await setup();
+    env.world.ticketWorkerCapacity = undefined;
+    await expect(env.ask("tickets.workerCapacity", request)).rejects.toThrow(exactly(CAPACITY_SHIPPED_ONLY));
+    expect(env.calls).toEqual([]);
   });
 });
 

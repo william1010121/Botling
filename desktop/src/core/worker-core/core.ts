@@ -29,7 +29,7 @@ import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
 import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
 import { WorkerOperations, type Maybe } from "./operations";
 import type { LegacySources } from "./migrate";
-import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type WorkerNote, type WorkerReport } from "./report";
+import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type ReportRef, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 
@@ -62,6 +62,8 @@ export interface WorkerCoreOptions {
   pluginTurn?(): boolean;
   store: WorkerStore;
   port: CoordinatorPort;
+  /** Reports with an individual return route must keep a turn of their own. */
+  canBatchReport?(report: ReportRef): boolean;
   sink: WorkerSink;
   /** The first is the member's own kind (`workerHostKind`); a Codex member adds the component editor. */
   adapters: WorkerAdapter[];
@@ -257,6 +259,7 @@ export class WorkerCore implements WorkerHost {
   listWorkers(): WorkerInfo[] {
     return [...this.records.values()].filter((r) => this.visible(r)).map((r) => ({
       id: r.id, engine: r.engine, name: shownName(r), run: r.run, state: workerState(r), conversationId: r.conversationId,
+      ...(this.lives.get(r.id)?.waiting ? { queued: true } : {}),
       processes: r.processes.map((p) => ({ ...p })), owner: r.owner ? { ...r.owner } : null,
     }));
   }
@@ -707,6 +710,11 @@ export class WorkerCore implements WorkerHost {
   // The run life-cycle half lives in lives.ts (WorkerLives); these are its one-line delegates.
 
   beginReport(id: string, run: number): boolean { return this.runs.beginReport(id, run); }
+  beginReportBatch(report: ReportRef, queued?: ReadonlyMap<string, number>): WorkerReport[] { return this.runs.beginReportBatch(report, queued); }
+  releaseQueuedReport({ id, run }: ReportRef): void {
+    if (this.records.get(id)?.run === run) this.queued.delete(id);
+  }
+  settleAppReports(reports: readonly ReportRef[], sent: boolean): void { this.runs.settleAppReports(reports, sent); }
   finishReport(id: string, run: number, completed: boolean): void { this.runs.finishReport(id, run, completed); }
   retryUncertain(id: string, run: number): boolean { return this.runs.retryUncertain(id, run); }
   redeliver(): void { this.runs.redeliver(); }

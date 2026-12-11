@@ -21,7 +21,7 @@ import { ticketDelivery } from "./ticket-delivery";
 import type { TicketDeliveryStatus } from "../../contract/research-tickets";
 
 type DeliveryOptions = Partial<Pick<Turn,
-  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "tabRequestId"
+  "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin" | "automaticRecovery" | "chart" | "tabRequestId" | "prepareReport" | "relayTo"
 >> & { ids?: PresetTurnIds };
 
 interface SendOptions {
@@ -263,6 +263,8 @@ export class BotGroup {
     if (extra.plugin) turn.plugin = extra.plugin;
     if (extra.tabRequestId) bot.group.watchTicketDelivery(turn, extra.tabRequestId);
     if (extra.chart) turn.chart = extra.chart;
+    if (extra.prepareReport) turn.prepareReport = extra.prepareReport;
+    if (extra.relayTo) turn.relayTo = extra.relayTo;
     if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;
     if (extra.automaticRecovery) turn.automaticRecovery = true;

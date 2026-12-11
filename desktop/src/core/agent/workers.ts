@@ -58,6 +58,7 @@ export interface WorkerInfo {
   name: string;
   run: number;
   state: WorkerState;
+  queued?: true;
   /** Its own conversation: a Codex thread, an ACP session or a Claude session id (null: not known yet). */
   conversationId: string | null;
   /** Its own processes, when it has any (Codex threads live in the coordinator's app-server). */

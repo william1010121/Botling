@@ -166,10 +166,13 @@ export class HeadEvents {
     return turn;
   }
 
-  private confirmTicketDelivery(turn: Turn | null, head: AgentHead) {
-    if (!turn?.tabRequestId || !turn.open || turn.head !== head) return;
-    try { this.host.group.delivered(turn); }
-    catch { this.log("The ticket reached its head, but the receipt could not be saved."); }
+  private confirmAppDelivery(turn: Turn | null, head: AgentHead) {
+    if (!turn?.open || turn.head !== head) return;
+    try {
+      turn.reportReceived?.();
+      turn.reportReceived = undefined;
+      if (turn.tabRequestId) this.host.group.delivered(turn);
+    } catch { this.log("The app message reached its head, but the receipt could not be saved."); }
   }
 
   onItem(head: AgentHead, item: HeadItem) {
@@ -204,7 +207,7 @@ export class HeadEvents {
       if (!this.turn && !this.ignoreResults) {
         const turn = this.backgroundTurn(head, "background", item.taskId);
         // The app's worker id is authoritative even when the report is not a hand-off.
-        if (item.taskId) turn.ended.push(item.taskId);
+        if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
         this.relayIfCallInWork(turn, item.taskId, "report", item.run);
         // The report of a worker that owns a hand-off goes back as that hand-off's reply (`managedWorkerReportStarted`).
         const handoff = item.taskId ? this.host.workers.endTaskHandoff(item.taskId) : undefined;
@@ -235,7 +238,7 @@ export class HeadEvents {
     if (item.kind === "rateLimits") { this.options.rateLimits?.(item.engine, item.limits); return; }
     if (item.kind === "command") {
       if (item.state === "started" && this.turn && item.id.toLowerCase() === this.turn.messageId.toLowerCase()) {
-        this.confirmTicketDelivery(this.turn, head);
+        this.confirmAppDelivery(this.turn, head);
       }
       if (commandEnded(item.state)) { this.commandEnded(head, item.id, item.state); return; }
       const mid = this.claudeMidTurn.has(head);
@@ -327,7 +330,7 @@ export class HeadEvents {
       turn = this.backgroundTurn(head);
     }
     if (item.kind === "delta" || item.kind === "assistantText" || item.kind === "stepText" || item.kind === "toolUse"
-      || item.kind === "permission" || (item.kind === "result" && item.ok)) this.confirmTicketDelivery(turn, head);
+      || item.kind === "permission" || (item.kind === "result" && item.ok)) this.confirmAppDelivery(turn, head);
     if (item.kind === "permission") return this.ask(head, item, turn);
     if (item.kind === "scheduleResult") {
       const call = this.scheduleCalls.get(item.id);

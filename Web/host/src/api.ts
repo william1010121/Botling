@@ -280,7 +280,10 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   }, calls);
   if (!plugin.spec.researchTickets) return api;
   return Object.assign(api, {
-    tickets: { deliver: (bot: string, text: string, context: string, requestId: string, retry: boolean) =>
-      ask("tickets.deliver", { bot, text, context, requestId, retry }) },
+    tickets: {
+      workerCapacity: (bot: string) => ask("tickets.workerCapacity", { bot }),
+      deliver: (bot: string, text: string, context: string, requestId: string, retry: boolean) =>
+        ask("tickets.deliver", { bot, text, context, requestId, retry }),
+    },
   });
 }

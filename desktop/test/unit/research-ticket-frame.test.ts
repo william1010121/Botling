@@ -37,10 +37,12 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   document.body.append(root);
   let rows = [{
     id: "T-01", text: "Question", type: "不懂的問題", topic: "待歸類", state: "規劃中", steps: [] as object[],
-    assigned: null, parentId: null, reportPath: ".bot/tickets/T-01/report.html", delivery: "sent",
+    assigned: { worker: "Worker", taskId: "w-5" }, parentId: null, reportPath: ".bot/tickets/T-01/report.html", delivery: "sent",
   }];
+  let capacity = { limit: 4, running: 4, queuedTaskIds: ["w-5"] };
   let html = "<h1>First report</h1>";
   const host = vi.fn(async (method: string, params: { topic?: string }) => {
+    if (method === "workerCapacity") return capacity;
     if (method === "report") return html;
     if (method === "setTopic") {
       rows = [{ ...rows[0]!, topic: params.topic! }];
@@ -57,17 +59,24 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(button("送出工單").querySelector("path")?.getAttribute("d")).toBe(chromeIconPaths.arrowUp);
+    expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/4 · 1");
+    expect(root.querySelector(".worker-capacity path")?.getAttribute("d")).toBe(chromeIconPaths.workers);
+    expect(root.querySelector(".ticket-row")?.textContent).toContain("排隊中");
     root.querySelector<HTMLButtonElement>(".ticket-row")!.click();
     await vi.advanceTimersByTimeAsync(0);
+    expect(root.querySelector(".pinned .state")?.textContent).toContain("排隊中");
     const frame = root.querySelector("iframe")!;
     expect(frame.srcdoc).toContain("First report");
     const removed: Node[] = [];
     const watch = new MutationObserver(records => { for (const record of records) removed.push(...record.removedNodes); });
     watch.observe(root, { childList: true, subtree: true });
     try {
+      capacity = { ...capacity, queuedTaskIds: [] };
       rows = [{ ...rows[0]!, steps: [{ step: "1/3", note: "Worker progress" }] }];
       await vi.advanceTimersByTimeAsync(2500);
       expect(root.textContent).toContain("Worker progress");
+      expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/4 · 0");
+      expect(root.querySelector(".pinned .state")?.textContent).not.toContain("排隊中");
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 

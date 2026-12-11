@@ -279,6 +279,8 @@ export interface Turn {
   /** Told once whether it reached the head (true: it began, or was read into the turn under way) or never will (false:
    * taken back or dropped while it waited): `send`'s `onDelivery`. */
   delivery?: (delivered: boolean) => void;
+  prepareReport?: () => { text: string; settle(sent: boolean): void; uncertain(): void } | null;
+  reportReceived?: () => void;
   /** For a call-in: what it was asked there (a worker it starts reports back with it, `callInWork`). */
   callInAsked?: string;
   /** For a call-in: "user" when the user's @ called it in (not a bot's). */

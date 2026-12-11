@@ -1,3 +1,4 @@
+import type { ReportRef } from "../worker-core";
 import { type HotSettings } from "./hot-settings";
 import { type ClaudeRestartOutcome } from '../claude-restart';
 // A bot's Codex head: one long-lived `codex app-server` (JSON-RPC, one JSON object a line on
@@ -77,7 +78,7 @@ export class CodexSession implements CoordinatorPort {
   /** What the core, the adapters and the report port said since the last call returned (in order). */
   out: CodexOutput[] = [];
   /** The report turn under way: whose report the coordinator is shown now. */
-  report: { id: string; run: number } | null = null;
+  report: ReportRef[] | null = null;
   /** The RPC half: what the bot sends in and what codex sends back (codex-session-rpc.ts). */
   private readonly rpc = new CodexSessionRpc(this);
   /** The turn and tool half: the coordinator's turns, reports, monitors and managed tools (codex-session-turns.ts). */
@@ -162,8 +163,8 @@ export class CodexSession implements CoordinatorPort {
   startTurn(input: Input): CodexOutput[] { return this.turns.startTurn(input); }
   learnTurn(id: string): CodexOutput[] { return this.turns.learnTurn(id); }
   turnCompleted(finished: any): CodexOutput[] { return this.turns.turnCompleted(finished); }
-  evidence(shown: { id: string; run: number }): { name: string; task: string; status: string; report: string } | null { return this.turns.evidence(shown); }
-  settleReport(shown: { id: string; run: number } | null, completed: boolean): CodexOutput[] { return this.turns.settleReport(shown, completed); }
+  reportFallback(shown: readonly ReportRef[], reason: string): string { return this.turns.reportFallback(shown, reason); }
+  settleReport(shown: readonly ReportRef[] | null, completed: boolean): CodexOutput[] { return this.turns.settleReport(shown, completed); }
   readonly ack = "checkpoint" as const;
   deliver(report: WorkerReport): "taken" | "queued" | "busy" { return this.turns.deliver(report); }
   setWorkerOwner(task: string, owner: WorkerOwner | null): { ok: true; out: CodexOutput[] } | { ok: false; reason: string } { return this.turns.setWorkerOwner(task, owner); }

@@ -344,7 +344,10 @@ export class AgyWorkers {
     }
     throw new Error('Unsupported worker tool.');
   }
-  beginReport(id:string,run:number):boolean{return this.core.beginReport(id,run);}
+  beginReport(id: string, run: number): boolean { return this.core.beginReport(id, run); }
+  beginReportBatch(id: string, run: number, queued: ReadonlyMap<string, number>) {
+    return this.core.beginReportBatch({ id, run }, queued);
+  }
   /** Delivery is not acceptance: a report turn that made no decision shows the report once more, then leaves it unresolved. */
   finishReport(id:string,run:number,completed:boolean){this.core.finishReport(id,run,completed);}
   /** An approval card's answer. One whose input is not exactly what was asked is not this approval's: its card stays. */

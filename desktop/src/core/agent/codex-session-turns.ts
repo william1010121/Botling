@@ -1,10 +1,4 @@
 import { isTabTool } from "../app-tools/tab-tools";
-// The turn and tool half of `CodexSession` (codex.ts): the coordinator's turns (start, learn, complete, next), report delivery,
-// command monitors, the app-managed tools (`managedTool`), worker follow-ups and restart checks, and the items a turn is made of.
-// Moved out of codex.ts as it was (M7-S73). `CodexSession` keeps the state both halves share and the views over its workers;
-// this class reaches them through the bridge block below, one forwarder per name, over `CodexTurnsHost` (the shape
-// `CodexSession` has, so no import cycle). Its own state (the call counter, tool receipts, the pending flag, the report
-// hand-over flag and the next task id) is declared here.
 import { workerModelOrHead } from "../../contract/worker-default-model";
 import { CodexRequestTracker } from "../token-speed";
 import { type ClaudeRestartOutcome } from '../claude-restart';
@@ -29,7 +23,7 @@ import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
 import { minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
-import { reportPayload, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type WorkerReport } from "../worker-core";
+import { reportPayload, STOPPED_REPORT, wireStatus, type RunEnd, type WorkerCore, type ReportRef, type WorkerReport } from "../worker-core";
 
 /** What `CodexSessionTurns` borrows from `CodexSession`: its shared state, its views and the RPC half. */
 export interface CodexTurnsHost {
@@ -53,7 +47,7 @@ export interface CodexTurnsHost {
   turn: Turn | null;
   stopped: boolean;
   restartCoordinatorPending: boolean;
-  report: { id: string; run: number } | null;
+  report: ReportRef[] | null;
   activeMonitor: string | null;
   workerItem(item: HeadItem): CodexOutput;
   take(): CodexOutput[];
@@ -107,7 +101,7 @@ export class CodexSessionTurns {
   private get restartCoordinatorPending() { return this.host.restartCoordinatorPending; }
   private set restartCoordinatorPending(value: boolean) { this.host.restartCoordinatorPending = value; }
   private get report() { return this.host.report; }
-  private set report(value: { id: string; run: number } | null) { this.host.report = value; }
+  private set report(value: ReportRef[] | null) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
   private workerItem(item: HeadItem) { return this.host.workerItem(item); }
@@ -168,12 +162,13 @@ export class CodexSessionTurns {
     if (current.id && typeof finished.id === "string" && finished.id !== current.id) return [];
     if (typeof finished.id === "string") this.completedTurns.add(finished.id);
     this.turn = null;
-    const handback = this.report;
+    const shown = this.report ?? [];
     this.report = null;
-    // The report it was shown, and whether the coordinator decided on it in this turn (a checkpoint or a follow-up).
-    const shown = handback ? this.core.get(handback.id) : undefined;
-    const evidence = handback ? this.evidence(handback) : null;
-    const undecided = !!shown && shown.run === handback!.run && shown.report.state === "dispatching";
+    const undecided = shown.filter(ref => {
+      const record = this.core.get(ref.id);
+      return record?.run === ref.run && record.report.state === "dispatching";
+    });
+    const fallback = (reason: string) => this.reportFallback(shown, reason);
     const monitor = this.activeMonitor ? this.monitors.get(this.activeMonitor) ?? null : null;
     this.activeMonitor = null;
     const out: CodexOutput[] = this.closeApprovals((approval) => approval.thread === this.threadId
@@ -187,74 +182,79 @@ export class CodexSessionTurns {
       case "interrupted":
         // Stopped by the app (`interrupt`): an error result the bot does not show.
         out.push(this.result(false, monitor ? `Monitor continuation was interrupted: ${json(monitorPayload(monitor))}`
-          : evidence ? handbackFallback(evidence, "The summary turn was interrupted.") : current.interruptAsked ? "" : "Codex stopped this turn.", "cancelled"));
+          : shown.length ? fallback("The summary turn was interrupted.") : current.interruptAsked ? "" : "Codex stopped this turn.", "cancelled"));
         break;
       case "failed": {
         const reason = typeof finished.error?.message === "string" ? finished.error.message : "Codex failed.";
-        out.push(this.result(false, monitor ? `Monitor continuation failed: ${json(monitorPayload(monitor))}\n${reason}` : evidence ? handbackFallback(evidence, reason) : reason));
+        out.push(this.result(false, monitor ? `Monitor continuation failed: ${json(monitorPayload(monitor))}\n${reason}` : shown.length ? fallback(reason) : reason));
         break;
       }
       default:
         if (monitor && !reply(current.said)) {
           out.push(this.result(true, `Monitor result: ${json(monitorPayload(monitor))}`));
-        } else if (evidence && !final) {
-          out.push(this.result(false, handbackFallback(evidence, "The summary ended without a final answer.")));
-        } else if (evidence && undecided && !this.stopped) {
-          if (shown!.report.attempts === 0) {
-            // One event-driven decision turn, never a timer or an execution retry. As in 1.x the
-            // turn that recorded no decision says nothing; the next one decides.
+        } else if (shown.length && !final) {
+          out.push(this.result(false, fallback("The summary ended without a final answer.")));
+        } else if (undecided.length && !this.stopped) {
+          const exhausted = undecided.filter(ref => this.core.get(ref.id)?.report.attempts === 1);
+          if (exhausted.length) {
+            const reason = "No acceptance checkpoint or next owner action was recorded after one reconciliation. The user objective remains unverified; no automatic retry is scheduled.";
+            out.push(this.result(false, this.reportFallback(exhausted, reason)));
+          } else {
             out.push(this.item({ kind: "stepText", text: "Worker turn ended; reconciling acceptance and next owner action." }));
             out.push(this.result(true, ""));
-          } else {
-            out.push(this.result(false, handbackFallback(evidence, "No acceptance checkpoint or next owner action was recorded after one reconciliation. The user objective remains unverified; no automatic retry is scheduled.")));
           }
         } else {
           out.push(this.result(true, reply(current.said)));
         }
     }
-    if (undecided) out.push(...this.settleReport(handback, finished.status === "completed" && !!final && !this.stopped));
+    if (undecided.length) out.push(...this.settleReport(undecided, finished.status === "completed" && !!final && !this.stopped));
     out.push(...this.next());
     return out;
   }
 
-  /** What a report turn's fallback keeps of the report it showed. */
-  evidence(shown: { id: string; run: number }): { name: string; task: string; status: string; report: string } | null {
-    const r = this.core.get(shown.id);
-    return r ? { name: r.name, task: r.id, status: wireStatus(r.report.status ?? "failed"), report: r.report.text ?? "" } : null;
+  reportFallback(shown: readonly ReportRef[], reason: string): string {
+    return shown.flatMap(ref => {
+      const r = this.core.get(ref.id);
+      if (r?.run !== ref.run) return [];
+      return handbackFallback({ name: r.name, task: r.id, status: wireStatus(r.report.status ?? "failed"), report: r.report.text ?? "" }, reason);
+    }).join("\n\n") || reason;
   }
 
-  /**
-   * A report turn ended with no decision on its report: completed, cut short (interrupted, failed, no final answer: its
-   * evidence also went to the chat) or never started. The coordinator has no reconcile tool, so each is one attempt
-   * without a decision: shown once more, then unresolved (the core's rule). Never taken as handed over.
-   */
-  settleReport(shown: { id: string; run: number } | null, _completed: boolean): CodexOutput[] {
-    if (!shown) return [];
+  /** Each report keeps its own checkpoint and its one reconciliation attempt. */
+  settleReport(shown: readonly ReportRef[] | null, _completed: boolean): CodexOutput[] {
+    if (!shown?.length) return [];
     this.settling = true;
-    try { this.core.finishReport(shown.id, shown.run, true); } catch { /* settled meanwhile */ } finally { this.settling = false; }
+    try {
+      for (const { id, run } of shown) this.core.finishReport(id, run, true);
+    } finally { this.settling = false; }
     return this.take();
   }
 
-  /**
-   * The coordinator end of report delivery (CoordinatorPort, checkpoint policy): a report is shown in an app turn of
-   * its own with the `app_task_result` tool output, when the coordinator is free; else it waits in the core.
-   */
   deliver(report: WorkerReport): "taken" | "queued" | "busy" {
     if (this.settling || this.turn || this.stopped || !this.threadId || this.restartCoordinatorPending || this.inbox.length) return "busy";
-    if (!this.core.beginReport(report.id, report.run)) return "busy";
-    const r = this.core.get(report.id)!;
-    this.report = { id: report.id, run: report.run };
+    const reports = this.core.beginReportBatch(report);
+    if (!reports.length) return "busy";
+    this.report = reports.map(({ id, run }) => ({ id, run }));
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
-    const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId: typeof r.engineData.turn === "string" ? r.engineData.turn : null, reconciliationAttempt: r.report.attempts });
-    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
+    const payloads = reports.map(each => this.reportPayload(each));
     const params: Record<string, unknown> = {
-      threadId: this.threadId, input: [], toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payload, null, 2) }, environments: [],
+      threadId: this.threadId, input: [], environments: [],
+      toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payloads.length === 1 ? payloads[0] : { reports: payloads }, null, 2) },
     };
     this.turnSettings(params);
     this.nextReviewer(params);
-    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run }), this.request("turn/start", params, { kind: "turn" }));
+    const otherTaskIds = reports.slice(1).map(each => each.id);
+    this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id, run: report.run, ...(otherTaskIds.length ? { otherTaskIds } : {}) }), this.request("turn/start", params, { kind: "turn" }));
     this.flushExternal();
     return "queued";
+  }
+
+  private reportPayload(report: WorkerReport) {
+    const r = this.core.get(report.id)!;
+    const turnId = typeof r.engineData.turn === "string" ? r.engineData.turn : null;
+    const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId, reconciliationAttempt: r.report.attempts });
+    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
+    return payload;
   }
 
   private flushExternal() {
@@ -666,7 +666,7 @@ export class CodexSessionTurns {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {
           const report = this.report, turn = this.turn;
-          const receiving = report?.id === args.task_id && turn?.id && turn.id === params.turnId
+          const receiving = report?.some(ref => ref.id === args.task_id) && turn?.id && turn.id === params.turnId
             ? () => this.report === report && this.turn === turn : undefined;
           const sent = await this.core.message(args, receiving);
           return { task_id: sent.task_id, status: sent.status === "steered" ? "queued" : sent.status };
