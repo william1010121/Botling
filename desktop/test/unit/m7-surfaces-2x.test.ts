@@ -141,7 +141,7 @@ async function appDomMarkup(bots: BotView[], plugins: PluginsView | null): Promi
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots, settings: settingsView({}), plugins, chat: bots[0] ? { botId: bots[0].id, messages: [], running: null, live: [] } : defaults.chat };
-  const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() });
+  const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, get selected() { return view.chat?.botId; }, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() });
   const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
     if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
     if (command.type === "card.page") return { url: "botling-card://page/1" };
