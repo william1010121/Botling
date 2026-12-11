@@ -46,7 +46,7 @@ import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { CardPages } from "./card-pages";
-import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation } from "./card-page";
+import { COMPONENT_CSP, PANEL_CSP, tileNavigation, cardPreviewNavigation, panelReportNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
@@ -509,6 +509,9 @@ app.on("web-contents-created", (_, contents: WebContents) => {
       allowed = allowShellChatNavigation({ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost(contents), shell: mainFrame });
     } else if (isInlineVisualUrl(details.url)) {
       allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
+    } else if (details.url === "about:srcdoc") {
+      allowed = panelReportNavigation(details.url, parent ? { url: parent.url, childOfApp: parent.parent === mainFrame } : null,
+        !initiator || initiator === parent, token => pages.get(token)?.panel === true);
     } else if (details.url.startsWith(PAGE_PREFIX)) {
       allowed = (!initiator || initiator === mainFrame || chatFrame(initiator)) && (parent === mainFrame || chatFrame(parent));
       // A tile a plugin's panel asked for (`ccb.tile`), inside that panel.

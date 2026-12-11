@@ -436,6 +436,19 @@
     "chat": "float"
   },
   {
+    "kind": "agent",
+    "plugin": "botling.tickets",
+    "claude": null,
+    "mcp": null,
+    "skills": [
+      {
+        "name": "research-tickets",
+        "dir": "skills/research-tickets"
+      }
+    ],
+    "agents": []
+  },
+  {
     "kind": "view",
     "plugin": "botling.usage",
     "id": "botling.usage.quota",

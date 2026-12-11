@@ -201,7 +201,7 @@ export function createTicket(folder: string, input: Submission) {
 export function claimDelivery(folder: string, id: string, retry: boolean) {
   return change(folder, book => {
     const ticket = findTicket(book, id);
-    if (ticket.delivery !== (retry ? "failed" : "pending")) return { ticket, claimed: false };
+    if (ticket.delivery !== "pending" && !(retry && ticket.delivery === "failed")) return { ticket, claimed: false };
     ticket.delivery = "sending";
     return { ticket, claimed: true };
   });

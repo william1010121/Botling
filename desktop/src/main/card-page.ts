@@ -43,6 +43,14 @@ export function tileNavigation(url: string, parent: { url: string; childOfApp: b
   return !!tile && !!panel && !!parent?.childOfApp && byParent && kind(tile) === "component" && kind(panel) === "panel";
 }
 
+/** A registered panel may put a static inline document in its own iframe (research ticket reports). */
+export function panelReportNavigation(
+  url: string, parent: { url: string; childOfApp: boolean } | null, byParent: boolean, isPanel: (token: string) => boolean,
+): boolean {
+  if (url !== "about:srcdoc" || !parent?.childOfApp || !byParent || !parent.url.startsWith(PAGE_URL)) return false;
+  return isPanel(parent.url.slice(PAGE_URL.length));
+}
+
 /**
  * Whether a frame may load a result page (botling-card://preview/) as a preview card's frame: started by the card's own
  * component page (or by nothing), which is either in the chat page, or a card inside a plugin's panel page the app page

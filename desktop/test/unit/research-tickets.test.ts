@@ -8,6 +8,7 @@ import { CoreHarness, MAIN } from "../core-harness";
 import { desktop, tempDir, until } from "../helpers";
 import { saveProjectRow } from "../../src/core/projects";
 import { projectProfile } from "../../src/core/store/workspace";
+import { panelReportNavigation } from "../../src/main/card-page";
 import { createTicket, listTickets } from "../../builtin-plugins/botling.tickets/src/store";
 
 const PLUGIN = "botling.tickets";
@@ -37,9 +38,9 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
     BOTLING_TEST_SEAL_KEY: "ticket-key", FAKE_CODEX_INPUT: log, FAKE_CODEX_WORKER_GATE: gate, FAKE_CODEX_TURN_GATE: judgeGate,
   });
   const app = core;
-  const call = (method: string, params: object = {}, botId = PROJECT) => app.call({
+  const call = async (method: string, params: object = {}, botId = PROJECT) => (await app.call({
     type: "plugins.call", name: PLUGIN, method, from: "frame", params: { botId, ...params },
-  });
+  })).result;
   await until(async () => (await app.call({ type: "plugins.list" })).plugins.some(
     (plugin: { name: string; hostState: string }) => plugin.name === PLUGIN && plugin.hostState === "running",
   ));
@@ -61,7 +62,7 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   const review = { ...ticket("走 A"), parentId: "T-01", judgement: true };
   await expect(call("submit", { submission: review })).resolves.toMatchObject({ id: "T-02", parentId: "T-01", delivery: "sent" });
   writeFileSync(gate, "");
-  await until(() => logged().some(line => line.kind === "turn" && line.text.includes("審視 T-01") && line.text.endsWith("走 A")));
+  await until(() => logged().some(line => line.kind === "turn" && line.text.includes("審視 T-01") && line.text.split("\n\n").includes("走 A")));
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
   writeFileSync(judgeGate, "");
 }, 25_000);
@@ -119,4 +120,15 @@ it("refuses malformed stores, symlinked ticket paths, nonregular reports, and ov
   writeFileSync(store, "{ corrupt");
   await expect(createTicket(folder, ticket())).rejects.toThrow(/invalid/);
   expect(readFileSync(store, "utf8")).toBe("{ corrupt");
+});
+
+
+it("allows only a direct plugin panel to place its inline report iframe", () => {
+  const panel = { url: "botling-card://page/PANEL", childOfApp: true };
+  const isPanel = (token: string) => token === "PANEL";
+  expect(panelReportNavigation("about:srcdoc", panel, true, isPanel)).toBe(true);
+  expect(panelReportNavigation("about:srcdoc", panel, false, isPanel)).toBe(false);
+  expect(panelReportNavigation("about:srcdoc", { ...panel, childOfApp: false }, true, isPanel)).toBe(false);
+  expect(panelReportNavigation("about:srcdoc", { ...panel, url: "botling-card://page/CARD" }, true, isPanel)).toBe(false);
+  expect(panelReportNavigation("https://example.invalid", panel, true, isPanel)).toBe(false);
 });

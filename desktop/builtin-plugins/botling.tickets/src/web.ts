@@ -142,10 +142,11 @@ function detail(ticket: Ticket, all: Ticket[], open: (id: string) => void, retry
   progress.append(el("h2", "", "進度"));
   if (ticket.assigned) progress.append(el("p", "muted", `${ticket.assigned.worker} · ${ticket.assigned.taskId}`));
   if (ticket.delivery !== "sent") {
-    const label = ticket.delivery === "failed" ? "主 bot 尚未收到工單" : "正在傳送工單";
+    const canRetry = ticket.delivery === "failed" || ticket.delivery === "pending";
+    const label = canRetry ? "主 bot 尚未收到工單" : "已送交 Botling，等待傳送確認";
     const delivery = el("div", "meta");
     delivery.append(el("span", "muted", label));
-    if (ticket.delivery === "failed") delivery.append(icon("↻", "重新傳送工單", retry));
+    if (canRetry) delivery.append(icon("↻", "重新傳送工單", retry));
     progress.append(delivery);
   }
   if (!ticket.steps.length && !ticket.assigned && ticket.delivery === "sent") progress.append(el("p", "muted", "等待 worker 回報"));
