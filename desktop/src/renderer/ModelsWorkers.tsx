@@ -58,6 +58,9 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
   const modelLabel = zh ? "Worker 模型" : "Worker model";
   const effortLabel = zh ? "Worker 思考強度" : "Worker effort";
   const fallback = zh ? "沿用引擎設定" : "Default";
+  // Fixed options win in ModelSelect. Only supply the session cache until Codex reports a nonempty list.
+  const liveCodex = discovery.codex.result;
+  const codexFallback = liveCodex?.status === "ready" && liveCodex.models.length ? [] : codexModels;
   const catalog = discovery[target].result;
   const models = catalog?.status === "ready" ? catalog.models : [];
   const supported = (id: string | null) => models.find(model => id ? model.id === id : model.isDefault)?.efforts;
@@ -77,7 +80,7 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
     </select>,
     cells: routed ? {
       Model: <ModelSelect label={modelLabel} blank={fallback} discovery={catalog} value={model}
-        options={target === "claude" ? CLAUDE_MODELS : target === "codex" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined}
+        options={target === "claude" ? CLAUDE_MODELS : target === "codex" ? codexFallback.map(entry => ({ id: entry.id, label: entry.name })) : undefined}
         custom={target === "claude" ? claudeCustom : undefined} onChange={model => {
           const available = supported(model);
           save({ engine: target, model, effort: effort && available && !available.includes(effort) ? null : effort });
@@ -111,7 +114,7 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
       </div>
       <WorkerColumn.Provider value={column}>
       {engine === "claude" && <ClaudeTable settings={settings} change={change} discovery={discovery.claude.result} />}
-      {engine === "codex" && <CodexTable settings={settings} change={change} discovery={discovery.codex.result} codexModels={codexModels} />}
+      {engine === "codex" && <CodexTable settings={settings} change={change} discovery={liveCodex} codexModels={codexFallback} />}
       {engine === "agy" && <AgyTable client={client} settings={settings} change={change} discovery={discovery.agy.result} onNavigate={onNavigate} />}
       </WorkerColumn.Provider>
       <p className="settings-note">Effort: higher thinks longer — better on hard problems, slower, and uses more of your limits. Only the levels this engine supports are shown.</p>
@@ -210,7 +213,7 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
             <Hint>The list comes from your installed Codex.</Hint></>,
           workers: following
             ? <>{fromFile(file?.model, "Codex default")}<Hint>{file ? "What ~/.codex/config.toml says, read-only." : "No ~/.codex/config.toml: Codex’s own default."}</Hint></>
-            : <><SelectSetting label="Codex workers model" blank="Same as head" options={options} value={workers.model} onChange={(value) => void change({ key: "codexWorkers", value: { ...workers, model: value } })} />
+            : <><ModelSelect label="Codex workers model" blank="Same as head" options={options} discovery={discovery} value={workers.model} onChange={(value) => void change({ key: "codexWorkers", value: { ...workers, model: value } })} />
               <Hint>Turn on Follow config.toml to use ~/.codex/config.toml instead.</Hint></> },
         { label: "Effort",
           head: <EffortControl label="Codex head effort" engine="codex" blank="Default" value={defaults.efforts.codex} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "codex", effort } })} />,

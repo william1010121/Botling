@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings' model, effort and permission choices (Settings → Models & workers, Permissions) and a bot's own settings
 // panel. Models are dropdowns; in Settings efforts are segmented controls with only the engine's levels, in the bot panel
-// dropdowns. Codex models come from `codex.models` (the local Codex's `model/list`); a saved model the list lacks stays.
+// dropdowns. Codex prefers live discovery to `codex.models`; a saved model the list lacks stays.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
@@ -49,14 +49,20 @@ function track<T>(answer: Promise<T>): Promise<T> {
   return pending.track(answer);
 }
 
-function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: BotSettingsView, extra: Partial<SettingsView> = {}) {
+function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: BotSettingsView, extra: Partial<SettingsView> = {},
+  codex = { cached: MODELS, live: MODELS }) {
   let settings = raw;
   let bot = botView;
   return {
     request: (cmd: any) => track((async () => {
       sent.push(cmd);
-      if (cmd.type === "engine.models") return {status:"ready", models:cmd.engine === "claude" ? ["haiku","sonnet","opus"].map(id=>({id,name:id,isDefault:false,efforts:null})) : MODELS,source:cmd.engine,message:"Runtime catalog"};
-      if (cmd.type === "codex.models") return { models: MODELS };
+      if (cmd.type === "engine.models") {
+        const models = cmd.engine === "claude"
+          ? ["haiku", "sonnet", "opus"].map(id => ({ id, name: id, isDefault: false, efforts: null }))
+          : cmd.engine === "codex" ? codex.live : MODELS;
+        return { status: "ready", models, source: cmd.engine, message: "Runtime catalog" };
+      }
+      if (cmd.type === "codex.models") return { models: codex.cached };
       if (cmd.type === "agy.runtime.check") return { saved: null, override: null, effective: null, valid: false, message: "Runtime not configured." };
       if (cmd.type === "settings.get") return { ...settingsView(settings), ...extra };
       if (cmd.type === "settings.set") { settings = applySetting(settings, cmd.change as SettingsChange); return { ...settingsView(settings), ...extra }; }
@@ -127,6 +133,39 @@ describe("Settings' model, effort and permission choices", () => {
       expect(host.textContent).toContain("Running sessions keep their mode");
       expect(host.textContent).toContain("file or network sandbox");
       expect(host.querySelector('section[aria-label="Codex permissions"]')!.textContent).toContain("In effect: Full access");
+    } finally { await done(); }
+  });
+
+  it("refreshes both Codex menus on reopen without replacing a saved worker choice", async () => {
+    const sol = { id: "gpt-6.2-sol", name: "GPT-6.2-Sol", isDefault: true, efforts: null };
+    const astra = { id: "gpt-6.3-astra", name: "GPT-6.3-Astra", isDefault: true, efforts: null };
+    const codex = { cached: [sol], live: [sol] };
+    const sent: unknown[] = [];
+    const raw = { codexWorkersFollow: false, codexWorkerChoice: { model: sol.id, effort: "high", fast: true } };
+    const client = fakeClient(raw, sent, undefined, {}, codex);
+    const open = () => render(createElement(SettingsSheet, { client, settings: null, bot: { id: "main" } as BotView, plugins: null, initialSection: "models", onClose() {} }));
+    const first = await open();
+    try {
+      await tab(first.host, "Codex");
+      expect(select(first.host, "Codex workers model").selectedOptions[0].textContent).toBe("GPT-6.2-Sol (default)");
+    } finally { await first.done(); }
+
+    codex.live = [astra, { ...sol, isDefault: false }];
+    const { host, done } = await open();
+    try {
+      await tab(host, "Codex");
+      const workers = select(host, "Codex workers model");
+      for (const menu of [workers, select(host, "Codex head model")]) {
+        expect.soft([...menu.options].slice(1).map(option => [option.value, option.textContent])).toEqual([
+          [astra.id, "GPT-6.3-Astra (default)"], [sol.id, "GPT-6.2-Sol"],
+        ]);
+      }
+      expect(workers.value).toBe(sol.id);
+      expect(sent).not.toContainEqual(expect.objectContaining({ type: "settings.set" }));
+      expect(workers.options[0].textContent).toBe("Same as head");
+      await choose(workers, "");
+      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: "high", fast: true } } });
+      expect(select(host, "Codex workers model").value).toBe("");
     } finally { await done(); }
   });
 
