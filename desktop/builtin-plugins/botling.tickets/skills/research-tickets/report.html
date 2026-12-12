@@ -7,58 +7,188 @@
 <style>
 :root {
   color-scheme: dark;
-  --bubble: #1b1b1f;
-  --card: #232328;
-  --text: #ededf0;
-  --muted: #a0a0a8;
-  --border: #2e2e35;
-  --blue: #4c8dff;
-  --green: #4cc38a;
-  --orange: #f2a64a;
+  --bubble: #1B1B1F;
+  --text: #EDEDF0;
+  --muted: #A0A0A8;
+  --border: #2E2E35;
+  --strong-line: #3A3A42;
+  --blue: #4C8DFF;
+  --green: #4CC38A;
+  --orange: #F2A64A;
+  --soft-text: #C8C8CE;
+  --chip: #2A2A31;
+  --done-bg: #15291F;
+  --link: #8DB5FF;
+  --info-bg: #1A2233;
 }
 @media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bubble: #fff; --card: #f5f5f7; --text: #1c1c1f; --muted: #5f5f68;
-    --border: #e3e3e8; --blue: #2f6fe0; --green: #1e8a55; --orange: #b26a00;
-  }
+:root {
+  color-scheme: light;
+  --bubble: #FFFFFF;
+  --text: #1C1C1F;
+  --muted: #5F5F68;
+  --border: #DADADF;
+  --strong-line: #CFCFD6;
+  --blue: #2F6FE0;
+  --green: #1E8A55;
+  --orange: #B26A00;
+  --soft-text: #3F3F46;
+  --chip: #EEEEF2;
+  --done-bg: #E3F4EA;
+  --link: #2F6FE0;
+  --info-bg: #E6EEFC;
+}
 }
 * { box-sizing: border-box; }
-body { max-width: 920px; margin: 0 auto; padding: 10px 14px; color: var(--text); background: var(--bubble); font: 14px/1.5 system-ui, sans-serif; }
-h1 { margin: 0 0 6px; font-size: 16px; }
-h2 { margin: 0 0 6px; font-size: 14px; }
-section, blockquote { margin: 0 0 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-blockquote { white-space: pre-wrap; border-inline-start: 3px solid var(--blue); }
-figure { margin: 0 0 7px; }
-figure svg, figure img { max-width: 100%; height: auto; }
-figcaption { font-size: 12px; color: var(--muted); }
-.flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; text-align: center; }
-.flow p { grid-column: 1 / -1; margin: 0; }
-.branch { border: 1px solid var(--border); border-radius: 6px; padding: 5px; }
+html { scrollbar-width: thin; scrollbar-color: var(--strong-line) transparent; }
+body { margin: 0; padding: 7px 0 18px; background: var(--bubble); color: var(--text); font: 14px/1.6 -apple-system,"PingFang TC","Noto Sans TC",sans-serif; -webkit-font-smoothing: antialiased; }
+h1,h2,figure,p { margin: 0; }
+:root { --guide: var(--border); }
+article { overflow-wrap: anywhere; padding: 0 4px 24px; }
+.hero { display: flex; align-items: center; gap: 24px; padding: 14px 0 19px; }
+.hero .intro { flex: 1; min-width: 0; }
+.hero figure { flex: none; width: 104px; }
+h1 { font-size: clamp(20px,3.7vw,26px); font-weight: 680; line-height: 1.4; letter-spacing: -.025em; text-wrap: balance; }
+p { color: var(--soft-text); margin-top: 6px; line-height: 1.65; }
+b { font-weight: 600; color: var(--text); }
+strong { font-weight: 650; }
+section { padding: 18px 0; border-top: 1px solid var(--guide); }
+h2 { font-size: 17px; line-height: 1.5; font-weight: 630; text-wrap: pretty; }
+img,svg { display: block; max-width: 100%; height: auto; }
+svg { font: inherit; overflow: visible; }
+svg text { fill: var(--muted); font-size: 12px; }
+svg .number { font-weight: 650; fill: var(--text); font-size: 23px; }
+svg .unit { font-size: 14px; }
+svg .label { font-size: 11px; }
+svg .axis { stroke: var(--guide); stroke-width: 1; }
+svg .value { font-weight: 550; fill: var(--text); }
+.source { margin-top: 10px; color: var(--muted); font-size: 12px; }
+.source summary { display: inline-flex; align-items: center; cursor: pointer; gap: 5px; border-radius: 6px; padding: 2px 4px; margin-left: -4px; }
+.source summary::-webkit-details-marker { display: none; }
+.source summary::before { content: ""; display: inline-block; border: solid currentColor; border-width: 0 1.3px 1.3px 0; width: 4px; height: 4px; transform: rotate(-45deg); margin-right: 3px; }
+.source[open] summary::before { transform: rotate(45deg); }
+.source summary:hover { background: var(--chip); color: var(--text); }
+.source code { display: block; font: 12px/1.6 "SF Mono",Menlo,monospace; padding: 5px 10px; margin: 5px 0; border-left: 2px solid var(--strong-line); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; color: var(--soft-text); }
+.matrix { display: grid; grid-template-columns: minmax(80px,1fr) repeat(3,minmax(0,1.18fr)); gap: 4px; align-items: center; text-align: center; font-size: 12px; margin: 14px 0 8px; }
+.matrix span { color: var(--muted); line-height: 1.35; padding: 0 2px 4px; }
+.matrix .row { font: 12px "SF Mono",Menlo,monospace; text-align: left; padding-left: 2px; }
+.cell { border-radius: 6px; padding: 6px 3px; color: var(--muted); background: var(--chip); font-weight: 500; }
+.cell.pos { background: var(--done-bg); color: var(--green); }
+.cell.pos::before { content: "↗"; font-size: 13px; margin-right: 4px; }
+figcaption { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.result { display: flex; align-items: baseline; gap: 16px; }
+.result strong { font-size: 24px; letter-spacing: -.02em; white-space: nowrap; color: var(--green); }
+.result strong small { font-size: 14px; font-weight: 500; }
+.result p { flex: 1; }
+.compare { max-width: 510px; margin: 12px auto 0; }
+.next { border-top: 1px solid var(--border); padding: 18px 0 0; }
+.route { display: flex; gap: 12px; margin-top: 12px; align-items: flex-start; }
+.route span { padding: 4px 9px; border-radius: 7px; color: var(--link); background: var(--info-bg); font-size: 12px; max-width: 100%; }
+.route p { margin-top: 2px; font-size: 13px; }
+details p { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+@media (max-width:510px) {
+ article { padding-inline: 0; }
+ .hero { gap: 12px; padding-top: 6px; flex-wrap: wrap; }
+ .hero figure { width: 76px; }
+ .hero .intro { display: contents; }
+ .hero h1 { flex: 1; min-width: 122px; font-size: 20px; }
+ .hero p { width: 100%; margin-top: 0; }
+ .result { display: block; }
+ .result strong { font-size: 20px; }
+ .matrix { grid-template-columns: 44px repeat(3,minmax(0,1fr)); font-size: 11px; }
+ .cell.pos::before { display: none; }
+ section { padding: 14px 0; }
+ .route { flex-direction: column; gap: 3px; }
+}
 </style>
 </head>
 <body>
-<h1>使用者原文</h1>
-<blockquote><!-- Paste the original question as escaped HTML text. --></blockquote>
-<section>
-  <h2>研究現況</h2>
-  <figure>
-    <!-- Inline SVG or a data image. Repeat this figure for each chart. -->
-    <figcaption><!-- Measure, comparison and source. --></figcaption>
-  </figure>
-</section>
-<section>
-  <h2>研究流程</h2>
-  <div class="flow">
-    <p><!-- First check or experiment. --></p>
-    <p aria-hidden="true">↓</p>
-    <div class="branch"><!-- If A → X. --></div>
-    <div class="branch"><!-- If B → Y. --></div>
-  </div>
-</section>
-<section>
-  <h2>何時改變方向</h2>
-  <!-- Observations or thresholds that would change the plan. -->
-</section>
+<article>
+  <!-- Replace the bracketed prompts and remove unused examples. Use only verified results. -->
+  <header class="hero">
+    <!-- Optional. Omit the entire figure without a defensible total.
+         Replace the first stroke-dasharray number with 100 × completed / total and label the comparison set. -->
+    <figure>
+      <svg viewBox="0 0 108 108" role="img" aria-label="[完成幾組，共幾組]">
+        <circle cx="54" cy="54" r="47" fill="none" stroke="var(--border)" stroke-width="8"/>
+        <circle cx="54" cy="54" r="47" fill="none" stroke="var(--blue)" stroke-width="8"
+                stroke-linecap="round" transform="rotate(-90 54 54)" pathLength="100" stroke-dasharray="0 100"/>
+        <text x="54" y="53" text-anchor="middle"><tspan class="number">n</tspan><tspan class="unit"> / N</tspan></text>
+        <text x="54" y="71" class="label" text-anchor="middle">[比較範圍]</text>
+      </svg>
+    </figure>
+    <div class="intro">
+      <h1>[直接回答原題，指出已知的結果或還缺多少]</h1>
+      <p>[用一兩句說明做法、適用範圍與限制。]</p>
+      <details class="source">
+        <summary>[若有不同的完成標準，數字為何不同？]</summary>
+        <p>[說明分母、計算方式，以及暫緩或排除的項目。]</p>
+      </details>
+    </div>
+  </header>
+
+  <!-- Give each finding its own section. Keep, adapt or repeat only the figures it needs. -->
+  <section>
+    <h2>[哪些條件下能確認結果？]</h2>
+    <p>[對照基準，指出成立與仍無法判定的條件。]</p>
+    <figure>
+      <!-- Use class="cell pos" for confirmed gains only. -->
+      <div class="matrix" role="img" aria-label="[以文字列出各格結果]">
+        <span></span><span>[組別甲]</span><span>[組別乙]</span><span>[組別丙]</span>
+        <span class="row">[條件一]</span><div class="cell">[結果]</div><div class="cell">[結果]</div><div class="cell">[結果]</div>
+        <span class="row">[條件二]</span><div class="cell">[結果]</div><div class="cell">[結果]</div><div class="cell">[結果]</div>
+      </div>
+      <figcaption>[比較方式、相同設定和不確定性。]</figcaption>
+    </figure>
+    <details class="source">
+      <summary>查看依據 · [對照名稱]</summary>
+      <code>[依據檔案與位置]</code>
+      <p>[重現這個比較的方法。]</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>[單項結果說明了什麼？]</h2>
+    <div class="result">
+      <strong>[增益] <small>[單位]</small></strong>
+      <p>[列出條件、基準與例外，說明這個數字代表的意義。]</p>
+    </div>
+    <details class="source">
+      <summary>查看依據 · [指標名稱]</summary>
+      <code>[依據檔案與位置]</code>
+      <p>[計算方式。]</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>[哪一組最接近基準？]</h2>
+    <p>[用文字解讀差距、方向與不確定性。]</p>
+    <figure class="compare">
+      <!-- Draw one line per group from the baseline to the measured value. Label the scale and both endpoints. -->
+      <svg viewBox="0 0 440 113" role="img" aria-label="[各組與基準的差距及單位]">
+        <path class="axis" d="M82 7V80 M190 7V80 M298 7V80 M406 7V80"/>
+        <text x="0" y="30">[組別甲]</text><text x="0" y="65">[組別乙]</text>
+        <g text-anchor="middle">
+          <text x="82" y="99">[刻度]</text><text x="190" y="99">[刻度]</text>
+          <text x="298" y="99">[刻度]</text><text x="406" y="99">[基準]</text>
+        </g>
+      </svg>
+      <figcaption>[資料範圍、比較基準、單位，並指出正負號的意義。]</figcaption>
+    </figure>
+    <details class="source">
+      <summary>查看依據 · [組間比較]</summary>
+      <code>[依據檔案與位置]</code>
+      <p>[比較方法。]</p>
+    </details>
+  </section>
+
+  <footer class="next">
+    <h2>[下一個決定，待審視時明確寫出要使用者決定的問題]</h2>
+    <div class="route"><span>[條件一]</span><p>[符合時採取的行動。]</p></div>
+    <div class="route"><span>[條件二]</span><p>[改變做法的時機與行動。]</p></div>
+    <details class="source"><summary>使用者原文</summary><p class="original">[完整原文，轉義為純文字]</p></details>
+  </footer>
+</article>
 </body>
 </html>

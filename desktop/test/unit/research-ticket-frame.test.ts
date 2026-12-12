@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import type { Submission, Ticket } from "../../builtin-plugins/botling.tickets/src/store";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { chromeIconPaths } from "../../src/contract/chrome-icon-paths";
 import { reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { desktop } from "../helpers";
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 it("renders offline charts in a scriptless sandbox and strips active or external content", () => {
   const input = `<title>Report</title><style>h1{color:teal}</style>
@@ -37,7 +39,7 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   document.body.append(root);
   let rows = [{
     id: "T-01", text: "Question", type: "不懂的問題", topic: "待歸類", state: "規劃中", steps: [] as object[],
-    assigned: { worker: "Worker", taskId: "w-5" }, parentId: null, reportPath: ".bot/tickets/T-01/report.html", delivery: "sent",
+    updatedAt: "2026-12-12T06:32:00Z", assigned: { worker: "Worker", taskId: "w-5" }, parentId: null, reportPath: ".bot/tickets/T-01/report.html", delivery: "sent",
   }];
   let capacity = { limit: 4, running: 4, queuedTaskIds: ["w-5"] };
   let html = "<h1>First report</h1>";
@@ -66,7 +68,7 @@ it("keeps the report mounted through progress and topic edits and draws the app 
     expect(root.querySelector(".ticket-row")?.textContent).toContain("排隊中");
     root.querySelector<HTMLButtonElement>(".ticket-row")!.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(root.querySelector(".pinned .state")?.textContent).toContain("排隊中");
+    expect(root.querySelector(".note-by .state")?.textContent).toContain("排隊中");
     const frame = root.querySelector("iframe")!;
     expect(frame.srcdoc).toContain("First report");
     const removed: Node[] = [];
@@ -78,16 +80,41 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       await vi.advanceTimersByTimeAsync(2500);
       expect(root.textContent).toContain("Worker progress");
       expect(root.querySelector(".worker-capacity")?.textContent).toBe("4/40");
-      expect(root.querySelector(".pinned .state")?.textContent).not.toContain("排隊中");
+      expect(root.querySelector(".note-by .state")?.textContent).not.toContain("排隊中");
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 
-      expect(button("返回工單列表").querySelector("path")?.getAttribute("d")).toBe(chromeIconPaths.chevronLeft);
+      expect(root.querySelector(".steps")?.textContent).toContain("步驟 1/3");
+      expect(root.querySelector(".steps")?.textContent).toContain("Worker");
+      expect(root.querySelector(".note-by time")?.getAttribute("datetime")).toBe(rows[0].updatedAt);
+      expect(root.textContent).not.toContain("w-5");
+      button("查看進度與分派資訊").click();
+      const details = root.querySelector("details")!;
+      expect(details.open).toBe(false);
+      expect(details.textContent).toContain("w-5");
+      details.open = true;
+      rows = [{ ...rows[0], steps: [...rows[0].steps, { step: "3/3", note: "Final comparison" }] }];
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(root.querySelector("details")?.open).toBe(true);
+      expect(root.querySelector("#pop")?.textContent).toContain("Final comparison");
+      button("展開閱讀報告").click();
+      expect(root.querySelector("nav")?.hidden).toBe(true);
+      expect(root.querySelector<HTMLElement>("#composer-slot")?.hidden).toBe(true);
+      expect(frame.getAttribute("sandbox")).toBe("");
+      button("回到工單").click();
+      expect(root.querySelector("nav")?.hidden).toBe(false);
+      expect(root.querySelector(".meta")?.textContent).toBe("工單T-01類型不懂的問題主題待歸類");
+      expect(root.querySelector(".meta .topic path")?.getAttribute("d")).toBe(chromeIconPaths.pencil);
       button("變更主題").click();
       const input = root.querySelector<HTMLInputElement>('[aria-label="工單主題"]')!;
       input.value = "資料";
-      input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      capacity = { ...capacity, running: 3 };
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(root.querySelector('[aria-label="工單主題"]')).toBe(input);
+      button("儲存主題").click();
+      button("儲存主題").click();
       await vi.advanceTimersByTimeAsync(0);
+      expect(host.mock.calls.filter(([method]) => method === "setTopic")).toHaveLength(1);
       expect(host).toHaveBeenCalledWith("setTopic", { botId: "project", id: "T-01", topic: "資料" });
       expect(root.querySelector(".pinned")?.textContent).toContain("資料");
       expect(root.querySelector("iframe")).toBe(frame);
@@ -98,5 +125,190 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       expect(root.querySelector("iframe")).not.toBe(frame);
       expect(root.querySelector("iframe")?.srcdoc).toContain("Updated report");
     } finally { watch.disconnect(); }
+  } finally { dispose(); }
+});
+
+it("ships an offline answer-first report with local evidence disclosures and a final decision", () => {
+  const template = readFileSync(join(desktop, "out", "builtin-plugins", "botling.tickets", "skills", "research-tickets", "report.html"), "utf8");
+  expect(Buffer.byteLength(template)).toBeLessThanOrEqual(128 * 1024);
+  const doc = new DOMParser().parseFromString(reportFrame(template).srcdoc, "text/html");
+  expect(doc.querySelector("article")?.firstElementChild?.querySelector("h1")?.textContent).toContain("回答原題");
+  expect(doc.querySelector("style")?.textContent).toContain("prefers-color-scheme");
+  expect(doc.querySelectorAll("figure svg[role=img]").length).toBeGreaterThan(0);
+  expect(doc.querySelector(".matrix")).not.toBeNull();
+  for (const section of doc.querySelectorAll("section")) {
+    expect(section.querySelector("h2")).not.toBeNull();
+    expect(section.querySelector("figure, .result")).not.toBeNull();
+    expect(section.querySelector("details:not([open]) code")).not.toBeNull();
+  }
+  expect(doc.querySelector("article")?.lastElementChild?.querySelector("h2")?.textContent).toContain("決定");
+  expect(doc.querySelector("footer details:not([open]) summary")?.textContent).toBe("使用者原文");
+});
+
+function row(id: string, values: Partial<Ticket> = {}): Ticket {
+  return {
+    id, requestId: crypto.randomUUID(), text: "Question " + id, topic: "constructor", type: "不懂的問題",
+    state: "規劃中", assigned: null, delivery: "sent", steps: [], reportPath: null, judgement: false, parentId: null,
+    createdAt: "2026-12-12T00:01:00Z", updatedAt: "2026-12-12T00:02:00Z", ...values,
+  };
+}
+
+type Params = { id?: string; submission?: Submission };
+
+async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null) {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const bundle = join(desktop, "out", "builtin-plugins", "botling.tickets", "dist", "web.js");
+  const { activate } = await import(/* @vite-ignore */ bundle);
+  const root = document.createElement("div");
+  document.body.append(root);
+  const call = vi.fn(async (method: string, params: Params) => method === "list" ? [...rows] : respond(method, params));
+  let dispose = () => {};
+  activate({
+    context: { botId: "project" }, host: { call },
+    panels: { register: (_id: string, mount: (root: HTMLElement) => () => void) => { dispose = mount(root); } },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  const find = (selector: string) => root.querySelector<HTMLElement>(selector)!;
+  const click = (label: string) => find('button[aria-label="' + label + '"]').click();
+  const item = (text: string, selector = "#pop button") =>
+    [...root.querySelectorAll<HTMLButtonElement>(selector)].find(node => node.textContent?.includes(text))!.click();
+  const input = root.querySelector("textarea")!;
+  const type = (text: string) => { input.value = text; input.dispatchEvent(new Event("input")); };
+  const enter = (options: KeyboardEventInit = {}) => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, ...options }));
+  return { root, call, find, click, item, input, type, enter, dispose };
+}
+
+it("retains unresolved descendants, filter and folds, links all direct replies, and matches only actual queue IDs", async () => {
+  const rows = [
+    row("T-01", { state: "待審視", assigned: { worker: "Codex", taskId: "real" } }),
+    row("T-02", { parentId: "T-01", state: "已解", judgement: true }),
+    row("T-03", { parentId: "T-02", assigned: { worker: "Codex helper", taskId: "job" } }),
+    row("T-04", { topic: "__proto__", state: "執行中" }),
+  ];
+  const { root, find, click, item, dispose } = await mountPanel(rows, method =>
+    method === "workerCapacity" ? { limit: null, running: 7, queuedTaskIds: ["job", "other"] } : null);
+  try {
+    expect(find(".steps [data-engine=codex]").title).toBe("Codex");
+    expect(find(".tools").textContent).toContain("審視回覆");
+    expect(find(".children").textContent).toContain("T-03");
+    expect(find(".list").textContent).not.toContain("T-02");
+    click("收合T-01 的接續工單");
+    rows[3] = { ...rows[3], text: "Another topic" };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".list").textContent).not.toContain("T-03");
+    click("展開T-01 的接續工單");
+    click("依主題篩選");
+    item("constructor");
+    expect(find(".list").textContent).not.toContain("T-04");
+    click("清除主題篩選");
+    click("查看所有審視回覆與子工單");
+    expect(find("#pop").textContent).toContain("審視回覆已解");
+    expect(find("#pop").textContent).not.toContain("T-03");
+    item("T-02");
+    expect(find(".meta").textContent).toContain("T-02");
+    find(".parent").click();
+    expect(find(".meta .id").textContent).toBe("T-01");
+    click("隱藏已解工單");
+    click("Worker 執行中 7，上限 ∞，排隊中 2");
+    expect(find("#pop").textContent).toContain("T-03");
+    expect(find("#pop").textContent).not.toContain("T-01");
+    item("T-03");
+    expect(find(".steps").textContent).toContain("Codex helper");
+    expect(root.querySelector(".steps [data-engine]")).toBeNull();
+    expect(find(".tools").textContent).toContain("子工單");
+    click("切換檢視 · 問題樹");
+    item("未解聚焦");
+    expect([...root.querySelectorAll(".lane h2")].map(title => title.textContent)).toEqual(["待我審視1", "規劃中1", "執行中1"]);
+    click("顯示已解工單");
+    item("T-02", ".lane.solved button");
+    expect(find('[aria-label="返回工單列表"] path').getAttribute("d")).toBe(chromeIconPaths.chevronLeft);
+    click("返回工單列表");
+    expect(find(".lanes").hidden).toBe(false);
+  } finally { dispose(); }
+});
+
+it("keeps drafts per target, respects IME and Shift, and deduplicates button and Enter retries", async () => {
+  const rows = [row("T-01", { state: "待審視" })];
+  const sends: Submission[] = [];
+  const { input, type, enter, click, item, find, dispose } = await mountPanel(rows, (method, { submission }) => {
+    if (method !== "submit") return null;
+    sends.push(submission!);
+    if (sends.length === 1) throw new Error("送出失敗");
+    const child = row("T-02", submission);
+    rows.push(child);
+    return child;
+  });
+  try {
+    expect(input.maxLength).toBe(4000);
+    type("可以\n照這版");
+    click("工單類型 · 不懂的問題");
+    item("想測的想法");
+    click("開新工單");
+    expect(input.value).toBe("");
+    type("Root draft");
+    item("T-01", ".ticket-row");
+    expect(input.value).toBe("可以\n照這版");
+    expect(enter({ isComposing: true })).toBe(true);
+    expect(enter({ keyCode: 229 })).toBe(true);
+    expect(enter({ shiftKey: true })).toBe(true);
+    expect(sends).toHaveLength(0);
+    click("送出工單");
+    enter();
+    expect(input.readOnly).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(find("#notice").textContent).toBe("送出失敗");
+    expect(sends).toHaveLength(1);
+    click("開新工單");
+    expect(input.value).toBe("Root draft");
+    item("T-01", ".ticket-row");
+    enter();
+    enter();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toEqual(sends[0]);
+    expect(sends[1]).toMatchObject({ parentId: "T-01", judgement: true, type: "想測的想法", text: "可以\n照這版" });
+    expect(input.value).toBe("");
+    expect(input.readOnly).toBe(false);
+    expect(find(".last-reply").textContent).toContain("T-02");
+    click("接續方式 · 審視回覆");
+    item("子工單");
+    expect(find(".tools").textContent).toContain("子工單");
+  } finally { dispose(); }
+});
+
+it("handles the narrow list, failed delivery, uncertain result, and report recovery", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  const rows = [row("T-01", { delivery: "failed" })];
+  let missing = false;
+  const { root, call, item, click, find, dispose } = await mountPanel(rows, method => {
+    if (method === "retry") return rows[0] = { ...rows[0], delivery: "uncertain" };
+    if (method === "report") {
+      if (missing) return null;
+      throw new Error("read error");
+    }
+    return null;
+  });
+  try {
+    expect(find("main").hidden).toBe(true);
+    item("T-01", ".ticket-row");
+    expect(find("nav").hidden).toBe(true);
+    click("重新確認傳送");
+    click("重新確認傳送");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.mock.calls.filter(([method]) => method === "retry")).toHaveLength(1);
+    expect(find(".no-report").textContent).toContain("請查閱主 bot 的會話");
+    expect(root.querySelector('[aria-label="重新確認傳送"]')).toBeNull();
+    rows[0] = { ...rows[0], delivery: "sending" };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".steps").textContent).toContain("等待主 bot 接收");
+    rows[0] = { ...rows[0], delivery: "sent", reportPath: ".bot/tickets/T-01/report.html" };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".frame").textContent).toContain("無法讀取報告");
+    missing = true;
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".frame").textContent).toContain("找不到已附上的報告");
+    click("返回工單列表");
+    expect(find("nav").hidden).toBe(false);
   } finally { dispose(); }
 });
