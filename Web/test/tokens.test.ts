@@ -43,6 +43,7 @@ const adoptedTokens = {
 // Shared tokens adopted by Chat after the original palette.
 const chatAdoptedTokens: Record<string, { dark: string; light: string }> = {
   "--side": { dark: "#141417", light: "#EDEDF0" }, // Notes board band.
+  "--orange": { dark: "#F2A64A", light: "#B26A00" }, // Pending and warning states on inline cards.
   "--agy": { dark: "#8B7CF6", light: "#8B7CF6" }, // Antigravity marks keep their original violet.
 };
 // The light look (Botling 2's Settings → Appearance → App) moved the shell's and chat's remaining
