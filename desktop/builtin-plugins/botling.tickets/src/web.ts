@@ -1,6 +1,6 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Submission, Ticket } from "./store";
-import { chromeIconPaths, engineIcon, engineKey } from "../../../plugin-sdk/icons";
+import { chromeIconPaths } from "../../../plugin-sdk/icons";
 import { STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
 import { menus } from "./menu";
 import { reportFrame } from "./report-frame";
@@ -271,6 +271,9 @@ export function activate(ccb: Ccb) {
     const rail = el("nav"), controls = el("header", "bar"), list = el("div", "list"), filter = el("div", "filter");
     rail.append(controls, filter, list);
     const main = el("main"), header = el("header", "bar pinned"), lanes = el("section", "lanes"), empty = el("section", "empty");
+    const loading = el("p", "", "正在載入研究工單…");
+    loading.setAttribute("role", "status");
+    empty.append(loading);
     const messages = el("div"), user = el("div", "row user"), question = el("div", "bubble user-bubble");
     const boardBox = el("section", "board"), note = el("div", "bot-column"), progress = el("div", "note-by");
     const report = el("div"), related = el("div", "rel");
@@ -504,10 +507,8 @@ export function activate(ccb: Ccb) {
       if (ticket.queued) progress.append(el("span", "queued-state muted", " · " + ticket.state));
       const steps = button("", null, "steps");
       const worker = ticket.assigned?.worker;
-      if (worker) {
-        const key = engineKey(worker.toLowerCase());
-        steps.append(key ? engineIcon(key) : el("span", "worker clip", worker));
-      }
+      // An assignment carries a display name and task ID, not the engine that ran the task.
+      if (worker) steps.append(el("span", "worker clip", worker));
       const last = ticket.steps.at(-1);
       if (last) steps.append(el("span", "num", "步驟 " + last.step));
       steps.append(el("span", "clip", progressText(ticket)), svgIcon("chevronDown", 12));
@@ -553,6 +554,11 @@ export function activate(ccb: Ccb) {
 
     function draw() {
       if (disposed) return;
+      if (!loaded) {
+        rail.hidden = lanes.hidden = messages.hidden = composer.hidden = true;
+        drawHeader();
+        return;
+      }
       const rows = visible(), ticket = current();
       if (!rows.some(row => row.topic === topic)) topic = null;
       if (!ticket?.reportPath) {
@@ -619,6 +625,7 @@ export function activate(ccb: Ccb) {
           capacity = workers;
           if (selected && !current()) choose(null, true);
           if (!loaded && !narrow && !focus && !drafts.has(null) && !busy && !selected) choose(visible()[0]?.id ?? null, true);
+          if (!loaded) loading.remove();
           loaded = true;
           draw();
         }
@@ -638,7 +645,13 @@ export function activate(ccb: Ccb) {
           }
         }
       } catch (error) {
-        if (!disposed && !busy) status.textContent = error instanceof Error ? error.message : "無法讀取工單。";
+        if (disposed || busy) return;
+        const message = error instanceof Error && error.message || "無法讀取工單。";
+        if (loaded) status.textContent = message;
+        else {
+          loading.setAttribute("role", "alert");
+          loading.textContent = message + " 稍後會自動重試。";
+        }
       } finally {
         refreshing = false;
         if (refreshAgain) { refreshAgain = false; void refresh(); }

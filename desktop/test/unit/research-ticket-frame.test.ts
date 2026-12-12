@@ -4,6 +4,9 @@ import type { Submission, Ticket } from "../../builtin-plugins/botling.tickets/s
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { chromeIconPaths } from "../../src/contract/chrome-icon-paths";
+import { engineIcon } from "../../plugin-sdk/icons";
+import { readChatCss } from "../../../Web/test/helpers/chat-css";
+import { declarations, parseCssRules } from "../helpers/css-rules";
 import { reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
 import { desktop } from "../helpers";
 
@@ -162,7 +165,7 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   const { activate } = await import(/* @vite-ignore */ bundle);
   const root = document.createElement("div");
   document.body.append(root);
-  const call = vi.fn(async (method: string, params: Params) => method === "list" ? [...rows] : respond(method, params));
+  const call = vi.fn(async (method: string, params: Params) => respond(method, params) ?? (method === "list" ? [...rows] : null));
   let dispose = () => {};
   activate({
     context: { botId: "project" }, host: { call },
@@ -179,6 +182,57 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   return { root, call, find, click, item, input, type, enter, dispose };
 }
 
+it("shows even exact engine names as worker text when assignments lack an engine field", async () => {
+  const names = ["Claude", "Codex", "agy", "Antigravity"];
+  const rows = names.map((worker, i) => row("T-0" + (i + 1), { assigned: { worker, taskId: "job-" + i } }));
+  const { root, find, item, dispose } = await mountPanel(rows);
+  try {
+    for (const ticket of rows) {
+      item(ticket.id, ".ticket-row");
+      expect(root.querySelector(".steps .engine-mark")).toBeNull();
+      expect(find(".steps .worker").textContent).toBe(ticket.assigned?.worker);
+    }
+  } finally { dispose(); }
+});
+
+it("styles SDK engine marks with distinct Chat colours in the shipped panel stylesheet", async () => {
+  const { root, dispose } = await mountPanel([]);
+  try {
+    const rules = parseCssRules(root.querySelector("style")!.textContent!);
+    const tokens = declarations(rules, ":root");
+    const chat = parseCssRules(readChatCss());
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const selector = ".engine-mark[data-engine=" + engine + "]";
+      expect(engineIcon(engine).matches(selector)).toBe(true);
+      const token = "--" + engine;
+      const color = declarations(rules, selector).get("color");
+      expect(color).toBe("var(" + token + ")");
+      expect(color).toBe(declarations(chat, ".engine-icon." + engine).get("color"));
+      expect(tokens.get(token)).toBeTruthy();
+    }
+  } finally { dispose(); }
+});
+
+it("waits for a successful list before showing first use and recovers from the initial read failure", async () => {
+  let fail = () => {};
+  const pending = new Promise<Ticket[]>((_, reject) => { fail = () => reject(new Error("工單清單暫時無法讀取")); });
+  const list = vi.fn().mockReturnValueOnce(pending).mockReturnValue([]);
+  const { root, find, dispose } = await mountPanel([], method => method === "list" ? list() : null);
+  try {
+    expect(find(".empty [role=status]").textContent).toContain("正在載入研究工單");
+    expect(root.textContent).not.toContain("還沒有研究工單");
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(find(".empty [role=alert]").textContent).toContain("工單清單暫時無法讀取");
+    expect(root.textContent).not.toContain("還沒有研究工單");
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    expect(find(".empty h2").textContent).toBe("還沒有研究工單");
+    expect(find("#composer-slot").hidden).toBe(false);
+  } finally { dispose(); }
+});
+
 it("retains unresolved descendants, filter and folds, links all direct replies, and matches only actual queue IDs", async () => {
   const rows = [
     row("T-01", { state: "待審視", assigned: { worker: "Codex", taskId: "real" } }),
@@ -189,7 +243,7 @@ it("retains unresolved descendants, filter and folds, links all direct replies, 
   const { root, find, click, item, dispose } = await mountPanel(rows, method =>
     method === "workerCapacity" ? { limit: null, running: 7, queuedTaskIds: ["job", "other"] } : null);
   try {
-    expect(find(".steps [data-engine=codex]").title).toBe("Codex");
+    expect(find(".steps .worker").textContent).toBe("Codex");
     expect(find(".tools").textContent).toContain("審視回覆");
     expect(find(".children").textContent).toContain("T-03");
     expect(find(".list").textContent).not.toContain("T-02");

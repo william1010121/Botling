@@ -91,9 +91,11 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .note-by { gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; flex: none; min-height: 30px; }
 .queued-state { flex: none; white-space: nowrap; }
 .note-by .state { font-weight: 500; font-size: 12.5px; }
-.engine-mark { display: inline-flex; color: var(--codex); }
+.engine-mark { display: inline-flex; }
 .engine-mark svg { width: 17px; height: 17px; }
 .engine-mark[data-engine=claude] { color: var(--claude); }
+.engine-mark[data-engine=codex] { color: var(--codex); }
+.engine-mark[data-engine=agy] { color: var(--agy); }
 .worker { flex-shrink: 0; max-width: 32%; }
 .steps { font-size: 12px; gap: 6px; justify-content: start; padding: 4px 6px; min-width: 0; color: var(--muted); }
 .steps .num { white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
