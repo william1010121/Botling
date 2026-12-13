@@ -16,6 +16,7 @@ import type {HeadItem} from './codex';
 import type {AgyConfig} from './agy';
 import {resolveHandoffModel, type HandoffArgs, type AdvertisedModel} from "../worker-core/adapter";
 import {readCodexModels,resolveCodexModel} from "./codex-models";
+import { agyWorkerExited, agyWorkerStarting } from "./agy-worker-storage";
 import {agyWorkerBypass} from './agy-worker-policy';
 import {groupAlive,processStartTime} from '../process/kill-tree';
 import {endTree,type TerminateResult} from '../process/tree';
@@ -25,6 +26,8 @@ import {AgyLegacyStore,WorkerCore,wireStatus,type HandoffRequest,type RecoverRes
 type WorkerHeadHandlers = Omit<HeadHandlers,"onItem"> & { onItem(item:HeadItem):void };
 
 export interface AgyWorkerHead {
+  /** A routed worker's factory can substitute the actual profile for the coordinator's staging path. */
+  readonly config?: Pick<AgyConfig, "acpHome">;
   start():void;send(text:string,uuid:string):void;
   /** Words into the run under way, at its next tool result (AgyAcpHead.offerInsert); absent or false: it cannot take them. */
   offerInsert?(id:string,text:string):boolean;
@@ -40,7 +43,9 @@ const CRASH_UNVERIFIED='Worker crash cleanup has not been verified; process regi
 const BUSY='This ACP worker is busy or cleaning up; try again after its report.';
 
 /** One run's head, and the approvals it asked (by ACP's request id, without its `acp:` prefix). */
-interface AgyRun {handle:RunHandle;head?:AgyWorkerHead;approvals:Map<string,Record<string,unknown>>;sawText:boolean;ended:boolean;
+interface AgyRun {
+  record:Readonly<WorkerLedgerRecord>;
+  handle:RunHandle;head?:AgyWorkerHead;approvals:Map<string,Record<string,unknown>>;sawText:boolean;ended:boolean;
   /** Words steered into the run and not read yet (by offer id). */
   offered:Map<string,string>;
   /** The model and effort it started with (model null: Antigravity's default, until ACP names it). */
@@ -134,7 +139,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const base=this.defaults();
     const over=this.handoffOverride(record);
     const chosen={model:over.model??base.model,effort:over.effort??base.effort};
-    const live:AgyRun={handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort};
+    const live:AgyRun={record,handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
     const end=(end:RunEnd)=>{if(!current())return;live.ended=true;live.approvals.clear();
@@ -164,9 +169,10 @@ export class AgyAcpAdapter implements WorkerAdapter {
             : 'ACP worker exited before a result.';
           end({ how: exit.expected ? 'cancelled' : 'exited', finalText: null, error: exit.reason || exit.stderr || fallback, detail: 'exit' });
         }});
+      if(workerEngine === "agy") agyWorkerStarting(live.head.config?.acpHome ?? config.acpHome!, record.id);
       live.head.start();live.head.send(words,randomUUID());
     }catch(error){
-      live.ended=true;void live.head?.terminate().catch(()=>undefined);
+      live.ended=true;void this.terminate(record).catch(()=>false);
       throw error;
     }
   }
@@ -247,9 +253,15 @@ export class AgyAcpAdapter implements WorkerAdapter {
     // Gone only when the process layer confirms its tree ended (checked live, tried again after a failure) and no
     // recorded process lives on.
     if(live?.head&&!await endTree(live.head))return false;
+    if(this.runs.get(record.id)!==live)return false;
     if(record.processes.length&&!this.gone(record.processes))return false;
+    if(live?.head || record.processes.length) this.afterExit(record, live?.head);
     if(live)live.head=undefined;
     return true;
+  }
+  private afterExit(record:Readonly<WorkerLedgerRecord>, head?:AgyWorkerHead) {
+    if (record.engine !== "agy") return;
+    agyWorkerExited(head?.config?.acpHome ?? join(this.config.acpHome!, "workers", record.id), record.id);
   }
   /**
    * After an interruption or a failed cleanup. A head this app still holds is ended again; otherwise only proof that
@@ -258,7 +270,9 @@ export class AgyAcpAdapter implements WorkerAdapter {
   recover(record:Readonly<WorkerLedgerRecord>):RecoverResult|Promise<RecoverResult>{
     const blocked=():RecoverResult=>({state:'blocked',reason:record.cleanup==='failed'?CLEANUP_INCOMPLETE:CRASH_UNVERIFIED});
     if(this.runs.get(record.id)?.head)return this.terminate(record).then(cleaned=>cleaned?{state:'clean'}:blocked());
-    return this.gone(record.processes)?{state:'clean'}:blocked();
+    if(!this.gone(record.processes))return blocked();
+    this.afterExit(record);
+    return {state:'clean'};
   }
   private gone(processes:readonly ProcessIdentity[]):boolean {
     if(!processes.length)return false;
@@ -280,7 +294,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
     return {reasoningEffort:over.effort??fallback.effort,model:over.model??fallback.model};
   }
   async close(){
-    const results=await Promise.allSettled([...this.runs.values()].map(async live=>{live.ended=true;await live.head?.terminate();live.head=undefined;}));
+    const results=await Promise.allSettled([...this.runs.values()].map(async live=>{
+      live.ended=true;
+      // WorkerCore collects adapter failures. Retain an unconfirmed head so the
+      // facade can retry it through holds()/recover() before releasing the group.
+      if(live.head && !await this.terminate(live.record))throw new Error(CLEANUP_INCOMPLETE);
+    }));
     if(results.some(r=>r.status==='rejected'))throw new Error(CLEANUP_INCOMPLETE);
   }
 }

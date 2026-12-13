@@ -2,6 +2,7 @@ import { setBrowserBridge } from "./browser-tools";
 import { configureNotes, noteService, setNoteBots } from "./note-tools";
 import { ROUTINE_TICK_MS } from "./routines";
 import { RestartJournal, restartPausedNotice } from './restart-continuation';
+import { startAgyWorkerMaintenance, stopAgyWorkerMaintenance } from "./agent/agy-worker-storage";
 import { AgyRuntimeInstaller } from './agy-runtime-install';
 import { agyRuntimeStatus } from "./agy-runtime-settings";
 // The core: owns every bot's chat and head, and answers the contract's commands. It is
@@ -464,6 +465,12 @@ export class Core {
     }
     marks.lap("memory watch");
     startWorkflowCleanup(this);
+    startAgyWorkerMaintenance(this, options.dataDir, {
+      books: id => this.bots.get(id)?.members.map(member => member.workers.workerViews),
+      registered: (profile, id) => !!this.agents.byHostBot(profile, id),
+      storeDir: id => this.bots.get(id)?.profile.storeDir,
+      log: line => this.log(line),
+    });
     marks.total("activate total");
   }
 
@@ -697,6 +704,7 @@ export class Core {
   cancelRestart(...a: Parameters<CoreSwap["cancelRestart"]>) { return this.coreSwap.cancelRestart(...a); }
 
   async shutdown() {
+    stopAgyWorkerMaintenance(this);
     const cleanup = stopWorkflowCleanup(this);
     if (cleanup) await cleanup;
     // Re-snapshot synchronously: completion/cancellation after confirmation wins over intent.
