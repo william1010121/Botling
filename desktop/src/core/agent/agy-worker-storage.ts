@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstatSync, lutimesSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { WorkerLedgerRecord } from "../worker-core";
 import { openStore, closeStore } from "../store-open";
@@ -29,13 +29,21 @@ function checkpoint(home: string, sweep: boolean) {
     try {
       if (sweep && !lstatSync(file + "-wal", { throwIfNoEntry: false })?.size) continue;
       // SQLite opens its own sidecars. Refuse special files, symlinks and hard links.
-      const safe = ["", "-wal", "-shm", "-journal"].every(suffix => {
+      const before = lstatSync(file);
+      if (!before.isFile() || before.nlink !== 1 || realpathSync.native(file) !== file) continue;
+      const safe = ["-wal", "-shm", "-journal"].every(suffix => {
         const path = file + suffix;
         const st = lstatSync(path, { throwIfNoEntry: false });
-        return st ? st.isFile() && st.nlink === 1 && realpathSync.native(path) === path : !!suffix;
+        return !st || (st.isFile() && st.nlink === 1 && realpathSync.native(path) === path);
       });
       if (!safe) continue;
       closeStore(openStore(file, { pragmas: ["wal_checkpoint(TRUNCATE)"] }));
+      // agy-usage-db uses mtime for missing timestamps and to pick the newest conversation.
+      const after = lstatSync(file);
+      if (after.mtimeMs !== before.mtimeMs && after.dev === before.dev && after.ino === before.ino
+          && after.nlink === 1 && realpathSync.native(file) === file) {
+        lutimesSync(file, after.atimeMs / 1000, before.mtimeMs / 1000);
+      }
     } catch { continue; /* busy, unreadable or corrupt */ }
   }
 }
@@ -136,6 +144,7 @@ function* sweep(dataDir: string, index: WorkerIndex) {
 const clocks = new WeakMap<object, NodeJS.Timeout>();
 
 export function startAgyWorkerMaintenance(owner: object, dataDir: string, index: WorkerIndex) {
+  stopAgyWorkerMaintenance(owner);
   let scan: Generator<void> | undefined;
   function schedule(delay: number) {
     clocks.set(owner, setTimeout(() => {

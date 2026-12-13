@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AgyAcpAdapter, AgyWorkers } from "../../src/core/agent/agy-workers";
 import { AGY_WORKER_RETENTION_MS, agyWorkerExited, startAgyWorkerMaintenance, stopAgyWorkerMaintenance } from "../../src/core/agent/agy-worker-storage";
-import { agyUsageInProfiles, agyWorkerUsage } from "../../src/core/agy-usage-db";
+import { agyUsageInProfiles, agyWorkerConversation, agyWorkerUsage } from "../../src/core/agy-usage-db";
 import type { HeadHandlers } from "../../src/core/agent/head";
 import type { WorkerLedgerRecord, RunHandle } from "../../src/core/worker-core";
 import { fake } from "../helpers/typed-fakes";
@@ -67,7 +67,31 @@ it.each(["finish", "cancel", "crash", "quit"])("checkpoints every conversation o
     expect(item.db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
   }
   expect(agyUsageInProfiles(data, "session")?.total.input).toBe(123);
-  await workers.close();
+  if (how !== "quit") await workers.close();
+});
+
+it("preserves the usage timestamp fallback and newest conversation across checkpoint", () => {
+  const a = wal(home("mtime"), "z-first"), b = wal(home("mtime"), "a-last");
+  utimesSync(a.file, 1000, 1000);
+  utimesSync(b.file, 2000, 2000);
+  agyWorkerExited(home("mtime"), "mtime");
+  expect(a.size()).toBe(0);
+  expect(b.size()).toBe(0);
+  expect(agyWorkerConversation(data, "mtime")?.sessionId).toBe("a-last");
+  expect(agyWorkerUsage(data, "mtime")?.calls[0]?.at).toBe(2_000_000);
+});
+
+it("leaves a busy WAL recoverable for the next sweep", () => {
+  const a = wal(home("busy"));
+  a.db.exec("BEGIN IMMEDIATE");
+  agyWorkerExited(home("busy"), "busy");
+  expect(a.size()).toBeGreaterThan(0);
+  a.db.exec("ROLLBACK");
+  ledger.set("busy", ended("busy"));
+  start();
+  vi.advanceTimersByTime(120_000);
+  expect(a.size()).toBe(0);
+  expect(agyWorkerUsage(data, "busy")?.total.input).toBe(123);
 });
 
 it("uses the routed home only once the tree and recorded processes are both gone", async () => {
@@ -131,6 +155,17 @@ it("retains young, unknown, live, ledger-resumable and registry workers across d
   expect(existsSync(home("resume"))).toBe(true);
 });
 
+it("requires a fresh confirmation after a worker starts again", () => {
+  const config = folder("restart");
+  const adapter = new AgyAcpAdapter({ command: "", cwd: data, acpHome: profile, sessionId: "test", resume: false },
+    () => ({ start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false, alive: true }; } }));
+  adapter.start(ended("restart"), "again", fake<RunHandle>({ run: 1, emit() {} }));
+  start();
+  vi.setSystemTime(Date.now() + AGY_WORKER_RETENTION_MS + 1);
+  vi.advanceTimersByTime(120_000);
+  expect(existsSync(config)).toBe(true);
+});
+
 it("checks the references again on the worker tick and leaves legacy journals alone", () => {
   folder("again");
   start();
@@ -179,6 +214,15 @@ it.each(["agy-acp", "project", "workers", "escape", "antigravity-acp", "conversa
   vi.advanceTimersByTime(120_000);
   expect(item.size()).toBeGreaterThan(0);
   if (!["conversations", "session.db"].includes(part)) expect(existsSync(config)).toBe(true);
+});
+
+it.each(["-wal", "-shm"])("refuses a symlinked %s even if the main database is safe", suffix => {
+  const a = wal(home("redirect"));
+  const moved = join(data, "outside");
+  renameSync(a.file + suffix, moved);
+  symlinkSync(moved, a.file + suffix);
+  agyWorkerExited(home("redirect"), "redirect");
+  expect(a.size()).toBeGreaterThan(0);
 });
 
 it("refuses linked databases and sidecars and never descends through a cache link", () => {
