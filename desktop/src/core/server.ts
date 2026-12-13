@@ -468,6 +468,8 @@ export class Core {
     startAgyWorkerMaintenance(this, options.dataDir, {
       books: id => this.bots.get(id)?.members.map(member => member.workers.workerViews),
       registered: (profile, id) => !!this.agents.byHostBot(profile, id),
+      storeDir: id => this.bots.get(id)?.profile.storeDir,
+      log: line => this.log(line),
     });
     marks.total("activate total");
   }

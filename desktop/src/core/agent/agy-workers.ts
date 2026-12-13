@@ -296,6 +296,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
   async close(){
     const results=await Promise.allSettled([...this.runs.values()].map(async live=>{
       live.ended=true;
+      // WorkerCore collects adapter failures. Retain an unconfirmed head so the
+      // facade can retry it through holds()/recover() before releasing the group.
       if(live.head && !await this.terminate(live.record))throw new Error(CLEANUP_INCOMPLETE);
     }));
     if(results.some(r=>r.status==='rejected'))throw new Error(CLEANUP_INCOMPLETE);
