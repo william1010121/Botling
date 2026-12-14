@@ -20,6 +20,7 @@ export const plugins: Record<keyof typeof en, Word> = {
   "plugins.builtIn": "Botling 內建",
   "plugins.devCopyShort": "你的庫裡已有自己的副本",
   "plugins.unreleased": "尚未發布",
+  "plugins.retired": "已從 Botling 移除",
   "plugins.tooOld": "需要 Botling {version} 以上",
   "plugins.tooOldEngines": "需要較新的 Botling",
   "plugins.asking": "請在主 bot 對話裡的卡片上確認。",
