@@ -4,6 +4,7 @@ import { openLightbox } from "./lightbox";
 import { mediaSrc, renderMarkdown } from "./markdown";
 import { t, type Key } from "./i18n";
 import { escapeHTML } from "./util";
+import { satelliteHostBadge, satelliteHostWords } from "./satellite-host";
 
 /**
  * What a bot did on the way to a reply, the way Claude Code shows it: one line per tool call
@@ -289,8 +290,12 @@ function subagentCard(step: StepView): HTMLElement {
   card.innerHTML = `<span class="subagent-dot" aria-hidden="true"></span><span class="subagent-text"><span class="subagent-title"></span><span class="subagent-meta"></span></span><span class="subagent-open"></span>`;
   card.querySelector(".subagent-open")!.textContent = t("steps.openSubagent");
   card.querySelector(".subagent-title")!.textContent = step.title;
-  card.querySelector(".subagent-meta")!.textContent = `${t("steps.subagent")} · ${statusWord(status)} · ${t("steps.tools", { n: count })}`;
-  card.setAttribute("aria-label", t("steps.subagentLabel", { title: step.title, status: statusWord(status) }));
+  const meta = card.querySelector<HTMLElement>(".subagent-meta")!;
+  meta.textContent = `${t("steps.subagent")} · ${statusWord(status)} · ${t("steps.tools", { n: count })}`;
+  const label = t("steps.subagentLabel", { title: step.title, status: statusWord(status) });
+  // R16: the receipt of a worker on a satellite: its host badge after the counts (offline / gone marked on the badge).
+  if (step.satellite) meta.append(" · ", satelliteHostBadge(step.satellite));
+  card.setAttribute("aria-label", step.satellite ? `${label}, ${satelliteHostWords(step.satellite)}` : label);
   card.addEventListener("click", () => post({ type: "openSubagent", id: step.id }));
   return card;
 }

@@ -10,7 +10,10 @@ import type { PeerEntrySink } from "./link";
 
 /** What this sink needs of one bot's satellite adapter. */
 export interface SatelliteRunFollower {
-  apply(satelliteId: string, entries: readonly Pick<Entry, "kind" | "body">[]): void;
+  /** `seq` / `hlc`: the entry's place in the stream, kept across a rotate (R16: an entry re-sent is not shown twice). */
+  apply(satelliteId: string, entries: readonly (Pick<Entry, "kind" | "body"> & Partial<Pick<Entry, "seq" | "hlc">>)[]): void;
+  /** R16: a satellite's state may have changed (its link, its removal): the rows showing it are drawn again. */
+  stateChanged?(satelliteId: string): void;
   reconcile(satelliteId: string): Promise<void>;
   gone(satelliteId: string): void;
 }
@@ -39,5 +42,14 @@ export class SatelliteRouting implements PeerEntrySink {
   /** The satellite was removed from the registry: its runs end `gone`, each with a report. */
   gone(satelliteId: string): void {
     for (const follower of this.followers) follower.gone(satelliteId);
+    this.stateChanged(satelliteId);
+  }
+
+  /**
+   * R16: a satellite's link changed state or it was removed: each follower draws the rows showing it again. A throw
+   * goes to the caller (SatelliteLinks' listener and botlingd's `removed` both log it).
+   */
+  stateChanged(satelliteId: string): void {
+    for (const follower of this.followers) follower.stateChanged?.(satelliteId);
   }
 }

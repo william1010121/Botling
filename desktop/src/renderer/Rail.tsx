@@ -7,6 +7,7 @@ import { ShellOverlay } from "./ShellOverlay";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { LISTED_AT_MOST, listedRows, type AgentTargetView, type BotView, type SubagentRowView } from "../contract";
 import { Icon, SubagentMark } from "./icons";
+import { SatelliteBadge } from "./satellite-badge";
 import { CloseDialogBody } from "./DiscussionDialog";
 import { faceURL, type Look } from "./avatars";
 import { formatDuration } from "../contract/duration";
@@ -88,6 +89,7 @@ export function SubagentRows({ bot, bots, nested = false, chat = null, look = "o
             <span className="subagent-title">{row.title || "Subagent"}</span>
             {row.subBot && <span className="subagent-kind">sub bot</span>}
             {row.host && <span className="subagent-kind subagent-host" title={`It runs on ${row.host.name}; its reports come here`}>on {row.host.name}</span>}
+            <SatelliteBadge satellite={row.satellite} className="subagent-sat" />
             {row.waitingForNetwork && <span className="subagent-network">網路中斷</span>}
           </button>
           {row.subBot && onSubBotMenu && <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the sub bot ${row.title}`} title="More"

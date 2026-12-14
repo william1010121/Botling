@@ -281,7 +281,12 @@ export interface StepView {
   count: number | null;
   /** Pictures it gave back (a Read of a .png, a screenshot), shown in its OUT box. */
   images?: StepImage[] | null;
+  /** R16: a subagent step whose worker runs on a satellite: the receipt's host badge. */
+  satellite?: SatelliteHost | null;
 }
+
+/** R16: where a satellite worker runs (`<machine>/<folder>`) and how its satellite stands (contract `SatelliteHostView`). */
+export interface SatelliteHost { place: string; state: "live" | "offline" | "gone" }
 
 /** A picture a tool call gave back: the `file:` URL to open, its name, and its small copy. */
 export interface StepImage {
@@ -338,6 +343,8 @@ export interface SubagentHeaderView {
   waitingOn?: SubagentWaitingOn | null;
   /** An app-managed worker's interrupted run with a saved conversation (the core's word): a Resume icon asks for exactly it. */
   resumeRun?: number | null;
+  /** R16: a worker on a satellite: the header's host badge; offline adds a status line, never clearing what is shown. */
+  satellite?: SatelliteHost | null;
 }
 
 /** "apiRetry": its turn waits to be tried again after an API error that passes; `title` is the whole line. */

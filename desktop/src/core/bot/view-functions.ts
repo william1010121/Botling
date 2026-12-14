@@ -121,7 +121,7 @@ export function permissionText(tool: string, summary: string): string {
 export const clip = (text: string | undefined | null, limit: number) => (text == null ? null : text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 
 /** A step as the contract shows it; a subagent's with its status and tool count (`ChatPayload.stepView`). */
-export function stepView(step: StepRecord, subagents?: Pick<SubagentBook, "get">): StepView {
+export function stepView(step: StepRecord, subagents?: Pick<SubagentBook, "get" | "satelliteOf">): StepView {
   const kind = (["tool", "text", "subagent", "message"] as const).includes(step.kind) ? step.kind : "tool";
   const subagent = kind === "subagent" ? subagents?.get(String(step.id)) : undefined;
   const view: StepView = {
@@ -145,6 +145,9 @@ export function stepView(step: StepRecord, subagents?: Pick<SubagentBook, "get">
     view.status = subagent?.status ?? (step.done ? (step.failed ? "failed" : "completed") : "running");
     view.count = subagent ? toolCount(subagent) : null;
     if (subagent && subagent.status !== "running") view.done = true;
+    // R16: the receipt of a worker on a satellite carries its host badge.
+    const satellite = subagents?.satelliteOf?.(view.id);
+    if (satellite) view.satellite = satellite;
   }
   return view;
 }
@@ -211,11 +214,15 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
     result: clip(subagent.result, 20_000),
     startedAt: iso(subagent.startedAt),
     endedAt: subagent.endedAt != null ? iso(subagent.endedAt) : null,
+    // R16: a worker on a satellite: its host badge and the satellite's state (its steps are the same as a local one's).
+    ...satelliteField(book.satelliteOf?.(subagent.id)),
   };
 }
 
+const satelliteField = (satellite: SubagentView["satellite"]) => (satellite ? { satellite } : {});
+
 /** A chat line as the contract shows it (what 1.x's ChatPayload.Message is built from). */
-export function messageView(record: ChatRecord, approval?: { expires: number }, subagents?: Pick<SubagentBook, "get">, displays?: DisplayData[]): MessageView {
+export function messageView(record: ChatRecord, approval?: { expires: number }, subagents?: Pick<SubagentBook, "get" | "satelliteOf">, displays?: DisplayData[]): MessageView {
   const view: MessageView = { id: record.id, role: record.role, text: record.text.slice(0, 400_000), time: swiftDateISO(record.date) };
   if (record.workflow) {
     const card = WorkflowCard.safeParse(record.workflow);

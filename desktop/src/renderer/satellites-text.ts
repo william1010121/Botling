@@ -2,6 +2,7 @@
 // table (docs/remote-server-ssh.md "Failure modes") and every stop state of the supervisor (R05), the link (R09) and
 // setup (R07/R08) has a text here (CS-14: an error never goes unseen). Pure, so a test checks every state has words.
 import type { SatelliteSetupRunView, SatelliteSetupStep, SatelliteStatusView, SatelliteView } from "../contract/satellites";
+import type { SatelliteHostView } from "../contract/views";
 import { SATELLITE_SETUP_STEPS } from "../contract/satellites";
 
 export type Lang = "en" | "zh-Hant";
@@ -126,3 +127,15 @@ function ago(ms: number, lang: Lang): string {
 
 /** Every reason the tables above name: what the test walks. */
 export const KNOWN = { setup: Object.keys(SETUP_FAIL), ssh: Object.keys(SSH_STOP), link: Object.keys(LINK_STOP) } as const;
+
+/**
+ * R16: a satellite worker's host badge in words (its tooltip and accessible name): where it runs, and offline / gone.
+ * Offline says the text already shown stays (CS-14): only the satellite's link is down, its work goes on there.
+ */
+export function satelliteBadgeText(satellite: SatelliteHostView, lang: string | null | undefined): string {
+  const zh: Lang = lang === "zh-Hant" ? "zh-Hant" : "en";
+  const place = satellite.place;
+  if (satellite.state === "offline") return pick(zh, `On ${place} · offline: its work goes on there; what is shown stays`, `在 ${place} · 離線：工作在那台機器上繼續，已顯示的內容保留`);
+  if (satellite.state === "gone") return pick(zh, `On ${place} · removed from this app: its run is no longer followed`, `在 ${place} · 已從此 App 移除：不再追蹤它的執行`);
+  return pick(zh, `Runs on ${place} (another machine)`, `在 ${place} 執行（另一台機器）`);
+}

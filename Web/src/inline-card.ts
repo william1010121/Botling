@@ -42,6 +42,8 @@ const bodies = {
   send: `<path d="M12 19V5M6 11l6-6 6 6"/>`,
   sparkle: `<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor" stroke="none"/>`,
   bot: `<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13v1.5M15 13v1.5"/>`,
+  /** R16: another machine (a satellite worker's host badge), the desktop's `host` icon on this grid. */
+  host: `<rect x="2.5" y="4" width="19" height="12.5" rx="1.8"/><path d="M8.5 20.5h7M12 16.5v4"/>`,
 } as const;
 export type IconName = keyof typeof bodies;
 export const icon = (name: IconName, size = 16): string => svg(bodies[name], size);

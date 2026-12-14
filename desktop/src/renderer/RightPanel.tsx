@@ -15,6 +15,7 @@ import { ShellOverlay } from "./ShellOverlay";
 import { settledRows, type BotView, type ResultView, type SubagentRowView, type WaitingItemView, type WaitingView } from "../contract";
 import { faceURL } from "./avatars";
 import { Icon, SubagentMark } from "./icons";
+import { SatelliteBadge } from "./satellite-badge";
 import { AgentMenuButton, OwnerMark } from "./Rail";
 import { PANEL_UNAVAILABLE, type PanelBlock } from "./panel-names";
 import { usePanelState } from "./panel-slot";
@@ -188,6 +189,7 @@ export function SettledList({ avatar, botId, look, rows, watching, onOpen, onUns
             <OwnerMark head={row.head} avatar={avatar} botId={botId} look={look} />
             <span className={`settled-title${row.status === "running" ? " running" : ""}`}>{row.title || "Subagent"}</span>
             {row.host && <span className="subagent-kind subagent-host">on {row.host.name}</span>}
+            <SatelliteBadge satellite={row.satellite} className="subagent-sat" />
           </button>
           {row.movable && onAgentMenu && <AgentMenuButton row={row} onMenu={(at) => onAgentMenu(row, at)} />}
           <button type="button" className="settled-back" title="Back to the left column" aria-label={`Bring ${row.title} back to the left column`} onClick={() => onUnsettle(row)}>

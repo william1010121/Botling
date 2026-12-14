@@ -71,6 +71,15 @@ export const QuestionPickView = z.strictObject({
 export type QuestionPickView = z.infer<typeof QuestionPickView>;
 
 /** One line of work on the way to a reply: a tool call (or a subagent sent off). */
+/**
+ * R16: where a satellite worker runs and how its satellite stands, for its row, its receipt (the `subagent` step) and
+ * its own view. `place` is the run's `<machine>/<folder>` as one clean line. `offline` only on a run under way whose
+ * satellite is not linked now (its work goes on there; nothing already shown is taken away, CS-14); `gone` once the
+ * satellite was removed from this app; else `live`. Absent: a worker on this machine.
+ */
+export const SatelliteHostView = z.strictObject({ place: z.string().min(1).max(200), state: z.enum(["live", "offline", "gone"]) });
+export type SatelliteHostView = z.infer<typeof SatelliteHostView>;
+
 export const StepView = z.strictObject({
   id: z.string().max(200),
   kind: z.enum(["tool", "text", "subagent", "message"]),
@@ -89,6 +98,8 @@ export const StepView = z.strictObject({
   time: z.string().nullable().optional(),
   /** A `message` step the worker has not read yet: waiting for its run to end. */
   queued: z.boolean().optional(),
+  /** A `subagent` step whose worker runs on a satellite (R16): the receipt's host badge. */
+  satellite: SatelliteHostView.optional(),
 });
 export type StepView = z.infer<typeof StepView>;
 
@@ -199,6 +210,8 @@ export const SubagentView = z.strictObject({
   host: z.string().max(200).nullable().optional(),
   /** Running, its words not delivered yet: what it waits for. */
   waitingOn: WaitingOnView.nullable().optional(),
+  /** A worker on a satellite (R16): its host badge and the satellite's state. */
+  satellite: SatelliteHostView.optional(),
 });
 export type SubagentView = z.infer<typeof SubagentView>;
 
@@ -454,6 +467,8 @@ export const SubagentRowView = z.strictObject({
   group: z.strictObject({ id: z.string().max(300), title: z.string().max(200) }).optional(),
   /** Its bot handed it off on a model or effort other than its default for that engine: what it ran with, and the default (the row's icon). */
   pick: z.strictObject({ ...WorkerChoiceView.shape, default: WorkerChoiceView }).optional(),
+  /** A worker on a satellite (R16): the row's host badge (icon + `<machine>/<folder>`) and its offline / gone state. */
+  satellite: SatelliteHostView.optional(),
 });
 export type SubagentRowView = z.infer<typeof SubagentRowView>;
 

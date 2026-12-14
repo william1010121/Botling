@@ -44,6 +44,7 @@ function step(view: NonNullable<MessageView["steps"]>[number]): WebStep {
   return {
     id: view.id, kind: view.kind === "message" ? "text" : view.kind, tool: view.tool, title: view.title,
     detail: view.detail, output: view.output, failed: view.failed, done: view.done, images: view.images, status: view.status ?? null, count: view.count ?? null,
+    ...(view.satellite ? { satellite: view.satellite } : {}),
   };
 }
 
@@ -431,6 +432,8 @@ export function subagentState(bot: BotView, subagent: SubagentView): { state: Ch
       startedAt: new Date(subagent.startedAt).getTime(), endedAt: subagent.endedAt ? new Date(subagent.endedAt).getTime() : null,
       ...(waiting ? { waitingOn: waiting } : {}),
       resumeRun: subagent.resumeRun ?? null,
+      // R16: a worker on a satellite: the header's host badge, offline / gone (its transcript is drawn like a local one's).
+      ...(subagent.satellite ? { satellite: subagent.satellite } : {}),
     },
   };
   return { state, extras };
