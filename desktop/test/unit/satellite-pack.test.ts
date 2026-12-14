@@ -124,14 +124,18 @@ describe("pack-satellite", () => {
     expect(() => satelliteEntries(out)).toThrow(/out\/core is not a folder/);
   });
 
-  it("lists entries sorted by path whatever order the folder reads in, each folder before what it holds", () => {
+  // readdir already comes back strcmp-sorted per folder (libuv's scandir), so only the whole-path sort puts the file
+  // "zz-a.cjs" before the folder "zz/" ("-" < "/"); a walk in folder order would not.
+  it("lists entries sorted by their whole path, each folder before what it holds", () => {
     const out = fakeOut();
     for (let i = 19; i >= 0; i--) writeFileSync(join(out, "server", `f${String(i).padStart(2, "0")}.cjs`), `${i}\n`);
     mkdirSync(join(out, "server", "zz")); writeFileSync(join(out, "server", "zz", "a.cjs"), "a\n");
+    writeFileSync(join(out, "server", "zz-a.cjs"), "a\n");
     const listed = satelliteEntries(out).map((entry) => entry.path);
     expect(listed).toEqual([...listed].sort());
     expect(listed.indexOf("server/zz/")).toBeLessThan(listed.indexOf("server/zz/a.cjs"));
-    expect(listed.indexOf("server/f19.cjs")).toBeLessThan(listed.indexOf("server/zz/"));
+    const at = listed.indexOf("server/zz-a.cjs");
+    expect(listed.slice(at, at + 3)).toEqual(["server/zz-a.cjs", "server/zz/", "server/zz/a.cjs"]);
   });
 
   it("packs the real build: every part of out/ is there, server/main.cjs included, no .map, no terminal plugin", () => {
@@ -257,7 +261,7 @@ describe("node pin", () => {
         "printf 'signed text\\n' > \"$out\"",
         "case \"$FAKE_GPGV\" in",
         `  good) echo '[GNUPG:] GOODSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
-        `  two) echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
+        `  two) echo '[GNUPG:] GOODSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
         "  none) echo '[GNUPG:] NEWSIG' ;;",
         `  exit1) echo '[GNUPG:] GOODSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0'; exit 1 ;;`,
         `  revoked) echo '[GNUPG:] REVKEYSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
@@ -282,7 +286,7 @@ describe("node pin", () => {
       process.env.FAKE_GPGV = "none";
       expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/0 valid, 0 good signatures/);
       process.env.FAKE_GPGV = "two";
-      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/2 valid, 0 good signatures/);
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/2 valid, 1 good signatures/);
       // a VALIDSIG with a failed exit (one good and one bad signature), and a valid signature by a revoked or expired key
       process.env.FAKE_GPGV = "exit1";
       expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/gpgv refused/);
