@@ -67,6 +67,19 @@ export function chooseServerName(settings: Readonly<Record<string, unknown>>): s
 export function serverName(): string {
   return chosenName ?? hostServerName();
 }
+/**
+ * R15 (CS-19): whether a primary loads the satellite module at start: the experimental switch is on, or `server:` rows
+ * an earlier run wrote (with the switch on) are still in its own table. Left alone with the switch off, those rows would
+ * outlive the `welcome` that no longer lists their satellites, and a window reading rows over `welcome` would show them
+ * as they were (even `live`); the module's first sync deletes them (a tombstone). Neither: nothing loads (start as before).
+ * A satellite never loads it (it has no satellites of its own).
+ */
+export function satellitesAtStart(start: { satellite: boolean; switchOn: boolean; reader: Db; ownStream: string }): boolean {
+  if (start.satellite) return false;
+  if (start.switchOn) return true;
+  return start.reader.prepare("SELECT 1 FROM rows WHERE stream = ? AND deleted = 0 AND substr(key, 1, 7) = 'server:' LIMIT 1").get(start.ownStream) !== undefined;
+}
+
 /** Fallback poll interval (ms) for catching non-manifest plugin edits when plugins.updated does not fire. */
 export const PLUGIN_POLL_MS = 60_000;
 

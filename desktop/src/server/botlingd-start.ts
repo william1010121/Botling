@@ -14,7 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
-import { chooseServerName, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, storeKeyOf } from "./botlingd-config";
+import { chooseServerName, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
@@ -271,14 +271,15 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   marks.lap("runtime.start (recovery, core activation)");
   log(`recovery: ${JSON.stringify(report)}`);
   // R15: settings.json once (core/settings is loaded with the core already; the import stays lazy for startup-imports):
-  // the name this server gives itself, and whether a primary lists its satellites from the first attach.
+  // the name this server gives itself, and whether a primary lists its satellites from the first attach (or deletes the
+  // `server:` rows an earlier run left, CS-19).
   const settings = yield* fromPromise(async () => {
     const [{ readSettings, satellitesSwitchOn }, { Layout }] = await Promise.all([import("../core/settings"), import("../core/store/workspace")]);
     const raw = readSettings(Layout.settings(paths.dataDir));
     return { raw, satellitesOn: satellitesSwitchOn(raw) };
   });
   const serverName = chooseServerName(settings.raw);
-  if (!s.satellite && settings.satellitesOn) {
+  if (satellitesAtStart({ satellite: s.satellite !== null, switchOn: settings.satellitesOn, reader: hub.reader(), ownStream: feeds.ownStream })) {
     void loadSatellites().catch((error: unknown) => log(`satellites: ${errorText(error)}`));
   }
   const satelliteServers = () => satellitesLoaded?.servers.entries() ?? [];
