@@ -1,0 +1,479 @@
+/* Botling graphic kit for html_render cards.
+   Link it with <link rel="stylesheet" href="botling-kit.css">; the tool inlines it.
+   Only Botling theme variables (html_render's base style defines them for light and dark).
+   Every class starts with bt-. The chart.css parts (bt-kpi, bt-legend, bt-comparison-row,
+   bt-bar-*, bt-section, bt-footnote, bt-badge) keep their names and look. */
+
+html, body { background: transparent; }
+body { line-height: 1.5; }
+
+/* Tones: add bt-pos / bt-neg / bt-warn / bt-acc to a tag, chip, note or card,
+   or set --tone yourself (e.g. style="--tone:var(--c4)"). */
+.bt-pos { --tone: var(--pos); }
+.bt-neg { --tone: var(--neg); }
+.bt-warn { --tone: var(--warn); }
+.bt-acc { --tone: var(--c1); }
+
+/* Vertical rhythm between blocks. */
+:where(.bt-h, .bt-lead, .bt-quote, .bt-card, .bt-grid, .bt-flow, .bt-steps, .bt-matrix,
+  .bt-scroll, .bt-note, .bt-code, .bt-tabs, .bt-good, .bt-bad, .bt-kpis, .bt-tags) {
+  margin-block: 0 12px;
+}
+:where(.bt-h, .bt-lead, .bt-quote, .bt-card, .bt-grid, .bt-flow, .bt-steps, .bt-matrix,
+  .bt-scroll, .bt-note, .bt-code, .bt-tabs, .bt-good, .bt-bad, .bt-kpis, .bt-tags):last-child {
+  margin-bottom: 0;
+}
+
+/* Headings and lead sentences. */
+.bt-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 7px;
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--fg);
+}
+.bt-h:first-child { margin-top: 0; }
+.bt-h small { font-size: 13px; font-weight: 400; color: var(--fg-2); }
+.bt-lead {
+  padding-left: 10px;
+  border-left: 3px solid var(--tone, var(--c1));
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.bt-quote {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--fg-2);
+}
+
+/* Cards; bt-rec marks the recommended one. */
+.bt-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.bt-card > :first-child { margin-top: 0; }
+.bt-card > :last-child { margin-bottom: 0; }
+.bt-card p { margin: 4px 0; }
+.bt-card.bt-rec, .bt-flow > .bt-rec {
+  border-color: var(--tone, var(--c1));
+  box-shadow: inset 0 0 0 1px var(--tone, var(--c1));
+  background: color-mix(in srgb, var(--tone, var(--c1)) 9%, var(--surface));
+}
+.bt-card.bt-pos, .bt-card.bt-neg, .bt-card.bt-warn { border-color: color-mix(in srgb, var(--tone) 55%, var(--border)); }
+
+/* Fluid grid: two columns (bt-grid-3 for three), one column when narrow. */
+.bt-grid {
+  --bt-min: 240px;
+  --bt-cols: 2;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,
+    minmax(min(100%, max(var(--bt-min), (100% - (var(--bt-cols) - 1) * 10px) / var(--bt-cols))), 1fr));
+  gap: 10px;
+}
+.bt-grid-3 { --bt-min: 180px; --bt-cols: 3; }
+.bt-grid > * { margin: 0; min-width: 0; }
+
+/* Numbered circle. Solid series colour with white digits. */
+.bt-n {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--series, var(--c1));
+  color: white;
+  font: 700 13px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
+
+/* Process boxes with arrows: a row, a column when narrow (or always with bt-flow-v). */
+.bt-flow {
+  --bt-gap: 24px;
+  display: flex;
+  align-items: stretch;
+  gap: var(--bt-gap);
+}
+.bt-flow > * {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: 14px;
+}
+.bt-flow > * small { display: block; color: var(--fg-2); font-size: 13px; }
+.bt-flow > * + *::before {
+  content: "→";
+  position: absolute;
+  top: 50%;
+  left: calc(-1 * var(--bt-gap) - 1px);
+  width: var(--bt-gap);
+  transform: translateY(-50%);
+  color: var(--fg-3);
+  font: 600 15px/1 var(--font);
+  text-align: center;
+}
+.bt-flow-v { flex-direction: column; --bt-gap: 20px; }
+.bt-flow-v > * + *::before {
+  content: "↓";
+  top: calc(-1 * var(--bt-gap) - 1px);
+  left: 0;
+  width: 100%;
+  height: var(--bt-gap);
+  transform: none;
+  line-height: var(--bt-gap);
+}
+
+/* Step list with auto numbers; put the time or a bt-dur in a trailing .bt-time. */
+.bt-steps {
+  counter-reset: bt-step;
+  padding: 0;
+  list-style: none;
+}
+.bt-steps > li {
+  counter-increment: bt-step;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--grid);
+}
+.bt-steps > li:first-child { border-top: 0; padding-top: 0; }
+.bt-steps > li:last-child { padding-bottom: 0; }
+.bt-steps > li::before {
+  content: counter(bt-step);
+  display: grid;
+  place-items: center;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--series, var(--c1));
+  color: white;
+  font: 700 13px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  align-self: start;
+}
+.bt-steps > li > :nth-child(1) { grid-column: 2; }
+.bt-steps small { display: block; color: var(--fg-2); font-size: 13px; }
+.bt-time {
+  grid-column: 3;
+  justify-self: end;
+  color: var(--fg-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bt-steps .bt-time:has(.bt-dur), .bt-time.bt-dur { width: 150px; }
+
+/* Duration bar: --len is the bar length, --from its start (both % of the track). */
+.bt-dur {
+  display: grid;
+  grid-template-columns: minmax(36px, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bt-dur::before {
+  content: "";
+  height: 8px;
+  border-radius: 4px;
+  background:
+    linear-gradient(90deg, transparent var(--from, 0%),
+      var(--series, var(--c1)) var(--from, 0%) calc(var(--from, 0%) + var(--len, 0%)),
+      transparent 0) no-repeat,
+    var(--grid);
+}
+
+/* KPI tiles and comparison rows (from chart.css). */
+.bt-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: 8px;
+  padding: 0;
+}
+.bt-kpi {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.bt-kpi dt { color: var(--fg-2); font-size: 13.5px; }
+.bt-kpi dd { margin: 2px 0 0; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bt-kpi small { color: var(--fg-2); font-size: 13px; }
+
+.bt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 5px; }
+.bt-legend-item { color: var(--fg-2); font-size: 13px; }
+.bt-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+
+.bt-comparison-row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  border-top: 1px solid var(--grid);
+  padding: 5px 0;
+}
+.bt-comparison-label { font-weight: 650; }
+.bt-bar-track { position: relative; height: 17px; margin-right: 3ch; }
+.bt-bar-mark {
+  position: absolute;
+  top: 3px;
+  width: var(--length);
+  height: 12px;
+  border-radius: 3px;
+  background: var(--series, var(--c1));
+}
+.bt-bar-value {
+  position: absolute;
+  left: var(--length);
+  margin-left: 5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-section { font-size: 14.5px; font-weight: 650; }
+.bt-footnote { margin: 8px 0 0; color: var(--fg-2); font-size: 13px; }
+.bt-badge {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* ✓ ✗ △ matrix. Mark cells with bt-yes / bt-no / bt-part; bt-rec tints a cell. */
+.bt-scroll { overflow-x: auto; }
+.bt-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.bt-matrix th, .bt-matrix td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--grid);
+  text-align: center;
+  vertical-align: middle;
+}
+.bt-matrix th { color: var(--fg-2); font-size: 13px; font-weight: 600; }
+.bt-matrix thead th { border-bottom-color: var(--axis); }
+.bt-matrix :is(th, td):first-child { padding-left: 0; text-align: left; }
+.bt-matrix tbody th { color: var(--fg); font-size: 14px; }
+.bt-matrix tbody tr:last-child > * { border-bottom: 0; }
+.bt-matrix small { display: block; color: var(--fg-2); font-size: 13px; font-weight: 400; }
+.bt-yes, .bt-no, .bt-part { font-weight: 700; }
+.bt-yes { color: var(--pos); }
+.bt-no { color: var(--neg); }
+.bt-part { color: var(--warn); }
+.bt-matrix .bt-rec { background: color-mix(in srgb, var(--c1) 10%, transparent); }
+.bt-matrix thead .bt-rec { color: var(--fg); }
+
+/* Tags (square, tinted status) and chips (round, outlined keywords). */
+.bt-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.bt-tag, .bt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.bt-tag {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--tone, var(--fg-3)) 16%, transparent);
+  color: color-mix(in srgb, var(--tone, var(--fg-2)) 80%, var(--fg));
+  font-weight: 600;
+}
+.bt-chip {
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--tone, var(--border)) 60%, var(--border));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+}
+.bt-chip::before {
+  content: "";
+  display: var(--bt-dot, none);
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--tone, var(--c1));
+}
+.bt-chip:is(.bt-pos, .bt-neg, .bt-warn, .bt-acc, [style*="--tone"]) { --bt-dot: block; }
+
+/* Pros and cons lists. */
+.bt-good, .bt-bad { padding: 0; list-style: none; }
+.bt-good > li, .bt-bad > li { position: relative; padding: 2px 0 2px 22px; }
+.bt-good > li::before, .bt-bad > li::before {
+  position: absolute;
+  left: 2px;
+  font-weight: 700;
+}
+.bt-good > li::before { content: "✓"; color: var(--pos); }
+.bt-bad > li::before { content: "✗"; color: var(--neg); }
+.bt-card > .bt-h:has(+ .bt-good, + .bt-bad) { margin-bottom: 4px; }
+.bt-good + .bt-bad, .bt-bad + .bt-good { margin-top: -8px; }
+
+/* Note box. Default is accent blue; add a tone class for warn, neg or pos. */
+.bt-note {
+  padding: 8px 12px;
+  border-left: 3px solid var(--tone, var(--c1));
+  border-radius: 0 var(--r) var(--r) 0;
+  background: color-mix(in srgb, var(--tone, var(--c1)) 9%, transparent);
+  font-size: 14px;
+}
+.bt-note > :first-child { margin-top: 0; }
+.bt-note > :last-child { margin-bottom: 0; }
+.bt-note b:first-child { color: color-mix(in srgb, var(--tone, var(--c1)) 75%, var(--fg)); }
+
+/* Code. */
+:where(code):not(pre code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: max(13px, 0.92em);
+}
+.bt-code {
+  overflow-x: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  font: 13px/1.55 var(--mono);
+  white-space: pre;
+  tab-size: 2;
+}
+.bt-code code { padding: 0; background: none; font: inherit; }
+
+/* Tabs: CSS-only, one radio per page before the tab bar; up to 10 pages per group. */
+.bt-tabs { position: relative; min-width: 0; }
+.bt-tabs > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.bt-tabbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.bt-tabbar > label {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-2);
+  font-size: 13.5px;
+  line-height: 20px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  user-select: none;
+}
+.bt-tabbar > label:hover { color: var(--fg); border-color: var(--axis); }
+.bt-panels { padding-top: 12px; }
+.bt-panel { display: none; }
+.bt-panel > :first-child { margin-top: 0; }
+.bt-panel > :last-child { margin-bottom: 0; }
+.bt-tabs:not(:has(> input:checked)) > .bt-panels > .bt-panel:first-child { display: block; }
+
+.bt-tabs > input:nth-of-type(1):checked ~ .bt-tabbar > label:nth-of-type(1),
+.bt-tabs > input:nth-of-type(2):checked ~ .bt-tabbar > label:nth-of-type(2),
+.bt-tabs > input:nth-of-type(3):checked ~ .bt-tabbar > label:nth-of-type(3),
+.bt-tabs > input:nth-of-type(4):checked ~ .bt-tabbar > label:nth-of-type(4),
+.bt-tabs > input:nth-of-type(5):checked ~ .bt-tabbar > label:nth-of-type(5),
+.bt-tabs > input:nth-of-type(6):checked ~ .bt-tabbar > label:nth-of-type(6),
+.bt-tabs > input:nth-of-type(7):checked ~ .bt-tabbar > label:nth-of-type(7),
+.bt-tabs > input:nth-of-type(8):checked ~ .bt-tabbar > label:nth-of-type(8),
+.bt-tabs > input:nth-of-type(9):checked ~ .bt-tabbar > label:nth-of-type(9),
+.bt-tabs > input:nth-of-type(10):checked ~ .bt-tabbar > label:nth-of-type(10),
+.bt-tabs:not(:has(> input:checked)) > .bt-tabbar > label:first-child {
+  border-color: var(--c1);
+  box-shadow: inset 0 0 0 1px var(--c1);
+  background: color-mix(in srgb, var(--c1) 16%, var(--surface));
+  color: var(--fg);
+  font-weight: 650;
+}
+.bt-tabs > input:nth-of-type(1):checked ~ .bt-panels > .bt-panel:nth-of-type(1),
+.bt-tabs > input:nth-of-type(2):checked ~ .bt-panels > .bt-panel:nth-of-type(2),
+.bt-tabs > input:nth-of-type(3):checked ~ .bt-panels > .bt-panel:nth-of-type(3),
+.bt-tabs > input:nth-of-type(4):checked ~ .bt-panels > .bt-panel:nth-of-type(4),
+.bt-tabs > input:nth-of-type(5):checked ~ .bt-panels > .bt-panel:nth-of-type(5),
+.bt-tabs > input:nth-of-type(6):checked ~ .bt-panels > .bt-panel:nth-of-type(6),
+.bt-tabs > input:nth-of-type(7):checked ~ .bt-panels > .bt-panel:nth-of-type(7),
+.bt-tabs > input:nth-of-type(8):checked ~ .bt-panels > .bt-panel:nth-of-type(8),
+.bt-tabs > input:nth-of-type(9):checked ~ .bt-panels > .bt-panel:nth-of-type(9),
+.bt-tabs > input:nth-of-type(10):checked ~ .bt-panels > .bt-panel:nth-of-type(10) {
+  display: block;
+}
+.bt-tabs > input:nth-of-type(1):focus-visible ~ .bt-tabbar > label:nth-of-type(1),
+.bt-tabs > input:nth-of-type(2):focus-visible ~ .bt-tabbar > label:nth-of-type(2),
+.bt-tabs > input:nth-of-type(3):focus-visible ~ .bt-tabbar > label:nth-of-type(3),
+.bt-tabs > input:nth-of-type(4):focus-visible ~ .bt-tabbar > label:nth-of-type(4),
+.bt-tabs > input:nth-of-type(5):focus-visible ~ .bt-tabbar > label:nth-of-type(5),
+.bt-tabs > input:nth-of-type(6):focus-visible ~ .bt-tabbar > label:nth-of-type(6),
+.bt-tabs > input:nth-of-type(7):focus-visible ~ .bt-tabbar > label:nth-of-type(7),
+.bt-tabs > input:nth-of-type(8):focus-visible ~ .bt-tabbar > label:nth-of-type(8),
+.bt-tabs > input:nth-of-type(9):focus-visible ~ .bt-tabbar > label:nth-of-type(9),
+.bt-tabs > input:nth-of-type(10):focus-visible ~ .bt-tabbar > label:nth-of-type(10) {
+  outline: 2px solid var(--c1);
+  outline-offset: 1px;
+}
+
+/* Narrow column (phone, about 360px). */
+@media (max-width: 480px) {
+  .bt-flow:not(.bt-flow-h) { flex-direction: column; --bt-gap: 20px; }
+  .bt-flow:not(.bt-flow-h) > * + *::before {
+    content: "↓";
+    top: calc(-1 * var(--bt-gap) - 1px);
+    left: 0;
+    width: 100%;
+    height: var(--bt-gap);
+    transform: none;
+    line-height: var(--bt-gap);
+  }
+  .bt-steps .bt-time:has(.bt-dur), .bt-time.bt-dur { width: 104px; }
+  .bt-card { padding: 9px 10px; }
+}
+@media (max-width: 420px) {
+  .bt-comparison-row { grid-template-columns: 1fr; }
+  .bt-kpi { padding: 7px; }
+}

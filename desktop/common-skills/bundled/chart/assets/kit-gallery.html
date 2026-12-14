@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>Botling 圖文套件</title>
+<!-- In a chat card write href="botling-kit.css"; this gallery sits beside kit.css. -->
+<link rel="stylesheet" href="kit.css">
+<style>
+  /* Gallery only: the collapsible markup under each demo. */
+  .g-src { margin: 6px 0 0; }
+  .g-src summary { width: fit-content; color: var(--fg-3); font-size: 13px; cursor: pointer; }
+  .g-src .bt-code { margin-top: 6px; }
+</style>
+
+<p class="bt-lead">只寫內容，樣式交給套件：零件分四頁，每段下方展開「標記」即可複製。</p>
+
+<div class="bt-tabs" data-bt-tabs>
+  <input type="radio" name="kit" id="kit-1" checked>
+  <input type="radio" name="kit" id="kit-2">
+  <input type="radio" name="kit" id="kit-3">
+  <input type="radio" name="kit" id="kit-4">
+  <div class="bt-tabbar" role="tablist"><label for="kit-1" role="tab">文字與卡片</label><label for="kit-2" role="tab">流程與步驟</label><label for="kit-3" role="tab">數字與對照</label><label for="kit-4" role="tab">標籤頁</label></div>
+  <div class="bt-panels">
+
+<div class="bt-panel" role="tabpanel">
+<h3 class="bt-h">段首與標題 <small>bt-h · bt-lead · bt-quote</small></h3>
+<div class="g-demo">
+<h3 class="bt-h"><span class="bt-n">1</span>先定結論</h3>
+<p class="bt-lead">改用快取後，冷啟動從 3.2 秒降到 1.1 秒。</p>
+<p class="bt-quote">「送出前我只看得到預設那一頁。」</p>
+</div>
+
+<h3 class="bt-h">卡片與格線 <small>bt-card · bt-rec · bt-grid · bt-grid-3</small></h3>
+<div class="g-demo">
+<div class="bt-grid bt-grid-3">
+  <div class="bt-card">
+    <h4 class="bt-h">方案 A</h4>
+    <p>改動最小，一天可上線。</p>
+  </div>
+  <div class="bt-card bt-rec">
+    <h4 class="bt-h">方案 B <span class="bt-tag bt-acc">建議</span></h4>
+    <p>多半天工，但可以重用。</p>
+  </div>
+  <div class="bt-card">
+    <h4 class="bt-h">方案 C</h4>
+    <p>最完整，需要兩週。</p>
+  </div>
+</div>
+</div>
+
+<h3 class="bt-h">優缺點 <small>bt-good · bt-bad</small></h3>
+<div class="g-demo">
+<div class="bt-grid">
+  <div class="bt-card"><h4 class="bt-h">優點</h4>
+    <ul class="bt-good"><li>不必每次重寫樣式</li><li>深淺色自動跟隨</li></ul></div>
+  <div class="bt-card"><h4 class="bt-h">缺點</h4>
+    <ul class="bt-bad"><li>多一個要記的類別名</li><li>特殊圖仍要自己畫</li></ul></div>
+</div>
+</div>
+
+<h3 class="bt-h">標籤與膠囊 <small>bt-tag 狀態 · bt-chip 關鍵字 · bt-pos / bt-neg / bt-warn / bt-acc</small></h3>
+<div class="g-demo">
+<p class="bt-tags">
+  <span class="bt-tag">草稿</span><span class="bt-tag bt-acc">建議</span><span class="bt-tag bt-pos">通過</span><span class="bt-tag bt-warn">待確認</span><span class="bt-tag bt-neg">失敗</span>
+  <span class="bt-chip">CSS</span><span class="bt-chip bt-pos">深色 OK</span><span class="bt-chip bt-warn">窄欄</span>
+</p>
+</div>
+
+<h3 class="bt-h">提示框 <small>bt-note，加 bt-warn / bt-neg / bt-pos 換色</small></h3>
+<div class="g-demo">
+<div class="bt-note"><b>提示</b>　標籤頁只靠 CSS 切換，不需要 JS。</div>
+<div class="bt-note bt-warn"><b>注意</b>　每組標籤頁的 <code>name</code> 要不同。</div>
+</div>
+</div>
+
+<div class="bt-panel" role="tabpanel">
+<h3 class="bt-h">編號圓圈 <small>bt-n，--series 換色</small></h3>
+<div class="g-demo">
+<p class="bt-tags"><span class="bt-n">1</span><span class="bt-n">2</span><span class="bt-n">3</span><span class="bt-n" style="--series:var(--c3)">4</span><span class="bt-n" style="--series:var(--c4)">12</span></p>
+</div>
+
+<h3 class="bt-h">流程 <small>bt-flow，窄欄自動改直排；bt-flow-v 一律直排</small></h3>
+<div class="g-demo">
+<div class="bt-flow">
+  <div><span class="bt-n">1</span> 收集需求<small>使用者原話</small></div>
+  <div><span class="bt-n">2</span> 畫設計稿<small>三頁都預覽</small></div>
+  <div class="bt-rec"><span class="bt-n">3</span> 實作<small>套件＋標籤頁</small></div>
+  <div><span class="bt-n">4</span> 驗收<small>深淺色、窄欄</small></div>
+</div>
+</div>
+
+<h3 class="bt-h">步驟與工期 <small>bt-steps · bt-time · bt-dur（--from、--len）</small></h3>
+<div class="g-demo">
+<ol class="bt-steps">
+  <li><div>寫 kit.css<small>零件與標籤頁</small></div><span class="bt-time">半天</span></li>
+  <li><div>工具自動內嵌與逐頁截圖</div><span class="bt-time"><span class="bt-dur" style="--len:60%">1.5 天</span></span></li>
+  <li><div>圖卡高度跟著標籤頁變</div><span class="bt-time"><span class="bt-dur" style="--from:60%;--len:40%">1 天</span></span></li>
+</ol>
+</div>
+
+<h3 class="bt-h">程式碼 <small>bt-code；行內用 code</small></h3>
+<div class="g-demo">
+<pre class="bt-code"><code>&lt;link rel="stylesheet" href="botling-kit.css"&gt;</code></pre>
+</div>
+</div>
+
+<div class="bt-panel" role="tabpanel">
+<h3 class="bt-h">KPI 與比較列 <small>bt-kpis · bt-kpi · bt-comparison-row（同 chart.css）</small></h3>
+<div class="g-demo">
+<dl class="bt-kpis">
+  <div class="bt-kpi"><dt>冷啟動</dt><dd>1.1 秒</dd><small>原 3.2 秒</small></div>
+  <div class="bt-kpi"><dt>記憶體</dt><dd>212 MB</dd><small>−18%</small></div>
+  <div class="bt-kpi"><dt>失敗率</dt><dd>0.4%</dd><small>持平</small></div>
+</dl>
+<div class="bt-legend"><span class="bt-legend-item"><span class="bt-legend-dot" style="--series:var(--c6)"></span>改前</span><span class="bt-legend-item"><span class="bt-legend-dot"></span>改後</span></div>
+<div class="bt-comparison-row" style="--series:var(--c6)"><span class="bt-comparison-label">改前</span><div class="bt-bar-track"><span class="bt-bar-mark" style="--length:90%"></span><span class="bt-bar-value" style="--length:90%">3.2</span></div></div>
+<div class="bt-comparison-row"><span class="bt-comparison-label">改後</span><div class="bt-bar-track"><span class="bt-bar-mark" style="--length:31%"></span><span class="bt-bar-value" style="--length:31%">1.1</span></div></div>
+<p class="bt-footnote">單位：秒，M2 筆電量 5 次取中位數。</p>
+</div>
+
+<h3 class="bt-h">對照表 <small>bt-matrix · bt-yes / bt-no / bt-part · bt-rec；寬表包 bt-scroll</small></h3>
+<div class="g-demo">
+<div class="bt-scroll">
+<table class="bt-matrix">
+  <thead><tr><th></th><th>Tailwind</th><th class="bt-rec">Botling 套件</th><th>手寫</th></tr></thead>
+  <tbody>
+    <tr><th>離線</th><td class="bt-part">△</td><td class="bt-yes bt-rec">✓</td><td class="bt-yes">✓</td></tr>
+    <tr><th>跟隨深淺色</th><td class="bt-no">✗</td><td class="bt-yes bt-rec">✓</td><td class="bt-part">△</td></tr>
+    <tr><th>每次少寫樣式<small>只寫內容</small></th><td class="bt-yes">✓</td><td class="bt-yes bt-rec">✓</td><td class="bt-no">✗</td></tr>
+  </tbody>
+</table>
+</div>
+</div>
+</div>
+
+<div class="bt-panel" role="tabpanel">
+<h3 class="bt-h">標籤頁 <small>bt-tabs，只用 CSS；每組最多 10 頁，name 各組不同</small></h3>
+<div class="g-demo">
+<div class="bt-tabs" data-bt-tabs>
+  <input type="radio" name="demo" id="demo-1" checked>
+  <input type="radio" name="demo" id="demo-2">
+  <input type="radio" name="demo" id="demo-3">
+  <div class="bt-tabbar" role="tablist"><label for="demo-1" role="tab">結論</label><label for="demo-2" role="tab">方案比較</label><label for="demo-3" role="tab">細節</label></div>
+  <div class="bt-panels">
+    <div class="bt-panel" role="tabpanel">
+      <p class="bt-lead">選方案 B：多半天工，換來可重用的套件。</p>
+      <dl class="bt-kpis">
+        <div class="bt-kpi"><dt>工期</dt><dd>1.5 天</dd></div>
+        <div class="bt-kpi"><dt>可重用</dt><dd>每張圖卡</dd></div>
+      </dl>
+    </div>
+    <div class="bt-panel" role="tabpanel">
+      <div class="bt-grid">
+        <div class="bt-card"><h4 class="bt-h">方案 A</h4><ul class="bt-good"><li>一天上線</li></ul><ul class="bt-bad"><li>每次重寫樣式</li></ul></div>
+        <div class="bt-card bt-rec"><h4 class="bt-h">方案 B <span class="bt-tag bt-acc">建議</span></h4><ul class="bt-good"><li>零件共用</li><li>深淺色一致</li></ul></div>
+      </div>
+    </div>
+    <div class="bt-panel" role="tabpanel">
+      <ol class="bt-steps">
+        <li><div>寫 kit.css</div><span class="bt-time">半天</span></li>
+        <li><div>工具注入與逐頁截圖</div><span class="bt-time">1 天</span></li>
+      </ol>
+      <div class="bt-note bt-warn">radio 全部放在 tablist 前面，順序和標籤、面板一致。</div>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
+  </div>
+</div>
+
+<script>
+  // Gallery only: show each demo's markup, collapsed, for copying.
+  for (const demo of document.querySelectorAll('.g-demo')) {
+    const details = document.createElement('details');
+    details.className = 'g-src';
+    details.innerHTML = '<summary>標記</summary><pre class="bt-code"></pre>';
+    details.querySelector('pre').textContent = demo.innerHTML.replace(/^\n+|\s+$/g, '');
+    demo.after(details);
+  }
+</script>
