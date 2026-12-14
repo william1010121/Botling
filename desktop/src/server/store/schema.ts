@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-tables";
 import { legacyReservationsMigration } from "./migrations/v17-legacy-reservations";
 import { satellitesMigration } from "./migrations/v19-satellites";
+import { peerWorkersMigration } from "./migrations/v20-peer-workers";
 import { satellitePeerCursorsMigration } from "./migrations/v21-satellite-peer-cursors";
 import type { Db } from "./sqlite";
 
@@ -391,6 +392,7 @@ export const MIGRATIONS: readonly Migration[] = [
     },
   },
   satellitesMigration,
+  peerWorkersMigration,
   satellitePeerCursorsMigration,
 ];
 

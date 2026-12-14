@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { ContractId } from "./editor-card";
 import { Effort, ModelId } from "./model-discovery";
-import { Engine } from "./views";
+import { BotId, Engine } from "./views";
 
 /**
  * The most JSON-escaped UTF-8 bytes of one peer command (`peer.worker.start`, `peer.worker.send`): the frame limit
@@ -62,6 +62,8 @@ export const PEER_COMMANDS = [
     bypassPermissions: z.boolean(),
     name: OneLine(200),
     instructions: WorkerText,
+    /** The starting bot's id on the primary: the satellite keeps one worker owner per primary bot id (R10). */
+    botId: BotId,
     bot: OneLine(200),
     task: PeerTaskId,
     run: PeerRun,

@@ -285,6 +285,21 @@ describe("R09: the peer: stream is read from the stored cursor and each entry is
     expect(r.applied().length).toBe(2);
   });
 
+  it("review: a batch of another logId with no reset that retires ours stops the link (diverged) instead of a live link that reads nothing", async () => {
+    const r = await rig();
+    r.sat.log.add(3);
+    r.link.start();
+    await r.sat.until(() => r.sat.frames("ack").length === 1, "the first ack");
+    const other = new Log(LOG_B);
+    other.add(2);
+    r.sat.conns[0]!.send(other.batch(1));
+    await r.link.idle();
+    expect(r.link.state).toMatchObject({ kind: "stopped", reason: "diverged" });
+    expect(r.sat.frames("ack").length).toBe(1);
+    expect(seqs(r.applied())).toEqual([`${LOG_A}#1x1`, `${LOG_A}#2x1`, `${LOG_A}#3x1`]);
+    expect(await r.cursors.load(SAT_ID)).toMatchObject({ cursor: { logId: LOG_A, seq: 3 } });
+  });
+
   it("a reset that retires our logId: stored, owner told to reconcile, read again from null; the old logId is never applied again", async () => {
     const r = await rig();
     r.sat.log.add(3);
@@ -364,6 +379,32 @@ describe("R09: requests (req → res / res.part)", () => {
     const answer = await r.link.request(read, PeerReadResult);
     expect(answer.size).toBe(PEER_READ_MAX_BYTES);
     expect(Buffer.from(answer.data, "base64").equals(bytes)).toBe(true);
+  });
+
+  it("review: a res.part of a request not asked yet is not buffered, so it cannot break that request's answer later", async () => {
+    const r = await rig();
+    const bytes = Buffer.alloc(PEER_READ_MAX_BYTES, 0x5a);
+    let asked = 0;
+    r.sat.onReq = (req, conn) => {
+      asked += 1;
+      if (asked === 1) {
+        // A stray first part for the next request id (ids are peer-1, peer-2, …), then this request's answer.
+        conn.send({ t: "res.part", req: "peer-2", i: 0, n: 2, text: "{\"stray\":" });
+        conn.send({ t: "res", req: req.req, ok: true, result: { items: [] } });
+        return;
+      }
+      const frames = encodeResFrames({ t: "res", req: req.req, ok: true, result: { data: bytes.toString("base64"), size: bytes.length } }, "server", PEER);
+      if (!frames.ok) throw new Error(frames.detail);
+      for (const text of frames.texts) conn.socket.write(packFrame(text));
+    };
+    r.link.start();
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    await r.link.request({ type: "peer.worker.status", keys: ["a".repeat(64)] } as Command, PeerStatusResult);
+    expect(r.sat.frames("req").map((m) => m.req)).toEqual(["peer-1"]);
+    const answer = await r.link.request(read, PeerReadResult);
+    expect(r.sat.frames("req").map((m) => m.req)).toEqual(["peer-1", "peer-2"]);
+    expect(Buffer.from(answer.data, "base64").equals(bytes)).toBe(true);
+    expect(r.sat.conns.length).toBe(1);
   });
 
   it("answers outside the result schema are refused; the satellite's refusal keeps its code; one clean line", async () => {
@@ -514,6 +555,49 @@ describe("R09: the hello, the welcome and what is offered (fail closed)", () => 
     await r.sat.until(() => r.link.state.kind === "live", "live");
     await r.sat.until(() => r.sat.frames("ping").length >= 1, "a ping on the quiet session");
   });
+
+  it("review: retry() on a link that is waiting returns at once (it only cuts the wait short) and the link comes up", async () => {
+    const r = await rig({ random: () => 0.999 });
+    let down = true;
+    const link = r.make({ connect: async () => { if (down) throw new Error("no forward yet"); return { path: r.sat.path, token: TOKEN }; } });
+    link.start();
+    await whenEmitted(r.events, "progress", () => link.state.kind === "waiting", { what: "waiting after the failed connect" });
+    down = false;
+    await link.retry();
+    expect(link.state.kind).not.toBe("stopped");
+    await r.sat.until(() => link.state.kind === "live", "live after retry");
+  }, 10_000);
+
+  it("review: start() while stop() is still ending the old session: stop() returns, one new session comes up (CS-15)", async () => {
+    const r = await rig();
+    r.link.start();
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    const stopping = r.link.stop();
+    r.link.start();
+    await stopping;
+    await r.sat.until(() => r.sat.conns.length === 2 && r.link.state.kind === "live", "the new session");
+    expect(r.link.state.kind).toBe("live");
+  }, 10_000);
+
+  it("review: stop() waits for its own loop only, even when a status callback starts the link again during the stop", async () => {
+    const r = await rig();
+    let stopping = false;
+    let restarted = false;
+    const link: PeerLink = r.make({
+      onStatus: (status) => {
+        // The live session's end inside stop() reports a status; this owner starts the link again right there.
+        if (stopping && !restarted && status.state.kind === "live") { restarted = true; link.start(); }
+        r.events.emit("progress");
+        r.sat.emit("progress");
+      },
+    });
+    link.start();
+    await r.sat.until(() => link.state.kind === "live", "live");
+    stopping = true;
+    await link.stop(); // never waits for the loop the callback began
+    expect(restarted).toBe(true);
+    await r.sat.until(() => r.sat.conns.length === 2 && link.state.kind === "live", "the restarted session");
+  }, 10_000);
 
   it("stop() during the connector's or the cursor load's await: no session is opened afterwards (CS-02)", async () => {
     for (const where of ["connect", "load"] as const) {

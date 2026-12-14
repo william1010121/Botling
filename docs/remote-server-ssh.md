@@ -189,7 +189,12 @@ user's own SSH. Rules **(design)**:
 - Backoff for new masters: full jitter on 2 s, 4 s, 8 s … capped at 5 min, **and** a hard budget of at most 3 new TCP
   connections per satellite in any 60 s window, whatever the backoff says.
 - No retry at all, until the user acts or the setup changes, after: a host-key mismatch, `Permission denied`, a missing
-  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row.
+  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row. Review R05 adds one more,
+  found before any connection: `ssh -G` prints `forkafterauthentication yes` (the user's config forks the master away
+  after login, so it would never stay ours and every try would only spend the budget).
+- The user's "retry" on the row (`SshSupervisor.retry()`) clears a stop state; while the loop runs it only cuts the
+  current backoff or budget wait short. The try after it takes the budget like any other, so pressing it can never pass
+  3 connections in 60 s. R03's transport refusals (`busy`: the old master still retiring) are retried, never a stop state.
 - Sleep and wake: the primary notices wake from a clock jump (a 5 s tick that sees > 30 s pass) and from the window's
   `powerMonitor` resume when a window is open. On wake it marks every master unverified and runs `-O check` on each
   (T3 `markTunnelsUnverified`); only a failed check starts the backoff. Wake never opens new connections for live masters.
@@ -241,7 +246,7 @@ protocol boundary (CS-03 mutation batch at review).
 
 | Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `botId` (the starting bot's id: the satellite keeps one worker owner per primary bot id, R10), `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
 | `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
 | `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
 | `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |
@@ -332,6 +337,27 @@ Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into bo
   `start`s and `send`s are refused with a clear error until the primary acks.
 - A `reset` of the stream (the satellite's data restored) makes the primary resubscribe from `null` and reconcile every
   record by `peer.worker.status { keys }`; entries of a retired `logId` are not applied again.
+- **What the primary's link expects of the satellite's stream (R09 `src/server/satellites/link.ts`; R11 serves it):**
+  - There is no `snap` on a peer session. `sub { cursor: null }` is answered with `batch`es from the oldest entry the
+    satellite still holds of its current `logId` (every unacked one is held, above); the primary takes the first batch
+    from wherever it starts.
+  - `sub { cursor }` of the current `logId` is answered from `cursor.seq + 1`; the cursor is the primary's durable
+    position, and `ack`s are cumulative (an ack of seq `n` covers every entry up to `n`).
+  - `sub { cursor }` naming a `logId` that is not current (restored data, a reinstall) is answered with a `reset` whose
+    `retired` list **names that `logId`** (keptSeq: the last seq kept of it, 0 when nothing is). Only such a reset is
+    taken (its retired list and a cleared cursor are stored, then `sub(null)`); a reset that does not retire the
+    primary's `logId` is ignored.
+  - A `batch` of a `logId` other than the cursor's, with no reset that retired ours before it, stops the link
+    (`diverged`, like a `prevHash` that does not continue the stored hash): the primary never skips such entries
+    silently, and waits for the user's retry. A batch of a retired `logId` is dropped.
+  - Stop states (no retry loop; `retry()` is a user action): `not-satellite` (`bye{role}` or a welcome from this
+    primary itself), `token` (`bye{token}`), `incompatible` (`bye{version}`, a welcome the codec refuses such as an
+    unknown capability key, no common protocol), `diverged`, `store` (the stored cursor is damaged). A `workerStart`
+    version the primary does not speak leaves the link live but offering nothing.
+  - Seam for the wiring (R08 and later): `SatelliteLinks.ensure(id, () => new PeerLink({ connect:
+    sshPeerConnector(transport, remotePaths, () => supervisor.state.kind === "live"), … }))`, and the supervisor's
+    `onState` calls `links.nudge(id)` when the state becomes `live`. The connector refuses unless the master is `live`
+    (an `unverified` master after a wake counts as not live) and checks again after each await.
 
 ### Approvals
 
@@ -357,6 +383,22 @@ The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabiliti
 enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
+
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 

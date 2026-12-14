@@ -338,7 +338,8 @@ export class SshTransport {
     const deadline = Date.now() + MASTER_READY_MS;
     while (!exited && Date.now() < deadline) {
       if (socketThere(control) && await this.check().catch(() => false)) {
-        if (this.master !== master || exited) break;
+        // CS-02: a stop() during the check made this master "retiring"; a passing check must not make it "live" again.
+        if (this.master !== master || exited || this.state !== "starting") break;
         this.state = "live";
         this.log("master live");
         return;
@@ -347,7 +348,9 @@ export class SshTransport {
     }
     const why = exited
       ? new SshError("exit", `ssh to ${this.alias} failed: ${oneLine(err) || `exit ${master.child.exitCode}`}`)
-      : new SshError("timeout", `ssh to ${this.alias} did not come up within ${MASTER_READY_MS / 1000} s.`);
+      : this.master !== master || this.state !== "starting"
+        ? new SshError("exit", `The ssh master for ${this.alias} was stopped while it started.`)
+        : new SshError("timeout", `ssh to ${this.alias} did not come up within ${MASTER_READY_MS / 1000} s.`);
     this.log(`master failed: ${why.message}`);
     await this.stop();
     throw why;
