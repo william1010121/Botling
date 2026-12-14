@@ -2,7 +2,6 @@ import { runPromise } from "../effect/runtime";
 import { confirmRetiredHead, retireHead } from "./restart";
 import { HTML_PREVIEW_TOOL, isHtmlVisualTool, type HtmlRenderRef } from "../../contract/html-render";
 import { previewChatHtml } from "../app-tools/html-preview";
-import { attachHtmlRender } from "../app-tools/html-render";
 import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // BotHead (M7-S51): the process of a bot and its session. Starting the head (`ensureHead`: which CLI, which session, a new one
 // when its prompt changed), what a head starts with (`sessionStart`, `settingsTarget`), taking a new model or effort in place
@@ -75,6 +74,9 @@ export class BotHead {
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
     if (isHtmlVisualTool(name)) {
+      // html-render.ts (parse5, KaTeX) is loaded on the first chart tool call, not at startup (startup-budget.test.ts). It is
+      // awaited before the turn is read and checked, so no await falls between those checks and the attach below (CS-02).
+      const { attachHtmlRender } = await import("../app-tools/html-render");
       const turn = this.turn;
       const live = () => caller !== "worker" && !this.readOnly && !this.shuttingDown && this.planningHead !== head &&
         this.head === head && this.turn === turn && turn?.open === true && turn.head === head && turn.origin !== "tidy";

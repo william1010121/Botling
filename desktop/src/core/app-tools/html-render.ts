@@ -2,18 +2,16 @@
 // streaming updates and history pages stay small. The sidecar carries the message id because the
 // daemon can page older lines from its durable log after the core's chat tail has rotated.
 import { createHash } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import { defaultTreeAdapter, parse, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 import {
-  CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
-  HTML_TITLE_LIMIT, HtmlRenderRef, offlineDocument, offlinePolicy,
+  CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
+  HTML_TITLE_LIMIT, HtmlRenderRef, offlinePolicy,
 } from "../../contract/html-render";
 import { chartKit, htmlFile, inlineStyle, type HtmlWorkspace } from "./html-file";
 import { typesetMath } from "./html-math";
-import { stateFile } from "../state-file";
+import { renderFile } from "./html-render-store";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
 const sources = { html: inlineHtml.optional(), file: z.string().min(1).max(HTML_FILE_PATH_LIMIT).optional() };
@@ -21,7 +19,6 @@ type Source = { html?: string; file?: string };
 const oneSource = ({ html, file }: Source) => (html === undefined) !== (file === undefined);
 export const HtmlPreviewArgs = z.strictObject(sources).refine(oneSource);
 
-const StoredDocument = z.strictObject({ messageId: z.string(), html: z.string() }).nullable();
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
   ...sources,
@@ -207,16 +204,6 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
   return markup;
 }
 
-function renderFile(directory: string, id: string) {
-  if (!HTML_RENDER_ID.test(id) || !lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error("HTML render storage is unavailable.");
-  }
-  return stateFile({
-    path: join(directory, `html-render-${id}.json`), dataDir: directory, schema: StoredDocument,
-    maxBytes: 256 + 2 * CHAT_HTML_DOCUMENT_LIMIT, fallback: () => null, onCorrupt: "fallback",
-  });
-}
-
 export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
   workspace?: HtmlWorkspace, kit?: KitOptions): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
@@ -236,12 +223,4 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   return { id, title, ...(height === undefined ? {} : { height }) };
 }
 
-export function readHtmlRender(directory: string, messageId: string, id: string): string | null {
-  if (!HTML_RENDER_ID.test(id)) return null;
-  try {
-    const saved = renderFile(directory, id).read();
-    if (saved?.messageId !== messageId) return null;
-    const bytes = Buffer.from(saved.html, "utf8");
-    return bytes.length <= CHAT_HTML_DOCUMENT_LIMIT && offlineDocument(bytes) !== null ? bytes.toString("base64") : null;
-  } catch { return null; }
-}
+export { readHtmlRender } from "./html-render-store";

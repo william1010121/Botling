@@ -7,7 +7,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
-import { readHtmlRender } from "../app-tools/html-render";
+import { readHtmlRender } from "../app-tools/html-render-store";
 import { writeIncoming } from "../attachments";
 import { oneLine } from "../groups";
 import type { Core } from "../server";
