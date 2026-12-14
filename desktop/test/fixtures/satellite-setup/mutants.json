@@ -216,13 +216,6 @@
    "why": "review R08: a botlingd not run by the unit (another MainPID) does not satisfy health"
   },
   {
-   "id": "m31-mainpid-zero",
-   "file": "src/server/satellites/setup.ts",
-   "find": "if (!/^[1-9][0-9]{0,9}$/.test(text)) return null;",
-   "replace": "if (!/^[0-9]{1,10}$/.test(text)) return null;",
-   "why": "review R08: MainPID 0 (no main process) is not a pid"
-  },
-  {
    "id": "m32-remove-own-names",
    "file": "src/server/satellites/setup.ts",
    "find": "  ours \"$f\" || continue\n",

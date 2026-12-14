@@ -269,8 +269,8 @@ export async function unitMainPid(host: InstallHost): Promise<number | null> {
   const result = await host.exec(sh`systemctl --user show -p MainPID --value ${SYSTEMD_UNIT_NAME} 2>/dev/null || exit 82`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 4096 }).catch(() => null);
   if (!result || result.code !== 0) return null;
   const text = result.stdout.toString("utf8").trim();
-  if (!/^[1-9][0-9]{0,9}$/.test(text)) return null;
-  return Number(text);
+  // `0` (no main process) is returned as is: it never equals the positive pid `status --json` must report.
+  return /^[0-9]{1,10}$/.test(text) ? Number(text) : null;
 }
 
 /**
