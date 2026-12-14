@@ -1,4 +1,5 @@
 import { HTML_PREVIEW_WIDTH } from "../../contract/html-render";
+import type { HtmlWorkspace } from "./html-file";
 import { HtmlPreviewArgs, renderDocument } from "./html-render";
 import type { PreviewCapture, PreviewDiagnostics, PreviewTheme } from "./html-preview-browser";
 
@@ -18,10 +19,10 @@ export class HtmlPreviewOutput {
   toJSON() { return this.metadata; }
 }
 
-export async function previewChatHtml(input: unknown, theme: PreviewTheme, live: () => boolean): Promise<HtmlPreviewOutput> {
+export async function previewChatHtml(input: unknown, theme: PreviewTheme, live: () => boolean, workspace?: HtmlWorkspace): Promise<HtmlPreviewOutput> {
   const parsed = HtmlPreviewArgs.safeParse(input);
-  if (!parsed.success) throw new Error("html_preview requires an inline HTML document.");
-  const html = renderDocument(parsed.data.html);
+  if (!parsed.success) throw new Error("html_preview requires exactly one of html (inline HTML) or file (absolute local path).");
+  const html = renderDocument(parsed.data, workspace);
   const { captureHtmlPreview } = await import("./html-preview-browser");
   const diagnostics: PreviewDiagnostics = { console: [], pageErrors: [], blockedRequests: 0 };
   const result = await captureHtmlPreview(html, theme, diagnostics, live);

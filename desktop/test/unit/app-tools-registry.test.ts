@@ -25,12 +25,12 @@ describe("app tools, byte for byte", () => {
     const preview = "html_preview";
     for (const inventory of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) {
       expect(inventory.find(tool => tool.name === name)?.inputSchema).toMatchObject({
-        required: ["requestId", "html", "title"], additionalProperties: false,
-        properties: { height: { type: "integer", description: expect.stringContaining("Clamped") } },
+        required: ["requestId", "title"], additionalProperties: false,
+        properties: { file: { type: "string" }, html: { type: "string" }, height: { type: "integer", description: expect.stringContaining("Clamped") } },
       });
       expect(inventory.find(tool => tool.name === preview)).toMatchObject({
         description: expect.stringContaining("728px"),
-        inputSchema: { required: ["html"], additionalProperties: false },
+        inputSchema: { properties: { file: { type: "string" }, html: { type: "string" } }, additionalProperties: false },
       });
     }
     const engines = ["claude", "codex", "agy"] as const;
@@ -38,6 +38,7 @@ describe("app tools, byte for byte", () => {
       const descriptions = engines.map(engine => appTools(engine).find(entry => entry.name === tool)?.description);
       expect(new Set(descriptions).size).toBe(1);
       expect(descriptions[0]).not.toContain("KPI tiles");
+      expect(descriptions[0]).toContain("exactly one of html (inline) or file");
     }
     for (const engine of engines) {
       expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
@@ -142,6 +143,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("95ed7f47091f136db9a3cd231d5ccd44dfcb31a35e2a458ec2aef55bab68dd28");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("dc366f7f48755d99a13730532a2cbb8bf90676e1f8eca2c9532ebee34518d4fc");
   });
 });

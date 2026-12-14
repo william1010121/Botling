@@ -67,6 +67,7 @@ it.each(["claude", "codex", "agy"] as const)("%s uses the shared inline visual r
   const reply = system(engine, "manager", null).split("<reply>")[1]?.split("</reply>")[0];
   expect(reply).toContain("Use the user’s data and label estimates.");
   expect(reply).toContain("check `html_preview` before `html_render`");
+  expect(reply).toContain("inline `html` or an absolute local `file`");
   expect(reply).toContain('<render id="ID"/>');
   expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
 });
