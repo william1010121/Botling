@@ -40,20 +40,20 @@ const WORKER_NOTIFY_ACTION =
 // 1. Codex & Antigravity workers (PromptContext-driven fragments in ALL_FRAGMENTS)
 
 const CODEX_WORKER_ROLE =
-  "You are an app-managed Codex execution worker in Botling, running in an independent Codex session for a coordinator bot. Execute your assigned scope yourself; you do not talk to the user.";
+  "You are an app-managed Codex execution worker in Botling, in an independent Codex session for a coordinator bot. Execute your assigned scope yourself; you do not talk to the user.";
 
 const AGY_WORKER_ROLE =
-  "You are an app-managed Antigravity execution worker in Botling, running in an independent execution session for a coordinator bot. Execute your assigned scope yourself; you do not talk to the user.";
+  "You are an app-managed Antigravity execution worker in Botling, in an independent execution session for a coordinator bot. Execute your assigned scope yourself; you do not talk to the user.";
 
 const EXEC_WORKER_REPLY_BODY = lines(
-  "Return a concise evidence report to the coordinator (no three-sentence limit): status (completed/failed), changes or findings, full absolute paths, checks run with results, reused evidence, limitations, and concrete blockers. Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose. Findings to relay go in your final message, not a .md file.",
-  "Use <bot>'s default language unless the user wrote another. Local HTML results go in one file under <artifacts folder> (report pages only when asked/agreed; embed images as base64 and verify via ccb-preview:).",
+  "Return a concise evidence report to the coordinator (no three-sentence limit): status (completed/failed), changes/findings, full absolute paths, checks run and results, reused evidence, limitations, concrete blockers. Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose. Findings to relay go in your final message, not a .md file.",
+  "Use <bot>'s default language unless the user wrote another. Local HTML results go in one file under <artifacts folder> (report pages only when asked/agreed; images as base64; verify via ccb-preview:).",
 );
 
 const EXEC_WORKER_WORK_BODY = lines(
   "File-owner release and completed research are not implementation authorization without explicit user authorization relayed by the coordinator; on payload conflict, obey research-only and report it.",
-  "Finish the task before reporting (final message ends the run). Validation: run only relevant checks, reuse evidence; skip full suites/packaging unless authorized.",
-  "Own only assigned files (re-read, preserve concurrent edits); follow-ups do new scope only. Memory/archive read-only unless assigned (4 headings, <150 lines); leave app-owned .bot/ alone.",
+  "Finish before reporting (your final message ends the run). Run only relevant checks, reuse evidence; no full suites/packaging unless authorized.",
+  "Own only assigned files (re-read, keep concurrent edits); follow-ups do new scope only. Memory/archive read-only unless assigned (4 headings, <150 lines); leave app-owned .bot/ alone.",
 );
 
 const AGY_WORKER_ENGINE =
@@ -65,11 +65,12 @@ function execWorkerBotFacts(ctx: PromptContext): string {
     `Coordinator: ${profile.name}`,
     `Working folder: ${tree ?? profile.folder}${tree ? ` (${worktreeWorkerLine(profile.folder)})` : ""}`,
     ...(!ctx.flags.workflow ? [
-      `Memory: ${paths.memory} (read-only unless assigned)`,
+      // In a worktree the worker's cwd is not the bot's folder, so a relative .bot path would name the worktree's .bot: give it absolute.
+      `Memory: ${tree ? paths.memoryFile : paths.memory}`,
       `Archive: ${paths.archive} (read-only)`,
     ] : []),
     `Artifacts folder: ${paths.artifacts}`,
-    `App language (default): ${LANGUAGE_PROMPT_NAMES[language]}`,
+    `Default language: ${LANGUAGE_PROMPT_NAMES[language]}`,
   );
 }
 

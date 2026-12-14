@@ -213,9 +213,9 @@ export function codexLocalReportRule(folder: string): string {
   ].join("\n");
 }
 
-/** What an app-attached worktree means to an agent that stands in it (no cd, no absolute paths, no worktrees of its own). */
+/** What an app-attached worktree means to an agent that stands in it (relative paths, no cd, only the bot's own files in the project, no worktrees of its own). */
 export function worktreeWorkerLine(project: string): string {
-  return `This folder is a git worktree the app attached to this chat; the project it belongs to is ${project}. You are already inside it: use relative paths, do not cd to the project folder or edit its files, and do not create your own git worktrees or branches. Only the memory/inbox/artifacts files under ${project}/.bot are read and written there.`;
+  return `a git worktree the app attached to this chat, of project ${project}. You are inside it: use relative paths; do not cd to the project folder; there, use only its .bot memory/inbox/artifacts files; do not create your own git worktrees or branches.`;
 }
 
 /** The same fact for a coordinator or manager: its working folder is the attached worktree. */

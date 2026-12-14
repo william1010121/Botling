@@ -26,6 +26,7 @@ export type ViewsHost = Readonly<Pick<Bot,
   readonly routines: Pick<Bot["routines"], "routineStorePath">;
   readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
   readonly group: Pick<Bot["group"], "appPrimary">;
+  readonly workers: Pick<Bot["workers"], "resumeRunOf">;
 };
 
 export class BotViews {
@@ -308,7 +309,7 @@ export class BotViews {
       throw new ContractError("not_found", "No such subagent.");
     }
     // Opened: its steps are read from its file now, not kept in memory.
-    const view = subagentView(subagent, who?.owner ?? this.speaker, this.subagents, this.engine, this.subagentHistory(subagent));
+    const view = subagentView(subagent, who?.owner ?? this.speaker, this.subagents, this.engine, this.subagentHistory(subagent), this.host.workers.resumeRunOf(id));
     return { subagent: who?.host ? { ...view, host: who.host.slice(0, 200) } : view };
   }
 
