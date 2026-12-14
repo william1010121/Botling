@@ -199,7 +199,7 @@ export interface SupervisorOptions {
   onState?: (state: SupervisorState) => void;
 }
 
-type Attempt = { kind: "live" } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
+type Attempt = { kind: "live"; since: number } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
 
 /** One satellite's master: connects, keeps it up within the budget and backoff, and stops on the stop states. */
 export class SshSupervisor {
@@ -308,14 +308,13 @@ export class SshSupervisor {
         continue;
       }
       if (attempt.kind === "live") {
-        const since = this.clock.now();
         await new Promise<void>((resolve) => {
           this.masterGone = resolve;
           if (this.transport.masterState !== "live") resolve(); // it went while the attempt returned
         });
         this.masterGone = undefined;
         if (!this.wanted) break;
-        if (this.clock.now() - since >= CONNECT_WINDOW_MS) this.backoff.reset();
+        if (this.clock.now() - attempt.since >= CONNECT_WINDOW_MS) this.backoff.reset();
       }
       const now = this.clock.now();
       const delay = await this.backoff.next(now);
@@ -353,8 +352,9 @@ export class SshSupervisor {
       await this.transport.stop();
       return { kind: "cancelled" };
     }
+    const since = this.clock.now(); // when it came up, not when the loop got to wait on it
     this.set({ kind: "live" });
-    return { kind: "live" };
+    return { kind: "live", since };
   }
 }
 

@@ -8,7 +8,7 @@
     { "id": "s04", "file": "src/server/satellites/supervisor.ts", "find": "this.starts.map((t) => Math.min(t, now))", "replace": "this.starts.map((t) => t)", "why": "a clock set back never stalls the budget" },
     { "id": "s05", "file": "src/server/satellites/supervisor.ts", "find": "this.starts.push(now);", "replace": "", "why": "a taken connection is counted" },
     { "id": "s06", "file": "src/server/satellites/supervisor.ts", "find": "Math.min(BACKOFF_CAP_MS, ms)", "replace": "ms", "why": "backoff cap 5 min" },
-    { "id": "s07", "file": "src/server/satellites/supervisor.ts", "find": "if (this.clock.now() - since >= CONNECT_WINDOW_MS) this.backoff.reset();", "replace": "this.backoff.reset();", "why": "backoff resets only after a master stayed up a window" },
+    { "id": "s07", "file": "src/server/satellites/supervisor.ts", "find": "if (this.clock.now() - attempt.since >= CONNECT_WINDOW_MS) this.backoff.reset();", "replace": "this.backoff.reset();", "why": "backoff resets only after a master stayed up a window" },
     { "id": "s08", "file": "src/server/satellites/supervisor.ts", "find": "if (attempt.kind === \"stop\") {", "replace": "if (attempt.kind === \"stop\" && attempt.reason === \"no such reason\") {", "why": "stop states end retries" },
     { "id": "s09", "file": "src/server/satellites/supervisor.ts", "find": "    if (this.current.kind === \"stopped\") return;\n    this.wanted = true;", "replace": "    this.wanted = true;", "why": "start() does not clear a stop state" },
     { "id": "s10", "file": "src/server/satellites/supervisor.ts", "find": "host key verification failed|", "replace": "", "why": "host key failure is a stop state" },
