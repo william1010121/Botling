@@ -350,6 +350,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     pluginData: chat.pluginData ?? {},
     // The "not right" flag on replies (developer mode; every chat but a subagent's).
     feedback,
+    // ⋯ → 「這張不好」 on chart cards: a chat that can be used (not one whose chat file cannot be read); the core checks again.
+    badChart: !bot.problem,
     decorations: (chat.decorations ?? []).map((decoration) => decorationView(decoration)),
   };
   return { state, extras };

@@ -599,6 +599,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           void client.request({ type: "chat.feedback", botId: chat.botId, messageId: action.messageID, text: action.text.slice(0, 20_000), images, rect }).catch(onError);
           return;
         }
+        // 「這張不好」 on a chart card: the core asks the chart's bot to redraw it and files a copy with the 「圖表」 sub bot.
+        case "badChart": {
+          // The contract's own schema checks what the page sent (ids, the chart id's form, the words' length).
+          const cmd = chat ? Command.safeParse({ type: "chat.badChart", botId: chat.botId, messageId: action.messageID, renderId: action.renderID, text: action.text }).data : undefined;
+          if (cmd?.type === "chat.badChart" && paced("badChart")) void client.request(cmd).catch(onError);
+          return;
+        }
         // "Make it a visual report" on a reply: the page's words (with your suggestion) go to this bot as your own line, quoting that reply.
         case "regather": {
           if (!chat || typeof action.messageID !== "string" || typeof action.text !== "string" || !action.text.trim() || !paced("regather")) return;
