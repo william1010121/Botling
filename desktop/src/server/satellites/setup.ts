@@ -7,7 +7,8 @@
 // - Linger: `loginctl show-user <user> -p Linger` must say `yes`; anything else (no, no answer) stops setup before
 //   anything is written, with the one command the user runs (`sudo loginctl enable-linger <user>`). The app never runs
 //   sudo. No loginctl/systemctl: refused (systemd user services are required).
-// - Configuration: the JSON goes on stdin of the satellite's own `botlingd satellite setup` (≤ 1 MiB of UTF-8), which
+// - Configuration: checked here first (version, primary, PeerFolders: ids, 64 folders, PEER_FOLDERS_BYTES of UTF-8 JSON),
+//   then the JSON goes on stdin of the satellite's own `botlingd satellite setup` (its own 1 MiB cap and schema), which
 //   checks the allowed folders against its own data folder and ~/.ssh (peer/config.ts checkAllowedFolders) and mints a
 //   new peer.token; the token never leaves the satellite here and is in no argv, env, log or error.
 // - Unit: built by service/systemd.ts from satelliteServiceSpec (service/index.ts): PATH from the login shell (the last
@@ -18,7 +19,8 @@
 //   keeps the old service running (fail closed). A bundle staged earlier and not yet run (an app folder besides
 //   `current`) counts as pending too, so a later run restarts it.
 // - Health (CS-15): after a start or restart, `status --json` must report running, answering, with a pid other than the
-//   old service's; systemd's restart starts the new process only after the old unit's control group has exited
+//   old service's that is the unit's own MainPID (a botlingd started some other way does not count); systemd's
+//   restart starts the new process only after the old unit's control group has exited
 //   (KillMode=control-group), and botlingd's own data-folder lock refuses a second holder. Only then are the previous
 //   app folders deleted (install.ts removePrevious, re-checked under the lock).
 // - Login shell: ssh hands the command to the user's login shell, which may be fish or csh. Every script goes through
@@ -29,10 +31,13 @@
 //   under the same guard and deletes the kept folders only after a healthy report.
 // - Remove: stop and disable the unit, then confirm systemd reports it inactive (else refuse and delete nothing:
 //   files of a running service are not pulled away), then delete the unit, the app folders, `current`, the pinned
-//   Node, satellite.json, peer.token and botlingd.token under the install lock. The engines' sign-ins, the user's
-//   folders and the rest of the data folder (server.db) are kept.
+//   Node, satellite.json, peer.token and botlingd.token under the install lock, matched by the exact names the installer
+//   makes (app-<64 hex>, node-v<x.y.z>, .stage-<mktemp>, .current-<pid>); the home folder or / as the data folder is
+//   refused. The engines' sign-ins, the user's folders and the rest of the data folder (server.db) are kept.
 import { z } from "zod";
 import type { SatelliteSetupStep } from "../../contract/satellites";
+import { PeerFolders } from "../../contract/peer";
+import { ServerId } from "../../protocol/ids";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, SYSTEMD_UNIT_NAME, systemdUnit } from "../service";
 import { checkPlatform, installSatellite, removePrevious, type InstallHost, type InstallOptions, type InstallResult } from "./install";
 import { sh, type RemoteCommand, type RunResult } from "./ssh";
@@ -47,7 +52,6 @@ export class SetupError extends Error {
 }
 
 const STEP_TIMEOUT_MS = 60_000;
-const CONFIG_MAX_BYTES = 1024 * 1024;
 const DEFAULT_HEALTH_TIMEOUT_MS = 60_000;
 const HEALTH_INTERVAL_MS = 500;
 /** A user name the linger command can show as typed (no quoting needed). */
@@ -136,6 +140,9 @@ exit 0`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 16 << 10 });
 
 // ---------------------------------------------------------------- step 4: configuration
 
+/** What the primary sends (`satellite.json` without the satellite's own `root` records); the satellite re-checks it. */
+const SetupConfig = z.strictObject({ version: z.literal(1), primary: ServerId, folders: PeerFolders });
+
 /**
  * Step 4: the configuration (a JSON value; its shape is the satellite's to check) goes on stdin of the satellite's own
  * `botlingd satellite setup`, which refuses folders that are, hold or lie inside its data folder or ~/.ssh and mints a
@@ -144,8 +151,14 @@ exit 0`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 16 << 10 });
 export async function writeSatelliteConfig(host: InstallHost, options: { root: string; nodeBin: string; config: unknown }): Promise<void> {
   const root = checkRoot(options.root);
   if (!options.nodeBin.startsWith(`${root}/`)) throw new SetupError("config", "The satellite's Node must be the pinned one under its data folder.");
-  const json = JSON.stringify(options.config);
-  if (typeof json !== "string" || Buffer.byteLength(json) > CONFIG_MAX_BYTES) throw new SetupError("config", "The satellite configuration is not JSON of at most 1 MiB.");
+  // The satellite checks it again (peer/config.ts SatelliteConfig, exit 2); checked here first so a folder list over
+  // PEER_FOLDERS_BYTES or a bad id is named before anything is sent (review R08).
+  const shaped = SetupConfig.safeParse(options.config);
+  if (!shaped.success) {
+    throw new SetupError("config", `The satellite configuration is refused: ${oneLine(shaped.error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("; "))}`);
+  }
+  // Bounded by the schema (64 folders within PEER_FOLDERS_BYTES), well under the satellite's 1 MiB stdin cap.
+  const json = JSON.stringify(shaped.data);
   const result = await host.exec(sh`root=${root}; node=${options.nodeBin}
 exec env -u BOTLING_SERVER_SOCKET -u BOTLING_DATA_DIR BOTLING_SERVER_DATA_DIR="$root" "$node" "$root/current/server/main.cjs" satellite setup`,
   { stdin: json, timeoutMs: STEP_TIMEOUT_MS, maxStdout: 16 << 10 });
@@ -249,8 +262,22 @@ export interface HealthOptions {
 }
 
 /**
+ * The pid systemd runs the unit's main process as (`MainPID`), or null when it runs none or cannot say. A botlingd
+ * started some other way (a shell, an old install) can answer `status --json` for the same data folder; only the unit's
+ * own process counts as the service (review R08).
+ */
+export async function unitMainPid(host: InstallHost): Promise<number | null> {
+  const result = await host.exec(sh`systemctl --user show -p MainPID --value ${SYSTEMD_UNIT_NAME} 2>/dev/null || exit 82`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 4096 }).catch(() => null);
+  if (!result || result.code !== 0) return null;
+  const text = result.stdout.toString("utf8").trim();
+  // `0` (no main process) is returned as is: it never equals the positive pid `status --json` must report.
+  return /^[0-9]{1,10}$/.test(text) ? Number(text) : null;
+}
+
+/**
  * Step 7: waits until `status --json` reports the service running and answering on its socket, with a pid other than
- * `notPid` (the service before a restart). Throws SetupError("health") when the time is up.
+ * `notPid` (the service before a restart) that is the unit's own main process (`unitMainPid`). Throws
+ * SetupError("health") when the time is up.
  */
 export async function waitHealthy(host: InstallHost, options: { root: string; nodeBin: string; notPid: number | null } & HealthOptions): Promise<ServiceHealth> {
   const now = options.now ?? Date.now;
@@ -259,7 +286,9 @@ export async function waitHealthy(host: InstallHost, options: { root: string; no
   const deadline = now() + timeoutMs;
   for (;;) {
     const status = await serviceStatus(host, options);
-    if (status && status.running && status.answers && status.pid !== null && status.pid !== options.notPid) return { pid: status.pid, socket: status.socket };
+    if (status && status.running && status.answers && status.pid !== null && status.pid !== options.notPid && (await unitMainPid(host)) === status.pid) {
+      return { pid: status.pid, socket: status.socket };
+    }
     if (now() >= deadline) throw new SetupError("health", `botlingd on ${host.alias} did not answer within ${Math.round(timeoutMs / 1000)} s after it was started.`);
     await sleep(HEALTH_INTERVAL_MS);
   }
@@ -374,6 +403,9 @@ export async function removeSatelliteInstall(loginHost: InstallHost, options: { 
   const host = posixShell(loginHost);
   const platform = await checkPlatform(host);
   const root = checkRoot(options.root ?? `${platform.home === "/" ? "" : platform.home}/.botling`);
+  // The folder's own entries are deleted by name pattern below; the home folder (or /) is never taken for it, so a
+  // wrong `root` cannot reach the user's files (review R08).
+  if (root === "/" || root === platform.home) throw new SetupError("remove", `Not a satellite data folder: ${oneLine(root)} is ${root === "/" ? "/" : "the home folder"}.`);
   const { file } = unitPaths(platform.home);
   const wait = options.lockWaitSec ?? 120;
   if (!Number.isInteger(wait) || wait < 0 || wait > 3600) throw new SetupError("remove", "The install lock wait must be 0–3600 s.");
@@ -390,7 +422,20 @@ systemctl --user reset-failed "$name" >/dev/null 2>&1 || true
 [ -d "$root" ] && [ ! -L "$root" ] && cd -- "$root" || exit 72
 exec 9>>install.lock || exit 72
 if [ "$wait" = 0 ]; then flock -n 9; else flock -w "$wait" 9; fi || { echo 'install lock busy' >&2; exit 75; }
-for f in app-* node-* .stage-* .current-*; do
+# Only names the installer makes: app-<64 hex>, node-v<x.y.z>, .stage-<mktemp>, .current-<pid> (review R08). Hex is
+# spelled out: a range like a-f may take in other letters in some locales.
+ours() {
+  case $1 in
+    app-*) h=\${1#app-}; [ \${#h} -eq 64 ] || return 1; case $h in *[!0123456789abcdef]*) return 1;; esac;;
+    node-v*) v=\${1#node-v}; case $v in ""|*[!0-9.]*) return 1;; esac;;
+    .stage-*) v=\${1#.stage-}; case $v in ""|*[!A-Za-z0-9]*) return 1;; esac;;
+    .current-*) v=\${1#.current-}; case $v in ""|*[!0-9]*) return 1;; esac;;
+    *) return 1;;
+  esac
+  return 0
+}
+for f in app-* node-v* .stage-* .current-*; do
+  ours "$f" || continue
   if [ -e "$f" ] || [ -L "$f" ]; then rm -rf -- "$f" || exit 72; fi
 done
 rm -f -- current satellite.json peer.token botlingd.token || exit 72

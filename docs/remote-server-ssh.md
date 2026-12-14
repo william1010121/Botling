@@ -111,7 +111,9 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    again (an existing folder given as its real path, compared with `realpath`, and not overlapping the data folder or
    `~/.ssh`, also through a symlinked `~/.ssh`) and records each folder's `root` (`dev`/`ino`, R17's `folderRoot`) from
    the satellite, never the one the primary sent. The display name is not written there: it lives in the primary's
-   registry (R04); the mode flag is the presence of `satellite.json`.
+   registry (R04); the mode flag is the presence of `satellite.json`. The primary checks the same shape first (strict
+   keys, `PeerFolders`: ids, 64 folders, `PEER_FOLDERS_BYTES` of UTF-8 JSON) and refuses with a `config` error before
+   anything is sent **(R08 review)**.
 5. **Service:** `botlingd service install` writes the **systemd user unit** (`desktop/src/server/service/systemd.ts`,
    `Restart=on-failure`). The unit's environment is `PATH` read once from `"$SHELL" -lc 'printf %s "$PATH"'` (quoted by
    `quoteSystemdEnv`) and nothing else from the SSH session; no `SSH_AUTH_SOCK`, no `DISPLAY`, no session variables
@@ -133,7 +135,9 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    restart; no answer, an error or anything but a count is unknown and keeps the old service (fail closed). An app
    folder besides `current` means a staged bundle not yet run, so a later setup run restarts it under the same rule.
    Health after a start or restart is `status --json` running and answering with a pid other than the old service's
-   (systemd starts the new process only after the old control group has exited). There is no automatic rollback when
+   that is also the unit's own `MainPID` (`systemctl --user show -p MainPID --value`), so a botlingd started some other
+   way for the same data folder does not pass **(R08 review)** (systemd starts the new process only after the old
+   control group has exited). There is no automatic rollback when
    health fails: `current` stays on the new bundle (its `--version` try-run passed), the previous folders are kept and
    setup fails with the reason; previous folders are deleted only after a healthy report.
 
@@ -142,7 +146,10 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    primary ends the satellite's pending and running tasks as `gone` with a report (CS-13). **(R08 decisions)** Nothing is
    deleted unless systemd reports the unit inactive after `disable --now`. Removed: the unit file, `app-*`, `current`,
    `node-*` (only this install uses it), `satellite.json`, `peer.token` and `botlingd.token`; kept: the rest of the data
-   folder (`server.db`), the engines' sign-ins and the user's folders.
+   folder (`server.db`), the engines' sign-ins and the user's folders. Only the names the installer makes are deleted
+   (`app-<64 hex>`, `node-v<x.y.z>`, `.stage-<mktemp>`, `.current-<pid>`), and the home folder or `/` given as the data
+   folder is refused, so a wrong data folder cannot reach the user's files **(R08 review)**. In `ExecStart` a `$` is
+   written `$$` (systemd expands `$NAME` there), and a control character in the data folder or Node path is refused.
 
 **(R19 decisions: Settings → Satellites)** The page shows only while `experimentalSatellites` is on (a switch on Settings →
 Developer). It starts setup with `satellites.setup { satelliteId }` (admin, plugin-locked like every `satellites.*`): a
