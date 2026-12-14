@@ -255,6 +255,9 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const code = (error as { code?: unknown })?.code;
     const message = oneLine(error instanceof Error ? error.message : String(error));
     this.end(att, { how: "error", finalText: null, error: `The satellite refused this run${typeof code === "string" ? ` (${oneLine(code, 64)})` : ""}: ${message}`, detail: "refused" });
+    // An answer this primary cannot read came after the satellite acted on the command: the run there may be under way
+    // although it ends here, so it is cancelled by key (owed until the satellite hears it), never left running unfollowed.
+    if (kind === "invalid") void this.sendCancel(att.satelliteId, att.key);
   }
 
   private async sendCancel(satelliteId: string, key: string): Promise<void> {
@@ -329,7 +332,13 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
         case "peer.note": {
           const body = PeerNoteBody.safeParse(entry.body);
           if (!body.success) break;
-          try { this.core?.notifyOwner(att.taskId, { kind: body.data.kind, message: body.data.message, files: body.data.files }); }
+          // Its files are paths on the satellite, not on this machine: named in the text with the place they are on, never
+          // handed on as files (the owner and the chat would take them for local ones). Listed first: a long message is cut.
+          const files = body.data.files.slice(0, NOTE_FILES_SHOWN).map((file) => oneLine(file, 1_000));
+          const more = body.data.files.length > files.length ? ` (and ${body.data.files.length - files.length} more)` : "";
+          const where = oneLine(this.places.get(att.taskId) ?? att.folder, 200);
+          const named = files.length ? `Files on ${where} (paths on that machine, not this one): ${files.join(", ")}${more}\n` : "";
+          try { this.core?.notifyOwner(att.taskId, { kind: body.data.kind, message: `${named}${body.data.message}`, files: [] }); }
           catch (error) { this.host.log(`satellite worker ${att.taskId}: note not delivered: ${oneLine((error as Error).message)}`); }
           break;
         }
@@ -388,6 +397,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   }
 }
 
+/** At most this many of a satellite note's file paths are named in its text. */
+const NOTE_FILES_SHOWN = 20;
 const GONE = "gone: this worker's satellite was removed from this app, so its run there is no longer followed.";
 const INTERRUPTED_THERE = "interrupted: the satellite's botlingd restarted while this run was under way; nothing was run again. Send a message to go on.";
 const LOST_THERE = "interrupted: the satellite no longer knows this run (its record there is gone); it was not started again.";
