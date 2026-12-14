@@ -1,0 +1,156 @@
+{
+ "cwd": ".",
+ "tests": [
+  "desktop/test/unit/satellite-pack.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "b-status-off",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "run.error || run.status !== 0 || valid.length !== 1 || good !== 1",
+   "replace": "run.error || valid.length !== 1 || good !== 1",
+   "why": "gpgv exit status must be 0"
+  },
+  {
+   "id": "b-many-ok",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "valid.length !== 1 ||",
+   "replace": "valid.length < 1 ||",
+   "why": "exactly one VALIDSIG"
+  },
+  {
+   "id": "b-goodsig-off",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": " || good !== 1)",
+   "replace": ")",
+   "why": "revoked/expired key refused (GOODSIG required)"
+  },
+  {
+   "id": "b-keyring-src",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "HEAD/gpg-only-active-keys/pubring.kbx\";",
+   "replace": "HEAD/gpg/pubring.kbx\";",
+   "why": "active releasers keyring only"
+  },
+  {
+   "id": "b-local-label",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "keyring ? \"local keyring\" :",
+   "replace": "false ? \"local keyring\" :",
+   "why": "local keyring named in the pin"
+  },
+  {
+   "id": "b-keyring-off",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "\"--keyring\", resolve(keyringFile), ",
+   "replace": "",
+   "why": "gpgv must use the release-keys keyring, not the default trustedkeys"
+  },
+  {
+   "id": "b-status-stdout",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "\"--status-fd\", \"1\", ",
+   "replace": "\"--status-fd\", \"2\", ",
+   "why": "VALIDSIG read from the status fd gpgv writes"
+  },
+  {
+   "id": "b-signed-asc",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "return { text: readFileSync(signed, \"utf8\")",
+   "replace": "return { text: readFileSync(ascFile, \"utf8\")",
+   "why": "text comes from gpgv --output, not the asc"
+  },
+  {
+   "id": "b-bump-asc",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "pinFromShasums(text, wanted)",
+   "replace": "pinFromShasums(readFileSync(asc, \"utf8\"), wanted)",
+   "why": "pin hashes only from the signed text"
+  },
+  {
+   "id": "b-write-early",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "const { text, key } = verify(asc, keyringFile, dir);",
+   "replace": "writeFileAtomic(pinFile, \"partial\\n\"); const { text, key } = verify(asc, keyringFile, dir);",
+   "why": "no pin write before verification"
+  },
+  {
+   "id": "b-major-off",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "Number(match[1]) !== NODE_MAJOR",
+   "replace": "false",
+   "why": "only Node 24"
+  },
+  {
+   "id": "b-dup-line",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "if (hits.length !== 1)",
+   "replace": "if (hits.length < 1)",
+   "why": "exactly one signed line per target"
+  },
+  {
+   "id": "b-line-anchor",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "/^([0-9a-f]{64}) {2}(\\S+)$/",
+   "replace": "/([0-9a-f]{64}) {2}(\\S+)$/",
+   "why": "hash line anchored"
+  },
+  {
+   "id": "b-version-anchor",
+   "file": "desktop/scripts/bump-node-pin.mjs",
+   "find": "const VERSION = /^v(\\d+)\\.\\d+\\.\\d+$/;",
+   "replace": "const VERSION = /^v(\\d+)\\.\\d+\\.\\d+/;",
+   "why": "exact version, no suffix"
+  },
+  {
+   "id": "p-follow-links",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "import { lstatSync, mkdirSync, readdirSync, readFileSync } from \"node:fs\";",
+   "replace": "import { statSync as lstatSync, mkdirSync, readdirSync, readFileSync } from \"node:fs\";",
+   "why": "links are refused, never followed"
+  },
+  {
+   "id": "p-special-ok",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "} else if (stat.isFile()) {",
+   "replace": "} else if (!stat.isDirectory()) {",
+   "why": "special files and links refused"
+  },
+  {
+   "id": "p-part-file-ok",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "if (!stat.isDirectory()) throw new Error(`pack-satellite: out/${part} is not a folder`);",
+   "replace": "",
+   "why": "each packed part is a folder"
+  },
+  {
+   "id": "p-unsorted",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));",
+   "replace": "return entries;",
+   "why": "tar order sorted (determinism)"
+  },
+  {
+   "id": "p-map-kept",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "path.endsWith(\".map\") || ",
+   "replace": "",
+   "why": "no .map in the bundle"
+  },
+  {
+   "id": "p-terminal-kept",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": " || (parts[0] === \"builtin-plugins\" && parts[1] === \"botling.terminal\")",
+   "replace": "",
+   "why": "no terminal plugin"
+  },
+  {
+   "id": "p-mode-exec",
+   "file": "desktop/scripts/pack-satellite.mjs",
+   "find": "stat.mode & 0o111 ? 0o755 : 0o644",
+   "replace": "0o644",
+   "why": "exec bit kept"
+  }
+ ]
+}
