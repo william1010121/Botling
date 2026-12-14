@@ -46,37 +46,48 @@ export function readPlace(value: unknown): Place | null {
 }
 
 /**
- * Reads the project's place once and writes `current()` after PLACE_SAVE_MS of quiet. Nothing is written before the
- * read has answered (or failed), so a default drawn meanwhile never overwrites the stored place; an unchanged place is
- * not written again. A failing storage keeps the place for this mount only.
+ * Reads the project's place once, then writes `current()` whenever it changes: a new ticket, view or reading mode at
+ * once (the frame can be unmounted with no warning: switching to the chat removes it, and its dispose never runs), a
+ * scroll after PLACE_SAVE_MS of quiet. A pending scroll is written when the page is hidden (`pagehide`, best effort) or
+ * the panel closes. Nothing is written before the read has answered (or failed), so a default drawn meanwhile never
+ * overwrites the stored place; an unchanged place is not written again. A failing storage keeps it for this mount only.
  */
 export function placeMemory(storage: Storage | undefined, botId: string, current: () => Place) {
   const key = PLACE_KEY + botId;
-  let known = false, closed = false, written = "", timer = 0;
+  let known = false, closed = false, written = "", last: Place | null = null, timer = 0;
   const read = Promise.resolve().then(() => storage?.get(key)).then(readPlace, () => null).then(place => {
     known = true;
-    if (place) written = JSON.stringify(place);
+    if (place) { written = JSON.stringify(place); last = place; }
     return place;
   });
   function save() {
+    clearTimeout(timer);
     timer = 0;
     const place = current(), text = JSON.stringify(place);
     if (text === written) return;
     written = text;
+    last = place;
     Promise.resolve().then(() => storage?.set(key, place)).catch(() => { /* kept for this mount only */ });
   }
+  /** A scroll waiting for quiet is written now. */
+  function flush() { if (timer) save(); }
+  addEventListener("pagehide", flush);
   return {
     /** The stored place, or null (none, not a place, or the storage failed). */
     read,
+    /** Something may have changed: the ticket, view or reading mode is written now, only the scroll waits. */
     remember() {
       if (!known || closed) return;
+      const place = current();
+      if (!last || place.id !== last.id || place.focus !== last.focus || place.reading !== last.reading) return save();
       clearTimeout(timer);
       timer = window.setTimeout(save, PLACE_SAVE_MS);
     },
     /** The panel closes: a pending write happens now, later ones not at all. */
     close() {
+      flush();
       closed = true;
-      if (timer) { clearTimeout(timer); save(); }
+      removeEventListener("pagehide", flush);
     },
   };
 }

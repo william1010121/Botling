@@ -272,7 +272,7 @@ export function activate(ccb: Ccb) {
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: TYPES[0], judgement: current()?.state === "待審視" };
-    // The fold and, per project, the last ticket, view, reading mode and scroll (memory.ts); a click made before an answer wins.
+    // The fold and, per project, the last ticket, view, reading mode and scroll (memory.ts); a click, or any press, key, wheel or draft, before an answer wins.
     const rails = foldMemory(ccb.storage, () => { if (!disposed) { collapsed = true; if (loaded) draw(); } });
     const fold = (next: boolean) => { rails.fold(next, collapsed !== next); collapsed = next; };
     const scroll = { top: 0, quote: 0 };
@@ -281,7 +281,7 @@ export function activate(ccb: Ccb) {
     const placeRead = place.read.then(stored => {
       saved = stored;
       if (disposed || !loaded) return;
-      if (!navigated && !busy && !drafts.has(null) && resume()) { draw(); restoreScroll(); void refresh(); }
+      if (!navigated && !busy && !drafts.size && resume()) { draw(); restoreScroll(); void refresh(); }
       else place.remember();
     });
     // The first draw of the list waits for both answers, at most RAIL_WAIT_MS; a later answer still folds the tree or opens the ticket.
@@ -324,20 +324,18 @@ export function activate(ccb: Ccb) {
 
     function choose(id: string | null, asList = false) {
       if (loaded) navigated = true;
-      scroll.top = scroll.quote = 0;
       menu.close();
       selected = id;
       listing = asList;
       reading = false;
       input.value = draft().text;
       status.textContent = "";
-      messages.scrollTop = question.scrollTop = 0;
+      messages.scrollTop = question.scrollTop = scroll.top = scroll.quote = 0;
     }
 
     /** Opens the stored place once: its ticket if it still exists, else that view's default. Returns whether one was stored. */
     function resume() {
-      const at = saved;
-      saved = null;
+      const at = saved; saved = null;
       if (!at) return false;
       focus = at.focus;
       if (at.id === null || !tickets.some(ticket => ticket.id === at.id)) choose(narrow || focus ? null : visible()[0]?.id ?? null, true);
@@ -539,8 +537,10 @@ export function activate(ccb: Ccb) {
     }
 
     function drawDetail(ticket: TicketRow) {
+      const unhidden = user.hidden && !reading; // leaving reading mode: the bubble was display:none, which drops its scroll
       user.hidden = reading;
       if (question.textContent !== ticket.text) question.textContent = ticket.text;
+      if (unhidden) question.scrollTop = scroll.quote;
       progress.replaceChildren(stateLabel(ticket.state, ticket.queued));
       if (ticket.queued) progress.append(el("span", "queued-state muted", " · " + ticket.state));
       const steps = button("", null, "steps");
@@ -761,6 +761,7 @@ export function activate(ccb: Ccb) {
       });
     }
 
+    for (const type of ["pointerdown", "keydown", "wheel"]) shell.addEventListener(type, () => { if (loaded) navigated = true; }, true);
     // Only a scroll the user makes moves the kept offsets: a hidden or redrawn panel reads 0 and must not store that.
     messages.onscroll = () => { scroll.top = messages.scrollTop; place.remember(); };
     question.onscroll = () => { scroll.quote = question.scrollTop; place.remember(); };

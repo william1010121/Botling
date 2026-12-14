@@ -306,7 +306,20 @@ it("keeps the folded tree when the view is switched in a narrow window and the w
   } finally { dispose(); }
 });
 
+type Panel = Awaited<ReturnType<typeof mountPanel>>;
 const scrollTo = (node: HTMLElement, top: number) => { node.scrollTop = top; node.dispatchEvent(new Event("scroll")); };
+
+/** Chromium's scrolling: an element inside `[hidden]` (display:none) has no scroll offset and drops one written to it. */
+function chromiumScroll() {
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+  const offsets = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get(this: Element) { return this.closest("[hidden]") ? 0 : offsets.get(this) ?? 0; },
+    set(this: Element, top: number) { if (!this.closest("[hidden]")) offsets.set(this, top); },
+  });
+  return () => Object.defineProperty(Element.prototype, "scrollTop", native);
+}
 
 it("brings back the last ticket, its reading mode and scroll per project, and falls back when it is gone", async () => {
   const kept = new Map<string, unknown>();
@@ -321,6 +334,7 @@ it("brings back the last ticket, its reading mode and scroll per project, and fa
     await vi.advanceTimersByTimeAsync(0);
     scrollTo(first.find(".user-bubble"), 30);
     first.click("展開閱讀報告");
+    await vi.advanceTimersByTimeAsync(0);
     // Scrolling writes once it settles, not on every scroll event.
     const before = sets(storage.set, "lastTicket:project").length;
     for (const top of [40, 80, 120]) scrollTo(first.find("#messages"), top);
@@ -330,6 +344,7 @@ it("brings back the last ticket, its reading mode and scroll per project, and fa
   document.body.replaceChildren();
 
   // Another tab, chat or an app restart: the same project opens on that ticket, in reading mode, at that scroll.
+  const restoreScrolling = chromiumScroll();
   const second = await mountPanel(rows, report, storage);
   try {
     expect(storage.get).toHaveBeenCalledWith("lastTicket:project");
@@ -338,10 +353,14 @@ it("brings back the last ticket, its reading mode and scroll per project, and fa
     expect(second.root.querySelector('[aria-label="回到工單"]')).not.toBeNull();
     expect(second.root.querySelector("iframe")?.srcdoc).toContain("Report");
     expect(second.find("#messages").scrollTop).toBe(120);
-    expect(second.find(".user-bubble").scrollTop).toBe(30);
+    // The question is hidden while reading, so its offset is written again when reading mode ends.
+    expect(second.find(".user-bubble").scrollTop).toBe(0);
     second.click("回到工單");
     expect(second.find(".list").textContent).toContain("T-02");
-  } finally { second.dispose(); }
+    expect(second.find(".user-bubble").scrollTop).toBe(30);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(storage.set).toHaveBeenLastCalledWith("lastTicket:project", { id: "T-02", focus: false, reading: false, top: 120, quote: 30 });
+  } finally { second.dispose(); restoreScrolling(); }
   document.body.replaceChildren();
 
   // Each project keeps its own place.
@@ -434,6 +453,63 @@ it("does not overwrite the stored place before it is read, follows a late answer
     expect(second.find(".meta .id").textContent).toBe("T-03");
     expect(sets(early.set, "lastTicket:project")).toEqual([{ ...place, id: "T-03" }]);
   } finally { second.dispose(); }
+  document.body.replaceChildren();
+
+  // Anything else the user does on the default ticket before a late answer wins too: a draft, a press, a key, a wheel.
+  const press = (panel: Panel, label: string) => {
+    panel.find('button[aria-label="' + label + '"]').dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    panel.click(label);
+  };
+  const acts: [string, (panel: Panel) => void][] = [
+    ["draft", panel => panel.type("draft")],
+    ["fold", panel => press(panel, "收合問題樹")],
+    ["key", panel => panel.input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))],
+    ["wheel", panel => panel.find("#messages").dispatchEvent(new Event("wheel"))],
+  ];
+  for (const [name, act] of acts) {
+    const slow = slowStorage();
+    const panel = await mountPanel(rows, undefined, slow);
+    try {
+      await vi.advanceTimersByTimeAsync(400);
+      act(panel);
+      slow.answer(place);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(panel.find(".meta .id").textContent, name).toBe("T-01");
+      if (name === "draft") expect(panel.input.value).toBe("draft");
+      if (name === "fold") expect(panel.find("nav").hidden).toBe(true);
+      expect(sets(slow.set, "lastTicket:project"), name).toEqual([{ ...place, id: "T-01" }]);
+    } finally { panel.dispose(); }
+    document.body.replaceChildren();
+  }
+});
+
+it("writes the ticket and reading mode at once and a waiting scroll when the page is hidden, without the panel's dispose", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01"), row("T-02", { reportPath: ".bot/tickets/T-02/report.html" })];
+  const report = (method: string) => method === "report" ? "<h1>Report</h1>" : null;
+  const first = await mountPanel(rows, report, storage);
+  // Switching to the chat removes the frame and its dispose never runs: nothing may wait for it.
+  let second: Panel | undefined;
+  try {
+    first.item("T-02", ".ticket-row");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: false, top: 0, quote: 0 });
+    first.click("展開閱讀報告");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: true, top: 0, quote: 0 });
+    scrollTo(first.find("#messages"), 70);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toMatchObject({ top: 0 });
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: true, top: 70, quote: 0 });
+    document.body.replaceChildren();
+    second = await mountPanel(rows, report, storage);
+    expect(second.find(".meta .id").textContent).toBe("T-02");
+    expect(second.root.querySelector('[aria-label="回到工單"]')).not.toBeNull();
+    expect(second.find("#messages").scrollTop).toBe(70);
+  } finally { first.dispose(); second?.dispose(); }
 });
 
 it("shows even exact engine names as worker text when assignments lack an engine field", async () => {
