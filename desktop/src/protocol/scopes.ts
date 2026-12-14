@@ -10,6 +10,8 @@
 // - `server` (M5-01, the call-in commands): only a valid server origin may send it, never a device or the local window.
 // - `peer` (design P): what a primary asks a satellite. Only a peer session may send it (roles.ts `peerRefusal`), a peer
 //   session sends nothing else, and no plugin may be granted one (`CommandTypeEnum` leaves them out).
+// - `satellites.*` (design P, R04) are `admin`, and no plugin may be granted or send one either (`CommandTypeEnum` leaves
+//   them out; `grantAllows` refuses them): only the user in this window adds satellites and their allowed folders.
 //
 // `Record<CommandType, …>` makes a new contract command a type error here until it is classified (as M1's
 // COMMAND_ROUTES). The owner enforces the scope; the accepting server checks too (§11.7).
@@ -139,6 +141,12 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "skills.apply": admin,
   "externalMcp.view": admin,
   "externalMcp.setBot": admin,
+  // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
+  "satellites.list": admin,
+  "satellites.add": admin,
+  "satellites.rename": admin,
+  "satellites.setFolders": admin,
+  "satellites.remove": admin,
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).
@@ -196,6 +204,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
  */
 export const MACHINE_SETTINGS: ReadonlySet<SettingsChange["key"]> = new Set<SettingsChange["key"]>([
   "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject", "resultPublishing",
+  // Lets bots hand work to the user's other machines (design P): only this machine's own window turns it on.
+  "experimentalSatellites",
 ]);
 
 /** The scope this command needs (a machine-security `settings.set` needs `machine`). */

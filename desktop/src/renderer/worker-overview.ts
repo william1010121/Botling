@@ -63,9 +63,11 @@ export function overviewSections(workers: readonly OverviewWorker[]): { active: 
 
 const WORDS = {
   en: {
-    title: "Worker overview", all: "All workers", noJob: "Other workers", scope: "Show", states: { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" } as Record<RailWorkerState, string>,
+    title: "Worker overview", all: "All workers", noJob: "Other workers", scope: "Show",
+    states: { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" } as Record<RailWorkerState, string>,
     task: "Task", dismiss: "Move to Finished", jump: "Jump to the newest step", earlier: (n: number) => `${n} earlier steps`,
-    columns: "Panes per row", perRow: (n: number) => `${n} per row`, steps: "Steps", result: "Handed back", unavailable: "Could not load worker", noSteps: "No steps yet", loading: "Loading…", openChat: "Open in the chat view", finished: "Finished",
+    columns: "Panes per row", perRow: (n: number) => `${n} per row`, steps: "Steps", result: "Handed back", unavailable: "Could not load worker",
+    noSteps: "No steps yet", loading: "Loading…", openChat: "Open in the chat view", finished: "Finished",
     emptyHint: (name: string) => `When ${name} hands work to a worker, it shows up here.`,
     back: "Back to chat",
   },

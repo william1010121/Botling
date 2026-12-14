@@ -52,6 +52,14 @@ export function codexWorkerDefaults(value: unknown): { model: string | null; eff
   return { model: text(raw.model), effort: oneOf(EFFORTS, raw.effort), fast: typeof raw.fast === "boolean" ? raw.fast : null };
 }
 
+/**
+ * The experimental SSH satellites switch (design P, card R04): on only for a literal `true` in settings.json; a missing,
+ * damaged or unreadable file (readSettings gives `{}`) or any other value is off.
+ */
+export function satellitesSwitchOn(raw: RawSettings): boolean {
+  return Object.hasOwn(raw, "experimentalSatellites") && raw.experimentalSatellites === true;
+}
+
 /** What the Settings page shows (every value with its default filled in). */
 export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES)[number] = "en"): SettingsView {
   const routes = WorkerRoutes.safeParse(raw.workerRoutes);
@@ -92,6 +100,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     idleBots: [...new Set(readSettingsList(raw.idleBots).filter((id) => /^[0-9A-Fa-f-]{36}$/.test(id)).map((id) => id.toUpperCase()))].slice(0, 200),
     pinnedSubBots: [...new Set(readSettingsList(raw.pinnedSubBots).filter((id) => /^[0-9A-Fa-f-]{36}$/.test(id)).map((id) => id.toUpperCase()))].slice(0, 200),
     developerMode: bool(raw.developerMode, false),
+    ...(satellitesSwitchOn(raw) ? { experimentalSatellites: true } : {}),
     developerProject: typeof raw.developerProjectID === "string" && /^[0-9A-Fa-f-]{36}$/.test(raw.developerProjectID) ? raw.developerProjectID.toUpperCase() : null,
     updateCheck: bool(raw.updateCheckEnabled, true),
     shortcuts: normalizeOverrides(raw.shortcutBindings),
@@ -216,6 +225,7 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     // 1.x keeps the project when developer mode goes off (`setDeveloperMode(_:project:)`).
     case "developerMode": set("developerMode", change.value); break;
     case "updateCheck": set("updateCheckEnabled", change.value); break;
+    case "experimentalSatellites": set("experimentalSatellites", change.value ? true : null); break;
     case "botColors": set("botColors", botColors(change.value)); break;
     case "shortcuts": { const kept = normalizeOverrides(change.value); set("shortcutBindings", Object.keys(kept).length ? kept : null); break; }
     case "mainTab": {

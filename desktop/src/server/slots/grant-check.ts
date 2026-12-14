@@ -92,6 +92,9 @@ export function grantTierOf(row: PluginRow): "none" | Tier {
  */
 export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serverName: string, installed: readonly string[] = []): GrantDecision {
   if (cmd.type.startsWith("workflow.")) return { ok: false, detail: "Workflow controls belong to the local user." };
+  // Design P (R04): which machines run the user's work, and in which folders, is the user's own setup in this machine's
+  // window. No plugin (installed, built-in, whatever its manifest or record lists) sends a `satellites.*` command.
+  if (cmd.type.startsWith("satellites.")) return { ok: false, detail: "Satellites are set up only by the user in this machine's window." };
   // D54: a plugin is never given the power to grant, whatever a stored grant says.
   if (cmd.type === "plugin.grant") return { ok: false, detail: "plugin.grant cannot be sent by a plugin" };
   if (!row || !pluginApproved(row)) return { ok: false, detail: `plugin ${via.plugin} is not installed on ${serverName}` };
