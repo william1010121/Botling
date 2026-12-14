@@ -66,7 +66,8 @@ export type CodexOutput =
   | { kind: "close" }
   | { kind: "componentEditor"; action: ComponentEditorAction }
   | { kind: "recoverEditor"; task:string; run:number; session:string; checkpoint:string }
-  | { kind: "failed"; message: string }
+  /** `resumeRefused`: Codex refused the restart's strict `thread/resume` (an error, or another thread); not a crash or a start failure. */
+  | { kind: "failed"; message: string; resumeRefused?: true }
   /** A browser tool call (any thread of this session): the head answers `rpcId` once main has. */
   | { kind: "browser"; rpcId: unknown; tool: BotToolName; args: Record<string, unknown>; worker?: boolean };
 

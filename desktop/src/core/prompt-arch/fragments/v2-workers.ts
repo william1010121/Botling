@@ -65,7 +65,7 @@ function execWorkerBotFacts(ctx: PromptContext): string {
     `Coordinator: ${profile.name}`,
     `Working folder: ${tree ?? profile.folder}${tree ? ` (${worktreeWorkerLine(profile.folder)})` : ""}`,
     ...(!ctx.flags.workflow ? [
-      `Memory: ${paths.memory} (read-only unless assigned)`,
+      `Memory: ${paths.memory}`,
       `Archive: ${paths.archive} (read-only)`,
     ] : []),
     `Artifacts folder: ${paths.artifacts}`,

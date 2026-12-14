@@ -364,6 +364,7 @@
    "loading": "Loading",
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
+   "noEffort": "This model has no effort setting; the engine ignores it.",
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -601,6 +602,7 @@
    "loading": "載入中",
    "loadingModels": "正在向引擎載入模型…",
    "noCatalog": "尚未載入模型。",
+   "noEffort": "此模型沒有思考強度設定，引擎會略過它。",
    "noModels": "引擎未傳回模型",
    "modelSource": [
     [
@@ -838,6 +840,7 @@
    "loading": "Loading",
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
+   "noEffort": "This model has no effort setting; the engine ignores it.",
    "noModels": "No models returned",
    "modelSource": [
     [
@@ -1075,6 +1078,7 @@
    "loading": "Loading",
    "loadingModels": "Loading models from the engine…",
    "noCatalog": "Models have not been loaded.",
+   "noEffort": "This model has no effort setting; the engine ignores it.",
    "noModels": "No models returned",
    "modelSource": [
     [

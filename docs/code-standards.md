@@ -1,11 +1,14 @@
 # Code standards
 
-Read this before you write or review code. It has four parts:
+Handoffs paste [`standards-summary.md`](standards-summary.md) (every hard rule in one line and the short checklist,
+about 1.3k tokens), not this file. Read the full text here only for the rules whose tags match your card's area.
+This file has four parts:
 
-1. **Hard rules.** Breaking one is FIX FIRST in review, with no exceptions.
-2. **Common-mistakes checklist.** Every implementer and reviewer handoff includes it word for word, and every
-   implementation note answers each item in a "Standards check" section (done / not applicable). Review files say
-   "Standards: checked" or "Standards: broken (<items>)".
+1. **Hard rules.** Breaking one is FIX FIRST in review, with no exceptions. Each says how it is held: a script, or a
+   reviewer (table "Hard rules and the checks that hold them").
+2. **Common-mistakes checklist.** The full reference text; the short version is in `standards-summary.md`. Every
+   implementation note answers each item of the short version in a "Standards check" section (done / not
+   applicable). Review files say "Standards: checked" or "Standards: broken (<items>)".
 3. **Mechanical checks.** The rules a script enforces (`npm run lint`, `npm run lint:report`), with the baseline rule.
 4. **Structure rules and the four report fields.** S1–S10 and the Reuse / Adds-Removes / Exit / Docs fields every
    report carries.
@@ -19,8 +22,14 @@ Where these come from: [`LESSONS.md`](LESSONS.md), the nightly mistake book ([`l
 ## Hard rules
 
 Rules arrive here only by promotion: a lesson in `LESSONS.md` seen on 3 different days becomes a
-`CS-nn` rule, and a second worker checks every promotion before it lands. Only the owner (or the coordinator bot on
-the owner's word) removes a rule.
+`CS-nn` rule when it comes with a mechanical check or a stated reason why none is possible, and a second worker
+checks every promotion before it lands. Two weeks after promotion the retro re-evaluates the rule with the
+before/after share method and proposes to retire one that shows no effect ([`lessons-retro.md`](lessons-retro.md) §5).
+Only the owner (or the coordinator bot on the owner's word) removes a rule.
+
+Ids are never renumbered or reused. A merged, demoted or retired id keeps a one-line tombstone heading,
+`## CS-nn · → <survivor>: <what happened, date>`. Every live rule has a line in `standards-summary.md` (the
+`standards-docs` lint rule checks both).
 
 ## CS-01 · Look up a key that comes from data with `Object.hasOwn` (or a `Map`) before `obj[key]`   (from L-003, promoted 2026-11-18)
 Why: `constructor`, `__proto__` and `toString` pass id patterns and resolve to built-ins: a prototype-key `via.codeHash` wedged the queue (2026-11-15), `grants[codeHash]` from a stored row needed `Object.hasOwn` (2026-11-16), and `claudeHint` returned the `Object` function for a model id `constructor` (2026-11-17).
@@ -30,42 +39,43 @@ Check: A reviewer greps the diff for `[` lookups on data-keyed objects; a test p
 Why: A check only at the start let later changes through: a crash restart ran code edited after the grant, a revoked module kept running (2026-11-15); a plugin removed during a download was still installed, a revoked row was revived, a bundle id was not rechecked on the press, and a cancel/send race kept `stopped` in the file (2026-11-16); a switch read once at send still moved a line after it was turned off (2026-11-17).
 Check: The reviewer lists each `await` in the changed code that follows such a check and reads whether the check is repeated after it; a test changes the state during the `await` (a revoke, a switch off, a removal) and expects a refusal.
 
-## CS-03 · Every boundary guard a change adds has a test that fails when the guard is removed; mutation checks run ONLY on boundary changes, where a surviving mutant is FIX FIRST   (from L-010, promoted 2026-11-18; scoped 2026-11-26)
-Scope: Mutation checks (`desktop/scripts/mutation/run.mjs` / manual mutant probes) are REQUIRED **only** when a diff modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol boundaries**. General UI, CSS, copy/prompts, layout, docs, and non-security plugin changes are **exempt** from mutation checks (targeted unit/behavioral tests suffice).
-Why: Mutation batches found real unprotected guards at security and protocol boundaries, while running mutation batches on routine UI/CSS/prompt/plugin edits consumed ~30% of test and queue time without commensurate safety value.
-Check: For boundary changes, the reviewer runs the one-connection batch (L-010); every survivor on a boundary guard is either killed by a probe in the fix round or named an equivalent mutant in the review with the reason. For exempt changes, mark CS-03 / mutation check `n/a (non-boundary)`.
+## CS-03 · A boundary diff merges only with a mutation log from `desktop/scripts/mutation/run.mjs` whose baseline passed and in which every mutant was killed   (from L-010, promoted 2026-11-18; scoped 2026-11-26; CS-09 merged in and held by a script 2026-12-15)
+Scope: a diff that modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol** code. General UI, CSS, copy/prompts, layout, docs and non-security plugin changes are exempt (targeted unit and behavior tests suffice). `npm run lint:premerge` names the boundary files it sees; a reviewer who judges a hit not to be a boundary passes `--waive mutation=<reason>`, and the reason is in the review.
+Why: as a written rule it held nothing. Mutation batches found real unprotected guards at boundaries, but after promotion the same finding came back on 19 of 27 days (70 evidence lines, one per survivor), and the review's FIX FIRST verdicts filled with "add a test" rounds. A batch was also judged against a failing baseline or a stale `out/` (the former CS-09, L-017). The harness now enforces the baseline and the rebuild, and the merge waits for a clean log.
+Check: the reviewer writes the mutants for the guards the diff adds and runs `run.mjs` on the test host in the review's one connection; the fix round re-runs the survivors with `--only-survivors`. An equivalent mutant is taken out of the batch file and named in the review with the reason. Before the merge, `cd desktop && npm run lint:premerge -- --gate --mutation-log <result dir or log> …` must show CS-03 `ok` (baseline passed; 0 survived, 0 invalid, 0 not evaluated after the last re-run; each log's commit, which `run.mjs` records, is in the branch, and no branch commit after the last run changed a boundary file). Survivors are recorded in the log and the review only, never as LESSONS evidence. Implementers write the tests and do not run the batch.
 
-## CS-04 · A change that moves or splits a source file, re-records a golden or shared fixture, or changes an id format or a count (and a fix for a test such a change broke) searches every test that reads that file, fixture or value and fixes them in the same commit   (from L-011, promoted 2026-11-18)
-Why: main went red after M7-S30b moved a line out of the file a test's allowlist named, and four more tests read the old file after the splits (2026-11-16); the re-recorded `plugins-list` golden broke `renderer-plugin-feed` and `m7-surfaces-2x` and the same fixture was fixed in three more commits (2026-11-17); the minted-id change of 2026-11-15 broke five tests after the first fix repaired two.
-Check: The reviewer runs `grep` for the moved path, the fixture name or the changed value across all test files (`desktop/test`, `desktop/builtin-plugins/*/test`, `Web`), and every hit is in the diff or named as unaffected. Prefer semantic assertions over brittle source-text, line-count, or byte-hash snapshots when adding or updating tests.
+## CS-04 · Before merging, run the related tests on the merged result (main merged into the branch); a cause that breaks one test is fixed in every test it breaks, in the same commit   (from L-011, promoted 2026-11-18; rewritten 2026-12-15 with L-038 folded in; held by a script 2026-12-15)
+Why: branches green alone broke together, and expectations that live in other tests (a moved file a test reads, a re-recorded golden, a plugin or declaration list, a minted id format, a count) were first found by the final confirmation on main: 45 evidence lines on 25 days, bad merges every week (9, 5, 5, 11, 2), and the written rule did not lower them. L-038 (a new plugin declaration missing from the request table test and two DOM goldens, 2026-12-12 and 2026-12-15) is the same mistake.
+Check: merge main into the branch, then run the related tests of both sides once on that commit (inside the step's `remote-test.sh` budget). Before the merge, `cd desktop && npm run lint:premerge -- --gate --tested <remote-test log> …` must show CS-04 `merged ok` and `tested ok`: the log passed, ran tests, its commit contains main, and no code changed after it. A test file that already fails on main is left out of that run and named in the review with the main log that shows it red (the gate takes only a PASS). When a test breaks for a cause, `grep` the moved path, fixture name or changed value across `desktop/test`, `desktop/builtin-plugins/*/test` and `Web`, and fix every hit in the same commit. Prefer semantic assertions over source-text, line-count or byte-hash snapshots (`test-hygiene` flags a unit test that reads a `src/` file).
 
-## CS-06 · Before merging non-trivial TypeScript signature, export, interface, union, or nullable changes, run `desktop/scripts/remote-test.sh <sha> --typecheck-only` once on the Linux host (never local `tsc` on the Mac); a test for an untyped module uses `// @ts-expect-error`   (from L-022, promoted 2026-11-18; pre-merge gate restored 2026-11-26)
+## CS-05 · → L-012: never landed (proposed 2026-11-18, reverted at its review `5655b0cc4`; L-012 is folded into CS-03 since 2026-12-15)
+
+## CS-06 · Before merging non-trivial TypeScript signature, export, interface, union, or nullable changes, run `desktop/scripts/remote-test.sh <sha> --typecheck-only` once on the Linux host (never local `tsc` on the Mac); a test for an untyped module uses `// @ts-expect-error`   (from L-022, promoted 2026-11-18; owned by the pre-merge gate, held by a script 2026-11-26; `lint:premerge` checks its log since 2026-12-15)
+Owner: the mechanical `--typecheck-only` gate, not the reviewer's reading. It is the one rule with a measured drop (type errors found after a merge: 9 a week before 2026-11-23, 0.9 a week after), and the drop came from the gate. `npm run lint:premerge` lists the TypeScript contract lines of the diff and, with `--typecheck <log>`, checks the run passed on this code.
 Why: Deferring `tsc` entirely until post-merge confirmation and relying on manual `where.mjs` eyeballing let type errors reach `main` on 7 separate days (missing imports, missing union values like `TraceData.by`, nullable ids, untyped DOM queries, strict test typing), each requiring a post-merge fix commit.
 Check: Keep `tsc` off the Mac. For any branch that changes non-trivial TypeScript signatures, exports, shared types/interfaces, or unions/nullables (including in tests), run `desktop/scripts/remote-test.sh <sha> --typecheck-only` once before merge (short-queue slot, warm incremental `.cache/tsc`) and cite the passing run in the handoff; pure docs/CSS/copy changes mark CS-06 `n/a`. The single post-merge final confirmation (`remote-test.sh <sha> --typecheck <all related test files>`) still verifies the merged tree once before building.
 
-## CS-08 · A test that waits on a timer, a process or a log waits for the event it needs (a gate file, the log line itself), never a fixed delay, a count, or a marker that comes before the event, and asserts the promised result, not a side effect that appears at a varying time   (from L-014, proposed 2026-11-22)
+## CS-07 · → L-013: never landed (proposed 2026-11-20, reverted at its review `d9ea7720c`)
+
+## CS-08 · A test that waits on a timer, a process or a log waits for the event it needs (a gate file, the log line itself), never a fixed delay, a count, or a marker that comes before the event, and asserts the promised result, not a side effect that appears at a varying time   (from L-014, promoted 2026-11-22; heading said "proposed" until 2026-12-15)
 Why: the two-server test failed in 2 of 16 runs on a wrong side-effect assertion (2026-11-15); CI flakes came from a fake task that ended after 0.6 s, and a count taken once instead of waiting for the log line (2026-11-19); the botlingd prune test waited for a marker that comes before the pruned line (2026-11-21).
 Check: The reviewer reads every wait in the new test and names the event it waits for; a test that starts servers, waits on timers or races processes is looped 10 times inside one `remote-test.sh` run (on the host), not as 10 runs.
 
-## CS-09 · When a batched mutation check is run (boundary changes under CS-03), it starts from a passing no-mutant baseline (a failing baseline voids the batch), and rebuilds `out/` after applying each mutant before tests that read the built core   (from L-017, proposed 2026-11-22)
-Why: a batch of 27 checks reported all caught while its baseline already failed (2026-11-18); mutants judged without a rebuild of `out/` looked like survivors (2026-11-16); the compact chrome batch's copy had no built core `out/`, so its baseline failed (2026-11-21).
-Check: The review's batch script runs the selected tests once with no mutant first and stops when that fails; the reviewer reads the baseline line of the result, and a mutant whose only killer reads `out/` is reported "not evaluated" unless `npm run build` ran after applying it.
+## CS-09 · → CS-03: merged 2026-12-15 (was: a mutation batch starts from a passing baseline and rebuilds `out/` around each mutant; `run.mjs` enforces both)
 
-## CS-10 · Exercise the largest schema-valid payload at a frame boundary   (from L-005, proposed 2026-11-27)
+## CS-10 · Exercise the largest schema-valid payload at a frame boundary   (from L-005, promoted 2026-11-27; heading said "proposed" until 2026-12-15)
 Why: A legal call-in exceeded its frame and the chunk test used only four payload bytes (2026-11-15). A full-size feedback image blocked a queue (2026-11-18). The chat.send test exceeded the schema's character cap before reaching frame validation (2026-11-27).
 Check: For a changed framed payload limit, construct an input at the schema maximum, including expansion from escaping or encoding where applicable. Show that it passes schema validation and reaches the frame check, then assert the intended send, split or refusal.
 
-## CS-11 · Replaying the same logical action produces its effect at most once   (from L-007, proposed 2026-11-27)
+## CS-11 · Replaying the same logical action produces its effect at most once   (from L-007, promoted 2026-11-27; heading said "proposed" until 2026-12-15)
 Why: A duplicate slot reply notified its caller twice (2026-11-15). Reopening a grant dialog sent the same Allow twice (2026-11-16). A consumed lifecycle UUID could enter the command queue on replay (2026-11-26).
 Check: Exercise the changed handler twice with the same logical action, including across reopen or command advancement when that is a supported replay path. Count the resulting sends, notifications or queued commands.
 
-## CS-12 · Refuse a protected operation when an input needed to authorize or confirm it is missing or invalid   (from L-009, proposed 2026-11-27)
+## CS-12 · Refuse a protected operation when an input needed to authorize or confirm it is missing or invalid   (from L-009, promoted 2026-11-27; heading said "proposed" until 2026-12-15)
 Why: A missing data-directory argument silently bypassed a path check (2026-11-15). A local command with the wrong origin bypassed its machine-only refusal (2026-11-16). Fresh-session setup allowed dispatch before native session identity was confirmed (2026-11-25).
 Check: For a changed authorization or confirmation input, pass a missing or invalid value through the action entry point and assert the operation is refused. Supply the valid input through the same entry point and assert the authorized operation runs.
 
-## CS-13 · When a worker turn or command ends with report delivery pending, test how delivery or failure is resolved   (from L-031, proposed 2026-11-27)
-Why: A failed or retried wake turn lost a held report (2026-11-18). A background command ended the worker turn before its report could be delivered (2026-11-22). A native command could complete without a terminal report (2026-11-26).
-Check: End the turn or command while delivery is pending, including before a report exists when that path is supported. Verify the specified delivery, recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
+## CS-13 · → L-031 (advice): demoted 2026-12-15 (was: test how pending report delivery ends; its share of the evidence rose 3.8× after promotion, so the rule added FIX FIRST rounds without fewer mistakes)
 
 ## CS-14 · Text that a handler, mover or reset takes off one surface is kept where the user can still see it   (from L-019, promoted 2026-12-04)
 Why: A `<pin-say>` answer vanished with no open question (2026-11-17). A held worker report was lost to a failed or retried wake turn (2026-11-18). A finished workflow's summary lived only on a card that reopening reset (2026-12-04).
@@ -95,6 +105,8 @@ Check: For a change of this kind the reviewer reads the note for the list of wha
 Why: The updater's first fix did not reopen the old app after a failed install and dropped two forced-close steps (2026-12-10); the worker report digest rewrite lost the check that refuses to write when a bot's chat file cannot be read (2026-12-12); the rewritten default worker tool description lost the sentence that limits a bot to its engine's models (2026-12-15).
 Check: For a change of this kind the reviewer diffs the removed lines of the old flow, lists each guard and clean-up step in them (and, in a prompt or tool description, each sentence that limits what the model may do or choose), and finds either the line that now holds it or a sentence in the note that drops it on purpose. A test fails when a moved guard is taken out (CS-03 applies where it is a boundary guard).
 
+## CS-21 · → L-036: never landed (proposed 2026-12-15, reverted at its review `2432e5f99`)
+
 Format of a rule:
 
 ```markdown
@@ -103,10 +115,14 @@ Why: what broke when it was not followed (with the lesson's evidence dates).
 Check: how a reviewer or a test verifies it (the helper to use, the test to write).
 ```
 
+A promoted rule also gets a row in "Hard rules and the checks that hold them" (its check, or `[review]` with the
+reason no script can hold it, and its re-evaluation date) and a line in `standards-summary.md`.
+
 ## Common-mistakes checklist
 
-Paste this block into every implementer and reviewer handoff. It collects the mistakes that keep coming back in
-reviews; the lesson ids point at the evidence in `LESSONS.md`.
+The full reference text. Handoffs paste the short version in `standards-summary.md` instead. It collects the
+mistakes that keep coming back in reviews; the lesson ids point at the rules in `LESSONS.md` (evidence in
+`lessons-evidence.md`).
 
 ```text
 Before you say "done" (mistakes found in reviews since 2026-11-15; answer each in your note's
@@ -138,28 +154,31 @@ Before you say "done" (mistakes found in reviews since 2026-11-15; answer each i
    (L-008, CS-02)
 10. Fail closed: a check that throws, a null / unknown / missing value, missing config, a timeout
     or a failed send refuses; never 500, "allowed" or a skipped check. (L-009)
-11. Tests: every boundary guard has a test that fails when it is removed; the implementing worker
-    only writes the tests and runs the related test files, it does NOT run a mutation check. At
-    review, a single-connection mutation batch runs ONLY when the diff touches security,
-    authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or
-    network/RPC protocol boundaries (general UI, CSS, copy/prompts, layout, docs, and non-security
-    plugin changes are exempt; see CS-03 / L-010); each fix commit brings its own probe test; timing
-    or two-process tests repeat their 10 runs inside one remote-test run (loop on the host), not as
-    10 runs; packaged-only branches get a test that simulates packaged mode. (L-010, L-012, L-013, L-014)
+11. Tests: every guard has a test that fails when it is removed; the implementing worker only
+    writes the tests and runs the related test files, it does NOT run a mutation check. A boundary
+    diff (security, authorization/permissions, file-write/symlink/path-containment,
+    persistence/data-integrity, network/RPC protocol) merges only with a clean `run.mjs` log that
+    the reviewer produces in the review's one connection (CS-03; `npm run lint:premerge` says
+    whether the diff is one); timing or two-process tests repeat their 10 runs inside one
+    remote-test run (loop on the host), not as 10 runs; packaged-only branches get a test that
+    simulates packaged mode. (L-010, L-013, L-014)
 12. Before review / merge: merge your base (main or the open batch) so the review sees the merged
-    tree; run the related tests of both sides once inside your budget of at most 2 remote-test runs
-    (no `--typecheck`). For non-trivial TypeScript signature/interface/export/type changes, also run
-    `desktop/scripts/remote-test.sh <sha> --typecheck-only` once before merge (never local `tsc` on
-    the Mac; CS-06 / L-022). When a test breaks for a cause, fix every test with that cause. Over
-    the budget: stop and report. (L-011, L-022)
+    tree; run the related tests of both sides once on that merged commit inside your budget of at
+    most 2 remote-test runs (no `--typecheck`). For non-trivial TypeScript
+    signature/interface/export/type changes, also run `desktop/scripts/remote-test.sh <sha>
+    --typecheck-only` once before merge (never local `tsc` on the Mac). When a test breaks for a
+    cause, fix every test with that cause. `npm run lint:premerge -- --gate` with the logs checks
+    all of this before the merge (CS-04, CS-06). Over the budget: stop and report. (L-011, L-022)
 13. Test budget: at most 1–2 `remote-test.sh` runs per step (implementing 2, review 1, fix 1,
     re-review 0), only related test files, no `--typecheck` on routine test runs (plus 1 pre-merge
     `--typecheck-only` for non-trivial TS type/signature changes); one full `--typecheck` confirmation
     after the merge into main, then build. Never rerun to be sure. (AGENTS.md "Test budget")
 ```
 
-Hand-offs also paste every hard rule above and the one-line rules of the lessons whose tags match the
-card (`fs`, `wire`, `ui`, `grant`, `import`, `test`, `merge`, `secret`, `build`).
+Hand-offs paste `docs/standards-summary.md` word for word (it replaces pasting this checklist, every hard rule and
+the tag-matched lesson rules, about 6k tokens, with about 1.3k). A worker reads the full text of a hard rule above,
+and the lessons in `LESSONS.md`, only for the tags that match its card (`fs`, `wire`, `ui`, `grant`, `import`,
+`test`, `merge`, `secret`, `build`, `web`, `components`).
 
 ## Mechanical checks
 
@@ -191,6 +210,7 @@ What each rule enforces (`desktop/scripts/lint/rules/`):
 | Wiring rules: `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files`, `bot-set-accessor` | Each guards wiring that tests used to read as source text (T2a/T2b): a precise text match on comment-stripped source, keyed by check name, failing at once (no baseline); see `desktop/scripts/lint/README.md` for each check. |
 | `migrations` | The migration ledger `docs/migrations.md` / `scripts/lint/migrations.json`: an old form's count only goes down, a closed form stays gone, one unfinished migration per concept, owners named. |
 | `lint:report` | Not a baseline rule: `npm run lint:report -- <file>` (`scripts/lint/check-report.mjs`) checks a worker report or progress file for the four fields (Reuse, Adds / Removes, Exit, Docs), S1–S10 answers, a card id on every temporary item and before → after numbers in Exit. Exits 1, one line per problem. |
+| `standards-docs` | Every live `CS-nn` heading here has a `- **CS-nn**` line in `docs/standards-summary.md` and no tombstoned id has one; the summary stays at most 8,000 bytes (about 2k tokens); `docs/LESSONS.md` holds no evidence line (they go in `docs/lessons-evidence.md`) and every lesson heading in it has the same heading in the archive. Fails at once (no baseline). |
 | `doc-claims` | Every list item or table row between `<!-- rules -->` and `<!-- /rules -->` in `docs/engine-contract.md`, `docs/plugin-tiers.md` and this file carries `[check: <rule id or test file>]`, `[review]` or `[aspiration]`; a `[check: …]` must name a rule in `rules/` or a tracked test file; a backticked repo path must exist. `node scripts/lint/rules/doc-claims.mjs` prints "rules with a check / all rules". |
 
 Baseline rule: **baseline numbers only go down.** After your work lowers a count, run `npm run lint:update` and commit
@@ -199,8 +219,16 @@ coordinator's word, quoted in the commit message. Prefer fixing the code; for a 
 replaced, write the `// CS-08:` comment instead of raising the count. Counts are a text scan: a match inside a comment or
 a string counts too.
 
-Mutation checks (CS-03 / CS-09) have a fixed harness: `desktop/scripts/mutation/run.mjs` (see its README), for boundary
+Mutation checks (CS-03) have a fixed harness: `desktop/scripts/mutation/run.mjs` (see its README), for boundary
 diffs only.
+
+Pre-merge evidence (not a baseline rule; reads git, runs nothing): `cd desktop && npm run lint:premerge` prints what the
+branch needs against `main` (CS-04 merged tree and a test run on it, CS-06 `--typecheck-only` for TypeScript contract
+lines, CS-03 a mutation log for boundary files, and the awaits added in authority code for the CS-02 reader). With
+`--tested <log>`, `--typecheck <log>` and `--mutation-log <dir|file>` (remote-test logs from `.bot/remote-test-logs/`,
+`run.mjs` output) it checks the evidence; `--gate` also fails while a needed piece is missing; `--waive <check>=<reason>`
+records a reviewer's reason a needed check does not apply. Script `desktop/scripts/premerge-check.mjs`, tests
+`desktop/test/unit/premerge-check.test.ts`.
 
 ## Structure rules and the four report fields
 
@@ -296,23 +324,27 @@ Prose says what a rule means; this table says how it is held today. Advice-only 
 never fails, so it is not counted as a check.
 
 <!-- rules -->
-| Rule | Held by | Tag |
-|---|---|---|
-| CS-01 `Object.hasOwn` before `obj[key]` | reviewer greps the diff; `hasown-hint` only advises | [review] |
-| CS-02 re-check authority after every `await` | reviewer lists the awaits | [review] |
-| CS-03 a boundary guard has a test that fails without it | review-time mutation batch on boundary diffs | [review] |
-| CS-04 moving a file or fixture: fix every test that reads it | `test-hygiene` flags `readFileSync` of a `src/` path in unit tests | [check: test-hygiene] |
-| CS-06 typecheck only on the Linux host | reviewer reads the report | [review] |
-| CS-08 wait for the event, never a fixed delay | `test-hygiene` flags a fixed-delay promise without a `// CS-08:` comment | [check: test-hygiene] |
-| CS-09 mutation batch starts from a passing baseline | reviewer reads the baseline line | [review] |
-| CS-10 largest schema-valid payload at a frame boundary | reviewer reads the test | [review] |
-| CS-11 replaying an action has its effect at most once | reviewer reads the test | [review] |
-| CS-12 refuse when an authorizing input is missing | reviewer reads the test | [review] |
-| CS-13 test pending report delivery | reviewer reads the test | [review] |
-| CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | [review] |
-| CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | [review] |
-| CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | [review] |
-| CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | [review] |
+Re-evaluate: the date the retro next applies the before/after share method (`lessons-retro.md` §5); a rule held by a
+script is re-evaluated from the date the script took over.
+
+| Rule | Held by | Re-evaluate | Tag |
+|---|---|---|---|
+| CS-01 `Object.hasOwn` before `obj[key]` | reviewer greps the diff; `hasown-hint` only advises (a data-keyed lookup is not told apart from a safe one by text) | 2026-12-29 | [review] |
+| CS-02 re-check authority after every `await` | reviewer reads each await; `lint:premerge` lists the awaits added in authority code (advice; whether a check is repeated is semantic) | 2026-12-29 | [review] |
+| CS-03 boundary diff merges only with a clean mutation log | `lint:premerge` names boundary files and refuses a log with a survivor, an invalid or unjudged mutant or a failed baseline; `run.mjs` enforces the baseline and the rebuild | 2026-12-29 | [check: desktop/test/unit/premerge-check.test.ts, desktop/scripts/mutation/run.test.mjs] |
+| CS-04 related tests pass on the merged result; a cause is fixed in every test | `lint:premerge` checks the branch contains main and a passing test log of that code; `test-hygiene` flags `readFileSync` of a `src/` path in unit tests; the sweep itself is read by the reviewer | 2026-12-29 | [check: desktop/test/unit/premerge-check.test.ts, test-hygiene] |
+| CS-06 TypeScript contract change passes `--typecheck-only` before merge | `lint:premerge` lists contract lines and checks the typecheck log | 2026-12-29 | [check: desktop/test/unit/premerge-check.test.ts] |
+| CS-08 wait for the event, never a fixed delay | `test-hygiene` flags a fixed-delay promise without a `// CS-08:` comment; waits on counts or early markers are read by the reviewer | 2026-12-29 | [check: test-hygiene] |
+| CS-10 largest schema-valid payload at a frame boundary | reviewer reads the test (the largest legal input depends on the schema) | 2026-12-29 | [review] |
+| CS-11 replaying an action has its effect at most once | reviewer reads the test (which actions replay is semantic) | 2026-12-29 | [review] |
+| CS-12 refuse when an authorizing input is missing | reviewer reads the test (which input authorizes is semantic) | 2026-12-29 | [review] |
+| CS-14 text taken off a surface stays visible | reviewer drives the missing-target path in a test | 2026-12-18 | [review] |
+| CS-15 replacement starts after the old group's exit is confirmed | reviewer reads the hold-the-old-group test | 2026-12-19 | [review] |
+| CS-16 a UI dependency works on the delivering surface | reviewer opens the output on that surface | 2026-12-20 | [review] |
+| CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | 2026-12-21 | [review] |
+| CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | 2026-12-26 | [review] |
+| CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | 2026-12-26 | [review] |
+| CS-20 a rewritten flow keeps or names every guard and clean-up step it replaces | reviewer diffs the removed lines and finds each one's new home | 2026-12-29 | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
@@ -374,6 +406,7 @@ never fails, so it is not counted as a check.
 | `risky-apis` | A narrow set of risky primitives stays contained | Call the same primitive through an alias or a different API | Behavior tests and resolved call sites for each API family | Focused checks cover each family and its aliases |
 | `sqlite-single-entry` | SQLite access stays behind the store boundary | Re-export SQLite from an allowed file | Consumers with access to raw SQLite outside the store | Resolved import checks enforce client access through the store API |
 | `startup-imports` | Restart stays within the startup budget | Move equivalent startup work into an imported module or awaited dynamic import | Measured cold restart time and startup-budget test | Measured timing and dependency budgets catch eager work through indirect imports |
+| `standards-docs` | The pasted summary and the slim lessons file match the full rules | Keep a summary line whose text no longer matches the rule | Rule text drift found in review | The summary is generated from the rule headings |
 | `state-file-reads` | Persistent JSON reads use the state-file wrapper | Store the file contents in a variable before parsing | JSON state readers outside the wrapper | State reads all use the wrapper and a check covers split reads and parses |
 | `swallowed-catch` | Operational errors are handled or explicitly accounted for | Add an inert statement to an empty catch | Lost errors observed in failure-path tests | Error-handling checks distinguish real handling from inert statements |
 | `test-hygiene` | Tests finish on the right event and exercise behavior with full selection | Hide a fixed wait or source read behind a wrapper | Flake rate, source-text assertions and runner selection | Runner checks and semantic test analysis cover the same cases |
