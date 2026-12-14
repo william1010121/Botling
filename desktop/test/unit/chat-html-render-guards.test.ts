@@ -405,3 +405,18 @@ it("measures a resource when it loads without a resize or DOM mutation", async (
     close();
   }
 });
+
+it("reports CSS radio tab changes even when resize callbacks are deferred", async () => {
+  const { window, reported, close } = await embeddedHeight(
+    '<input type="radio" name="tabs" id="short" checked><input type="radio" name="tabs" id="tall">' +
+    '<label for="short">Short</label><label for="tall">Tall</label>',
+  );
+  try {
+    const { document } = window;
+    Object.defineProperty(document.body, "scrollHeight", {
+      get: () => document.querySelector("#tall:checked") ? 520 : 120,
+    });
+    for (const id of ["tall", "short"]) document.querySelector<HTMLLabelElement>(`label[for="${id}"]`)!.click();
+    expect(reported).toEqual([20, 520, 120]);
+  } finally { close(); }
+});
