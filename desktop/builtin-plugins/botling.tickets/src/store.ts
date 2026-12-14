@@ -8,14 +8,20 @@ import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import { ANSWER_LIMIT, REPLY_LIMIT, REVIEW_STAGES, SECTION_LIMIT, STATES, TEXT_LIMIT, TYPES, topicFor } from "./model";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
-const textSchema = z.string().trim().min(1).max(TEXT_LIMIT)
-  .refine(text => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text));
+// Control characters other than tab and line breaks, refused in the user's text and the coordinator's answer alike.
+const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const textSchema = z.string().trim().min(1).max(TEXT_LIMIT).refine(text => !controls.test(text));
 export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
 const stateSchema = z.enum(STATES);
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
 const storeLimit = 512 * 1024;
+/**
+ * Room each unanswered reply keeps free in tickets.json for its answer: 600 characters at 3 UTF-8 bytes, 20 section ids of 64
+ * characters on their indented lines, and the final state (about 3.5 KiB), so a stored reply can always be marked done.
+ */
+const answerRoom = 4 * 1024;
 const assignment = z.strictObject({
   worker: z.string().trim().min(1).max(100),
   taskId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
@@ -24,8 +30,7 @@ const deliverySchema = z.enum(["pending", "sending", "sent", "failed", "uncertai
 /** A report section the worker gave a stable `id` (the web page marks it in the sandboxed frame by this id). */
 export const sectionId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
 const sections = z.array(sectionId).max(SECTION_LIMIT);
-const answerSchema = z.string().trim().min(1).max(ANSWER_LIMIT)
-  .refine(text => !/[\u0000-\u0009\u000b-\u001f\u007f]/.test(text));
+const answerSchema = z.string().trim().min(1).max(ANSWER_LIMIT).refine(text => !controls.test(text));
 /** One reply the user wrote on a ticket (a question or a judgement), answered in place on that ticket. */
 const reviewSchema = z.strictObject({
   requestId: z.uuid(),
@@ -272,6 +277,11 @@ export function createReply(folder: string, input: Reply) {
       answer: null, added: [], changed: [], updatedAt: at,
     }];
     ticket.updatedAt = at;
+    // Every reply not yet done, this one included, keeps the room for its answer.
+    const unanswered = book.tickets.flatMap(row => row.reviews ?? []).filter(review => review.stage !== "done").length;
+    if (Buffer.byteLength(JSON.stringify(book, null, 2) + "\n") + unanswered * answerRoom > storeLimit) {
+      throw new Error("這個專案的研究工單資料已近 512 KiB 上限，存不下這則回覆。請精簡回覆，或改開子工單追問。");
+    }
     return ticket;
   });
 }
@@ -280,7 +290,8 @@ export type ReviewUpdate = { reply?: number; answer?: string; added?: readonly s
 
 /**
  * The coordinator's progress on a reply: `received`, `working`, then `done` with the short answer and the report
- * sections it added or changed. Targets reply number `reply` (1-based), or else the oldest reply not yet done.
+ * sections it added or changed. Targets reply number `reply` (1-based), or else the one reply not yet done; with more
+ * than one open it refuses rather than pick one.
  */
 export function updateReview(folder: string, id: string, stage: string, update: ReviewUpdate = {}) {
   const next = z.enum(REVIEW_STAGES).parse(stage);
@@ -297,7 +308,12 @@ export function updateReview(folder: string, id: string, stage: string, update: 
   return change(folder, book => {
     const ticket = findTicket(book, id);
     const reviews = ticket.reviews ?? [];
-    const review = number === undefined ? reviews.find(row => row.stage !== "done") : reviews[number - 1];
+    const open = reviews.filter(row => row.stage !== "done");
+    // Two open replies: guessing would write one reply's answer on the other. The wake names its own number.
+    if (number === undefined && open.length > 1) {
+      throw new Error(`${ticket.id} has ${open.length} open replies; pass --reply with the number from the wake (回覆 ${ticket.id} #N).`);
+    }
+    const review = number === undefined ? open[0] : reviews[number - 1];
     if (!review) throw new Error(number === undefined ? `${ticket.id} has no open reply.` : `${ticket.id} has no reply ${number}.`);
     if (REVIEW_STAGES.indexOf(next) < REVIEW_STAGES.indexOf(review.stage)) {
       throw new Error(`Reply ${reviews.indexOf(review) + 1} on ${ticket.id} is already ${review.stage}.`);

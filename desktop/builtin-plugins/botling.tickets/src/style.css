@@ -135,14 +135,12 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .ans { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ans .lbl { font-size: 12px; font-weight: 600; color: var(--green); display: inline-flex; align-items: center; gap: 3px; margin-right: 5px; white-space: nowrap; }
 .links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; white-space: normal; }
-.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--link); background: var(--accent-bg); border-radius: 7px; padding: 1px 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.strip.done .chip { background: var(--info-bg); }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--soft-text); background: var(--chip); border-radius: 7px; padding: 1px 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chip.state-change { color: var(--muted); background: var(--waiting-bg); }
 .chip .state { font-size: 12px; }
 .upd { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--purple); }
 .upd .bar2 { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .upd .bar2 i { display: block; width: 45%; height: 100%; background: var(--purple); border-radius: 2px; }
-.frame.dim iframe { opacity: .55; }
 #pop .review-entry { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; max-width: 400px; border-radius: 8px; }
 #pop .review-entry + .review-entry { border-top: 1px solid var(--border); border-radius: 0; }
 #pop .review-entry .line { font-size: 12px; color: var(--muted); gap: 8px; }

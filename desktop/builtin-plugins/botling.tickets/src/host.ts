@@ -41,6 +41,8 @@ export function activate(api: ResearchTicketsApi) {
       : `新工單 ${ticket.id}${ticket.parentId ? `，接續 ${ticket.parentId}` : ""}`;
     const tabContext = [
       review ? `〔研究工單 ${target}〕使用者在 ${ticket.id} 的頁面送出下方原文（問題或判斷），答案寫回 ${ticket.id}。`
+        // The exact command, so the answer lands on this reply even when an earlier one is still open.
+        + `這則回覆的每個 review 指令都帶 --reply ${number}：review ${ticket.id} received|working|done --reply ${number}。`
         : `〔研究工單 ${target}〕使用者在研究工單分頁送出下方原文。`,
       `先讀工單指南 ${JSON.stringify(guide)}。CLI：${JSON.stringify(cli)}。專案：${JSON.stringify(folder)}。`,
       "工單全文與報告留在分頁。Chat 通知依工單指南處理。",

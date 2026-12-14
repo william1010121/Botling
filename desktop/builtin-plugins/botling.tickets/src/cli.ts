@@ -9,11 +9,13 @@ const help = `Usage: node ticket.mjs [--project DIR] <command>
   state T-01 待審視                   Change state (project coordinator)
   state T-01 執行中 --worker NAME --task-id ID
                                     Change state and record the assignment
-  review T-01 received|working      Mark the user's open reply on T-01 (project coordinator)
-  review T-01 done --answer "…" [--added s3] [--changed s1,s2]
+  review T-01 received|working --reply 2
+                                    Mark the user's reply 2 on T-01 (project coordinator)
+  review T-01 done --reply 2 --answer "…" [--added s3] [--changed s1,s2]
                                     Answer it in 2–3 sentences and name the report
                                     section ids added or changed for it
-  review … --reply 2                Target reply 2 instead of the oldest open reply
+                                    Pass the wake's --reply N; without it a review
+                                    is refused when more than one reply is open
 `;
 
 async function main() {

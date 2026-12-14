@@ -8,6 +8,7 @@ import { engineIcon } from "../../plugin-sdk/icons";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
 import { reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
+import { sectionTitles } from "../../builtin-plugins/botling.tickets/src/reply";
 import { desktop } from "../helpers";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -711,14 +712,14 @@ it("answers a reply on the same ticket: the strip walks its stages, then shows t
     expect(find(".flowline").textContent).not.toContain("等待主 bot 接收");
     expect(find(".flowline .dot.done").nextElementSibling?.textContent).toBe("已送出");
 
-    // Frame 3: the coordinator works on it; state and steps update on T-01 itself and the report dims.
+    // Frame 3: the coordinator works on it; state and steps update on T-01 itself, 「報告更新中」 shows, the report is not dimmed.
     rows[0] = { ...rows[0]!, state: "執行中", steps: [...rows[0]!.steps, { step: "1/2", note: "拆解偏差來源", at: "2026-12-12T00:04:00Z" }],
       reviews: [{ ...rows[0]!.reviews![0]!, stage: "working" }] };
     await vi.advanceTimersByTimeAsync(2500);
     expect(find(".flowline .on").textContent).toBe("回答／套用中");
     expect(find(".steps").textContent).toContain("拆解偏差來源");
     expect(find(".upd").textContent).toContain("報告更新中");
-    expect(find(".frame").classList.contains("dim")).toBe(true);
+    expect(find(".frame").classList.contains("dim")).toBe(false);
 
     // Frame 4: the answer on the strip, the state change and the changed sections, marked in the report.
     rows[0] = { ...rows[0]!, state: "待審視", reviews: [{ ...rows[0]!.reviews![0]!, stage: "done", from: "執行中", to: "待審視",
@@ -805,6 +806,101 @@ it("marks only well-formed section ids in the report frame", () => {
   expect(style).toContain('[id="s2"]');
   expect(style).not.toContain("display:none");
   expect(reportDocument(html, { added: [], changed: [] })).toBe(reportDocument(html));
+});
+
+/** The elements the frame's 「＋ 新段落」/「已更新」 tags land on: the mark style's `::after` selectors, run in the document. */
+function taggedHeadings(html: string, marks: { added: string[]; changed: string[] }) {
+  const doc = new DOMParser().parseFromString(reportDocument(html, marks), "text/html");
+  const style = doc.querySelector("style[data-ticket-marks]")!.textContent!;
+  const selectors = style.split("}").filter(rule => rule.includes("::after")).map(rule => rule.slice(0, rule.indexOf("{")).replace(/::after/g, ""));
+  return selectors.map(selector => [...doc.querySelectorAll(selector)].map(node => node.closest("[id]")!.id + ":" + node.localName));
+}
+
+it("tags one heading per marked section, the same one the answer's chips are titled by", () => {
+  const template = readFileSync(join(desktop, "builtin-plugins", "botling.tickets", "skills", "research-tickets", "report.html"), "utf8");
+  // The template's sections hold an h2 and a nested <details><summary>: only the h2 is tagged and names the chip.
+  expect(template).toMatch(/<section id="s1">[\s\S]*?<summary>[\s\S]*?<\/section>/);
+  expect(taggedHeadings(template, { added: ["s1"], changed: ["s2", "s3"] })).toEqual([["s1:h2"], ["s2:h2", "s3:h2"]]);
+  const doc = new DOMParser().parseFromString(template, "text/html");
+  const titles = sectionTitles(template);
+  for (const id of ["s1", "s2", "s3"]) expect(titles.get(id)).toBe(doc.querySelector("#" + id + " > h2")!.textContent!.trim());
+  // First direct-child heading, whatever its tag; a nested one is never the title.
+  const html = '<section id="a"><div><h2>nested</h2></div><details><summary>evidence</summary></details><h3>A title</h3><h2>later</h2></section>'
+    + '<details id="d"><summary>D title</summary><h2>inside</h2></details>';
+  expect(taggedHeadings(html, { added: ["a"], changed: ["d"] })).toEqual([["a:h3"], ["d:summary"]]);
+  expect([...sectionTitles(html)]).toEqual([["a", "A title"], ["d", "D title"]]);
+});
+
+it("never dims the report and ends 「報告更新中」 when the reply is done, the ticket leaves 執行中 or a newer reply comes", async () => {
+  const working = review({ stage: "working", delivery: "sent" });
+  const rows = [row("T-01", { state: "執行中", reportPath: ".bot/tickets/T-01/report.html", reviews: [working] })];
+  const { root, find, dispose } = await mountPanel(rows, method => method === "report" ? '<section id="s1"><h2>A</h2></section>' : null);
+  const poll = async (values: Partial<Ticket>) => { rows[0] = { ...rows[0]!, ...values }; await vi.advanceTimersByTimeAsync(2500); };
+  const updating = () => !!root.querySelector(".upd");
+  try {
+    expect(updating()).toBe(true);
+    // A coordinator turn that failed after setting 待審視 leaves the reply at 回答／套用中, never a dim report.
+    await poll({ state: "待審視" });
+    expect(updating()).toBe(false);
+    expect(find(".flowline .on").textContent).toBe("回答／套用中");
+    expect(find(".frame").classList.contains("dim")).toBe(false);
+    await poll({ state: "執行中" });
+    expect(updating()).toBe(true);
+    await poll({ state: "已解" });
+    expect(updating()).toBe(false);
+    await poll({ state: "執行中", reviews: [working, review({ stage: "sent" })] });
+    expect(updating()).toBe(false);
+    await poll({ reviews: [working] });
+    expect(updating()).toBe(true);
+    await poll({ reviews: [{ ...working, stage: "done", answer: "好了", to: "執行中" }] });
+    expect(updating()).toBe(false);
+    expect(root.querySelector(".frame.dim, iframe[style]")).toBeNull();
+    const rules = parseCssRules(root.querySelector("style")!.textContent!);
+    expect(rules.some(rule => rule.selectors.some(selector => selector.includes(".dim")))).toBe(false);
+    // The section chips are labels, not links: no link colour.
+    expect(declarations(rules, ".chip").get("color")).not.toContain("--link");
+  } finally { dispose(); }
+});
+
+it("titles an answer's chips from the open ticket's own report only", async () => {
+  const rows = [
+    row("T-01", { reportPath: ".bot/tickets/T-01/report.html" }),
+    row("T-02", { reviews: [review({ stage: "done", answer: "見報告", added: ["s1"], changed: [] })] }),
+  ];
+  const { root, item, dispose } = await mountPanel(rows, (method, { id }) => method === "report" && id === "T-01"
+    ? '<section id="s1"><h2>T-01 的段落</h2></section>' : null);
+  try {
+    expect(root.querySelector("iframe")?.srcdoc).toContain("T-01 的段落");
+    item("T-02", ".ticket-row");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.querySelector<HTMLElement>('.chip[data-section="s1"]')!.textContent).toBe("新段落 · s1");
+  } finally { dispose(); }
+});
+
+it("marks the report by the ticket as it is after the report read, not as it was before", async () => {
+  const report = '<section id="s1"><h2>A</h2></section>';
+  const done = review({ stage: "done", answer: "加了 s1", added: ["s1"] });
+  const rows = [row("T-01", { state: "待審視", reportPath: ".bot/tickets/T-01/report.html", reviews: [done] })];
+  const reads: ((html: string) => void)[] = [];
+  const { root, call, type, enter, dispose } = await mountPanel(rows, (method, { reply }) => {
+    if (method === "report") return new Promise<string>(resolve => reads.push(resolve));
+    if (method !== "reply") return null;
+    rows[0] = { ...rows[0]!, reviews: [done, review({ requestId: reply!.requestId, text: reply!.text })] };
+    return rows[0];
+  });
+  try {
+    expect(reads).toHaveLength(1);
+    // While the first report read is out, a new reply lands on T-01: its latest reply is no longer an answer.
+    type("再看一次");
+    enter();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.mock.calls.filter(([method]) => method === "reply")).toHaveLength(1);
+    reads[0]!(report);
+    await vi.advanceTimersByTimeAsync(0);
+    const frame = root.querySelector("iframe")!;
+    expect(frame.srcdoc).toContain("<h2>A</h2>");
+    expect(frame.srcdoc).not.toContain("data-ticket-marks");
+  } finally { dispose(); }
 });
 
 it("handles the narrow list, failed delivery, uncertain result, and report recovery", async () => {

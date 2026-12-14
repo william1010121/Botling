@@ -13,7 +13,7 @@ import { panelReportNavigation } from "../../src/main/card-page";
 import { CardPages } from "../../src/main/card-pages";
 import { RESEARCH_TICKETS_VIEW } from "../../src/contract/research-tickets";
 import {
-  attachReport, claimDelivery, createReply, createTicket, listTickets, readReport, setTopic,
+  attachReport, claimDelivery, createReply, createTicket, listTickets, readReport, setTopic, updateReview,
 } from "../../builtin-plugins/botling.tickets/src/store";
 
 const PLUGIN = "botling.tickets";
@@ -81,14 +81,28 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   await expect(call("reply", { reply: { ...review, requestId: submission.requestId } })).rejects.toThrow(/already used/);
   writeFileSync(gate, "");
   await until(() => logged().some(line => line.kind === "turn" && line.text.includes("〔研究工單 回覆 T-01 #1〕")
-    && line.text.split("\n\n").includes("走 A")));
+    && line.text.includes("review T-01 received|working|done --reply 1") && line.text.split("\n\n").includes("走 A")));
   expect(logged().filter(line => line.kind === "turn" && line.text.includes("回覆 T-01 #1"))).toHaveLength(1);
   // The coordinator's plain answer waits on the turn gate; the reply's receipt is written once that turn is through.
   writeFileSync(judgeGate, "");
   await until(async () => (await call("list"))[0]?.reviews?.[0]?.delivery === "sent");
   expect((await call("list")).map((row: { id: string }) => row.id)).toEqual(["T-01"]);
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
-}, 25_000);
+
+  // A reply whose delivery failed is sent again by its own request id with its own words, never the ticket's.
+  const book = join(folder, ".bot", "tickets.json");
+  const stored = JSON.parse(readFileSync(book, "utf8"));
+  const failed = { ...stored.tickets[0].reviews[0], requestId: randomUUID(), text: "重送這則回覆", delivery: "failed" };
+  delete failed.deliveryVersion;
+  stored.tickets[0].reviews.push(failed);
+  writeFileSync(book, JSON.stringify(stored, null, 2));
+  const before = logged().length;
+  await call("retry", { id: "T-01", requestId: failed.requestId });
+  await until(() => logged().some(line => line.kind === "turn" && line.text.includes("〔研究工單 回覆 T-01 #2〕")
+    && line.text.includes("--reply 2") && line.text.split("\n\n").includes("重送這則回覆")));
+  await until(async () => (await call("list"))[0]?.reviews?.[1]?.delivery === "sent");
+  expect(logged().slice(before).filter(line => line.kind === "turn" && line.text.includes("新工單 T-01"))).toEqual([]);
+}, 30_000);
 
 it("serializes independent CLI writers and reloads state, progress, and a report from the project", async () => {
   const folder = tempDir("ticket-cli");
@@ -158,6 +172,84 @@ it("walks a reply through the CLI to an answer with its report sections, and ref
   await expect(command("review", created.id, "received", "--reply", "1")).rejects.toThrow(/already done/);
   expect(listTickets(folder)[0]?.reviews?.[0]).toMatchObject({ answer: "更正", added: [], changed: [] });
 });
+
+it("refuses shared request ids, extra keys and too many replies in a stored file, and claims only an unsent reply", async () => {
+  const folder = tempDir("ticket-review-limits");
+  mkdirSync(join(folder, ".bot", "tickets"), { recursive: true });
+  const at = "2026-12-12T00:01:00.000Z";
+  const base = { type: "不懂的問題", topic: "待歸類", steps: [], assigned: null, reportPath: null, delivery: "sent",
+    parentId: null, judgement: false, state: "待審視", createdAt: at, updatedAt: at };
+  const reply = (values: object = {}) => ({ requestId: randomUUID(), text: "走 A", at, delivery: "sent", deliveryVersion: 1,
+    stage: "sent", from: "待審視", to: null, answer: null, added: [], changed: [], updatedAt: at, ...values });
+  const one = { ...base, id: "T-01", requestId: randomUUID(), text: "A" };
+  const two = { ...base, id: "T-02", requestId: randomUUID(), text: "B" };
+  const save = (tickets: object[]) => writeFileSync(join(folder, ".bot", "tickets.json"), JSON.stringify({ version: 1, tickets }));
+  // Tickets and replies share one request id namespace (the core keys its receipts by it).
+  save([one, { ...two, reviews: [reply({ requestId: one.requestId })] }]);
+  expect(() => listTickets(folder)).toThrow(/invalid/);
+  save([{ ...one, reviews: [reply({ note: "extra" })] }]);
+  expect(() => listTickets(folder)).toThrow(/invalid/);
+  save([{ ...one, reviews: Array.from({ length: 101 }, () => reply({ stage: "done", answer: "好" })) }]);
+  expect(() => listTickets(folder)).toThrow(/invalid/);
+  save([{ ...one, reviews: Array.from({ length: 100 }, () => reply({ stage: "done", answer: "好" })) }, two]);
+  expect(listTickets(folder)[0]?.reviews).toHaveLength(100);
+  await expect(createReply(folder, { requestId: randomUUID(), text: "再一則", parentId: "T-01" })).rejects.toThrow(/100 則回覆/);
+
+  // A delivered or unsure reply is never claimed again; a failed one only by an explicit retry.
+  const sent = reply(), uncertain = reply({ delivery: "uncertain" }), failed = reply({ delivery: "failed" });
+  save([{ ...one, reviews: [sent, uncertain, failed] }, two]);
+  for (const target of [sent, uncertain, failed]) expect((await claimDelivery(folder, "T-01", false, target.requestId)).claimed).toBe(false);
+  for (const target of [sent, uncertain]) expect((await claimDelivery(folder, "T-01", true, target.requestId)).claimed).toBe(false);
+  expect((await claimDelivery(folder, "T-01", true, failed.requestId)).claimed).toBe(true);
+  expect(listTickets(folder)[0]?.reviews?.map(row => row.delivery)).toEqual(["sent", "uncertain", "sending"]);
+
+  // A reply's request id stays on its ticket.
+  const own = { requestId: randomUUID(), text: "問 T-01", parentId: "T-01" };
+  await createReply(folder, own);
+  await expect(createReply(folder, { ...own, parentId: "T-02" })).rejects.toThrow(/another ticket's reply/);
+  expect(listTickets(folder)[1]?.reviews).toBeUndefined();
+
+  // Four open replies: a review without the wake's --reply is refused, so no answer lands on another reply.
+  const command = (...args: string[]) => exec(process.execPath, [cli, "--project", folder, ...args]);
+  await expect(command("review", "T-01", "received")).rejects.toThrow(/4 open replies; pass --reply/);
+  await expect(updateReview(folder, "T-01", "done", { answer: "給第四則" })).rejects.toThrow(/open replies/);
+  expect(listTickets(folder)[0]?.reviews?.map(row => row.stage)).toEqual(["sent", "sent", "sent", "sent"]);
+  await command("review", "T-01", "received", "--reply", "4");
+  const ids = (count: number, from = 0) => Array.from({ length: count }, (_, i) => "s" + (i + from));
+  expect(() => updateReview(folder, "T-01", "done", { reply: 4, answer: "好", added: ids(11), changed: ids(10, 11) }))
+    .toThrow(/At most 20 sections/);
+  expect(() => updateReview(folder, "T-01", "done", { reply: 4, answer: "好\u0007" })).toThrow();
+  await expect(command("review", "T-01", "done", "--reply", "4", "--answer", "好\u001b[2J")).rejects.toThrow();
+  // The answer allows what the user's text allows: tab and line breaks.
+  const answer = "第一行\n\t縮排\r\n第二行";
+  await updateReview(folder, "T-01", "done", { reply: 4, answer, added: ids(10), changed: ids(10, 10) });
+  expect(listTickets(folder)[0]?.reviews?.map(row => [row.stage, row.answer])).toEqual([
+    ["sent", null], ["sent", null], ["sent", null], ["done", answer],
+  ]);
+});
+
+it("keeps room for every open reply's answer and refuses, in Traditional Chinese, a reply that does not fit", async () => {
+  const folder = tempDir("ticket-review-full");
+  const words = "問".repeat(4000);
+  const created = await createTicket(folder, ticket(words));
+  let stored = 0, refusal = "";
+  for (; stored < 100; stored++) {
+    try { await createReply(folder, { requestId: randomUUID(), text: words, parentId: created.id }); }
+    catch (error) { refusal = (error as Error).message; break; }
+  }
+  expect(stored).toBeGreaterThan(20);
+  expect(refusal).toMatch(/512 KiB 上限.*改開子工單/);
+  expect(Buffer.byteLength(readFileSync(join(folder, ".bot", "tickets.json"), "utf8"))).toBeLessThanOrEqual(512 * 1024);
+  // The largest legal answer still fits on every stored reply: 600 CJK characters and 20 section ids of 64 characters.
+  const id = (n: number) => "s" + String(n).padStart(63, "0");
+  const sections = Array.from({ length: 20 }, (_, n) => id(n));
+  for (let reply = 1; reply <= stored; reply++) {
+    await updateReview(folder, created.id, "done", { reply, answer: "答".repeat(600), added: sections.slice(0, 10), changed: sections.slice(10) });
+  }
+  const reviews = listTickets(folder)[0]!.reviews!;
+  expect(reviews).toHaveLength(stored);
+  expect(reviews.every(row => row.stage === "done" && row.answer === "答".repeat(600) && row.changed.length === 10)).toBe(true);
+}, 60_000);
 
 it("loads a tickets.json written before replies, keeps old judgement children, and adds reviews only where a reply lands", async () => {
   const folder = tempDir("ticket-review-legacy");
