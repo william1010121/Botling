@@ -26,10 +26,16 @@ export function cutText(text: string, budget: number): string {
 }
 
 type Holder = Record<string, unknown> | unknown[];
+/**
+ * A string this short is not cut: the cut mark is longer than what it would save. This also keeps the body's run
+ * fields whole (`key` 64 characters, `worker` 36): a cut `key` would no longer name the run, nor pass the schema.
+ */
+const SHORT_STRING = 256;
 
 /**
- * A JSON copy of `value` whose longest strings are cut (32 rounds at most) until it fits `budget` bytes. It may still
- * be over (very many short strings): the stream write then falls back to `minimalBody` (workers.ts `flush`).
+ * A JSON copy of `value` whose longest strings are cut (32 rounds at most) until it fits `budget` bytes; strings of at
+ * most SHORT_STRING characters (the run fields among them) are never cut. It may still be over (very
+ * many short strings): the stream write then falls back to `minimalBody` (workers.ts `flush`).
  */
 export function fitBody(value: Record<string, unknown>, budget = BODY_BYTES): Record<string, unknown> {
   const copy = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
@@ -43,7 +49,7 @@ export function fitBody(value: Record<string, unknown>, budget = BODY_BYTES): Re
     };
     visit(copy);
     const found = longest as { holder: Holder; key: string | number; length: number } | null;
-    if (!found) break;
+    if (!found || found.length <= SHORT_STRING) break;
     const holder = found.holder as Record<string | number, unknown>;
     const text = String(holder[found.key]);
     const over = jsonBytes(copy) - budget;

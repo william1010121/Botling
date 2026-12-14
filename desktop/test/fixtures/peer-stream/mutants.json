@@ -192,6 +192,13 @@
    "find": "this.stream.append(tx, write.primaryId, [{ kind: write.item.kind, body: minimalBody(write.item) }]);",
    "replace": "throw error;",
    "why": "review: an entry that cannot be written as it is never takes the other writes of its transaction (a run's settling) down with it"
+  },
+  {
+   "id": "m28-short-strings-never-cut",
+   "file": "src/server/peer/entry-body.ts",
+   "find": "if (!found || found.length <= SHORT_STRING) break;",
+   "replace": "if (!found) break;",
+   "why": "review: cutting the longest string never cuts a short one (the run's key): an entry of very many short strings keeps its run and goes in its smallest form"
   }
  ]
 }
