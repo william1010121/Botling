@@ -69,6 +69,7 @@ export function satelliteView(satellite: Satellite): SatelliteView {
 }
 
 const MESSAGE_MAX = 600;
+const SWITCH_OFF = "SSH satellites are turned off (Settings → Developer).";
 
 function sshView(state: SupervisorState | undefined): SatelliteStatusView["ssh"] {
   if (!state) return null;
@@ -155,18 +156,30 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       }
       case "satellites.wake": return { told: await supervisors.wake("window") };
       case "satellites.aliases": {
+        // Fail closed (CS-12): the ssh config is not read while the switch is off.
+        if (!registry.switchOn()) throw new SatelliteRegistryError("forbidden", SWITCH_OFF);
         // The lister reads only `Host`/`Include`; a name ssh.ts would refuse is already left out there, and checked again.
         const all = (wiring.aliases ?? (() => listHostAliases()))();
         return { aliases: all.filter((alias) => typeof alias === "string" && SSH_ALIAS.test(alias)).slice(0, 500) };
       }
       case "satellites.setup": return { run: setupRuns.start(cmd.satelliteId) };
       case "satellites.retry": {
-        const satellite = registry.resolve(cmd.satelliteId);
-        if (!satellite || satellite.state === "gone") throw new SatelliteRegistryError("not_found", "No such satellite.");
+        // Fail closed (CS-12): no connection is retried while the switch is off, or for a removed or damaged satellite.
+        const retryable = (): void => {
+          if (!registry.switchOn()) throw new SatelliteRegistryError("forbidden", SWITCH_OFF);
+          const satellite = registry.resolve(cmd.satelliteId);
+          if (!satellite || satellite.state === "gone") throw new SatelliteRegistryError("not_found", "No such satellite.");
+          if (satellite.corrupt) throw new SatelliteRegistryError("conflict", `${satellite.name || cmd.satelliteId}'s stored record is damaged; set its folders again first.`);
+        };
+        retryable();
         const supervisor = supervisors.get(cmd.satelliteId);
         const link = links.get(cmd.satelliteId);
+        // CS-02: removed or turned off during the supervisor's await: what that retry started is stopped again, and
+        // the link is not retried.
         await supervisor?.retry();
+        try { retryable(); } catch (error) { await supervisor?.stop(); throw error; }
         await link?.retry();
+        try { retryable(); } catch (error) { await link?.stop(); await supervisor?.stop(); throw error; }
         return { retried: supervisor !== undefined || link !== undefined };
       }
       default: throw new ContractError("not_found", `${cmd.type} is not a satellite command.`);
