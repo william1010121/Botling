@@ -12,7 +12,9 @@
 // last list read, and the open chat on its own deadline, `syncMs` after its own last read, however often another bot's
 // notices come and whether the list keeps failing; failed reads are tried again after a doubling, bounded wait; reads
 // never overlap; never while hidden, at once (once) when the page comes back, per host only, and a removed or dropped
-// host's timers go with it (fake clock).
+// host's timers go with it (fake clock). The backoff from the first failure is 5, 10, 20, 30, 30 s for the list and the
+// chat alike, and a success puts it back to 30 s (the next failure starts at 5 s again). A chat left (another chat, another
+// host, closed) or whose host is connecting is never read again on a timer, and its late answer starts no timer.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
@@ -785,6 +787,108 @@ describe("remote v1 page: catching up without notices", () => {
     }
   });
 
+  it("backs off a failing list and a failing open chat from their first failure: 5, 10, 20, 30, 30 s (answers 200 ms late); a success puts it back to 30 s (fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      let fails = false;
+      const listAt: number[] = [];
+      const chatAt: number[] = [];
+      const { app, host } = mount(undefined, { syncMs: 30_000, readGapMs: 1_000, auto: () => (op) => {
+        if (op === "bots.list") { listAt.push(Date.now()); return fails ? { ok: false, error: { code: "unavailable", message: "x" } } : { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [] } }; }
+        if (op === "chat.read") { chatAt.push(Date.now()); return fails ? { ok: false, error: { code: "timeout", message: "x" } } : { ok: true, result: chat }; }
+        return null;
+      } });
+      host().lag = 200;
+      const t0 = Date.now();
+      const loading = app.loadHost(app.hosts.get("H1")!);
+      await vi.advanceTimersByTimeAsync(200);
+      await loading;
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(200);
+      // List read at 0 (answered at 0.2 s), chat at 0.2 s (answered at 0.4 s). Both fail from here on.
+      fails = true;
+      await vi.advanceTimersByTimeAsync(129_600); // to 130 s
+      const since = (times: number[]) => times.map((at) => at - t0);
+      const gaps = (times: number[]) => times.slice(1).map((at, i) => at - times[i]!);
+      // First failure 30 s after the last success, then each retry the backoff after the failed answer (200 ms later).
+      expect(since(listAt)).toEqual([0, 30_200, 35_400, 45_600, 65_800, 96_000, 126_200]);
+      expect(gaps(listAt.slice(1))).toEqual([5_200, 10_200, 20_200, 30_200, 30_200]);
+      expect(since(chatAt)).toEqual([200, 30_400, 35_600, 45_800, 66_000, 96_200, 126_400]);
+      expect(gaps(chatAt.slice(1))).toEqual([5_200, 10_200, 20_200, 30_200, 30_200]);
+      // Back: the next read succeeds and the one after is 30 s after it (not the backoff).
+      fails = false;
+      await vi.advanceTimersByTimeAsync(60_000); // to 190 s
+      expect(since(listAt).slice(7)).toEqual([156_400, 186_600]);
+      expect(since(chatAt).slice(7)).toEqual([156_600, 186_800]);
+      // Failing again: the backoff starts over at 5 s.
+      fails = true;
+      await vi.advanceTimersByTimeAsync(35_000); // to 225 s
+      expect(since(listAt).slice(9)).toEqual([216_800, 222_000]);
+      expect(since(chatAt).slice(9)).toEqual([217_000, 222_200]);
+      expect(host().most.get("chat.read")).toBe(1);
+      expect(host().most.get("bots.list")).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never reads a left chat again on a timer, and its late answer starts none: another chat, another host, closed, its host connecting (answers 200 ms late; fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+      const { app, hosts } = mount(undefined, { pairings: [pairing, h2], syncMs: 30_000, auto: () => (op, args) => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta")], waiting: [] } }
+        : op === "chat.read" ? { ok: true, result: { ...chat, botId: args.botId as string } } : null });
+      const one = hosts.get("H1")!, two = hosts.get("H2")!;
+      one.lag = 200;
+      two.lag = 200;
+      const reads = (host: ScriptedHost, botId: string) => host.ops("chat.read").filter((item) => item.args.botId === botId).length;
+      app.selectHost("H1");
+      await vi.advanceTimersByTimeAsync(200);
+      /** Opens B1 on Studio and waits until its timed read (30 s after the first read's answer) is out, not answered. */
+      const openUntilTimedReadOut = async (): Promise<number> => {
+        const base = reads(one, "B1");
+        app.openChat("B1");
+        await vi.advanceTimersByTimeAsync(30_300); // read at 0 (answered 0.2 s), timed read at 30.2 s, its answer due at 30.4 s
+        expect(reads(one, "B1")).toBe(base + 2);
+        expect(one.out.get("chat.read")).toBe(1);
+        return base + 2;
+      };
+      /** The late answer comes, then two minutes: B1 is never read again. */
+      const noMoreReads = async (count: number): Promise<void> => {
+        await vi.advanceTimersByTimeAsync(200);
+        expect(one.out.get("chat.read")).toBe(0);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(reads(one, "B1")).toBe(count);
+      };
+      // Another chat: B1 stops; B2 runs on its own deadline.
+      let count = await openUntilTimedReadOut();
+      const b2 = reads(one, "B2");
+      app.openChat("B2");
+      await noMoreReads(count);
+      expect(reads(one, "B2") - b2).toBeGreaterThanOrEqual(4);
+      // Another host: nothing of Studio's chat afterwards, and Laptop has no chat open. (Opening B1 left B2: it is not
+      // read again either.)
+      const b2Left = reads(one, "B2");
+      count = await openUntilTimedReadOut();
+      app.selectHost("H2");
+      await noMoreReads(count);
+      expect(two.ops("chat.read")).toHaveLength(0);
+      app.selectHost("H1");
+      // Closed.
+      count = await openUntilTimedReadOut();
+      app.closeChat();
+      await noMoreReads(count);
+      // Its host connecting.
+      count = await openUntilTimedReadOut();
+      one.connState = "connecting";
+      one.options.onState?.("connecting");
+      await noMoreReads(count);
+      expect(reads(one, "B2")).toBe(b2Left);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("only while visible and live, per host; back in front once at once; removal and a reconnect leave no stray timer (fake clock)", async () => {
     vi.useFakeTimers();
     try {
@@ -804,11 +908,13 @@ describe("remote v1 page: catching up without notices", () => {
       two.options.onState?.("connecting");
       await vi.advanceTimersByTimeAsync(30_000);
       expect(lists()).toEqual([2, 1]);
-      // Hidden: nothing, however long.
+      // Hidden: nothing, however long (the open chat not read either).
+      const readsBeforePause = one.ops("chat.read").length;
       visible = false;
       app.pause();
       await vi.advanceTimersByTimeAsync(300_000);
       expect(lists()).toEqual([2, 1]);
+      expect(one.ops("chat.read")).toHaveLength(readsBeforePause);
       const readsHidden = one.ops("chat.read").length;
       // Back in front (focus, pageshow and visibilitychange together): one read now for the live host, none for the one
       // still connecting, and the open chat read with it.
