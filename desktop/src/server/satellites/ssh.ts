@@ -418,6 +418,17 @@ export class SshTransport {
     return this.retiring ?? this.retire(master, graceMs);
   }
 
+  /**
+   * R-wire (CS-15 across a restart): true once no master answers on our control socket while this transport holds none
+   * (one an earlier botlingd run left, whose group that run could not confirm gone, is told `-O exit` until `graceMs`
+   * runs out). False while this transport holds a master of its own, or the old one still answers. No socket file, no
+   * spawn: a clean start costs one stat.
+   */
+  async released(graceMs = STOP_GRACE_MS): Promise<boolean> {
+    if (this.master || this.state !== "none") return false;
+    return this.socketReleased(graceMs);
+  }
+
   /** `ssh -O <op>` against our master. */
   private async control(op: "check" | "exit"): Promise<RunResult> {
     return this.run(this.argv({ kind: "control", op }), { timeoutMs: 10_000 });
