@@ -139,6 +139,12 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "skills.apply": admin,
   "externalMcp.view": admin,
   "externalMcp.setBot": admin,
+  // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
+  "satellites.list": admin,
+  "satellites.add": admin,
+  "satellites.rename": admin,
+  "satellites.setFolders": admin,
+  "satellites.remove": admin,
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).
@@ -196,6 +202,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
  */
 export const MACHINE_SETTINGS: ReadonlySet<SettingsChange["key"]> = new Set<SettingsChange["key"]>([
   "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject", "resultPublishing",
+  // Lets bots hand work to the user's other machines (design P): only this machine's own window turns it on.
+  "experimentalSatellites",
 ]);
 
 /** The scope this command needs (a machine-security `settings.set` needs `machine`). */
