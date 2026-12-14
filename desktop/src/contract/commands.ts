@@ -355,6 +355,11 @@ const BASE_COMMANDS = [
     images: z.array(z.strictObject({ name: z.string().min(1).max(255), base64: z.string().min(1).max(FILE_DATA_LIMIT) })).max(10),
     rect: z.strictObject({ x: z.number(), y: z.number(), width: z.number().positive().max(10_000), height: z.number().positive().max(10_000) }).nullable(),
     screenshot: z.string().max(FILE_DATA_LIMIT).optional() }),
+  /**
+   * 「這張不好」 on a chat chart (an html_render card's ⋯ menu): the bot is asked in its chat to redraw that chart, and a copy
+   * (its HTML, whose chat, your words) goes to the Botling project's 「圖表」 sub bot (core/server/bad-chart.ts).
+   */
+  z.strictObject({ type: z.literal("chat.badChart"), botId, messageId: id, renderId: z.string().regex(HTML_RENDER_ID), text: z.string().max(2_000) }),
   /** Puts back a component's version from before its last change (git; 1.x's `revert`). */
   z.strictObject({ type: z.literal("component.revert"), name: z.string().min(1).max(200) }),
   /** Main only: a component page for a sandboxed frame, served from botling-card://page/<token>. `panel`: a plugin panel (its web part loads as a module). */

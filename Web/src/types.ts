@@ -402,6 +402,8 @@ export interface ChatState {
   subagent?: SubagentHeaderView | null;
   /** Developer mode: a bot's replies can be flagged as not right. */
   feedback?: boolean;
+  /** Chart cards offer ⋯ → 「這張不好」 (`chat.badChart`); absent on read-only views (a subagent's, a chat that cannot be used). */
+  badChart?: boolean;
   /** What plugins keep for the page to draw from (`chat.setData`), by plugin: botling.board's pins, those floating and its picker's list. */
   pluginData?: Record<string, unknown> | null;
   /** Replies can be made into components (absent where they can't, e.g. a subagent). */
@@ -491,6 +493,8 @@ export type Action =
   /** The watched worker's Resume: continue that interrupted run in its saved conversation. */
   | { type: "resumeWorker"; id: string; run: number }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }
+  /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the 「圖表」 sub bot (`chat.badChart`). */
+  | { type: "badChart"; messageID: string; renderID: string; text: string }
   /** "Make it a visual report" on a reply: `text` (the whole request, with the user's suggestion) goes to this bot as the user's line, quoting the reply. */
   | { type: "regather"; messageID: string; text: string }
   | { type: "pickFiles" }

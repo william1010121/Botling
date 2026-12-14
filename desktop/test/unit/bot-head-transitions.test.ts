@@ -998,3 +998,43 @@ describe("shared chat catch-up", () => {
     expect(input).not.toMatch(/private|plugin prompt|copied reply|copied source message|approval prompt|choice prompt|unfinished reply/);
   });
 });
+
+// 2026-12-15 (head-events.ts onExit, review of bot/monitor-strict-resume): only Codex's refusal of the restart's strict resume
+// (`HeadExit.resumeRefused`) ends the recovery. A crash or failed start before that answer, a shutdown, an app-ended head and a
+// network loss keep it: the next message resumes the same thread, so a resumable conversation is not given up for a fresh one.
+describe("onExit: a refused strict resume ends the restart's recovery, nothing else does", () => {
+  const REFUSED = { code: 1, signal: null, stderr: "no rollout found for thread id refused-thread", expected: false, silent: false, resumeRefused: true as const };
+  function recovering() {
+    const r = rig(["codex"]);
+    const head = r.peek.ensureHead();
+    r.peek.restartRecovery = true;
+    r.peek.session = { sessionId: randomUUID(), started: true };
+    return { r, head, id: r.peek.session.sessionId as string };
+  }
+
+  it("ends the recovery, keeps the identity, asks a fresh session for the next message and says so in the chat", () => {
+    const { r, head, id } = recovering();
+    r.peek.onExit(head, REFUSED);
+    expect(r.peek.restartRecovery).toBe(false);
+    expect(r.peek.freshSessionPending).toBe(true);
+    expect(r.peek.session.sessionId).toBe(id);
+    const notes = r.peek.records.filter((m: ChatRecord) => m.role === "error" && m.text.includes("could not be resumed after the restart"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0].text).toContain("no rollout found for thread id refused-thread");
+  });
+
+  it.each([
+    ["a crash before Codex answered the resume", { ...REFUSED, resumeRefused: undefined, code: null, signal: "SIGKILL", stderr: "" }, false],
+    ["a head the app ended", { ...REFUSED, expected: true }, false],
+    ["a network loss", { ...REFUSED, stderr: "API Error: Connection error." }, false],
+    ["a shutdown", REFUSED, true],
+  ] as const)("keeps the recovery and the same session after %s", (_what, exit, shutdown) => {
+    const { r, head, id } = recovering();
+    if (shutdown) r.b.shuttingDown = true;
+    r.peek.onExit(head, exit);
+    expect(r.peek.restartRecovery).toBe(true);
+    expect(r.peek.freshSessionPending).toBe(false);
+    expect(r.peek.session.sessionId).toBe(id);
+    expect(r.peek.records.some((m: ChatRecord) => m.text.includes("could not be resumed after the restart"))).toBe(false);
+  });
+});

@@ -27,6 +27,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "agent.group", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
   "updates.check", "updates.open", "updates.stage", "updates.restart", "usage.view", "doctor.view", "doctor.run", "doctor.copy", "chat.reloadPage",
+  "chat.badChart",
 ]);
 /** Commands main answers itself; everything else is forwarded to the core. */
 export const MAIN_COMMANDS = new Set<CommandType>(["storage.add", "storage.pick", "storage.open", "storage.drag", "card.page", "files.pick", "projects.pick", "result.open", "link.open", "link.drag", "worker.file", "component.report", "plugins.noteSnapshot", "plugins.openLink", "chat.feedback", "doctor.copy", "updates.check", "updates.open", "updates.stage", "updates.restart", "chat.reloadPage"]);
@@ -170,6 +171,8 @@ export interface Results {
   "component.save": { saved: boolean };
   "component.report": { sent: boolean };
   "chat.feedback": { sent: boolean };
+  /** sent: the redraw request went to the chart's bot (no plugin stopped it); copied: the case reached the 「圖表」 sub bot. */
+  "chat.badChart": { sent: boolean; copied: boolean };
   "component.revert": { reverted: boolean; problem: string | null };
   "engine.models": ModelDiscovery;
   "codex.models": { models: { id: string; name: string; isDefault: boolean; efforts: string[] | null }[] };

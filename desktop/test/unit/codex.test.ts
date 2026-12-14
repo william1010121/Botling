@@ -1038,6 +1038,22 @@ describe("monitor owner authorization", () => {
     }
     expect(s.monitorRecords).toEqual([]);
   });
+
+  // 2026-11-30 (eeg / Colab L4): a worker handed a networked start (a metered Colab start) back as a monitor request; the
+  // coordinator's monitor runs in the workspace sandbox with network off, so the hand-back could never run and the user
+  // saw a reply that named no owner or failed stage. The hand-back the worker reads must say so, keeping every boundary.
+  it("tells the worker the coordinator monitor has no network, so a networked command is reported as a blocker", () => {
+    const s = new CodexSession(config()); ready(s); s.send("authorized work");
+    s.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    const call = JSON.parse(toolCall("app_monitor_start", { command: "python3 colab_meter.py start --max-minutes 20" }));
+    call.params.threadId = "child-thread";
+    const answer = receipt(new Out(s.receive(JSON.stringify(call))));
+    expect(answer).toMatchObject({ code: "coordinator_only_monitor", executed: false });
+    expect(answer.error).toContain("network disabled");
+    expect(answer.error).toContain("blocker");
+    for (const boundary of ["existing user-authorized scope", "Do not substitute a shell background job", "treat this rejection as approval"]) expect(answer.error).toContain(boundary);
+    expect(s.monitorRecords).toEqual([]);
+  });
 });
 
 it.each([false, true])("coordinator monitor still requires Allow once with bypass=%s and cannot expand command sandbox", bypassPermissions => {

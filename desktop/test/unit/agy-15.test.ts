@@ -412,7 +412,86 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
     expect(res.status).toBe("ready");
     expect(res.models.map((m) => m.id)).toEqual(["gemini-4-neon-high", "gemini-pro-orchestrator-neon"]);
+    // No `model` option to try: each model's effort stays unknown (the engine's levels are offered).
+    expect(res.models.map((m) => m.efforts)).toEqual([null, null]);
     const reqs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(reqs[1].params._meta.disableBuiltInTools).toBe(true);
+  });
+
+  it("reads each model's effort levels (none on Orchestrator) by selecting it in the disposable discovery session", async () => {
+    const dir = temp("agy-15-efforts-");
+    const script = join(dir, "fake-15.cjs");
+    const log = join(dir, "reqs.jsonl");
+    // As ACP 1.5.28 answers: the reply to set_config_option(model) carries that model's configOptions; the
+    // id "gemini-4-neon-high" belongs to the "gemini-4-neon" option; the last one is refused.
+    writeFileSync(script, `
+const fs = require("fs");
+const levels = { "gemini-4-neon": ["low", "medium", "high", "xhigh", "bogus"], "gemini-4-carbon": ["low", "medium", "high"], "gemini-pro-orchestrator-neon": null };
+const options = (model) => [{ id: "model", currentValue: model, options: Object.keys(levels).concat("refused").map((value) => ({ value })) }]
+  .concat(levels[model] ? [{ id: "thought_level", currentValue: "high", options: levels[model].map((value) => ({ value })) }] : [])
+  .concat([{ id: "mode", currentValue: "default" }]);
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } });
+  if (m.method === "session/new") send({ sessionId: "s", configOptions: options("gemini-4-neon"), models: { currentModelId: "gemini-4-neon-high", availableModels: [
+    { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" }, { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+    { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }, { modelId: "refused-high", name: "Refused" }] } });
+  if (m.method === "session/set_config_option") {
+    if (m.params.value === "refused") console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "no" } }));
+    else send({ configOptions: options(m.params.value) });
+  }
+});
+`);
+    const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
+    expect(res.status).toBe("ready");
+    expect(res.models.map((m) => [m.id, m.efforts])).toEqual([
+      ["gemini-4-neon-high", ["low", "medium", "high", "xhigh"]],
+      ["gemini-4-carbon-low", ["low", "medium", "high"]],
+      ["gemini-pro-orchestrator-neon", []],
+      ["refused-high", null],
+    ]);
+    const reqs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(reqs.slice(2).map((r) => [r.method, r.params.sessionId, r.params.configId, r.params.value])).toEqual(
+      ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon", "refused"].map((value) => ["session/set_config_option", "s", "model", value]));
+    // Discovery never prompts, authenticates or changes the approval mode.
+    expect(reqs.some((r) => /prompt|authenticate/.test(r.method) || r.params?.configId === "mode")).toBe(false);
+  });
+
+  // A fake ACP 1.5 runtime whose `model` option lists `bases`; `answer(base)` is its reply to selecting one (undefined: never answers).
+  const effortRuntime = (dir: string, bases: string[], answer: string) => {
+    const script = join(dir, "fake-15.cjs");
+    writeFileSync(script, `
+const bases = ${JSON.stringify(bases)};
+const options = (model) => [{ id: "model", currentValue: model, options: bases.map((value) => ({ value })) }, { id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "high" }] }];
+const answer = ${answer};
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } });
+  if (m.method === "session/new") send({ sessionId: "s", configOptions: options(bases[0]), models: { currentModelId: bases[0], availableModels: bases.map((modelId) => ({ modelId, name: modelId })) } });
+  if (m.method === "session/set_config_option") answer(m.params.value, send, options);
+});
+`);
+    return script;
+  };
+
+  it("a slow runtime costs the effort levels, never the model list: the probe stops inside discovery's time limit", async () => {
+    const bases = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+    // Each selection answers after 1 s: the whole probe would take 8 s against a 4 s limit.
+    const script = effortRuntime(temp("agy-15-slow-"), bases, "(value, send, options) => setTimeout(() => send({ configOptions: options(value) }), 1000)");
+    const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] }, 4_000);
+    expect(res.status).toBe("ready");
+    expect(res.models.map((m) => m.id)).toEqual(bases);
+    expect(res.models.at(-1)!.efforts).toBeNull();
+  });
+
+  it("keeps a model's effort unknown when the runtime's reply does not confirm that model was selected", async () => {
+    // "m1" answers with the options of the model already selected (m0): its levels are not m1's.
+    const script = effortRuntime(temp("agy-15-unconfirmed-"), ["m0", "m1", "m2"], "(value, send, options) => send({ configOptions: options(value === 'm1' ? 'm0' : value) })");
+    const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
+    expect(res.status).toBe("ready");
+    expect(res.models.map((m) => [m.id, m.efforts])).toEqual([["m0", ["low", "high"]], ["m1", null], ["m2", null]]);
   });
 });

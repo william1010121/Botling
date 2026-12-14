@@ -19,6 +19,7 @@ import { ContractError, type Command, type ResultOf, type SettingsChange, type S
 import { filePath, pageInCard } from "../page-preview";
 import { PAGE_COMPONENT } from "../preview-url";
 import { controlWorkflow, startWorkflow } from "./workflow";
+import { reportBadChart } from "./bad-chart";
 import { profilePaths } from "../prompts";
 import { storageItems } from "../storage";
 import { usageView } from "../usage";
@@ -51,6 +52,7 @@ export type CommandsHost = Readonly<Pick<Core,
   | "order"
   | "profiles"
   | "removeBot"
+  | "removed"
   // agents
   | "agentMessageCommand"
   | "agentStopCommand"
@@ -68,6 +70,7 @@ export type CommandsHost = Readonly<Pick<Core,
   | "language"
   | "pending"
   | "send"
+  | "sendWith"
   // waiting
   | "checkWorkspaceSoon"
   | "ignoreQuestion"
@@ -331,6 +334,7 @@ export class CoreCommands {
       case "component.detail": return this.host.bot(cmd.botId).cards.componentDetail(cmd.name, cmd.folder, cmd.values, cmd.card, cmd.command);
       case "component.save": return this.host.bot(cmd.botId).cards.componentSave(cmd.messageId, cmd.index, cmd.data);
       case "component.report": return { sent: await this.host.reportComponent(cmd) };
+      case "chat.badChart": return await reportBadChart(this.host, cmd);
       case "chat.feedback": {
         const incoming = join(this.host.options.dataDir, "incoming");
         const pictures = cmd.images.flatMap((image) => writeIncoming(incoming, image.name, image.base64) ?? []);

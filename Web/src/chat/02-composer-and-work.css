@@ -28,6 +28,8 @@
 }
 .report-actions { display: flex; align-items: center; gap: 8px; }
 .report-actions span { flex: 1; }
+/* The box's Send is `.primary.send`: not the input box's square `.send` (it squeezed "傳送" into 32px). */
+.report-actions button.primary.send { width: auto; height: auto; white-space: nowrap; }
 button.plain { border: none; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 button.primary {
   min-height: 32px; padding: 0 14px; border: none; border-radius: 8px;
