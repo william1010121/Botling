@@ -239,6 +239,10 @@ export interface Results {
   "satellites.aliases": { aliases: string[] };
   "satellites.setup": { run: SatelliteSetupRunView };
   "satellites.retry": { retried: boolean };
+  /** The bytes read (base64) and the file's size when read (`PeerReadResult`, R18). */
+  "satellites.content.read": { data: string; size: number };
+  /** How many of that preview's reads were dropped or ended. */
+  "satellites.content.cancel": { cancelled: number };
   "bot.configure": BotSettingsView;
   "bot.restart": { restart: "next-message" | "asleep" };
   "engineDefaults.applyAll": { applied: number; failed: { botId: string; name: string; reason: string }[] };
