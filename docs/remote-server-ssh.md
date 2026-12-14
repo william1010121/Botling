@@ -429,8 +429,22 @@ Code: `desktop/src/server/peer/content.ts`.
     "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
     (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
     `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
-    Not wired yet: botlingd passes no `peerLink` (no `peer:` entry sink, R12's ledger, and no stored socket/token paths
-    of the satellite), and no `setupRunner` (the satellite bundle is not shipped with the app).
+    Not wired yet: no `setupRunner` (the satellite bundle is not shipped with the app).
+  - R12-wire (`server/satellites/workers-source.ts`): with the switch on **at botlingd start**, a
+    `SatelliteWorkersBridge` is made before the core; every Claude bot's worker core (head capability row
+    `workersRunIn: "own-process"`) whose switch reads on when the core is made gets a `SatelliteWorkerAdapter` that
+    follows the bridge's routing before its interrupted runs are taken up again. CS-19 shortcut: a switch turned on
+    later takes workers from the next start (said on the Developer toggle); a switch turned off is read on every check
+    (prepare, each send; unreadable settings.json: off) and R-wire stops the links. The routing refuses (throws: the
+    link's batch rolls back, the session retries and reads it again) every `peer.*` batch until `open()`, which runs
+    after `runtime.start` (every bot built, every adapter bound): no entry is acked for a key nobody follows yet
+    (CS-13). Left out (follow-up): a worker core closed and made again while botlingd runs (a workflow coordinator stopped
+    and resumed, server/workflow.ts) does not follow meanwhile, so entries for its keys are acked unread; its reattached
+    runs ask the status by key, and an `ended` answer keeps the run under way (R12's reconcile waits for the report). `peerLink` dials R08's fixed layout `$HOME/.botling/botlingd.sock` and
+    `$HOME/.botling/peer.token`, `$HOME` read once per link over the master (absolute, no `..`, no control
+    characters); a satellite set up under another data folder is not reachable (custom root: not supported in phase
+    1). Registry remove → `removed(id)` → each run on it ends `gone` with a report. `<app_task_result>` carries
+    `host="<machine>/<folder>"` (the place the run was started with, one clean line, attribute-escaped).
 
 ### Approvals
 

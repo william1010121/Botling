@@ -14,14 +14,14 @@
   {
    "id": "w02-switch-off-no-adapter",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "  if (coordinator !== \"claude\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
-   "replace": "  if (coordinator !== \"claude\" || !source) return { adapters: [], bind: () => undefined };",
+   "find": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
+   "replace": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source) return { adapters: [], bind: () => undefined };",
    "why": "switch off when the core is made: no adapter, host refused, nothing recorded"
   },
   {
    "id": "w03-claude-only",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "  if (coordinator !== \"claude\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
+   "find": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
    "replace": "  if (!source || !enabled()) return { adapters: [], bind: () => undefined };",
    "why": "design P phase 1: only a Claude coordinator gets satellite workers"
   },
@@ -108,6 +108,76 @@
    "find": "    return this.parts?.setupRuns.handoffRefusal(satelliteId) ?? undefined;",
    "replace": "    return undefined;",
    "why": "R19: a handoff while the satellite's setup runs is refused"
+  },
+  {
+   "id": "x01-state-corrupt",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (satellite.corrupt || satellite.state !== \"ready\") return \"offline\";",
+   "replace": "    if (satellite.state !== \"ready\") return \"offline\";",
+   "why": "review: a corrupt registry row never reads live"
+  },
+  {
+   "id": "x02-place-corrupt",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "satellite.state !== \"gone\" && !satellite.corrupt && satellite.name === name",
+   "replace": "satellite.state !== \"gone\" && satellite.name === name",
+   "why": "review: a corrupt registry row is never offered as a place"
+  },
+  {
+   "id": "x03-reconcile-gated",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (this.opened) super.reconcile(satelliteId, why);",
+   "replace": "    super.reconcile(satelliteId, why);",
+   "why": "review: no status request before every adapter is bound (open)"
+  },
+  {
+   "id": "x04-open-reconciles-linked",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    for (const id of this.linked()) routing.reconcile(id, \"linked\");",
+   "replace": "",
+   "why": "review: open() checks the links already live by key (a relink skipped before open is not lost)"
+  },
+  {
+   "id": "x05-connector-transport",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      if (!(transport instanceof SshTransport)) throw new PeerLinkError(\"offline\", \"This satellite's transport cannot forward its socket.\");",
+   "replace": "",
+   "why": "review: a transport that cannot forward refuses offline"
+  },
+  {
+   "id": "x06-connector-live",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      if (!live()) throw new PeerLinkError(\"offline\", \"The satellite's ssh master is not up.\");",
+   "replace": "",
+   "why": "review: no exec over a master that is not up"
+  },
+  {
+   "id": "x07-connector-exit-code",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "const home = result.code === 0 ? parseHome(",
+   "replace": "const home = true ? parseHome(",
+   "why": "review: a failed $HOME probe refuses"
+  },
+  {
+   "id": "x08-report-attr-escape",
+   "file": "src/core/worker-core/report.ts",
+   "find": "const host = w.host ? ` host=\"${attr(w.host)}\"` : \"\";",
+   "replace": "const host = w.host ? ` host=\"${w.host}\"` : \"\";",
+   "why": "review: the host attribute is escaped (outside text)"
+  },
+  {
+   "id": "x09-restart-live-record",
+   "file": "src/core/bot/restart.ts",
+   "find": "filter((r) => liveRecord(r, host).status === \"interrupted\"",
+   "replace": "filter((r) => r.status === \"interrupted\"",
+   "why": "review: the restart hint reads a reattached satellite run's live record"
+  },
+  {
+   "id": "x10-gate-throws",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      throw new Error(\"the bots' satellite runs are not taken up yet; these entries are read again later\");",
+   "replace": "      return;",
+   "why": "CS-13: a batch before open() is refused by a throw (rolled back), never swallowed and acked"
   }
  ]
 }

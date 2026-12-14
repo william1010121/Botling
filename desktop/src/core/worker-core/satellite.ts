@@ -102,7 +102,8 @@ export function satelliteAdapterFor(
   const options = bot.options;
   const source = options.satelliteWorkers;
   const enabled = () => options.satellitesEnabled?.() === true;
-  if (coordinator !== "claude" || !source || !enabled()) return { adapters: [], bind: () => undefined };
+  // Phase 1: Claude heads only, read as its capability row (workers in their own process: ClaudeWorkers), no engine name.
+  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== "own-process" || !source || !enabled()) return { adapters: [], bind: () => undefined };
   const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
@@ -112,7 +113,7 @@ export function satelliteAdapterFor(
 
 /**
  * R12-wire: a satellite run is taken up again at load (`bind` → reattach), so its live record, not the view projected
- * before its core was up, says whether a restart left it interrupted (bot/workers.ts `restartedWorkers`).
+ * before its core was up, says whether a restart left it interrupted (bot/restart.ts `restartedWorkers`).
  */
 export function liveRecord(record: WorkerLedgerRecord, host: { core: { get(id: string): WorkerLedgerRecord | undefined } } | null): WorkerLedgerRecord {
   return record.adapter === SATELLITE_ADAPTER ? host?.core.get(record.id) ?? record : record;
