@@ -86,11 +86,15 @@ export function parseDiff(text) {
 /** Page and chat UI code: CS-03 exempts general UI, so only a path that names authorization or security counts there. */
 const UI = /^(desktop\/src\/(renderer|chat-visual)\/|Web\/src\/|desktop\/builtin-plugins\/[^/]+\/(ui|web)\/)/;
 
-/** A changed line without comments and string contents (a sentence in a description or a comment is not a guard). */
+/** A changed line without comments, string contents or regex literals (a sentence or a pattern is not a guard). */
 export function codeOf(text) {
   const t = text.trim();
   if (/^(\/\/|\/\*|\*)/.test(t)) return "";
-  return t.replace(/\/\/.*$/, "").replace(/\/\*.*?\*\//g, "").replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
+  return t
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""')
+    .replace(/(^|[(,=:[!&|?{};]\s*)\/(?![/*])(?:[^/\\\n[]|\\.|\[(?:[^\]\\]|\\.)*\])+\/[a-z]*/g, "$1/re/")
+    .replace(/\/\/.*$/, "")
+    .replace(/\/\*.*?\*\//g, "");
 }
 
 /** Boundary hits of one changed file: `[{ kind, why }]` (empty when exempt or not code). */
