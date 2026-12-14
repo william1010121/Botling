@@ -155,8 +155,8 @@ describe.runIf(usable)("real OpenSSH against a private sshd", () => {
     // One login and one TCP connection in all: the master's. (Read after the stop, so a late log line would be in.)
     expect(sshdLog.match(/Accepted publickey/g) ?? []).toHaveLength(1);
     expect(sshdLog.match(/Connection from /g) ?? []).toHaveLength(1);
-    const version = execFileSync(SSH, ["-V"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) || "";
-    console.log(`satellite-ssh-sshd: real ${version.trim() || execFileSync("sh", ["-c", `${SSH} -V 2>&1`], { encoding: "utf8" }).trim()}; logins ${(sshdLog.match(/Accepted publickey/g) ?? []).length}, TCP connections ${(sshdLog.match(/Connection from /g) ?? []).length}`);
+    const version = execFileSync("/bin/sh", ["-c", `${SSH} -V 2>&1`], { encoding: "utf8" }).trim(); // ssh -V writes to stderr
+    console.log(`satellite-ssh-sshd: real ${version}; logins ${(sshdLog.match(/Accepted publickey/g) ?? []).length}, TCP connections ${(sshdLog.match(/Connection from /g) ?? []).length}`);
   }, 60_000);
 
   it("a host key that does not match known_hosts is refused (StrictHostKeyChecking=yes)", async (ctx) => {
