@@ -21,7 +21,7 @@ import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type HeadItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
-import { appTools } from "../app-tools/registry";
+import { appTools, supportsHtmlReplies } from "../app-tools/registry";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
@@ -31,7 +31,8 @@ import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
 import { isPlainOK, type BotPrompts } from "../prompts";
 import type { BotSettingsView } from "../../contract";
-import { newId, toSwiftDate, type ChatRecord } from "../store/records";
+import type { GraphicModeBlocked } from "../../contract/views-settings";
+import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
 import type { WorkerCoreFactory } from "../worker-core";
@@ -219,6 +220,18 @@ export class BotHead {
   /** The tidy is over (or it goes back to what it was before a nested one: `was`). */
   tidyEnd(was = false) { this.tidying = was; }
 
+  private harmlessHead?: AgentHead;
+  /** Why this head cannot render HTML replies now (graphic mode), or null when it can. */
+  get htmlBlocked(): GraphicModeBlocked | null {
+    if (this.readOnly) return "readOnly";
+    const workflow = this.profile.workflow;
+    if (workflowAwaitingReview(workflow) && workflowStartState(workflow, this.turn?.userId) !== "ready") return "planning";
+    if (this.head && this.head === this.planningHead) return "planning";
+    if (!supportsHtmlReplies(this.engine) || (this.head && this.head === this.harmlessHead)) return "unsupported";
+    return null;
+  }
+  get canRenderHtml(): boolean { return this.htmlBlocked === null; }
+
   private planningHead?: AgentHead;
   private retiringTabHead?: AgentHead;
 
@@ -387,6 +400,7 @@ export class BotHead {
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),
       });
+      this.harmlessHead = config.harmless ? head : undefined;
       if (fork) recordWorkflowFork(head, fork);
     }
     this.planningHead = workflowPlanning ? head : undefined;
@@ -487,6 +501,7 @@ export class BotHead {
   place(turn: Turn, render?: HtmlRenderRef): ChatRecord {
     if (turn.record) return turn.record;
     const record: ChatRecord = { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, state: "streaming", engine: this.engine };
+    markGraphicReply(record, turn.graphicMode);
     if (this.sharesChat) record.seenBy = [this.engine];
     if (render) record.htmlRenders = [render];
     turn.record = record;

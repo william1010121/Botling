@@ -370,6 +370,11 @@ const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
+/** Check the coordinator inventory without building the tool schemas on every chat update. */
+export function supportsHtmlReplies(provider: AppToolProvider): boolean {
+  return HTML_VISUAL_TOOLS.every(name => PROVIDER_TOOLS[provider].includes(name));
+}
+
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */
 export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES];
 

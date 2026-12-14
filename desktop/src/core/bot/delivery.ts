@@ -4,7 +4,8 @@
 import { workflowRecoveryPaused } from "../../contract/workflow";
 import { WORKFLOW_RECOVERY_PAUSED, workflowForkGoal, workflowTurnNote } from "./workflow";
 import { capabilitiesOf } from "../agent/capabilities";
-import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
+import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
+import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
@@ -16,7 +17,7 @@ import { displayName, isEngine, type Engine, type Heads } from "../heads";
 import type { BotPrompts } from "../prompts";
 import { readImagePaths } from "../read-images";
 import type { BotStore } from "../store/bot-store";
-import { newId, toSwiftDate, type ChatRecord } from "../store/records";
+import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Turn } from "./types";
 import { sleep } from "./view-functions";
@@ -336,6 +337,10 @@ export class BotDelivery {
       }
       return words;
     }
+    turn.graphicMode = this.owner.settings.graphicMode && this.host.headRun.canRenderHtml;
+    // A retry reuses the reply's line: its mark follows the mode sent this time.
+    if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
+    if (turn.graphicMode) words = `${ruleAsNote(GRAPHIC_REPLY_RULE)}\n\n${words}`;
     const workflow = workflowTurnNote(this.owner.profile.workflow, turn.userId);
     if (workflow) words = `${workflow}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.

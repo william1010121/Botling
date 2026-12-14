@@ -167,6 +167,28 @@ export class BotSettings {
     if (current.fast !== fast) store.saveSetting("codexWorkers", codexWorkersJSON({ ...current, fast }));
   }
 
+  graphicMode = false;
+
+  private setGraphicMode(on: boolean) {
+    const owner = this.owner;
+    if (on === this.graphicMode) return;
+    owner.store.saveSetting("graphicMode", on);
+    this.graphicMode = on;
+    const text = on ? "Graphic mode enabled · This bot only" : "Graphic mode disabled";
+    const last = owner.records.at(-1);
+    if (last?.role === "divider" && typeof last.graphicMode === "boolean") {
+      // Toggled back with nothing in between: the divider said the state that is now undone.
+      if (last.graphicMode !== on) owner.remove(last);
+      else {
+        Object.assign(last, { text, date: toSwiftDate() });
+        owner.changed(last);
+      }
+    } else {
+      owner.add({ id: newId(), role: "divider", text, date: toSwiftDate(), graphicMode: on }, { archive: false });
+    }
+    owner.updated();
+  }
+
   /** What the bot's settings page shows. */
   settingsView(): BotSettingsView {
     const owner = this.owner;
@@ -174,6 +196,7 @@ export class BotSettings {
     const workerRoutes = owner.options.launch?.().workerRoutes;
     return {
       ...(workerRoutes ? { workerRoutes } : {}),
+      graphicMode: owner.settings.graphicMode,
       botId: owner.id, engines: [...owner.headsSettings.engines] as Engine[],
       primary: owner.headsSettings.answerWith && owner.headsSettings.answerWith !== "both" ? owner.headsSettings.answerWith : null,
       primaryEffective: resolvePrimary(owner.headsSettings, owner.group.appPrimary()),
@@ -186,10 +209,18 @@ export class BotSettings {
   }
 
   /** Changes its own choices; a head already running keeps its own until it next wakes. */
-  configure(change: { codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>> }): BotSettingsView {
+  configure(change: { graphicMode?: boolean; codexWorkerFast?: boolean | null; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>> }): BotSettingsView {
     const owner = this.owner;
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
+    // Turning it off is always allowed; turning it on needs a head that can render HTML now.
+    if (change.graphicMode === true && !owner.settings.graphicMode) {
+      const reasons = owner.members.map(bot => bot.headRun.htmlBlocked);
+      if (!reasons.includes(null)) {
+        throw new ContractError("conflict", reasons.includes("planning")
+          ? "Graphic mode waits until the Workflow plan is approved." : "This bot's engine session has no html_render.");
+      }
+    }
     if (change.primary !== undefined) {
       // Its own primary engine, or null to follow the app's; one the bot does not have is refused.
       if (change.primary !== null && !owner.headsSettings.engines.includes(change.primary)) throw new ContractError("bad_request", `This bot does not have ${displayName(change.primary)}.`);
@@ -205,6 +236,7 @@ export class BotSettings {
     // The subagents' effort is read when each worker starts: nothing to restart.
     if (change.subagentEffort && !(EFFORTS_BY_ENGINE.claude as readonly string[]).includes(change.subagentEffort)) throw new ContractError("bad_request", `Claude has no ${change.subagentEffort} effort.`);
     if (change.agyWorkerEffort && !(EFFORTS_BY_ENGINE.agy as readonly string[]).includes(change.agyWorkerEffort)) throw new ContractError("bad_request", `Antigravity has no ${change.agyWorkerEffort} effort.`);
+    if (change.graphicMode !== undefined) owner.settings.setGraphicMode(change.graphicMode);
     // The Antigravity workers' model and effort are read when each worker starts, and the Codex workers' choice at a
     // Codex head's next wake (as the app's own Codex workers setting): nothing to restart.
     for (const key of ["model", "effort", "subagentModel", "subagentEffort", "agyModel", "agyWorkerModel", "agyWorkerEffort"] as const) {

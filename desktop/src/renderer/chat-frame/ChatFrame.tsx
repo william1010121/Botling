@@ -16,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ContractId } from "../../contract/editor-card";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings, tabShortcutFor } from "../../contract/shortcuts";
-import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { WorkflowControl, workflowGoal } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
@@ -125,14 +124,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     if (!current.subagent) {
       state.workflowEnabled = !WEB && canStartWorkflow(bot);
       if (state.workflowEnabled) state.workflowDock = workflowDockItems(bot.id, current.bots);
-      if (state.workflowEnabled) {
-        state.workflowEfforts = EFFORTS_BY_ENGINE;
-        state.workflowForkContext = {
-          claude: bot.workflowForkEngine === "claude",
-          codex: bot.workflowForkEngine === "codex",
-          agy: bot.workflowForkEngine === "agy",
-        };
-      }
       const chosen = state.answerWith?.chosen;
       state.workflowDefaultEngine = chosen === "claude" || chosen === "codex" || chosen === "agy" ? chosen : bot.heads[0];
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
