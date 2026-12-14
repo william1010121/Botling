@@ -1,5 +1,5 @@
 // BotSubagentRows (M7-S46): subagent rows, open questions, result/file lists, queued notes, and debounced subagent persistence.
-import { resultLinks, type ResultView, type SubagentRowView } from "../../contract";
+import { resultLinks, SubagentRowView, type ResultView } from "../../contract";
 import type { Bot } from "../bot";
 import { linkedFiles, type LinkedFile } from "../storage";
 import { isOpenQuestion, type ChatRecord } from "../store/records";
@@ -49,11 +49,14 @@ export class BotSubagentRows {
     });
     const own: SubagentRowView[] = rows.slice(-100).map(({ row, bot }) => {
       const info = agents?.rowInfo?.(bot.engine, row.id);
+      // The model or effort its bot picked over the default at handoff (core/worker-core `choiceReceipt`), when well formed.
+      const pick = SubagentRowView.shape.pick.safeParse(bot.workers.workerViews.get(row.id)?.engineData.pick);
       return {
         ...row,
         waitingForNetwork: bot.outage?.subagents.includes(row.id) ?? false,
         ...(info?.agentId ? { agentId: info.agentId } : {}),
         ...(info?.movable ? { movable: info.movable } : {}),
+        ...(pick.success && pick.data ? { pick: pick.data } : {}),
       };
     });
     // Agents it owns that run on another bot, then its sub bots (hidden bots of their own under it: rows that open as a chat with an input box).

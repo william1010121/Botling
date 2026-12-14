@@ -39,3 +39,14 @@ it("discards a completed preview when its originating reply has ended", async ()
   });
   await expect(previewChatHtml({ html: "<p>x</p>" }, "dark", () => live)).rejects.toThrow(/scope expired/);
 });
+
+it("reports frame heights in CSS px and the composed tab sheet's own size apart (L2)", async () => {
+  const states = [{ label: "A", width: 728, contentHeight: 2400, warnings: [] }];
+  vi.mocked(captureHtmlPreview).mockResolvedValueOnce({
+    contentHeight: 2400, screenshotHeight: 2000, png: Buffer.alloc(1), states, sheet: { width: 478, height: 1334, scale: 0.66 },
+  });
+  const result = await previewChatHtml({ html: "<p>x</p>" }, "dark", () => true);
+  expect(result.metadata).toMatchObject({ width: 728, contentHeight: 2400, screenshotHeight: 2000, states, sheet: { width: 478, scale: 0.66 } });
+  vi.mocked(captureHtmlPreview).mockResolvedValueOnce({ contentHeight: 90, screenshotHeight: 90, png: Buffer.alloc(1) });
+  expect((await previewChatHtml({ html: "<p>x</p>" }, "dark", () => true)).metadata).not.toHaveProperty("sheet");
+});

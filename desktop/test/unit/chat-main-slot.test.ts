@@ -12,6 +12,7 @@ import { Kernel, canonicalSlot, type PluginDeclaration } from "../../../Web/src/
 import type { BotView, PluginsView } from "../../src/contract";
 import { CHAT_PLUGIN, CHAT_SLOTS, CHAT_UNAVAILABLE } from "../../src/renderer/chat-names";
 import { chatMainTabs } from "../../src/renderer/chat-slot";
+import * as rail from "../../src/renderer/SidebarRail";
 import { STORAGE_TAB } from "../../src/renderer/main-tabs";
 import { activate as activateChat, chatDeclaration } from "../../src/renderer/plugins/chat";
 import { notifySlots, rendererKernel, SHELL_SURFACE } from "../../src/renderer/renderer-kernel";
@@ -89,6 +90,8 @@ describe("the whole app page, as the code before the move drew it", () => {
 // ---- the plugin's part (M7-07a) ----
 
 const bySlot = (slot: string) => rendererKernel.entries<{ kind?: string; region?: string; row?: { id?: string; plugin?: string } }>(slot);
+const expectedTabs = ["botling.note.tab", "botling.tickets.tab", "botling.whiteboard", "zed.tools.tab"];
+const slotTabIds = () => bySlot("main/tab").map(({ entry }) => entry.row?.id);
 const pressed = (page: Page) => { const one = page.host.querySelector('.board-switch button[aria-pressed="true"]'); return one ? one.getAttribute("data-tab") ?? "chat" : null; };
 const switches = (page: Page) => [...page.host.querySelectorAll(".tab-track button")].map((one) => one.getAttribute("data-tab") ?? "chat");
 const column = (page: Page) => [...page.host.querySelectorAll("section.chat-pane")].find((one) => !one.classList.contains("chat-unavailable")) ?? null;
@@ -134,7 +137,7 @@ describe("the chat plugin owns main/tab and claims app/main", () => {
     await vi.waitFor(() => { expect(rendererKernel.plugins().length).toBeGreaterThan(1); });
     expect(bySlot("main/tab")).toEqual([]);
     await host().start();
-    await vi.waitFor(() => { expect(bySlot("main/tab").map(({ entry }) => entry.row?.id)).toEqual(["botling.note.tab", "botling.whiteboard", "zed.tools.tab"]); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
   });
 
   it("holds the chat column as botling.chat's one claim on `app/main`, and no `:shell` contribution, under both names", async () => {
@@ -179,9 +182,9 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const shown = chatMainTabs(view)!;
-    expect(ids(shown)).toEqual(ids(view));
+    expect(ids(shown)).toEqual(expectedTabs);
     expect({ ...shown, mainTabs: null }).toEqual({ ...view, mainTabs: null });
   });
 
@@ -189,10 +192,10 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const late = { plugin: "late", id: "late.tab", title: "Late", forRole: "any" as const };
-    expect(ids(chatMainTabs({ ...view, mainTabs: [...view.mainTabs!, late] }))).toEqual(ids(view));
-    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.whiteboard"]);
+    expect(ids(chatMainTabs({ ...view, mainTabs: [...view.mainTabs!, late] }))).toEqual(expectedTabs);
+    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.tickets.tab", "botling.whiteboard"]);
     // A row the slot holds under another title is not the view's row either.
     expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.map((tab) => (tab.plugin === "botling.note" ? { ...tab, title: "Renamed" } : tab)) }))).not.toContain("botling.note.tab");
   });
@@ -201,11 +204,11 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const changed: PluginsView = { ...view, plugins: view.plugins.map((plugin) => (plugin.name === "botling.note" ? { ...plugin, version: "9.9.9" } : plugin)) };
     reconcileView(changed);
-    await vi.waitFor(() => { expect(bySlot("main/tab").map(({ entry }) => entry.row?.id)).toEqual(["botling.whiteboard", "zed.tools.tab", "botling.note.tab"]); });
-    expect(ids(chatMainTabs(changed))).toEqual(["botling.note.tab", "botling.whiteboard", "zed.tools.tab"]);
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(["botling.tickets.tab", "botling.whiteboard", "zed.tools.tab", "botling.note.tab"]); });
+    expect(ids(chatMainTabs(changed))).toEqual(expectedTabs);
   });
 
   it("are none while the owner is away (refused, unloaded), and the view itself for a host that never touched it, null and undefined as they are", async () => {
@@ -221,8 +224,8 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     const one = host();
     await one.start();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
-    expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual(ids(view));
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
+    expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual(expectedTabs);
     one.unload(CHAT_PLUGIN);
     expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual([]);
   });
@@ -363,5 +366,148 @@ describe("the call sites", () => {
     const frame = source("shell/ShellFrame.tsx");
     expect(frame).not.toMatch(/LEGACY_SLOT/);
     expect(frame).not.toMatch(/kind: "component"/);
+  });
+});
+
+describe("resource dispatch", () => {
+  const worker = (id: string) => ({
+    id, title: id, head: "claude" as const, status: "running" as const,
+    startedAt: 12, endedAt: null, settled: false, unsettledAt: null, prompt: "Task: " + id,
+  });
+  const site = { ...siteBotLike(SITE), subagentRows: [worker("alpha"), worker("beta")] };
+  const blog = { ...siteBotLike(OTHER), subagentRows: [worker("gamma")] };
+  const entry = (id: string) => `.bot-row[data-bot="${id}"] ~ .rail-dispatch`;
+  const click = (page: Page, selector: string) => act(async () => {
+    page.host.querySelector<HTMLButtonElement>(selector)!.click();
+  });
+
+  it("keeps unread and Note intact and requests just the opened row despite another worker updating", async () => {
+    const rows = Array.from({ length: 15 }, (_, i) => worker("wk" + i));
+    const page = await draw({ bots: [{ ...site, subagentRows: rows }], shown: SITE, mainTabs: { [SITE]: NOTE_TAB } });
+    expect(pressed(page)).toBe(NOTE_TAB);
+    const viewed = () => localStorage.getItem("botling.railWorkers.viewedCompletions");
+    const before = viewed();
+    const start = page.requests.length;
+    await click(page, entry(SITE));
+    const requests = () => page.requests.filter(request => request.type === "subagent.view");
+    expect(pressed(page)).toBe("botling/dispatch");
+    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(15);
+    expect(requests()).toHaveLength(0);
+    await click(page, ".dispatch-row");
+    expect(requests()).toHaveLength(1);
+    const updated = rows.map(row => row.id === requests()[0].subagentId ? row : {
+      ...row, status: "completed" as const, endedAt: Date.now(), outputTokens: 123,
+    });
+    await page.update({ bots: [{ ...site, unread: 3, subagentRows: updated }] });
+    expect(requests()).toHaveLength(1);
+    expect(page.host.querySelectorAll(".dispatch-detail")).toHaveLength(1);
+    expect(page.requests.slice(start).some(r => r.type === "chat.read")).toBe(false);
+    expect(viewed()).toBe(before);
+    await click(page, ".dispatch-close");
+    expect(page.host.querySelector(".dispatch-tab")).toBeNull();
+    expect(pressed(page)).toBe(NOTE_TAB);
+    expect(asks(page)).toEqual([]);
+  });
+
+  it("isolates project, all-project and scroll memory even when re-entering through the same rail button", async () => {
+    const page = await draw({ bots: [site, blog], shown: SITE });
+    const selected = () => page.host.querySelector(".dispatch-label[aria-current=true]")?.getAttribute("title");
+    const list = () => page.host.querySelector<HTMLElement>(".dispatch-scroll")!;
+    const tree = () => page.host.querySelector<HTMLElement>(".dispatch-workspace nav")!;
+    const remember = (el: HTMLElement, top: number) => {
+      el.scrollTop = top;
+      el.dispatchEvent(new Event("scroll"));
+    };
+    await click(page, entry(SITE));
+    const usage = () => page.requests.filter(r => r.type === "usage.view").length;
+    const initialRequests = usage();
+    await click(page, '.dispatch-label[title="alpha"]');
+    const status = () => page.host.querySelector<HTMLSelectElement>(".dispatch-filters select")!;
+    await act(async () => {
+      status().value = "running";
+      status().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(page, '.dispatch-node button[aria-expanded=true][title="Site"]');
+    remember(list(), 42);
+    remember(tree(), 21);
+    await click(page, '.dispatch-label[title="Blog"]');
+    expect(selected()).toBe("Blog");
+    expect(list().scrollTop).toBe(0);
+    expect(status().value).toBe("");
+    expect(page.host.querySelector('.dispatch-node button[aria-expanded=true][title="Site"]')).not.toBeNull();
+    await click(page, '.dispatch-label[title="gamma"]');
+    await click(page, entry(SITE));
+    expect(page.host.querySelector('.dispatch-node button[aria-expanded=false][title="Site"]')).not.toBeNull();
+    expect(page.host.querySelector(".dispatch-tab header")?.textContent).toContain("alpha");
+    expect(status().value).toBe("running");
+    expect(list().scrollTop).toBe(42);
+    expect(tree().scrollTop).toBe(21);
+    expect(page.host.querySelector(".dispatch-detail")).not.toBeNull();
+    await click(page, '.dispatch-node button[aria-expanded=false][title="Site"]');
+    await click(page, ".dispatch-all");
+    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(3);
+    expect(usage()).toBe(initialRequests);
+    expect(page.host.querySelector(".dispatch-detail")).toBeNull();
+    await click(page, ".dispatch-close");
+    await click(page, entry(SITE));
+    expect(selected()).toBe("alpha");
+    await click(page, entry(OTHER));
+    expect(selected()).toBe("gamma");
+    await page.update({ bots: [site, { ...blog, subagentRows: [] }] });
+    expect(selected()).toBe("Blog");
+    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(0);
+    await click(page, entry(SITE));
+    expect(page.host.querySelector('.dispatch-label[title="Blog"]')).toBeNull();
+    expect(asks(page)).toEqual([]);
+  });
+
+  it("leaves dispatch on bot and tab navigation, including selecting the same chat", async () => {
+    const page = await draw({ bots: [site, blog], shown: SITE });
+    await click(page, entry(SITE));
+    await click(page, `.bot-row[data-bot="${SITE}"]`);
+    expect(pressed(page)).toBe("chat");
+    await click(page, entry(SITE));
+    await page.update({ shown: OTHER });
+    expect(page.host.querySelector(".dispatch-tab")).toBeNull();
+    await page.update({ shown: SITE });
+    expect(pressed(page)).toBe("chat");
+    await click(page, entry(SITE));
+    await click(page, `.board-switch button[data-tab="${NOTE_TAB}"]`);
+    expect(page.host.querySelector(".dispatch-tab")).toBeNull();
+    expect(pressed(page)).toBe(NOTE_TAB);
+    expect(asks(page)).toEqual([{ type: "settings.set", change: { key: "mainTab", value: { botId: SITE, tab: NOTE_TAB } } }]);
+  });
+
+  it("exits on show-main and asked even when the requested chat is already selected", async () => {
+    const slot = vi.spyOn(rail, "RailSlot");
+    const page = await draw({ bots: [mainBot, site, { ...blog, maintainer: true }], shown: mainBot.id });
+    for (const [shown, action] of [[mainBot.id, "onShowMain"], [OTHER, "onAsked"]] as const) {
+      await page.update({ shown });
+      await click(page, entry(SITE));
+      expect(page.host.querySelector(".dispatch-tab")).not.toBeNull();
+      await act(async () => { slot.mock.calls.at(-1)![0].value[action](); });
+      expect(page.host.querySelector(".dispatch-tab")).toBeNull();
+    }
+    expect(asks(page)).toEqual([]);
+  });
+
+  it("marks worker state as a previous snapshot only while the core is updating", async () => {
+    const page = await draw({ bots: [site], shown: SITE, failing: ["usage.view"] });
+    await click(page, entry(SITE));
+    const stale = () => page.host.querySelector(".dispatch-tab header [role=status]");
+    const running = () => page.host.querySelectorAll('.dispatch-row [data-state="running"]').length;
+    expect(stale()).toBeNull();
+    await page.update({ coreSwap: "draining" });
+    expect(stale()).toBeNull();
+    expect(running()).toBe(2);
+    await page.update({ coreSwap: "updating" });
+    expect(stale()?.textContent).toMatch(/snapshot|快照/i);
+    expect(running()).toBe(0);
+    expect(page.host.querySelector(".dispatch-summary")?.textContent).toMatch(/Last:|上次/);
+    expect(page.host.querySelector(".dispatch-tab footer")?.textContent).toMatch(/snapshot|快照/i);
+    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(2);
+    await page.update({ coreSwap: null });
+    expect(stale()).toBeNull();
+    expect(running()).toBe(2);
   });
 });

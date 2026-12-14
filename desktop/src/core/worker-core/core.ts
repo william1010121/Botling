@@ -21,7 +21,7 @@ import { fromPromise } from "../effect/from-promise";
 import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
-import { defaultWorkerRoute } from "../../contract/worker-default-model";
+import { defaultWorkerRoute, workerDefaultFor, workerPick, type WorkerChoice } from "../../contract/worker-default-model";
 import { ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
@@ -73,6 +73,8 @@ export interface WorkerCoreOptions {
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
   /** Destination preferences used when the route inherits its model or an awake Codex adapter needs fresh defaults. */
   alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null; headModel?: string | null };
+  /** This bot's worker model and effort on `engine` when a handoff names neither (its ⚙ choice, else its head's). Absent: no receipt. */
+  workerPreset?: (engine: Engine) => WorkerChoice;
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
   /** M7-O05 (item 5): called with every app_send_message once the worker is found. Undefined: not gated, the message goes on as the coordinator's own. Else the
@@ -108,7 +110,9 @@ export interface WorkerCoreOptions {
   note?(note: WorkerNote, text: string): boolean;
 }
 
-export interface HandoffResult { accepted: true; task_id: string; run: number }
+/** What a new worker runs with, and whether that is the bot's default (`WorkerCore.choiceReceipt`). */
+export type ChoiceReceipt = WorkerChoice & { usesDefault: boolean; default?: WorkerChoice };
+export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number }
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
 export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted" }
 export interface CheckpointArgs { task_id?: unknown; run?: unknown; outcome?: unknown; evidence?: unknown; dependency_task_id?: unknown }
@@ -158,6 +162,8 @@ export class WorkerCore implements WorkerHost {
   readonly workerHostKind: WorkerAdapterKind;
   readonly steersRunning: boolean;
   private records = new Map<string, WorkerLedgerRecord>();
+  /** The receipt each worker this process handed off got (`receiptOf`); a forgotten record takes its receipt along. */
+  private readonly receipts = new WeakMap<WorkerLedgerRecord, Partial<ChoiceReceipt>>();
   /** The run life-cycle half (lives.ts): it owns `lives`, `queued` and `activeReports`; these are read-only views of them. */
   private runs: WorkerLives;
   private get lives() { return this.runs.lives; }
@@ -493,6 +499,45 @@ export class WorkerCore implements WorkerHost {
     return choice?.effort !== undefined && choice.engine === engine && choice.model === id;
   }
 
+  /** What a handoff to `engine` that names no model or effort runs with: the app's worker route, else the bot's preset (its model as the provider's id). */
+  workerDefault(engine: Engine): WorkerChoice | null {
+    const preset = this.options.workerPreset?.(engine);
+    if (!preset) return null;
+    const choice = workerDefaultFor(this.options.adapters[0]!.engine, this.options.workerRoute?.(), engine, preset);
+    return { ...choice, model: this.modelId(engine, choice.model) };
+  }
+
+  /** A model as `engine`'s adapter names it (a short or display name such as "luna" as its id); as given when it has no resolver or does not know it. */
+  private modelId(engine: Engine, model: string | null): string | null {
+    const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
+    if (!model || !adapter?.resolveModel) return model;
+    try {
+      const resolved = adapter.resolveModel({}, model, id => this.isAdvertisedModel(engine, id));
+      return "model" in resolved ? resolved.model : model;
+    } catch { return model; }
+  }
+
+  /**
+   * The receipt for a worker whose handoff resolved to `given` (an adapter's engineData model and effort); {} without a
+   * preset. What `given` leaves out the adapter fills from the bot's own preset when it launches, not from the route:
+   * route() has already put the route's model and effort in `given` where they apply.
+   */
+  choiceReceipt(engine: Engine, given: Readonly<Record<string, unknown>>): ChoiceReceipt | Record<string, never> {
+    const preset = this.options.workerPreset?.(engine);
+    const fallback = this.workerDefault(engine);
+    if (!preset || !fallback) return {};
+    const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    const used = { model: this.modelId(engine, text(given.model) ?? preset.model), effort: text(given.effort) ?? preset.effort };
+    const pick = workerPick(used, fallback);
+    return { ...used, usesDefault: !pick, ...(pick ? { default: pick.default } : {}) };
+  }
+
+  /** The receipt `handoff` gave the worker `taskId` (the same one its row's pick came from); {} when it gave none. */
+  receiptOf(taskId: string): Partial<ChoiceReceipt> {
+    const record = this.records.get(taskId);
+    return (record && this.receipts.get(record)) ?? {};
+  }
+
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
     const coordinator = this.options.adapters[0]!.engine;
@@ -548,15 +593,20 @@ export class WorkerCore implements WorkerHost {
     if (args[ROUTE_MODEL_EFFORT]) request.isAdvertisedModel = id => !by && this.isAdvertisedModel(adapter.engine, id);
     if (!by && request.model && this.isAdvertisedModel(adapter.engine, request.model)) request.advertisedModel = true;
     const prepared = adapter.prepare?.(request) ?? {};
+    const engine = prepared.engine ?? adapter.engine;
+    // A plugin's worker and the component editor are not the bot's choice: no receipt, no pick on its row.
+    const receipt: Partial<ChoiceReceipt> = by || kind === "component-editor" ? {} : this.choiceReceipt(engine, prepared.engineData ?? {});
+    const pick = receipt.default ? { model: receipt.model ?? null, effort: receipt.effort ?? null, default: receipt.default } : undefined;
     const r: WorkerLedgerRecord = {
-      v: 3, id: this.options.newId?.() ?? randomUUID(), engine: prepared.engine ?? adapter.engine, adapter: kind, name: request.name, instructions,
+      v: 3, id: this.options.newId?.() ?? randomUUID(), engine, adapter: kind, name: request.name, instructions,
       type: request.type, ownerSessionId: this.options.ownerSessionId(), run: 0, status: "new", report: noReport(), conversationId: null,
-      processes: [], createdAt: this.now(), runStartedAt: null, endedAt: null, engineData: { ...(prepared.engineData ?? {}) },
+      processes: [], createdAt: this.now(), runStartedAt: null, endedAt: null, engineData: { ...(prepared.engineData ?? {}), ...(pick ? { pick } : {}) },
     };
     const group = this.options.workflow?.group ?? firstText(args.group)?.trim().slice(0, 80);
     if (group) r.group = group;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);
+    if (receipt.usesDefault !== undefined) this.receipts.set(r, receipt);
     // Room is made among the others: the worker being made is never the one forgotten (with none forgettable it is
     // kept as one more; the ledger keeps it too, as a running record).
     this.trim(r.id);
@@ -565,7 +615,7 @@ export class WorkerCore implements WorkerHost {
       if (r.status === "new") this.records.delete(r.id);
       throw new Error(error);
     }
-    return { accepted: true, task_id: r.id, run: r.run };
+    return { accepted: true, task_id: r.id, run: r.run, ...receipt };
   }
 
   /** The coordinator's own app tool calls name a worker it still owns, on its current run. */

@@ -10,8 +10,6 @@ import { WorkspaceStore } from "../../src/renderer/store";
 import { composerBarMessage } from "../../src/renderer/ComposerBar";
 import { floatChatMessage, resendFloatChrome } from "../../src/renderer/FloatingChat";
 import { setReportOpener } from "../../src/renderer/report-opener";
-import { WorkflowModelPicker } from "../../../Web/src/workflow-model";
-import { composerHost, setComposerHost } from "../../../Web/src/composer-host";
 import "../../src/renderer/chat-frame/composer-transport";
 
 vi.mock("../../src/renderer/ComposerBar", async (original) => ({
@@ -99,44 +97,12 @@ it.each([false, true])("only the primary frame drives shared chrome and report s
   } finally { await view.unmount(); }
 });
 
-it.each([undefined, "claude"] as const)("advertises only the parent engine with a saved fork source (%s)", async workflowForkEngine => {
-  const view = await mount(false, { ...parent, heads: ["claude", "codex"], workflowForkEngine });
+it.each([false, true])("passes the bot's graphic mode and still offers /workflow (%s)", async graphicMode => {
+  const view = await mount(false, { ...parent, graphicMode });
   try {
     await act(async () => { view.deliver({ botling: "action", action: { type: "ready" } }); });
     const packet = view.posted.find(message => message.botling === "state");
-    expect(packet?.state.workflowForkContext).toEqual({ claude: workflowForkEngine === "claude", codex: false, agy: false });
+    expect(packet?.state.graphicMode).toBe(graphicMode);
+    expect(packet?.state.workflowEnabled).toBe(true);
   } finally { await view.unmount(); }
-});
-
-it("shows the context preference, persists it and clears it on a coordinator engine change", () => {
-  const root = document.createElement("div");
-  document.body.append(root);
-  const previous = composerHost!;
-  setComposerHost({ ...previous, modelCatalog: async () => ({ status: "ready", message: "", models: [] }) });
-  const picker = new WorkflowModelPicker(root, () => {});
-  try {
-    root.append(picker.button);
-    picker.sync("picker-test", "claude", { claude: [], codex: [], agy: [] }, { claude: true, codex: false, agy: false });
-    picker.button.click();
-    const fields = root.querySelectorAll<HTMLElement>(".workflow-model-field");
-    const context = fields[3]!;
-    const select = context.querySelector("select")!;
-    const engine = fields[0]!.querySelector("select")!;
-    const change = (field: HTMLSelectElement, value: string) => {
-      field.value = value;
-      field.dispatchEvent(new Event("change"));
-    };
-    const saved = () => JSON.parse(localStorage.getItem("botling.workflow.coordinator.picker-test") ?? "null");
-    expect(context.hidden).toBe(false);
-    expect(select.value).toBe("tail");
-    change(select, "fork");
-    expect(saved()).toMatchObject({ engine: "claude", forkContext: true });
-    change(engine, "codex");
-    expect(context.hidden).toBe(true);
-    expect(saved()).toMatchObject({ engine: "codex" });
-    expect(saved()).not.toHaveProperty("forkContext");
-    change(engine, "claude");
-    expect(context.hidden).toBe(false);
-    expect(select.value).toBe("tail");
-  } finally { picker.close(); setComposerHost(previous); localStorage.removeItem("botling.workflow.coordinator.picker-test"); }
 });

@@ -3,6 +3,7 @@
 // one inline input; Skip and Ignore as small icons), marking the newest row, reactions and read marks on hover, and the ⚙
 // popover beside send (it writes the bot's own settings). The page's actions are recorded by Web/src/bridge.ts.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { fake } from "../helpers/typed-fakes";
 import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
 import { fallbackChoices } from "../../../Web/src/component-live";
@@ -13,7 +14,7 @@ import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/ses
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { parseCssRules } from "../helpers/css-rules";
 import { COMPOSER_MODEL_KEYS, composerModelChange } from "../../src/renderer/chat-frame/composer-model-keys";
-import { Composer } from "../../../Web/src/composer";
+import { Composer, slashItemsOf } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
 import type { BotView } from "../../src/contract";
 import type { MessageView, QuestionView } from "../../../Web/src/types";
@@ -326,7 +327,7 @@ describe("the ⚙ popover", () => {
   });
 
   it("the chat page's relay lets exactly these fields through", () => {
-    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel"]);
+    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "graphicMode", "model", "subagentEffort", "subagentModel"]);
   });
 
   it("styles it as a grid with a model column and an effort column", () => {
@@ -454,4 +455,160 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect(messageElement({ ...base, reactions: [] }, {}).querySelector(".reactions")?.classList.contains("has-reactions")).toBe(false);
   });
 
+});
+
+it("replaces the workflow picker, shares the per-bot save with the slash command and never sends it", async () => {
+  setLanguage("zh-Hant");
+  const send = vi.fn(async () => {});
+  const { writes } = host({ send });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, workflowEnabled: true, graphicMode: false });
+  const style = document.createElement("style");
+  style.textContent = readChatCss();
+  document.head.append(style);
+  try {
+    composer.update(state);
+    expect(document.querySelector(".workflow-model")).toBeNull();
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.title).toBe("圖文模式：關 · 點一下開啟\n只套用這個 bot · 也可輸入 /show-me-only-chart");
+    expect(getComputedStyle(toggle).display).toBe("inline-flex");
+    const knob = toggle.querySelector(".graphic-switch")!;
+    expect(getComputedStyle(knob).opacity).toBe("0.8");
+    composer.setText("Keep this draft");
+    toggle.click();
+    toggle.click();
+    expect(writes).toEqual([{ graphicMode: true }]);
+    await flush();
+    expect(composer.text).toBe("Keep this draft");
+    composer.setText("");
+    // The save can be accepted before the batched chat snapshot arrives.
+    expect(getComputedStyle(knob).opacity).toBe("1");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    composer.view.dispatch({ changes: { from: 0, insert: "/sh" }, selection: { anchor: 3 } });
+    expect(document.querySelector(".mention-list.slash")?.textContent).toContain("目前：開");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(writes).toEqual([{ graphicMode: true }, { graphicMode: false }]);
+    expect(composer.text).toBe("");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    composer.update({ ...state, graphicMode: undefined });
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toContain("html_render");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    expect(send).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(2);
+  } finally { style.remove(); composer.view.destroy(); }
+});
+
+it("draws the stored graphic divider and reply mark on the notes board", () => {
+  setLanguage("zh-Hant");
+  const divider = messageElement(message({ role: "divider", graphicMode: true }), {});
+  expect(divider.querySelector(".label")?.textContent).toBe("圖文模式已開啟 · 只套用這個 bot");
+  const off = messageElement(message({ role: "divider", graphicMode: false }), {});
+  expect(off.querySelector(".label.off")?.textContent).toBe("圖文模式已關閉");
+  const row = messageElement(message({ sourceAuthor: "Author", graphicMode: true }), {}, "B", true);
+  expect(row.querySelector(".note-name + [title='圖文模式回覆'] svg")).not.toBeNull();
+});
+
+it("keeps a graphic mode acknowledgement in its chat and rejects a mismatched bot response", async () => {
+  let accept!: (result: ModelPreferences) => void;
+  const send = vi.fn(async () => {});
+  host({ send, configureModels: bot => bot === "B" ? new Promise<ModelPreferences>(resolve => { accept = resolve; }) : Promise.resolve(settings({ graphicMode: true })) });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: false });
+  try {
+    composer.update(state);
+    const button = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    button.click();
+    composer.update({ ...state, botID: "C", botName: "C" });
+    accept(settings({ graphicMode: true }));
+    await flush();
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(composer.text).toBe("/show-me-only-chart");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(send).not.toHaveBeenCalled();
+  } finally { composer.view.destroy(); }
+});
+
+it("lets a blocked graphic mode be turned off, says why it cannot turn on, and reports a failed switch as a switch", async () => {
+  setLanguage("zh-Hant");
+  const send = vi.fn(async () => {});
+  const writes: ModelChange[] = [];
+  let fail = false;
+  host({ send, configureModels: async (_bot, change) => {
+    if (fail) throw new Error("boom");
+    writes.push(change);
+    return settings({ graphicMode: change.graphicMode });
+  } });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: true, graphicModeBlocked: "planning" });
+  const status = () => document.querySelector(".composer-submission-status")?.textContent;
+  const planning = "Workflow 計畫核准後才能開啟圖文模式";
+  try {
+    composer.update(state);
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.title).toContain(planning);
+    toggle.click();
+    await flush();
+    expect(writes).toEqual([{ graphicMode: false }]);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe(planning);
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(writes).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(status()).toBe(planning);
+    composer.setText("");
+    composer.update({ ...state, graphicMode: false, graphicModeBlocked: undefined });
+    expect(toggle.disabled).toBe(false);
+    fail = true;
+    toggle.click();
+    await flush();
+    expect(status()).toBe("圖文模式未切換：boom");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    setComposerHost(fake<ComposerHost>({ send }));
+    composer.update({ ...state, graphicMode: false, graphicModeBlocked: undefined });
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe("這個視窗無法切換圖文模式");
+  } finally { composer.view.destroy(); }
+});
+
+it("holds the graphic toggle while its save is pending and keeps a plugin chip in the box", async () => {
+  const send = vi.fn(async () => {});
+  const { writes } = host({ send });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: false });
+  try {
+    composer.update(state);
+    const chip = document.createElement("span");
+    chip.className = "test-chip";
+    composer.addChip({ render: () => chip, serialize: () => "chip words" });
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.disabled).toBe(false);
+    toggle.click();
+    expect(toggle.disabled).toBe(true);
+    await flush();
+    expect(writes).toEqual([{ graphicMode: true }]);
+    expect(toggle.disabled).toBe(false);
+    expect(composer.chipsHere()).toHaveLength(1);
+    expect(document.querySelector(".test-chip")).toBe(chip);
+    expect(send).not.toHaveBeenCalled();
+  } finally { composer.view.destroy(); }
+});
+
+it("describes graphic mode as favoring visuals, not as one card", () => {
+  setLanguage("en");
+  expect(slashItemsOf(fake<ChatState>({ botID: "B", graphicMode: false })).find(row => row.name === "show-me-only-chart")?.about)
+    .toBe("Toggle graphic mode: replies favor visuals");
+  setLanguage("zh-Hant");
+  expect(slashItemsOf(fake<ChatState>({ botID: "B", graphicMode: true })).find(row => row.name === "show-me-only-chart")?.about)
+    .toBe("切換圖文模式：回覆多用圖表");
 });

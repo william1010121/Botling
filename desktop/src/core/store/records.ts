@@ -132,6 +132,8 @@ export interface ChatRecord {
   /** Layer 2 Haiku-injected inline charts (on-demand overlay); never mutates `text` or `displays`. */
   chartOverlay?: ChartOverlayRecord;
   // ---- 2.0 only (1.x ignores these) ----
+  /** Reply mode at dispatch or the new state on a mode divider. */
+  graphicMode?: boolean;
   turnID?: string;
   state?: "streaming" | "done" | "stopped" | "failed";
   error?: string;
@@ -141,6 +143,18 @@ export interface ChatRecord {
 }
 
 /** Whether a decoded JSON value is a chat line 1.x would also accept (the keys both apps rely on). */
+/** A reply's graphic mark follows the mode sent with its turn's latest message; true when the mark changed. */
+export function markGraphicReply(record: ChatRecord, on: boolean | undefined): boolean {
+  if (on === true) {
+    if (record.graphicMode === true) return false;
+    record.graphicMode = true;
+    return true;
+  }
+  if (record.graphicMode === undefined) return false;
+  delete record.graphicMode;
+  return true;
+}
+
 export function isChatRecord(value: unknown): value is ChatRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;

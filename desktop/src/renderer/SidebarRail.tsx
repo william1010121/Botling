@@ -25,6 +25,7 @@ import { KernelSlot } from "./shell/KernelSlot";
 import { shortcutLabel } from "./shortcut-labels";
 import { SidebarSettings } from "./SidebarSettings";
 import type { SettingsSection } from "./Settings";
+import { resourceBridge } from "./DispatchSummary";
 import { UpdateEntry } from "./UpdateEntry";
 import { chromeWords, type ChromeWords } from "./chrome-text";
 import { RAIL_SLOT, SIDEBAR_PLUGIN } from "./sidebar-names";
@@ -55,6 +56,7 @@ export interface SidebarRailProps {
   onOpenSettings: (section?: SettingsSection) => void;
   onCreateBot: (made: { name: string; job: string } | null) => void;
   onSelectBot: (botId: string) => void;
+  onDispatch?: (project: string) => void;
   onAddProject: () => void;
   onToggleRail: (collapse?: boolean) => void;
   onTogglePin: (botId: string) => void;
@@ -111,6 +113,7 @@ function Column(props: SidebarRailProps) {
   const look = view.settings?.botLook ?? "original";
   const lang = view.settings?.effectiveLanguage ?? null;
   const words = chromeWords(lang);
+  const dispatchTitle = lang === "zh-Hant" ? "資源調度" : "Resource dispatch";
   if (collapsed) {
     return (
       <RailStrip bots={view.bots} pinned={pinned} idle={idle} look={look} shown={!watching ? chatBotId : null}
@@ -174,6 +177,8 @@ function Column(props: SidebarRailProps) {
                     counts={counts}
                     // A click opens the chat; its workers are listed under the row (no card on hover any more).
                     onSelect={() => onSelectBot(candidate.id)}
+                    dispatch={props.onDispatch && (list.total > 0 || (resourceBridge() && candidate.id === (selectedBot?.parent ?? chatBotId)))
+                      ? { title: dispatchTitle, open: () => props.onDispatch?.(candidate.id) } : undefined}
                     workers={list.total > 0 ? {
                       total: list.total, unread: list.unread, folded: list.folded, unreadTip: rail.unread(list.unread),
                       label: list.folded ? rail.unfold(candidate.name, list.total) : rail.fold(candidate.name),

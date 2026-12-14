@@ -43,6 +43,7 @@ import { BottomRegion } from "./app/BottomRegion";
 import { ChatHeader } from "./app/ChatHeader";
 import { ChatTopBar } from "./app/ChatTopBar";
 import { LegacyShell } from "./app/LegacyShell";
+import { DispatchTab } from "./DispatchTab";
 import { MainRegion } from "./app/MainRegion";
 import { StoragePage, WorkerBar } from "./app/parts";
 import { SideRegion } from "./app/SideRegion";
@@ -82,7 +83,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   }, [client, store]);
   const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings,
     pluginKeys, runCommand });
-  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
+  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, dispatch, tab, storageOn, tabs, tabLayout } = useShownView(client, store, view, web, chatSlots,
     whiteboardOn, setError);
   const nav = useHeaderNav(client, view, bot, web, now, subBotsOpen, subBotRoutines, setSubBotRoutines);
   const { cameBack, cameFrom } = useCameBack(view, bot, chat, lastRooms, setSubBotsOpen);
@@ -90,9 +91,14 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const fail = useCallback((failure: unknown) => setError(failureText(failure)), []);
   // A card's command waiting for your OK (from the chat page or a plugin's right panel): this page's own sheet asks.
   const approval = useApprovalSheet(client, view.settings?.effectiveLanguage ?? null, fail);
-  const { selectBot, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setSubBotsOpen, ...dialogs });
+  const { selectBot: selectBotBase, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setSubBotsOpen, ...dialogs });
+  const selectBot = useCallback((id: string, fullChat = false) => {
+    dispatch.close();
+    selectBotBase(id, fullChat);
+  }, [dispatch.close, selectBotBase]);
   const { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent } = useSubagentActions({ client, store, fail, setError, ...dialogs });
-  const { shownWorker, askOwner } = useShownWorker({ store, bot, chat, watching, subagent: view.subagent, viewedWorkers, setViewedWorkers, seeWorker, setWorkersMenu, workersMenuPending,
+  const { shownWorker, askOwner } = useShownWorker({ store, bot: dispatch.current ? null : bot, chat, watching, subagent: view.subagent, viewedWorkers, setViewedWorkers,
+    seeWorker, setWorkersMenu, workersMenuPending,
     setAskAbout, selectBot });
 
   /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
@@ -104,11 +110,11 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   useComposerBar({ client, view: useComposerBarView(view.plugins, bot && !web ? bot : null), botId: bot?.id ?? null, onBuiltin: runBuiltin, components: view.components, bots: view.bots,
     ask: approval.ask });
   const { botSettings, setBotSettings, openingBotSettings, openBotSettings } = useBotSettingsPanel(store, bot, rightPinned, collapsed, toggleRight, setBotCard);
-  useShownReport(client, web, view, bot, watching, tab, storageOn, fail);
+  useShownReport(client, web, view, dispatch.current ? null : bot, watching, tab, storageOn, fail);
   const pane = useBrowserPane(web, bot, chat, collapsed, toggleRight);
   const { rightFolded, toggleRightHere } = pane;
   const { noteKey, noteOpen, noteDocked, openNoteChat, noteArea, quoteNow } = useNoteDock(web, bot, view.bots, tab, watching, pane.browserFull, pane.floatMemory);
-  useReadUnread(client, bot);
+  useReadUnread(client, dispatch.current ? null : bot);
 
   const lang = view.settings?.effectiveLanguage ?? null;
   const titleMode = titleBarMode(view.settings?.titleBar);
@@ -133,13 +139,15 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         else selectBot(id);
       }} cameFrom={cameFrom} cameFlash={!!cameFrom && !!cameBack?.flash}
       pinnedSubBots={pinnedSubBots} setPinnedSubBots={setPinnedSubBots} newSubBot={newSubBot} setClosingSubBot={dialogs.setClosingSubBot}
-      tab={tab} boardTab={boardTab} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
+      tab={tab} boardTab={boardTab} dispatchOn={!!dispatch.current} storageOn={storageOn} tabs={tabs} tabLayout={tabLayout}
       setWhiteboardOn={setWhiteboardOn} chooseTab={chooseTab} />
   ) : null;
   const alerts = <Alerts client={client} view={view} bot={bot} chat={chat} fail={fail} />;
   const workerBar = bot && shownWorker && view.subagent ? <WorkerBar key={shownWorker.id} client={client} bot={bot} worker={shownWorker} subagent={view.subagent} onAsk={askOwner}
     fail={fail} /> : null;
-  const storagePage = storageOn && bot ? <StoragePage client={client} bot={bot} lang={view.settings?.effectiveLanguage} onError={fail} /> : null;
+  const nativePage = dispatch.current
+    ? <DispatchTab view={view} client={client} root={dispatch.current.root} memory={dispatch.current.memory} open={dispatch.open} close={dispatch.close} />
+    : storageOn && bot ? <StoragePage client={client} bot={bot} lang={view.settings?.effectiveLanguage} onError={fail} /> : null;
   const errorBar = error && error !== bot?.problem ? <div className="banner bottom" role="alert">{error}</div> : null;
   const botCardButton = (bare: boolean) => panel ? (
     <BotCardTrigger {...panel} bare={bare} lang={lang} open={botCard} onPin={web ? undefined : () => pinPanel(true)}
@@ -150,10 +158,10 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       bottomControlsSlot={bottomControlsSlot} paneOpen={pane.paneOpen} toggleBrowser={toggleBrowser} selectBot={selectBot} runBuiltin={runBuiltin} ask={approval.ask} />
   );
   const mainRegion = (
-    <MainRegion client={client} store={store} view={view} bot={bot} tab={tab} storageOn={storageOn} paneOpen={pane.paneOpen}
+    <MainRegion client={client} store={store} view={view} bot={bot} tab={tab} storageOn={!!nativePage} paneOpen={pane.paneOpen}
       topBar={<ChatTopBar mode={titleMode} bot={bot} view={view} now={now} seenFailed={seenFailed} lang={lang} workersMenu={workersMenu} setWorkersMenu={setWorkersMenu} header={header}
         switchBar={switchBar} />}
-      alerts={alerts} storagePage={storagePage} workerBar={workerBar} errorBar={errorBar}
+      alerts={alerts} storagePage={nativePage} workerBar={workerBar} errorBar={errorBar}
       noteKey={noteKey} noteOpen={noteOpen} noteDocked={noteDocked} openNoteChat={openNoteChat} noteArea={noteArea} stripLine={pane.stripLine} floatMemory={pane.floatMemory}
       runBuiltin={runBuiltin} ask={approval.ask} fail={fail} setError={setError} askAbout={askAbout} setAskAbout={setAskAbout} />
   );
@@ -162,10 +170,11 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       client, view, web, now, collapsed: railCollapsed, pinned, idle, bot, watching,
       chatBotId: store.selected ?? null, switchTrace: store.railTrace,
       query, setQuery, search, makingBot: dialogs.makingBot, setMakingBot: dialogs.setMakingBot, creating: dialogs.creating, viewedWorkers, settingsOpen: settings.settingsOpen,
-      onOpenSettings: openSettings, onCreateBot: createBot, onSelectBot: selectBot, onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
-      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onSettleSubagent: settleSubagent,
-      onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) void store.select(maintainer.id); },
-      onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) void store.select(main.id); },
+      onOpenSettings: openSettings, onCreateBot: createBot, onSelectBot: selectBot, onDispatch: web ? undefined : dispatch.open,
+      onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
+      onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: (id, row) => { dispatch.close(); openSubagent(id, row); }, onSettleSubagent: settleSubagent,
+      onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) { dispatch.close(); void store.select(maintainer.id); } },
+      onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) { dispatch.close(); void store.select(main.id); } },
     }} />
   );
   // The Settings sheet's "Open" on a bot: its own settings panel (the bot on screen: here; another: after its chat is shown).
@@ -175,7 +184,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   };
 
   return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store },
-    parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }}
+    parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: nativePage, worker: workerBar, error: errorBar } } }}
     inline={[RAIL_SLOT]} legacy={(
     <LegacyShell client={client} store={store} view={view} web={web} bot={bot} rail={rail} railCollapsed={railCollapsed} rightFolded={rightFolded} takeover={takeover} pane={pane}
       runBuiltin={runBuiltin} ask={approval.ask} fail={fail}>

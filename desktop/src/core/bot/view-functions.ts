@@ -219,6 +219,7 @@ export function messageView(record: ChatRecord, approval?: { expires: number }, 
     const card = WorkflowCard.safeParse(record.workflow);
     if (card.success) view.workflow = card.data;
   }
+  if (typeof record.graphicMode === "boolean") view.graphicMode = record.graphicMode;
   if (record.turnID && /^[A-Za-z0-9_.:-]{1,64}$/.test(record.turnID)) view.turnId = record.turnID;
   if (record.state) view.state = record.state;
   if (record.choices?.length) {

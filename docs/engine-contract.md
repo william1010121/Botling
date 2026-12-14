@@ -54,8 +54,8 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `toolInventoryKeepsSession` | Keep the native conversation when the tab’s tool inventory changes. | Claude: yes · Codex: no · Antigravity: no (conservative until a live ACP check) | Create a new provider conversation and keep the old chat history. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
-The Workflow coordinator picker stores its context preference per project on this device. Recent chat is the default.
-The full session choice requires a supported engine, the same coordinator and parent engine, and an available parent transcript.
+The composer uses the default Workflow coordinator and recent chat context for `/workflow`; it offers no full session choice. [check: composer-transport.test.ts]
+`workflow.start` still honors `coordinator.forkContext` from other callers: it needs a supported engine, the same coordinator and parent engine, and an available parent transcript.
 If the resolved working directories differ or the transcript is missing at startup, the coordinator uses the parent chat tail. [check: workflow-start.test.ts]
 
 Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss

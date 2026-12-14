@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import type { BotView, SubagentRowView } from "../contract";
 import { formatDuration } from "../contract/duration";
 import { ShellOverlay } from "./ShellOverlay";
+import { PickMark } from "./worker-pick";
 import { askState, clock, ownerSummary, sectionedWorkers, shortPath, workerFamily, workerRowsOf, workersBadge, type AskWorker } from "./worker-panel";
 
 const ENGINE = { claude: { mark: "C", name: "Claude" }, codex: { mark: "X", name: "Codex" }, agy: { mark: "A", name: "Antigravity" } } as const;
@@ -35,6 +36,7 @@ function WorkerRow({ row, now, onOpen }: { row: SubagentRowView; now: number; on
       <StatusMark status={row.status} />
       <span className="wk-nm">{row.title || "Worker"}</span>
       <EngineMark engine={row.head} />
+      <PickMark pick={row.pick} className="wk-pick" />
       <span className="wk-nt">{note}</span>
       <span className="wk-tm">{when}</span>
     </button>

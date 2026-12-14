@@ -10,6 +10,15 @@ import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
 import type { AppLanguage, HeadsSettings, ResultPublishing, ReportTool } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
+/** Per-turn, so an already running session can change modes without replacing its system prompt. */
+export const GRAPHIC_REPLY_RULE = [
+  "For this reply only, when html_render is available: the user prefers visual replies, so reach for HTML whenever a picture, table, flow, comparison or timeline makes the answer clearer.",
+  'The form is yours: as many html_render cards as the content needs, each on its own <render id="ID"/> line wherever it helps,',
+  "or the whole reply as one card. Design layout and style freely to fit the content.",
+  '<link rel="stylesheet" href="botling-kit.css"> is an optional toolbox (theme variables, CSS-only tabs, ready parts), never a template: mix it with your own CSS or skip it.',
+  "Check each card with html_preview before html_render. A decision still ends with a <choices> block in text; keep code and commands in text so they can be copied.",
+].join(" ");
+
 /** `AppLanguage.promptName`: its name as bots are told it. */
 export const LANGUAGE_PROMPT_NAMES: Record<AppLanguage, string> = {
   en: "English",
