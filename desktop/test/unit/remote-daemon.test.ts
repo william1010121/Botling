@@ -129,6 +129,7 @@ describe("remote v1 on a real botlingd", () => {
     expect(JSON.stringify(list)).not.toMatch(/"folder"|botlingd\.token/);
 
     // Send, then the reply arrives: a notice, and a read shows it.
+    const noticesBefore = notices.length; // only notices that come after the send count below
     const sent = await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/say hello from the phone", key: "e2e-send-0001" });
     expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { state: "done" } });
     const replyId = sent.ok ? sent.result.messageId : undefined;
@@ -138,7 +139,9 @@ describe("remote v1 on a real botlingd", () => {
       return read.ok && read.result.lines.some((l) => l.id === replyId && l.text.includes("hello from the phone") && l.state === "done") ? read.result : null;
     }, { timeout: 60_000, every: 300, what: "the reply" });
     expect(chat.lines.filter((l) => l.role === "user" && l.text === "/say hello from the phone")).toHaveLength(1);
-    expect(notices.some((bots) => bots?.includes(MAIN))).toBe(true);
+    // The agent hears of a bot's changes once a read follows its stream, and gathers them for 500 ms before telling
+    // devices: a reply already done at the first read is readable before its notice arrives, so wait for it (bounded).
+    await until(() => notices.slice(noticesBefore).some((bots) => bots?.includes(MAIN)), { timeout: 5_000, what: "a change notice naming the main bot" });
 
     // An ordinary choice, answered once.
     expect(await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/choices", key: "e2e-send-0002" })).toMatchObject({ ok: true, result: { state: "done" } });
