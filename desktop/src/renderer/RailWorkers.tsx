@@ -55,7 +55,8 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
   return (
     <div className={classes} data-worker={item.row.id}>
       <button type="button" className="rail-wk-open" title={[name, item.row.prompt].filter(Boolean).join("\n")} onClick={() => actions.onOpen(item.ownerId, item.row)}
-        aria-current={item.selected ? "page" : undefined} aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", item.row.satellite ? satelliteBadgeText(item.row.satellite, lang) : "", state, time].filter(Boolean).join(", ")}>
+        aria-current={item.selected ? "page" : undefined}
+        aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", item.row.satellite ? satelliteBadgeText(item.row.satellite, lang) : "", state, time].filter(Boolean).join(", ")}>
         <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
         <StateMark state={item.state} viewed={item.viewed} />
         <span className="rail-wk-text">

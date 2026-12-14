@@ -135,7 +135,9 @@ export const KNOWN = { setup: Object.keys(SETUP_FAIL), ssh: Object.keys(SSH_STOP
 export function satelliteBadgeText(satellite: SatelliteHostView, lang: string | null | undefined): string {
   const zh: Lang = lang === "zh-Hant" ? "zh-Hant" : "en";
   const place = satellite.place;
-  if (satellite.state === "offline") return pick(zh, `On ${place} · offline: its work goes on there; what is shown stays`, `在 ${place} · 離線：工作在那台機器上繼續，已顯示的內容保留`);
+  if (satellite.state === "offline") {
+    return pick(zh, `On ${place} · offline: its work goes on there; what is shown stays`, `在 ${place} · 離線：工作在那台機器上繼續，已顯示的內容保留`);
+  }
   if (satellite.state === "gone") return pick(zh, `On ${place} · removed from this app: its run is no longer followed`, `在 ${place} · 已從此 App 移除：不再追蹤它的執行`);
   return pick(zh, `Runs on ${place} (another machine)`, `在 ${place} 執行（另一台機器）`);
 }
