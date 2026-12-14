@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ContractError } from "../../src/contract";
 import type { SatelliteSetupRunView } from "../../src/contract/satellites";
 import { satelliteCommands, workersRunningSeam, type SatelliteCommands } from "../../src/server/satellites";
-import type { InstallHost } from "../../src/server/satellites/install";
+import type { InstallHost, InstallResult } from "../../src/server/satellites/install";
 import { NO_OFFERS, type PeerLinkStatus } from "../../src/server/satellites/link";
 import type { SetupOptions, SetupResult, SetupStep } from "../../src/server/satellites/setup";
 import { sh, type ExecOptions, type MasterState, type RemoteCommand, type RunResult } from "../../src/server/satellites/ssh";
@@ -70,6 +70,11 @@ function bundleDir(root: string, damage = false): { dir: string; version: string
   return { dir, version };
 }
 
+const INSTALLED: InstallResult = {
+  platform: { target: "linux-x64", glibc: "2.31", home: "/home/u" }, root: "/home/u/.botling", nodeBin: "/home/u/.botling/node-v24.0.0/bin/node",
+  node: "present", bundle: "installed",
+};
+
 type StandIn = (host: InstallHost, options: SetupOptions) => Promise<SetupResult>;
 
 /** R08's steps in order: tells each, runs one exec for it, and before the restart asks workersRunning (fail closed). */
@@ -82,11 +87,11 @@ function r08Script(calls: SetupOptions[], gate?: { at: SetupStep; reached: Defer
       if (step === "health") {
         let workers: number | null;
         try { workers = await options.workersRunning!(); } catch { workers = null; }
-        if (workers !== 0) return { outcome: "waiting", workers } as SetupResult;
+        if (workers !== 0) return { ...INSTALLED, outcome: "waiting", workers };
       }
       await host.exec(sh`echo ${step}`);
     }
-    return { outcome: "ready", pid: 101, socket: "/s", restarted: false, removed: [] } as unknown as SetupResult;
+    return { ...INSTALLED, outcome: "ready", pid: 101, socket: "/s", restarted: false, removed: [] };
   };
 }
 
