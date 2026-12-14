@@ -1,6 +1,7 @@
 {
  "tests": [
-  "test/unit/peer-workers.test.ts"
+  "test/unit/peer-workers.test.ts",
+  "test/unit/peer-satellite-session.test.ts"
  ],
  "build": false,
  "mutants": [
@@ -136,6 +137,20 @@
    "find": "tools: [...(options.workerTools?.() ?? CLAUDE_WORKER_TOOLS),",
    "replace": "tools: [...CLAUDE_WORKER_TOOLS,",
    "why": "workerTools option honored by the launch"
+  },
+  {
+   "id": "m21-guard-nearest-real",
+   "file": "src/server/peer/workers.ts",
+   "find": "const guard = realNearest(path);",
+   "replace": "const guard = realOrNull(path) ?? path;",
+   "why": "R10 review: a guarded path that does not exist (no ~/.ssh) under a symlinked parent is compared by real path (checklist 1)"
+  },
+  {
+   "id": "m22-attach-workers",
+   "file": "src/server/botlingd.ts",
+   "find": "attached.attachWorkers(workers);",
+   "replace": "void attached; void workers;",
+   "why": "R10 review: botlingd attaches the satellite's workers once server.db is open (else no worker command is offered)"
   }
  ]
 }
