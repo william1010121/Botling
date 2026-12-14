@@ -10,6 +10,8 @@
 // Every request is checked again here, where it runs, not only at hello (CS-02, CS-12): the command is a `peer`
 // command, this satellite still serves the session's primary (satellite.json read now) and the session's `peer.token`
 // is still the current one (a new setup run mints a new token; links opened with the old one are refused from then on).
+// Free text from the primary that a handler may log or put in a prompt as a name or reason is made one clean line here
+// first (L-004): `peer.worker.approve.reason` reaches its handler with control characters escaped.
 import type { z } from "zod";
 import {
   ContractError, PEER_COMMAND_TYPES, PeerApproveResult, PeerCancelResult, PeerReadResult, PeerSendResult, PeerStartResult,
@@ -65,6 +67,25 @@ export type PeerAnswer = { ok: true; result: unknown } | { ok: false; error: Wir
 
 type StoredHandler = (cmd: PeerCommand, context: PeerContext) => Promise<unknown>;
 
+/** The most characters `peerCleanLine` keeps (`peer.worker.approve.reason`'s own cap). */
+const CLEAN_LINE_MAX = 2_000;
+
+/**
+ * Outside text as one clean line (L-004): every control character (line breaks, ESC, NUL, …) and U+2028 / U+2029 is
+ * written as its `\uXXXX` escape, and the result is cut to `max` characters (ending in "…").
+ */
+export function peerCleanLine(text: string, max = CLEAN_LINE_MAX): string {
+  const escaped = text.replace(/[\p{Cc}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const chars = Array.from(escaped);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : escaped;
+}
+
+/** The command a handler sees: the free-text fields made one clean line (L-004). */
+function cleaned(cmd: PeerCommand): PeerCommand {
+  if (cmd.type === "peer.worker.approve" && cmd.reason !== undefined) return { ...cmd, reason: peerCleanLine(cmd.reason) };
+  return cmd;
+}
+
 const refuse = (code: WireError["code"], message: string): PeerAnswer => ({ ok: false, error: { code, message: message.slice(0, 2_000) } });
 
 export class PeerDispatcher {
@@ -91,10 +112,10 @@ export class PeerDispatcher {
     if (!handler) return refuse("bad_request", `this satellite does not offer "${cmd.type}"`);
     let result: unknown;
     try {
-      result = await handler(cmd as PeerCommand, { primary: grant.primary });
+      result = await handler(cleaned(cmd as PeerCommand), { primary: grant.primary });
     } catch (error) {
       if (error instanceof ContractError) return { ok: false, error: error.toWire() };
-      this.host.log(`peer: ${cmd.type} failed: ${error instanceof Error ? error.message : String(error)}`);
+      this.host.log(`peer: ${cmd.type} failed: ${peerCleanLine(error instanceof Error ? error.message : String(error), 500)}`);
       return refuse("internal", `the satellite could not answer "${cmd.type}"`);
     }
     const schema = PEER_RESULTS[cmd.type as PeerCommandType];

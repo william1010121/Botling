@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { ContractError, type PeerWelcome } from "../../src/contract";
+import { ContractError, type Command, type PeerWelcome } from "../../src/contract";
 import { decodeFrame, FrameSplitter, packFrame, peerStreamId, type Message, type MessageOf, type SessionKind } from "../../src/protocol";
 import { Botlingd } from "../../src/server/botlingd";
-import { PeerDispatcher, type PeerHandlerTable } from "../../src/server/peer/dispatch";
+import { PeerDispatcher, peerCleanLine, type PeerHandlerTable } from "../../src/server/peer/dispatch";
 import { peerTokenPath, readPeerToken, readSatelliteConfig, satelliteConfigPath, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
 import { Satellite, satelliteCoreOptions } from "../../src/server/peer/satellite";
 import { Session, type SessionHost } from "../../src/server/session/session";
@@ -181,7 +181,8 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
       const { socket, session, seen } = open(satelliteOf(folders, statusHandler([])), hello(folders));
       const bye = await byeSent(socket, LOCAL, `bye for ${name}`);
       expect(bye.reason).toBe(reason);
-      expect(welcomeOf(socket, LOCAL)).toBeUndefined();
+      // F2 (R01 review): nothing of the hello (its want, cursors or outbox) is served before it is admitted.
+      expect(socket.frames(LOCAL).map((frame) => frame.t)).toEqual(["bye"]);
       expect(session.isOpen).toBe(false);
       expect(seen.received).toEqual([]);
       session.close();
@@ -339,6 +340,16 @@ describe("R06: a primary refuses peers, and peer commands go nowhere else", () =
     }
   });
 
+  it("F5: a peer command as a cmd is refused by its route, never handed to legacy.receive (past the codec)", async () => {
+    const { socket, session, seen } = open(null, localHello("desktop", LOCAL_TOKEN));
+    await socket.until(() => welcomeOf(socket, LOCAL) !== undefined, "the local welcome");
+    const inner = session as unknown as { commands: { cmd(body: object): Promise<void> } };
+    await inner.commands.cmd({ slot: slot("desktop"), floor: 1, inc: "inc-0000001", cmd: { type: "peer.worker.status", keys: [KEY] } });
+    expect((await byeSent(socket, LOCAL, "bye for a peer cmd")).reason).toBe("role");
+    expect(seen.received).toEqual([]);
+    session.close();
+  });
+
   it("past the codec too: a local session's peer req is answered forbidden and never reaches a handler", async () => {
     const handled: Array<{ type: string; primary: string }> = [];
     const { socket, session } = open(satelliteOf(setUp(), statusHandler(handled)), localHello("botlingd-cli", LOCAL_TOKEN));
@@ -363,7 +374,7 @@ describe("R06: the dispatcher", () => {
     config: () => (primary === null ? null : { version: 1 as const, primary, folders: [] }),
     log: (line: string) => { logs.push(line); },
   });
-  const status = { type: "peer.worker.status", keys: [KEY] } as const;
+  const status: Command = { type: "peer.worker.status", keys: [KEY] };
 
   it("refuses a non-peer command even when asked directly", async () => {
     const dispatcher = new PeerDispatcher(host(), statusHandler([]));
@@ -384,13 +395,30 @@ describe("R06: the dispatcher", () => {
     expect(await dispatcher.dispatch(status, grant())).toMatchObject({ ok: false, error: { code: "internal" } });
   });
 
-  it("a handler's own error text stays in the log; a ContractError keeps its code", async () => {
+  it("F4: an approval's reason reaches its handler as one clean line (control characters escaped, capped)", async () => {
+    const reasons: string[] = [];
+    const dispatcher = new PeerDispatcher(host(), {
+      "peer.worker.approve": () => async (cmd) => { reasons.push(cmd.reason ?? "(none)"); return { state: "applied" as const }; },
+    });
+    const approve = (reason?: string): Command => ({ type: "peer.worker.approve", key: KEY, approval: "a1", decision: "deny", ...(reason === undefined ? {} : { reason }) });
+    expect(await dispatcher.dispatch(approve("no\n\u001b[31mred\u2028x\u0000"), grant())).toEqual({ ok: true, result: { state: "applied" } });
+    await dispatcher.dispatch(approve("\n".repeat(2_000)), grant());
+    await dispatcher.dispatch(approve(), grant());
+    expect(reasons[0]).toBe("no\\u000a\\u001b[31mred\\u2028x\\u0000");
+    expect(reasons[1]).toHaveLength(2_000);
+    expect(reasons[1]!.endsWith("…")).toBe(true);
+    expect(reasons[2]).toBe("(none)");
+    expect(peerCleanLine("plain text")).toBe("plain text");
+  });
+
+  it("a handler's own error text stays in the log, as one clean line; a ContractError keeps its code", async () => {
     const logs: string[] = [];
-    const failing = new PeerDispatcher(host(PRIMARY, logs), { "peer.worker.status": () => async () => { throw new Error("secret-ish detail /home/u/.ssh"); } });
+    const failing = new PeerDispatcher(host(PRIMARY, logs), { "peer.worker.status": () => async () => { throw new Error("secret-ish detail /home/u/.ssh\nforged line"); } });
     const answer = await failing.dispatch(status, grant());
     expect(answer).toMatchObject({ ok: false, error: { code: "internal" } });
     expect(JSON.stringify(answer)).not.toContain(".ssh");
-    expect(logs.join("\n")).toContain(".ssh");
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain(".ssh\\u000aforged line");
     const refusing = new PeerDispatcher(host(), { "peer.worker.status": () => async () => { throw new ContractError("conflict", "busy"); } });
     expect(await refusing.dispatch(status, grant())).toEqual({ ok: false, error: { code: "conflict", message: "busy" } });
   });

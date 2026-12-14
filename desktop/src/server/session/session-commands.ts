@@ -73,6 +73,9 @@ export class SessionCommands {
 
   async cmd(body: CmdBody): Promise<void> {
     if (this.state === "closed") return;
+    // F5 (R01 review): a `peer` command is never a `cmd`; refused by name here, never left to the default branch below
+    // (which hands every other route to `legacy.receive`). The codec refuses it first; this holds if that ever changes.
+    if (routeOf(body.cmd.type).kind === "peer") { this.bye("role", `"${body.cmd.type}" is asked only as a req on a satellite's peer link`); return; }
     const stated = this.cmdScope(body);
     if (!("scope" in stated)) { this.bye(stated.reason, stated.detail); return; }
     const { scope } = stated;
