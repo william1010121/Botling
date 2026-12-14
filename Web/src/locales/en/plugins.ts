@@ -20,6 +20,7 @@ export const plugins = {
   "plugins.builtIn": "Built into Botling",
   "plugins.devCopyShort": "Your library has its own copy",
   "plugins.unreleased": "Not released yet",
+  "plugins.retired": "Removed from Botling",
   "plugins.tooOld": "Needs Botling {version} or newer",
   "plugins.tooOldEngines": "Needs a newer Botling",
   "plugins.asking": "Confirm on the card in the main bot's chat.",

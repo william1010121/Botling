@@ -29,7 +29,16 @@ export function registerChatDiagramIpc(
   });
 }
 
-/** `chatVisualDir`: the shipped chat-visual folder (build.mjs buildChatVisual; Resources/chat-visual when packaged). */
+/**
+ * The folder of the chat diagram worker and its fonts (build.mjs buildChatVisual): packaged, beside app.asar where
+ * electron-builder.config.cjs ships `out/chat-visual` as the extraResource `chat-visual`; a dev run, `out/chat-visual`
+ * under the desktop folder.
+ */
+export function chatVisualDir(where: { isPackaged: boolean; resourcesPath: string; root: string }): string {
+  return where.isPackaged ? join(where.resourcesPath, "chat-visual") : join(where.root, "out", "chat-visual");
+}
+
+/** `chatVisualDir`: the shipped chat-visual folder (see `chatVisualDir()`). */
 export function createChatDiagramRenderer(chatVisualDir: string) {
   // Always the shipped bundle. The source can select neither executable code nor an asset path.
   const entry = join(chatVisualDir, "chat-diagram.cjs");

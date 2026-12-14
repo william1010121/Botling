@@ -109,7 +109,7 @@ export const PluginStoreEntryView = z.strictObject({
    * this version or newer; devCopy: the plugin library has its own copy (never replaced); tooOld: this Botling is too old for it;
    * unreleased: no commit recorded yet.
    */
-  state: z.enum(["available", "installed", "update", "builtIn", "devCopy", "tooOld", "unreleased"]),
+  state: z.enum(["available", "installed", "update", "builtIn", "devCopy", "tooOld", "unreleased", "retired"]),
   installedVersion: z.string().max(100).nullable(),
   /** An install from the page: being downloaded and checked, waiting on the install card, or how it ended. */
   status: z.strictObject({ kind: z.enum(["checking", "asking", "installed", "declined", "failed"]), message: z.string().max(2_000).nullable() }).nullable(),

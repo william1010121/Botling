@@ -76,7 +76,7 @@ function StoreItem({ entry, lang, onInstall, onShowCard, onDismiss }: { entry: P
     </button>;
   } else {
     const label = entry.state === "installed" ? w("plugins.installed") : entry.state === "builtIn" ? w("plugins.builtIn")
-      : entry.state === "devCopy" ? w("plugins.devCopyShort") : entry.state === "unreleased" ? w("plugins.unreleased")
+      : entry.state === "devCopy" ? w("plugins.devCopyShort") : entry.state === "unreleased" ? w("plugins.unreleased") : entry.state === "retired" ? w("plugins.retired")
       : entry.minAppVersion ? w("plugins.tooOld", { version: entry.minAppVersion }) : w("plugins.tooOldEngines");
     action = <span className={entry.state === "tooOld" ? "plugins-problem plugin-store-state" : "plugin-meta plugin-store-state"}>{label}</span>;
   }

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { chatVisualDir } from "../../src/main/chat-diagram";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(here, "../..");
@@ -103,5 +104,22 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(() => assertV3ReleaseVersion(["--v3", "--mac"], release, "3.2.3")).not.toThrow();
     // Local developer builds keep working without BOTLING_RELEASE_BUILD=1.
     expect(() => assertV3ReleaseVersion(["--dir"], {}, "3.0.0-dev.1")).not.toThrow();
+  });
+});
+
+describe("where main looks for the chat diagram worker (chatVisualDir)", () => {
+  it("is the folder electron-builder ships it to when packaged, and the folder it ships from in a dev run", () => {
+    delete process.env.BOTLING_DIST_DIR;
+    const shipped = (loadFreshConfig().extraResources as { from: string; to: string }[]).filter((entry) => entry.from === "out/chat-visual");
+    expect(shipped).toHaveLength(1);
+    const resourcesPath = join("/Applications", "Botling 3.app", "Contents", "Resources");
+    // packaged: main's root is Resources/app.asar, the worker sits beside it under the extraResource's `to`
+    const packaged = chatVisualDir({ isPackaged: true, resourcesPath, root: join(resourcesPath, "app.asar") });
+    expect(packaged).toBe(join(resourcesPath, shipped[0]!.to));
+    expect(packaged).toBe(join(resourcesPath, "chat-visual"));
+    // dev: the same folder build.mjs writes and electron-builder ships from, under the desktop folder
+    const dev = chatVisualDir({ isPackaged: false, resourcesPath, root: desktopRoot });
+    expect(dev).toBe(join(desktopRoot, shipped[0]!.from));
+    expect(dev).toBe(join(desktopRoot, "out", "chat-visual"));
   });
 });

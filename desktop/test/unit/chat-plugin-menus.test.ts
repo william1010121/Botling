@@ -6,9 +6,15 @@
 // are still the 2.x ones, so ownership is asked by either name. Q-M7-C5: `approveRoute`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canonicalSlot, slotName } from "../../../Web/src/plugin-kernel";
-import type { BotView, PluginsView } from "../../src/contract";
+import { PROTOCOL_VERSION, RequestEnvelope, type BotView, type PluginsView, type ResultOf } from "../../src/contract";
+import { ChatFrame } from "../../src/renderer/chat-frame/ChatFrame";
+import { CHAT_ORIGIN, type FrameMessage, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import { Client } from "../../src/renderer/client";
+import { WorkspaceStore } from "../../src/renderer/store";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { CHAT_PLUGIN, CHAT_SLOTS } from "../../src/renderer/chat-names";
 import { chatPlugins } from "../../src/renderer/chat-slot";
@@ -21,6 +27,17 @@ import { InPageHost } from "../../src/renderer/shell/inpage-host";
 import { parseFeManifest } from "../../src/renderer/shell/inpage-loader";
 import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { desktop } from "../helpers";
+
+// ChatFrame's side effects on the shared chrome are not what these tests look at (workflow-chat-frame.test.ts covers them).
+vi.mock("../../src/renderer/ComposerBar", async (original) => ({
+  ...await original<typeof import("../../src/renderer/ComposerBar")>(), composerBarMessage: vi.fn(),
+}));
+vi.mock("../../src/renderer/FloatingChat", async (original) => ({
+  ...await original<typeof import("../../src/renderer/FloatingChat")>(), floatChatMessage: vi.fn(), resendFloatChrome: vi.fn(),
+}));
+vi.mock("../../src/renderer/report-opener", async (original) => ({
+  ...await original<typeof import("../../src/renderer/report-opener")>(), setReportOpener: vi.fn(() => () => {}),
+}));
 
 const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
 const shipped = manifest.plugins.find((entry) => entry.name === CHAT_PLUGIN)!;
@@ -173,13 +190,59 @@ describe("the menu lists of the posted state", () => {
     expect(posted(chatPlugins(view, rendererKernel, one)).messageMenu).toEqual(golden.none.messageMenu);
   });
 
-  it("are drawn from the slot by ChatFrame, which asks again when a slot changes", () => {
-    const text = readFileSync(join(desktop, "src", "renderer", "chat-frame", "ChatFrame.tsx"), "utf8");
-    expect(text).toContain("plugins: chatPlugins(current.plugins)");
-    expect(text).toContain("useChatSlotsVersion()");
-    expect(text).toMatch(/channel\.schedule\(\); \}, \[channel, view, replying, askAbout, slots\]/);
+  it("are drawn from the slot by ChatFrame, which asks again when a slot changes", async () => {
+    // The chat plugin is up but its slots hold nothing yet: the frame's first state has no message menu, though the store's view has one.
+    await host().start();
+    const view = fixture();
+    const frame = await mountChatFrame(view);
+    try {
+      await act(async () => { frame.deliver({ botling: "action", action: { type: "ready" } }); });
+      expect(frame.menus()).toEqual([]);
+      // Only the slots change (the store does not): ChatFrame sends the menus the slot now holds, as a delta of the state it sent.
+      const before = frame.posted.length;
+      await act(async () => { reconcileView(view); await settled(); });
+      await vi.waitFor(() => { expect(frame.menus()).toEqual(golden.none.messageMenu); });
+      expect(frame.posted.slice(before).map((message) => message.botling)).toContain("stateDelta");
+      expect(frame.posted.slice(before).map((message) => message.botling)).not.toContain("state");
+    } finally { await frame.unmount(); }
   });
 });
+
+/** ChatFrame over a store holding `plugins` for `bot`; `menus()` is the message menu of the last state or delta it posted. */
+async function mountChatFrame(plugins: PluginsView) {
+  const store = new WorkspaceStore(async (): Promise<ResultOf<"chat.snapshot">> => ({
+    epoch: "test", seq: 0, bots: [bot], imported: null, components: {}, plugins,
+    chat: { botId: bot.id, messages: [], running: null, live: [], runs: [], heads: null },
+  }));
+  await store.select(bot.id);
+  let respond: (message: unknown) => void = () => {};
+  const client = new Client({ protocol: PROTOCOL_VERSION, subscribe(fn) { respond = fn; return () => {}; },
+    post(envelope) {
+      const { id } = RequestEnvelope.parse(envelope);
+      queueMicrotask(() => respond({ v: PROTOCOL_VERSION, id, ok: true, result: { specs: [] } }));
+    },
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  await act(async () => root.render(createElement(ChatFrame, { client, store, onError() {}, onSent() {}, onAsk() {} })));
+  const target = element.querySelector("iframe")!.contentWindow!;
+  const posted: ShellMessage[] = [];
+  vi.spyOn(target, "postMessage").mockImplementation((message: ShellMessage) => { posted.push(message); });
+  const menus = () => {
+    for (const message of [...posted].reverse()) {
+      if (message.botling === "state") return message.state.messageMenu;
+      if (message.botling === "stateDelta" && message.patch.base) return message.patch.base.messageMenu;
+    }
+    return undefined;
+  };
+  return {
+    posted, menus,
+    deliver: (data: FrameMessage) => window.dispatchEvent(new MessageEvent("message", { source: target, origin: CHAT_ORIGIN, data })),
+    unmount: async () => { await act(async () => root.unmount()); element.remove(); vi.unstubAllGlobals(); },
+  };
+}
 
 describe("approve-scope requests once the chat is a plugin (Q-M7-C5)", () => {
   const trusted = { name: CHAT_PLUGIN, codeHash: shipped.codeHash };
