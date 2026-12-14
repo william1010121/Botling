@@ -20,11 +20,11 @@ import type { Entry } from "../../protocol";
 import type { SatellitePlace, SatelliteState, SatelliteWorkerAdapter, SatelliteWorkersSource } from "../../core/worker-core/satellite";
 import type { Db } from "../store";
 import { peerCleanLine } from "../peer/clean-line";
-import { PeerLink, PeerLinkError, sshPeerConnector, type PeerConnector, type PeerEntrySink, type PeerRemotePaths } from "./link";
+import { PeerLink, PeerLinkError, sshPeerConnector, type PeerConnector, type PeerEntrySink, type PeerRemotePaths, type PeerTransport } from "./link";
 import type { PeerCursorStore } from "./peer-cursors";
 import type { Satellite, SatelliteRegistry } from "./registry";
 import { SatelliteRouting } from "./routing";
-import { sh, SshTransport } from "./ssh";
+import { sh, type SshTransport } from "./ssh";
 import type { SshSupervisor } from "./supervisor";
 
 /** What the bridge reads of the loaded satellites (index.ts `SatelliteCommands`). */
@@ -159,17 +159,43 @@ export function remotePathsOf(home: string): PeerRemotePaths {
   return { socket: `${root}/botlingd.sock`, token: `${root}/peer.token` };
 }
 
+/** What a link needs of the supervisor's transport: R03 `SshTransport` has all of it; a wrapper passes it on. */
+export type LinkTransport = PeerTransport & Pick<SshTransport, "exec">;
+const LINK_METHODS = ["forward", "cancelForward", "readSecret", "exec"] as const;
+
 /**
- * The connector over the supervisor's SSH master (R03 `SshTransport`): $HOME read once per link, then R09's
- * `sshPeerConnector` (forward, token, live checks after each await). A transport that cannot forward refuses.
+ * The transport as a link transport when it has every link method, else null. Read by capability, never by class:
+ * the supervisors' transports are wrapped (index.ts `guarded`), so `instanceof SshTransport` is false for all of them.
+ */
+export function linkTransportOf(transport: object): LinkTransport | null {
+  const methods = transport as Partial<Record<(typeof LINK_METHODS)[number], unknown>>;
+  return LINK_METHODS.every((name) => typeof methods[name] === "function") ? transport as LinkTransport : null;
+}
+
+/** For a wrapper (index.ts `guarded`): the inner transport's link methods, each calling it; none unless it has all. */
+export function linkMethodsOf(inner: object): Partial<LinkTransport> {
+  const t = linkTransportOf(inner);
+  if (!t) return {};
+  return {
+    forward: (socket) => t.forward(socket),
+    cancelForward: (socket) => t.cancelForward(socket),
+    readSecret: (path) => t.readSecret(path),
+    exec: (command, opts) => t.exec(command, opts),
+  };
+}
+
+/**
+ * The connector over the supervisor's SSH master (R03 `SshTransport`, through index.ts `guarded`): $HOME read once per
+ * link, then R09's `sshPeerConnector` (forward, token, live checks after each await). A transport that cannot forward
+ * refuses.
  */
 export function supervisorConnector(supervisor: SshSupervisor): PeerConnector {
   const live = () => supervisor.state.kind === "live";
   let inner: PeerConnector | null = null;
   return async () => {
     if (!inner) {
-      const transport = supervisor.transport;
-      if (!(transport instanceof SshTransport)) throw new PeerLinkError("offline", "This satellite's transport cannot forward its socket.");
+      const transport = linkTransportOf(supervisor.transport);
+      if (!transport) throw new PeerLinkError("offline", "This satellite's transport cannot forward its socket.");
       if (!live()) throw new PeerLinkError("offline", "The satellite's ssh master is not up.");
       const result = await transport.exec(sh`printf 'home=%s\\n' "$HOME"`, { timeoutMs: 15_000, maxStdout: 4096 });
       const home = result.code === 0 ? parseHome(result.stdout.toString("utf8")) : null;

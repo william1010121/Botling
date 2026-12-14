@@ -178,6 +178,20 @@
    "find": "      throw new Error(\"the bots' satellite runs are not taken up yet; these entries are read again later\");",
    "replace": "      return;",
    "why": "CS-13: a batch before open() is refused by a throw (rolled back), never swallowed and acked"
+  },
+  {
+   "id": "x11-guarded-link-methods",
+   "file": "src/server/satellites/index.ts",
+   "find": "    ...linkMethodsOf(inner),\n",
+   "replace": "",
+   "why": "review R-ship × R12-wire: the guarded supervisor transport passes the link methods on (else every link is refused offline)"
+  },
+  {
+   "id": "x12-pass-read-secret",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    readSecret: (path) => t.readSecret(path),\n",
+   "replace": "",
+   "why": "review: a wrapper passes every link method on (one dropped: the link refuses)"
   }
  ]
 }

@@ -15,8 +15,9 @@ import { peerRunKey, liveRecord, satelliteAdapterFor } from "../../src/core/work
 import { satelliteCommands, type SatelliteCommands } from "../../src/server/satellites";
 import { NO_OFFERS, PeerLinkError, type PeerLink, type PeerLinkStatus } from "../../src/server/satellites/link";
 import type { Satellite } from "../../src/server/satellites/registry";
-import { parseHome, remotePathsOf, SatelliteWorkersBridge, supervisorConnector, type SatelliteWorkersParts } from "../../src/server/satellites/workers-source";
-import { SshTransport } from "../../src/server/satellites/ssh";
+import { linkTransportOf, parseHome, remotePathsOf, SatelliteWorkersBridge, supervisorConnector, type SatelliteWorkersParts } from "../../src/server/satellites/workers-source";
+import { sh, type MasterState } from "../../src/server/satellites/ssh";
+import type { SshSupervisor, SupervisedTransport } from "../../src/server/satellites/supervisor";
 import { restartedWorkers } from "../../src/core/bot/restart";
 import { workerReportText } from "../../src/core/worker-core/report";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
@@ -345,7 +346,8 @@ describe("review: guards of the bridge and the link's connector", () => {
 
   it("the connector: a transport that cannot forward, a master not up, or $HOME not read refuse (offline)", async () => {
     const execs: string[] = [];
-    const ssh = (code: number, stdout: string) => Object.assign(Object.create(SshTransport.prototype) as SshTransport, {
+    const ssh = (code: number, stdout: string) => ({
+      forward: async () => "/local.sock", cancelForward: async () => undefined, readSecret: async () => "token",
       exec: async () => { execs.push("exec"); return { code, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) }; },
     });
     const sup = (kind: string, transport: unknown) => ({ state: { kind }, transport }) as never;
@@ -354,5 +356,57 @@ describe("review: guards of the bridge and the link's connector", () => {
     expect(execs).toHaveLength(0);
     await expect(supervisorConnector(sup("live", ssh(1, "home=/home/u\n")))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/HOME could not be read/) });
     await expect(supervisorConnector(sup("live", ssh(0, "home=/a/../b\n")))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/HOME could not be read/) });
+  });
+});
+
+/** A supervised transport with the link methods (as R03's SshTransport), recording what reaches it. */
+class LinkFakeTransport implements SupervisedTransport {
+  masterState: MasterState = "none";
+  calls: string[] = [];
+  constructor(readonly alias: string) {}
+  async resolve() { return new Map([["identityagent", ["/nonexistent/agent.sock"]]]); }
+  async startMaster() { this.masterState = "live"; }
+  async check() { return this.masterState === "live"; }
+  async stop() { this.masterState = "none"; return true; }
+  async forward(socket: string) { this.calls.push(`forward ${socket}`); return "/local.sock"; }
+  async cancelForward(socket: string) { this.calls.push(`cancelForward ${socket}`); }
+  async readSecret(path: string) { this.calls.push(`readSecret ${path}`); return "token"; }
+  async exec() { this.calls.push("exec"); return { code: 0, stdout: Buffer.from("home=/home/u\n"), stderr: Buffer.alloc(0) }; }
+}
+
+describe("review: the link over satelliteCommands' guarded transport", () => {
+  it("the wrapped transport still forwards, reads the token and runs the $HOME probe (instanceof SshTransport never held)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "botling-sat-guarded-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ experimentalSatellites: true }));
+    const store = await openServerStore(dir, { compaction: false });
+    stores.push(store);
+    const reader = store.openReader();
+    readers.push(reader);
+    const inner = new LinkFakeTransport("box");
+    const supervisors: SshSupervisor[] = [];
+    const idle = {
+      watch: () => () => undefined, start: () => undefined, stop: async () => undefined, nudge: () => undefined, retry: async () => undefined,
+      status: (): PeerLinkStatus => ({ satelliteId: "x", state: { kind: "off" }, linkedAt: null, bundle: null, offers: NO_OFFERS }),
+    };
+    const own = satelliteCommands({
+      dataDir: dir, store, reader: () => reader, log: () => undefined,
+      transport: () => inner,
+      peerLink: (_satellite, supervisor) => { supervisors.push(supervisor); return idle as never; },
+      supervisor: { aliasInConfig: () => true, random: () => 0.5 },
+    });
+    opened.push(own);
+    await own.run({ type: "satellites.add", alias: "box" });
+    await own.reconcile();
+    expect(supervisors).toHaveLength(1);
+    const wrapped = supervisors[0]!.transport;
+    expect(wrapped).not.toBe(inner);
+    const link = linkTransportOf(wrapped);
+    expect(link).not.toBeNull();
+    await link!.forward("/r/botlingd.sock");
+    await link!.cancelForward("/r/botlingd.sock");
+    await link!.readSecret("/r/peer.token");
+    await link!.exec(sh`true`);
+    expect(inner.calls).toEqual(["forward /r/botlingd.sock", "cancelForward /r/botlingd.sock", "readSecret /r/peer.token", "exec"]);
   });
 });
