@@ -113,14 +113,15 @@ class ScriptTransport implements SupervisedTransport {
 }
 
 const noAgent: AgentSources = { env: () => ({ PATH: "/usr/bin" }), isSocket: () => false, launchctl: async () => undefined };
+const withAgent: AgentSources = { env: () => ({ SSH_AUTH_SOCK: "/run/agent.sock" }), isSocket: (p) => p === "/run/agent.sock", launchctl: async () => undefined };
 
-function scripted(opts: { random?: () => number; aliasInConfig?: boolean } = {}) {
+function scripted(opts: { random?: () => number; aliasInConfig?: boolean; agent?: AgentSources } = {}) {
   const clock = new TestClock();
   const log = stateLog();
   let transport!: ScriptTransport;
   const supervisor = new SshSupervisor({
     transport: (hooks) => (transport = new ScriptTransport(clock, hooks)),
-    clock, random: opts.random ?? (() => 0), agent: noAgent, aliasInConfig: () => opts.aliasInConfig ?? true, onState: log.onState,
+    clock, random: opts.random ?? (() => 0), agent: opts.agent ?? noAgent, aliasInConfig: () => opts.aliasInConfig ?? true, onState: log.onState,
   });
   return { clock, log, supervisor, transport };
 }
@@ -203,6 +204,45 @@ describe("backoff (full jitter, effect Schedule) and the connection budget", () 
   });
 });
 
+describe("a master that dies right after login", () => {
+  it("keeps backing off (no reset) until one stays up a whole budget window", async () => {
+    const { clock, log, supervisor, transport } = scripted({ random: () => 0.999999 });
+    supervisors.push(supervisor);
+    transport.master = () => undefined;
+    const delays: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i === 0) {
+        const live = log.until((s) => s.kind === "live");
+        supervisor.start();
+        await live;
+      }
+      while (supervisor.state.kind !== "live") { // through the backoff sleep, and a budget wait when the window is full
+        const next = log.until((s) => s.kind === "live" || s.kind === "waiting");
+        clock.fireNext();
+        await next;
+      }
+      if (i === 3) clock.jump(CONNECT_WINDOW_MS); // this one stays up a minute
+      const sleeping = log.until(asleep);
+      transport.die();
+      const state = await sleeping;
+      if (state.kind === "waiting") delays.push(Math.round((state.until - clock.now()) / 1000));
+    }
+    expect(delays).toEqual([2, 4, 8, 2]);
+    expect(busiestWindow(transport.starts)).toBeLessThanOrEqual(CONNECT_BUDGET);
+  });
+
+  it("a master gone before the supervisor waits on it is noticed at once", async () => {
+    const { clock, log, supervisor, transport } = scripted();
+    supervisors.push(supervisor);
+    transport.master = () => { queueMicrotask(() => transport.die()); }; // exits as startMaster returns
+    const sleeping = log.until((s) => s.kind === "waiting" && s.why === "backoff");
+    supervisor.start();
+    await sleeping;
+    expect(log.seen.map((s) => s.kind)).toEqual(["connecting", "live", "waiting"]);
+    expect(clock.sleepers).toBe(1);
+  });
+});
+
 describe("stop states: no retry until the user acts", () => {
   const cases: [string, string, "env" | "none", boolean, string][] = [
     ["host key changed", "@@@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@@@ Host key verification failed.", "env", true, "host-key"],
@@ -229,7 +269,7 @@ describe("stop states: no retry until the user acts", () => {
     ["auth", "tester@buildbox: Permission denied (publickey).", true],
     ["unknown-alias", "ssh: Could not resolve hostname buildbox: Name or service not known", false],
   ] as const)("%s stops: no timer, no second connect for 10 simulated minutes; retry() connects once more", async (reason, text, inConfig) => {
-    const { clock, log, supervisor, transport } = scripted({ aliasInConfig: inConfig });
+    const { clock, log, supervisor, transport } = scripted({ aliasInConfig: inConfig, agent: withAgent });
     supervisors.push(supervisor);
     transport.master = () => { throw new SshError("exit", `ssh to buildbox failed: ${text}`); };
     const stopped = log.until((s) => s.kind === "stopped");
@@ -238,6 +278,7 @@ describe("stop states: no retry until the user acts", () => {
     expect(clock.sleepers).toBe(0);
     clock.jump(10 * 60_000);
     supervisor.start(); // a start that is not the user's action does not clear a stop state
+    await supervisor.idle();
     expect(transport.starts).toHaveLength(1);
     expect(supervisor.state.kind).toBe("stopped");
     transport.master = () => undefined;
@@ -370,7 +411,7 @@ describe("wake", () => {
     await all.wake("window");
     expect(transport.checks).toBe(0);
     expect(transport.starts).toHaveLength(1);
-    await all.close();
+    await all.remove("s1");
     expect(clock.sleepers).toBe(0);
     expect(() => clock.fireNext()).toThrow(/no timer/); // the 5 s tick is gone with the last supervisor
     expect(WAKE_TICK_MS).toBe(5_000);
