@@ -33,9 +33,9 @@
 // no `app_browser_*` (the browser is on the Mac), no Note tools (the Note is on the primary), no tab tools, no
 // `app_handoff` (no worker has one). Its prompt names no tool it lacks (CS-18, test/unit/peer-workers.test.ts).
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { isClaudeModel } from "../../contract/claude-model";
 import {
@@ -64,12 +64,12 @@ export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS.filter(
 /** The engines a satellite has a worker adapter for in phase 1. */
 const ADAPTED_ENGINES = new Set<string>(["claude"]);
 
-/** One allowed folder as `checkFolder` found it: the configured real path and the folder's identity then. */
+/** One allowed folder as `checkFolder` found it: the configured real path and the folder's identity then (decimal, bigint stat). */
 export interface CheckedFolder {
   readonly id: string;
   readonly path: string;
-  readonly dev: number;
-  readonly ino: number;
+  readonly dev: string;
+  readonly ino: string;
 }
 
 const refuse = (message: string): ContractError => new ContractError("forbidden", message);
@@ -85,9 +85,23 @@ function realOrNull(path: string): string | null {
 }
 
 /**
+ * `path`'s real path through its nearest existing ancestor (a guarded folder that does not exist yet, e.g. no
+ * `~/.ssh`, under a symlinked home still compares by real path, checklist 1 / L-001).
+ */
+function realNearest(path: string): string {
+  const rest: string[] = [];
+  for (let at = path; ; at = dirname(at)) {
+    const real = realOrNull(at);
+    if (real !== null) return join(real, ...rest.reverse());
+    if (dirname(at) === at) return path;
+    rest.push(basename(at));
+  }
+}
+
+/**
  * Folder `id` as this satellite allows it now: listed in `config` (read now), its real path exactly the configured one
  * (a symlink anywhere on the way, or a folder moved and replaced by a link, resolves elsewhere and is refused), a
- * folder, and neither the data folder or `~/.ssh` nor inside or around one of them. Throws the refusal (fail closed).
+ * folder, the one setup recorded (its `root` dev:ino, when satellite.json has it), and neither the data folder or `~/.ssh` nor inside or around one of them. Throws the refusal (fail closed).
  */
 export function checkFolder(config: SatelliteConfig | null, id: string, guarded: readonly string[]): CheckedFolder {
   if (!config) throw refuse("this satellite has no valid satellite.json; it starts no worker");
@@ -97,13 +111,17 @@ export function checkFolder(config: SatelliteConfig | null, id: string, guarded:
   if (real === null) throw refuse(`the allowed folder "${id}" is not there`);
   if (real !== folder.path) throw refuse(`the allowed folder "${id}" leads elsewhere (a symbolic link on its path); run setup again`);
   let stat;
-  try { stat = statSync(real); } catch { throw refuse(`the allowed folder "${id}" is not there`); }
+  try { stat = lstatSync(real, { bigint: true }); } catch { throw refuse(`the allowed folder "${id}" is not there`); }
   if (!stat.isDirectory()) throw refuse(`the allowed folder "${id}" is not a folder`);
+  const dev = String(stat.dev);
+  const ino = String(stat.ino);
+  // The root identity setup recorded (R17 `root`), when there: a folder replaced since setup is refused.
+  if (folder.root && (folder.root.dev !== dev || folder.root.ino !== ino)) throw refuse(`the allowed folder "${id}" is not the folder setup recorded; run setup again`);
   for (const path of guarded) {
-    const guard = realOrNull(path) ?? path;
+    const guard = realNearest(path);
     if (within(real, guard) || within(guard, real)) throw refuse(`the allowed folder "${id}" holds or lies in this satellite's own data or ~/.ssh`);
   }
-  return { id: folder.id, path: real, dev: stat.dev, ino: stat.ino };
+  return { id: folder.id, path: real, dev, ino };
 }
 
 /**
@@ -124,7 +142,11 @@ interface KeyRow { key: string; worker: string; owner: string; folder: string; t
 
 function keyRow(tx: Db, key: string): KeyRow | null {
   const row = tx.prepare("SELECT key, worker, owner, folder, task, run, bypass, admittedAt FROM peer_workers WHERE key = ?").get(key);
-  return row ? (row as unknown as KeyRow) : null;
+  if (!row) return null;
+  return {
+    key: String(row.key), worker: String(row.worker), owner: String(row.owner), folder: String(row.folder), task: String(row.task),
+    run: Number(row.run), bypass: Number(row.bypass), admittedAt: Number(row.admittedAt),
+  };
 }
 
 /** One run as the satellite settles it: its key, worker, the primary's run number and whose stream it goes to. */
@@ -145,7 +167,7 @@ function insertRun(tx: Db, ref: RunRef, owner: string, kind: "start" | "send", n
 /** What a core is made from: written beside its ledger, so the core is opened again when botlingd starts. */
 const CoreFile = z.strictObject({
   botId: z.string().min(1).max(200), name: z.string().max(200), engine: z.string().min(1).max(32), bypass: z.boolean(),
-  folder: z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), path: z.string().min(1).max(4_096), dev: z.number(), ino: z.number() }),
+  folder: z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), path: z.string().min(1).max(4_096), dev: z.string().regex(/^\d{1,40}$/), ino: z.string().regex(/^\d{1,40}$/) }),
 });
 type CoreFile = z.infer<typeof CoreFile>;
 
@@ -715,8 +737,9 @@ export class SatelliteWorkers {
           const outcome = run.outcome === "done" || run.outcome === "failed" || run.outcome === "cancelled" ? run.outcome : "failed";
           return { key, worker: run.worker, run: run.run, state: "ended", outcome };
         }
-        // Still `running` but in no core of this botlingd: it restarted without `open` settling it; never run again.
-        if (!this.find(run.owner, run.worker)) return { key, worker: run.worker, run: run.run, state: "interrupted" };
+        // Still `running`: `open` settled every run of an earlier botlingd, so this one is this botlingd's, under way or
+        // with its end still in the write queue (its core may have trimmed the finished record already: no core lookup,
+        // a finished worker is never reported `interrupted`). The end follows on the `peer:` stream.
         return { key, worker: run.worker, run: run.run, state: "running" };
       }
       // A start row without its run row (admitted before v22): this satellite restarted since; never run again.

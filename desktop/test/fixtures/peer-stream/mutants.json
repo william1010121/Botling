@@ -122,6 +122,13 @@
    "find": "cancel(cmd: CancelCommand): Promise<PeerCancelResult> {\n    return this.serial(cmd.key, async () => {",
    "replace": "cancel(cmd: CancelCommand): Promise<PeerCancelResult> {\n    return (async (_: string, step: () => Promise<PeerCancelResult>) => step())(cmd.key, async () => {",
    "why": "a cancel waits for the start of its key (cancel before the primary knew the worker)"
+  },
+  {
+   "id": "m18-note-taken",
+   "file": "src/server/peer/workers.ts",
+   "find": "note: (note) => this.noted(note),",
+   "replace": "note: () => false,",
+   "why": "app_notify_owner of a satellite worker becomes one peer.note (R10 left no onNote: the tool threw)"
   }
  ]
 }

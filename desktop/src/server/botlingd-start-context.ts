@@ -14,7 +14,7 @@ import type { fixedIds } from "./fixed-ids";
 import type { CoreEngine, IntentRuntime } from "./intents";
 import type { LiveChannel } from "./live";
 import type { LogHub } from "./log";
-import type { SatelliteConfig } from "./peer/config";
+import type { Satellite } from "./peer/satellite";
 import type { PluginAdmin } from "./plugin-admin";
 import type { TableFeeds } from "./replica";
 import type { PluginHashCache } from "./replica/plugin-rows";
@@ -75,8 +75,11 @@ export interface StoreStage<D = StartDaemon> {
   later: Later<D>;
   lock: DataDirLock;
   store: ServerStore;
-  /** Satellite mode (design P): `satellite.json` as read at start, or null on a primary. */
-  satellite: SatelliteConfig | null;
+  /**
+   * Satellite mode (design P): decided once at start from `satellite.json`; null on a primary. Its `config()` and
+   * `peerToken()` read the files again on every call (each hello and peer request).
+   */
+  satellite: Satellite | null;
 }
 
 /** `openIdentity`: the server id and the fixed bot ids. */
@@ -113,8 +116,6 @@ export interface SessionStage {
   startedAt: number;
   pluginAdmin: PluginAdmin;
   server: SessionServer;
-  /** Satellite mode: its workers (R10/R11), opened before the socket listens and closed with the core. */
-  satelliteWorkers: import("./peer/workers").SatelliteWorkers | null;
 }
 
 /** What each phase takes: everything the phases before it made. */

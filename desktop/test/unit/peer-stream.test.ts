@@ -50,7 +50,10 @@ afterEach(async () => {
 class FakeEngine {
   readonly runs: Array<{ worker: string; run: number; words: string; handle: RunHandle }> = [];
   stops = 0;
-  adapter(): WorkerAdapter {
+  /** app_notify_owner as the adapter's tool call reaches it (the last adapter made). */
+  notify: (id: string, args: Record<string, unknown>) => unknown = () => { throw new Error("no adapter yet"); };
+  adapter(notify?: (id: string, args: Record<string, unknown>) => unknown): WorkerAdapter {
+    if (notify) this.notify = notify;
     return {
       kind: "claude-process", engine: "claude", steersRunning: false,
       start: (_record, words, handle) => { this.runs.push({ worker: handle.workerId, run: handle.run, words, handle }); },
@@ -79,7 +82,7 @@ function workersOf(world: Omit<World, "workers">, engine = world.engine): Satell
   const stream = new PeerStream({ submit, log: () => undefined, now: () => world.clock.now, ...world.streamOptions });
   const workers = new SatelliteWorkers({
     dataDir: world.dataDir, submit, engines: () => [{ engine: "claude", found: true, signedIn: true }],
-    cores: { adapter: () => engine.adapter() }, guarded: () => [world.dataDir], log: () => undefined, now: () => world.clock.now, stream,
+    cores: { adapter: (_engine, options) => engine.adapter(options.notify) }, guarded: () => [world.dataDir], log: () => undefined, now: () => world.clock.now, stream,
   });
   sats.push(workers);
   return workers;
@@ -161,6 +164,19 @@ describe("R11: a run's events and its end on the peer: stream", () => {
     expect(reports[0]!.body).toMatchObject({ ...ref, outcome: "done" });
     expect(got.some((entry) => JSON.stringify(entry.body).includes("4242"))).toBe(false);
     expect((await world.workers.status({ type: "peer.worker.status", keys: [KEY] })).items[0]).toEqual({ key: KEY, worker, run: 1, state: "ended", outcome: "done" });
+  });
+
+  it("app_notify_owner during a run is taken as one peer.note (files are the satellite's paths); after the run it is refused", async () => {
+    const world = await setUp();
+    const { worker } = await start(world);
+    expect(world.engine.notify(worker, { kind: "question", message: "Which branch?", files: ["/srv/work/plan.md"] })).toMatchObject({ delivered: true, to: "owner" });
+    await until(() => entries(world).some((entry) => entry.kind === "peer.note"), "the note", world);
+    const notes = entries(world).filter((entry) => entry.kind === "peer.note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.body).toMatchObject({ key: KEY, worker, run: 1, kind: "question", message: "Which branch?", files: ["/srv/work/plan.md"] });
+    world.engine.last().emit(end());
+    await until(() => entries(world).some((entry) => entry.kind === "peer.report"), "the report", world);
+    expect(() => world.engine.notify(worker, { kind: "report", message: "late" })).toThrow(/not under way/);
   });
 
   it("the largest event fits one entry and one batch frame (CS-10): a 1 MiB tool result is cut, the cut is marked", async () => {

@@ -18,9 +18,9 @@ import { BotExports } from "./exports";
 import { IntentRuntime } from "./intents";
 import { LiveChannel } from "./live";
 import { LogHub, lostTailRewind } from "./log";
+import type { Satellite } from "./peer/satellite";
 import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { serverNotes } from "./notes";
-import { readSatelliteConfig } from "./peer/config";
 import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS } from "./phase-clock";
 import { TableFeeds } from "./replica";
 import { botlingdPaths, refuse2xData, SessionServer, writeToken, type BotlingdPaths } from "./session";
@@ -104,8 +104,15 @@ export class Botlingd {
       return lock;
     }), "lock", (lock) => lock.release());
     // Satellite mode is decided once, here: a `satellite.json` that is there but broken stops the start (never a primary).
-    const satellite = yield* Effect.try({ try: () => readSatelliteConfig(paths.dataDir), catch: (error) => error });
-    if (satellite) log(`satellite mode: serves primary ${satellite.primary}, ${satellite.folders.length} allowed folder(s)`);
+    // Both peer modules load only here, lazily (startup-imports); a primary builds no `Satellite`.
+    const { readSatelliteConfig } = yield* fromPromise(() => import("./peer/config"));
+    const satelliteConfig = yield* Effect.try({ try: () => readSatelliteConfig(paths.dataDir), catch: (error) => error });
+    let satellite: Satellite | null = null;
+    if (satelliteConfig) {
+      log(`satellite mode: serves primary ${satelliteConfig.primary}, ${satelliteConfig.folders.length} allowed folder(s)`);
+      const { Satellite: SatelliteMode } = yield* fromPromise(() => import("./peer/satellite"));
+      satellite = new SatelliteMode({ dataDir: paths.dataDir, outDir: options.outDir, log });
+    }
     const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
     yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
@@ -123,6 +130,19 @@ export class Botlingd {
         onLostTail: lostTailRewind(log),
       })), "store", (store) => store.close()),
     );
+    if (satellite) {
+      // R10: the satellite's workers (`claude` in the allowed folders, keyed in server.db `peer_workers`), loaded lazily
+      // (startup-imports) once the store is open; stopped with the core, before the store closes.
+      const attached = satellite;
+      const { satelliteWorkers } = yield* fromPromise(() => import("./peer/workers"));
+      const workers = yield* lifetime.acquire("core", fromPromise(async () =>
+        satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env, log })
+      ), "satellite workers", (own) => own.close());
+      // R11: runs found under way at the last stop become `interrupted` (one `peer:` entry each, never run again) and
+      // the worker ledgers are opened again, before the sessions listen (no peer can ask yet).
+      yield* fromPromise(() => workers.open(() => attached.config()));
+      attached.attachWorkers(workers);
+    }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
     const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
@@ -146,13 +166,6 @@ export class Botlingd {
     s: Ctx, daemon: Botlingd, lifetime: DaemonLifetime, began: number,
   ) {
     const { options, env, paths, log, store, serverId, hub, core, server } = s;
-    // Satellite mode (R11): runs found under way at the last stop become `interrupted` (one `peer:` entry each, never
-    // run again) and the worker ledgers are opened again, before any peer can ask; the workers stop with the core.
-    const workers = s.satelliteWorkers;
-    if (workers) {
-      yield* fromPromise(() => workers.open(() => { try { return readSatelliteConfig(paths.dataDir); } catch { return null; } }));
-      yield* lifetime.finalize("core", "satellite workers", () => workers.close());
-    }
     // Register before opening ingress: listen can fail after the socket binds.
     yield* lifetime.acquire("sessions", Effect.succeed(server), "sessions", (server) => server.close());
     yield* fromPromise(() => server.listen());

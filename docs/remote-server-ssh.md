@@ -104,6 +104,8 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
    allowed folder that is, contains, or lies inside the satellite's data folder (`~/.botling`, the `botlingd` data
    folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
+   The list is at most 64 folders and `PEER_FOLDERS_BYTES` (192 KiB) of JSON (`desktop/src/contract/peer.ts`
+   `PeerFolders`), so the peer `welcome` that carries it always fits one frame; setup refuses a longer list.
 5. **Service:** `botlingd service install` writes the **systemd user unit** (`desktop/src/server/service/systemd.ts`,
    `Restart=on-failure`). The unit's environment is `PATH` read once from `"$SHELL" -lc 'printf %s "$PATH"'` (quoted by
    `quoteSystemdEnv`) and nothing else from the SSH session; no `SSH_AUTH_SOCK`, no `DISPLAY`, no session variables
@@ -210,7 +212,8 @@ protocol boundary (CS-03 mutation batch at review).
 ### Satellite mode and the `peer` role
 
 - A satellite `botlingd` runs in **satellite mode** (a flag in its config, written at setup). In satellite mode it has no
-  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining).
+  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining):
+  it takes no `cmd` at all, and refuses every `satellites.*` `req` (`satellites.list` included) from a local session.
 - `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare) **and** a `deviceId`
   equal to the primary `serverId` in its config (one primary per satellite); a `peer.token` hello without `as: "peer"` is
   refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
@@ -257,10 +260,15 @@ carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `Pe
 same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
-descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
-(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
-`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
-`desktop/src/server/content/serve-file.ts` where it fits (S1).
+descriptor opened `O_NOFOLLOW | O_NONBLOCK` through the root's descriptor (`/proc/self/fd/<root fd>/<path>`), `fstat` a
+regular file with one link (a hard link is refused, as `app_read` does), and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux; no `/proc` refuses every read) inside the folder's root, compared as bytes
+(CS-17). The root is opened `O_DIRECTORY | O_NOFOLLOW` and must have the dev:ino setup recorded in `satellite.json`
+(`folders[].root`, filled by `folderRoot(path)`; a folder without it is refused) and still its recorded real path. Names
+`app_read` protects (`protectedPath`, `desktop/src/core/app-tools/read.ts`) are refused, asked or reached. The answer
+carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
+does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
+Code: `desktop/src/server/peer/content.ts`.
 
 ### Idempotent start keys (T3 #17051)
 
@@ -295,7 +303,8 @@ descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the ope
   `desktop/src/contract/peer.ts` and entry kinds of `desktop/src/protocol/entries.ts`, each naming the run by its `key`,
   the satellite's `worker` id and the primary's `run`: `peer.event` (one `WorkerEvent` as `event`; text deltas joined into
   one entry per text run; `process` events are left out, a pid of the satellite means nothing on the primary),
-  `peer.note` (an `app_notify_owner`), and exactly one of `peer.report` (`outcome` `done` / `failed` / `cancelled` and the
+  `peer.note` (an `app_notify_owner`; its `files` are paths on the satellite, the primary shows them as such and reads
+  them only through `peer.content.read`), and exactly one of `peer.report` (`outcome` `done` / `failed` / `cancelled` and the
   report text) or `peer.interrupted` (`reason: "restart"`) per run: the satellite settles a run once, in the
   `server.db` transaction (`peer_runs`, migration v22) that writes that entry. On `botlingd` start every run still under
   way becomes `peer.interrupted` (its engine process was `botlingd`'s child) and nothing is run again; the worker ledgers
@@ -312,6 +321,9 @@ descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the ope
   An `ack` counts only up to what that session was sent, and is checked again in the transaction that stores it.
   `peer.worker.cancel` of a key the satellite does not know yet is kept (`peer_cancels`): the start that comes later is
   refused (`cancelled`). `peer.worker.send` to a worker at work answers `busy` and stores nothing.
+  So no send reaches a process already running: every accepted send starts a new engine process, and the folder is
+  checked again at that spawn (`recheckFolder`: still allowed, same real path and dev:ino). A folder taken out of
+  `satellite.json` while a run is under way does not stop that run; `peer.worker.cancel` does.
 - **Ack:** the primary sends the stream's `ack { stream, cursor }` only after it has durably written the entries up to
   that cursor into its own ledger and worker log (so a primary crash between receive and write replays them, CS-13).
 - Retention on the satellite: **an unacked entry is never dropped**, by age or by size. Acked entries are pruned after
@@ -344,6 +356,22 @@ The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabiliti
 enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
+
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 
