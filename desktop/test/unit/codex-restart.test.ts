@@ -86,6 +86,27 @@ it('does not substitute a new worker conversation when resume returns another ID
  expect(writes(out).some(x=>x.method==='turn/start'&&x.params.threadId==='wrong-worker')).toBe(false);
  expect(items(out)).toContainEqual(expect.objectContaining({kind:'subagentEnded',status:'failed'}));
 });
+// 2026-12-15 (head-events.ts onExit): only Codex's answer to the restart's strict `thread/resume` marks the failure a refused
+// resume (the recovery ends); a failed start before that answer, or a resume that was not strict, does not.
+it.each([
+ {label:'refused strict resume',strictResume:true,answer:{error:{code:-32600,message:'no rollout found for thread id original-owner'}},refused:true},
+ {label:'strict resume answered with another thread',strictResume:true,answer:{result:{thread:{id:'other-thread'}}},refused:true},
+ {label:'refused resume that was not strict',strictResume:false,answer:{error:{code:-32600,message:'no rollout found for thread id original-owner'}},refused:false},
+])('marks only a refused strict resume ($label)',({strictResume,answer,refused})=>{
+ const s=new CodexSession({cwd:'/tmp',instructions:'Coordinator',workerInstructions:'Worker',resumeThread:'original-owner',model:null,workerModel:null,effort:null,restoredWorkers:[],ownerSession:'original-session',strictResume});
+ s.start();
+ expect(writes(s.receive(JSON.stringify({id:1,result:{}}))).find(x=>x.method==='thread/resume')?.id).toBe(2);
+ const failed=s.receive(JSON.stringify({id:2,...answer})).find(o=>o.kind==='failed');
+ expect(failed).toMatchObject({kind:'failed'});
+ expect(failed?.kind==='failed'&&failed.resumeRefused===true).toBe(refused);
+});
+it('a strict resume head that fails before Codex answers the resume is not a refused resume',()=>{
+ const s=new CodexSession({cwd:'/tmp',instructions:'Coordinator',workerInstructions:'Worker',resumeThread:'original-owner',model:null,workerModel:null,effort:null,restoredWorkers:[],ownerSession:'original-session',strictResume:true});
+ s.start();
+ const failed=s.receive(JSON.stringify({id:1,error:{code:-32603,message:'not logged in'}})).find(o=>o.kind==='failed');
+ expect(failed).toMatchObject({kind:'failed'});
+ expect(failed).not.toHaveProperty('resumeRefused');
+});
 it('completed coordinator turn is recovered without sending another prompt',()=>{
  const {answer,read}=boot([],{strictResume:true,restartTurn:'coordinator-turn'});
  const out=answer(read.id,{thread:{id:'original-owner',turns:[{id:'coordinator-turn',status:'completed',items:[{type:'agentMessage',text:'Already finished',phase:'final_answer'}]}]}});
