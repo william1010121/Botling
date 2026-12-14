@@ -54,8 +54,10 @@ function repoWithBranch(branchFiles: Record<string, string>): { repo: string; ma
 const merge = (repo: string) => { git(repo, "merge", "-q", "--no-edit", "main"); return git(repo, "rev-parse", "HEAD"); };
 const check = (result: PremergeResult, id: Check["id"]) => result.checks.find((c) => c.id === id)!;
 
+let logCount = 0;
+/** A remote-test log named like the real ones (`<date>-<time>-<run>-<sha8>.log`); every call gets its own file. */
 function log(dir: string, sha: string, lines: string[]): string {
-  const path = join(dir, `20261215-000000-1-${sha.slice(0, 8)}.log`);
+  const path = join(dir, `20261215-000000-${++logCount}-${sha.slice(0, 8)}.log`);
   writeFileSync(path, `${lines.join("\n")}\n`);
   return path;
 }
