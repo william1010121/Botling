@@ -24,6 +24,8 @@ import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type MessageOf, ty
 import { routeOf } from "../intents";
 import type { PeerGrant } from "../peer/dispatch";
 import { admitHello } from "../peer/satellite";
+import type { PeerStreamReader } from "../peer/stream";
+import { peerStreamId } from "../../protocol/peer";
 import type { ShellWindow } from "../shell-bridge";
 import { errorText, LOCAL_REQS, MAX_BUFFERED, servedAsReq, SessionCore, type SessionHost, type SessionOptions, type ShellRefusal } from "./session-core";
 
@@ -42,6 +44,8 @@ export class Session extends SessionCore implements ShellWindow {
   protected kind: SessionKind = LOCAL_KIND;
   /** Set with `kind.peer` by an admitted peer hello: the `welcome.peer` and the standing each request is checked by. */
   private peer: { welcome: PeerWelcome; grant: PeerGrant } | null = null;
+  /** A peer session's reader of its `peer:` stream (R11), made at its first `sub`. */
+  private peerReader: PeerStreamReader | null = null;
   private readonly splitter = new FrameSplitter();
   /** endTransport began: the socket is writing what is queued, then ends (destroyTransport leaves it alone). */
   private ending = false;
@@ -98,7 +102,32 @@ export class Session extends SessionCore implements ShellWindow {
 
   protected destroyTransport(): void { if (!this.ending && !this.socket.destroyed) this.socket.destroy(); }
 
-  protected closing(): void { this.host.shell.detach(this); }
+  protected closing(): void {
+    this.host.shell.detach(this);
+    this.peerReader?.close();
+    this.peerReader = null;
+  }
+
+  /**
+   * A peer session's `sub` / `ack` / `unsub` (R11): only its own `peer:<primary>` stream (the codec refused every
+   * other already; checked again here), only while its `peer.token` is still the current one (CS-12), read from the
+   * satellite's stream (peer/stream.ts). Without one (no workers) the `sub` ends the session (`bye{closing}`).
+   */
+  protected peerStreamFrame(message: MessageOf<"sub"> | MessageOf<"ack"> | MessageOf<"unsub">): void {
+    const grant = this.peer?.grant;
+    const stream = this.host.satellite?.stream ?? null;
+    if (!grant || !stream || message.stream !== peerStreamId(grant.primary)) { this.bye("closing", `subscription failed: ${message.stream}`); return; }
+    if (!grant.tokenCurrent()) { this.bye("token", "peer.token changed (setup ran again); dial again with the new token"); return; }
+    if (message.t === "unsub") { this.peerReader?.unsub(); return; }
+    if (message.t === "ack") { void this.peerReader?.ack(message.cursor); return; }
+    // Every batch or reset pushed later (new entries, after an await) checks the token again first (CS-02, CS-12): a
+    // session whose peer.token was replaced since gets `bye{token}`, never another entry.
+    this.peerReader ??= stream.attach(grant.primary, (frame) => {
+      if (!grant.tokenCurrent()) { this.bye("token", "peer.token changed (setup ran again); dial again with the new token"); return false; }
+      return this.send(frame, message.stream);
+    });
+    void this.peerReader.subscribe(message.cursor);
+  }
 
   protected checkHello(hello: MessageOf<"hello">): ShellRefusal | null {
     const admitted = admitHello(hello, this.host.token(), this.host.satellite ?? null);
