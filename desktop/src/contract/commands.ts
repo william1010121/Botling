@@ -9,7 +9,7 @@ import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 import { WORKFLOW_COMMANDS } from "./workflow";
 import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
-import { SATELLITE_COMMANDS } from "./satellites";
+import { SATELLITE_COMMANDS, SATELLITE_COMMAND_TYPES } from "./satellites";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -520,9 +520,10 @@ type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
 /**
  * Every contract command name a plugin may be granted; bounds `plugin.grant.requests` (§11.7). The `peer` commands are
- * left out: only a peer link asks them, never a plugin.
+ * left out: only a peer link asks them, never a plugin. The `satellites` commands too: only the user in this machine's
+ * window adds a satellite or its allowed folders (design P), whatever a plugin's install or grant says.
  */
-export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]).exclude(PEER_COMMAND_TYPES);
+export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]).exclude([...PEER_COMMAND_TYPES, ...SATELLITE_COMMAND_TYPES]);
 
 export const Command = z.discriminatedUnion("type", [
   ...BASE_COMMANDS,
