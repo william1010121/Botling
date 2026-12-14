@@ -164,7 +164,8 @@ export function setUpSatellite(dataDir: string, config: unknown): SatelliteConfi
  */
 export function folderRoot(path: string): FolderRoot | null {
   try {
-    if (realpathSync.native(path) !== path) return null;
+    // As bytes: a real path with a name that is not UTF-8 decodes to U+FFFD and could equal a different `path`.
+    if (!realpathSync.native(path, { encoding: "buffer" }).equals(Buffer.from(path, "utf8"))) return null;
     const stat = lstatSync(path, { bigint: true });
     return stat.isDirectory() ? { dev: String(stat.dev), ino: String(stat.ino) } : null;
   } catch {

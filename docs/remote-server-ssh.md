@@ -247,10 +247,15 @@ carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `Pe
 same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
-descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
-(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
-`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
-`desktop/src/server/content/serve-file.ts` where it fits (S1).
+descriptor opened `O_NOFOLLOW | O_NONBLOCK` through the root's descriptor (`/proc/self/fd/<root fd>/<path>`), `fstat` a
+regular file with one link (a hard link is refused, as `app_read` does), and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux; no `/proc` refuses every read) inside the folder's root, compared as bytes
+(CS-17). The root is opened `O_DIRECTORY | O_NOFOLLOW` and must have the dev:ino setup recorded in `satellite.json`
+(`folders[].root`, filled by `folderRoot(path)`; a folder without it is refused) and still its recorded real path. Names
+`app_read` protects (`protectedPath`, `desktop/src/core/app-tools/read.ts`) are refused, asked or reached. The answer
+carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
+does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
+Code: `desktop/src/server/peer/content.ts`.
 
 ### Idempotent start keys (T3 #17051)
 

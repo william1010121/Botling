@@ -7,12 +7,13 @@
 // - a root replaced, moved or swapped for a symlink, and a folder swapped between the check and the read, are refused;
 //   a folder dropped from satellite.json while the read is under way is refused (CS-02);
 // - without /proc/self/fd every read is refused (fail closed);
+// - real paths (the root's, the file's, setup's) are compared as bytes: a non-UTF-8 lookalike folder is refused;
 // - the largest read (256 KiB) through the real dispatcher table goes as `res.part`s within the frame limit (CS-10).
 //
 // Satellites are Linux only and the test host is Linux; the descriptor checks need /proc, so the file is Linux only.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, linkSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as deadline } from "node:timers/promises";
@@ -240,6 +241,44 @@ describe.runIf(process.platform === "linux")("R17: the root is the one setup che
   it("without /proc/self/fd every read is refused (fail closed)", async () => {
     const { base, host } = satellite();
     expect((await refusal(read(host, "notes.txt", {}, { procFd: join(base, "no-proc") }))).message).toMatch(/no \/proc\/self\/fd/);
+  });
+});
+
+describe.runIf(process.platform === "linux")("R17 review: real paths are compared as bytes, never as decoded strings", () => {
+  // A name that is not UTF-8 (here the byte 0xff) decodes to U+FFFD, so "r\xff" and a real "r\u{fffd}" read the same.
+  const bytesPath = (...parts: (string | Buffer)[]) => Buffer.concat(parts.map((part) => typeof part === "string" ? Buffer.from(part, "utf8") : part));
+  const FF = Buffer.from([0xff]);
+
+  it("a file in a non-UTF-8 lookalike of the root, reached through a symlink, is outside the folder", async () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "peer-r17-")));
+    temps.push(base);
+    const root = join(base, "r\u{fffd}");
+    mkdirSync(root);
+    writeFileSync(join(root, "notes.txt"), "inside");
+    const lookalike = bytesPath(`${base}/r`, FF);
+    mkdirSync(lookalike);
+    writeFileSync(bytesPath(lookalike, "/secret.txt"), "OUTSIDE SECRET");
+    symlinkSync(lookalike, join(root, "door"));
+    const folder: SatelliteFolder = { id: "proj", label: "proj", path: root, root: folderRoot(root)! };
+    expect(folder.root).toBeTruthy();
+    const host: PeerHost = { dataDir: base, config: () => ({ version: 1, primary: PRIMARY, folders: [folder] }), log: () => undefined };
+    expect(text(await read(host, "notes.txt"))).toBe("inside");
+    expect(await refusal(read(host, "door/secret.txt"))).toMatchObject({ code: "forbidden", message: expect.stringMatching(/outside the folder/) });
+  });
+
+  it("a root reached through a non-UTF-8 folder that reads like its recorded path is refused, at setup and at the read", async () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "peer-r17-")));
+    temps.push(base);
+    const real = bytesPath(`${base}/a`, FF);
+    mkdirSync(bytesPath(real, "/proj"), { recursive: true });
+    writeFileSync(bytesPath(real, "/proj/notes.txt"), "hello");
+    symlinkSync(real, join(base, "a\u{fffd}"));
+    const path = join(base, "a\u{fffd}", "proj");
+    expect(folderRoot(path)).toBeNull();
+    const stat = lstatSync(bytesPath(real, "/proj"), { bigint: true });
+    const folder: SatelliteFolder = { id: "proj", label: "proj", path, root: { dev: String(stat.dev), ino: String(stat.ino) } };
+    const host: PeerHost = { dataDir: base, config: () => ({ version: 1, primary: PRIMARY, folders: [folder] }), log: () => undefined };
+    expect((await refusal(read(host, "notes.txt"))).message).toMatch(/no longer at its recorded path/);
   });
 });
 

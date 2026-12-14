@@ -1,6 +1,9 @@
 // Satellite side of design P (docs/remote-server-ssh.md): satellite mode, `peer.token`, the peer hello and the peer
 // request dispatcher.
 export { contentReadHandler, type ContentReadOptions } from "./content";
-export { folderRoot, FolderRoot, PEER_TOKEN_FILE, peerTokenPath, readPeerToken, readSatelliteConfig, SATELLITE_CONFIG_FILE, SatelliteConfig, SatelliteConfigError, satelliteConfigPath, SatelliteFolder, setUpSatellite } from "./config";
+export {
+  folderRoot, FolderRoot, PEER_TOKEN_FILE, peerTokenPath, readPeerToken, readSatelliteConfig, SATELLITE_CONFIG_FILE, SatelliteConfig,
+  SatelliteConfigError, satelliteConfigPath, SatelliteFolder, setUpSatellite,
+} from "./config";
 export { PEER_HANDLERS, PeerDispatcher, type PeerAnswer, type PeerContext, type PeerGrant, type PeerHandler, type PeerHandlerTable, type PeerHost } from "./dispatch";
 export { admitHello, Satellite, satelliteCoreOptions, type HelloAdmission, type SatelliteGate } from "./satellite";
