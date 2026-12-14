@@ -217,7 +217,6 @@ export class HeadEvents {
       return;
     }
     if (item.kind === "init") {
-      this.host.headRun.sessionReady(head);
       if (this.engine === "agy") this.store.saveSetting("agyRecovery", undefined);
       const renamed = item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId) ? item.sessionId : undefined;
       if (this.session.started && !renamed) return;
@@ -605,9 +604,11 @@ export class HeadEvents {
     const recoveryPaused = workflowRecoveryPaused(this.owner.profile.workflow);
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
     const lostSession = lostToNetwork && this.session.started ? { ...this.session } : null;
-    // The restart's strict resume was refused after the head had started (Codex's `thread/resume` failed): retrying it would be
-    // refused again on every message, so the recovery is over, as for a refused mapping (head.ts `ensureHead`). Nothing is replayed.
-    const resumeRefused = this.host.headRun.strictResumeRefused(head) && !exit.expected && !this.shuttingDown && !lostToNetwork;
+    // The restart's strict resume was refused after the head had started (Codex answered `thread/resume` with an error or another
+    // thread): retrying it would be refused again on every message, so the recovery is over, as for a refused mapping (head.ts
+    // `ensureHead`). Nothing is replayed. A head that exits before that answer for another reason (a crash, a failed start) is not
+    // a refusal: the recovery stays and the next message resumes the same thread.
+    const resumeRefused = exit.resumeRefused === true && !exit.expected && !this.shuttingDown && !lostToNetwork;
     this.detach();
     this.progress.retryingEnded();
     this.progress.codexRetryEnded();
@@ -654,7 +655,8 @@ export class HeadEvents {
       this.host.headRun.freshSessionAsked();
       this.briefingDue();
       if (!failedTurn) {
-        this.add({ id: newId(), role: "error", text: `The conversation could not be resumed after the restart. Your next message starts a new one. ${exit.stderr.slice(-1_000)}`.trim(), date: toSwiftDate() });
+        const text = `The conversation could not be resumed after the restart. Your next message starts a new one. ${exit.stderr.slice(-1_000)}`;
+        this.add({ id: newId(), role: "error", text: text.trim(), date: toSwiftDate() });
         this.bumpUnread();
       }
     } else if (exit.expected && this.restarting === head) {
