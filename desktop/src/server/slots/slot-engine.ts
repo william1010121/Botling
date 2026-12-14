@@ -39,7 +39,7 @@
 import type { Command } from "../../contract";
 import { queueKey, Scope, type CmdBody, type Cursor, type LogId, type MessageOf, type Outcome, type Slot, type Via } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
-import { SERVER_NAME } from "../botlingd-config";
+import { serverName } from "../botlingd-config";
 import { serverStreamOf } from "../effects/log-ops";
 import { ownTableStream, readRowBody } from "../replica/tables";
 import type { Command as StoreCommand, CommandContext, Db } from "../store";
@@ -231,8 +231,8 @@ export class SlotEngine {
       if (input.cmd.type === "plugin.grant") return { reason: "grant", detail: "plugin.grant cannot be sent by a plugin" };
       const installed = installedPlugins(tx);
       // L-009: without the list of installed plugins the nested-name guard cannot run, so the grant check refuses.
-      if (installed === null) return { reason: "grant", detail: `plugin ${input.via.plugin} may not do this on ${SERVER_NAME}` };
-      const decision = grantAllows(readPluginRow(tx, input.via.plugin), input.via, input.cmd, SERVER_NAME, installed);
+      if (installed === null) return { reason: "grant", detail: `plugin ${input.via.plugin} may not do this on ${serverName()}` };
+      const decision = grantAllows(readPluginRow(tx, input.via.plugin), input.via, input.cmd, serverName(), installed);
       if (!decision.ok) return { reason: "grant", detail: decision.detail };
       return null;
     }
