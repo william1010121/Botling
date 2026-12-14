@@ -54,7 +54,7 @@ describe("durability gate (D75)", () => {
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").all().map((r) => String(r.name)).sort();
       expect(tables).toEqual([...DURABLE_TABLES, ...notDurable].sort());
       expect([...DURABLE_TABLES].sort()).toEqual([
-        "cancels", "effects", "message_payloads", "meta", "myorigins", "receipts", "retired", "satellites", "slot_results", "slots",
+        "cancels", "effects", "message_payloads", "meta", "myorigins", "peer_workers", "receipts", "retired", "satellites", "slot_results", "slots",
       ]);
     } finally {
       db.close();

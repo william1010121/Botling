@@ -42,6 +42,8 @@ export const DURABLE_TABLES: readonly string[] = [
   "receipts", "slots", "cancels", "slot_results", "myorigins", "effects", "meta", "retired", "message_payloads",
   // The satellite registry (R04): a satellite added, renamed or removed is the user's setup, never lost on a power cut.
   "satellites",
+  // A satellite's `key → worker` table (R10): a start the primary was answered for is never forgotten (CS-11).
+  "peer_workers",
 ];
 
 /** `rows` of the server's own srv: table streams (plugin rows and their grants, D52; audits) are durable too. */

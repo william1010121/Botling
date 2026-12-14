@@ -1,0 +1,163 @@
+{
+ "tests": [
+  "test/unit/peer-workers.test.ts",
+  "test/unit/peer-satellite-session.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "m01-known-key",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (known) return { known };",
+   "replace": "if (false) return { known };",
+   "why": "CS-11: a known key returns its worker, starts nothing"
+  },
+  {
+   "id": "m02-serialize-key",
+   "file": "src/server/peer/workers.ts",
+   "find": "const prior = this.admitting.get(cmd.key) ?? Promise.resolve();",
+   "replace": "const prior = Promise.resolve();",
+   "why": "admissions serialized per key (a start overtaking a refused first one)"
+  },
+  {
+   "id": "m03-folder-listed",
+   "file": "src/server/peer/workers.ts",
+   "find": "const folder = config.folders.find((entry) => entry.id === id);",
+   "replace": "const folder = config.folders.find((entry) => entry.id === id) ?? config.folders[0];",
+   "why": "folder id must be in satellite.json"
+  },
+  {
+   "id": "m04-no-config",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (!config) throw refuse(\"this satellite has no valid satellite.json; it starts no worker\");",
+   "replace": "if (!config) return { id, path: \"/\", dev: \"0\", ino: \"0\" };",
+   "why": "no satellite.json refuses (fail closed)"
+  },
+  {
+   "id": "m05-realpath",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (real !== folder.path) throw refuse(",
+   "replace": "if (false) throw refuse(",
+   "why": "realpath must equal the configured path (symlink leading out)"
+  },
+  {
+   "id": "m06-guarded",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (within(real, guard) || within(guard, real)) throw refuse(",
+   "replace": "if (false) throw refuse(",
+   "why": "not the data folder or ~/.ssh, nor holding them"
+  },
+  {
+   "id": "m07-recheck-devino",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (now.dev !== checked.dev || now.ino !== checked.ino) throw refuse(",
+   "replace": "if (false) throw refuse(",
+   "why": "dev:ino recheck at launch (folder swapped after the check)"
+  },
+  {
+   "id": "m08-recheck-at-cwd",
+   "file": "src/server/peer/workers.ts",
+   "find": "cwd: () => recheckFolder(config(), folder, guarded),",
+   "replace": "cwd: () => folder.path,",
+   "why": "CS-02: folder checked again where the process starts"
+  },
+  {
+   "id": "m09-forget-key",
+   "file": "src/server/peer/workers.ts",
+   "find": "await this.host.submit((tx) => { tx.prepare(\"DELETE FROM peer_workers WHERE key = ? AND worker = ?\").run(cmd.key, worker); });",
+   "replace": "",
+   "why": "a refused start forgets its key"
+  },
+  {
+   "id": "m10-engine-found",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (!row.found) throw new ContractError(",
+   "replace": "if (false) throw new ContractError(",
+   "why": "engine must be found on this satellite"
+  },
+  {
+   "id": "m11-adapted-engine",
+   "file": "src/server/peer/workers.ts",
+   "find": "return this.host.engines().filter((row) => ADAPTED_ENGINES.has(row.engine));",
+   "replace": "return this.host.engines();",
+   "why": "only engines with a satellite adapter"
+  },
+  {
+   "id": "m12-model",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (cmd.model !== undefined && cmd.model !== \"default\" && !isClaudeModel(cmd.model)) throw",
+   "replace": "if (false) throw",
+   "why": "model checked against the catalog"
+  },
+  {
+   "id": "m13-inventory",
+   "file": "src/server/peer/workers.ts",
+   "find": "export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS.filter((tool) => SATELLITE_WORKER_TOOL_NAMES.includes(tool.name));",
+   "replace": "export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS;",
+   "why": "no app_browser_* / Note tools for satellite workers"
+  },
+  {
+   "id": "m14-inventory-passed",
+   "file": "src/server/peer/workers.ts",
+   "find": "        workerTools: options.workerTools,\n",
+   "replace": "",
+   "why": "the satellite inventory reaches the adapter"
+  },
+  {
+   "id": "m15-clean-bot",
+   "file": "src/server/peer/workers.ts",
+   "find": "const owner = this.owner(cmd.botId, peerCleanLine(cmd.bot, 200));",
+   "replace": "const owner = this.owner(cmd.botId, cmd.bot);",
+   "why": "L-004: bot name one clean line"
+  },
+  {
+   "id": "m16-bypass",
+   "file": "src/server/peer/workers.ts",
+   "find": "bypassPermissions: options.bypassPermissions }),",
+   "replace": "bypassPermissions: false }),",
+   "why": "the bot's permission setting from start"
+  },
+  {
+   "id": "m17-status-interrupted",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (!found) return { key, worker: row.worker, run: row.run, state: \"interrupted\" };",
+   "replace": "if (!found) return { key, state: \"unknown\" };",
+   "why": "a known key never reads as unknown (the primary would resend)"
+  },
+  {
+   "id": "m19-dispatch-entry",
+   "file": "src/server/peer/dispatch.ts",
+   "find": "  ...PEER_WORKER_HANDLERS,\n",
+   "replace": "",
+   "why": "the dispatcher entries"
+  },
+  {
+   "id": "m20-launch-cwd",
+   "file": "src/core/agent/claude-worker-launch.ts",
+   "find": "tools: [...(options.workerTools?.() ?? CLAUDE_WORKER_TOOLS),",
+   "replace": "tools: [...CLAUDE_WORKER_TOOLS,",
+   "why": "workerTools option honored by the launch"
+  },
+  {
+   "id": "m21-guard-nearest-real",
+   "file": "src/server/peer/workers.ts",
+   "find": "const guard = realNearest(path);",
+   "replace": "const guard = realOrNull(path) ?? path;",
+   "why": "R10 review: a guarded path that does not exist (no ~/.ssh) under a symlinked parent is compared by real path (checklist 1)"
+  },
+  {
+   "id": "m22-attach-workers",
+   "file": "src/server/botlingd.ts",
+   "find": "attached.attachWorkers(workers);",
+   "replace": "void attached; void workers;",
+   "why": "R10 review: botlingd attaches the satellite's workers once server.db is open (else no worker command is offered)"
+  },
+  {
+   "id": "m23-recorded-root",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (folder.root && (folder.root.dev !== dev || folder.root.ino !== ino)) throw refuse(",
+   "replace": "if (false) throw refuse(",
+   "why": "R10 review after R17: the folder is the one setup recorded (root dev:ino) when satellite.json has it"
+  }
+ ]
+}
