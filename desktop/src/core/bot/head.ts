@@ -83,11 +83,13 @@ export class BotHead {
       const workspace = args.file === undefined ? undefined : {
         project: this.profile.folder, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
       };
+      const bundledSkillsRoot = this.options.bundledSkillsRoot;
       if (name === HTML_PREVIEW_TOOL) {
-        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
+        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace, bundledSkillsRoot);
       }
       const refs = turn.record?.htmlRenders ?? [];
-      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace);
+      const warnings: string[] = [];
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace, { bundledSkillsRoot, warnings });
       if (!refs.includes(ref)) {
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];
@@ -95,7 +97,7 @@ export class BotHead {
         } else this.place(turn, ref);
       }
       return {
-        ...ref,
+        ...ref, ...(warnings.length ? { warnings } : {}),
         message: `Shown where you write <render id="${ref.id}"/> in your reply; without a tag it is shown above your reply. Do not restate what the chart shows; write only what it doesn't.`,
       };
     }

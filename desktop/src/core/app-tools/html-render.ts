@@ -11,7 +11,7 @@ import {
   CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
   HTML_TITLE_LIMIT, HtmlRenderRef, offlineDocument, offlinePolicy,
 } from "../../contract/html-render";
-import { htmlFile, type HtmlWorkspace } from "./html-file";
+import { chartKit, htmlFile, inlineStyle, type HtmlWorkspace } from "./html-file";
 import { stateFile } from "../state-file";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
@@ -35,7 +35,9 @@ export const HTML_RENDER_CSP = [
   "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:",
 ].join("; ");
 const removed = new Set(["base", "meta", "link", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
-function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, local?: ReturnType<typeof htmlFile>) {
+type KitOptions = { bundledSkillsRoot?: string; warnings?: string[] };
+
+function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, inline: (node: DefaultTreeAdapterTypes.Element) => void) {
   parent.childNodes = parent.childNodes.filter(node => {
     if (!("tagName" in node)) return true;
     if (node.tagName === "meta") {
@@ -45,11 +47,11 @@ function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, local?: ReturnType
         throw new Error("The HTML declares a CSP that is not offline.");
       }
     }
-    local?.inline(node);
+    inline(node);
     if (removed.has(node.tagName.toLowerCase())) return false;
     node.attrs = node.attrs.filter(({ name }) => !["ping", "download", "target", "autofocus"].includes(name));
-    sanitize(node, local);
-    if ("content" in node) sanitize((node as DefaultTreeAdapterTypes.Template).content, local);
+    sanitize(node, inline);
+    if ("content" in node) sanitize((node as DefaultTreeAdapterTypes.Template).content, inline);
     return true;
   });
 }
@@ -136,6 +138,10 @@ addEventListener('DOMContentLoaded', () => {
   document.addEventListener('load', contentChanged, true);
   addEventListener('load', contentChanged, { once: true });
   document.fonts?.addEventListener('loadingdone', contentChanged);
+  // :checked changes layout without mutating markup. Offscreen resize callbacks may be deferred.
+  document.addEventListener('change', event => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'radio') contentChanged();
+  }, true);
   const observer = new ResizeObserver(measure);
   observer.observe(root);
   observer.observe(body);
@@ -144,7 +150,7 @@ addEventListener('DOMContentLoaded', () => {
 }, { once: true });
 `;
 
-export function renderDocument(source: string | Source, workspace?: HtmlWorkspace): string {
+export function renderDocument(source: string | Source, workspace?: HtmlWorkspace, kit: KitOptions = {}): string {
   const input: Source = typeof source === "string" ? { html: source } : source;
   const local = input.file === undefined ? undefined : htmlFile(input.file, workspace);
   const html = local?.html ?? input.html ?? "";
@@ -152,7 +158,26 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
     throw new Error("Supply self-contained HTML or SVG within 48 KiB of JSON-escaped UTF-8.");
   }
   const document = parse(html, { scriptingEnabled: true });
-  sanitize(document, local);
+  // Charge the authored source above and the final snapshot below. Bound expansion even with repeated links.
+  let css: string | null | undefined;
+  let remaining = CHAT_HTML_DOCUMENT_LIMIT;
+  sanitize(document, node => {
+    if (node.tagName !== "link" || node.attrs.length !== 2 ||
+        !node.attrs.some(a => a.name === "rel" && a.value === "stylesheet") ||
+        !node.attrs.some(a => a.name === "href" && a.value === "botling-kit.css")) {
+      local?.inline(node);
+      return;
+    }
+    if (css === undefined) {
+      css = chartKit(kit.bundledSkillsRoot);
+      if (!css) kit.warnings?.push("warning: Bundled botling-kit.css unavailable. Removed the stylesheet link.");
+    }
+    if (!css) return;
+    remaining -= Buffer.byteLength(css);
+    if (remaining < 0) throw new Error("The generated HTML document exceeds 128 KiB.");
+    node.attrs = [];
+    inlineStyle(node, css);
+  });
   const root = document.childNodes.find(defaultTreeAdapter.isElementNode)!;
   const [head, body] = root.childNodes.filter(defaultTreeAdapter.isElementNode);
   // Inline classic scripts lose defer. Run them after the rest of the DOM in their original order.
@@ -180,7 +205,8 @@ function renderFile(directory: string, id: string) {
   });
 }
 
-export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown, workspace?: HtmlWorkspace): HtmlRenderRef {
+export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown,
+  workspace?: HtmlWorkspace, kit?: KitOptions): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
   if (!args.success) throw new Error("html_render requires a valid requestId, title, and exactly one of html (inline HTML) or file (absolute local path). " +
     "Height, if supplied, must be an integer in CSS pixels.");
@@ -188,7 +214,7 @@ export function attachHtmlRender(directory: string, messageId: string, refs: rea
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
-  const document = renderDocument(args.data, workspace);
+  const document = renderDocument(args.data, workspace, kit);
   const file = renderFile(directory, id);
   if (previous) {
     if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");

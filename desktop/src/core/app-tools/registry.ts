@@ -149,7 +149,8 @@ const htmlLayout = [
 ].join(" ");
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
 const htmlPreviewForm: ToolForm = {
-  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. " +
+  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures each tab at 728px and 360px (up to 8 states). " +
+    "Returns the tallest 728px contentHeight and console diagnostics. " +
     "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlSource + htmlLayout,
   params: ["html", "file"],
 };

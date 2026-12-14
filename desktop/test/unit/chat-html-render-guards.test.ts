@@ -62,7 +62,7 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
     const changed = vi.fn();
     const host = fake<Bot>({ readOnly: condition === "read-only", shuttingDown: false, turn, changed });
     const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
-    const subject = new BotHead(host, fake<BotContext>({ owner }));
+    const subject = new BotHead(host, fake<BotContext>({ owner, options: fake<BotOptions>({}) }));
     subject.attach(head);
     if (condition === "planning") subject["planningHead"] = head;
     const caller: ToolCaller = condition === "worker" ? "worker" : "coordinator";

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserServer, BrowserType, Page } from "playwright-core";
 import { HTML_COLUMN_WIDEST, HTML_MAX_HEIGHT, HTML_PREVIEW_WIDTH, HTML_RESERVED_HEIGHT_MAX } from "../../contract/html-render";
+import { contactSheet, maxTabStates, measurePreview, previewTabs, type PreviewShot, type PreviewState } from "./html-preview-tabs";
 import { HTML_RENDER_CSP } from "./html-render";
 
 const url = "http://render.invalid/";
@@ -32,7 +33,7 @@ const loadRuntime = () => require(join(__dirname, "../chart-preview-runtime/inde
 
 export type PreviewTheme = "light" | "dark" | "system";
 export type PreviewDiagnostics = { console: string[]; pageErrors: string[]; blockedRequests: number };
-export type PreviewCapture = { contentHeight: number; screenshotHeight: number; png: Buffer };
+export type PreviewCapture = { contentHeight: number; screenshotHeight: number; png: Buffer; states?: PreviewState[] };
 
 async function svgGrowth(page: Page): Promise<number> {
   const before = await page.evaluateHandle(() => Array.from(document.querySelectorAll<SVGSVGElement>("svg[viewBox]"))
@@ -84,46 +85,63 @@ async function screenshot(chromium: BrowserType, server: BrowserServer, html: st
   page.on("pageerror", error => collect(diagnostics.pageErrors, error.message));
   if (!live()) throw new Error("Preview scope expired.");
   await page.goto(url, { waitUntil: "load", timeout: renderLimit });
-  const { height, width, textOverflow } = await page.evaluate(async () => {
-    await document.fonts.ready;
-    // Give ResizeObserver and the first animation-frame callbacks a chance to draw.
-    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-    const root = document.documentElement;
-    const body = document.body;
-    root.style.backgroundColor = "var(--bg)";
-    const bodyEnd = body.getBoundingClientRect().top + scrollY + body.scrollHeight + parseFloat(getComputedStyle(root).paddingBottom);
-    const width = Math.max(root.scrollWidth, body.scrollWidth);
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let textOverflow = false;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent?.trim()) continue;
-      range.selectNodeContents(node);
-      if (Array.from(range.getClientRects()).some(rect => rect.width > innerWidth || rect.right > innerWidth + 1)) {
-        textOverflow = true;
-        break;
+  if (!live()) throw new Error("Preview scope expired.");
+  const { tabs, capped } = await previewTabs(page);
+  if (capped) {
+    diagnostics.console.unshift(`warning: Tab preview capped at ${maxTabStates} states. Heights cover captured states only.`);
+    if (diagnostics.console.length > 24) diagnostics.console.pop();
+  }
+  const states: PreviewState[] = [];
+  const shots: PreviewShot[] = [];
+  const imageLimit = 3 * 1024 * 1024;
+  let contentHeight = 0;
+  let single: PreviewCapture | undefined;
+  for (const width of [HTML_PREVIEW_WIDTH, 360]) {
+    if (!live()) throw new Error("Preview scope expired.");
+    if (width !== HTML_PREVIEW_WIDTH) await page.setViewportSize({ width, height: HTML_RESERVED_HEIGHT_MAX });
+    for (const tab of tabs.length ? tabs.slice(0, maxTabStates) : [undefined]) {
+      if (!live()) throw new Error("Preview scope expired.");
+      const measurement = await measurePreview(page, tab);
+      const { height, textOverflow, clipped } = measurement;
+      if (!Number.isSafeInteger(height) || height < 0 || (width === HTML_PREVIEW_WIDTH && height > HTML_MAX_HEIGHT)) {
+        throw new Error("Preview exceeds height limit.");
+      }
+      const warnings: string[] = [];
+      if (measurement.width > width) warnings.push(`Content overflows the ${width}px preview (${measurement.width}px wide).`);
+      if (textOverflow) warnings.push("Text extends past the edge of the frame.");
+      if (clipped) warnings.push("Text may be clipped by a container.");
+      const capture = !!tab || width === HTML_PREVIEW_WIDTH;
+      if (capture && height > HTML_RESERVED_HEIGHT_MAX) warnings.push(`Only the first ${HTML_RESERVED_HEIGHT_MAX}px are captured.`);
+      if (height > HTML_MAX_HEIGHT) warnings.push("Content exceeds the chat frame height limit.");
+      if (tab) states.push({ label: tab.label, width, contentHeight: height, warnings });
+      for (const warning of warnings) collect(diagnostics.console, `warning: ${tab ? tab.label + " " : ""}${width}px: ${warning}`);
+      if (!capture) continue;
+      if (width === HTML_PREVIEW_WIDTH) contentHeight = Math.max(contentHeight, height);
+      const screenshotHeight = Math.max(1, Math.min(height, HTML_RESERVED_HEIGHT_MAX));
+      // Crop a fixed viewport. Resizing it before capture can leave Chromium's screenshot on a stale paint.
+      if (!live()) throw new Error("Preview scope expired.");
+      const png = await page.screenshot({
+        animations: "disabled", timeout: renderLimit, clip: { x: 0, y: 0, width, height: screenshotHeight },
+      });
+      if (png.length > imageLimit) throw new Error("Preview exceeds image size limit.");
+      if (tab) shots.push({ label: tab.label, width, png: png.toString("base64") });
+      else single = { contentHeight, screenshotHeight, png };
+    }
+    if (width === HTML_PREVIEW_WIDTH) {
+      if (!live()) throw new Error("Preview scope expired.");
+      const grown = await svgGrowth(page).catch(() => 1);
+      if (grown > 1.1) {
+        collect(diagnostics.console, `warning: An SVG scales its viewBox with the frame: in a ${HTML_COLUMN_WIDEST}px chat column it and its text `
+          + `grow ${grown.toFixed(2)}×. Size it in pixels or lay it out with HTML.`);
       }
     }
-    return { height: Math.ceil(Math.max(root.getBoundingClientRect().height, bodyEnd)), width, textOverflow };
-  });
-  if (!Number.isSafeInteger(height) || height < 0 || height > HTML_MAX_HEIGHT) throw new Error("Preview exceeds height limit.");
-  if (width > HTML_PREVIEW_WIDTH) collect(diagnostics.console, `warning: Content overflows the ${HTML_PREVIEW_WIDTH}px preview (${width}px wide).`);
-  if (textOverflow) collect(diagnostics.console, "warning: Text extends past the right edge of the frame.");
-  if (height > HTML_RESERVED_HEIGHT_MAX) collect(diagnostics.console, `warning: Only the first ${HTML_RESERVED_HEIGHT_MAX}px are captured.`);
-  const screenshotHeight = Math.max(1, Math.min(height, HTML_RESERVED_HEIGHT_MAX));
-  // Crop a fixed viewport. Resizing it before capture can leave Chromium's screenshot on a stale paint.
-  const png = await page.screenshot({
-    animations: "disabled", timeout: renderLimit,
-    clip: { x: 0, y: 0, width: HTML_PREVIEW_WIDTH, height: screenshotHeight },
-  });
-  if (png.length > 3 * 1024 * 1024) throw new Error("Preview exceeds image size limit.");
-  // Probe the wider chat column after capture so the PNG still shows the preview width.
-  const grown = await svgGrowth(page).catch(() => 1);
-  if (grown > 1.1) {
-    collect(diagnostics.console, `warning: An SVG scales its viewBox with the frame: in a ${HTML_COLUMN_WIDEST}px chat column it and its text `
-      + `grow ${grown.toFixed(2)}×. Size it in pixels or lay it out with HTML.`);
   }
-  return { contentHeight: height, screenshotHeight, png };
+  if (single) return single;
+  if (!live()) throw new Error("Preview scope expired.");
+  const blank = await context.newPage();
+  if (!live()) throw new Error("Preview scope expired.");
+  const sheet = await contactSheet(blank, shots, imageLimit);
+  return { contentHeight, states, ...sheet };
 }
 
 let queue: Promise<unknown> = Promise.resolve();

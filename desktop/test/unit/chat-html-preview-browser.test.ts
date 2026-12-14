@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import type { Route } from "playwright-core";
 import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browser";
@@ -8,7 +9,8 @@ function runtime() {
   const server = { wsEndpoint: () => "ws://preview", close: vi.fn(async () => {}), kill: vi.fn(async () => {}) };
   const page = {
     on: vi.fn(), goto: vi.fn(async () => {}),
-    evaluate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ height: 581, width: 728, textOverflow: false })),
+    evaluate: vi.fn(async (_fn: unknown, arg: unknown): Promise<unknown> =>
+      arg && typeof arg === "object" && "limit" in arg ? { tabs: [], capped: false } : { height: 581, width: 320, textOverflow: false }),
     screenshot: vi.fn(async () => png),
     setViewportSize: vi.fn(async (_size: { width: number; height: number }) => {}),
     evaluateHandle: vi.fn(async (_snapshot: () => unknown) => ({
@@ -28,6 +30,7 @@ const diagnostics = () => ({ console: [], pageErrors: [], blockedRequests: 0 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -124,4 +127,81 @@ it.each([
   expect(warnings.console).toEqual(warns ? [
     "warning: An SVG scales its viewBox with the frame: in a 1000px chat column it and its text grow 1.37×. Size it in pixels or lay it out with HTML.",
   ] : []);
+});
+
+// Run the browser callbacks against real DOM controls. Supply the metrics, PNG decoder
+// and 2D operations that jsdom lacks, observing which state is drawn in each slot.
+function cardRuntime(html: string) {
+  const { page, load } = runtime();
+  document.body.innerHTML = html;
+  document.documentElement.style.paddingBottom = "0px";
+  Object.defineProperty(document, "fonts", { configurable: true, value: { ready: Promise.resolve() } });
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => callback(0));
+  vi.stubGlobal("innerWidth", 728);
+  page.setViewportSize.mockImplementation(async size => { vi.stubGlobal("innerWidth", size.width); });
+  page.evaluate.mockImplementation(async (fn, arg) => {
+    if (typeof fn !== "function") throw new Error("Missing browser callback");
+    return fn(arg);
+  });
+  const height = () => (document.querySelector("#b:checked") ? 550 : 110) + (innerWidth === 360 ? 200 : 0);
+  Object.defineProperties(document.body, {
+    scrollHeight: { configurable: true, get: height },
+    scrollWidth: { configurable: true, get: () => Math.max(innerWidth, 400) },
+  });
+  const clip = document.querySelector("p");
+  if (clip) Object.defineProperty(clip, "scrollHeight", { get: () => innerWidth === 360 ? 60 : 0 });
+  page.screenshot.mockImplementation(async () => Buffer.from(String(height())));
+  vi.stubGlobal("Image", class {
+    src = "";
+    height = 0;
+    async decode() { this.height = Number(Buffer.from(this.src.split(",")[1], "base64").toString()); }
+  });
+  const labels: string[] = [], drawn: number[] = [];
+  const canvas = {
+    fillText: (text: string) => labels.push(text), drawImage: (image: HTMLImageElement) => drawn.push(image.height),
+    scale: vi.fn(), fillRect: vi.fn(),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(foreign<CanvasRenderingContext2D>(canvas));
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,c2hlZXQ=");
+  const warnings = diagnostics();
+  return { page, labels, drawn, warnings, capture: () => captureHtmlPreview(html, "light", warnings, () => true, load) };
+}
+
+it("clicks all three kit tabs at both widths and reserves only the tallest desktop state", async () => {
+  const { labels, drawn, capture } = cardRuntime(`<div data-bt-tabs>
+    <input type="radio" name="T" id="a" checked><input type="radio" name="T" id="b"><input type="radio" name="T" id="c">
+    <div role="tablist"><label role="tab" for="a">甲</label><label role="tab" for="b">乙</label><label role="tab" for="c">丙</label></div>
+    <div class="bt-panels"><p style="overflow-y:hidden">Text</p></div></div>`);
+  const result = await capture();
+  expect(result.contentHeight).toBe(550);
+  expect(result.png.toString()).toBe("sheet");
+  expect(drawn).toEqual([110, 550, 110, 310, 750, 310]);
+  expect(labels).toEqual(["728px · 甲", "728px · 乙", "728px · 丙", "360px · 甲", "360px · 乙", "360px · 丙"]);
+  expect(result.states?.map(s => s.contentHeight)).toEqual(drawn);
+  expect(result.states?.[1]).toEqual({ label: "乙", width: 728, contentHeight: 550, warnings: [] });
+  expect(result.states?.[4]).toEqual({ label: "乙", width: 360, contentHeight: 750, warnings: [
+    expect.stringContaining("overflows"), expect.stringContaining("clipped"),
+  ] });
+});
+
+it("combines independent radio labels and ARIA tabs and caps distinct combinations", async () => {
+  const { capture, warnings } = cardRuntime(`
+    <input type="radio" name="constructor" id="a" checked><label for="a">A</label>
+    <input type="radio" name="constructor" id="b"><label for="b">B</label>
+    <div role="tablist">${[1,2,3,4,5].map(i => `<button role="tab">${i}</button>`).join("")}</div>`);
+  const clicked = new Set<string>();
+  for (const button of document.querySelectorAll("button")) button.onclick = () => { clicked.add(button.textContent!); };
+  const { states } = await capture();
+  expect(clicked.size).toBe(5);
+  expect(states).toHaveLength(16);
+  expect(new Set(states?.map(s => s.label)).size).toBe(8);
+  expect(warnings.console).toContainEqual(expect.stringContaining("capped at 8"));
+});
+
+it("only warns for phone overflow on a document without tabs", async () => {
+  const { page, warnings, capture } = cardRuntime("<p>Plain</p>");
+  expect((await capture()).contentHeight).toBe(110);
+  expect(page.screenshot).toHaveBeenCalledOnce();
+  expect(warnings.console).toContainEqual(expect.stringContaining("360px"));
 });

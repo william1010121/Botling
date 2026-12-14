@@ -88,6 +88,22 @@ function checked<T>(action: () => T): T {
   catch (error) { throw error instanceof FileError ? error : unavailable(); }
 }
 
+/** The host supplies the same packaged or development root as /chart. Never resolve this alias beside the author's HTML. */
+export function chartKit(root?: string): string | null {
+  if (!root || !isAbsolute(root)) return null;
+  try {
+    const anchor = realpathSync.native(dirname(dirname(root)));
+    const path = join(anchor, "common-skills", "bundled", "chart", "assets", "kit.css");
+    const css = utf8(read(path, CHAT_HTML_DOCUMENT_LIMIT));
+    return css.trim() ? css : null;
+  } catch { return null; } // The caller drops the link and reports the unavailable kit.
+}
+
+export function inlineStyle(node: Element, css: string) {
+  node.nodeName = node.tagName = "style";
+  defaultTreeAdapter.insertText(node, css.replace(/<\/style/gi, "<\\/style"));
+}
+
 export function htmlFile(file: string, workspace?: HtmlWorkspace) {
   if (!workspace) throw unavailable();
   const path = checked(() => locate(file, workspace));
@@ -160,8 +176,7 @@ export function htmlFile(file: string, workspace?: HtmlWorkspace) {
     node.childNodes = [];
     node.attrs = node.attrs.filter(a => a !== source);
     if (link) {
-      node.nodeName = node.tagName = "style";
-      defaultTreeAdapter.insertText(node, stylesheet(target).replace(/<\/style/gi, "<\\/style"));
+      inlineStyle(node, stylesheet(target));
     } else {
       if (!/\.m?js$/i.test(target)) throw unavailable();
       defaultTreeAdapter.insertText(node, utf8(asset(target)).replace(/<\/script/gi, "<\\/script"));
