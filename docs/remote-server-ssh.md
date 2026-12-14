@@ -144,6 +144,21 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    `node-*` (only this install uses it), `satellite.json`, `peer.token` and `botlingd.token`; kept: the rest of the data
    folder (`server.db`), the engines' sign-ins and the user's folders.
 
+**(R19 decisions: Settings → Satellites)** The page shows only while `experimentalSatellites` is on (a switch on Settings →
+Developer). It starts setup with `satellites.setup { satelliteId }` (admin, plugin-locked like every `satellites.*`): a
+run in botlingd's memory (`src/server/satellites/setup-runs.ts`) that answers at once; progress (steps platform, linger,
+install, config, service, health, from `setUpSatelliteHost`'s `onStep`) is read from `satellites.list`'s `runs`, next to
+`statuses` (the SSH supervisor and the peer link). One run per satellite: a second `satellites.setup` while one runs is
+refused (double press, retried slot), and the window takes the action before sending (L-007). **While a run is running,
+`setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
+right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
+satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
+command verbatim for the user to copy (the app never runs sudo). The runner (this build's bundle over the app's SSH
+master) is not wired in botlingd yet, so `satellites.setup` refuses with "not in this build yet" until it is.
+`satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
+user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
+page says so in one plain line.
+
 Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
 bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
 P does not need it moved (the peer link chooses features by capability flags, and the window only ever talks to the
