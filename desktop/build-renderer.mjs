@@ -9,7 +9,7 @@ import { inlineTokens } from "../Web/kit/build.mjs";
 import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
 import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
-import { PLOTLY_RENDER_SOURCE } from "./builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
+import { PLOTLY_RENDER_SOURCE } from "./src/chat-visual/lib/plotly-runtime.mts";
 import { findMinFeVersion, fsTree, PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME, HISTORY_DIR, HISTORY_NAMES } from "./fe-shell-manifest.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
@@ -142,7 +142,7 @@ export function rendererStamp(root = desktopRoot) {
     }
   };
   for (const directory of ["src", "../Web/src", "../Web/kit/generated",
-    "assets/avatars-static", "builtin-plugins/botling.report/src/lib", "builtin-plugins/botling.report/assets", "builtin-plugins/botling.cards/history"]) visit(join(root, directory));
+    "assets/avatars-static", "assets/chat-visual", "builtin-plugins/botling.cards/history"]) visit(join(root, directory));
   return rows.sort().join("\n");
 }
 export async function watchRenderer({ root = desktopRoot, outdir = join(root, "out/renderer"), interval = 300,

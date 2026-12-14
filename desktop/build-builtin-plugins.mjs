@@ -17,7 +17,7 @@ const SOURCES_ONLY = new Set(["src", "test", "build.json", "node_modules"]);
 
 /**
  * `only` builds the named plugins into `outdir` and keeps the other folders there.
- * To apply a build to the running app, use `desktop/scripts/push-builtin-plugin.sh botling.report` with Developer mode on.
+ * To apply a build to the running app, use `desktop/scripts/push-builtin-plugin.sh botling.catchup` with Developer mode on.
  */
 export async function buildBuiltinPlugins({ root = here, outdir = join(root, "out/builtin-plugins"), browser = "chrome130", only = null } = {}) {
   root = resolve(root);
@@ -92,7 +92,7 @@ export function stageNativeModule(root, name, pluginFolder) {
  * Node file, CJS, with its packages in it. `notices` names the file next to it that lists the licences of the packages bundled
  * (from esbuild’s metafile); a package with no licence text fails the build.
  */
-async function buildBundle(root, folder, { entry, outfile, minify = false, jsx = false, cssAsText = false, notices }) {
+export async function buildBundle(root, folder, { entry, outfile, minify = false, jsx = false, cssAsText = false, notices }) {
   const result = await build({
     absWorkingDir: root, bundle: true, platform: "node", format: "cjs", target: "node22", legalComments: "eof",
     nodePaths: [join(root, "node_modules")], entryPoints: [join(root, entry)], outfile: join(folder, outfile), minify, metafile: true,

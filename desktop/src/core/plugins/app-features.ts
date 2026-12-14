@@ -155,7 +155,6 @@ export const BUILTIN_FEATURES: Readonly<Record<string, readonly string[]>> = {
     "ccb.composer.chips", "ccb.composer.mentionSource", "ccb.composer.view", "ccb.messages.afterRender", "ccb.messages.userText",
     "ccb.page.language", "ccb.page.onState", "ccb.page.openChat", "ccb.page.slots",
   ],
-  "botling.report": [],
   "botling.routines": [
     "api.routines.change", "api.routines.list",
   ],

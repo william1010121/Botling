@@ -1,6 +1,6 @@
 import { inlineVisualFrame } from "./inline-visual-frame";
-import { sanitizeChartSvg } from "../../desktop/builtin-plugins/botling.report/src/lib/chart-svg";
-import { parseStaticJson, preparePlotlyFigure, themePlotlyPaint } from "../../desktop/builtin-plugins/botling.report/src/lib/plotly-figure";
+import { sanitizeChartSvg } from "../../desktop/src/chat-visual/lib/chart-svg";
+import { parseStaticJson, preparePlotlyFigure, themePlotlyPaint } from "../../desktop/src/chat-visual/lib/plotly-figure";
 
 const MAX_SOURCE_BYTES = 128 * 1024;
 const MAX_SVG_CHARS = 512 * 1024;

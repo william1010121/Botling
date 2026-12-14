@@ -1,5 +1,5 @@
 import { isChatDiagram, isDiagramSource, type ChatDiagram } from "../../desktop/src/contract/chat-diagram";
-import { parseStaticJson } from "../../desktop/builtin-plugins/botling.report/src/lib/plotly-figure";
+import { parseStaticJson } from "../../desktop/src/chat-visual/lib/plotly-figure";
 import { inlineVisualFrame } from "./inline-visual-frame";
 
 const MAX_ENTRIES = 200;

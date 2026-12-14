@@ -12,7 +12,6 @@ import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
 import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
-import { approvedReportRevision } from "./report-approval";
 import { type StreamId } from "../protocol";
 import { mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
@@ -183,7 +182,6 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     maintainerId: ids.maintainer,
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
     whiteboardApproval: () => whiteboardApproval(hub.reader(), `srv:${serverId}`),
-    approvedReportRevision: () => approvedReportRevision(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
     pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins.get()(); },
     content: {

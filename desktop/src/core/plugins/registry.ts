@@ -21,7 +21,7 @@ import type { SecretStore } from "./secrets";
 import { swiftPrettyJSON } from "../swift-json";
 import { listInspectQueries, runInspect, type InspectContext, type InspectResult } from "./introspect";
 import { libraryCopyWins } from "./versions";
-import { folderHash, isMigratedName, OFFICIAL } from "./catalog";
+import { folderHash, isMigratedName, isRetiredName, OFFICIAL } from "./catalog";
 import { catchupUpgrade } from "./catchup-upgrade";
 import { PushedCopies } from "./overrides";
 
@@ -159,7 +159,7 @@ const installRecord = (name: string) => z.object({
   revisions: z.object({ [name]: z.string().regex(/^[0-9a-f]{64}$/) }),
 });
 
-const releaseInstalls = { "botling.report": installRecord("botling.report"), "botling.whiteboard": installRecord("botling.whiteboard") };
+const whiteboardInstall = installRecord("botling.whiteboard");
 
 function officialInstallSource(name: string, source: string): boolean {
   const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
@@ -187,9 +187,6 @@ export class PluginRegistry {
   onChanged: () => void = () => {};
   /** A non-built-in plugin was added or edited on disk outside user-initiated store installs/removals. */
   onPluginWritten: (name: string) => void = () => {};
-
-  /** An externally installed report package contributes its skill only from a verified snapshot of the approved, official release (Plugins.reportSnapshot). */
-  reportSkillRoot: () => string | null = () => null;
 
   private state: State;
   /** What `onSkipped` last said for each plugin. */
@@ -404,21 +401,18 @@ export class PluginRegistry {
     return this.state.installed?.[name] ?? null;
   }
 
-  /** Read enablement, installation source and revision from one persisted record at the point of use. */
-  reportInstallMatches(revision: string): boolean {
-    return this.installedRelease("botling.report", revision) !== null;
-  }
-
   whiteboardInstallGeneration(revision: string): string | null {
-    const state = this.installedRelease("botling.whiteboard", revision);
+    const state = this.installedRelease(revision);
     if (!state) return null;
     return state.whiteboardEnablement === undefined ? "initial" : z.string().uuid().safeParse(state.whiteboardEnablement).data ?? null;
   }
 
-  private installedRelease(name: "botling.report" | "botling.whiteboard", revision: string) {
+  /** Read enablement, installation source and revision from one persisted record at the point of use. */
+  private installedRelease(revision: string) {
+    const name = "botling.whiteboard";
     const folder = join(this.library, name);
     try {
-      const state = releaseInstalls[name].parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
+      const state = whiteboardInstall.parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
       const plugin = this.plugin(name);
       return !!plugin?.enabled && !plugin.builtIn && plugin.folder === folder
         && !(this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))
@@ -590,10 +584,6 @@ export class PluginRegistry {
   skillRoots(): { plugin: string; root: string; claude: boolean }[] {
     return this.plugins.flatMap((plugin) => {
       if (!plugin.enabled || plugin.failure) return [];
-      if (!plugin.builtIn && plugin.manifest.name === "botling.report") {
-        const root = this.reportSkillRoot();
-        return root ? [{ plugin: plugin.manifest.name, root, claude: false }] : [];
-      }
       const print = this.fingerprints[plugin.manifest.name] ?? "";
       let known = this.skillFolders.get(plugin.manifest.name);
       if (!known || known.fingerprint !== print) {
@@ -685,6 +675,10 @@ export class PluginRegistry {
       }
       // The folder it is read from decides the name rule, never the name the manifest claims.
       const loaded = loadPlugin(folder, builtIn ? "builtIn" : "library");
+      if (loaded.ok && !builtIn && isRetiredName(loaded.manifest.name)) {
+        problems[name] = [`${loaded.manifest.name} was removed from Botling; this library copy is not loaded.`];
+        continue;
+      }
       if (loaded.ok) {
         const manifest = loaded.manifest;
         // Both Botling and the library have it: the library's copy runs only at the built-in's version or a newer one (versions.ts).

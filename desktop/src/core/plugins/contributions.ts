@@ -481,7 +481,7 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
   }
   for (const { data: f } of entries("agentCommands", agentCommandFields)) {
     if (!insidePlugin(f.script) || (f.docs !== undefined && !insidePlugin(f.docs))) { problems.push(`Agent command "${f.id}": script and docs must be relative paths inside the plugin folder.`); continue; }
-    if (!/^--[a-z][a-z-]*$/.test(f.flag)) { problems.push(`Agent command "${f.id}": flag "${f.flag}" must look like --build-report.`); continue; }
+    if (!/^--[a-z][a-z-]*$/.test(f.flag)) { problems.push(`Agent command "${f.id}": flag "${f.flag}" must look like --make-page.`); continue; }
     if (ownId("Agent command", f.id)) out.push({ kind: "agentCommand", plugin, id: f.id, script: posix.normalize(f.script), flag: f.flag, docs: f.docs === undefined ? null : posix.normalize(f.docs) });
   }
   // Skills and agents as provider-layer.md §8.4 names them (`contributes.skills`, `contributes.agents`).

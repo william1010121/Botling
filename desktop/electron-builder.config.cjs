@@ -46,11 +46,13 @@ module.exports = {
   // Everything the app runs is bundled into out/ by build.mjs (main-v3, preload, core, server, plugin host,
   // renderer); no node_modules, no source maps, no test fixtures.
   // The built-in plugins go beside app.asar instead (below), where bots can read them.
-  files: ["package.json", "out/**/*", "!out/**/*.map", "!out/builtin-plugins/**/*", "!out/common-skills/**/*", "!node_modules/**/*"],
+  files: ["package.json", "out/**/*", "!out/**/*.map", "!out/builtin-plugins/**/*", "!out/common-skills/**/*", "!out/chat-visual/**/*", "!node_modules/**/*"],
   // The first-party plugins (ccb-latex, botling.cards, botling.chat-extras, botling.design, ...): read-only, Resources/builtin-plugins.
   extraResources: [
     { from: "out/builtin-plugins", to: "builtin-plugins" },
     { from: "out/common-skills", to: "common-skills" },
+    // The chat diagram worker and the fonts/wasm it reads beside itself (build.mjs buildChatVisual, src/main/chat-diagram.ts).
+    { from: "out/chat-visual", to: "chat-visual" },
   ],
   asar: true,
   // Electron's zip comes from (and is kept in) this cache, never ~/Library/Caches (the package script sets it).

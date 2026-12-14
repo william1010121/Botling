@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { isAbsolute, join, relative } from "node:path";
 import { guideLink } from "./app-command";
 
-/** A Claude plugin name for a Botling plugin's (`botling.report` → `botling-report`): kebab case, as `claude plugin validate` asks. */
+/** A Claude plugin name for a Botling plugin's (`botling.note` → `botling-note`): kebab case, as `claude plugin validate` asks. */
 export function claudePluginName(plugin: string): string {
   return plugin.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "plugin";
 }
@@ -45,7 +45,7 @@ export function claudeSkillFolders(roots: readonly { plugin: string; root: strin
 
 /**
  * The path engines are told for a plugin's skill folder `root`. For a shipped plugin whose command has a guide (`command`,
- * botling.report's `--build-report`): the same folder under `<guides>/<plugin>`, the link `commandGuidePath` keeps pointed
+ * its `agentCommands` entry): the same folder under `<guides>/<plugin>`, the link `commandGuidePath` keeps pointed
  * at the validated pushed plugin folder (`target`) or the shipped one. Any other folder (no such command, or not inside its plugin): as it is.
  */
 export function placedSkillRoot(root: string, command: { plugin: string; folder: string; flag: string } | undefined, guides: string, target = command?.folder): string {

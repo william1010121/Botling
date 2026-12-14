@@ -20,8 +20,8 @@ export interface HeadsSettings {
   handoffs: boolean;
 }
 
-/** A command a plugin gives the bots and its guide (botling.report: `Botling --build-report`, its guide.md). */
-export interface ReportTool { command: string; docs: string }
+/** A command a plugin gives the bots (`agentCommands`) and its guide. */
+export interface CommandTool { command: string; docs: string }
 
 /** Maintainer's dynamic per-install facts rendered inside v2 <bot> (keeping sections 1–7 static-prefix neutral, B14). */
 export interface MaintainerFacts {
@@ -47,7 +47,7 @@ export interface SlotEntry {
   /** Told only when the text's engine has these abilities (L-023). */
   requires?: readonly SlotCapability[];
   /** The command and guide `{{command}}` and `{{docs}}` name (see `fillSection`). */
-  tool?: ReportTool;
+  tool?: CommandTool;
 }
 
 export interface PromptInput {
@@ -130,8 +130,6 @@ export interface PromptFlags {
   onRequest: boolean;
   /** A plugin's orchestration rules replace core's own: `<work>` carries the rules' line instead of its own delegation words. */
   customRules: boolean;
-  /** botling.report's page rule is told (resolved command). */
-  reportCommand: boolean;
   /** The desktop layer's bot is Maintainer. */
   desktopMaintainer: boolean;
 }

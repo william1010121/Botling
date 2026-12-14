@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildRenderer, readCharacters } from "./build-renderer.mjs";
 import { buildPreloads } from "./build-preloads.mjs";
-import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
+import { buildBuiltinPlugins, buildBundle } from "./build-builtin-plugins.mjs";
 import { buildWebRemote } from "./web-remote/build.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -28,6 +28,17 @@ export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/mai
     entryPoints: [join(root, "src/main-v3/main.ts")], outfile, external: ["electron", "original-fs"],
     write, metafile, define: versionDefine(root),
   });
+}
+
+/**
+ * The chat diagram worker (src/chat-visual/worker.ts → <outdir>/chat-diagram.cjs, started by src/main/chat-diagram.ts) with
+ * the fonts, HarfBuzz subsetter and licence notices it reads beside itself (assets/chat-visual). Shipped beside app.asar.
+ */
+export async function buildChatVisual(root = here, outdir = join(root, "out/chat-visual")) {
+  await buildBundle(root, outdir, { entry: "src/chat-visual/worker.ts", outfile: "chat-diagram.cjs", minify: true, cssAsText: true, notices: "THIRD_PARTY_LICENSES.txt" });
+  const assets = join(root, "assets/chat-visual");
+  cpSync(assets, join(outdir, "assets"), { recursive: true, filter: (path) => !path.endsWith("NOTICE") && !path.endsWith("plotly.min.js.br") });
+  cpSync(join(assets, "NOTICE"), join(outdir, "NOTICE"));
 }
 
 async function buildAll() {
@@ -63,6 +74,7 @@ await Promise.all([
   buildRenderer({ root: here }),
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
+  buildChatVisual(here, join(out, "chat-visual")),
 ]);
 // The bundled defaults botlingd seeds (also shipped beside app.asar).
 cpSync(join(here, "common-skills"), join(out, "common-skills"), { recursive: true });
@@ -82,7 +94,6 @@ writeFileSync(join(out, "core", "characters.json"), JSON.stringify(readCharacter
 cpSync(join(out, "core", "characters.json"), join(out, "server", "characters.json"));
 // The Antigravity file helper (data, see packageAgyHelper) goes beside every bundle that reads it: server and, for the packaged app's `--botlingd`, main-v3.
 placeAgyHelper(out);
-// The report command (builtin-plugins/botling.report/src/build-cli.ts, bundled as build-report.cjs), its guide and its licence notices are botling.report's (builtin-plugins/botling.report/build.json).
 console.log("built out/");
 }
 

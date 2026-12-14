@@ -25,7 +25,7 @@ import { readNote } from "../bot-note";
 import { pluginLinkTarget, type PluginLinkTarget } from "../plugin-link";
 import { assetFile, importAssetBytes } from "../note-assets";
 import type { BotInfo, PluginStatusItem, PluginsOptions } from "./types";
-import { materializeSnapshot, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
+import { SERVER_PART_HELD_NOTICE } from "./snapshot";
 import { NotifyParams, NotifyMore, EmitParams, EMIT_MAX, StatusParams } from "./request-params";
 
 /** What these functions use of `Plugins` through `this` (the class has them; its members are not `private` for that). */
@@ -441,23 +441,6 @@ export function notified(this: HostEventsHost, method: string, params: unknown, 
     default:
       world.log(`plugin host: unknown notification ${method.slice(0, 80)}`);
   }
-}
-
-/**
- * The verified copy of the approved report package at `revision` (`<snapshotRoot>/<revision>`). A package with no program part
- * gets no copy from `sync`, so it is made here from the library folder, only when that folder hashes to `revision` now; null:
- * no folder, a different hash, or a copy that does not verify.
- */
-export function reportSnapshot(this: HostEventsHost, snapshotRoot: string, revision: string): string | null {
-  const name = "botling.report";
-  const dir = join(snapshotRoot, revision);
-  if (this.registry.revisionVerified(name, dir, true, revision)) return dir;
-  const folder = this.registry.plugin(name)?.folder;
-  if (!folder) return null;
-  const snapshot = readPluginSnapshot(folder);
-  if (snapshot.codeHash !== revision) return null;
-  materializeSnapshot(snapshotRoot, revision, snapshot.files);
-  return this.registry.revisionVerified(name, dir, true, revision) ? dir : null;
 }
 
 export function whiteboardRevision(this: HostEventsHost, snapshotRoot: string, hostDir?: string): string | null {
