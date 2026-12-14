@@ -494,7 +494,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "choose": {
           if (!chat || typeof action.messageID !== "string" || typeof action.index !== "number") return;
           const notes = typeof action.text === "string" && action.text.trim() ? { text: action.text } : {};
-          void client.request({ type: "chat.choose", botId: chat.botId, messageId: action.messageID, index: action.index, ...notes }).catch(onError);
+          // A card gone by the time the pick arrives (answered in another window, or closed when its wait ended) was already
+          // answered: nothing to tell you, its row leaves the chat on its own.
+          void client.request({ type: "chat.choose", botId: chat.botId, messageId: action.messageID, index: action.index, ...notes })
+            .catch((failure) => { if (!(failure instanceof RequestFailed && failure.error.code === "not_found")) onError(failure); });
           return;
         }
         case "ignoreQuestion":
