@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The fixed mutation harness (CS-03 / CS-09, LESSONS L-010 and L-017). See README.md.
+// The fixed mutation harness (CS-03, which took in CS-09; LESSONS L-010 and L-017). See README.md.
 //
 //   node scripts/mutation/run.mjs <mutants.json> [--out <dir>] [--dry-run] [--only id,id]
 //   node scripts/mutation/run.mjs --only-survivors <result dir> [--out <dir>]
@@ -175,6 +175,7 @@ function markdown(report) {
     `# Mutation run ${report.startedAt}`,
     "",
     `- baseline: ${report.baseline}`,
+    `- commit: ${report.commit}`,
     `- tests: ${report.tests.join(", ")}`,
     `- build after each mutant: ${report.build ? "yes" : "no"}`,
     `- ${counts.total} mutants: ${counts.killed} killed (${counts.killedByTests} by tests, ${counts.killedByBuild} by build failure), ` +
@@ -184,7 +185,7 @@ function markdown(report) {
     "|---|---|---|---|",
     ...report.results.map((result) => `| ${result.id} | ${result.status}${result.killedBy === "build" ? " (build)" : ""} | ${result.file} | ${(result.reason ?? result.why ?? "").replaceAll("|", "\\|")} |`),
   ];
-  if (counts.survived) lines.push("", `Survivors are in survivors.json (same input format): re-run exactly them with \`--only-survivors <this dir>\`. A survivor on a boundary guard is FIX FIRST (CS-03) unless named an equivalent mutant with the reason.`);
+  if (counts.survived) lines.push("", `Survivors are in survivors.json (same input format): re-run exactly them with \`--only-survivors <this dir>\`. A survivor on a boundary guard blocks the merge (CS-03): kill it in the fix round, or take an equivalent mutant out of the batch and name it in the review.`);
   if (counts.notEvaluated) lines.push("", "Not-evaluated mutants were never judged: re-run them with `--only <ids>` (never count them as killed or survived).");
   return `${lines.join("\n")}\n`;
 }
@@ -261,6 +262,8 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
     return 2;
   }
 
+  // The commit the batch judges (the tree is clean, so HEAD is exactly what runs); `lint:premerge` binds the result to it.
+  const commit = git(root, ["rev-parse", "HEAD"]).out;
   const startedAt = new Date().toISOString();
   const out = resolve(options.out ?? join(tmpdir(), "botling-mutation", startedAt.replace(/[:.]/g, "-")));
   mkdirSync(join(out, "logs"), { recursive: true });
@@ -275,7 +278,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
   let exitCode = 0;
 
   const write = () => {
-    const report = { startedAt, root, workdir, tests: batch.tests, build: batch.build, baseline, counts: summarize(results), results };
+    const report = { startedAt, commit, root, workdir, tests: batch.tests, build: batch.build, baseline, counts: summarize(results), results };
     writeFileSync(join(out, "result.json"), `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(out, "summary.md"), markdown(report));
     const survivors = results.filter((result) => result.status === "survived").map((result) => batch.mutants.find((mutant) => mutant.id === result.id));
@@ -284,7 +287,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
   };
 
   try {
-    // (2) baseline: build, then the tests with no mutant. A failing baseline voids the batch (CS-09).
+    // (2) baseline: build, then the tests with no mutant. A failing baseline voids the batch (CS-03, formerly CS-09).
     if (batch.build) {
       const built = await runCommand(options.buildCmd, workdir, logOf("baseline-build"), timeoutMs);
       if (interrupted) throw new BatchStop(130);
@@ -294,7 +297,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
     if (interrupted) throw new BatchStop(130);
     if (base.code !== 0) { baseline = `FAILED (${base.error ?? `exit ${base.code}`}), see logs/baseline.log; the batch is void, nothing was judged`; throw new BatchStop(2); }
     baseline = "passed";
-    log(`baseline passed; ${checked.length} mutants`);
+    log(`baseline passed; ${checked.length} mutants; commit ${commit}`);
 
     // (3) per mutant
     for (const entry of checked) {
@@ -318,7 +321,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
         exitCode = 2;
         log(`mutation: stopping, ${verdict.reason}`);
       } else if (batch.build) {
-        // Rebuild with the restored file so out/ never keeps a mutant (CS-09).
+        // Rebuild with the restored file so out/ never keeps a mutant (CS-03, formerly CS-09).
         const rebuilt = await runCommand(options.buildCmd, workdir, logOf(`${mutant.id}.restore-build`), timeoutMs);
         if (rebuilt.code !== 0 && !interrupted) { exitCode = 2; log(`mutation: stopping, the rebuild after restoring ${mutant.file} failed`); }
       }

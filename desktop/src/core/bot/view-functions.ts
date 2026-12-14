@@ -170,7 +170,8 @@ function executionText(id: string, execution: SubagentExecution | undefined): st
   return [`Agent: ${id}`, ...(execution ? [`Run: ${execution.run}`, execution.threadId ? `Thread: ${execution.threadId}` : "", execution.turnId ? `Turn: ${execution.turnId}` : "", execution.ownerSessionId ? `Owner session: ${execution.ownerSessionId}` : ""] : [])].filter(Boolean).join("\n");
 }
 
-export function subagentView(subagent: SubagentRecord, owner: string, book: SubagentBook, ownerEngine?: Engine, history?: SubagentHistory): SubagentView {
+/** `resumeRun`: its worker host's word on the run a Resume continues (`BotWorkers.resumeRunOf`). */
+export function subagentView(subagent: SubagentRecord, owner: string, book: SubagentBook, ownerEngine?: Engine, history?: SubagentHistory, resumeRun: number | null = null): SubagentView {
   const raw = subagent.runtime;
   const runtime = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   const text = (value: unknown) => typeof value === "string" && value.trim() ? clip(value.trim(), 200) : null;
@@ -191,6 +192,7 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
     tokenSpeed: speedView(readTotals(subagent.speed)),
     waitingOn: book.waitOf(subagent),
     execution: execution ? { run: execution.run, ownerSessionId: execution.ownerSessionId, threadId: execution.threadId, turnId: execution.turnId } : null,
+    resumeRun,
     prompt: clip(subagent.prompt, 20_000) ?? "",
     steps: [
       ...runs.flatMap(({ run, steps }, index) => {

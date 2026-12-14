@@ -38,7 +38,9 @@
     "lint": "node scripts/lint/check.mjs",
     "lint:update": "node scripts/lint/check.mjs --update && node scripts/lint/rules/migrations.mjs --update",
     "lint:test": "node --test scripts/lint/rules.test.mjs scripts/lint/migrations.test.mjs",
-    "lint:report": "node scripts/lint/check-report.mjs"
+    "lint:report": "node scripts/lint/check-report.mjs",
+    "lint:premerge": "node scripts/premerge-check.mjs",
+    "lessons:share": "node scripts/lessons-share.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.9.0",
