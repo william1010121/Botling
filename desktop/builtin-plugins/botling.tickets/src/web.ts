@@ -858,9 +858,11 @@ export function activate(ccb: Ccb) {
         tickets = tickets.map(row => row.id !== id ? row
           : requestId === undefined ? { ...row, delivery: ticket.delivery } : { ...row, reviews: ticket.reviews });
         draw();
-        const sent = requestId === undefined ? ticket : ticket.reviews?.find(review => review.requestId === requestId);
         if (requestId === undefined) status.textContent = id + " " + (delivery(ticket) || "已送出");
-        else status.textContent = sent ? id + " 的回覆" + (replyDelivery(sent) ? "：" + replyDelivery(sent) : "已送出") : "";
+        else {
+          const sent = ticket.reviews?.find(review => review.requestId === requestId), problem = sent && replyDelivery(sent);
+          status.textContent = sent ? id + " 的回覆" + (problem ? "：" + problem : "已送出") : "";
+        }
       }, "無法重新傳送。");
     }
 
