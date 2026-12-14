@@ -258,3 +258,39 @@ it("refuses a ticket file that is invalid, names another ticket, escapes by syml
   await expect(updateState(folder, "T-02", "已解")).rejects.toThrow(/real ticket directory/);
   expect(readJson(join(outside, "T-02", "ticket.json")).ticket.state).toBe("規劃中");
 });
+
+it("refuses a change that takes a ticket's file past 2 MiB, a file over the cap, and a file that grows while it is read", async () => {
+  const folder = tempDir("ticket-files-cap");
+  const created = await createTicket(folder, ticket());
+  const path = ticketFile(folder, created.id);
+  const limit = 2 * 1024 * 1024;
+  const base = readJson(path).ticket;
+  const reply = (text: string) => ({ requestId: randomUUID(), text, at, delivery: "sent", deliveryVersion: 1, stage: "done",
+    from: "規劃中", to: "規劃中", answer: "好", added: [], changed: [], updatedAt: at });
+  const size = (row: object) => Buffer.byteLength(JSON.stringify({ version: 1, ticket: row }, null, 2) + "\n");
+  // Written by hand to land just under the cap: lone surrogates cost six bytes each on disk.
+  const reviews: object[] = [];
+  while (size({ ...base, reviews: [...reviews, reply("\ud800".repeat(4000))] }) < limit - 1000) reviews.push(reply("\ud800".repeat(4000)));
+  const rest = size({ ...base, reviews: [...reviews, reply("x")] });
+  reviews.push(reply("x" + "\ud800".repeat(Math.floor((limit - 1000 - rest) / 6))));
+  const full = { ...base, reviews };
+  const text = JSON.stringify({ version: 1, ticket: full }, null, 2) + "\n";
+  expect(Buffer.byteLength(text)).toBeGreaterThan(limit - 1006);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(limit - 1000);
+  writeFileSync(path, text);
+  expect(listTickets(folder)[0]?.reviews).toHaveLength(reviews.length);
+  await expect(addStep(folder, created.id, "1/2", "\ud800".repeat(400))).rejects.toThrow(/^T-01 .*2 MiB 上限，存不下這次變更/);
+  expect(readFileSync(path, "utf8")).toBe(text);
+
+  writeFileSync(path, text.replace(/\n$/, " ".repeat(2000) + "\n"));
+  expect(() => listTickets(folder)).toThrow(/size limit/);
+  writeFileSync(path, text);
+
+  const fstat = fs.fstatSync;
+  vi.spyOn(fs, "fstatSync").mockImplementation(((fd: number) => {
+    const stat = fstat(fd);
+    Object.defineProperty(stat, "size", { value: stat.size - 1 });
+    return stat;
+  }) as typeof fs.fstatSync);
+  expect(() => listTickets(folder)).toThrow(/changed during read/);
+}, 60_000);
