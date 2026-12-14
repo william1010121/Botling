@@ -115,10 +115,15 @@ export class Satellite implements SatelliteGate {
     };
   }
 
+  /** The Core options of satellite mode (`satelliteCoreOptions`): no routine clock, no quiet-run reminders. */
+  coreOptions(): { routineTickMs?: number; watchMs?: number } { return satelliteCoreOptions(true); }
+
   welcome(config: SatelliteConfig): PeerWelcome | null {
     const bundle = PeerBundle.safeParse(readBundleVersion(this.options.outDir));
     if (!bundle.success) return null;
-    return { bundle: bundle.data, folders: config.folders, capabilities: this.capabilities() };
+    // `PeerFolder` only: the root identity (`root`) stays on the satellite.
+    const folders = config.folders.map(({ id, label, path }) => ({ id, label, path }));
+    return { bundle: bundle.data, folders, capabilities: this.capabilities() };
   }
 }
 

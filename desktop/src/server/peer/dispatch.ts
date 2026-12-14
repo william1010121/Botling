@@ -19,6 +19,7 @@ import {
 } from "../../contract";
 import { commandScope } from "../../protocol/scopes";
 import type { SatelliteConfig } from "./config";
+import { contentReadHandler } from "./content";
 
 export type PeerCommandType = (typeof PEER_COMMAND_TYPES)[number];
 export type PeerCommandOf<T extends PeerCommandType> = Extract<Command, { type: T }>;
@@ -44,7 +45,9 @@ export type PeerHandlerTable = { readonly [T in PeerCommandType]?: (host: PeerHo
  * The peer handlers, one entry per command type (R10, R11, R14, R17 each add theirs). Empty until then: every peer
  * command is refused as not offered.
  */
-export const PEER_HANDLERS: PeerHandlerTable = {};
+export const PEER_HANDLERS: PeerHandlerTable = {
+  "peer.content.read": (host) => contentReadHandler(host),
+};
 
 /** The answer each command's handler must give; a handler answer that does not match is not sent (`internal`). */
 const PEER_RESULTS: { readonly [T in PeerCommandType]: z.ZodType } = {

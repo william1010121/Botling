@@ -14,15 +14,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { ContractError, type Command, type PeerWelcome } from "../../src/contract";
-import { decodeFrame, FrameSplitter, packFrame, peerStreamId, type Message, type MessageOf, type SessionKind } from "../../src/protocol";
+import { ContractError, PEER_FOLDERS_BYTES, type Command, type PeerWelcome } from "../../src/contract";
+import { decodeFrame, FRAME_LIMIT, FrameSplitter, packFrame, peerStreamId, type Message, type MessageOf, type SessionKind } from "../../src/protocol";
 import { Botlingd } from "../../src/server/botlingd";
 import { PeerDispatcher, peerCleanLine, type PeerHandlerTable } from "../../src/server/peer/dispatch";
-import { peerTokenPath, readPeerToken, readSatelliteConfig, satelliteConfigPath, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
+import { peerTokenPath, readPeerToken, readSatelliteConfig, readSetupInput, satelliteConfigPath, SatelliteConfig, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
 import { admitHello, Satellite, satelliteCoreOptions } from "../../src/server/peer/satellite";
 import { Session, type SessionHost } from "../../src/server/session/session";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 import { whenEmitted } from "../helpers/wait-d";
 
 const LOCAL_TOKEN = "l".repeat(64);
@@ -87,7 +88,7 @@ interface Seen { received: string[]; handled: Array<{ type: string; primary: str
 function open(satellite: Satellite | null, hello: object): { socket: FakeSocket; session: Session; seen: Seen } {
   const seen: Seen = { received: [], handled: [] };
   const socket = new FakeSocket();
-  const host = {
+  const host = foreign<SessionHost>({
     serverId: "satellite-1", serverName: "Linux box", startedAt: 0, minFeVersion: "3.0.0", token: () => LOCAL_TOKEN,
     hub: { attach: () => ({ close() {}, sub: async () => ({ ok: false, reason: "unknown stream" }), ack() {}, history: () => null }), reader: () => null },
     live: { subscribe: () => ({ close() {}, resync() {} }) },
@@ -104,7 +105,7 @@ function open(satellite: Satellite | null, hello: object): { socket: FakeSocket;
     // R15: a primary's satellite list; a peer session's welcome must not carry it (this server only).
     satelliteServers: () => [{ id: "s00000000000000a1", name: "other", state: "live", since: 1 }],
     satellite,
-  } as unknown as SessionHost;
+  });
   const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
   socket.feed(hello);
   return { socket, session, seen };
@@ -151,7 +152,7 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
     expect(welcome.peer).toEqual({
       bundle: BUNDLE,
       folders: [{ id: "work", label: "work", path: join(folders.dataDir, "work") }],
-      capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false },
+      capabilities: { engines: [], contentRead: true, workerStart: 1, approvals: false },
     } satisfies PeerWelcome);
     expect(welcome.next).toEqual({});
     expect(welcome.servers.map((server) => server.id)).toEqual(["satellite-1"]);
@@ -258,6 +259,7 @@ describe("R06: an open peer session is narrow", () => {
     { name: "content.find", frame: { t: "content.find", req: "r1", botId: "b1", line: "l1", url: "file:///etc/passwd" } },
     { name: "history", frame: { t: "history", req: "r1", stream: peerStreamId(PRIMARY), before: "x1" } },
     { name: "a non-peer req", frame: { t: "req", req: "r1", cmd: { type: "chat.read", botId: "b1" } } },
+    { name: "a satellites.list req", frame: { t: "req", req: "r1", cmd: { type: "satellites.list" } } },
     { name: "a sub to another stream", frame: { t: "sub", stream: "bot:b1", cursor: null } },
     { name: "a sub to another primary's peer stream", frame: { t: "sub", stream: peerStreamId(OTHER_PRIMARY), cursor: null } },
   ];
@@ -350,7 +352,7 @@ describe("R06: a primary refuses peers, and peer commands go nowhere else", () =
   it("F5: a peer command as a cmd is refused by its route, never handed to legacy.receive (past the codec)", async () => {
     const { socket, session, seen } = open(null, localHello("desktop", LOCAL_TOKEN));
     await socket.until(() => welcomeOf(socket, LOCAL) !== undefined, "the local welcome");
-    const inner = session as unknown as { commands: { cmd(body: object): Promise<void> } };
+    const inner = foreign<{ commands: { cmd(body: object): Promise<void> } }>(session);
     await inner.commands.cmd({ slot: slot("desktop"), floor: 1, inc: "inc-0000001", cmd: { type: "peer.worker.status", keys: [KEY] } });
     expect((await byeSent(socket, LOCAL, "bye for a peer cmd")).reason).toBe("role");
     expect(seen.received).toEqual([]);
@@ -361,7 +363,7 @@ describe("R06: a primary refuses peers, and peer commands go nowhere else", () =
     const handled: Array<{ type: string; primary: string }> = [];
     const { socket, session } = open(satelliteOf(setUp(), statusHandler(handled)), localHello("botlingd-cli", LOCAL_TOKEN));
     await socket.until(() => welcomeOf(socket, LOCAL) !== undefined, "the local welcome");
-    const inner = session as unknown as { onMessage(message: object): void; commands: { peerReq(req: string, cmd: object): Promise<void> } };
+    const inner = foreign<{ onMessage(message: object): void; commands: { peerReq(req: string, cmd: object): Promise<void> } }>(session);
     // As if the frame codec had let it through: the session's own req check refuses it.
     inner.onMessage(statusReq("r1"));
     // And below that, the peer request path itself refuses a session that is not a peer session.
@@ -513,7 +515,7 @@ describe("R06: the hello check itself", () => {
   it("botlingd.token never opens a peer link, even if peer.token held the same value", () => {
     const config = { version: 1 as const, primary: PRIMARY, folders: [] };
     const gate = { config: () => config, peerToken: () => LOCAL_TOKEN, welcome: () => ({ bundle: BUNDLE, folders: [], capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false } }) };
-    const hello = peerHello(LOCAL_TOKEN) as unknown as MessageOf<"hello">;
+    const hello = foreign<MessageOf<"hello">>(peerHello(LOCAL_TOKEN));
     expect(admitHello(hello, LOCAL_TOKEN, gate)).toMatchObject({ ok: false, refusal: { reason: "token" } });
     expect(admitHello(hello, "f".repeat(64), gate)).toMatchObject({ ok: true, kind: PEER });
   });
@@ -565,7 +567,7 @@ describe("R06: botlingd started in satellite mode (in process, real socket)", ()
     daemons.push(daemon);
     return { daemon, dataDir };
   }
-  const clocks = (daemon: Botlingd) => (daemon.core as unknown as { coreWatch: { routineClock: unknown; watchClock: unknown } }).coreWatch;
+  const clocks = (daemon: Botlingd) => foreign<{ coreWatch: { routineClock: unknown; watchClock: unknown } }>(daemon.core).coreWatch;
 
   it("admits its primary's peer hello with welcome.peer, refuses the window, and runs no routine or watch clock", async () => {
     const { daemon, dataDir } = await startDaemon(true);
@@ -583,5 +585,89 @@ describe("R06: botlingd started in satellite mode (in process, real socket)", ()
     expect(clocks(daemon).watchClock).not.toBeNull();
     const answer = await firstAnswer(daemon.paths.socket, peerHello("c".repeat(64)), LOCAL);
     expect(answer).toMatchObject({ t: "bye", reason: "role" });
+  });
+});
+
+describe("R06 review: no chaining, the largest welcome, setup's stdin", () => {
+  it("a local session on a satellite is refused satellites.list (a read served as a req); on a primary it reaches the engine", async () => {
+    for (const satellite of [satelliteOf(setUp()), null]) {
+      const { socket, session, seen } = open(satellite, localHello("botlingd-cli", LOCAL_TOKEN));
+      await socket.until(() => welcomeOf(socket, LOCAL) !== undefined, "the local welcome");
+      socket.feed({ t: "req", req: "r1", cmd: { type: "satellites.list" } });
+      await socket.until(() => socket.frames(LOCAL).some((frame) => frame.t === "res"), "the res");
+      const res = socket.frames(LOCAL).find((frame) => frame.t === "res") as MessageOf<"res">;
+      if (satellite) {
+        expect(res).toMatchObject({ ok: false, error: { code: "forbidden" } });
+        expect(seen.received).toEqual([]);
+      } else {
+        expect(res).toMatchObject({ ok: true });
+        expect(seen.received).toEqual(["satellites.list"]);
+      }
+      session.close();
+    }
+  });
+
+  /** 64 folders whose JSON is exactly `bytes` long, paths padded with control characters (six JSON bytes each). */
+  function foldersOf(dataDir: string, bytes: number): Array<{ id: string; label: string; path: string }> {
+    const folders = Array.from({ length: 64 }, (_, index) => ({ id: `f${index}`, label: `l${index}`, path: `${dataDir}/` }));
+    const size = () => Buffer.byteLength(JSON.stringify(folders));
+    const room = bytes - size();
+    const escaped = Math.floor(room / 6);
+    folders.forEach((folder, index) => {
+      folder.path += "\u0001".repeat(Math.floor(escaped / 64) + (index < escaped % 64 ? 1 : 0));
+    });
+    folders[0]!.path += "a".repeat(room % 6);
+    expect(size()).toBe(bytes);
+    return folders;
+  }
+
+  it("CS-10: the largest folder list satellite.json takes is welcomed in one frame; one byte more is refused by setup", async () => {
+    const folders = setUp();
+    const largest = foldersOf(folders.dataDir, PEER_FOLDERS_BYTES);
+    setUpSatellite(folders.dataDir, { version: 1, primary: PRIMARY, folders: largest });
+    const { socket, session } = open(satelliteOf(folders), peerHello(peerToken(folders.dataDir)));
+    await socket.until(() => welcomeOf(socket, PEER) !== undefined, "the largest peer welcome");
+    expect(welcomeOf(socket, PEER)!.peer!.folders).toEqual(largest);
+    const welcomeBytes = Buffer.byteLength(JSON.stringify(welcomeOf(socket, PEER)));
+    expect(welcomeBytes).toBeGreaterThan(PEER_FOLDERS_BYTES);
+    expect(welcomeBytes).toBeLessThanOrEqual(FRAME_LIMIT);
+    session.close();
+
+    const before = readFileSync(satelliteConfigPath(folders.dataDir), "utf8");
+    const tokenBefore = peerToken(folders.dataDir);
+    expect(() => setUpSatellite(folders.dataDir, { version: 1, primary: PRIMARY, folders: foldersOf(folders.dataDir, PEER_FOLDERS_BYTES + 1) }))
+      .toThrow(SatelliteConfigError);
+    expect(readFileSync(satelliteConfigPath(folders.dataDir), "utf8")).toBe(before);
+    expect(peerToken(folders.dataDir)).toBe(tokenBefore);
+    // A satellite.json written past setup with a list over the cap is broken, not half-read (no welcome could carry it).
+    writeFileSync(satelliteConfigPath(folders.dataDir), JSON.stringify({ version: 1, primary: PRIMARY, folders: foldersOf(folders.dataDir, PEER_FOLDERS_BYTES + 1) }));
+    expect(() => readSatelliteConfig(folders.dataDir)).toThrow(SatelliteConfigError);
+
+    // R17: each folder's `root` stays in satellite.json and is not sent, so the cap counts the list without it.
+    const rooted = (list: typeof largest) => list.map((folder, index) => ({ ...folder, root: { dev: "1", ino: String(index + 1) } }));
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: rooted(largest) }).success).toBe(true);
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: rooted(foldersOf(folders.dataDir, PEER_FOLDERS_BYTES + 1)) }).success).toBe(false);
+  });
+
+  async function* chunks(parts: Array<Uint8Array | string>, pulled: { n: number }) {
+    for (const part of parts) { pulled.n += 1; yield part; }
+  }
+
+  it("setup's stdin: JSON split across chunks (inside a UTF-8 character) is read whole", async () => {
+    const text = Buffer.from(JSON.stringify({ version: 1, primary: PRIMARY, folders: [{ id: "w", label: "w", path: "/home/ü" }] }));
+    const cut = text.indexOf(Buffer.from("ü")) + 1;
+    expect(await readSetupInput(chunks([text.subarray(0, cut), text.subarray(cut)], { n: 0 })))
+      .toEqual({ version: 1, primary: PRIMARY, folders: [{ id: "w", label: "w", path: "/home/ü" }] });
+  });
+
+  it("setup's stdin: over the cap stops reading and refuses; not JSON refuses without echoing it", async () => {
+    const pulled = { n: 0 };
+    await expect(readSetupInput(chunks(["{", "x".repeat(10), "y".repeat(10), "z"], pulled), 16)).rejects.toThrow(SatelliteConfigError);
+    expect(pulled.n).toBe(3);
+    expect(await readSetupInput(chunks(["{}"], { n: 0 }), 2)).toEqual({});
+    const secret = "not-json-secret-text";
+    const refused = await readSetupInput(chunks([secret], { n: 0 })).catch((error: Error) => error);
+    expect(refused).toBeInstanceOf(SatelliteConfigError);
+    expect((refused as Error).message).not.toContain(secret);
   });
 });
