@@ -128,3 +128,15 @@ describe("a worker whose own Monitor runs, as drawn", () => {
   });
 });
 
+
+it("opens a four-worker job and the full wall separately from the rail disclosure", () => {
+  const group = { id: "build", title: "Build" };
+  const team = bot({ id: "team", subagentRows: ["a", "b", "c", "d"].map((id) => row({ id, group })) });
+  const list = railWorkers(team, [team], NOW, marks);
+  const html = renderToStaticMarkup(createElement(RailWorkerList, {
+    botId: team.id, list, name: team.name, now: NOW, lang: "en", actions: { ...actions, onOverview() {} },
+  }));
+  expect(html).toContain('title="Overview of Build: all 4 workers"');
+  expect(html).toContain('title="Overview of all 4 workers"');
+  expect(html).toContain('class="rail-wk-fold" aria-expanded="false"');
+});

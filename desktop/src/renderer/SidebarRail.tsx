@@ -61,6 +61,8 @@ export interface SidebarRailProps {
   onSetIdle: (botId: string, away: boolean) => void;
   onMenu: (bot: BotView, x: number, y: number) => void;
   onOpenSubagent: (botId: string, row: Pick<SubagentRowView, "id" | "subBot">) => void;
+  /** A big job's row, or a bot's overview button: the worker overview page in the chat's place (job null: every worker of the bot). */
+  onOpenOverview?: (botId: string, job: string | null) => void;
   onSettleSubagent: (botId: string, row: SubagentRowView, settled: boolean) => void;
   /** After a plugin install is asked of the maintainer, and "show the main bot" of the plugins popover. */
   onAsked: () => void;
@@ -160,6 +162,7 @@ function Column(props: SidebarRailProps) {
                 onSettle: (ownerId, workerRow) => onSettleSubagent(ownerId, workerRow, true),
                 onAll: (key) => setRailAll((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; }),
                 onToggleJob: (key) => setOpenJobs(toggleOpenJob(key)),
+                ...(props.onOpenOverview ? { onOverview: props.onOpenOverview } : {}),
               };
               const row = (candidate: BotView, away: boolean) => {
                 const counts = botCounts(candidate, view.bots, view.waiting, candidate.id === shownId);
