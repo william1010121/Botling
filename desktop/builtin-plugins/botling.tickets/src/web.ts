@@ -17,6 +17,8 @@ type Ccb = {
 
 /** Whether the question tree is folded: one layout for this device, like the app's own left column (`railCollapsed`). */
 const RAIL_KEY = "railCollapsed";
+/** How long the first draw waits for the stored fold, so an open tree does not flash and then fold. */
+const RAIL_WAIT_MS = 100;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cssClass = "", text = ""): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -341,11 +343,13 @@ export function activate(ccb: Ccb) {
       collapsed = next;
       Promise.resolve().then(() => ccb.storage?.set(RAIL_KEY, next)).catch(() => { /* kept for this mount only */ });
     }
-    Promise.resolve().then(() => ccb.storage?.get(RAIL_KEY)).then(value => {
+    const railRead = Promise.resolve().then(() => ccb.storage?.get(RAIL_KEY)).then(value => {
       if (disposed || touched || value !== true) return;
       collapsed = true;
       if (loaded) draw();
     }, () => { /* not kept: the tree starts open */ });
+    // The first draw of the list waits for that answer, at most RAIL_WAIT_MS; a later answer still folds the tree.
+    const railReady = Promise.race([railRead, new Promise<void>(done => setTimeout(done, RAIL_WAIT_MS))]);
 
     const shell = el("div", "tickets");
     const rail = el("nav"), controls = el("header", "bar"), list = el("div", "list"), filter = el("div", "filter");
@@ -489,7 +493,6 @@ export function activate(ccb: Ccb) {
     function drawControls(target: HTMLElement, rows: TicketRow[]) {
       function view(board: boolean) {
         focus = board;
-        fold(false);
         topic = null;
         choose(board || narrow ? null : rows[0]?.id ?? null, true);
         draw();
@@ -770,6 +773,7 @@ export function activate(ccb: Ccb) {
         const [rows, workers] = await Promise.all([
           call("list") as Promise<Ticket[]>,
           (call("workerCapacity") as Promise<TicketWorkerCapacity>).catch(() => null),
+          loaded || railReady,
         ]);
         // A submission or navigation may have overtaken this snapshot. Read again after it settles.
         if (disposed || refreshAgain) return;
