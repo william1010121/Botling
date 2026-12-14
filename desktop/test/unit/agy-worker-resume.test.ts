@@ -108,6 +108,8 @@ it("after a crash the interruption is in the ledger on disk and the row knows th
 it("a Resume continues the interrupted run in its own saved ACP session, as its next run, once", async () => {
   const app = crashedApp();
   const core = start(app.dir);
+  // The boot receipt committed (as question-ignore / server-legacy-replay do), without starting any bot's head.
+  core.activated = true;
   const bot = core.bots.get(PROJECT)!;
   const frames: Record<string, any>[] = [];
   const errors: Error[] = [];
