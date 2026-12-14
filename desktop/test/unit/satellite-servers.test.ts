@@ -14,7 +14,7 @@ import {
 } from "../../src/protocol";
 import { ServerRow, type TableRow } from "../../src/protocol/table-rows";
 import {
-  chooseServerName, cleanServerName, hostServerName, SERVER_NAME_FALLBACK, SERVER_NAME_MAX, serverName, serverNameFrom,
+  chooseServerName, cleanServerName, hostServerName, satellitesAtStart, SERVER_NAME_FALLBACK, SERVER_NAME_MAX, serverName, serverNameFrom,
 } from "../../src/server/botlingd-config";
 import { ensureStream } from "../../src/server/log";
 import { TableFeeds } from "../../src/server/replica";
@@ -253,6 +253,31 @@ describe("R15: a satellite in welcome.servers and as server: rows", () => {
     p.setSwitch(true);
     await win.socket.until(() => win.rowsOf(satellite.id).at(-1)?.deleted !== true, "the row again");
     expect(win.rowsOf(satellite.id).at(-1)!.body).toMatchObject({ id: satellite.id, state: "stale" });
+  });
+});
+
+describe("R15: a start with the switch off (CS-19)", () => {
+  it("loads the satellite module when an earlier run left server: rows (its first sync deletes them), else nothing loads", async () => {
+    const p = await primary();
+    const at = (over: Partial<Parameters<typeof satellitesAtStart>[0]> = {}) =>
+      satellitesAtStart({ satellite: false, switchOn: false, reader: p.reader(), ownStream: p.srv, ...over });
+    // A fresh primary with the switch off loads nothing (start as before R15); with the switch on it does.
+    expect(at()).toBe(false);
+    expect(at({ switchOn: true })).toBe(true);
+    const { satellite } = (await p.own.run(cmd({ type: "satellites.add", alias: "box4", name: "Box4" }))) as { satellite: { id: string } };
+    await p.own.servers.sync();
+    const deletedOf = () => Number(p.reader().prepare("SELECT deleted FROM rows WHERE stream = ? AND key = ?").get(p.srv, `server:${satellite.id}`)?.deleted);
+    expect(deletedOf()).toBe(0);
+    // The run ends; the next one starts with the switch off and finds the row: the module loads and deletes it.
+    p.own.close();
+    p.setSwitch(false);
+    expect(at()).toBe(true);
+    expect(at({ satellite: true, switchOn: true })).toBe(false);
+    const next = satelliteCommands({ dataDir: p.settingsDir, store: p.store, reader: p.reader, ownTable: { stream: p.srv, rowsWritten: () => p.feeds.notify(p.srv) } });
+    cleanups.push(() => next.close());
+    await next.servers.sync();
+    expect(deletedOf()).toBe(1);
+    expect(at()).toBe(false);
   });
 });
 
