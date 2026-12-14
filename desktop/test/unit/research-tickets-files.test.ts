@@ -141,6 +141,8 @@ it("resumes a move cut short at any point, and a reader sees the one-file store 
   expect(existsSync(ticketFile(folder, "T-01"))).toBe(true);
   expect(existsSync(ticketFile(folder, "T-02"))).toBe(false);
   expect(readFileSync(index(folder), "utf8")).toBe(text);
+  // The backup comes after every ticket file, just before the project file is replaced.
+  expect(backups(folder)).toEqual([]);
   expect(listTickets(folder)).toEqual(tickets);
 
   // Cut at the commit: every ticket file and the backup are written, the project file is not replaced.
@@ -294,3 +296,101 @@ it("refuses a change that takes a ticket's file past 2 MiB, a file over the cap,
   }) as typeof fs.fstatSync);
   expect(() => listTickets(folder)).toThrow(/changed during read/);
 }, 60_000);
+
+it("moves a one-file store only while it holds the project lock", async () => {
+  const { folder } = oneFileProject("ticket-files-locked", [stored("T-01"), stored("T-02")]);
+  const lock = join(folder, ".bot", "tickets.json.lock");
+  const rename = fs.renameSync, held: [string, boolean][] = [];
+  vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    held.push([String(to).slice(folder.length), existsSync(lock)]);
+    return rename(from, to);
+  });
+  await addStep(folder, "T-01", "1/2", "Locked");
+  vi.restoreAllMocks();
+  // Two ticket files, the backup, the project file and T-01's step: every one written under the lock.
+  expect(held.map(([path]) => path)).toEqual([
+    "/.bot/tickets/T-01/ticket.json", "/.bot/tickets/T-02/ticket.json", "/.bot/tickets-backup.json", "/.bot/tickets.json",
+    "/.bot/tickets/T-01/ticket.json",
+  ]);
+  expect(held.every(([, locked]) => locked)).toBe(true);
+});
+
+it("lists ticket folders in number order and skips names that are not ticket ids", async () => {
+  const folder = tempDir("ticket-files-names");
+  const write = (row: { id: string }) => {
+    mkdirSync(join(folder, ".bot", "tickets", row.id), { recursive: true });
+    writeFileSync(ticketFile(folder, row.id), JSON.stringify({ version: 1, ticket: row }));
+  };
+  // T-100 sorts before T-99 as text; its parent must still come first.
+  const parent = stored("T-99"), child = stored("T-100", { parentId: "T-99" });
+  write(parent);
+  write(child);
+  writeFileSync(join(folder, ".bot", "tickets", ".DS_Store"), "Finder");
+  mkdirSync(join(folder, ".bot", "tickets", "notes"));
+  expect(listTickets(folder)).toEqual([parent, child]);
+  await expect(createTicket(folder, ticket())).resolves.toMatchObject({ id: "T-101" });
+});
+
+it("refuses a folder under a ticket file's name, and a ticket file swapped or a ticket folder swapped by a symlink while it is read or written", async () => {
+  const folder = tempDir("ticket-files-swap");
+  const outside = tempDir("ticket-files-swap-outside");
+  await createTicket(folder, ticket());
+  const two = await createTicket(folder, ticket());
+  const path = ticketFile(folder, two.id), dir = join(folder, ".bot", "tickets", two.id);
+  const good = readFileSync(path, "utf8");
+
+  unlinkSync(path);
+  mkdirSync(path);
+  expect(() => listTickets(folder)).toThrow(/not a regular file/);
+  fs.rmdirSync(path);
+  writeFileSync(path, good);
+
+  const open = fs.openSync;
+  // Runs `swap` once, just before (or just after) the first open of a matching path.
+  const onOpen = (match: (path: string) => boolean, swap: () => void, after = false) => vi.spyOn(fs, "openSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+    if (!match(String(file))) return (open as (...args: unknown[]) => number)(file, ...rest);
+    vi.restoreAllMocks();
+    if (!after) swap();
+    const fd = (open as (...args: unknown[]) => number)(file, ...rest);
+    if (after) swap();
+    return fd;
+  }) as typeof fs.openSync);
+
+  // The file at the path is replaced between the open and the check: the opened node is not the one named.
+  onOpen(file => file === path, () => {
+    writeFileSync(join(dir, "other.json"), good.replace("規劃中", "已解"));
+    fs.renameSync(join(dir, "other.json"), path);
+  }, true);
+  expect(() => listTickets(folder)).toThrow(/changed during open/);
+  writeFileSync(path, good);
+
+  // The ticket folder becomes a symlink to a folder outside while its file is opened for reading.
+  const away = join(outside, "read");
+  mkdirSync(away);
+  writeFileSync(join(away, "ticket.json"), good.replace("規劃中", "已解"));
+  onOpen(file => file === path, () => { fs.renameSync(dir, join(outside, "moved")); symlinkSync(away, dir); });
+  expect(() => listTickets(folder)).toThrow(/directory changed|real ticket directory/);
+  unlinkSync(dir);
+  fs.renameSync(join(outside, "moved"), dir);
+
+  // The same swap while the new file is staged: the outside file is never written.
+  const target = join(outside, "write");
+  mkdirSync(target);
+  writeFileSync(join(target, "ticket.json"), good);
+  onOpen(file => file.startsWith(join(dir, ".ticket.json.")), () => { fs.renameSync(dir, join(outside, "moved")); symlinkSync(target, dir); });
+  await expect(updateState(folder, two.id, "已解")).rejects.toThrow(/directory changed|real ticket directory|staging/);
+  expect(readFileSync(join(target, "ticket.json"), "utf8")).toBe(good);
+  expect(readdirSync(target)).toEqual(["ticket.json"]);
+});
+
+it("leaves a one-file store in place when its tickets clash with ticket files already there", async () => {
+  const { folder, text } = oneFileProject("ticket-files-clash", [stored("T-01"), stored("T-02")]);
+  // A ticket file left from elsewhere reuses T-01's request id: the whole set would be invalid after the move.
+  const stray = stored("T-03", { requestId: JSON.parse(text).tickets[0].requestId });
+  mkdirSync(join(folder, ".bot", "tickets", "T-03"), { recursive: true });
+  writeFileSync(ticketFile(folder, "T-03"), JSON.stringify({ version: 1, ticket: stray }));
+  await expect(updateState(folder, "T-02", "已解")).rejects.toThrow(/ticket files are invalid/);
+  expect(readFileSync(index(folder), "utf8")).toBe(text);
+  expect(backups(folder)).toEqual([]);
+  expect(listTickets(folder).map(row => [row.id, row.state])).toEqual([["T-01", "待審視"], ["T-02", "待審視"]]);
+});
