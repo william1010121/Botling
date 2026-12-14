@@ -149,7 +149,7 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
     expect(welcome.peer).toEqual({
       bundle: BUNDLE,
       folders: [{ id: "work", label: "work", path: join(folders.dataDir, "work") }],
-      capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false },
+      capabilities: { engines: [], contentRead: true, workerStart: 1, approvals: false },
     } satisfies PeerWelcome);
     expect(welcome.next).toEqual({});
     expect(byeOf(socket, PEER)).toBeUndefined();
