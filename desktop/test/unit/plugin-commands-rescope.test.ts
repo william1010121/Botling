@@ -74,6 +74,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       // 2026-12-15: design P's peer commands (R01), asked only on a peer link.
       "peer.worker.start": "peer", "peer.worker.send": "peer", "peer.worker.cancel": "peer", "peer.worker.status": "peer", "peer.worker.approve": "peer",
       "peer.content.read": "peer",
+      // R04: the satellite registry, the local window only.
+      "satellites.list": "admin", "satellites.add": "admin", "satellites.rename": "admin", "satellites.setFolders": "admin", "satellites.remove": "admin",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();
@@ -88,16 +90,20 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
   });
 
   it("the commands added after the base reach a plugin exactly as their peers do: no frame sends them, an installed plugin's via passes as for chat.send / chat.snapshot, an uninstalled one is refused", () => {
-    const badChart = { type: "chat.badChart", botId: BOT, messageId: "m1", renderId: "0".repeat(64), text: "" } as unknown as Command;
-    const reads = ["chat.open", "chat.meta"].map((type) => ({ type, botId: BOT }) as unknown as Command)
-      .concat({ type: "chat.htmlRender", botId: BOT, messageId: "m1", renderId: "0".repeat(64) } as unknown as Command);
+    const badChart: Command = { type: "chat.badChart", botId: BOT, messageId: "m1", renderId: "0".repeat(64), text: "" };
+    const reads: Command[] = [
+      { type: "chat.open", botId: BOT },
+      { type: "chat.meta", botId: BOT },
+      { type: "chat.htmlRender", botId: BOT, messageId: "m1", renderId: "0".repeat(64) },
+    ];
+    const send: Command = { type: "chat.send", botId: BOT, text: "x" };
     const installed = row({ grants: { [H1]: grant("write") } });
     for (const cmd of [badChart, ...reads]) {
       // A plugin frame has no helper that sends one (the window's own chat frame does, without via).
       expect(PLUGIN_FRAME_COMMANDS.has(cmd.type), cmd.type).toBe(false);
       // Not one of the four plugin commands: the device scope alone decides without via.
       expect(pluginCommandNeedsGrant(cmd, "reply"), cmd.type).toBeNull();
-      expect(grantAllows(installed, via(), cmd, "here", ["note"]), cmd.type).toEqual(grantAllows(installed, via(), { type: "chat.send", botId: BOT, text: "x" } as unknown as Command, "here", ["note"]));
+      expect(grantAllows(installed, via(), cmd, "here", ["note"]), cmd.type).toEqual(grantAllows(installed, via(), send, "here", ["note"]));
       expect(grantAllows(installed, via(), cmd, "here", ["note"]), cmd.type).toEqual({ ok: true });
       expect(grantAllows(row(), via(), cmd, "here", ["note"]), cmd.type).toEqual({ ok: false, detail: "plugin note is not installed on here" });
       expect(grantAllows(null, via(), cmd, "here", []), cmd.type).toEqual({ ok: false, detail: "plugin note is not installed on here" });

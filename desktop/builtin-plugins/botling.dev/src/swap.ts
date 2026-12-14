@@ -20,7 +20,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../../../src/core/durable/atomic";
-import { STAGE_BEFORE_QUIT } from "../../../src/core/self-update";
+import { DEV_WORK_DIR, devWorkRoot, externalVolume, folderAvailable, STAGE_BEFORE_QUIT } from "../../../src/core/self-update";
 
 /** Seconds the new build has to come up. */
 export const HEALTH_WAIT_S = 90;
@@ -200,7 +200,7 @@ function physicalPath(path: string): string {
   try { return realpathSync(path); } catch { return resolve(path); }
 }
 
-export { DEV_WORK_DIR, devWorkRoot, externalVolume, folderAvailable } from "../../../src/core/self-update";
+export { DEV_WORK_DIR, devWorkRoot, externalVolume, folderAvailable };
 
 /** What is under way, in `<root>/self-update/state.json`. */
 export interface InstallState {

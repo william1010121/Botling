@@ -6,7 +6,10 @@
 import type { SubagentRowView } from "../contract";
 import { Icon } from "./icons";
 import { PickMark } from "./worker-pick";
-import { RAIL_JOB_MANY, railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime, type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List } from "./rail-workers";
+import {
+  RAIL_JOB_MANY, railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime,
+  type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List,
+} from "./rail-workers";
 
 export interface RailWorkerActions {
   onOpen: (ownerId: string, row: SubagentRowView) => void;
@@ -117,7 +120,10 @@ function JobItem({ botId, job, now, lang, actions }: { botId: string; job: RailJ
                 <span className="rail-wk-name">{job.title}</span>
                 <SegBar members={job.members} />
               </span>
-              <span className="rail-wk-meta"><SubBotTag subBot={subBot} /><span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span></span>
+              <span className="rail-wk-meta">
+                <SubBotTag subBot={subBot} />
+                <span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span>
+              </span>
             </span>
             <span className="rail-wk-go" aria-hidden="true"><Icon name="grid" size={12} /><span className="rail-wk-chevron"><Icon name="chevronLeft" size={9} /></span></span>
           </button>
@@ -144,7 +150,10 @@ function JobItem({ botId, job, now, lang, actions }: { botId: string; job: RailJ
               <span className="rail-wk-name">{job.title}</span>
               <span className="rail-wk-pips" aria-hidden="true">{job.members.map((item) => <span key={item.row.id} className={`rail-wk-pip ${item.state}`} />)}</span>
             </span>
-            <span className="rail-wk-meta"><SubBotTag subBot={subBot} /><span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span></span>
+            <span className="rail-wk-meta">
+              <SubBotTag subBot={subBot} />
+              <span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span>
+            </span>
           </span>
           <span className={`rail-wk-chevron${job.open ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
         </button>
