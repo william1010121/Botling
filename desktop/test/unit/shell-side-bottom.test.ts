@@ -64,7 +64,7 @@ async function mountPage(plugins: PluginsView | null = pluginsView()) {
   const defaults = backingStore.getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };
   const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ChatRenderView>(view), subscribe: () => () => {}, subscribeChat: () => () => {},
-    chatPane: () => backingStore.chatPane() });
+    chatPane: () => backingStore.chatPane(), selected: BOT });
   let pages = 0;
   const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
     if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
