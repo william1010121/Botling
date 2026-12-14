@@ -123,7 +123,10 @@ describe("argv", () => {
         const at = before.findIndex((a, j) => a === "-o" && before[j + 1] === FIXED_OPTIONS[i + 1]);
         expect(at, `${FIXED_OPTIONS[i + 1]} in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
       }
-      for (const must of ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "RemoteCommand=none", "RequestTTY=no", "UpdateHostKeys=no", "GatewayPorts=no", "Tunnel=no", "StreamLocalBindMask=0177"]) expect(before).toContain(must);
+      for (const must of [
+        "BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "RemoteCommand=none", "RequestTTY=no", "UpdateHostKeys=no", "GatewayPorts=no",
+        "Tunnel=no", "StreamLocalBindMask=0177", "StreamLocalBindUnlink=yes", "VerifyHostKeyDNS=no", "PermitLocalCommand=no", "ForwardX11=no",
+      ]) expect(before).toContain(must);
       expect(before).not.toContain("-R");
       expect(before[before.indexOf("-S") + 1]).toBe(control);
       if (forwardRun) {
@@ -252,6 +255,11 @@ describe("control folder and sockets", () => {
     expect(() => socketPaths(`${fits}d`, "x")).toThrow(expect.objectContaining({ kind: "path" }));
   });
 
+  it.each(["/tmp/%d", "/tmp/${HOME}", "/tmp/$HOME", "relative/data"])("a data folder ssh would expand (%j) is refused before anything is spawned", (dir) => {
+    expect(() => make("buildbox", { dataDir: dir })).toThrow(expect.objectContaining({ kind: "path" }));
+    expect(runs()).toEqual([]);
+  });
+
   it("a data folder too long for a socket path is refused before anything is spawned", () => {
     expect(() => make("buildbox", { dataDir: `/tmp/${"long-folder-name/".repeat(6)}` })).toThrow(expect.objectContaining({ kind: "path" }));
     expect(runs()).toEqual([]);
@@ -360,6 +368,51 @@ describe("process group exit (CS-15)", () => {
     expect(gone).toEqual([1]);
     await t.startMaster();
     expect(masters()).toHaveLength(2);
+  });
+
+  it("a master that left its process group (ForkAfterAuthentication) is told to exit before the transport is free", async () => {
+    const pidFile = join(root, "fork.pid");
+    process.env.FAKE_SSH_FORK = "1";
+    process.env.FAKE_SSH_FORK_PIDFILE = pidFile;
+    const t = make();
+    try {
+      await t.startMaster().catch(() => undefined); // the first ssh exits 0 at once, before or after `-O check` answers
+      delete process.env.FAKE_SSH_FORK;
+      await until(() => t.masterState === "none");
+      // Free only once nothing answers on our control socket: the forked master was told `-O exit`.
+      expect(await t.check()).toBe(false);
+      expect(runs().some((argv) => argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit")).toBe(true);
+      await t.startMaster();
+      expect(t.masterState).toBe("live");
+    } finally {
+      try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch { /* already gone */ }
+    }
+  });
+
+  it("a stale control socket whose check cannot run keeps the transport refusing new masters (fail closed)", async () => {
+    const real = processTreeAdapter();
+    const pids: number[] = [];
+    let checksFail = false;
+    const adapter: ProcessTreeAdapter = {
+      platform: real.platform,
+      verified: real.verified,
+      spawn(command, args, options) {
+        if (checksFail && args.includes("check")) throw new Error("spawn failed");
+        const proc = real.spawn(command, args, options);
+        if (args.includes("-N")) pids.push(proc.pid);
+        return proc;
+      },
+    };
+    const t = make("buildbox", { adapter });
+    await t.startMaster();
+    checksFail = true;
+    process.kill(pids[0]!, "SIGKILL"); // leaves the control socket file behind
+    expect(await t.stop(100)).toBe(false);
+    expect(t.masterState).toBe("retiring");
+    await expect(t.startMaster()).rejects.toMatchObject({ kind: "busy" });
+    checksFail = false;
+    expect(await t.stop(100)).toBe(true); // the check runs now: nothing answers on the stale socket
+    expect(t.masterState).toBe("none");
   });
 
   it("a master that dies by itself frees the transport once its group is gone, and says so", async () => {
