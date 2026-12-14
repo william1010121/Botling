@@ -114,7 +114,7 @@ describe("what the main window says it shows (chat.shown, for workspace.current)
 
   it("the Resource dispatch tab is remembered the same way and reported as a tab by its key", () => {
     expect(settingsView(applySetting({}, { key: "mainTab", value: { botId: PROJECT, tab: DISPATCH_TAB } })).mainTabs).toEqual({ [PROJECT]: DISPATCH_TAB });
-    expect(shownTab(mainTabsFor(plugins, { role: "project" }), DISPATCH_TAB)).toBeNull();
+    expect(shownTab(mainTabsFor(plugins, { role: "manager" }), DISPATCH_TAB)).toBeNull();
     const shown = shownChat(PROJECT, { subagent: false, tab: null, dispatch: true });
     expect(shown).toEqual({ type: "chat.shown", botId: PROJECT, view: "tab", tab: DISPATCH_TAB });
     expect(Command.safeParse(shown).success).toBe(true);

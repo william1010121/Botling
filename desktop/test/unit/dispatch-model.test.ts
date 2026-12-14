@@ -13,7 +13,7 @@ const row = (id: string, extra: Partial<SubagentRowView> = {}): SubagentRowView 
   settled: false, head: "claude", ...extra,
 } as SubagentRowView);
 const bot = (id: string, subagentRows: SubagentRowView[] = [], extra: Partial<BotView> = {}) =>
-  ({ id, name: id, role: "project", subagentRows, working: false, phase: "awake", ...extra } as BotView);
+  ({ id, name: id, role: "manager", subagentRows, working: false, phase: "awake", ...extra } as BotView);
 
 describe("scope", () => {
   const bots = [bot("main", [], { role: "main" }), bot("p"), bot("p-a", [], { parent: "p" }), bot("q"), bot("lost", [], { parent: "gone" })];
