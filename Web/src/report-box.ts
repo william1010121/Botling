@@ -7,12 +7,22 @@ import { escapeHTML } from "./util";
 /** The one small box that is open now; opening another puts this one away first (so its `onClose` runs). */
 let shutReportBox: (() => void) | null = null;
 
+/** What a report box asks and does; `oneLine` makes it one row where Enter sends. */
+export interface ReportBoxSpec {
+  question: string;
+  placeholder: string;
+  pictures: boolean;
+  send: (text: string, images: Picture[]) => void;
+  onClose?: () => void;
+  oneLine?: boolean;
+}
+
 /**
  * The small box beside a reply's (or a chart card's) button where you type a few words (and, if `pictures`, paste or drop pictures), then send.
  * `onClose` runs once when the box goes away (sent, a press outside it, or another box opening), so a caller can keep what it
  * hangs on (a card's hover tools) in place for as long as the box is open.
  */
-export function openReportBox(anchor: HTMLElement, spec: { question: string; placeholder: string; pictures: boolean; send: (text: string, images: Picture[]) => void; onClose?: () => void; oneLine?: boolean }): void {
+export function openReportBox(anchor: HTMLElement, spec: ReportBoxSpec): void {
   shutReportBox?.();
   document.querySelector(".report")?.remove();
   const box = document.createElement("div");
