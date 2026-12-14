@@ -15,7 +15,8 @@
 // the file's presence is the satellite's switch, and removing it (or `peer.token`) closes every peer link at the next
 // hello or request.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "../../core/durable/atomic";
 import { PeerFolder, PeerFolders } from "../../contract/peer";
@@ -167,13 +168,45 @@ export async function readSetupInput(input: AsyncIterable<Uint8Array | string>, 
  * an earlier setup stops working). The token is not returned: the primary reads the file over SSH (R03), and nothing
  * here prints, logs or reports it (L-015).
  */
-export function setUpSatellite(dataDir: string, config: unknown): SatelliteConfig {
+export function setUpSatellite(dataDir: string, config: unknown, options: { home?: string } = {}): SatelliteConfig {
   const parsed = SatelliteConfig.safeParse(config);
   if (!parsed.success) throw new SatelliteConfigError(`not a satellite configuration (${parsed.error.issues.map((issue) => issue.path.join(".") || "root").join(", ").slice(0, 200)})`);
+  // R08: each folder is checked here and its root identity is the one read here (never the one the primary sent).
+  const written: SatelliteConfig = { ...parsed.data, folders: checkAllowedFolders(dataDir, parsed.data.folders, options.home ?? homedir()) };
   // The shared staged write: a new 0600 file beside it ("wx"), fsync, one same-parent rename, the folder synced.
-  writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(parsed.data, null, 2)}\n`, () => undefined);
+  writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(written, null, 2)}\n`, () => undefined);
   writeToken(peerTokenPath(dataDir));
-  return parsed.data;
+  return written;
+}
+
+/** `a` and `b` are the same folder, or one lies inside the other (absolute, normalized paths; "/" holds every path). */
+function overlaps(a: string, b: string): boolean {
+  if (a === "/" || b === "/") return true;
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+/** The real path of `path`, or its absolute form when it does not exist (a folder not made yet is still guarded). */
+function realOrResolved(path: string): string {
+  try { return realpathSync.native(path); } catch { return resolve(path); }
+}
+
+/**
+ * The satellite enforces its own list (R08; the primary's registry makes the same check, R04): every allowed folder
+ * must be a folder whose real path is the path given (`folderRoot`, R17, which also gives its root identity), and may
+ * not be, hold or lie inside the data folder or `~/.ssh` (each compared as given and as its real path), so neither
+ * token is ever readable through `peer.content.read` or a worker's cwd. Throws before anything is written; returns the
+ * folders with `root` filled from this machine.
+ */
+export function checkAllowedFolders(dataDir: string, folders: readonly SatelliteFolder[], home: string): SatelliteFolder[] {
+  const guarded = [...new Set([resolve(dataDir), realOrResolved(dataDir), resolve(home, ".ssh"), realOrResolved(join(home, ".ssh")), join(realOrResolved(home), ".ssh")])];
+  return folders.map((folder) => {
+    const root = folderRoot(folder.path);
+    if (root === null) throw new SatelliteConfigError(`the allowed folder "${folder.label}" is not an existing folder given as its real path`);
+    if (guarded.some((path) => overlaps(path, folder.path))) {
+      throw new SatelliteConfigError(`the allowed folder "${folder.label}" is, holds or lies inside this machine's Botling data folder or ~/.ssh`);
+    }
+    return { ...folder, root };
+  });
 }
 
 /**
