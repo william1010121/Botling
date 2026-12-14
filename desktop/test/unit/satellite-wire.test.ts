@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { systemResumeSource } from "../../src/main-v3/main";
-import { satelliteCommands, type SatelliteCommands } from "../../src/server/satellites";
+import { satelliteCommands, STOP_RETRIES, type SatelliteCommands } from "../../src/server/satellites";
+import { wakeOnSystemResume } from "../../src/server/shell-bridge";
 import { NO_OFFERS, type PeerLink } from "../../src/server/satellites/link";
 import type { MasterState } from "../../src/server/satellites/ssh";
 import type { SupervisedTransport, SupervisorClock } from "../../src/server/satellites/supervisor";
@@ -317,6 +318,63 @@ describe("satellite supervisors and links follow the switch and the registry (R-
   });
 });
 
+describe("CS-15 within one run: a master whose stop retries ran out holds back every new master on its alias (review R-wire)", () => {
+  /** Switch off with a master that never confirms gone: the first stop and all STOP_RETRIES retries fail. */
+  async function exhausted() {
+    const t = await setup();
+    await t.add("buildbox");
+    t.own.watch();
+    await t.own.reconcile();
+    const old = t.transports[0]!;
+    await old.started.promise;
+    old.stopAnswers = Array.from({ length: 1 + STOP_RETRIES }, () => false);
+    t.settings(false);
+    await t.own.reconcile();
+    for (let round = 0; round < STOP_RETRIES; round++) {
+      await t.clock.nextSleep();
+      t.clock.flush();
+    }
+    await t.waitLog(/still not confirmed gone after its tries/);
+    expect(old.stops).toBe(1 + STOP_RETRIES);
+    expect(old.masterState).toBe("live");
+    return { t, old };
+  }
+
+  it("switch on again: the new supervisor stops the old master first and spawns nothing until it is confirmed gone", async () => {
+    const { t, old } = await exhausted();
+    old.stopAnswers = [false];
+    t.settings(true);
+    await t.own.reconcile();
+    expect(t.transports.length).toBe(2);
+    const fresh = t.transports[1]!;
+    await t.clock.nextSleep(); // the attempt went back to its backoff
+    expect(old.stops).toBe(2 + STOP_RETRIES);
+    expect(fresh.starts).toBe(0);
+    const id = t.own.supervisors.ids()[0]!;
+    expect(t.own.supervisors.get(id)!.state).toMatchObject({ kind: "waiting", error: expect.stringMatching(/earlier run still answers/) });
+    t.clock.flush(); // old.stopAnswers is empty now: the next stop confirms it
+    await fresh.started.promise;
+    expect(old.stops).toBe(3 + STOP_RETRIES);
+    expect(old.masterState).toBe("none");
+    expect(fresh.starts).toBe(1);
+    expect(t.lines.some((line) => /old ssh master for buildbox is gone; a new one may start/.test(line))).toBe(true);
+  });
+
+  it("botlingd stop: close() tries that master once more and says false while it is still not confirmed gone", async () => {
+    const { t, old } = await exhausted();
+    old.stopAnswers = [false];
+    expect(await t.own.close()).toBe(false);
+    expect(old.stops).toBe(2 + STOP_RETRIES);
+  });
+
+  it("botlingd stop: close() says true once that last try confirms it", async () => {
+    const { t, old } = await exhausted();
+    expect(await t.own.close()).toBe(true);
+    expect(old.stops).toBe(2 + STOP_RETRIES);
+    expect(old.masterState).toBe("none");
+  });
+});
+
 describe("resume → satellites.wake (R-wire)", () => {
   it("each powerMonitor resume calls the listener once, after the app is ready", async () => {
     const handlers = new Map<string, () => void>();
@@ -347,5 +405,26 @@ describe("resume → satellites.wake (R-wire)", () => {
     await t.own.reconcile();
     await t.transports[0]!.started.promise;
     expect(await t.own.run({ type: "satellites.wake" })).toEqual({ told: 1 });
+  });
+
+  it("botlingd start: each resume is one wake; none once botlingd is stopping; a failed wake is one clean stderr line", async () => {
+    let resume: (() => void) | undefined;
+    let wakes = 0;
+    const failure = deferred();
+    let fail = false;
+    const daemon = { wakeSatellites: async () => { wakes++; if (fail) throw new Error("socket\ngone"); return 1; } };
+    let stopping = false;
+    const written: string[] = [];
+    wakeOnSystemResume((listener) => { resume = listener; }, daemon, () => stopping, (line) => { written.push(line); failure.resolve(); });
+    resume!();
+    expect(wakes).toBe(1);
+    fail = true;
+    resume!();
+    await failure.promise;
+    expect(written).toEqual(["botlingd: satellites wake failed: socket gone\n"]);
+    stopping = true;
+    resume!();
+    expect(wakes).toBe(2);
+    expect(() => wakeOnSystemResume(undefined, daemon, () => false)).not.toThrow();
   });
 });

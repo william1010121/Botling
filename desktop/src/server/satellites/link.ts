@@ -96,7 +96,7 @@ export interface PeerLinkStatus {
   readonly offers: PeerOffers;
 }
 
-export type PeerLinkErrorKind = "offline" | "refused" | "answer" | "invalid" | "lost" | "timeout";
+export type PeerLinkErrorKind = "offline" | "refused" | "answer" | "invalid" | "lost" | "timeout" | "cancelled";
 
 export class PeerLinkError extends Error {
   constructor(readonly kind: PeerLinkErrorKind, message: string, readonly code?: string) {
@@ -536,26 +536,48 @@ export class PeerLink {
    * Asks the satellite one `peer` command and returns its result, checked against `result` (an answer outside it is
    * refused, `invalid`). Rejects with PeerLinkError: `offline` (no live session), `refused` (the codec would not send
    * it: not a `peer` command, or too large), `answer` (the satellite said no; `code` is its error code), `lost`,
-   * `timeout`. After `lost` or `timeout` the effect on the satellite is unknown: reconcile by key.
+   * `timeout`, `cancelled` (`signal` aborted: the request is forgotten here, its answer's parts are dropped unbuffered;
+   * the satellite may still answer it). After `lost`, `timeout` or `cancelled` the effect on the satellite is unknown:
+   * reconcile by key.
    */
-  request<T>(cmd: Command, result: z.ZodType<T>, opts: { timeoutMs?: number } = {}): Promise<T> {
+  request<T>(cmd: Command, result: z.ZodType<T>, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
     const session = this.session;
     if (!session || !session.open || !session.welcomed) return Promise.reject(new PeerLinkError("offline", "The satellite is not linked."));
+    const signal = opts.signal;
+    if (signal?.aborted) return Promise.reject(new PeerLinkError("cancelled", `"${cmd.type}" was cancelled.`));
     this.reqCounter += 1;
     const req = `peer-${this.reqCounter}`;
     const encoded = encodeFrame({ t: "req", req, cmd }, "fe", session.kind);
     if (!encoded.ok) return Promise.reject(new PeerLinkError("refused", `"${cmd.type}" cannot be asked on a peer link (${encoded.reason}).`));
     return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        const pending = this.pending.get(req);
+        if (!pending) return;
+        this.pending.delete(req);
+        clearTimeout(pending.timer);
+        session.assembler.drop(req);
+        pending.reject(new PeerLinkError("cancelled", `"${cmd.type}" was cancelled.`));
+      };
+      const done = () => signal?.removeEventListener("abort", onAbort);
       const timer = setTimeout(() => {
         if (!this.pending.delete(req)) return;
         session.assembler.drop(req);
+        done();
         reject(new PeerLinkError("timeout", `The satellite did not answer "${cmd.type}" in time; its effect there is unknown.`));
       }, opts.timeoutMs ?? this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       timer.unref?.();
-      this.pending.set(req, { session, type: cmd.type, result, timer, resolve: resolve as (value: unknown) => void, reject });
+      this.pending.set(req, {
+        session, type: cmd.type, result, timer,
+        resolve: (value) => { done(); resolve(value as T); },
+        reject: (error) => { done(); reject(error); },
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
       this.write(session, encoded.text);
     });
   }
+
+  /** Requests waiting for an answer (tests: a cancelled one is gone at once). */
+  pendingCount(): number { return this.pending.size; }
 
   private settle(session: LinkSession, res: MessageOf<"res">): void {
     const pending = this.pending.get(res.req);

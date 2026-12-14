@@ -10,7 +10,7 @@ import type { PeerEntrySink } from "./link";
 
 /** What this sink needs of one bot's satellite adapter. */
 export interface SatelliteRunFollower {
-  apply(satelliteId: string, entries: readonly Pick<Entry, "kind" | "body">[]): void;
+  apply(satelliteId: string, entries: readonly Pick<Entry, "kind" | "body" | "seq">[]): void;
   reconcile(satelliteId: string): Promise<void>;
   gone(satelliteId: string): void;
 }

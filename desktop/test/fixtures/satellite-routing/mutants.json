@@ -7,34 +7,34 @@
   {
    "id": "m01-key-on-ledger-before-start",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "    if (!again) handle.setEngineData({ satellite: { ...ref, key, run: record.run } satisfies SatelliteRef });\n",
+   "find": "    if (!again) handle.setEngineData({ satellite: { ...ref, key, run: record.run, created: false } satisfies SatelliteRef });\n",
    "replace": "",
    "why": "CS-11: the run's key is on the worker ledger before peer.worker.start is sent"
   },
   {
    "id": "m02-head-mark-required",
-   "file": "src/core/worker-core/core.ts",
+   "file": "src/core/worker-core/adapter.ts",
    "find": "(startedBy || args[HEAD_HANDOFF] !== true)",
    "replace": "(startedBy)",
    "why": "no chaining: host without the head's mark (a worker's or model's JSON) is refused, nothing recorded"
   },
   {
    "id": "m03-plugin-never-head",
-   "file": "src/core/worker-core/core.ts",
+   "file": "src/core/worker-core/adapter.ts",
    "find": "(startedBy || args[HEAD_HANDOFF] !== true)",
    "replace": "(args[HEAD_HANDOFF] !== true)",
    "why": "a plugin's handoff never names a host"
   },
   {
    "id": "m04-host-only-on-satellite-kind",
-   "file": "src/core/worker-core/core.ts",
+   "file": "src/core/worker-core/adapter.ts",
    "find": "if (namesHost(args) !== (kind === \"satellite-peer\")) throw",
    "replace": "if (false) throw",
    "why": "host on a local adapter is refused, not ignored"
   },
   {
    "id": "m05-route-refuses-without-adapter",
-   "file": "src/core/worker-core/core.ts",
+   "file": "src/core/worker-core/adapter.ts",
    "find": "if (!remote) throw new Error(",
    "replace": "if (false) throw new Error(",
    "why": "a member without satellite workers refuses host (fail closed)"
@@ -91,7 +91,7 @@
   {
    "id": "m13-cancel-sent-by-key",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "    if (att?.phase === \"waiting\") return { cleaned: true };\n    void this.sendCancel(ref.id, key);\n",
+   "find": "    if (att?.phase === \"waiting\") return { cleaned: true };\n    void this.sendCancel(ref.id, key, record.id);\n",
    "replace": "    if (att?.phase === \"waiting\") return { cleaned: true };\n",
    "why": "a cancel while the start is under way reaches the satellite by key"
   },
@@ -168,7 +168,7 @@
   {
    "id": "r04-invalid-answer-cancels",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "    if (kind === \"invalid\") void this.sendCancel(att.satelliteId, att.key);\n",
+   "find": "    if (kind === \"invalid\") void this.sendCancel(att.satelliteId, att.key, att.taskId);\n",
    "replace": "",
    "why": "review R12: an unreadable answer after the satellite acted ends the run here and cancels it there by key (no unfollowed remote worker)"
   },
@@ -178,6 +178,69 @@
    "find": "if (kind === \"invalid\") void",
    "replace": "if (kind !== \"offline\") void",
    "why": "review R12: a refusal (the satellite did not act) sends no cancel"
+  },
+  {
+   "id": "r06-no-send-while-cancel-unanswered",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "    if (this.cancelPending(att.taskId)) { att.phase = \"waiting\"; return false; }\n",
+   "replace": "",
+   "why": "review R12 (R11: a cancel names the whole worker): no send while a cancel of that worker is unanswered, or a late cancel stops the new run"
+  },
+  {
+   "id": "r07-unanswered-cancel-stays-owed",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "      if (kind === \"offline\" || kind === \"lost\" || kind === \"timeout\") return;\n",
+   "replace": "",
+   "why": "review R12: a cancel whose answer was lost stays owed (sent again first), the follow-up keeps waiting"
+  },
+  {
+   "id": "r08-answered-cancel-releases-follow-up",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "    for (const att of [...this.runs.values()]) if (att.taskId === taskId && att.phase === \"waiting\") void this.dispatch(att);\n",
+   "replace": "",
+   "why": "review R12: once the cancel is answered the waiting follow-up is sent"
+  },
+  {
+   "id": "r09-created-is-per-key",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "created: again && ref.created,",
+   "replace": "created: ref.created,",
+   "why": "review R12: a follow-up never sent (offline) is unknown there and is sent, not ended as lost"
+  },
+  {
+   "id": "r10-send-accepted-marks-key",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "        this.named(att, att.worker!);\n      }",
+   "replace": "      }",
+   "why": "review R12: a follow-up the satellite accepted and later calls unknown is interrupted, never sent again"
+  },
+  {
+   "id": "r11-resent-entry-once",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "      if (seen && att.seen.has(seen)) continue;\n",
+   "replace": "",
+   "why": "review R12 (R11 rotate re-sends acked entries): an entry sent again is applied once per run (no duplicate note to the head)"
+  },
+  {
+   "id": "r12-resent-identity-has-body",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "`${entry.seq}:${createHash(\"sha256\").update(JSON.stringify(entry.body)).digest(\"hex\")}`",
+   "replace": "`${entry.seq}`",
+   "why": "review R12: a new entry with a reused seq (satellite restored) is still applied"
+  },
+  {
+   "id": "r13-left-out-shown",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "  if (str(event.leftOut)) return event.type === \"textDelta\" || event.type === \"textWhole\" ? { type: \"textDelta\", text: `\\n${oneLine(event.leftOut)}\\n` } : null;\n",
+   "replace": "",
+   "why": "review R12 (R11 smallest-form entries, CS-14): left-out text is shown as left out"
+  },
+  {
+   "id": "r14-stale-status-skipped",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": " || asked.get(item.key) !== att.heard) continue;",
+   "replace": ") continue;",
+   "why": "review R12 (CS-02): a status asked before a send was accepted does not end that run as lost"
   }
  ]
 }

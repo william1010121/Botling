@@ -319,6 +319,32 @@ carries the file's size when read; nothing detects a change between two reads of
 does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
 Code: `desktop/src/server/peer/content.ts`.
 
+**The relay to the window (R18).** The window never dials a satellite. A preview of a satellite file is the content id
+`botling-content://s/<satellite id>/<folder id>/<relative path>` (`satelliteContentUrl`, `parseSatelliteUrl` in
+`desktop/src/main-v3/content-protocol.ts`): the satellite id and the folder id as path parts
+(`/^[A-Za-z0-9_-]{1,64}$/`), the path by the rule above, one URL segment per name (a `/` or NUL hidden in an escape is
+refused). Only the app's own session serves it (the browser pane's session answers 404). Main asks the primary
+`satellites.content.read` (`satelliteId`, `folder`, `path`, `offset`, `length` ≤ 256 KiB, `read` = a random id per
+response) as a `req`; scope `admin`, and the session refuses it from any session that is not the local window
+(`LOCAL_REQS`, `desktop/src/server/session/session-core.ts`) and on a satellite. The primary's relay
+(`desktop/src/server/satellites/content-relay.ts`) checks every part again, that the satellite is set up with the switch on
+(`registry.active()`), that its link is `live` and offers `contentRead` and that folder id, then asks
+`peer.content.read`; a protected name (`protectedPath`, as on the satellite) is refused before it is asked. At most 4 reads per satellite are in flight (`SATELLITE_READS_IN_FLIGHT`); more wait in a queue
+of 64 (beyond it: refused); a read leaving the queue is checked again (CS-02). Each read is one `req` whose answer comes
+as `res.part`s, so the `peer:` stream and other answers go between them on the link. An answer with more bytes than
+asked or bytes past its size is refused. Main serves `Range` from these reads (`rangedResponse`): the first read (at the
+range's start) gives the size; the body is read 256 KiB a time and a page whose `size` differs from the first ends the
+body with an error, as does a page with no bytes before the end (a rewrite that keeps the size is not seen, CS-19).
+Dropping the body or aborting the request (also while the first read waits; a request already aborted asks nothing) sends `satellites.content.cancel` (`read`): the preview's waiting reads are
+dropped and its in-flight ones are forgotten by the link at once (`request(…, { signal })`, late parts dropped
+unbuffered), so their slots are free. The satellite has no read cancel: a cancelled read it already started still
+finishes there and its answer is dropped on the primary, so after a cancel the satellite can briefly have more than 4
+reads running. That stays bounded: each read is at most 256 KiB, and the satellite runs at most 16 reads at once
+(`PEER_READS_RUNNING_MAX`, `desktop/src/server/peer/content.ts`) and refuses one more (`conflict`) until one ends, so a
+preview opened and cancelled in a loop cannot pile reads up there. A satellite file's response has the page policy `sandbox` plus the chat-media policy (a PDF none, for
+Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into botlingd yet (R12/R15): until then
+`satelliteCommands` has no `links` and every read is refused (`conflict`, not linked).
+
 ### Idempotent start keys (T3 #17051)
 
 - `key = sha256(JSON.stringify([primary serverId, bot id, task_id, run]))` as 64 lower-case hex digits (a JSON array,
@@ -425,7 +451,10 @@ Code: `desktop/src/server/peer/content.ts`.
     switch and the registry are read again every 5 s; switch off or a removed satellite stops its link and supervisor.
     The supervisor's `allowed()` (switch on, satellite still there, botlingd not stopping) is asked right before each
     spawn (CS-02). A stop not confirmed gone is retried in the background (6 tries, 1 s doubling, logged), and no new
-    supervisor is made for that satellite meanwhile. botlingd stop closes every link and supervisor (finalizer
+    supervisor is made for that satellite meanwhile. A master still not confirmed after its retries is remembered by
+    alias for the rest of the run: a later supervisor on that alias (switch on again, satellite added again) stops it
+    first through its transport's `released()` and spawns nothing until that is confirmed, and botlingd stop tries it
+    once more (review R-wire, CS-15 within one run). botlingd stop closes every link and supervisor (finalizer
     "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
     (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
     `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
