@@ -185,6 +185,8 @@ export const SubagentView = z.strictObject({
     threadId: z.string().max(200).nullable(),
     turnId: z.string().max(200).nullable(),
   }).nullable().optional(),
+  /** An app-managed worker's interrupted run with a saved conversation, which a Resume continues (`agent.message` `resumeRun`); null or absent: none. */
+  resumeRun: z.number().int().positive().nullable().optional(),
   /** The task it was given. */
   prompt: z.string().max(20_000),
   steps: z.array(StepView).max(500),

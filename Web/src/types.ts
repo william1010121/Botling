@@ -336,6 +336,8 @@ export interface SubagentHeaderView {
   inheritedEffort?: string | null;
   /** Its words not delivered yet: what they wait for (a background command, a Monitor, an agent, its process ending); `since` in ms. */
   waitingOn?: SubagentWaitingOn | null;
+  /** An app-managed worker's interrupted run with a saved conversation (the core's word): a Resume icon asks for exactly it. */
+  resumeRun?: number | null;
 }
 
 /** "apiRetry": its turn waits to be tried again after an API error that passes; `title` is the whole line. */
@@ -488,6 +490,8 @@ export type Action =
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }
   | { type: "closeSubagent" }
+  /** The watched worker's Resume: continue that interrupted run in its saved conversation. */
+  | { type: "resumeWorker"; id: string; run: number }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }
   /** 「這張不好」 on a chat chart (html_render card): the bot redraws it, a copy goes to the 「圖表」 sub bot (`chat.badChart`). */
   | { type: "badChart"; messageID: string; renderID: string; text: string }

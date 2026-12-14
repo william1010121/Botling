@@ -1,7 +1,7 @@
 # Mutation harness
 
 One fixed script for the CS-03 / L-010 mutation batch, so a reviewer does not hand-write one each time.
-It enforces CS-09 / L-017: a passing no-mutant baseline first, `out/` rebuilt around every mutant, survivors kept and re-runnable.
+It enforces the baseline and rebuild part of CS-03 (formerly CS-09, L-017): a passing no-mutant baseline first, `out/` rebuilt around every mutant, survivors kept and re-runnable.
 No dependency (StrykerJS is deferred).
 
 ```
@@ -45,6 +45,7 @@ Run it from inside the checkout (`desktop/` or the repo root). It finds the git 
 | `not-evaluated` | could not be judged: test/build command missing (exit 126/127) or timed out, interrupted, or the batch stopped. Never count it as killed or survived; re-run it with `--only <ids>` |
 
 Output (default `$TMPDIR/botling-mutation/<timestamp>`, or `--out`): `result.json`, `summary.md`, `survivors.json`, `logs/<id>.log`.
+`result.json` and `summary.md` record the commit the batch ran on (`commit`); `lint:premerge` refuses a result without one, from a commit outside the branch, or older than a branch change to a boundary file.
 `survivors.json` has the input format, so `--only-survivors <result dir>` re-runs exactly the survivors (after the fix round, CS-03).
 
 Exit codes: `0` all killed · `1` a survivor, invalid or not-evaluated mutant · `2` refused (bad input, dirty tree, failing baseline, tree not restored) · `130` interrupted.
@@ -72,8 +73,8 @@ and copy `summary.md` back. Read the baseline line first. Never run the batch on
 ## Scope (CS-03)
 
 Only for boundary diffs: security, authorization/permissions, file-write/symlink/path containment, persistence/data-integrity, network/RPC protocol.
-General UI, CSS, copy/prompts, layout, docs and non-security plugin changes skip it. Each mutant removes or weakens one guard the diff added (`why` names it).
-A survivor on a boundary guard is FIX FIRST unless the review names it an equivalent mutant with the reason.
+General UI, CSS, copy/prompts, layout, docs and non-security plugin changes skip it (`npm run lint:premerge` lists the boundary files a diff touches). Each mutant removes or weakens one guard the diff added (`why` names it).
+The branch merges only with a result whose baseline passed and in which every mutant was killed, after the fix round's `--only-survivors` re-run: `npm run lint:premerge -- --gate --mutation-log <result dir or log> …` checks it. An equivalent mutant is taken out of the batch file and named in the review with the reason. Survivors are recorded in the result and the review, not in `docs/LESSONS.md`.
 
 ## Tests
 

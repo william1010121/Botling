@@ -10,7 +10,7 @@ export {
   type AckPolicy, type ReportRef, type WorkerNote, type WorkerNoteKind, type WorkerReport,
 } from "./report";
 export { RunPipeline, type ControlEvent, type PipelineHooks, type PipelineIds } from "./pipeline";
-export { agentState, chipStatus, reportOwed, stepFailed, subagentStatus, workerState, type ReportState, type WorkerChipStatus, type WorkerStatus } from "./status";
+export { agentState, chipStatus, reportOwed, resumableRun, resumeRefusal, stepFailed, subagentStatus, workerState, type ReportState, type WorkerChipStatus, type WorkerStatus } from "./status";
 export {
   MAX_PROCESSES, MAX_WORKER_RECORDS, readLedgerRecord, readProcesses, trimRecords, WorkerLedger,
   type ReportCheckpoint, type WorkerLedgerRecord, type WorkerReportRecord, type WorkerStore,
@@ -21,7 +21,7 @@ export {
 } from "./migrate";
 export type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
 export {
-  CHECKPOINT_OUTCOMES, CLEANUP_FAILED_NOTE, UNRESOLVED_REPORT, WorkerCore, workerRequestId,
+  CHECKPOINT_OUTCOMES, CLEANUP_FAILED_NOTE, settleAtLoad, UNRESOLVED_REPORT, WorkerCore, workerRequestId,
   type CheckpointArgs, type CheckpointResult, type CoordinatorPort, type HandoffResult, type MessageArgs, type MessageResult,
   type ReconcileArgs, type ReconcileResult, type WorkerCoreFactory, type WorkerCoreOptions, type WorkerSink,
 } from "./core";
