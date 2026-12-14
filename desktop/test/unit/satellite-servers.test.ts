@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Command } from "../../src/contract";
 import {
-  decodeFrame, encodeFrame, FRAME_LIMIT, FrameSplitter, packFrame, WelcomeServer, type Message, type MessageOf, type StreamId,
+  decodeWireFrame, encodeFrame, FRAME_LIMIT, FrameSplitter, packFrame, WelcomeServer, type Message, type MessageOf, type StreamId, type WireMessage,
 } from "../../src/protocol";
 import { ServerRow, type TableRow } from "../../src/protocol/table-rows";
 import {
@@ -50,15 +50,16 @@ class FakeSocket extends EventEmitter {
   write(bytes: Uint8Array): boolean { this.writes.push(bytes); this.emit("wrote"); return true; }
   end(): void { /* the session closes itself */ }
   destroy(): void { this.destroyed = true; }
-  frames(): Message[] {
+  /** Every frame so far, decoded as a front end would (`rows` included: the own table's feed). */
+  frames(): WireMessage[] {
     const splitter = new FrameSplitter();
-    const out: Message[] = [];
+    const out: WireMessage[] = [];
     for (const chunk of this.writes) {
       const split = splitter.push(chunk);
       if (!split.ok) throw new Error(split.detail);
       for (const frame of split.frames) {
         expect(frame.length).toBeLessThanOrEqual(FRAME_LIMIT);
-        const decoded = decodeFrame(frame, "server", LOCAL);
+        const decoded = decodeWireFrame(frame, "server", LOCAL);
         if (!decoded.ok) throw new Error(decoded.detail);
         out.push(decoded.message);
       }
@@ -147,7 +148,7 @@ function openWindow(p: Pick<Primary, "serverId" | "srv" | "feeds">, satelliteSer
   const welcome = () => socket.frames().find((frame): frame is MessageOf<"welcome"> => frame.t === "welcome");
   /** Every `server:<id>` row the window got so far, oldest first. */
   const rowsOf = (id: string): TableRow[] => socket.frames()
-    .flatMap((frame) => (frame.t === "rows" ? (frame as { rows?: TableRow[] }).rows ?? [] : []))
+    .flatMap((frame): TableRow[] => (frame.t === "rows" ? frame.rows : []))
     .filter((row) => row.key === `server:${id}`);
   return { socket, session, log, welcome, rowsOf };
 }
