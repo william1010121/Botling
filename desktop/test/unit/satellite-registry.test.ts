@@ -13,7 +13,7 @@ import { commandScope } from "../../src/protocol/scopes";
 import { Botlingd } from "../../src/server/botlingd";
 import { COMMAND_ROUTES } from "../../src/server/intents";
 import {
-  FOLDER_KEY, MAX_FOLDERS, SatelliteRegistry, SatelliteRegistryError, satelliteRegistry, type SatelliteRegistryHost,
+  FOLDER_KEY, MAX_FOLDERS, MAX_SATELLITES, SatelliteRegistry, SatelliteRegistryError, satelliteRegistry, type SatelliteRegistryHost,
 } from "../../src/server/satellites";
 import { DURABLE_TABLES, openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { botlingdEnv, ScriptClient, testRoot } from "../botlingd-harness";
@@ -221,6 +221,8 @@ describe("satellite registry (R04)", () => {
     // Labels are unique without regard to case (a place is typed by hand); ids are unique.
     fake.real.set("/srv/x", "/srv/x").set("/srv/y", "/srv/y");
     expect(await refusal(registry.setFolders(box.id, [{ label: "Api", path: "/srv/x" }, { label: "api", path: "/srv/y" }]))).toBe("invalid");
+    // With distinct ids given, only the label rule can refuse (no id reused from the stored "api").
+    expect(await refusal(registry.setFolders(box.id, [{ id: "f1", label: "Docs", path: "/srv/x" }, { id: "f2", label: "docs", path: "/srv/y" }]))).toBe("invalid");
     expect(await refusal(registry.setFolders(box.id, [{ id: "f1", label: "a", path: "/srv/x" }, { id: "f1", label: "b", path: "/srv/y" }]))).toBe("invalid");
     expect(await refusal(registry.setFolders(box.id, Array.from({ length: MAX_FOLDERS + 1 }, (_, i) => ({ label: `l${i}`, path: "/srv/x" }))))).toBe("invalid");
     expect(registry.resolve(box.id)!.folders.map((f) => f.path)).toEqual(["/srv/work/api"]);
@@ -266,6 +268,19 @@ describe("satellite registry (R04)", () => {
     expect(registry.list().map((s) => [s.alias, s.name])).toEqual([["box.lan", "lan"], ["buildbox", "Build"], ["gpu", "gpu2"]]);
     expect(rowCount(store)).toBe(3);
     expect(box.state).toBe("setup");
+  });
+
+  it("at most 63 live satellites (welcome.servers holds 64, this machine included); a removed one frees its place", async () => {
+    const { registry, store } = await setup();
+    await store.submit((tx) => {
+      const insert = tx.prepare("INSERT INTO satellites (id, alias, name, folders, bundle, state, addedAt, setupAt, removedAt) VALUES (?, ?, ?, '[]', NULL, 'setup', ?, NULL, NULL)");
+      for (let i = 0; i < MAX_SATELLITES; i++) insert.run(`s${i}`, `box${i}`, `box${i}`, i);
+    });
+    expect(registry.list()).toHaveLength(MAX_SATELLITES);
+    expect(await refusal(registry.add({ alias: "onemore" }))).toBe("conflict");
+    await registry.remove("s0");
+    expect((await registry.add({ alias: "onemore" })).state).toBe("setup");
+    expect(registry.list()).toHaveLength(MAX_SATELLITES);
   });
 
   it("removing a satellite that pending tasks name keeps them resolvable: they find it `gone`, with its folders", async () => {
