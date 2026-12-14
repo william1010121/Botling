@@ -125,6 +125,7 @@
 .dispatch-lane .who { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 2px; font-size: 12px; }
 .dispatch-lane .who .wk-s { width: 10px; height: 10px; font-size: 7px; }
 .dispatch-lane .who .wk-s:is(.running, .waiting) { border-width: 1.5px; }
+.dispatch-lane .who .wk-nm { max-width: none; min-width: 0; }
 .dispatch-engine { display: inline-flex; flex-shrink: 0; }
 .dispatch-botag { flex-shrink: 0; padding: 0 4px; line-height: 14px; border: 1px solid var(--border); border-radius: 4px; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
 .dispatch-bar { position: absolute; top: 6px; height: 12px; min-width: 3px; border-radius: 4px; overflow: hidden; }

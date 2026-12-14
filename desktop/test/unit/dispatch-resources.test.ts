@@ -120,7 +120,12 @@ it("keeps an hour of minute readings from app start, apart from the tab's own cl
   history.start();
   history.start();
   expect(cpu).toHaveBeenCalledTimes(1);
-  const minute = async () => { now += 60_000; run!(); await vi.waitFor(() => expect(history.points().at(-1)?.at).toBe(now)); };
+  const minute = async () => {
+    now += 60_000;
+    run!();
+    for (let i = 0; i < 20 && history.points().at(-1)?.at !== now; i++) await Promise.resolve();
+    expect(history.points().at(-1)?.at).toBe(now);
+  };
   await minute();
   await minute();
   await minute();
