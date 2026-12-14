@@ -4,7 +4,8 @@
 import { workflowRecoveryPaused } from "../../contract/workflow";
 import { WORKFLOW_RECOVERY_PAUSED, workflowForkGoal, workflowTurnNote } from "./workflow";
 import { capabilitiesOf } from "../agent/capabilities";
-import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
+import { GRAPHIC_REPLY_RULE } from "../prompt-arch/words";
+import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
@@ -336,6 +337,8 @@ export class BotDelivery {
       }
       return words;
     }
+    turn.graphicMode = this.owner.settings.graphicMode && this.host.headRun.canRenderHtml;
+    if (turn.graphicMode) words = `${ruleAsNote(GRAPHIC_REPLY_RULE)}\n\n${words}`;
     const workflow = workflowTurnNote(this.owner.profile.workflow, turn.userId);
     if (workflow) words = `${workflow}\n\n${words}`;
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.

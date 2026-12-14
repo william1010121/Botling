@@ -339,6 +339,7 @@ export const WorkerCardView = z.strictObject({
 export type WorkerCardView = z.infer<typeof WorkerCardView>;
 
 export const MessageView = z.strictObject({
+  graphicMode: z.boolean().optional(),
   workflow: WorkflowCard.optional(),
   id,
   role: z.enum(["user", "bot", "divider", "error", "relay", "notice"]),

@@ -5,7 +5,7 @@
  * `primary` (the bot's own engine) and anything else only the bot settings page writes.
  */
 export const COMPOSER_MODEL_KEYS: readonly string[] = [
-  "model", "codexModel", "agyModel", "effort",
+  "graphicMode", "model", "codexModel", "agyModel", "effort",
   "subagentModel", "subagentEffort", "codexWorkers", "agyWorkerModel", "agyWorkerEffort", "efforts",
 ];
 

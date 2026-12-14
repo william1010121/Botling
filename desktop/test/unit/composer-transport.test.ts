@@ -27,7 +27,7 @@ it('waits for backend acceptance, ignores unrelated acknowledgements and never w
   reply(port.sent[0]); await pending; expect(accepted).toBe(true);
   console.log(`Simulated transport: request enqueue ${(enqueued - start).toFixed(1)} ms; delayed acceptance ${(performance.now() - start).toFixed(1)} ms; no model response emitted`);
 });
-it("sends the picker's default coordinator until the bot has a saved choice", async () => {
+it("uses the default coordinator even with a retired picker preference", async () => {
   syncWorkflowDefault("no-saved-coordinator", "codex");
   try {
     const send = async (text: string, coordinator?: { engine: string; model: string | null; effort: string | null }) => {
@@ -39,8 +39,8 @@ it("sends the picker's default coordinator until the bot has a saved choice", as
     };
     await send("/workflow Review", { engine: "codex", model: null, effort: null });
     const choice = { engine: "claude", model: "sonnet", effort: "high" };
-    composerHost!.saveWorkflowCoordinator!("no-saved-coordinator", choice);
-    await send("/workflow Review", choice);
+    localStorage.setItem("botling.workflow.coordinator.no-saved-coordinator", JSON.stringify(choice));
+    await send("/workflow Review", { engine: "codex", model: null, effort: null });
     await send("Regular message");
   } finally {
     syncWorkflowDefault("no-saved-coordinator", undefined);

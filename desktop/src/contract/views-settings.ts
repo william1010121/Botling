@@ -56,6 +56,8 @@ export const BotView = z.strictObject({
   parent: BotId.nullable().optional(),
   /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
+  /** Absent when this chat cannot render HTML replies. */
+  graphicMode: z.boolean().optional(),
   workflow: WorkflowRun.optional(),
   /** The parent engine with a saved session eligible as Workflow context. */
   workflowForkEngine: Engine.optional(),
@@ -360,6 +362,7 @@ export type UsageView = z.infer<typeof UsageView>;
 /** A bot's own choices (bot.json): its heads, its model and effort, its subagents' model, Codex's model. */
 
 export const BotSettingsView = z.strictObject({
+  graphicMode: z.boolean().optional(),
   botId: id,
   engines: z.array(z.enum(["claude", "codex", "agy"])).min(1).max(3),
   /** The bot's own primary engine; null: it follows the app's default. */

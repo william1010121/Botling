@@ -217,6 +217,13 @@ export class BotHead {
   /** The tidy is over (or it goes back to what it was before a nested one: `was`). */
   tidyEnd(was = false) { this.tidying = was; }
 
+  // All three coordinator inventories include the HTML pair except planning and harmless sessions.
+  private harmlessHead?: AgentHead;
+  get canRenderHtml(): boolean {
+    return !this.readOnly && !workflowAwaitingReview(this.profile.workflow) &&
+      (!this.head || (this.head !== this.planningHead && this.head !== this.harmlessHead));
+  }
+
   private planningHead?: AgentHead;
   private retiringTabHead?: AgentHead;
 
@@ -385,6 +392,7 @@ export class BotHead {
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),
       });
+      this.harmlessHead = config.harmless ? head : undefined;
       if (fork) recordWorkflowFork(head, fork);
     }
     this.planningHead = workflowPlanning ? head : undefined;
@@ -485,6 +493,7 @@ export class BotHead {
   place(turn: Turn, render?: HtmlRenderRef): ChatRecord {
     if (turn.record) return turn.record;
     const record: ChatRecord = { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, state: "streaming", engine: this.engine };
+    if (turn.graphicMode) record.graphicMode = true;
     if (this.sharesChat) record.seenBy = [this.engine];
     if (render) record.htmlRenders = [render];
     turn.record = record;

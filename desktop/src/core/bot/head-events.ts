@@ -516,6 +516,7 @@ export class HeadEvents {
     }
     const fresh = !turn.record;
     const record: ChatRecord = turn.record ?? { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, engine: this.engine };
+    if (turn.graphicMode) record.graphicMode = true;
     if (this.sharesChat) record.seenBy = union(record.seenBy, [this.engine]);
     turn.record = record;
     this.keepTasks(turn, record);

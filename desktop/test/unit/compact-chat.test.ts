@@ -3,6 +3,7 @@
 // one inline input; Skip and Ignore as small icons), marking the newest row, reactions and read marks on hover, and the ⚙
 // popover beside send (it writes the bot's own settings). The page's actions are recorded by Web/src/bridge.ts.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { fake } from "../helpers/typed-fakes";
 import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
 import { fallbackChoices } from "../../../Web/src/component-live";
@@ -326,7 +327,7 @@ describe("the ⚙ popover", () => {
   });
 
   it("the chat page's relay lets exactly these fields through", () => {
-    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel"]);
+    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "graphicMode", "model", "subagentEffort", "subagentModel"]);
   });
 
   it("styles it as a grid with a model column and an effort column", () => {
@@ -461,17 +462,27 @@ it("replaces the workflow picker, shares the per-bot save with the slash command
   const send = vi.fn(async () => {});
   const { writes } = host({ send });
   const composer = new Composer(document.body);
-  const state = { botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, workflowEnabled: true, graphicMode: false } as ChatState;
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, workflowEnabled: true, graphicMode: false });
+  const style = document.createElement("style");
+  style.textContent = readChatCss();
+  document.head.append(style);
   try {
     composer.update(state);
     expect(document.querySelector(".workflow-model")).toBeNull();
     const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
     expect(toggle.title).toBe("圖文模式：關 · 點一下開啟\n只套用這個 bot · 也可輸入 /show-me-only-chart");
+    expect(getComputedStyle(toggle).display).toBe("inline-flex");
+    const knob = toggle.querySelector(".graphic-switch")!;
+    expect(getComputedStyle(knob).opacity).toBe("0.8");
+    composer.setText("Keep this draft");
     toggle.click();
     toggle.click();
     expect(writes).toEqual([{ graphicMode: true }]);
     await flush();
+    expect(composer.text).toBe("Keep this draft");
+    composer.setText("");
     composer.update({ ...state, graphicMode: true });
+    expect(getComputedStyle(knob).opacity).toBe("1");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     composer.view.dispatch({ changes: { from: 0, insert: "/sh" }, selection: { anchor: 3 } });
     expect(document.querySelector(".mention-list.slash")?.textContent).toContain("目前：開");
@@ -487,7 +498,7 @@ it("replaces the workflow picker, shares the per-bot save with the slash command
     composer.submit();
     expect(send).not.toHaveBeenCalled();
     expect(writes).toHaveLength(2);
-  } finally { composer.view.destroy(); }
+  } finally { style.remove(); composer.view.destroy(); }
 });
 
 it("draws the stored graphic divider and reply mark on the notes board", () => {

@@ -121,6 +121,7 @@ export class BotViews {
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
     const forkEngine = this.workflowForkEngine();
     return {
+      ...(this.members.some(bot => bot.headRun.canRenderHtml) ? { graphicMode: this.owner.settings.graphicMode } : {}),
       ...(forkEngine ? { workflowForkEngine: forkEngine } : {}),
       id: this.id,
       ...(tab ? { tab } : {}),

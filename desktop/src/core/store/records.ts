@@ -132,6 +132,8 @@ export interface ChatRecord {
   /** Layer 2 Haiku-injected inline charts (on-demand overlay); never mutates `text` or `displays`. */
   chartOverlay?: ChartOverlayRecord;
   // ---- 2.0 only (1.x ignores these) ----
+  /** Reply mode at dispatch or the new state on a mode divider. */
+  graphicMode?: boolean;
   turnID?: string;
   state?: "streaming" | "done" | "stopped" | "failed";
   error?: string;

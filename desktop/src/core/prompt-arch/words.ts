@@ -10,6 +10,14 @@ import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
 import type { AppLanguage, HeadsSettings, ResultPublishing, ReportTool } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
+/** Per-turn, so an already running session can change modes without replacing its system prompt. */
+export const GRAPHIC_REPLY_RULE = [
+  "For this reply only, when html_render is available, give the conclusion in 1–2 text sentences.",
+  "Put the body (tables, comparisons, steps, durations and flows) in ONE html_render card. Check it with html_preview first.",
+  'You may use <link rel="stylesheet" href="botling-kit.css">. Place the card with its standalone <render id="ID"/> line after the conclusion.',
+  "If the user must decide, end with a <choices> block in text. Keep very short replies, long reasoning, code and commands in text.",
+].join(" ");
+
 /** `AppLanguage.promptName`: its name as bots are told it. */
 export const LANGUAGE_PROMPT_NAMES: Record<AppLanguage, string> = {
   en: "English",

@@ -1,6 +1,7 @@
 import { post } from "./bridge";
 import { composerHost, DeliveryUncertain, type DeliveryResult } from "./composer-host";
-import { answerPrefix, mentionsOf, slashItemsOf, type ChipHandle, type ComposerChip, type Mention } from "./composer";
+import { el, iconButton } from "./inline-card";
+import { GRAPHIC_COMMAND, answerPrefix, mentionsOf, slashItemsOf, type ChipHandle, type ComposerChip, type Mention } from "./composer";
 import type { Composer } from "./composer";
 import { t } from "./i18n";
 import { escapeHTML } from "./util";
@@ -13,8 +14,15 @@ import type { AnswerWithView, ChatState, Draft } from "./types";
 export class ComposerSubmit {
   private readonly host: Composer;
 
+  readonly graphicButton = iconButton("chart", "");
+  private graphicMode?: boolean;
+
   constructor(host: Composer) {
     this.host = host;
+    this.graphicButton.className = "graphic-mode";
+    this.graphicButton.append(el("span", "graphic-switch"));
+    this.graphicButton.disabled = true;
+    this.graphicButton.onclick = () => this.submit(true);
   }
 
   // Bridge: the whole interface to `Composer`, one forwarder per name. The setters go away when the refinement
@@ -75,7 +83,11 @@ export class ComposerSubmit {
     this.host.setPlaceholder(state.placeholder);
     this.setAnswer(state.answerWith ?? null, state.botID);
     this.session.sync(state.botID, state.botName, !state.subagent);
-    this.host.workflow.sync(state.workflowEnabled ? state.botID : null, state.workflowDefaultEngine, state.workflowEfforts, state.workflowForkContext);
+    this.graphicMode = !state.subagent && composerHost?.configureModels ? state.graphicMode : undefined;
+    const title = this.graphicMode === undefined ? t("graphic.unavailable") : t(this.graphicMode ? "graphic.on" : "graphic.off");
+    this.graphicButton.title = title;
+    this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
+    this.graphicButton.setAttribute("aria-pressed", String(this.graphicMode === true));
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;
@@ -109,15 +121,23 @@ export class ComposerSubmit {
   }
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
-  submit(): boolean {
+  submit(buttonToggle = false): boolean {
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
     if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
     const key = this.draftKey;
+    const toggle = buttonToggle || text.trim() === `/${GRAPHIC_COMMAND}`;
+    if (toggle && (!key || !composerHost?.configureModels || this.graphicMode === undefined)) {
+      if (key) {
+        this.submissionStates.set(key, { text: t("graphic.unavailable") });
+        this.drawSubmissionStatus();
+      }
+      return true;
+    }
     // What each chip sends, as it was when sent: a chip changed meanwhile stays.
-    const here = this.chips.get(key ?? "") ?? [];
+    const here = toggle ? [] : this.chips.get(key ?? "") ?? [];
     const chips = here.filter((entry) => !entry.chip.standing).map((entry) => ({ entry, text: entry.chip.serialize() }));
-    if (text.trim() === "" && !this.hasFiles && !chips.length) return true;
+    if (!toggle && text.trim() === "" && !this.hasFiles && !chips.length) return true;
     if (key && (this.sending.has(key) || this.submissionStates.get(key)?.uncertain)) { this.drawSubmissionStatus(); return true; }
     const original = text;
     const typed = this.answer ? answerPrefix(text, this.answer) : null;
@@ -138,6 +158,7 @@ export class ComposerSubmit {
       const accepted = () => {
         this.submissionStates.delete(key);
         for (const { entry, text } of chips) if (entry.chip.serialize() === text) this.removeChip(key, entry);
+        if (buttonToggle) return;
         if (this.draftKey === key) {
           if (this.text === original) { this.setText(""); this.saveDraft(); }
         } else if (this.drafts.get(key)?.text === original) {
@@ -154,7 +175,11 @@ export class ComposerSubmit {
         else { this.submissionStates.set(key, { text: `Not sent: ${result.error || "Request failed"}` }); this.drawSubmissionStatus(); }
       };
       let request: Promise<void>;
-      try { request = composerHost.send({ type: "send", botID: key, text, ...(to ? { to } : {}) }, lateResult); }
+      try {
+        request = toggle
+          ? composerHost.configureModels!(key, { graphicMode: !this.graphicMode }).then(() => {})
+          : composerHost.send({ type: "send", botID: key, text, ...(to ? { to } : {}) }, lateResult);
+      }
       catch (error) { request = Promise.reject(error); }
       void request.then(accepted, (error: unknown) => {
         uncertainID = error instanceof DeliveryUncertain ? error.requestID : undefined;
@@ -274,6 +299,7 @@ export class ComposerSubmit {
   }
 
   refreshSend(): void {
+    this.graphicButton.disabled = this.graphicMode === undefined || !this.draftKey || this.sending.has(this.draftKey);
     this.sendButton.disabled = !!(this.draftKey && (this.sending.has(this.draftKey) || this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(this.draftKey ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 

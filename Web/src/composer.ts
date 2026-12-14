@@ -1,6 +1,6 @@
 import { ComposerModels } from './composer-models';
 import { SessionSettings } from './session-settings';
-import { WorkflowModelPicker } from "./workflow-model";
+import { el } from "./inline-card";
 import { renderFilePreview, fileReference, emphasizePath } from "./file-preview";
 import type { ProjectFile, FilePreview } from "./composer-host";
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
@@ -83,7 +83,6 @@ export class Composer {
   private readonly models: ComposerModels;
   /** The ⚙ button beside send and the popover it opens: this bot's models, workers and machine (session-settings.ts). */
   private readonly session: SessionSettings;
-  readonly workflow: WorkflowModelPicker;
   /** The submit half (composer-submit.ts): state sync, sending, "Answer with", chips. */
   private readonly submitPart = new ComposerSubmit(this);
   /** Explicit choices awaiting the app's saved state, keyed so switching chats keeps them. */
@@ -130,7 +129,6 @@ export class Composer {
     this.models = new ComposerModels(this.root, () => this.refreshSend());
     this.session = new SessionSettings(this.root, () => this.refreshSend());
     this.session.button.addEventListener("click", () => this.models.close(false), { capture: true });
-    this.workflow = new WorkflowModelPicker(this.root, () => { this.models.close(false); this.session.close(false); });
     this.submissionStatus.setAttribute("role", "status");
     this.submissionStatus.className = "composer-submission-status";
     this.root.append(this.submissionStatus);
@@ -172,7 +170,7 @@ export class Composer {
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.workflow.button, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
+    tools.append(plus, this.submitPart.graphicButton, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");
@@ -490,6 +488,9 @@ export class Composer {
           const hint = document.createElement("span");
           hint.className = "mention-hint";
           hint.textContent = mention.about;
+          if (mention.graphicMode !== undefined) {
+            hint.append(el("span", "graphic-pill", t(mention.graphicMode ? "graphic.currentOn" : "graphic.currentOff")));
+          }
           option.append(hint);
           option.title = mention.about;
         }
@@ -674,6 +675,7 @@ const SLASH_ROWS = 5;
 export interface Mention {
   name: string;
   kind: "bot" | "command" | "component" | "file" | "extra";
+  graphicMode?: boolean;
   file?: ProjectFile;
   /** A plugin's row (`extra`): the words that replace the "@…" typed when it is picked (default `@name `). */
   insert?: string;
@@ -711,10 +713,15 @@ export function mentionsOf(names: string[] | undefined): Mention[] {
 }
 
 /** The app's commands first, then the bot's own components, then the rest of the library. */
+export const GRAPHIC_COMMAND = "show-me-only-chart";
+
 export function slashItemsOf(state: ChatState): Mention[] {
   return unique([
     ...(state.workflowEnabled
       ? [{ name: "workflow", kind: "command" as const, about: t("workflow.slash.about"), insert: "/workflow " }]
+      : []),
+    ...(state.graphicMode !== undefined && !state.subagent
+      ? [{ name: GRAPHIC_COMMAND, kind: "command" as const, about: t("graphic.about"), graphicMode: state.graphicMode }]
       : []),
     ...(state.slashCommands ?? []).filter(row => !state.workflowEnabled || row.name !== "workflow")
       .map(({ name, about, command }): Mention => ({ name, kind: "command", about, ...(command ? { command } : {}) })),

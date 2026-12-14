@@ -125,6 +125,11 @@ it.each(["claude", "codex", "agy"])("persists graphic mode for one bot and appli
     bot.configure({ graphicMode: true });
     expect(bot.records.filter(row => row.role === "divider")).toHaveLength(1);
     expect(bot.view().graphicMode).toBe(true);
+    const blocked = vi.spyOn(bot.headRun, "canRenderHtml", "get").mockReturnValue(false);
+    expect(bot.view().graphicMode).toBeUndefined();
+    expect(prompt()).not.toContain("html_render");
+    expect(() => bot.configure({ graphicMode: false })).toThrow("html_render");
+    blocked.mockRestore();
     expect(prompt()).toContain("html_preview");
     expect(bot.compose(bot.newTurn("tidy", "clean up", null), false)).not.toContain("html_render");
     await bot.shutdown({ tidy: false });
@@ -137,9 +142,9 @@ it.each(["claude", "codex", "agy"])("persists graphic mode for one bot and appli
     expect(turn.graphicMode).toBe(true);
     expect(prompt()).not.toContain("html_render");
     expect(bot.records.map(row => [row.role, row.graphicMode])).toEqual([["divider", false]]);
-    bot.add({ id: "next", role: "user", text: "Hello", date: 1 });
+    expect(bot.messageView(bot.headRun.place(turn)).graphicMode).toBe(true);
     bot.configure({ graphicMode: true });
-    expect(bot.records.map(row => row.role)).toEqual(["divider", "user", "divider"]);
+    expect(bot.records.map(row => row.role)).toEqual(["divider", "bot", "divider"]);
     expect(bot.turn).toBeNull();
   } finally { await bot.shutdown({ tidy: false }); }
 });
