@@ -47,7 +47,7 @@ export interface ElectronMainLike {
     on?: (event: "before-quit", listener: (event: { preventDefault(): void }) => void) => unknown;
   };
   /** Used only after `app.whenReady()` (Electron refuses it before). */
-  powerMonitor?: { on?: (event: "shutdown", listener: () => void) => unknown };
+  powerMonitor?: { on?: (event: "shutdown" | "resume", listener: () => void) => unknown };
   utilityProcess?: ElectronUtilityContext["utilityProcess"];
   MessageChannelMain?: ElectronUtilityContext["MessageChannelMain"];
 }

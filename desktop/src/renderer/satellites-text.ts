@@ -56,6 +56,8 @@ const SSH_STOP: Record<string, [string, string]> = {
   auth: ["Permission denied; fix the key or account, then retry", "權限遭拒（Permission denied）；修好金鑰或帳號後重試"],
   "no-agent": ["No ssh agent with a key; start or unlock it, then retry", "沒有帶金鑰的 ssh agent；啟動或解鎖後重試"],
   "unknown-alias": ["The alias is not in your ssh config; add it, then retry", "ssh config 裡沒有這個別名；加入後重試"],
+  // R05: the user's ssh config forks the master into the background after login (ForkAfterAuthentication or -f).
+  fork: ["Your ssh config sends this alias to the background after login; turn that off for it, then retry", "ssh config 會讓這個別名登入後轉到背景；請對它關閉後重試"],
 };
 
 const LINK_STOP: Record<string, [string, string]> = {

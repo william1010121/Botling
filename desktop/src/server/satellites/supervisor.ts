@@ -17,6 +17,10 @@
 // - Wake (a wall-clock jump seen by a WAKE_TICK_MS tick, or the window's `satellites.wake` hint): every live master is
 //   marked unverified and asked `-O check`; only a failed check retires it and goes back to the backoff loop. Wake
 //   never opens a connection for a live master; a wake during a check is the same wake (CS-11).
+// - R-wire: `allowed()` (the experimental switch on, the satellite not removed, botlingd not stopping) is asked right
+//   before the budget is taken, after every await of the attempt (CS-02); false ends the loop ("off"), no spawn. A
+//   transport with `released()` is asked before each new master whether a master an earlier run left still answers on
+//   the control socket (CS-15 across a restart); one that does is a retry, never a second master.
 // - SSH_AUTH_SOCK is resolved for every new master (IdentityAgent from `ssh -G`, our own env if that socket exists
 //   now, `launchctl getenv`) into that master's env only; it is never kept in a field.
 import { execFile } from "node:child_process";
@@ -84,6 +88,8 @@ export interface SupervisedTransport {
   startMaster(env: NodeJS.ProcessEnv): Promise<void>;
   check(): Promise<boolean>;
   stop(graceMs?: number): Promise<boolean>;
+  /** True once no master an earlier run left answers on our control socket (R03 SshTransport.released). */
+  released?(): Promise<boolean>;
 }
 
 /** Where an agent socket may come from; each is read again for every new master. */
@@ -204,12 +210,16 @@ export interface SupervisorOptions {
   aliasInConfig?: (alias: string) => boolean;
   log?: (line: string) => void;
   onState?: (state: SupervisorState) => void;
+  /** Whether a new master may start now (R-wire: the switch, the satellite still there); asked right before each spawn. */
+  allowed?: () => boolean;
 }
 
 /** One start(): on until stop() or a stop state. Each loop checks its own run, so a later start() never revives it. */
 type Run = { on: boolean };
 
-type Attempt = { kind: "live"; since: number; gone: Promise<void> } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
+type Attempt =
+  | { kind: "live"; since: number; gone: Promise<void> } | { kind: "budget" } | { kind: "cancelled" } | { kind: "off" }
+  | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
 
 /** One satellite's master: connects, keeps it up within the budget and backoff, and stops on the stop states. */
 export class SshSupervisor {
@@ -333,6 +343,12 @@ export class SshSupervisor {
     while (run.on) {
       const signal = this.abort.signal;
       const attempt = await this.attempt(run);
+      if (attempt.kind === "off") {
+        run.on = false;
+        if (this.run === run) this.run = undefined;
+        this.set({ kind: "off" });
+        break;
+      }
       if (!run.on || attempt.kind === "cancelled") break;
       if (attempt.kind === "stop") {
         run.on = false;
@@ -370,6 +386,10 @@ export class SshSupervisor {
       // CS-15: the old group must be confirmed gone before a new master; the transport would refuse ("busy") anyway.
       if (!(await this.stopMaster())) return { kind: "retry", error: "The old ssh master's processes did not exit yet." };
     }
+    // CS-15 across a restart: a master an earlier botlingd run left on our control socket goes first.
+    if (this.transport.released && !(await this.transport.released().catch(() => false))) {
+      return { kind: "retry", error: "An ssh master from an earlier run still answers on Botling's control socket." };
+    }
     let env: MasterEnv;
     try {
       const resolved = await this.transport.resolve();
@@ -380,6 +400,7 @@ export class SshSupervisor {
       return reason ? { kind: "stop", reason } : { kind: "retry", error: messageOf(error) };
     }
     if (!run.on) return { kind: "cancelled" };
+    if (!safeAllowed(this.options.allowed)) return { kind: "off" }; // CS-02: after the last await, before the budget
     if (this.transport.masterState !== "none") return { kind: "retry", error: "An ssh master for this satellite is already running." };
     if (!this.budget.take(this.clock.now())) return { kind: "budget" };
     try {
@@ -401,6 +422,8 @@ export class SshSupervisor {
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** A check that throws refuses (fail closed). Absent: allowed (a supervisor nobody gates). */
+const safeAllowed = (allowed: (() => boolean) | undefined) => { if (!allowed) return true; try { return allowed() === true; } catch { return false; } };
 /** A config the lister cannot read counts as "configured": an unreadable config is never a reason to stop for good. */
 const safeAliasInConfig = (known: (alias: string) => boolean, alias: string) => { try { return known(alias); } catch { return true; } };
 
@@ -426,6 +449,11 @@ export class SatelliteSupervisors {
 
   get(satelliteId: string): SshSupervisor | undefined {
     return this.bySatellite.get(satelliteId);
+  }
+
+  /** The satellites that have a supervisor now. */
+  ids(): string[] {
+    return [...this.bySatellite.keys()];
   }
 
   /** The satellite's supervisor, made by `make` the first time (one per satellite). */
@@ -455,10 +483,12 @@ export class SatelliteSupervisors {
     return all.length;
   }
 
-  async close(): Promise<void> {
+  /** Stops every supervisor; true once every old master's group is confirmed gone (CS-15). */
+  async close(): Promise<boolean> {
     this.stopTick();
     const all = [...this.bySatellite.keys()];
-    await Promise.all(all.map((id) => this.remove(id)));
+    const gone = await Promise.all(all.map((id) => this.remove(id)));
+    return gone.every(Boolean);
   }
 
   private startTick(): void {

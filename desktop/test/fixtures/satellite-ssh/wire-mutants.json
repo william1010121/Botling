@@ -1,0 +1,23 @@
+{
+  "tests": ["test/unit/satellite-wire.test.ts"],
+  "build": false,
+  "mutants": [
+    {"id": "w1", "file": "src/server/satellites/supervisor.ts", "find": "    if (!safeAllowed(this.options.allowed)) return { kind: \"off\" }; // CS-02: after the last await, before the budget\n", "replace": "", "why": "CS-02: the switch / satellite re-checked right before the spawn"},
+    {"id": "w2", "file": "src/server/satellites/supervisor.ts", "find": "if (this.transport.released && !(await this.transport.released().catch(() => false))) {", "replace": "if (false) {", "why": "CS-15 across a restart: an earlier run's master on the control socket holds back a new one"},
+    {"id": "w3", "file": "src/server/satellites/index.ts", "find": "for (let attempt = 1; attempt <= STOP_RETRIES; attempt++) {", "replace": "for (let attempt = 1; attempt <= 0; attempt++) {", "why": "remove: a stop not confirmed is retried"},
+    {"id": "w4", "file": "src/server/satellites/index.ts", "find": "const wanted = on ? registry.list()", "replace": "const wanted = true ? registry.list()", "why": "switch off stops every supervisor and link"},
+    {"id": "w5", "file": "src/server/satellites/index.ts", "find": " || stopping.has(satellite.id)) continue;", "replace": ") continue;", "why": "no new master while the old one is still being stopped"},
+    {"id": "w6", "file": "src/server/satellites/index.ts", "find": "      closing.abort();\n", "replace": "", "why": "botlingd stop never waits out stop-retry delays"},
+    {"id": "w7", "file": "src/server/satellites/index.ts", "find": "      supervisors.close(),\n      Promise.all(entries.map((entry) => entry.all)),", "replace": "      Promise.resolve(true),\n      Promise.all(entries.map((entry) => entry.all)),", "why": "botlingd stop closes every supervisor (CS-15)"},
+    {"id": "w8", "file": "src/server/satellites/index.ts", "find": "return satellite !== null && satellite.state !== \"gone\" && !satellite.corrupt;", "replace": "return satellite !== null && !satellite.corrupt;", "why": "CS-02: a satellite removed during the attempt spawns nothing"},
+    {"id": "w9", "file": "src/main-v3/main.ts", "find": "electron?.powerMonitor?.on?.(\"resume\", listener)", "replace": "electron?.powerMonitor?.on?.(\"suspend\" as \"resume\", listener)", "why": "resume is one satellites.wake"},
+    {"id": "w10", "file": "src/server/satellites/index.ts", "find": "      if (peerLink) links.ensure(id, () => peerLink(satellite, supervisor));\n", "replace": "", "why": "one link per satellite"},
+    {"id": "w11", "file": "src/server/satellites/index.ts", "find": "    await links.close().catch(", "replace": "    await Promise.resolve().catch(", "why": "botlingd stop closes every link"},
+    {"id": "w12", "file": "src/server/satellites/index.ts", "find": "        if (!gone && supervisor) unconfirmed.set(supervisor.transport.alias, supervisor);\n", "replace": "", "why": "review: CS-15 within one run, a master not confirmed gone is remembered past its retries"},
+    {"id": "w13", "file": "src/server/satellites/index.ts", "find": "if (!(await old.stop().catch(() => false))) return false;", "replace": "await old.stop().catch(() => false);", "why": "review: a new master on the alias waits until the old one is confirmed gone"},
+    {"id": "w14", "file": "src/server/satellites/index.ts", "find": "const left = [...unconfirmed].filter(", "replace": "const left = [...unconfirmed].slice(0, 0).filter(", "why": "review: botlingd stop tries a master whose retries ran out once more and reports it"},
+    {"id": "w15", "file": "src/server/shell-bridge.ts", "find": "    if (stopping()) return;\n", "replace": "", "why": "review: no wake once botlingd is stopping"},
+    {"id": "w16", "file": "src/server/satellites/index.ts", "find": "return inner.released ? inner.released() : true;", "replace": "return true;", "why": "review: the guarded transport still asks the control socket (CS-15 across a restart)"},
+    {"id": "w17", "file": "src/server/shell-bridge.ts", "find": "void waking.catch((error: unknown) => write(`botlingd: satellites wake failed: ${oneLineOf(error)}\\n`));", "replace": "void waking.catch((error: unknown) => write(`botlingd: satellites wake failed: ${String(error)}\\n`));", "why": "review: a failed wake is one clean line"}
+  ]
+}

@@ -29,7 +29,7 @@ import type { ElectronUtilityContext } from "./packaged-electron";
 import { serviceCommand, ServiceError } from "./service";
 import { botlingdPaths, PathsError, readToken, type BotlingdPaths } from "./session/paths";
 import { socketAnswers } from "./session/socket-probe";
-import { stopOnSystemQuit, type SystemQuitListener } from "./shell-bridge";
+import { stopOnSystemQuit, wakeOnSystemResume, type SystemQuitListener } from "./shell-bridge";
 import { takeBackup } from "./store/backup";
 import { openReaderDb } from "./store/connection";
 
@@ -56,6 +56,8 @@ export interface ServerCliOptions {
   electronUtility?: ElectronUtilityContext;
   /** `start` in Electron: where macOS's quits for this process arrive (main-v3/main.ts); see shell-bridge.ts `answerSystemQuit`. */
   onSystemQuit?: (listener: SystemQuitListener) => void;
+  /** `start` in Electron: the system's resume from sleep (main-v3 `systemResumeSource`); each is one `satellites.wake`. */
+  onSystemResume?: (listener: () => void) => void;
 }
 
 async function start(options: ServerCliOptions = {}): Promise<void> {
@@ -99,6 +101,7 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   process.on("SIGINT", () => stop(0));
   process.on("SIGHUP", () => stop(0));
   stopOnSystemQuit(options.onSystemQuit, daemon, stop);
+  wakeOnSystemResume(options.onSystemResume, daemon, () => stopping);
   process.on("uncaughtException", (error) => {
     process.stderr.write(`botlingd: uncaught: ${error?.stack ?? String(error)}
 `);

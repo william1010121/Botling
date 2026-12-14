@@ -124,7 +124,7 @@ async function primary(): Promise<Primary> {
     dataDir: settingsDir, store, reader, log: (line) => log.push(line),
     ownTable: { stream: srv, rowsWritten: () => feeds.notify(srv) },
   });
-  cleanups.push(() => own.close());
+  cleanups.push(async () => { await own.close(); });
   return { store, reader, serverId, srv, feeds, own, settingsDir, setSwitch, log };
 }
 
@@ -274,7 +274,7 @@ describe("R15: a start with the switch off (CS-19)", () => {
     expect(at()).toBe(true);
     expect(at({ satellite: true, switchOn: true })).toBe(false);
     const next = satelliteCommands({ dataDir: p.settingsDir, store: p.store, reader: p.reader, ownTable: { stream: p.srv, rowsWritten: () => p.feeds.notify(p.srv) } });
-    cleanups.push(() => next.close());
+    cleanups.push(async () => { await next.close(); });
     await next.servers.sync();
     expect(deletedOf()).toBe(1);
     expect(at()).toBe(false);
