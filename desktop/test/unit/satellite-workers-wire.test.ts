@@ -136,8 +136,9 @@ describe("a head's handoff with host through the real wiring", () => {
   });
 
   it("switch off when the bot's core is made: no adapter, host refused, nothing recorded or sent", async () => {
-    const { core, parts, store } = wired({ on: false });
-    await expect(headHandoff(core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/Nothing was started/);
+    const { core, parts, store, satellite } = wired({ on: false });
+    expect(satellite).toBeNull();
+    await expect(headHandoff(core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/host is not available here/);
     expect(store.records).toHaveLength(0);
     expect(parts.sent).toHaveLength(0);
   });
@@ -245,7 +246,9 @@ describe("a satellite removed mid-run", () => {
     t.bridge.removed(SAT);
     await vi.waitFor(() => expect(t.port.delivered).toHaveLength(1));
     expect(t.port.delivered[0]!.text).toMatch(/gone: this worker's satellite was removed/);
-    await expect(t.bridge.request(SAT, { type: "peer.worker.status", keys: [] } as never, {} as never)).rejects.toBeInstanceOf(PeerLinkError);
+    const refused = await t.bridge.request(SAT, { type: "peer.worker.status", keys: [] } as never, {} as never).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(PeerLinkError);
+    expect(refused).toMatchObject({ kind: "refused", message: expect.stringMatching(/removed/) });
   });
 
   it("a closed core's adapter no longer follows (its runs are not ended twice)", async () => {
