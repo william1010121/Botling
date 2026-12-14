@@ -1,0 +1,343 @@
+{
+ "tests": [
+  "test/unit/protocol-peer.test.ts",
+  "test/unit/protocol-v1.test.ts",
+  "test/unit/protocol-m2.test.ts",
+  "test/unit/plugin-row-schema.test.ts",
+  "test/unit/plugin-commands-rescope.test.ts",
+  "test/unit/server-intents.test.ts"
+ ],
+ "_note": "R01 review: the implementer's 38 plus reviewer gaps r39-r48; baseline on the merged tree (main 42373deff), plugin-commands-rescope green there",
+ "build": false,
+ "mutants": [
+  {
+   "id": "m01",
+   "file": "src/protocol/roles.ts",
+   "find": "  if (session.peer && !row.peer) return",
+   "replace": "  if (false && session.peer && !row.peer) return",
+   "why": "peer column refusal"
+  },
+  {
+   "id": "m02",
+   "file": "src/protocol/roles.ts",
+   "find": "({ fe, server, peer: false, ...extra })",
+   "replace": "({ fe, server, peer: true, ...extra })",
+   "why": "rows default to not-peer"
+  },
+  {
+   "id": "m03",
+   "file": "src/protocol/roles.ts",
+   "find": "  cmd: rule(true, false),",
+   "replace": "  cmd: rule(true, false, peer),",
+   "why": "cmd is not a peer row"
+  },
+  {
+   "id": "m04",
+   "file": "src/protocol/roles.ts",
+   "find": "  snap: rule(false, true),",
+   "replace": "  snap: rule(false, true, peer),",
+   "why": "snap is not sent to a peer"
+  },
+  {
+   "id": "m05",
+   "file": "src/protocol/roles.ts",
+   "find": "  \"shell.open\": rule(false, true, { localOnly: true }),",
+   "replace": "  \"shell.open\": rule(false, true, { localOnly: true, peer: true }),",
+   "why": "shell.* never on a peer link"
+  },
+  {
+   "id": "m06",
+   "file": "src/protocol/roles.ts",
+   "find": "  history: rule(true, false),",
+   "replace": "  history: rule(true, false, peer),",
+   "why": "history is not a peer row"
+  },
+  {
+   "id": "m07",
+   "file": "src/protocol/roles.ts",
+   "find": "if (own === null ? isPeerStream(stream) : stream !== own)",
+   "replace": "if (own === null ? false : stream !== own)",
+   "why": "non-peer sessions name no peer: stream"
+  },
+  {
+   "id": "m08",
+   "file": "src/protocol/roles.ts",
+   "find": "if (own === null ? isPeerStream(stream) : stream !== own)",
+   "replace": "if (own === null ? isPeerStream(stream) : false)",
+   "why": "a peer names only its own stream"
+  },
+  {
+   "id": "m09",
+   "file": "src/protocol/roles.ts",
+   "find": "(message.as !== \"peer\" || message.deviceId !== session.peer!.primary)",
+   "replace": "(message.deviceId !== session.peer!.primary)",
+   "why": "peer link hello must say as peer"
+  },
+  {
+   "id": "m10",
+   "file": "src/protocol/roles.ts",
+   "find": "(message.as !== \"peer\" || message.deviceId !== session.peer!.primary)",
+   "replace": "(message.as !== \"peer\")",
+   "why": "peer link hello deviceId must be the primary"
+  },
+  {
+   "id": "m11",
+   "file": "src/protocol/roles.ts",
+   "find": "      for (const body of message.outbox) if (commandScope(body.cmd) === \"peer\") return",
+   "replace": "      for (const body of message.outbox) if (false) return",
+   "why": "no peer command in a hello outbox"
+  },
+  {
+   "id": "m12",
+   "file": "src/protocol/roles.ts",
+   "find": "      if (commandScope(message.cmd) === \"peer\") return `\"${message.cmd.type}\" is asked only on a peer link, as a req`;",
+   "replace": "",
+   "why": "no peer command as cmd"
+  },
+  {
+   "id": "m13",
+   "file": "src/protocol/roles.ts",
+   "find": "if ((own !== null) !== (message.peer !== undefined))",
+   "replace": "if (own === null && message.peer !== undefined)",
+   "why": "a peer welcome carries welcome.peer"
+  },
+  {
+   "id": "m14",
+   "file": "src/protocol/roles.ts",
+   "find": "if ((own !== null) !== (message.peer !== undefined))",
+   "replace": "if (own !== null && message.peer === undefined)",
+   "why": "only a peer welcome carries welcome.peer"
+  },
+  {
+   "id": "m15",
+   "file": "src/protocol/roles.ts",
+   "find": "      if (own !== null && !isPeer) return",
+   "replace": "      if (false) return",
+   "why": "a peer req carries only peer commands"
+  },
+  {
+   "id": "m16",
+   "file": "src/protocol/roles.ts",
+   "find": "      if (own === null && isPeer) return",
+   "replace": "      if (false) return",
+   "why": "peer commands only on a peer link"
+  },
+  {
+   "id": "m17",
+   "file": "src/protocol/frame.ts",
+   "find": "  if (peer) return refuse(\"role\", peer);",
+   "replace": "",
+   "why": "decode/encode apply peerRefusal"
+  },
+  {
+   "id": "m18",
+   "file": "src/protocol/messages.ts",
+   "find": "  if (own !== null && hello.outbox.length > 0) ctx.addIssue",
+   "replace": "  if (false) ctx.addIssue",
+   "why": "peer hello outbox empty"
+  },
+  {
+   "id": "m19",
+   "file": "src/protocol/messages.ts",
+   "find": "(own === null ? !isPeerStream(stream) : stream === own)",
+   "replace": "(own === null ? !isPeerStream(stream) : true)",
+   "why": "peer hello wants only its own stream"
+  },
+  {
+   "id": "m20",
+   "file": "src/protocol/messages.ts",
+   "find": "(own === null ? !isPeerStream(stream) : stream === own)",
+   "replace": "(own === null ? true : stream === own)",
+   "why": "window hello names no peer stream"
+  },
+  {
+   "id": "m21",
+   "file": "src/contract/commands.ts",
+   "find": ".exclude(PEER_COMMAND_TYPES)",
+   "replace": ".exclude([])",
+   "why": "peer commands never grantable"
+  },
+  {
+   "id": "m22",
+   "file": "src/contract/peer.ts",
+   "find": "part !== \"\" && part !== \".\" && part !== \"..\"",
+   "replace": "part !== \"\" && part !== \".\"",
+   "why": "no .. in a read path"
+  },
+  {
+   "id": "m23",
+   "file": "src/contract/peer.ts",
+   "find": "(path) => !path.includes(\"\\u0000\") && path.split",
+   "replace": "(path) => path.split",
+   "why": "no NUL in a read path"
+  },
+  {
+   "id": "m24",
+   "file": "src/contract/peer.ts",
+   "find": "part !== \"\" && part !== \".\" && part !== \"..\") && encoder.encode(path).length <= 4_096",
+   "replace": "part !== \"\" && part !== \".\" && part !== \"..\")",
+   "why": "read path byte cap"
+  },
+  {
+   "id": "m25",
+   "file": "src/contract/peer.ts",
+   "find": "  }).refine((cmd) => jsonBytes(cmd) <= PEER_COMMAND_BYTES, fitsFrame),\n  /** A follow-up",
+   "replace": "  }),\n  /** A follow-up",
+   "why": "start fits a frame"
+  },
+  {
+   "id": "m26",
+   "file": "src/contract/peer.ts",
+   "find": "    .refine((cmd) => jsonBytes(cmd) <= PEER_COMMAND_BYTES, fitsFrame),",
+   "replace": "",
+   "why": "send fits a frame"
+  },
+  {
+   "id": "m27",
+   "file": "src/contract/peer.ts",
+   "find": "    length: z.number().int().min(1).max(PEER_READ_MAX_BYTES),",
+   "replace": "    length: z.number().int().min(1).max(PEER_READ_MAX_BYTES + 1),",
+   "why": "read length cap 256 KiB"
+  },
+  {
+   "id": "m28",
+   "file": "src/contract/peer.ts",
+   "find": "data.length % 4 === 0 && base64Bytes(data) <= PEER_READ_MAX_BYTES",
+   "replace": "data.length % 4 === 0",
+   "why": "read answer byte cap"
+  },
+  {
+   "id": "m29",
+   "file": "src/contract/peer.ts",
+   "find": "regex(/^[^\\p{Cc}\\u2028\\u2029]+$/u,",
+   "replace": "regex(/^[\\s\\S]+$/u,",
+   "why": "one clean line for bot and name"
+  },
+  {
+   "id": "m30",
+   "file": "src/contract/peer.ts",
+   "find": "(path) => path.startsWith(\"/\") && ",
+   "replace": "(path) => ",
+   "why": "folder path absolute"
+  },
+  {
+   "id": "m31",
+   "file": "src/contract/peer.ts",
+   "find": "new Set(folders.map((folder) => folder.id)).size === folders.length",
+   "replace": "true",
+   "why": "folder ids unique"
+  },
+  {
+   "id": "m32",
+   "file": "src/contract/peer.ts",
+   "find": "export const PeerFolderId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);",
+   "replace": "export const PeerFolderId = z.string().regex(/^[A-Za-z0-9_.\\/-]{1,64}$/);",
+   "why": "folder id is a path part"
+  },
+  {
+   "id": "m33",
+   "file": "src/contract/peer.ts",
+   "find": "export const PeerKey = z.string().regex(/^[0-9a-f]{64}$/);",
+   "replace": "export const PeerKey = z.string().regex(/^[0-9a-fA-F]{62,64}$/);",
+   "why": "key is 64 lower-case hex"
+  },
+  {
+   "id": "m34",
+   "file": "src/contract/peer.ts",
+   "find": "keys: z.array(PeerKey).min(1).max(PEER_STATUS_MAX)",
+   "replace": "keys: z.array(PeerKey).max(PEER_STATUS_MAX + 1)",
+   "why": "status key count bounds"
+  },
+  {
+   "id": "m35",
+   "file": "src/contract/peer.ts",
+   "find": "new Set(engines.map((row) => row.engine)).size === engines.length",
+   "replace": "true",
+   "why": "each engine once"
+  },
+  {
+   "id": "m36",
+   "file": "src/protocol/scopes.ts",
+   "find": "  \"peer.worker.start\": peer,",
+   "replace": "  \"peer.worker.start\": reply,",
+   "why": "start is peer scope"
+  },
+  {
+   "id": "m37",
+   "file": "src/server/intents/commands.ts",
+   "find": "  \"peer.content.read\": peer,",
+   "replace": "  \"peer.content.read\": read,",
+   "why": "read route is peer, never a window read"
+  },
+  {
+   "id": "m38",
+   "file": "src/protocol/stream-id-constraints.ts",
+   "find": "(bot|srv|peer)",
+   "replace": "(bot|srv|peer|peers)",
+   "why": "only the peer prefix is added"
+  },
+  {
+   "id": "r39",
+   "file": "src/protocol/messages.ts",
+   "find": "    if (isPeerStream(body.slot.target)) ctx.addIssue",
+   "replace": "    if (false) ctx.addIssue",
+   "why": "a window hello queues no command for a peer stream"
+  },
+  {
+   "id": "r40",
+   "file": "src/protocol/messages.ts",
+   "find": "  for (const stream of Object.keys(hello.cursors)) {",
+   "replace": "  for (const stream of [] as string[]) {",
+   "why": "hello cursors are checked too"
+  },
+  {
+   "id": "r41",
+   "file": "src/protocol/roles.ts",
+   "find": "  if (\"slot\" in message && message.slot) streams.push(message.slot.target);",
+   "replace": "",
+   "why": "a command's target is a stream it names"
+  },
+  {
+   "id": "r42",
+   "file": "src/protocol/roles.ts",
+   "find": "  if (message.t === \"welcome\") streams.push(...Object.keys(message.next));",
+   "replace": "",
+   "why": "a welcome's next keys are streams it names"
+  },
+  {
+   "id": "r43",
+   "file": "src/protocol/roles.ts",
+   "find": "  if (\"stream\" in message) streams.push(message.stream);",
+   "replace": "",
+   "why": "a message's stream is checked"
+  },
+  {
+   "id": "r44",
+   "file": "src/contract/peer.ts",
+   "find": "path.split(\"/\").every((part) => part !== \"\" && part !== \".\"",
+   "replace": "path.split(\"/\").every((part) => part !== \".\"",
+   "why": "no empty part (absolute path) in a read path"
+  },
+  {
+   "id": "r45",
+   "file": "src/contract/peer.ts",
+   "find": "    bypassPermissions: z.boolean(),",
+   "replace": "    bypassPermissions: z.boolean().optional(),",
+   "why": "start states bypassPermissions"
+  },
+  {
+   "id": "r46",
+   "file": "src/protocol/scopes.ts",
+   "find": "  \"peer.content.read\": peer,",
+   "replace": "  \"peer.content.read\": read,",
+   "why": "content read is peer scope, never a device read"
+  },
+  {
+   "id": "r47",
+   "file": "src/server/intents/commands.ts",
+   "find": "  \"peer.worker.start\": peer,",
+   "replace": "  \"peer.worker.start\": intent,",
+   "why": "start is never a slot intent"
+  }
+ ]
+}
