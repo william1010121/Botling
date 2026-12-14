@@ -103,6 +103,7 @@ export const tasks: Record<keyof typeof en, Word> = {
   "subagent.fastUnknown": "Fast：未知",
   "subagent.runtimeHelp": "此 session 保存的設定；實際請求的處理等級可能不同。缺少 runtime 資料時顯示未知。",
   "subagent.watchOnly": "僅供檢視",
+  "subagent.resume": "繼續執行",
   "subagent.from": "來自 {bot}",
   "subagent.wait.command": "背景指令：{title}",
   "subagent.wait.monitor": "Monitor：{title}",

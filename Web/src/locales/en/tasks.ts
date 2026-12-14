@@ -105,6 +105,7 @@ export const tasks = {
   "subagent.fastUnknown": "Fast: unknown",
   "subagent.runtimeHelp": "Captured session settings; actual request processing may differ. Missing runtime metadata is unknown.",
   "subagent.watchOnly": "watch only",
+  "subagent.resume": "Resume",
   "subagent.from": "From {bot}",
   "subagent.wait.command": "background command: {title}",
   "subagent.wait.monitor": "Monitor: {title}",

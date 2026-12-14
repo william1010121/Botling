@@ -37,8 +37,8 @@ import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
-import { WorkerCore, WorkerLedger, workerNoteLine, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
-import { projectWorker } from "../worker-projection";
+import { resumableRun, resumeRefusal, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
@@ -614,14 +614,15 @@ export class BotWorkers {
 
   /**
    * At start: what its ledger says of its workers, before any core is up (a Codex or Antigravity core comes with its
-   * head). One it still lists at work was cut off when the app went away: it shows as interrupted.
+   * head). One it still lists at work was cut off when the app went away: it is interrupted, in the ledger too.
    */
   projectLedgerAtStart() {
-    let records: WorkerLedgerRecord[];
-    try { records = existsSync(this.workerLedgerFile) ? new WorkerLedger(this.workerLedgerFile).load() : []; }
-    catch (error) { this.log(`worker ledger: ${(error as Error).message}`); return; }
+    const ledger = ledgerAtStart(this.workerLedgerFile, this.subagents, (line) => this.log(line));
+    if (!ledger) return;
+    const { records, restored } = ledger;
     for (const record of records) {
-      this.projectWorker(record.status === "running" ? { ...record, status: "interrupted", interruptedBy: "crash", report: { ...record.report, status: "interrupted", state: "none" } } : record, true);
+      if (restored.has(record.id)) this.changedAtStart.add(record.id);
+      this.projectWorker(record, true);
     }
     // Historical worker cards left in running/starting state in old chat.json records are marked interrupted so they never spin forever.
     let orphaned = false;
@@ -697,7 +698,7 @@ export class BotWorkers {
    * The owner's follow-up or stop for one of the workers this bot hosts (any engine, through its WorkerHost). A follow-up to a
    * worker whose Codex or Antigravity head is asleep wakes that head first (the worker lives in it).
    */
-  async commandWorker(nativeId: string, action: { kind: "message"; text: string } | { kind: "stop" }): Promise<WorkerSendResult | { ok: true; how: "stopped" }> {
+  async commandWorker(nativeId: string, action: { kind: "message"; text: string; resumeRun?: number } | { kind: "stop" }): Promise<WorkerSendResult | { ok: true; how: "stopped" }> {
     const holder = this.members.find((bot) => bot.subagents.get(nativeId));
     if (!holder) return { ok: false, reason: "No such agent here." };
     let host = holder.workerHostFor(nativeId, true);
@@ -708,7 +709,16 @@ export class BotWorkers {
     }
     if (!host) return { ok: false, reason: action.kind === "stop" ? "It is not at work." : "It is not an app-managed worker this bot can reach now." };
     if (action.kind === "stop") return (await host.stopWorker(nativeId)) ? { ok: true, how: "stopped" } : { ok: false, reason: "It is not at work." };
+    // No await from here to the send.
+    const refused = action.resumeRun === undefined ? null : resumeRefusal(host.listWorkers().find((w) => w.id === nativeId), action.resumeRun);
+    if (refused) return { ok: false, reason: refused };
     return await host.sendToWorker(nativeId, action.text);
+  }
+
+  /** The run a Resume continues (null: none). */
+  resumeRunOf(id: string): number | null {
+    const record = this.workerViews.get(id);
+    return record ? resumableRun({ ...record, state: workerState(record) }) : null;
   }
 
   /** A worker another bot owns ended a run: its report goes to the registry, which hands it to the owner. */
@@ -802,7 +812,7 @@ export class BotWorkers {
     this.rowsChanged();
     // The current run's tail is in memory; earlier runs (rare) come from its file so an open view keeps them.
     const live = subagent.runs ? { runs: this.subagentHistory(subagent).runs, steps: subagent.steps } : undefined;
-    this.emit({ type: "subagent.updated", botId: this.id, subagent: subagentView(subagent, this.speaker, this.subagents, this.engine, live) });
+    this.emit({ type: "subagent.updated", botId: this.id, subagent: subagentView(subagent, this.speaker, this.subagents, this.engine, live, this.resumeRunOf(subagent.id)) });
     const top = subagent.parentID ? this.subagents.get(subagent.parentID) ?? subagent : subagent;
     if (this.turn?.steps.some((step) => step.id === top.id)) this.emitSteps(this.turn);
     if (!redrawLine) return;

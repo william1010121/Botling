@@ -216,6 +216,20 @@ describe("a worker watched in the main area: read only, with Ask <owner>", () =>
       expect(host.querySelector<HTMLButtonElement>(".wk-ask")!.disabled).toBe(true);
     } finally { await unmount(); }
   });
+  it("a worker its owner can resume is not called read only; Ask stays", async () => {
+    const { WorkerAskBar } = await import("../../src/renderer/Workers");
+    const owner = bot({ id: "botling", name: "botling" });
+    const { host, render, unmount } = await mountEl(WorkerAskBar, { owner, worker: row({ id: "w1" }), canResume: true, onAsk: vi.fn() });
+    try {
+      expect(host.querySelector(".wk-askbar")?.getAttribute("aria-label")).toBe("Worker");
+      expect(host.querySelector(".wk-ro")).toBeNull();
+      expect(host.querySelector(".wk-hint")).toBeNull();
+      expect(host.querySelector(".wk-ask")?.textContent).toBe("Ask botling");
+      await render({ owner, worker: row({ id: "w1" }), canResume: false, onAsk: vi.fn() });
+      expect(host.querySelector(".wk-askbar")?.getAttribute("aria-label")).toBe("Worker, read only");
+      expect(host.querySelector(".wk-ro")?.textContent).toBe("read only");
+    } finally { await unmount(); }
+  });
 });
 
 describe("the badge button", () => {

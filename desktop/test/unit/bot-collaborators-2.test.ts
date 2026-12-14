@@ -176,6 +176,7 @@ describe("BotViews over a ViewsHost", () => {
       routines: { routineStorePath: null },
       subagentRowBook: { subagentRows: () => [] },
       group: { appPrimary: () => null },
+      workers: { resumeRunOf: () => null },
       ...over,
     };
     return new BotViews(host, ctxWith({ options: {} }));
