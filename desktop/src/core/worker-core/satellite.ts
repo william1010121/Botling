@@ -121,7 +121,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   /** The satellite answers `busy` to a send while its worker is at work: words wait for the next run. */
   readonly steersRunning = false;
   readonly reattaches = true;
-  readonly subagentType = "satellite-worker";
+  // Listed as its engine's worker (`<engine>-worker`, the default): the projections and the registry know it.
   private core: SatelliteCoreHost | null = null;
   /** The run under way of each key this primary follows. */
   private readonly runs = new Map<string, Attached>();

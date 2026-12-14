@@ -114,7 +114,7 @@ export const isWorkerType = (type: string | null | undefined) =>
   type === "codex-worker" || type === "agy-worker" || type === "claude-worker" || type === "ccb-core:component-editor";
 
 /** The host kind of a subagent record held by a head of `engine`: a worker's own, else the head's. */
-export function workerHostKindFor(type: string | null | undefined, engine: Engine): Exclude<WorkerHostKind, "component-editor"> | null {
+export function workerHostKindFor(type: string | null | undefined, engine: Engine): Exclude<WorkerHostKind, "component-editor" | "satellite-peer"> | null {
   if (type === "claude-worker") return "claude-process";
   if (type === "codex-worker") return "codex-thread";
   if (type === "agy-worker") return "agy-acp";
