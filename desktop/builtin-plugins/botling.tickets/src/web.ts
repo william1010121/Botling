@@ -3,6 +3,7 @@ import type { Submission, Ticket } from "./store";
 import { chromeIconPaths } from "../../../plugin-sdk/icons";
 import { STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
 import { menus } from "./menu";
+import { type Place, foldMemory, placeMemory } from "./memory";
 import { reportFrame } from "./report-frame";
 import css from "./style.css";
 import tokens from "tickets-theme";
@@ -15,9 +16,7 @@ type Ccb = {
   storage?: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> };
 };
 
-/** Whether the question tree is folded: one layout for this device, like the app's own left column (`railCollapsed`). */
-const RAIL_KEY = "railCollapsed";
-/** How long the first draw waits for the stored fold, so an open tree does not flash and then fold. */
+/** How long the first draw waits for the stored fold and place, so an open tree or another ticket does not flash first. */
 const RAIL_WAIT_MS = 100;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cssClass = "", text = ""): HTMLElementTagNameMap[K] {
@@ -273,21 +272,20 @@ export function activate(ccb: Ccb) {
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: TYPES[0], judgement: current()?.state === "待審視" };
-    // The fold survives tickets, tabs, chats and restarts. A click made before the storage answers wins; a failing storage keeps it open.
-    let touched = false;
-    function fold(next: boolean) {
-      touched = true;
-      if (collapsed === next) return;
-      collapsed = next;
-      Promise.resolve().then(() => ccb.storage?.set(RAIL_KEY, next)).catch(() => { /* kept for this mount only */ });
-    }
-    const railRead = Promise.resolve().then(() => ccb.storage?.get(RAIL_KEY)).then(value => {
-      if (disposed || touched || value !== true) return;
-      collapsed = true;
-      if (loaded) draw();
-    }, () => { /* not kept: the tree starts open */ });
-    // The first draw of the list waits for that answer, at most RAIL_WAIT_MS; a later answer still folds the tree.
-    const railReady = Promise.race([railRead, new Promise<void>(done => setTimeout(done, RAIL_WAIT_MS))]);
+    // The fold and, per project, the last ticket, view, reading mode and scroll (memory.ts); a click, or any press, key, wheel or draft, before an answer wins.
+    const rails = foldMemory(ccb.storage, () => { if (!disposed) { collapsed = true; if (loaded) draw(); } });
+    const fold = (next: boolean) => { rails.fold(next, collapsed !== next); collapsed = next; };
+    const scroll = { top: 0, quote: 0 };
+    let navigated = false, saved: Place | null = null;
+    const place = placeMemory(ccb.storage, botId, () => ({ id: selected, focus, reading, top: Math.round(scroll.top), quote: Math.round(scroll.quote) }));
+    const placeRead = place.read.then(stored => {
+      saved = stored;
+      if (disposed || !loaded) return;
+      if (!navigated && !busy && !drafts.size && resume()) { draw(); restoreScroll(); void refresh(); }
+      else place.remember();
+    });
+    // The first draw of the list waits for both answers, at most RAIL_WAIT_MS; a later answer still folds the tree or opens the ticket.
+    const railReady = Promise.race([Promise.all([rails.read, placeRead]), new Promise<void>(done => setTimeout(done, RAIL_WAIT_MS))]);
 
     const shell = el("div", "tickets");
     const rail = el("nav"), controls = el("header", "bar"), list = el("div", "list"), filter = el("div", "filter");
@@ -325,13 +323,30 @@ export function activate(ccb: Ccb) {
     root.replaceChildren(el("style", "", tokens + css), shell);
 
     function choose(id: string | null, asList = false) {
+      if (loaded) navigated = true;
       menu.close();
       selected = id;
       listing = asList;
       reading = false;
       input.value = draft().text;
       status.textContent = "";
-      messages.scrollTop = question.scrollTop = 0;
+      messages.scrollTop = question.scrollTop = scroll.top = scroll.quote = 0;
+    }
+
+    /** Opens the stored place once: its ticket if it still exists, else that view's default. Returns whether one was stored. */
+    function resume() {
+      const at = saved; saved = null;
+      if (!at) return false;
+      focus = at.focus;
+      if (at.id === null || !tickets.some(ticket => ticket.id === at.id)) choose(narrow || focus ? null : visible()[0]?.id ?? null, true);
+      else { choose(at.id); reveal(); reading = at.reading; Object.assign(scroll, { top: at.top, quote: at.quote }); }
+      return true;
+    }
+
+    function restoreScroll() {
+      messages.scrollTop = scroll.top;
+      question.scrollTop = scroll.quote;
+      list.querySelector("[aria-current=true]")?.scrollIntoView?.({ block: "nearest" });
     }
 
     function reveal() {
@@ -522,8 +537,10 @@ export function activate(ccb: Ccb) {
     }
 
     function drawDetail(ticket: TicketRow) {
+      const unhidden = user.hidden && !reading; // leaving reading mode: the bubble was display:none, which drops its scroll
       user.hidden = reading;
       if (question.textContent !== ticket.text) question.textContent = ticket.text;
+      if (unhidden) question.scrollTop = scroll.quote;
       progress.replaceChildren(stateLabel(ticket.state, ticket.queued));
       if (ticket.queued) progress.append(el("span", "queued-state muted", " · " + ticket.state));
       const steps = button("", null, "steps");
@@ -626,6 +643,7 @@ export function activate(ccb: Ccb) {
       else composer.prepend(status);
       drawComposer();
       menu.render();
+      place.remember();
     }
 
     async function refresh() {
@@ -646,10 +664,12 @@ export function activate(ccb: Ccb) {
           tickets = next;
           capacity = workers;
           if (selected && !current()) choose(null, true);
-          if (!loaded && !narrow && !focus && !drafts.has(null) && !busy && !selected) choose(visible()[0]?.id ?? null, true);
+          const resumed = !loaded && !drafts.has(null) && !busy && !selected && resume();
+          if (!loaded && !resumed && !narrow && !focus && !drafts.has(null) && !busy && !selected) choose(visible()[0]?.id ?? null, true);
           if (!loaded) loading.remove();
           loaded = true;
           draw();
+          if (resumed) restoreScroll();
         }
         const ticket = current();
         if (!ticket?.reportPath) return;
@@ -741,6 +761,10 @@ export function activate(ccb: Ccb) {
       });
     }
 
+    for (const type of ["pointerdown", "keydown", "wheel"]) shell.addEventListener(type, () => { if (loaded) navigated = true; }, true);
+    // Only a scroll the user makes moves the kept offsets: a hidden or redrawn panel reads 0 and must not store that.
+    messages.onscroll = () => { scroll.top = messages.scrollTop; place.remember(); };
+    question.onscroll = () => { scroll.quote = question.scrollTop; place.remember(); };
     input.oninput = () => { drafts.set(selected, { ...draft(), text: input.value }); resizeInput(); };
     input.onkeydown = event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -765,6 +789,7 @@ export function activate(ccb: Ccb) {
     void refresh();
     const timer = window.setInterval(() => { if (!document.hidden && !refreshing) void refresh(); }, 2500);
     return () => {
+      place.close();
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener("resize", resize);
