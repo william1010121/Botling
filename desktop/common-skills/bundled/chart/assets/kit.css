@@ -81,7 +81,7 @@ body { line-height: 1.5; }
 .bt-grid-3 { --bt-min: 180px; --bt-cols: 3; }
 .bt-grid > * { margin: 0; min-width: 0; }
 
-/* Numbered circle. Solid series colour with white digits. */
+/* Numbered circle. Solid series colour; digits in --bg so they stay readable in both themes. */
 .bt-n {
   display: inline-grid;
   flex: none;
@@ -92,7 +92,7 @@ body { line-height: 1.5; }
   padding: 0 5px;
   border-radius: 999px;
   background: var(--series, var(--c1));
-  color: white;
+  color: var(--bg);
   font: 700 13px/1 var(--font);
   font-variant-numeric: tabular-nums;
   vertical-align: 1px;
@@ -163,7 +163,7 @@ body { line-height: 1.5; }
   height: 22px;
   border-radius: 999px;
   background: var(--series, var(--c1));
-  color: white;
+  color: var(--bg);
   font: 700 13px/1 var(--font);
   font-variant-numeric: tabular-nums;
   align-self: start;
