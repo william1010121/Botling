@@ -235,6 +235,10 @@ export class BotHead {
   get canRenderHtml(): boolean { return this.htmlBlocked === null; }
 
   private planningHead?: AgentHead;
+  /** Review R13: the head whose app_handoff has `host` (and so may be told the places, routed-tools.ts). */
+  private hostHead?: AgentHead;
+  /** Whether the head running now was given app_handoff's `host` (CS-18: app_list_models lists places only then). */
+  get offersHost(): boolean { return !!this.head && this.head === this.hostHead; }
   private retiringTabHead?: AgentHead;
 
   hasChangedTabTools(): boolean {
@@ -384,8 +388,11 @@ export class BotHead {
       const workers = !config.harmless && this.claudeWorkersOn() ? this.ensureClaudeWorkers() : null;
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
-      // R13: `host` and app_list_models' places only while this head may name one (a planning turn has no app_handoff).
-      const satellites = !workflowPlanning && Satellites.handoffOn(this.engine, this.options);
+      // R13: `host` and app_list_models' places only while this head may name one (a planning turn has no app_handoff),
+      // and only when its worker core has the satellite adapter (made with the switch on). CS-19 shortcut: fixed for this
+      // head's life (a switch toggle restarts no head): turned on later, it shows once this bot's worker core and head
+      // start with it on (botlingd's next start, R12-wire); turned off, a `host` this head still offers is refused.
+      const satellites = !workflowPlanning && !!workers && Satellites.handoffOn(this.engine, this.options) && Satellites.takesHost(workers.core);
       const tools = workflow || projectWorkflow || satellites ? appTools("claude", { workflow, workflowPlanning, projectWorkflow, ...(satellites ? { satellites } : {}) })
         : CLAUDE_APP_TOOLS;
       const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name) || isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
@@ -405,6 +412,7 @@ export class BotHead {
           : isBotTool(name) ? this.botTool(head, name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),
       });
       this.harmlessHead = config.harmless ? head : undefined;
+      this.hostHead = satellites ? head : undefined; // its app_handoff has `host` (`satellites` needs `workers`, so not harmless)
       if (fork) recordWorkflowFork(head, fork);
     }
     this.planningHead = workflowPlanning ? head : undefined;

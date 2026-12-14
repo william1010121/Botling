@@ -86,7 +86,7 @@ const PARAMS = {
   }),
   // R13: every sentence is a guard (CS-20): where it runs, what it cannot see, where the chat and report stay, no
   // further handoff, only listed places. Only rendered with `satellites` (CS-18).
-  host: () => ({ type: "string", maxLength: 200, description: HOST_DESCRIPTION }),
+  host: (options) => ({ type: "string", maxLength: 200, description: hostDescription(options.provider ?? "claude") }),
   task_id: () => text,
   message: () => text,
   run: () => run,
@@ -173,12 +173,19 @@ const htmlRenderForm: ToolForm = {
   params: ["requestId", "html", "file", "title", "height"], required: ["requestId", "title"],
 };
 
-/** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`). */
+/** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`), the part every form shares. */
 export const HOST_DESCRIPTION = "Optional: start this worker on another machine instead of here. " +
   "Give exactly one place app_list_models lists under places now, as \"<machine>/<folder>\"; any other value is refused and nothing starts. " +
   "The worker runs in that folder on that machine and cannot see this machine's files. " +
   "This chat stays here: its report comes back to you here, like a local worker's. " +
-  "It cannot start workers of its own. Not with isolated_git, role, subagent_type or artifact. Omit host to run the worker here.";
+  "It cannot start workers of its own.";
+/** Review R13 (CS-18): each form names only its own parameters a host refuses (R12 NOT_WITH_HOST). */
+const HOST_NOT_WITH: Record<AppToolProvider, string> = {
+  claude: " Not with subagent_type or artifact.", codex: " Not with isolated_git or role.", agy: "",
+};
+/** R13: app_handoff's `host` description in one provider's form. */
+export const hostDescription = (provider: AppToolProvider): string =>
+  `${HOST_DESCRIPTION}${HOST_NOT_WITH[provider]} Omit host to run the worker here.`;
 /** R13: the sentence app_list_models' description gains with `AppToolOptions.satellites`. */
 export const PLACES_DESCRIPTION = "Its result also lists places: the folders on other machines app_handoff's host may name now " +
   "(place, the folder's path there, and the engines it runs); only those are accepted.";

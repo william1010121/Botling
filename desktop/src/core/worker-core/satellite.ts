@@ -101,22 +101,35 @@ export function satelliteWorkersHost(
 }
 
 /**
+ * R13 · Whether this bot's head may name a `host` now (design P phase 1): a Claude coordinator (read as its capability
+ * row: workers in their own process, ClaudeWorkers; no engine name), botlingd gives a source, and the switch is on. The
+ * adapter follows it when the core is made; the head's `host` parameter and `places` also need that core to have the
+ * adapter (`satelliteCoreTakesHost`). The Codex and agy heads have no satellite adapter yet, so neither gets either
+ * (CS-18).
+ */
+export function satelliteHandoffOn(
+  coordinator: Engine, options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean },
+): boolean {
+  return ENGINE_CAPABILITIES[coordinator].workersRunIn === "own-process" && !!options.satelliteWorkers && options.satellitesEnabled?.() === true;
+}
+
+/** Review R13: the worker cores a satellite adapter was bound to (a core made while the switch was off has none). */
+const HOST_CORES = new WeakSet<object>();
+/**
+ * Review R13 (CS-18): whether `host` can reach a satellite adapter on this core. The switch read when the core was
+ * made decides it for that core's life (R12-wire's CS-19 shortcut: a switch turned on later takes workers from the next
+ * start), so a head started after that must not offer `host` its core would refuse.
+ */
+export function satelliteCoreTakesHost(core: object | null | undefined): boolean {
+  return !!core && HOST_CORES.has(core);
+}
+
+/**
  * R12-wire (design P phase 1, bot/workers.ts): a Claude bot's satellite adapter, made only while the switch is on and
  * botlingd gives a source (else none: `host` is refused before anything is recorded, core.ts `route`). `bind` follows
  * the satellites' entries BEFORE the interrupted runs are taken up again (none is read while no adapter follows it,
  * CS-13); the core's close stops following.
  */
-/**
- * R13 · Whether this bot's head may name a `host` now (design P phase 1): a Claude coordinator, botlingd gives a
- * source, and the switch is on. The `host` parameter, `places` in app_list_models and the adapter all follow it; the
- * Codex and agy heads have no satellite adapter yet, so none of them gets either (CS-18).
- */
-export function satelliteHandoffOn(
-  coordinator: Engine, options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean },
-): boolean {
-  return coordinator === "claude" && !!options.satelliteWorkers && options.satellitesEnabled?.() === true;
-}
-
 export function satelliteAdapterFor(
   coordinator: Engine,
   bot: {
@@ -132,7 +145,7 @@ export function satelliteAdapterFor(
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
   }));
-  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); } };
+  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); HOST_CORES.add(core); } };
 }
 
 /**
@@ -522,4 +535,6 @@ export function satellitePlaces(
 }
 
 /** R12-wire: what bot/workers.ts takes from here (one name on its import line). */
-export const Satellites = { adapterFor: satelliteAdapterFor, live: liveRecord, handoffOn: satelliteHandoffOn, places: satellitePlaces } as const;
+export const Satellites = {
+  adapterFor: satelliteAdapterFor, live: liveRecord, handoffOn: satelliteHandoffOn, takesHost: satelliteCoreTakesHost, places: satellitePlaces,
+} as const;

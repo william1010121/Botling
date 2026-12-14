@@ -527,28 +527,38 @@ as a `host` only for what it declares, and only the folders it lists.
 T3 Code had two tools for "do this on the other machine" (delegate a task, move the thread), and models picked the wrong one.
 Botling adds **no new tool** **(design)**:
 
-- One optional parameter, `host`, on the existing `app_handoff` in all three forms (`desktop/src/core/app-tools/registry.ts`).
+- One optional parameter, `host`, on the existing `app_handoff` (`desktop/src/core/app-tools/registry.ts`). **Phase 1
+  (R13): only a Claude head gets it** (`worker-core/satellite.ts` `satelliteHandoffOn`, read from the capability row):
+  the Codex and Antigravity forms carry the parameter in the table, but their heads are never given the `satellites`
+  option, since they have no satellite adapter yet (CS-18), and a switch toggle must not restart their threads. Giving
+  them `host` is phase 2.
   Its value is a **place**: `<satellite name>/<folder label>`, e.g. `buildbox/api` (both parts match
   `^[A-Za-z0-9_-]{1,64}$`). Omitted means "here", today's behavior.
 - **The parameter depends on the experimental switch only**, not on how many satellites exist. Its description is
-  conditional (CS-18): "only a place that `app_list_models` lists under `places`; omit it when none is listed". Turning
-  the switch on or off changes the tool inventory once (a new Codex / Antigravity thread, `toolInventoryKeepsSession`
-  is false for both), which is accepted for an experimental switch; adding, removing or renaming a satellite or folder
-  changes nothing in any head's tools or prompt.
+  conditional (CS-18): "exactly one place `app_list_models` lists under `places` now". A Claude head gets it when it
+  starts with the switch on and its worker core has the satellite adapter (`Satellites.takesHost`; the core is made with
+  the switch read once, R12-wire). **CS-19 shortcut:** a switch toggle restarts no head. Turned on later, `host`
+  appears once this bot's worker core and head start with it on (botlingd's next start); turned off, a head that still
+  offers `host` has every such handoff refused ("Workers on other machines are turned off"). Adding, removing or
+  renaming a satellite or folder changes nothing in any head's tools or prompt (no prompt hash, no Codex stamp change).
 - **The places live in the result of `app_list_models`** (a coordinator query tool all three forms already have), as
-  `places: [{ place, path, engines }]` while the switch is on, with each satellite's live state and the engines it
-  declares. They are **not** in the delegation prompt: a head restarts its session when its prompt hash changes
+  `places: [{ place, path, engines }]` (at most 64; `path` one clean line of at most 300 characters) while the head
+  that asks was given `host` and the switch is still on: each folder a set-up, live satellite offers now, listed only
+  when `place()` takes that very name for that very folder (`SatelliteWorkersBridge.places`, the same source), with the
+  engines it declares. A planning turn, or a head started without `host`, gets no `places` key. They are **not** in the delegation prompt: a head restarts its session when its prompt hash changes
   (`desktop/src/core/bot/head.ts`, `promptHash`; `desktop/src/core/prompts/delegation.ts` says one changed character
   gives every bot a new session), so a places list there would reset every head whenever a satellite came, went or
   went offline. With the switch off the `places` field is absent and no sentence mentions it.
 - The description says only what limits the choice (CS-20): the worker runs on that machine in that folder; it cannot see
   this machine's files; this chat and its head stay here; the worker cannot hand off to another machine. There is no
   "move this chat" wording anywhere.
-- An unknown or stale place is refused with the list of valid places in the error; nothing is recorded. The switch is
+- An unknown or stale place is refused with the reason (no such machine, not set up, not connected, no such folder);
+  nothing is recorded. The valid places are what `app_list_models` lists now (the error does not repeat the list). The switch is
   checked again where the start is sent (CS-02): turned off in between, the handoff is refused. Turning the switch
   off refuses new `host` handoffs and every satellite command except remove; links stay up until the running satellite
   workers have reported.
-- The receipt and `<app_task_result>` carry `host` so the head can tell local and satellite workers apart.
+- The receipt and `<app_task_result>` carry `host` so the head can tell local and satellite workers apart. The receipt
+  names it `<machine>/<folder>` again from the model's words (each part trimmed, one clean line, at most 200).
 - Workers never get `host`: a worker's `app_handoff` (where a worker has one) and every satellite worker's tool inventory
   omit it, and the primary refuses `host` from any caller that is not a head (no chaining).
 - Satellite workers get no `app_browser_*` tools: the browser is on the Mac and a satellite must not drive it. Their

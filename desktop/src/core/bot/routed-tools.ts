@@ -7,7 +7,9 @@ import { Satellites } from "../worker-core/satellite";
 
 export class RoutedWorkerTools {
   private readonly advertisedModels = new Map<Engine, Set<string>>();
-  constructor(private readonly host: Readonly<Pick<Bot, "owner" | "turn" | "options" | "shuttingDown" | "engine">>) {}
+  constructor(private readonly host: Readonly<Pick<Bot, "owner" | "turn" | "options" | "shuttingDown" | "engine">> & {
+    readonly headRun: { readonly offersHost: boolean };
+  }) {}
 
   advertised(engine: Engine, id: string): boolean {
     return this.advertisedModels.get(engine)?.has(id) === true;
@@ -32,8 +34,9 @@ export class RoutedWorkerTools {
       throw new Error(`${engine} model discovery (${result.status}): ${result.message}`);
     }
     this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
-    // R13: read after the await (CS-02), so the list is what `host` would accept now; no key while it may name none.
-    const listed = Satellites.places(this.host.engine, this.host.options);
+    // R13: read after the await (CS-02), so the list is what `host` would accept now; no key while it may name none, nor
+    // for a head whose app_handoff has no `host` (a planning turn, one started before the switch was on: CS-18).
+    const listed = this.host.headRun.offersHost ? Satellites.places(this.host.engine, this.host.options) : undefined;
     return { engine, ...(workerDefault ? { workerDefault: workerDefault(engine) } : {}), ...result, ...(listed ? { places: listed } : {}) };
   }
 

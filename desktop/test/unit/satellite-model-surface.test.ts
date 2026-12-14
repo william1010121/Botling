@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Bot } from "../../src/core/bot";
 import { RoutedWorkerTools } from "../../src/core/bot/routed-tools";
-import { appTools, HOST_DESCRIPTION, PLACES_DESCRIPTION, workerAppTools, type AppToolProvider, type McpTool } from "../../src/core/app-tools/registry";
+import { appTools, HOST_DESCRIPTION, hostDescription, PLACES_DESCRIPTION, workerAppTools, type AppToolProvider, type McpTool } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS, CLAUDE_WORKER_TOOLS } from "../../src/core/agent/claude-worker-launch";
 import { MANAGED_TOOL_SIGNATURE, MANAGED_TOOLS, managedSignature } from "../../src/core/agent/codex-types";
 import { AGY_APP_TOOLS } from "../../src/core/agent/agy-mcp";
@@ -85,12 +85,21 @@ describe("CS-18: host and places reach only a head that may name a host", () => 
   it("on: the head's app_handoff has host (the guard description) and app_list_models the places sentence; off again, both go", () => {
     for (const provider of PROVIDERS) {
       const tools = appTools(provider, { satellites: true });
-      expect(handoff(tools)!.inputSchema.properties).toMatchObject({ host: { type: "string", maxLength: 200, description: HOST_DESCRIPTION } });
+      expect(handoff(tools)!.inputSchema.properties).toMatchObject({ host: { type: "string", maxLength: 200, description: hostDescription(provider) } });
       expect(listModels(tools)!.description.endsWith(` ${PLACES_DESCRIPTION}`)).toBe(true);
       // Nothing else changes: with host dropped, the tool is the switch-off one byte for byte.
       const off = appTools(provider);
       const { host: _host, ...rest } = handoff(tools)!.inputSchema.properties as Record<string, unknown>;
       expect(rest).toEqual(handoff(off)!.inputSchema.properties);
+    }
+  });
+
+  it("review R13: each form's host description names only parameters that form has (CS-18)", () => {
+    const refused = ["isolated_git", "role", "subagent_type", "artifact"]; // R12 NOT_WITH_HOST
+    for (const provider of PROVIDERS) {
+      const properties = handoff(appTools(provider, { satellites: true }))!.inputSchema.properties as Record<string, unknown>;
+      const description = hostDescription(provider);
+      for (const name of refused) expect(description.includes(name), `${provider} ${name}`).toBe(Object.hasOwn(properties, name));
     }
   });
 
@@ -124,6 +133,31 @@ describe("CS-18: host and places reach only a head that may name a host", () => 
     expect(satelliteAdapterFor("claude", { ...bot, options: on }).adapters).toHaveLength(1);
     expect(satelliteAdapterFor("codex", { ...bot, options: on }).adapters).toHaveLength(0);
     expect(satelliteAdapterFor("claude", { ...bot, options: { ...on, satellitesEnabled: () => false } }).adapters).toHaveLength(0);
+  });
+
+  it("review R13: takesHost only for a core a satellite adapter was bound to (one made with the switch off has none)", () => {
+    const { bridge } = bridged();
+    let switchOn = false;
+    const options = { satelliteWorkers: bridge as SatelliteWorkersSource, satellitesEnabled: () => switchOn };
+    const bot = { id: "b", profile: { name: "B" }, log: () => undefined, options };
+    const coreOf = () => {
+      const made = satelliteAdapterFor("claude", bot);
+      // Off: no adapter, so a stand-in core (bind does nothing); on: the adapter binds to a real core.
+      if (!made.adapters.length) { const core = { all: () => [] }; made.bind(core as never); return core; }
+      const core = new WorkerCore({
+        store: new MemoryStore(), port: new FakePort(), sink: { item: () => undefined }, adapters: [...made.adapters],
+        ownerSessionId: () => "coord", log: () => undefined,
+      });
+      made.bind(core);
+      return core;
+    };
+    const madeOff = coreOf();
+    switchOn = true;
+    // The switch is on now, but the core made while it was off has no adapter: its head gets no host.
+    expect(Satellites.handoffOn("claude", options)).toBe(true);
+    expect(Satellites.takesHost(madeOff)).toBe(false);
+    expect(Satellites.takesHost(coreOf())).toBe(true);
+    expect(Satellites.takesHost(null)).toBe(false);
   });
 });
 
@@ -185,9 +219,9 @@ describe("places: what place() accepts now, from the same source", () => {
 });
 
 describe("app_list_models result", () => {
-  const routed = (engine: "claude" | "codex", options: Record<string, unknown>) => {
+  const routed = (engine: "claude" | "codex", options: Record<string, unknown>, offersHost = true) => {
     const host = {
-      owner: { profile: {} }, turn: { plugin: false }, shuttingDown: false, engine,
+      owner: { profile: {} }, turn: { plugin: false }, shuttingDown: false, engine, headRun: { offersHost },
       options: { ...options, engineModels: async () => ({ status: "ready", models: [{ id: "m1" }] }) },
     };
     return new RoutedWorkerTools(host as never);
@@ -202,6 +236,8 @@ describe("app_list_models result", () => {
     expect(await routed("claude", { ...on, satellitesEnabled: () => false }).models({ engine: "claude" }, "coordinator")).not.toHaveProperty("places");
     expect(await routed("codex", on).models({ engine: "claude" }, "coordinator")).not.toHaveProperty("places");
     expect(await routed("claude", {}).models({ engine: "claude" }, "coordinator")).not.toHaveProperty("places");
+    // Review R13 (CS-18): a head whose app_handoff has no host (a planning turn, one started before the switch) gets none.
+    expect(await routed("claude", on, false).models({ engine: "claude" }, "coordinator")).not.toHaveProperty("places");
   });
 });
 
@@ -231,6 +267,22 @@ describe("the receipt names the place", () => {
     const route = core.route({ instructions: "Build it.", host: "box/repo", [HEAD_HANDOFF]: true });
     const receipt = await core.handoff(route.kind, route.args);
     expect(receipt).toMatchObject({ accepted: true, host: "box/repo" });
+  });
+
+  it("review R13: the receipt names the place as <machine>/<folder>, one clean line, whatever spacing the model used", async () => {
+    const { parts, bridge } = bridged();
+    parts.add("s1", "box", [{ id: "f1", label: "repo", path: "/srv/repo" }]);
+    const made = satelliteAdapterFor("claude", {
+      id: "b", profile: { name: "B" }, log: () => undefined,
+      options: { satelliteWorkers: bridge, satellitesEnabled: () => true, launch: () => ({}) },
+    });
+    const core = new WorkerCore({
+      store: new MemoryStore(), port: new FakePort(), sink: { item: () => undefined }, adapters: [...made.adapters],
+      ownerSessionId: () => "coord", log: () => undefined, now: () => 1000, newId: () => "00000000-0000-4000-8000-000000000002",
+    });
+    made.bind(core);
+    const route = core.route({ instructions: "Build it.", host: `box \t${" ".repeat(300)}/\t repo`, [HEAD_HANDOFF]: true });
+    expect(await core.handoff(route.kind, route.args)).toMatchObject({ accepted: true, host: "box/repo" });
   });
 });
 
@@ -289,18 +341,18 @@ describe("adding, removing or renaming a satellite or folder changes no prompt h
 
 describe("CS-20: every sentence of the host description is a guard", () => {
   it("names where it runs, what it cannot see, where the chat and report stay, no further handoff, only listed places", () => {
-    const sentences = HOST_DESCRIPTION.split(/(?<=\.) /);
+    const sentences = PROVIDERS.flatMap((provider) => hostDescription(provider).split(/(?<=\.) /));
     const guards = [
       /another machine instead of here/, // where it runs (opt-in; default here)
       /exactly one place app_list_models lists.*refused and nothing starts/, // only listed places
       /runs in that folder on that machine and cannot see this machine's files/, // where it runs, what it cannot see
       /This chat stays here: its report comes back to you here/, // the chat stays here
       /cannot start workers of its own/, // no further handoff
-      /Not with isolated_git, role, subagent_type or artifact/, // what it never goes with (R12 NOT_WITH_HOST)
+      /^Not with (subagent_type or artifact|isolated_git or role)\.$/, // what it never goes with (R12 NOT_WITH_HOST, this form's own)
       /Omit host to run the worker here/, // the default
     ];
     for (const sentence of sentences) expect(guards.some((g) => g.test(sentence)), sentence).toBe(true);
-    for (const guard of guards) expect(guard.test(HOST_DESCRIPTION), String(guard)).toBe(true);
+    for (const guard of guards) expect(sentences.some((sentence) => guard.test(sentence)), String(guard)).toBe(true);
     expect(HOST_DESCRIPTION).not.toMatch(/\bmov(e|es|ed|ing)\b/i);
     expect(PLACES_DESCRIPTION).not.toMatch(/\bmov(e|es|ed|ing)\b/i);
     expect(PLACES_DESCRIPTION).toMatch(/only those are accepted/);
