@@ -18,6 +18,7 @@ import type { InstallHost } from "./install";
 import { listHostAliases } from "./ssh-hosts";
 import { SshTransport } from "./ssh";
 import { SatelliteSupervisors, SshSupervisor, systemClock, type SupervisedTransport, type SupervisorClock, type SupervisorOptions, type SupervisorState } from "./supervisor";
+import { linkMethodsOf } from "./workers-source";
 
 export * from "./registry";
 export { QUEUE_MAX, READ_TIMEOUT_MS, SatelliteContentRelay, type ContentReadCommand, type ReadLink } from "./content-relay";
@@ -258,6 +259,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       }
       return inner.released ? inner.released() : true;
     },
+    // R12-wire (review): the link's forward, token read and $HOME probe go over the same master (workers-source.ts).
+    ...linkMethodsOf(inner),
   });
   /**
    * Ends a satellite's link and supervisor. A master whose group is not confirmed gone is stopped again, STOP_RETRIES

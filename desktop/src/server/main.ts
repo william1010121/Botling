@@ -85,7 +85,6 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
     fail(`did not start: ${(error as Error)?.stack ?? String(error)}`);
     return;
   }
-  out(`ready ${daemon.paths.socket}`);
   let stopping = false;
   const stop = (code: number) => {
     if (stopping) return;
@@ -100,6 +99,9 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   process.on("SIGTERM", () => stop(0));
   process.on("SIGINT", () => stop(0));
   process.on("SIGHUP", () => stop(0));
+  // "ready" only once SIGTERM is handled: a stop sent the moment it is read (scripts/measure-startup.mjs) otherwise
+  // finds no handler and the default action ends the process unclean (startup-budget, run 20261215-055432).
+  out(`ready ${daemon.paths.socket}`);
   stopOnSystemQuit(options.onSystemQuit, daemon, stop);
   wakeOnSystemResume(options.onSystemResume, daemon, () => stopping);
   process.on("uncaughtException", (error) => {

@@ -85,7 +85,7 @@ export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot"
    */
   places?(): SatellitePlaceView[];
   /** The adapter takes the satellites' `peer:` entries, relinks and removals from now on; the answer stops that. */
-  follow(adapter: SatelliteWorkerAdapter): () => void;
+  follow(adapter: SatelliteWorkerAdapter, core: Pick<SatelliteCoreHost, "all">): () => void;
 }
 
 /** One bot's host: the shared source plus that bot's own parts (bot/workers.ts `satelliteAdapter`). */
@@ -145,17 +145,18 @@ export function satelliteAdapterFor(
   const options = bot.options;
   const source = options.satelliteWorkers;
   const enabled = () => options.satellitesEnabled?.() === true;
+  // Phase 1: Claude heads only (satelliteHandoffOn reads the capability row: workers in their own process, no engine name).
   if (!satelliteHandoffOn(coordinator, options) || !source) return { adapters: [], bind: () => undefined };
   const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
   }));
-  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); HOST_CORES.add(core); } };
+  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter, core); adapter.bind(core); HOST_CORES.add(core); } };
 }
 
 /**
  * R12-wire: a satellite run is taken up again at load (`bind` → reattach), so its live record, not the view projected
- * before its core was up, says whether a restart left it interrupted (bot/workers.ts `restartedWorkers`).
+ * before its core was up, says whether a restart left it interrupted (bot/restart.ts `restartedWorkers`).
  */
 export function liveRecord(record: WorkerLedgerRecord, host: { core: { get(id: string): WorkerLedgerRecord | undefined } } | null): WorkerLedgerRecord {
   return record.adapter === SATELLITE_ADAPTER ? host?.core.get(record.id) ?? record : record;

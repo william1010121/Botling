@@ -15,8 +15,13 @@ import { peerRunKey, liveRecord, satelliteAdapterFor } from "../../src/core/work
 import { satelliteCommands, type SatelliteCommands } from "../../src/server/satellites";
 import { NO_OFFERS, PeerLinkError, type PeerLink, type PeerLinkStatus } from "../../src/server/satellites/link";
 import type { Satellite } from "../../src/server/satellites/registry";
-import { parseHome, remotePathsOf, SatelliteWorkersBridge, type SatelliteWorkersParts } from "../../src/server/satellites/workers-source";
+import { linkTransportOf, parseHome, remotePathsOf, SatelliteWorkersBridge, supervisorConnector, type SatelliteWorkersParts } from "../../src/server/satellites/workers-source";
+import { sh, type MasterState } from "../../src/server/satellites/ssh";
+import type { SshSupervisor, SupervisedTransport } from "../../src/server/satellites/supervisor";
+import { restartedWorkers } from "../../src/core/bot/restart";
+import { workerReportText } from "../../src/core/worker-core/report";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
+import type { Command } from "../../src/contract";
 
 const SERVER = "srv-primary";
 const BOT = "bot_main";
@@ -63,19 +68,19 @@ class FakeSatellites implements SatelliteWorkersParts {
     get: (id: string) => (this.satellite?.id === id && this.satellite.state !== "gone" ? this.link : undefined),
   };
   readonly setupRuns = { handoffRefusal: (_id: string) => this.setup };
-  private readonly link = {
+  private readonly link: Pick<PeerLink, "status" | "request"> = {
     status: (): PeerLinkStatus => ({
       satelliteId: SAT,
       state: this.linkState === "live" ? { kind: "live", since: 1 } : { kind: "waiting", until: 2, error: "down" },
       linkedAt: 1, bundle: "b",
       offers: { ...NO_OFFERS, folders: [{ id: "f1", label: "repo", path: "/srv/repo" }], engines: ["claude"] },
     }),
-    request: <T>(cmd: unknown): Promise<T> => {
+    request: <T>(cmd: Command): Promise<T> => {
       this.sent.push(cmd as Record<string, any>);
       const answer = this.auto(cmd as Record<string, any>);
       return answer === undefined ? new Promise<T>(() => undefined) : Promise.resolve(answer as T);
     },
-  } as unknown as Pick<PeerLink, "status" | "request">;
+  };
   of(type: string) { return this.sent.filter((cmd) => cmd.type === type); }
 }
 
@@ -228,10 +233,14 @@ describe("restart between pending and the reply (CS-11)", () => {
     after.bridge.routing.apply(null as never, SAT, [entry("peer.report", { key, worker: "w1", run: 1, outcome: "done", text: "Done after the restart." })]);
     await vi.waitFor(() => expect(after.port.delivered).toHaveLength(1));
     expect(after.local.started).toBe(0);
-    // The restart hint (bot/workers.ts restartedWorkers) reads the live record: a reattached run is not "interrupted".
+    // The restart hint (bot/restart.ts restartedWorkers) reads the live record: a reattached run is not "interrupted".
     const projectedAtStart = { ...store.get(task_id), status: "interrupted" as const };
     expect(liveRecord(projectedAtStart, { core: after.core }).status).not.toBe("interrupted");
     expect(liveRecord(projectedAtStart, null).status).toBe("interrupted");
+    // Review: the hint itself (moved to bot/restart.ts) reads that live record.
+    const cut = { ...projectedAtStart, interruptedBy: "restart" as const, endedAt: 5 };
+    expect(restartedWorkers([cut], { core: after.core }, { restartedAt: 1 } as never)).toHaveLength(0);
+    expect(restartedWorkers([cut], null, { restartedAt: 1 } as never)).toHaveLength(1);
   });
 });
 
@@ -306,5 +315,115 @@ describe("R08's fixed layout for the link", () => {
     expect(parseHome("nothing\n")).toBeNull();
     expect(remotePathsOf("/home/u")).toEqual({ socket: "/home/u/.botling/botlingd.sock", token: "/home/u/.botling/peer.token" });
     expect(remotePathsOf("/")).toEqual({ socket: "/.botling/botlingd.sock", token: "/.botling/peer.token" });
+  });
+});
+
+describe("review: guards of the bridge and the link's connector", () => {
+  it("a corrupt registry row reads offline and is never offered as a place", () => {
+    const t = wired();
+    t.parts.satellite = { ...t.parts.satellite!, corrupt: true };
+    expect(t.bridge.state(SAT)).toBe("offline");
+    expect(t.bridge.place("box/repo")).toEqual({ error: expect.stringMatching(/No machine named "box"/) });
+  });
+
+  it("before open() a relink asks nothing; open() checks the links already live by key", async () => {
+    const t = wired({ open: false });
+    t.parts.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true }
+      : cmd.type === "peer.worker.status" ? { items: cmd.keys.map((k: string) => ({ key: k, worker: "w1", run: 1, state: "running" })) } : undefined);
+    await headHandoff(t.core, { instructions: "x", host: "box/repo" });
+    await vi.waitFor(() => expect(t.store.records[0]?.engineData.satellite).toMatchObject({ created: true }));
+    // The adapter's status request goes out synchronously when it reconciles: none may go before open().
+    t.bridge.routing.reconcile(SAT, "linked");
+    expect(t.parts.of("peer.worker.status")).toHaveLength(0);
+    t.bridge.open();
+    await vi.waitFor(() => expect(t.parts.of("peer.worker.status")).toHaveLength(1));
+  });
+
+  it("<app_task_result> host is one escaped attribute", () => {
+    const text = workerReportText({ id: "t", run: 1, engine: "claude", status: "done", report: "r", host: 'box/a"b<c&' }, "");
+    expect(text).toContain('host="box/a&quot;b&lt;c&amp;"');
+  });
+
+  it("the connector: a transport that cannot forward, a master not up, or $HOME not read refuse (offline)", async () => {
+    const execs: string[] = [];
+    const ssh = (code: number, stdout: string) => ({
+      forward: async () => "/local.sock", cancelForward: async () => undefined, readSecret: async () => "token",
+      exec: async () => { execs.push("exec"); return { code, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) }; },
+    });
+    const sup = (kind: string, transport: unknown) => ({ state: { kind }, transport }) as never;
+    await expect(supervisorConnector(sup("live", {}))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/cannot forward/) });
+    await expect(supervisorConnector(sup("waiting", ssh(0, "home=/home/u\n")))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/master is not up/) });
+    expect(execs).toHaveLength(0);
+    await expect(supervisorConnector(sup("live", ssh(1, "home=/home/u\n")))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/HOME could not be read/) });
+    await expect(supervisorConnector(sup("live", ssh(0, "home=/a/../b\n")))()).rejects.toMatchObject({ kind: "offline", message: expect.stringMatching(/HOME could not be read/) });
+  });
+});
+
+/** A supervised transport with the link methods (as R03's SshTransport), recording what reaches it. */
+class LinkFakeTransport implements SupervisedTransport {
+  masterState: MasterState = "none";
+  calls: string[] = [];
+  constructor(readonly alias: string) {}
+  async resolve() { return new Map([["identityagent", ["/nonexistent/agent.sock"]]]); }
+  async startMaster() { this.masterState = "live"; }
+  async check() { return this.masterState === "live"; }
+  async stop() { this.masterState = "none"; return true; }
+  async forward(socket: string) { this.calls.push(`forward ${socket}`); return "/local.sock"; }
+  async cancelForward(socket: string) { this.calls.push(`cancelForward ${socket}`); }
+  async readSecret(path: string) { this.calls.push(`readSecret ${path}`); return "token"; }
+  async exec() { this.calls.push("exec"); return { code: 0, stdout: Buffer.from("home=/home/u\n"), stderr: Buffer.alloc(0) }; }
+}
+
+describe("review: the link over satelliteCommands' guarded transport", () => {
+  it("the wrapped transport still forwards, reads the token and runs the $HOME probe (instanceof SshTransport never held)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "botling-sat-guarded-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ experimentalSatellites: true }));
+    const store = await openServerStore(dir, { compaction: false });
+    stores.push(store);
+    const reader = store.openReader();
+    readers.push(reader);
+    const inner = new LinkFakeTransport("box");
+    const supervisors: SshSupervisor[] = [];
+    const idle = {
+      watch: () => () => undefined, start: () => undefined, stop: async () => undefined, nudge: () => undefined, retry: async () => undefined,
+      status: (): PeerLinkStatus => ({ satelliteId: "x", state: { kind: "off" }, linkedAt: null, bundle: null, offers: NO_OFFERS }),
+    };
+    const own = satelliteCommands({
+      dataDir: dir, store, reader: () => reader, log: () => undefined,
+      transport: () => inner,
+      peerLink: (_satellite, supervisor) => { supervisors.push(supervisor); return idle as never; },
+      supervisor: { aliasInConfig: () => true, random: () => 0.5 },
+    });
+    opened.push(own);
+    await own.run({ type: "satellites.add", alias: "box" });
+    await own.reconcile();
+    expect(supervisors).toHaveLength(1);
+    const wrapped = supervisors[0]!.transport;
+    expect(wrapped).not.toBe(inner);
+    const link = linkTransportOf(wrapped);
+    expect(link).not.toBeNull();
+    await link!.forward("/r/botlingd.sock");
+    await link!.cancelForward("/r/botlingd.sock");
+    await link!.readSecret("/r/peer.token");
+    await link!.exec(sh`true`);
+    expect(inner.calls).toEqual(["forward /r/botlingd.sock", "cancelForward /r/botlingd.sock", "readSecret /r/peer.token", "exec"]);
+  });
+});
+
+describe("review: ledgerRows for R-ship's upgrade restart (workersRunningSeam)", () => {
+  it("unknown before open(); counts the bots' open runs on that satellite only; a finished run no longer counts", async () => {
+    const t = wired({ open: false });
+    expect(t.bridge.ledgerRows(SAT)).toBeNull();
+    t.bridge.open();
+    expect(t.bridge.ledgerRows(SAT)).toBe(0);
+    t.parts.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true } : undefined);
+    const { task_id } = await headHandoff(t.core, { instructions: "x", host: "box/repo" });
+    await vi.waitFor(() => expect(t.store.get(task_id).engineData.satellite).toMatchObject({ created: true }));
+    expect(t.bridge.ledgerRows(SAT)).toBe(1);
+    expect(t.bridge.ledgerRows("sat-other")).toBe(0);
+    t.bridge.routing.apply(null as never, SAT, [entry("peer.report", { key: keyOf(task_id), worker: "w1", run: 1, outcome: "done", text: "ok" })]);
+    await vi.waitFor(() => expect(t.store.get(task_id)).toMatchObject({ status: "done" }));
+    expect(t.bridge.ledgerRows(SAT)).toBe(0);
   });
 });

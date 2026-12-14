@@ -17,14 +17,17 @@
 import type { ZodType } from "zod";
 import type { Command } from "../../contract";
 import type { Entry } from "../../protocol";
-import { PLACES_MAX, type SatellitePlace, type SatellitePlaceView, type SatelliteState, type SatelliteWorkerAdapter, type SatelliteWorkersSource } from "../../core/worker-core/satellite";
+import {
+  PLACES_MAX, SATELLITE_ADAPTER, satelliteRefOf,
+  type SatelliteCoreHost, type SatellitePlace, type SatellitePlaceView, type SatelliteState, type SatelliteWorkerAdapter, type SatelliteWorkersSource,
+} from "../../core/worker-core/satellite";
 import type { Db } from "../store";
 import { peerCleanLine } from "../peer/clean-line";
-import { PeerLink, PeerLinkError, sshPeerConnector, type PeerConnector, type PeerEntrySink, type PeerRemotePaths } from "./link";
+import { PeerLink, PeerLinkError, sshPeerConnector, type PeerConnector, type PeerEntrySink, type PeerRemotePaths, type PeerTransport } from "./link";
 import type { PeerCursorStore } from "./peer-cursors";
 import type { Satellite, SatelliteRegistry } from "./registry";
 import { SatelliteRouting } from "./routing";
-import { sh, SshTransport } from "./ssh";
+import { sh, type SshTransport } from "./ssh";
 import type { SshSupervisor } from "./supervisor";
 
 /** What the bridge reads of the loaded satellites (index.ts `SatelliteCommands`). */
@@ -40,6 +43,8 @@ export interface SatelliteWorkersBridgeOptions {
 }
 
 const NOT_YET = "Other machines are not reachable yet.";
+/** Ledger states of a run that may still be at work on the satellite. */
+const LEDGER_OPEN: ReadonlySet<string> = new Set(["new", "running", "interrupted", "stopped"]);
 
 /**
  * A routing that takes no `peer.*` entry before `open()` (botlingd-start, once the core's bots are up and each adapter
@@ -63,6 +68,8 @@ export class SatelliteWorkersBridge implements SatelliteWorkersSource {
   /** The links' sink (`SatelliteWiring.sink`): each bot's adapter follows it. */
   readonly routing: SatelliteRouting = new GatedRouting();
   private parts: SatelliteWorkersParts | null = null;
+  /** Every bound bot core (follow), for `ledgerRows`. */
+  private readonly cores = new Set<Pick<SatelliteCoreHost, "all">>();
   /** Loads the satellites (botlingd-start's lazy `loadSatellites`, set once it exists); a request waits for it. */
   private load: (() => Promise<SatelliteWorkersParts>) | null = null;
 
@@ -91,7 +98,29 @@ export class SatelliteWorkersBridge implements SatelliteWorkersSource {
   /** How a request loads the satellites when none were attached yet. */
   loader(load: () => Promise<SatelliteWorkersParts>): void { this.load = load; }
 
-  follow(adapter: SatelliteWorkerAdapter): () => void { return this.routing.add(adapter); }
+  follow(adapter: SatelliteWorkerAdapter, core: Pick<SatelliteCoreHost, "all">): () => void {
+    const stop = this.routing.add(adapter);
+    this.cores.add(core);
+    return () => { stop(); this.cores.delete(core); };
+  }
+
+  /**
+   * R-ship's `ledgerRows` (setup-runner `workersRunningSeam`, asked before an upgrade restart): the bots' runs on this
+   * satellite that may still be at work there (new, running, interrupted, or stopped with a cancel maybe unanswered).
+   * Null (unknown: the restart waits) before `open()` (not every bot's core is bound) and on any throw (fail closed).
+   */
+  ledgerRows(satelliteId: string): number | null {
+    if (!(this.routing as GatedRouting).opened) return null;
+    try {
+      let rows = 0;
+      for (const core of this.cores) {
+        for (const r of core.all()) if (r.adapter === SATELLITE_ADAPTER && satelliteRefOf(r)?.id === satelliteId && LEDGER_OPEN.has(r.status)) rows += 1;
+      }
+      return rows;
+    } catch {
+      return null;
+    }
+  }
 
   /** A satellite was removed from the registry: its runs end `gone`, each with a report (R12 `gone`). */
   removed(satelliteId: string): void { this.routing.gone(satelliteId); }
@@ -185,17 +214,43 @@ export function remotePathsOf(home: string): PeerRemotePaths {
   return { socket: `${root}/botlingd.sock`, token: `${root}/peer.token` };
 }
 
+/** What a link needs of the supervisor's transport: R03 `SshTransport` has all of it; a wrapper passes it on. */
+export type LinkTransport = PeerTransport & Pick<SshTransport, "exec">;
+const LINK_METHODS = ["forward", "cancelForward", "readSecret", "exec"] as const;
+
 /**
- * The connector over the supervisor's SSH master (R03 `SshTransport`): $HOME read once per link, then R09's
- * `sshPeerConnector` (forward, token, live checks after each await). A transport that cannot forward refuses.
+ * The transport as a link transport when it has every link method, else null. Read by capability, never by class:
+ * the supervisors' transports are wrapped (index.ts `guarded`), so `instanceof SshTransport` is false for all of them.
+ */
+export function linkTransportOf(transport: object): LinkTransport | null {
+  const methods = transport as Partial<Record<(typeof LINK_METHODS)[number], unknown>>;
+  return LINK_METHODS.every((name) => typeof methods[name] === "function") ? transport as LinkTransport : null;
+}
+
+/** For a wrapper (index.ts `guarded`): the inner transport's link methods, each calling it; none unless it has all. */
+export function linkMethodsOf(inner: object): Partial<LinkTransport> {
+  const t = linkTransportOf(inner);
+  if (!t) return {};
+  return {
+    forward: (socket) => t.forward(socket),
+    cancelForward: (socket) => t.cancelForward(socket),
+    readSecret: (path) => t.readSecret(path),
+    exec: (command, opts) => t.exec(command, opts),
+  };
+}
+
+/**
+ * The connector over the supervisor's SSH master (R03 `SshTransport`, through index.ts `guarded`): $HOME read once per
+ * link, then R09's `sshPeerConnector` (forward, token, live checks after each await). A transport that cannot forward
+ * refuses.
  */
 export function supervisorConnector(supervisor: SshSupervisor): PeerConnector {
   const live = () => supervisor.state.kind === "live";
   let inner: PeerConnector | null = null;
   return async () => {
     if (!inner) {
-      const transport = supervisor.transport;
-      if (!(transport instanceof SshTransport)) throw new PeerLinkError("offline", "This satellite's transport cannot forward its socket.");
+      const transport = linkTransportOf(supervisor.transport);
+      if (!transport) throw new PeerLinkError("offline", "This satellite's transport cannot forward its socket.");
       if (!live()) throw new PeerLinkError("offline", "The satellite's ssh master is not up.");
       const result = await transport.exec(sh`printf 'home=%s\\n' "$HOME"`, { timeoutMs: 15_000, maxStdout: 4096 });
       const home = result.code === 0 ? parseHome(result.stdout.toString("utf8")) : null;
