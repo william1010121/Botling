@@ -9,7 +9,7 @@
 // Both are read through one opened descriptor (O_NOFOLLOW, a regular file, a size cap; CS-17): a symlink, a folder or
 // a FIFO in their place is refused without blocking. A missing or broken file refuses (L-009): no `peer.token` means
 // no peer link, and a `satellite.json` that is there but unreadable stops the start (it never falls back to a primary).
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { PeerFolder } from "../../contract/peer";
@@ -23,13 +23,27 @@ const CONFIG_MAX_BYTES = 1024 * 1024;
 /** `writeToken` writes 64 hex digits; a little room for a newline. */
 const TOKEN_MAX_BYTES = 256;
 
+/** A decimal `dev` or `ino` (bigint `stat`: an inode number may be above 2^53). */
+const StatNumber = z.string().regex(/^(?:0|[1-9][0-9]{0,19})$/);
+/** The identity of an allowed folder's root as setup checked it: its `dev` and `ino`. */
+export const FolderRoot = z.strictObject({ dev: StatNumber, ino: StatNumber });
+export type FolderRoot = z.infer<typeof FolderRoot>;
+/**
+ * One allowed folder as `satellite.json` holds it: what the primary is told (`PeerFolder`) and the root's identity
+ * (`root`, R17). `root` is optional so a `satellite.json` written before R17 still loads, but `peer.content.read`
+ * refuses a folder without it (fail closed); setup fills it with `folderRoot(path)` (R08). It is never sent: the
+ * welcome carries `PeerFolder` only.
+ */
+export const SatelliteFolder = z.strictObject({ ...PeerFolder.shape, root: FolderRoot.optional() });
+export type SatelliteFolder = z.infer<typeof SatelliteFolder>;
+
 /** The satellite's configuration, as setup writes it. */
 export const SatelliteConfig = z.strictObject({
   version: z.literal(1),
   /** The serverId of the one primary this satellite serves: a peer `hello`'s `deviceId` must equal it. */
   primary: ServerId,
   /** The allowed folders this satellite enforces (sent to the primary as `welcome.peer.folders`). */
-  folders: z.array(PeerFolder).max(64).refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" }),
+  folders: z.array(SatelliteFolder).max(64).refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" }),
 });
 export type SatelliteConfig = z.infer<typeof SatelliteConfig>;
 
@@ -141,6 +155,21 @@ export function setUpSatellite(dataDir: string, config: unknown): SatelliteConfi
   writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(parsed.data, null, 2)}\n`);
   writeToken(peerTokenPath(dataDir));
   return parsed.data;
+}
+
+/**
+ * The root identity setup records for an allowed folder (`SatelliteFolder.root`): `path` must be its own real path
+ * (`realpathSync.native`) and a directory; null otherwise (setup refuses the folder). Read at setup, compared by
+ * `peer.content.read` with the root descriptor it opens (`fstat`), so a folder replaced later is refused.
+ */
+export function folderRoot(path: string): FolderRoot | null {
+  try {
+    if (realpathSync.native(path) !== path) return null;
+    const stat = lstatSync(path, { bigint: true });
+    return stat.isDirectory() ? { dev: String(stat.dev), ino: String(stat.ino) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The installed bundle's `version` (`<package version>+<sha256>`, written by the installer next to `server/`), or null. */
