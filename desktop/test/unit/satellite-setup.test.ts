@@ -12,9 +12,9 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { peerTokenPath, readPeerToken, readSatelliteConfig, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, systemdUnit } from "../../src/server/service";
-import { parseBundleVersion, REQUIRED_TOOLS, type InstallHost, type NodePin, type SatelliteBundle } from "../../src/server/satellites/install";
-import { checkLinger, lingerCommand, removeSatelliteInstall, setUpSatelliteHost, SetupError, unitPaths, type SetupOptions } from "../../src/server/satellites/setup";
-import { SshTransport, type ExecOptions, type RemoteCommand } from "../../src/server/satellites/ssh";
+import { checkPlatform, parseBundleVersion, REQUIRED_TOOLS, type InstallHost, type NodePin, type SatelliteBundle } from "../../src/server/satellites/install";
+import { checkLinger, lingerCommand, posixCommand, writeSatelliteConfig, removeSatelliteInstall, setUpSatelliteHost, SetupError, unitPaths, type SetupOptions } from "../../src/server/satellites/setup";
+import { sh, SshTransport, type ExecOptions, type RemoteCommand } from "../../src/server/satellites/ssh";
 import pin from "../../src/server/satellites/node-pin.json";
 
 const FAKE = resolve(__dirname, "../fixtures/satellite-ssh/fake-ssh.mjs");
@@ -24,6 +24,8 @@ const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const PRIMARY = "srv-11111111-2222-3333-4444-555555555555";
 const LOGIN_PATH = "/opt/login-only/bin:/usr/bin:/bin";
 const SESSION_ENV = { SSH_AUTH_SOCK: "/tmp/ssh-agent.sock", DISPLAY: ":0", SSH_CONNECTION: "10.0.0.1 5555 10.0.0.2 22", SSH_CLIENT: "10.0.0.1 5555 22", SSH_TTY: "/dev/pts/9", BOTLING_SERVER_SOCKET: "/tmp/elsewhere.sock" };
+
+const WRAPPED = /^exec \/bin\/sh -c '[^'\n\\!]*' botling-sh ([A-Za-z0-9+/=]+)$/;
 
 const temps: string[] = [];
 afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -116,6 +118,29 @@ describe("the satellite refuses allowed folders that are, hold or lie inside its
   });
 });
 
+// ---------------------------------------------------------------- any login shell (posixCommand)
+
+describe("every remote script runs under /bin/sh whatever the login shell is", () => {
+  const script = sh`set -u
+x=${"it's a \"value\" with $(x) and \\ and !"}
+printf '%s|' "$x"
+cat
+printf '\n%s\n' 'line two'`;
+
+  it("the command line is one line with no newline, backslash or ! outside the base64 word", () => {
+    const { text } = posixCommand(script);
+    expect(text).toMatch(WRAPPED);
+    expect(text).not.toMatch(/[\n\\!]/);
+  });
+
+  const shells = ["/bin/sh", "/bin/bash", "/usr/bin/fish", "/bin/csh", "/usr/bin/tcsh", "/bin/zsh"].filter((path) => existsSync(path));
+  it.each(shells)("%s as the login shell runs the script as /bin/sh would, stdin passed through", (shell) => {
+    const expected = execFileSync("/bin/sh", ["-c", script.text], { input: "IN" }).toString("utf8");
+    expect(expected).toBe("it's a \"value\" with $(x) and \\ and !|IN\nline two\n");
+    expect(execFileSync(shell, ["-c", posixCommand(script).text], { input: "IN" }).toString("utf8")).toBe(expected);
+  });
+});
+
 // ---------------------------------------------------------------- linger answers (fake host)
 
 describe("linger check", () => {
@@ -139,6 +164,38 @@ describe("linger check", () => {
     await expect(checkLinger(answering(0, "user=$(id)\nLinger=no\n").host)).rejects.toThrow(expect.objectContaining({ kind: "linger", command: undefined }));
     await expect(checkLinger(answering(80, "").host)).rejects.toThrow(expect.objectContaining({ kind: "systemd" }));
     expect(lingerCommand("sat")).toBe("sudo loginctl enable-linger sat");
+  });
+});
+
+describe("checks made before anything runs on the satellite", () => {
+  it("a configuration over 1 MiB of JSON (UTF-8 bytes) or not JSON is refused before any exec; a Node outside the data folder too", async () => {
+    const commands: string[] = [];
+    const host: InstallHost = { alias: "box", exec: async (command) => { commands.push(command.text); return { code: 0, stdout: Buffer.alloc(0), stderr: "" }; } };
+    const r = "/home/sat/.botling";
+    const nodeBin = `${r}/node-${pin.version}/bin/node`;
+    // 350 000 three-byte characters: about 1 MB of UTF-16 length but over 1 MiB of UTF-8.
+    const big = { version: 1, primary: PRIMARY, folders: [], pad: "\u20ac".repeat(350_000) };
+    await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: big })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
+    await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: undefined })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
+    await expect(writeSatelliteConfig(host, { root: r, nodeBin: "/usr/bin/node", config: {} })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
+    expect(commands).toEqual([]);
+    await writeSatelliteConfig(host, { root: r, nodeBin, config: { version: 1, primary: PRIMARY, folders: [], pad: "x".repeat(1000) } });
+    expect(commands).toHaveLength(1);
+  });
+
+  it.runIf(remoteUsable)("the platform probe (run by a real sh) counts mv only when it is GNU mv with -T", async () => {
+    const bin = tempDir();
+    const local = (path: string): InstallHost => ({
+      alias: "local",
+      exec: async (command) => {
+        const stdout = execFileSync("/bin/sh", ["-c", command.text], { env: { ...process.env, PATH: path } });
+        return { code: 0, stdout, stderr: "" };
+      },
+    });
+    const gnu = await checkPlatform(local(process.env.PATH ?? "/usr/bin:/bin"));
+    expect(gnu.target).toMatch(/^linux-/);
+    writeFileSync(join(bin, "mv"), "#!/bin/sh\necho 'BusyBox v1.36 multi-call binary. Usage: mv [-fin] SOURCE DEST'\n", { mode: 0o755 });
+    await expect(checkPlatform(local(`${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`))).rejects.toThrow(/lacks mv \(GNU, with -T\)/);
   });
 });
 
@@ -199,15 +256,21 @@ function makeNode(): { pin: NodePin; file: string } {
 
 const PROBE_OK = () => ["uname=Linux x86_64", "glibc=glibc 2.31", "ldd=ldd (GNU libc) 2.31", `home=${satHome}`, ...REQUIRED_TOOLS.map((t) => `has=${t}`)].join("\n");
 
-/** The transport, recording each command; `during` runs while a command matching it is under way. */
+/**
+ * The transport, recording each script (decoded from posixCommand's wrapper, which every command must carry);
+ * `during` runs while a command matching it is under way.
+ */
 function recorder(during?: { match: RegExp; run: () => void }): { host: InstallHost; texts: string[] } {
   const texts: string[] = [];
   const host: InstallHost = {
     alias: transport.alias,
     exec(command: RemoteCommand, opts: ExecOptions = {}) {
-      texts.push(command.text);
-      if (/uname -sm/.test(command.text)) return Promise.resolve({ code: 0, stdout: Buffer.from(PROBE_OK()), stderr: "" });
-      if (during && during.match.test(command.text)) during.run();
+      const wrapped = WRAPPED.exec(command.text);
+      if (!wrapped) throw new Error(`a command without the /bin/sh wrapper: ${command.text.slice(0, 80)}`);
+      const text = Buffer.from(wrapped[1]!, "base64").toString("utf8");
+      texts.push(text);
+      if (/uname -sm/.test(text)) return Promise.resolve({ code: 0, stdout: Buffer.from(PROBE_OK()), stderr: "" });
+      if (during && during.match.test(text)) during.run();
       return transport.exec(command, opts);
     },
   };

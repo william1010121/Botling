@@ -21,6 +21,12 @@
 //   old service's; systemd's restart starts the new process only after the old unit's control group has exited
 //   (KillMode=control-group), and botlingd's own data-folder lock refuses a second holder. Only then are the previous
 //   app folders deleted (install.ts removePrevious, re-checked under the lock).
+// - Login shell: ssh hands the command to the user's login shell, which may be fish or csh. Every script goes through
+//   posixShell(): the command line the login shell parses is `exec /bin/sh -c '<fixed text>' botling-sh <base64>`, one
+//   line of characters every shell reads the same, and /bin/sh decodes and runs the script.
+// - Health failure: no automatic rollback. `current` keeps pointing at the new bundle (its --version try-run passed),
+//   the previous folders are kept, and setup fails with "health"; the next setup run (same or another bundle) restarts
+//   under the same guard and deletes the kept folders only after a healthy report.
 // - Remove: stop and disable the unit, then confirm systemd reports it inactive (else refuse and delete nothing:
 //   files of a running service are not pulled away), then delete the unit, the app folders, `current`, the pinned
 //   Node, satellite.json, peer.token and botlingd.token under the install lock. The engines' sign-ins, the user's
@@ -28,7 +34,7 @@
 import { z } from "zod";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, SYSTEMD_UNIT_NAME, systemdUnit } from "../service";
 import { checkPlatform, installSatellite, removePrevious, type InstallHost, type InstallOptions, type InstallResult } from "./install";
-import { sh, type RunResult } from "./ssh";
+import { sh, type RemoteCommand, type RunResult } from "./ssh";
 
 export type SetupErrorKind = "linger" | "systemd" | "config" | "service" | "health" | "remove" | "exit";
 
@@ -68,6 +74,20 @@ function fail(host: InstallHost, kind: SetupErrorKind, step: string, result: Run
   const why = result.code !== null && Object.hasOwn(EXIT, result.code) ? EXIT[result.code] : "the remote step failed";
   const detail = oneLine(result.stderr);
   throw new SetupError(result.code === 80 ? "systemd" : kind, `${step} on ${host.alias} failed: ${why} (exit ${result.code})${detail ? `: ${detail}` : ""}`);
+}
+
+/**
+ * The script as a command line any login shell (sh, bash, zsh, fish, csh) parses the same way: a fixed single-quoted
+ * word for /bin/sh and the script in base64 as its `$1`. No newline, backslash or `!` reaches the login shell.
+ */
+export function posixCommand(command: RemoteCommand): RemoteCommand {
+  const script = Buffer.from(command.text, "utf8").toString("base64");
+  return { text: `exec /bin/sh -c 'eval "$(printf %s "$1" | base64 -d)"' botling-sh ${script}`, brand: "RemoteCommand" };
+}
+
+/** The host with every command run by /bin/sh whatever the login shell is (posixCommand). */
+export function posixShell(host: InstallHost): InstallHost {
+  return { alias: host.alias, exec: (command, opts) => host.exec(posixCommand(command), opts) };
 }
 
 /** `<root>` without a trailing slash; absolute, no "..", no control characters (it goes into sh as one word). */
@@ -284,7 +304,8 @@ export type SetupResult = InstallResult & (
  * the service, or restart it onto a new bundle when no worker runs, and wait for it to answer. Previous app folders are
  * deleted only after that.
  */
-export async function setUpSatelliteHost(host: InstallHost, options: SetupOptions): Promise<SetupResult> {
+export async function setUpSatelliteHost(loginHost: InstallHost, options: SetupOptions): Promise<SetupResult> {
+  const host = posixShell(loginHost);
   const platform = await checkPlatform(host);
   await checkLinger(host);
   const installed = await installSatellite(host, { ...options, healthy: undefined });
@@ -308,19 +329,23 @@ export async function setUpSatelliteHost(host: InstallHost, options: SetupOption
     restarted = true;
   }
   const health = await waitHealthy(host, { root, nodeBin, notPid, ...options.health });
+  // Only now, after a healthy report, are the other app folders deleted; one that cannot be (current again, the lock
+  // busy) is kept and named, as installSatellite does (kept/keptError), instead of failing a finished setup.
   const removed: string[] = [];
-  let kept: string | undefined;
+  const base: InstallResult = { ...installed };
+  delete base.kept;
+  delete base.keptError;
   for (const previous of stale) {
     try {
       await removePrevious(host, { root, previous, lockWaitSec: options.lockWaitSec });
       removed.push(previous);
-    } catch {
-      kept ??= previous;
+    } catch (error) {
+      if (base.kept === undefined) {
+        base.kept = previous;
+        base.keptError = oneLine(error instanceof Error ? error.message : String(error));
+      }
     }
   }
-  const base: InstallResult = { ...installed };
-  delete base.kept;
-  if (kept) base.kept = kept;
   return { ...base, outcome: "ready", pid: health.pid, socket: health.socket, restarted, removed };
 }
 
@@ -331,7 +356,8 @@ export async function setUpSatelliteHost(host: InstallHost, options: SetupOption
  * unit, the app folders, `current`, the pinned Node, satellite.json, peer.token and botlingd.token. Keeps the engines'
  * sign-ins, the user's folders and the rest of the data folder.
  */
-export async function removeSatelliteInstall(host: InstallHost, options: { root?: string; lockWaitSec?: number } = {}): Promise<void> {
+export async function removeSatelliteInstall(loginHost: InstallHost, options: { root?: string; lockWaitSec?: number } = {}): Promise<void> {
+  const host = posixShell(loginHost);
   const platform = await checkPlatform(host);
   const root = checkRoot(options.root ?? `${platform.home === "/" ? "" : platform.home}/.botling`);
   const { file } = unitPaths(platform.home);
