@@ -17,6 +17,7 @@ import { RunPipeline, type ControlEvent } from "./pipeline";
 import { ownedWorkerReport, REPORT_LIMIT, reportTag, wireStatus, withDeniedNote, type ReportRef, type WorkerReport } from "./report";
 import { reportOwed } from "./status";
 import { shownName } from "./started-by";
+import { SATELLITE_ADAPTER, satelliteRefOf } from "./satellite";
 
 /** What the coordinator reads when it made no decision on a report after the allowed attempts (agy-workers.ts's words). */
 export const UNRESOLVED_REPORT = "Worker report unresolved: no task/run checkpoint or same-task continuation after one reconciliation turn. Evidence retained; explicit decision required.";
@@ -69,7 +70,9 @@ export interface LivesHost {
 }
 
 function reportOf(r: WorkerLedgerRecord): WorkerReport {
-  return { id: r.id, run: r.run, engine: r.engine, status: r.report.status ?? "failed", text: r.report.text ?? "" };
+  // R12-wire: a satellite worker's report names where it ran (one clean line, the place it was started with).
+  const host = r.adapter === SATELLITE_ADAPTER ? satelliteRefOf(r)?.place.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 200) : undefined;
+  return { id: r.id, run: r.run, engine: r.engine, status: r.report.status ?? "failed", text: r.report.text ?? "", ...(host ? { host } : {}) };
 }
 
 export class WorkerLives {

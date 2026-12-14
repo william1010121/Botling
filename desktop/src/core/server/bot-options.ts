@@ -73,6 +73,7 @@ export class CoreBotOptions {
   /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
   build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
     const options = this.host.options;
+    const settingsNow = () => readSettings(Layout.settings(options.dataDir));
     const codexConfig = options.codexConfig;
     const sessionFolder = () => (profile.role === "main" || profile.id === this.host.maintainerId ? null : this.host.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
     const bot: Bot = new Bot({
@@ -81,7 +82,7 @@ export class CoreBotOptions {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       bundledSkillsRoot: options.skills?.bundledRoot,
-      htmlPreviewTheme: () => settingsView(readSettings(Layout.settings(options.dataDir))).appTheme,
+      htmlPreviewTheme: () => settingsView(settingsNow()).appTheme,
       engineModels: options.engineModels,
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
@@ -96,7 +97,7 @@ export class CoreBotOptions {
       // R12-wire: the switch is read now, on every check (unreadable settings: off, fail closed).
       ...(options.satelliteWorkers ? {
         satelliteWorkers: options.satelliteWorkers,
-        satellitesEnabled: () => { try { return satellitesSwitchOn(readSettings(Layout.settings(options.dataDir))); } catch { return false; } },
+        satellitesEnabled: () => { try { return satellitesSwitchOn(settingsNow()); } catch { return false; } },
       } : {}),
       workerGate: (taskId, words, plugin, receiving) => this.host.plugins.gateWorkerMessage(plugin, taskId, words, receiving),
       codexConfig: codexConfig ? (p, session) => ({

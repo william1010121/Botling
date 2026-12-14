@@ -37,9 +37,8 @@ import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
-import { resumableRun, resumeRefusal, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import { liveRecord, resumableRun, resumeRefusal, satelliteAdapterFor, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
-import { SatelliteWorkerAdapter } from "../worker-core/satellite";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
@@ -255,8 +254,8 @@ export class BotWorkers {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
-    const satellite = this.satelliteAdapter(coordinator);
-    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...(satellite ? [satellite] : [])], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
+    const satellite = satelliteAdapterFor(coordinator, this.ctx);
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
@@ -281,35 +280,10 @@ export class BotWorkers {
     });
     registerWorkflowWorkers(this.owner.profile, coordinator, core);
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
-    if (satellite) {
-      // R12-wire: it takes the satellites' entries before its interrupted runs are taken up again (bind), so none is
-      // read while no adapter follows it; its core's close stops that.
-      satellite.onClosed = this.options.satelliteWorkers!.follow(satellite);
-      satellite.bind(core);
-    }
+    satellite.bind(core);
     queueMicrotask(() => core.projectAll());
     return core;
   };
-
-  /**
-   * R12-wire (design P phase 1): a Claude bot's adapter for workers on other machines, made only while the switch is on
-   * and botlingd gives a source (else none: `host` is refused before anything is recorded, core.ts `route`).
-   */
-  private satelliteAdapter(coordinator: Engine): SatelliteWorkerAdapter | null {
-    const source = this.options.satelliteWorkers;
-    if (coordinator !== "claude" || !source || this.options.satellitesEnabled?.() !== true) return null;
-    return new SatelliteWorkerAdapter("claude", {
-      serverId: () => source.serverId(),
-      bot: () => ({ id: this.id, name: this.profile.name }),
-      bypassPermissions: () => this.options.launch?.().claudeBypassPermissions === true,
-      enabled: () => this.options.satellitesEnabled?.() === true,
-      place: (host) => source.place(host),
-      state: (satelliteId) => source.state(satelliteId),
-      setupRefusal: (satelliteId) => source.setupRefusal?.(satelliteId),
-      request: (satelliteId, cmd, result) => source.request(satelliteId, cmd, result),
-      log: (line) => this.log(line),
-    });
-  }
 
   /** Whether this bot's Claude subagents are app-managed workers (the default) or native Agent calls (settings.json `claudeWorkers: "native"`). */
   claudeWorkersOn(): boolean {
@@ -918,6 +892,6 @@ export class BotWorkers {
   /** Its workers this restart interrupted, as its ledger says (an entry from before the ledger names them itself). */
   restartedWorkers(entry: RestartEntry): WorkerLedgerRecord[] {
     if (entry.restartedAt === undefined) return [];
-    return [...this.workerViews.values()].filter((r) => r.status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= entry.restartedAt!);
+    return [...this.workerViews.values()].filter((r) => liveRecord(r, this.claudeWorkerHost).status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= entry.restartedAt!);
   }
 }

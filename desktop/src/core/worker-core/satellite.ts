@@ -69,6 +69,55 @@ export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot"
   follow(adapter: SatelliteWorkerAdapter): () => void;
 }
 
+/** One bot's host: the shared source plus that bot's own parts (bot/workers.ts `satelliteAdapter`). */
+export function satelliteWorkersHost(
+  source: SatelliteWorkersSource, own: Pick<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled" | "log">,
+): SatelliteWorkersHost {
+  return {
+    serverId: () => source.serverId(),
+    bot: () => own.bot(),
+    bypassPermissions: () => own.bypassPermissions(),
+    enabled: () => own.enabled(),
+    place: (host) => source.place(host),
+    state: (satelliteId) => source.state(satelliteId),
+    setupRefusal: (satelliteId) => source.setupRefusal?.(satelliteId),
+    request: (satelliteId, cmd, result) => source.request(satelliteId, cmd, result),
+    log: (line) => own.log(line),
+  };
+}
+
+/**
+ * R12-wire (design P phase 1, bot/workers.ts): a Claude bot's satellite adapter, made only while the switch is on and
+ * botlingd gives a source (else none: `host` is refused before anything is recorded, core.ts `route`). `bind` follows
+ * the satellites' entries BEFORE the interrupted runs are taken up again (none is read while no adapter follows it,
+ * CS-13); the core's close stops following.
+ */
+export function satelliteAdapterFor(
+  coordinator: Engine,
+  bot: {
+    readonly options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean; launch?: () => { claudeBypassPermissions?: boolean } };
+    readonly id: string; readonly profile: { readonly name: string }; log(line: string): void;
+  },
+): { adapters: SatelliteWorkerAdapter[]; bind(core: SatelliteCoreHost): void } {
+  const options = bot.options;
+  const source = options.satelliteWorkers;
+  const enabled = () => options.satellitesEnabled?.() === true;
+  if (coordinator !== "claude" || !source || !enabled()) return { adapters: [], bind: () => undefined };
+  const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
+    bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
+    bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
+  }));
+  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); } };
+}
+
+/**
+ * R12-wire: a satellite run is taken up again at load (`bind` → reattach), so its live record, not the view projected
+ * before its core was up, says whether a restart left it interrupted (bot/workers.ts `restartedWorkers`).
+ */
+export function liveRecord(record: WorkerLedgerRecord, host: { core: { get(id: string): WorkerLedgerRecord | undefined } } | null): WorkerLedgerRecord {
+  return record.adapter === SATELLITE_ADAPTER ? host?.core.get(record.id) ?? record : record;
+}
+
 /** What the adapter needs of its core once both exist (`bind`). */
 export interface SatelliteCoreHost {
   all(): WorkerLedgerRecord[];

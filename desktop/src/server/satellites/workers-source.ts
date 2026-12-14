@@ -41,26 +41,27 @@ export interface SatelliteWorkersBridgeOptions {
 
 const NOT_YET = "Other machines are not reachable yet.";
 
-/** A routing that refuses a batch nobody follows (thrown: the link rolls it back and reads it again). */
-class FollowedRouting extends SatelliteRouting {
-  private count = 0;
-  override add(follower: Parameters<SatelliteRouting["add"]>[0]): () => void {
-    const remove = super.add(follower);
-    this.count += 1;
-    let removed = false;
-    return () => { if (removed) return; removed = true; this.count -= 1; remove(); };
-  }
+/**
+ * A routing that takes no `peer.*` entry before `open()` (botlingd-start, once the core's bots are up and each adapter
+ * ran `bind`): an adapter skips a key it does not follow, and a skipped entry is acked, so a batch read before then
+ * would lose a report (CS-13). Thrown: the link rolls the batch back and reads it again later.
+ */
+class GatedRouting extends SatelliteRouting {
+  opened = false;
   override apply(tx: Db, satelliteId: string, entries: readonly Entry[]): void {
-    if (this.count === 0 && entries.some((entry) => entry.kind.startsWith("peer."))) {
-      throw new Error("no bot follows this satellite's runs yet; its entries are read again later");
+    if (!this.opened && entries.some((entry) => entry.kind.startsWith("peer."))) {
+      throw new Error("the bots' satellite runs are not taken up yet; these entries are read again later");
     }
     super.apply(tx, satelliteId, entries);
+  }
+  override reconcile(satelliteId: string, why: "linked" | "reset"): void {
+    if (this.opened) super.reconcile(satelliteId, why);
   }
 }
 
 export class SatelliteWorkersBridge implements SatelliteWorkersSource {
   /** The links' sink (`SatelliteWiring.sink`): each bot's adapter follows it. */
-  readonly routing: SatelliteRouting = new FollowedRouting();
+  readonly routing: SatelliteRouting = new GatedRouting();
   private parts: SatelliteWorkersParts | null = null;
   /** Loads the satellites (botlingd-start's lazy `loadSatellites`, set once it exists); a request waits for it. */
   private load: (() => Promise<SatelliteWorkersParts>) | null = null;
@@ -69,6 +70,23 @@ export class SatelliteWorkersBridge implements SatelliteWorkersSource {
 
   /** The satellites were loaded (botlingd-start): states, places and links are read from them from now on. */
   attach(parts: SatelliteWorkersParts): void { this.parts = parts; }
+
+  /**
+   * Every bot that had worker runs is up and its adapter bound (botlingd-start, after the core's activation): entries
+   * are taken from now on, and the links already up are checked by key.
+   */
+  open(): void {
+    const routing = this.routing as GatedRouting;
+    if (routing.opened) return;
+    routing.opened = true;
+    for (const id of this.linked()) routing.reconcile(id, "linked");
+  }
+
+  private linked(): string[] {
+    const parts = this.parts;
+    if (!parts) return [];
+    return parts.registry.list().filter((satellite) => parts.links.get(satellite.id)?.status().state.kind === "live").map((satellite) => satellite.id);
+  }
 
   /** How a request loads the satellites when none were attached yet. */
   loader(load: () => Promise<SatelliteWorkersParts>): void { this.load = load; }

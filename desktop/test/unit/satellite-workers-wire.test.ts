@@ -1,0 +1,307 @@
+// R12-wire: R12's satellite adapter through the real wiring botlingd uses: the server's `SatelliteWorkersBridge` (the
+// core's `SatelliteWorkersSource`: registry, links, setup runs, the gated `SatelliteRouting` sink), one adapter per bot
+// made as bot/workers.ts makes it (`satelliteWorkersHost`, follow before bind), the real WorkerCore, and the registry's
+// remove through `satelliteCommands`. The satellite's link is a fake that answers peer commands; every wait is on an
+// event (vi.waitFor), never a delay (CS-08).
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  HEAD_HANDOFF, WorkerCore,
+  type CoordinatorPort, type HandoffArgs, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
+} from "../../src/core/worker-core";
+import { peerRunKey, liveRecord, satelliteAdapterFor } from "../../src/core/worker-core/satellite";
+import { satelliteCommands, type SatelliteCommands } from "../../src/server/satellites";
+import { NO_OFFERS, PeerLinkError, type PeerLink, type PeerLinkStatus } from "../../src/server/satellites/link";
+import type { Satellite } from "../../src/server/satellites/registry";
+import { parseHome, remotePathsOf, SatelliteWorkersBridge, type SatelliteWorkersParts } from "../../src/server/satellites/workers-source";
+import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
+
+const SERVER = "srv-primary";
+const BOT = "bot_main";
+const SAT = "sat1";
+
+class MemoryStore implements WorkerStore {
+  constructor(public records: WorkerLedgerRecord[] = []) {}
+  load() { return structuredClone(this.records); }
+  save(records: readonly WorkerLedgerRecord[]) { this.records = structuredClone([...records]); }
+  get(id: string) { return this.records.find((r) => r.id === id)!; }
+}
+
+class FakePort implements CoordinatorPort {
+  delivered: { report: WorkerReport; text: string }[] = [];
+  readonly ack = "none" as const;
+  deliver(report: WorkerReport, text: string) { this.delivered.push({ report, text }); return "taken" as const; }
+}
+
+class LocalAdapter implements WorkerAdapter {
+  readonly kind = "claude-process" as const;
+  readonly engine = "claude" as const;
+  readonly steersRunning = true;
+  started = 0;
+  start(_r: Readonly<WorkerLedgerRecord>, _w: string, _h: RunHandle) { this.started += 1; }
+  stop() { return { cleaned: true }; }
+  answer() {}
+  recover() { return { state: "clean" as const }; }
+  async close() {}
+}
+
+/** The satellites as botlingd has them once loaded: one registry satellite, its link, its setup runs. */
+class FakeSatellites implements SatelliteWorkersParts {
+  satellite: Satellite | null = { id: SAT, alias: "box", name: "box", folders: [], bundle: "b", state: "ready", addedAt: 1, setupAt: 2, removedAt: null };
+  linkState: PeerLinkStatus["state"]["kind"] = "live";
+  setup: string | null = null;
+  sent: Record<string, any>[] = [];
+  /** Answers each peer command (undefined: never answered). */
+  auto: (cmd: Record<string, any>) => unknown = () => undefined;
+  readonly registry = {
+    resolve: (id: string) => (this.satellite && this.satellite.id === id ? this.satellite : null),
+    list: () => (this.satellite ? [this.satellite] : []),
+  };
+  readonly links = {
+    get: (id: string) => (this.satellite?.id === id && this.satellite.state !== "gone" ? this.link : undefined),
+  };
+  readonly setupRuns = { handoffRefusal: (_id: string) => this.setup };
+  private readonly link = {
+    status: (): PeerLinkStatus => ({
+      satelliteId: SAT,
+      state: this.linkState === "live" ? { kind: "live", since: 1 } : { kind: "waiting", until: 2, error: "down" },
+      linkedAt: 1, bundle: "b",
+      offers: { ...NO_OFFERS, folders: [{ id: "f1", label: "repo", path: "/srv/repo" }], engines: ["claude"] },
+    }),
+    request: <T>(cmd: unknown): Promise<T> => {
+      this.sent.push(cmd as Record<string, any>);
+      const answer = this.auto(cmd as Record<string, any>);
+      return answer === undefined ? new Promise<T>(() => undefined) : Promise.resolve(answer as T);
+    },
+  } as unknown as Pick<PeerLink, "status" | "request">;
+  of(type: string) { return this.sent.filter((cmd) => cmd.type === type); }
+}
+
+let n = 0;
+const BOT_CTX = { id: BOT, profile: { name: "Main" }, log: () => undefined };
+/** One bot's core as bot/workers.ts builds it with the bridge: follow, then bind; `on` is the switch. */
+function botCore(bridge: SatelliteWorkersBridge, store: MemoryStore, on: { value: boolean }) {
+  const port = new FakePort();
+  const local = new LocalAdapter();
+  // The factory bot/workers.ts calls (switch read now; Claude only).
+  const made = satelliteAdapterFor("claude", { ...BOT_CTX, options: { satelliteWorkers: bridge, satellitesEnabled: () => on.value, launch: () => ({}) } });
+  const satellite = made.adapters[0] ?? null;
+  const core = new WorkerCore({
+    store, port, sink: { item: () => undefined }, adapters: [local, ...made.adapters],
+    ownerSessionId: () => "coord", log: () => undefined, now: () => 1000,
+    newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+  });
+  made.bind(core);
+  return { core, port, local, satellite };
+}
+
+function wired(over: { parts?: FakeSatellites; store?: MemoryStore; on?: boolean; open?: boolean } = {}) {
+  const parts = over.parts ?? new FakeSatellites();
+  const store = over.store ?? new MemoryStore();
+  const on = { value: over.on ?? true };
+  const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+  bridge.attach(parts);
+  const bot = botCore(bridge, store, on);
+  if (over.open ?? true) bridge.open();
+  return { parts, store, on, bridge, ...bot };
+}
+
+async function headHandoff(core: WorkerCore, args: HandoffArgs) {
+  const route = core.route({ ...args, [HEAD_HANDOFF]: true });
+  return core.handoff(route.kind, route.args);
+}
+
+const entry = (kind: string, body: Record<string, unknown>) => ({ kind, body }) as never;
+const keyOf = (taskId: string, run = 1) => peerRunKey(SERVER, BOT, taskId, run);
+
+describe("a head's handoff with host through the real wiring", () => {
+  it("switch on: pending → start over the link (the offered folder's id) → events → <app_task_result> with host", async () => {
+    const { core, parts, store, port, bridge } = wired();
+    parts.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true } : undefined);
+    const { task_id } = await headHandoff(core, { instructions: "Build it.", name: "Builder", host: "box/repo" });
+    const key = keyOf(task_id);
+    await vi.waitFor(() => expect(parts.of("peer.worker.start")).toHaveLength(1));
+    expect(parts.of("peer.worker.start")[0]).toMatchObject({ key, folder: "f1", engine: "claude", botId: BOT, bypassPermissions: false });
+    await vi.waitFor(() => expect(store.get(task_id).engineData.satellite).toMatchObject({ worker: "w1", created: true }));
+    bridge.routing.apply(null as never, SAT, [
+      entry("peer.event", { key, worker: "w1", run: 1, event: { type: "textDelta", text: "working" } }),
+      entry("peer.report", { key, worker: "w1", run: 1, outcome: "done", text: "Built on the box." }),
+    ]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    expect(port.delivered[0]!.text).toMatch(/<app_task_result [^>]*host="box\/repo"/);
+    expect(port.delivered[0]!.text).toContain("Built on the box.");
+    expect(store.get(task_id)).toMatchObject({ status: "done" });
+  });
+
+  it("switch off when the bot's core is made: no adapter, host refused, nothing recorded or sent", async () => {
+    const { core, parts, store } = wired({ on: false });
+    await expect(headHandoff(core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/Nothing was started/);
+    expect(store.records).toHaveLength(0);
+    expect(parts.sent).toHaveLength(0);
+  });
+
+  it("only a Claude coordinator gets one (phase 1), and only with a source", () => {
+    const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+    const options = { satelliteWorkers: bridge, satellitesEnabled: () => true };
+    expect(satelliteAdapterFor("codex", { ...BOT_CTX, options }).adapters).toHaveLength(0);
+    expect(satelliteAdapterFor("claude", { ...BOT_CTX, options: { satellitesEnabled: () => true } }).adapters).toHaveLength(0);
+    expect(satelliteAdapterFor("claude", { ...BOT_CTX, options }).adapters).toHaveLength(1);
+  });
+
+  it("switch turned off after the core was made: refused, nothing recorded", async () => {
+    const t = wired();
+    t.on.value = false;
+    await expect(headHandoff(t.core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/turned off/);
+    expect(t.store.records).toHaveLength(0);
+    expect(t.parts.sent).toHaveLength(0);
+  });
+
+  it("a place the live link does not offer, an offline link, or a satellite not set up: refused, nothing recorded", async () => {
+    const t = wired();
+    await expect(headHandoff(t.core, { instructions: "x", host: "box/other" })).rejects.toThrow(/not a folder box offers/);
+    t.parts.linkState = "waiting";
+    await expect(headHandoff(t.core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/not connected now/);
+    t.parts.linkState = "live";
+    t.parts.satellite = { ...t.parts.satellite!, state: "setup" };
+    await expect(headHandoff(t.core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/not set up yet/);
+    t.parts.satellite = { ...t.parts.satellite!, state: "ready" };
+    t.parts.setup = "The satellite is being set up or upgraded; try again when its setup has finished.";
+    await expect(headHandoff(t.core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/being set up/);
+    expect(t.store.records).toHaveLength(0);
+    expect(t.parts.sent).toHaveLength(0);
+  });
+
+  it("satellites not loaded yet: offline (never gone), no place offered", () => {
+    const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+    expect(bridge.state(SAT)).toBe("offline");
+    expect(bridge.place("box/repo")).toEqual({ error: expect.stringMatching(/not reachable yet/) });
+  });
+});
+
+describe("the sink takes no entry before every bot's adapter is bound (CS-13)", () => {
+  it("before open(): a batch is refused (thrown, so the link rolls it back and acks nothing); after: the report arrives", async () => {
+    const store = new MemoryStore();
+    const first = wired({ store });
+    first.parts.auto = () => ({ worker: "w1", created: true });
+    const { task_id } = await headHandoff(first.core, { instructions: "x", host: "box/repo" });
+    const key = keyOf(task_id);
+    await vi.waitFor(() => expect(store.get(task_id).engineData.satellite).toMatchObject({ created: true }));
+    // botlingd restarts: the bridge exists before the bots, the links may read before the bots are up.
+    const parts = new FakeSatellites();
+    parts.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((k: string) => ({ key: k, worker: "w1", run: 1, state: "running" })) } : undefined);
+    const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+    bridge.attach(parts);
+    const report = [entry("peer.report", { key, worker: "w1", run: 1, outcome: "done", text: "Done while you were away." })];
+    expect(() => bridge.routing.apply(null as never, SAT, report)).toThrow(/read again later/);
+    const after = botCore(bridge, store, { value: true });
+    bridge.open();
+    bridge.routing.apply(null as never, SAT, report);
+    await vi.waitFor(() => expect(after.port.delivered).toHaveLength(1));
+    expect(after.port.delivered[0]!.text).toContain("Done while you were away.");
+  });
+});
+
+describe("restart between pending and the reply (CS-11)", () => {
+  it("exactly one worker: the reattached run asks by key and sends the same key's start once", async () => {
+    const store = new MemoryStore();
+    const before = wired({ store });
+    const { task_id } = await headHandoff(before.core, { instructions: "x", host: "box/repo" });
+    await vi.waitFor(() => expect(before.parts.of("peer.worker.start")).toHaveLength(1));
+    const key = keyOf(task_id);
+    // The app dies before the answer; the satellite already made the worker for that key.
+    const made = new Set<string>([key]);
+    const parts = new FakeSatellites();
+    parts.auto = (cmd) => {
+      if (cmd.type === "peer.worker.status") return { items: cmd.keys.map((k: string) => ({ key: k, state: "unknown" })) };
+      if (cmd.type === "peer.worker.start") { const created = !made.has(cmd.key); made.add(cmd.key); return { worker: "w1", created }; }
+      return undefined;
+    };
+    const after = wired({ store, parts });
+    await vi.waitFor(() => expect(parts.of("peer.worker.start")).toHaveLength(1));
+    expect(parts.of("peer.worker.start")[0]!.key).toBe(key);
+    expect(made.size).toBe(1);
+    expect(store.records).toHaveLength(1);
+    await vi.waitFor(() => expect(store.get(task_id)).toMatchObject({ status: "running", engineData: { satellite: { worker: "w1", created: true } } }));
+    after.bridge.routing.apply(null as never, SAT, [entry("peer.report", { key, worker: "w1", run: 1, outcome: "done", text: "Done after the restart." })]);
+    await vi.waitFor(() => expect(after.port.delivered).toHaveLength(1));
+    expect(after.local.started).toBe(0);
+    // The restart hint (bot/workers.ts restartedWorkers) reads the live record: a reattached run is not "interrupted".
+    const projectedAtStart = { ...store.get(task_id), status: "interrupted" as const };
+    expect(liveRecord(projectedAtStart, { core: after.core }).status).not.toBe("interrupted");
+    expect(liveRecord(projectedAtStart, null).status).toBe("interrupted");
+  });
+});
+
+describe("a satellite removed mid-run", () => {
+  it("bridge.removed: the run ends gone with a report; a later request is refused", async () => {
+    const t = wired();
+    t.parts.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true } : undefined);
+    const { task_id } = await headHandoff(t.core, { instructions: "x", host: "box/repo" });
+    await vi.waitFor(() => expect(t.store.get(task_id).engineData.satellite).toMatchObject({ created: true }));
+    t.parts.satellite = { ...t.parts.satellite!, state: "gone", removedAt: 3 };
+    expect(t.bridge.state(SAT)).toBe("gone");
+    t.bridge.removed(SAT);
+    await vi.waitFor(() => expect(t.port.delivered).toHaveLength(1));
+    expect(t.port.delivered[0]!.text).toMatch(/gone: this worker's satellite was removed/);
+    await expect(t.bridge.request(SAT, { type: "peer.worker.status", keys: [] } as never, {} as never)).rejects.toBeInstanceOf(PeerLinkError);
+  });
+
+  it("a closed core's adapter no longer follows (its runs are not ended twice)", async () => {
+    const t = wired();
+    let unfollowed = 0;
+    const unfollow = t.satellite!.onClosed!;
+    t.satellite!.onClosed = () => { unfollowed += 1; unfollow(); };
+    await t.core.close();
+    expect(unfollowed).toBe(1);
+    expect(t.satellite!.onClosed).toBeNull();
+  });
+});
+
+const dirs: string[] = [];
+const stores: ServerStore[] = [];
+const readers: Db[] = [];
+const opened: SatelliteCommands[] = [];
+afterEach(async () => {
+  for (const own of opened.splice(0)) await own.close().catch(() => undefined);
+  for (const reader of readers.splice(0)) reader.close();
+  for (const store of stores.splice(0)) await store.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("satellites.remove tells the wiring (registry remove → gone)", () => {
+  it("calls removed(id) once the registry says gone; a throw there is logged, the remove still answers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "botling-sat-workers-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ experimentalSatellites: true }));
+    const store = await openServerStore(dir, { compaction: false });
+    stores.push(store);
+    const reader = store.openReader();
+    readers.push(reader);
+    const removed: Array<{ id: string; state: string | undefined }> = [];
+    const lines: string[] = [];
+    let own!: SatelliteCommands;
+    own = satelliteCommands({
+      dataDir: dir, store, reader: () => reader, log: (line) => lines.push(line),
+      removed: (id) => { removed.push({ id, state: own.registry.resolve(id)?.state }); throw new Error("boom"); },
+    });
+    opened.push(own);
+    const added = (await own.run({ type: "satellites.add", alias: "box" })) as { satellite: { id: string } };
+    await own.run({ type: "satellites.remove", satelliteId: added.satellite.id });
+    expect(removed).toEqual([{ id: added.satellite.id, state: "gone" }]);
+    expect(lines.some((line) => line.includes("removed: boom"))).toBe(true);
+  });
+});
+
+describe("R08's fixed layout for the link", () => {
+  it("reads $HOME as the platform probe does, and names the socket and token under ~/.botling", () => {
+    expect(parseHome("home=/home/u\n")).toBe("/home/u");
+    expect(parseHome("home=relative\n")).toBeNull();
+    expect(parseHome("home=/a/../b\n")).toBeNull();
+    expect(parseHome("home=/a\u0007b\n")).toBeNull();
+    expect(parseHome("nothing\n")).toBeNull();
+    expect(remotePathsOf("/home/u")).toEqual({ socket: "/home/u/.botling/botlingd.sock", token: "/home/u/.botling/peer.token" });
+    expect(remotePathsOf("/")).toEqual({ socket: "/.botling/botlingd.sock", token: "/.botling/peer.token" });
+  });
+});
