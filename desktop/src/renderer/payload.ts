@@ -428,6 +428,7 @@ export function subagentState(bot: BotView, subagent: SubagentView): { state: Ch
       runtime: subagent.runtime ?? null, outputTokens: subagent.outputTokens ?? null, tokenSpeed: subagent.tokenSpeed ?? null,
       startedAt: new Date(subagent.startedAt).getTime(), endedAt: subagent.endedAt ? new Date(subagent.endedAt).getTime() : null,
       ...(waiting ? { waitingOn: waiting } : {}),
+      resumeRun: subagent.resumeRun ?? null,
     },
   };
   return { state, extras };

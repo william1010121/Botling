@@ -116,7 +116,7 @@ it("a Resume continues the interrupted run in its own saved ACP session, as its 
   cleanups.push(() => workers.close().catch(() => undefined));
   const host = agyWorkerHost(() => workers);
   vi.spyOn(bot, "workerHostFor").mockImplementation((id: string) => (id === TASK || id === DONE ? host : null));
-  const handle = (cmd: Record<string, unknown>): Promise<any> => core.handle(Command.parse({ type: "agent.message", botId: PROJECT, ...cmd }), new AbortController().signal);
+  const handle = (cmd: Record<string, unknown>): Promise<unknown> => core.handle(Command.parse({ type: "agent.message", botId: PROJECT, ...cmd }), new AbortController().signal);
 
   // Refused: a run other than the one shown, and a worker with no interrupted run.
   await expect(handle({ subagentId: TASK, text: RESUME_WORDS, resumeRun: 2 })).rejects.toThrow(/another run/);

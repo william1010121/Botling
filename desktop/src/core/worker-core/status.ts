@@ -1,7 +1,7 @@
 // The worker status vocabulary and every view derived from it (shared-core spec 3.1, 3.4). The ledger record's
 // `status` + `report.state` + `cleanup` is the one truth; WorkerInfo.state, subagents.json, agents.json, the chat chip
 // and a step's failed flag are projections of it through the functions below, and nowhere else.
-import type { WorkerState } from "../agent/workers";
+import type { WorkerInfo, WorkerState } from "../agent/workers";
 import type { AgentState } from "../agent-registry";
 import type { SubagentStatus } from "../subagents";
 import type { WorkerLedgerRecord } from "./ledger";
@@ -43,6 +43,21 @@ export function workerState(r: Projected): WorkerState {
     case "interrupted": return "interrupted";
     default: return "idle";
   }
+}
+
+/**
+ * The run a Resume continues (null: none): an interrupted run whose own conversation was saved, whatever the engine
+ * (engine-contract.md §1 lifecycle `resume`). Its follow-up goes on in that conversation as the next run.
+ */
+export function resumableRun(w: Pick<WorkerInfo, "state" | "conversationId" | "run">): number | null {
+  return w.state === "interrupted" && !!w.conversationId && Number.isSafeInteger(w.run) && w.run > 0 ? w.run : null;
+}
+
+/** Why a Resume of run `run` cannot go on (null: it can): no interrupted run with a saved session, or a later run started. */
+export function resumeRefusal(worker: Pick<WorkerInfo, "state" | "conversationId" | "run"> | undefined, run: number): string | null {
+  const resumable = worker ? resumableRun(worker) : null;
+  if (resumable === null) return "It has no interrupted run with a saved session to resume.";
+  return resumable === run ? null : "This worker has already started another run.";
 }
 
 /** subagents.json's status (the row's four). */

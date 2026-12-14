@@ -571,7 +571,7 @@ export class CoreAgents {
    * The owner's follow-up or stop (`agent.message` / `agent.stop`, `<agent-message>` / `<agent-stop>`), through the host's
    * WorkerHost. Only the registry owner may command. A follow-up a busy host cannot take now waits for the run to end.
    */
-  async commandAgent(ownerBotId: string, key: string, action: { kind: "message"; text: string } | { kind: "stop" }): Promise<{ record: AgentRecord; how: "steered" | "newRun" | "queued" | "stopped"; run: number | null }> {
+  async commandAgent(ownerBotId: string, key: string, action: { kind: "message"; text: string; resumeRun?: number } | { kind: "stop" }): Promise<{ record: AgentRecord; how: "steered" | "newRun" | "queued" | "stopped"; run: number | null }> {
     const record = this.ownedAgent(ownerBotId, key);
     if (!record) throw new ContractError("not_found", `There is no agent "${key}".`);
     if (record.owner.botId !== ownerBotId) throw new ContractError("forbidden", `It belongs to ${this.agentBotName(record.owner.botId)}; only its owner may command it.`);
@@ -584,7 +584,8 @@ export class CoreAgents {
     if (!host) throw new ContractError("conflict", "Its host is gone.");
     const result = await host.workers.commandWorker(record.nativeId, action);
     if (!result.ok) {
-      if (action.kind === "message" && result.busy) {
+      // A Resume is for the run it was shown: a busy host refuses it (a queued one would start a later run).
+      if (action.kind === "message" && action.resumeRun === undefined && result.busy) {
         this.agents.queueMessage(record.id, { text: action.text, from: this.agentBotName(ownerBotId) });
         return { record, how: "queued", run: null };
       }
@@ -593,9 +594,9 @@ export class CoreAgents {
     return { record, how: result.how, run: result.how === "stopped" ? null : result.run };
   }
 
-  /** `agent.message` from a row's "Send a message…". */
-  async agentMessageCommand(botId: string, subagentId: string, text: string): Promise<ResultOf<"agent.message">> {
-    const done = await this.commandAgent(botId, subagentId, { kind: "message", text });
+  /** `agent.message` from a row's "Send a message…", or a worker view's Resume (`resumeRun`). */
+  async agentMessageCommand(botId: string, subagentId: string, text: string, resumeRun?: number): Promise<ResultOf<"agent.message">> {
+    const done = await this.commandAgent(botId, subagentId, { kind: "message", text, ...(resumeRun === undefined ? {} : { resumeRun }) });
     const how = done.how === "stopped" ? "newRun" : done.how;
     this.host.bots.get(botId)?.appNotice(
       agentMessageNotice({ title: done.record.summary.description || "Agent", how, run: done.run ?? 0 }), undefined, undefined, { sourceID: done.record.host.botId },

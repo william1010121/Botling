@@ -5,6 +5,7 @@ import { t, type Key } from "./i18n";
 import { queuedBadge } from "./util";
 import { renderMarkdown } from "./markdown";
 import { foldedRun, liveElement, statusWord } from "./steps";
+import { iconButton } from "./inline-card";
 import type { MessageView, StepView, SubagentHeaderView, SubagentWaitingOn } from "./types";
 
 /**
@@ -148,10 +149,13 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
     : tier === "default" || tier === "flex" ? t("subagent.fastOff")
     : tier === "ultrafast" ? "Ultrafast" : t("subagent.fastUnknown");
   const waiting = status === "running" ? header.waitingOn ?? null : null;
+  // An interrupted worker run with a saved conversation can be resumed, so it is not "watch only".
+  const resumeRun = status !== "running" && typeof header.resumeRun === "number" ? header.resumeRun : null;
   meta.textContent = [header.host ? `Host: ${header.host}` : null, header.model, worker ? null : type, t("subagent.effort", { effort }), engine === "codex" ? fast : null,
-    waiting ? null : statusWord(status), t("subagent.watchOnly")].filter(Boolean).join(" · ");
+    waiting ? null : statusWord(status), resumeRun === null ? t("subagent.watchOnly") : null].filter(Boolean).join(" · ");
   meta.title = t("subagent.runtimeHelp") + (engine === "codex" && tier ? ` (${tier})` : "");
   bar.append(back, separator, name, badge, meta);
+  if (resumeRun !== null) bar.append(iconButton("play", t("subagent.resume"), () => post({ type: "resumeWorker", id: header.id, run: resumeRun }), "resume-worker"));
   if (waiting) {
     // Not "Running": its words have not reached it yet; say what they wait for and for how long.
     const line = document.createElement("span");

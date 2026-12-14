@@ -275,6 +275,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       workflowControls.set(key, pending);
     }
 
+    // Workers whose Resume is still unanswered: a second press sends nothing.
+    const resuming = new Set<string>();
     const buckets = new Map<string, { tokens: number; at: number }>();
     const paced = (key: string) => {
       const now = Date.now();
@@ -623,6 +625,17 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "closeSubagent":
           store.watch(null);
           return;
+        // The watched worker's Resume: only the run it shows as resumable (the core refuses any other too).
+        case "resumeWorker": {
+          const shown = store.getView().subagent;
+          if (!chat || !shown || shown.id !== action.id || shown.status === "running" || !shown.resumeRun) return;
+          if (shown.resumeRun !== action.run || resuming.has(shown.id) || !paced(`resume:${shown.id}`)) return;
+          resuming.add(shown.id);
+          void client.request({ type: "agent.message", botId: chat.botId, subagentId: shown.id, resumeRun: shown.resumeRun,
+            text: "Continue this task from the saved conversation. Check the current state before continuing any interrupted action." })
+            .catch(onError).finally(() => resuming.delete(shown.id));
+          return;
+        }
         // Files for the next message: main's picker, a pasted or dropped file the page read, taking one out.
         case "pickFiles":
           if (chat) void client.request({ type: "files.pick", botId: typeof action.botID === "string" ? action.botID : chat.botId }).then(() => composerReply(true)).catch(composerFailure);
