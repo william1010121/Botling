@@ -61,6 +61,13 @@
       "find": "      if (error instanceof InstallError && error.kind === \"download\") {",
       "replace": "      if (false) {",
       "why": "an offline satellite's download error says what to do (no nodeTarball hook yet)"
+    },
+    {
+      "id": "r9-guarded-exec",
+      "file": "src/server/satellites/index.ts",
+      "find": "    ...execOf(inner),\n",
+      "replace": "",
+      "why": "R-wire's guarded transport passes exec on, so the setup runner can exec over the supervisor's master"
     }
   ]
 }

@@ -14,6 +14,7 @@ import { SatelliteServers } from "./servers";
 import { SatelliteSetupRuns, type SatelliteSetupRunner } from "./setup-runs";
 import { bundleRefusal, bundleVersionAt } from "./bundle-source";
 import { satelliteSetupRunner, workersRunningSeam, type SetupRunnerHost } from "./setup-runner";
+import type { InstallHost } from "./install";
 import { listHostAliases } from "./ssh-hosts";
 import { SshTransport } from "./ssh";
 import { SatelliteSupervisors, SshSupervisor, systemClock, type SupervisedTransport, type SupervisorClock, type SupervisorOptions, type SupervisorState } from "./supervisor";
@@ -114,6 +115,11 @@ export function satelliteView(satellite: Satellite): SatelliteView {
 const MESSAGE_MAX = 600;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const SWITCH_OFF = "SSH satellites are turned off (Settings → Developer).";
+/** A transport's `exec` (SshTransport has one), bound to it, for a wrapper to pass on; none when it has none. */
+const execOf = (inner: SupervisedTransport): Partial<Pick<InstallHost, "exec">> => {
+  const exec = (inner as Partial<Pick<InstallHost, "exec">>).exec;
+  return typeof exec === "function" ? { exec: (command, opts) => exec.call(inner, command, opts) } : {};
+};
 
 function sshView(state: SupervisorState | undefined): SatelliteStatusView["ssh"] {
   if (!state) return null;
@@ -231,6 +237,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   const unconfirmed = new Map<string, SshSupervisor>();
   /** The transport a supervisor gets: `released()` first ends this run's unconfirmed master on the alias, then asks the socket. */
   const guarded = (inner: SupervisedTransport): SupervisedTransport => ({
+    // R-ship: the setup runner execs over the same master (review R-ship: without this every setup failed as `ssh`).
+    ...execOf(inner),
     get alias() { return inner.alias; },
     get masterState() { return inner.masterState; },
     resolve: () => inner.resolve(),
