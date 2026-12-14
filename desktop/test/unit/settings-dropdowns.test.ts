@@ -12,6 +12,7 @@ import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsVie
 import { applySetting, settingsView } from "../../src/core/settings";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
 import { pendingPromises } from "../helpers/wait-d";
+import { effortIgnored, supportedEfforts } from "../../../Web/src/composer-models";
 // Settings draws only from the settings plugin's slots (M7-02d): a test that renders it loads the plugin as the shell does.
 let settingsShell: SettingsShell;
 beforeEach(async () => { settingsShell = await loadSettingsShell(); });
@@ -584,6 +585,26 @@ describe("Settings' model, effort and permission choices", () => {
       expect(select(host, "Antigravity head effort").disabled).toBe(false);
       expect(options(select(host, "Antigravity head effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
     } finally { await done(); }
+  });
+
+  it("the composer's shared effort: a head whose model takes none leaves the other heads' levels, and only an all-none bot is off", () => {
+    const ready = (models: typeof AGY_MODELS) => ({ status: "ready", message: "", models });
+    const catalogs = {
+      claude: ready([{ id: "default", name: "Default", isDefault: true, efforts: ["low", "medium", "high", "xhigh", "max"] }]),
+      codex: ready([{ id: "gpt-6-luna", name: "GPT-6 Luna", isDefault: true, efforts: ["low", "medium", "high", "xhigh"] }]),
+      agy: ready(AGY_MODELS),
+    };
+    const bot = (engines: ("claude" | "codex" | "agy")[], agyModel: string | null) => ({ botId: "b", engines, model: null, codexModel: null, agyModel, effort: null });
+    // Claude with an Orchestrator Antigravity head: Claude keeps all of its levels (Antigravity skips the value).
+    expect(supportedEfforts(bot(["claude", "agy"], "gemini-pro-orchestrator-neon"), catalogs)).toEqual([null, "low", "medium", "high", "xhigh", "max"]);
+    expect(effortIgnored(bot(["claude", "agy"], "gemini-pro-orchestrator-neon"), catalogs)).toBe(false);
+    expect(supportedEfforts(bot(["codex", "agy"], "gemini-pro-orchestrator-neon"), catalogs)).toEqual([null, "low", "medium", "high", "xhigh", "max"]);
+    // A model that takes effort still narrows the shared levels; an unreported one (ACP 1.4) offers low–high as before.
+    expect(supportedEfforts(bot(["claude", "agy"], "gemini-4-carbon-high"), catalogs)).toEqual([null, "low", "medium", "high"]);
+    expect(supportedEfforts(bot(["claude", "agy"], null), { claude: catalogs.claude })).toEqual([null, "low", "medium", "high"]);
+    // Every head on a model without effort: nothing to choose, and the slider says why.
+    expect(supportedEfforts(bot(["agy"], "gemini-pro-orchestrator-neon"), catalogs)).toEqual([null]);
+    expect(effortIgnored(bot(["agy"], "gemini-pro-orchestrator-neon"), catalogs)).toBe(true);
   });
 
   it("Models & workers: an Antigravity Orchestrator model greys out the head, workers and routed worker effort, with the reason", async () => {

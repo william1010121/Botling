@@ -31,6 +31,9 @@ it('opens each engine without selecting a recipient, preserving the draft and sa
  expect(sent).toContainEqual(expect.objectContaining({type:'setAnswerWith',to:'agy'}));
 });
 it('uses a real discrete range, limits shared effort with Antigravity, and saves only on commit',async()=>{
+ // An Antigravity runtime that reports no levels (ACP 1.4) offers low–high; ACP 1.5 reports each model's own.
+ const unreported=(engine:string)=>engine==='agy'?{...catalog,models:catalog.models.map((m:any)=>({...m,efforts:null}))}:catalog;
+ setComposerHost({send:vi.fn(),modelSettings:async()=>settings,modelCatalog:async(_bot:string,engine:string)=>unreported(engine),configureModels:configure} as any);
  settings.codexModel=null; await open();
  const slider=document.querySelector<HTMLInputElement>('input[type=range]')!;
  expect(slider).not.toBeNull(); expect(slider.max).toBe('3');

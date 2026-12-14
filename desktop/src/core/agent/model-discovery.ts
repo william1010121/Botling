@@ -42,17 +42,23 @@ function acpEfforts(options: unknown): string[] | null {
  * ACP 1.5 lists `thought_level` only for the session's current model, and Orchestrator models have none (so an
  * effort sent to them is skipped). In this disposable session, select each model of the `model` option and keep the
  * levels its reply lists; an advertised id belongs to the longest option it starts with ("gemini-4-neon-high" →
- * "gemini-4-neon"). A refused or missing reply ends the probe and leaves the rest unknown (null).
+ * "gemini-4-neon"). A refused or missing reply ends the probe and leaves the rest unknown (null); so does a reply that
+ * does not confirm the model it was asked for, and so does `deadline`, kept inside discovery's own time limit so a slow
+ * runtime costs the levels, never the model list.
  */
-async function agyModelEfforts(rpc: JsonRpcPeer, sessionId: unknown, configOptions: unknown, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {
+async function agyModelEfforts(rpc: JsonRpcPeer, sessionId: unknown, configOptions: unknown, models: DiscoveredModel[], deadline: number): Promise<DiscoveredModel[]> {
   const choices = Array.isArray(configOptions) ? configOptions.find((o: Obj) => o?.id === 'model')?.options : null;
   if (typeof sessionId !== 'string' || !Array.isArray(choices)) return models;
   const bases = choices.map((o: Obj) => o?.value).filter(validId).slice(0, 50);
   const levels = new Map<string, string[]>();
   for (const base of bases) {
+    const left = Math.min(5_000, deadline - Date.now());
+    if (left <= 0) break;
     try {
-      const reply = await rpc.request<Obj | undefined>('session/set_config_option', { sessionId, configId: 'model', value: base }, { timeoutMs: 5_000 });
-      const efforts = acpEfforts(reply?.configOptions);
+      const reply = await rpc.request<Obj | undefined>('session/set_config_option', { sessionId, configId: 'model', value: base }, { timeoutMs: left });
+      const options = reply?.configOptions;
+      if (!Array.isArray(options) || options.find((o: Obj) => o?.id === 'model')?.currentValue !== base) break;
+      const efforts = acpEfforts(options);
       if (efforts) levels.set(base, efforts);
     } catch { break; }
   }
@@ -103,6 +109,8 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
         const finish = (result: ModelDiscovery) => { if (!done) { done = true; clearTimeout(timer); peer?.close('finished'); resolve(result); } };
         const fail = (status: ModelDiscovery['status'], message: string) => finish(discoveryFailure(engine, status, message));
         const timer = setTimeout(() => fail('error', 'Model discovery timed out. Retry when the engine is available.'), timeoutMs);
+        // The ACP effort probe stops this long before the time limit, so the list it has is still returned.
+        const probeDeadline = Date.now() + timeoutMs - Math.min(2_000, timeoutMs / 4);
         const ready = (values: DiscoveredModel[]) => finish({ status: 'ready', models: values, source: MODEL_SOURCES[engine], message: engine === 'agy' ? 'Models advertised by ACP. Access is checked when a task runs.' : 'Runtime catalog; account access is not guaranteed. No generation was requested.' });
         const oversize = () => fail('error', 'Model discovery response exceeded its limit.');
         const rejected = (code: unknown) => fail(code === -32000 && engine === 'agy' ? 'signed-out' : code === -32601 ? 'unsupported' : 'error', code === -32000 && engine === 'agy' ? 'ACP requires sign-in. Sign in through the engine, then retry.' : 'The engine rejected model discovery. Check sign-in and runtime support, then retry.');
@@ -157,7 +165,7 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
             const values = engine === 'codex' ? result?.data : result?.models?.availableModels;
             if (!Array.isArray(values)) return fail('unsupported', 'This runtime does not expose a model list. Keep the default or saved choice.');
             const listed = normalizeModels(engine, values, result?.models?.currentModelId);
-            models.push(...(acp15 ? await agyModelEfforts(rpc, result?.sessionId, result?.configOptions, listed) : listed));
+            models.push(...(acp15 ? await agyModelEfforts(rpc, result?.sessionId, result?.configOptions, listed, probeDeadline) : listed));
             const cursor = engine === 'codex' ? result?.nextCursor : null;
             if (!cursor) return ready([...new Map(models.map(m => [m.id, m])).values()].slice(0, 200));
             if (typeof cursor !== 'string' || cursors.has(cursor) || ++page > 10) return fail('error', 'The model catalog returned invalid pagination.');

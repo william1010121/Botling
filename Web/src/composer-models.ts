@@ -20,19 +20,22 @@ function reportedEfforts(settings: ModelPreferences, catalogs: Partial<Record<Mo
  const model=catalog?.status==='ready' ? catalog.models.find(m=>settings[fields[engine]] ? m.id===settings[fields[engine]] : m.isDefault) : undefined;
  return model?.efforts ?? null;
 }
-/** Effort is shared: offer the intersection, never guess absent model capabilities. */
+/**
+ * Effort is shared: offer the intersection, never guess absent model capabilities. A head whose model takes no effort at
+ * all (reported [], ACP Orchestrator) ignores the shared value, so it does not empty the other heads' levels.
+ */
 export function supportedEfforts(settings: ModelPreferences, catalogs: Partial<Record<ModelEngine,ModelCatalog>>): (string|null)[] {
- const supported = settings.engines.map(engine=>{
+ const supported = settings.engines.filter(engine=>reportedEfforts(settings,catalogs,engine)?.length!==0).map(engine=>{
   const levels=reportedEfforts(settings,catalogs,engine);
-  // Antigravity reports levels per model over ACP 1.5 (none for Orchestrator); older runtimes report none: low–high.
+  // Antigravity reports levels per model over ACP 1.5; older runtimes report none: low–high.
   if(engine==='agy') return levels ?? ['low','medium','high'];
   return engine==='codex' && levels?.includes('xhigh') ? [...levels,'max'] : levels ?? [];
  });
  return [null,...order.filter(level=>supported.length>0 && supported.every(levels=>levels.includes(level)))];
 }
-/** A model of the bot that its engine says takes no effort at all (ACP Orchestrator): the slider says why it is off. */
+/** Every head's model says it takes no effort at all (ACP Orchestrator): the slider says why it is off. */
 export function effortIgnored(settings: ModelPreferences, catalogs: Partial<Record<ModelEngine,ModelCatalog>>): boolean {
- return settings.engines.some(engine=>reportedEfforts(settings,catalogs,engine)?.length===0);
+ return settings.engines.length>0 && settings.engines.every(engine=>reportedEfforts(settings,catalogs,engine)?.length===0);
 }
 export class ComposerModels {
  private panel: HTMLElement|null=null;
