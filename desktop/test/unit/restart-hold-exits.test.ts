@@ -56,8 +56,12 @@ const tasksOf=(r:ChatRecord):BackgroundTask[]=>Array.isArray(r.backgroundTasks)?
 const chip=(b:Bot,id:string)=>b.records.flatMap(tasksOf).find(t=>t.id===id);
 const card=(b:Bot)=>b.records.find(r=>r.role==='notice'&&r.text.includes('waiting for active work'));
 const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
-/** The turns any head was sent for the message `words` (its words end what a turn sends; a new session's briefing may quote the chat before them). */
-const deliveries=(words:string)=>fixture.heads.flatMap(h=>h.sent as string[]).filter(s=>s.trimEnd().endsWith(words)).length;
+/**
+ * The turns any head was sent for the message `words`: a user message is a paragraph of its own in what its turn sends
+ * (`BotGroup.send` joins with a blank line). A wake briefing quotes the chat as `[time] User: …` and the reactions note as
+ * JSON, neither a paragraph equal to the words, so a quote is not counted as a delivery.
+ */
+const deliveries=(words:string)=>fixture.heads.flatMap(h=>h.sent as string[]).filter(s=>s.split('\n\n').some(p=>p.trim()===words)).length;
 async function idleFirstTurn(b:Bot){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
  const first=fixture.heads[0];first.endTurn();await settle();return first;
