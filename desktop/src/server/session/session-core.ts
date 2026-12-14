@@ -33,6 +33,8 @@ export const PING_AFTER_MS = 15_000;
 export const DEAD_AFTER_MS = 45_000;
 export const HELLO_TIMEOUT_MS = 10_000;
 export const MAX_BUFFERED = 32 * 1024 * 1024;
+/** `welcome.servers` holds at most 64 entries (protocol/messages.ts `Welcome`): this server and up to 63 satellites. */
+export const WELCOME_SERVERS_MAX = 64;
 
 /** A refusal the shell gives for a frame: a `bye` reason and its detail. */
 export interface ShellRefusal { reason: MessageOf<"bye">["reason"]; detail: string }
@@ -229,7 +231,7 @@ export abstract class SessionCore {
     const peer = this.welcomePeer();
     this.send({
       t: "welcome", serverId: this.host.serverId, protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }, minFeVersion: this.host.minFeVersion,
-      rosterDigest: null, servers: [this.selfServerEntry()], next, views: {}, ...(peer ? { peer } : {}),
+      rosterDigest: null, servers: this.welcomeServers(), next, views: {}, ...(peer ? { peer } : {}),
     } as MessageOf<"welcome">);
     this.opened(hello);
     for (const body of hello.outbox) this.queueCmd(body);
@@ -237,6 +239,26 @@ export abstract class SessionCore {
 
   private selfServerEntry(): WelcomeServer {
     return { id: this.host.serverId, name: this.host.serverName, state: "live", since: this.host.startedAt };
+  }
+
+  /**
+   * `welcome.servers` (R15): this server first, then the primary's satellites (display data, never authority). A peer
+   * session gets this server only. At most WELCOME_SERVERS_MAX entries; an entry that repeats this server's id or an
+   * earlier one is left out; a failing list is this server alone (logged). Later changes are `server:` rows.
+   */
+  private welcomeServers(): WelcomeServer[] {
+    const servers = [this.selfServerEntry()];
+    if (this.kind.peer || !this.host.satelliteServers) return servers;
+    let satellites: readonly WelcomeServer[] = [];
+    try { satellites = this.host.satelliteServers(); } catch (error) { this.host.log(`session: satellite servers: ${errorText(error)}`); }
+    const seen = new Set<string>([this.host.serverId]);
+    for (const entry of satellites) {
+      if (servers.length >= WELCOME_SERVERS_MAX) break;
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      servers.push(entry);
+    }
+    return servers;
   }
 
   private queueSub(stream: StreamId, cursor: MessageOf<"sub">["cursor"]): void {

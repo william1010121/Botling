@@ -209,6 +209,7 @@ export class PeerLink {
   private linkedAt: number | null = null;
   private readonly pending = new Map<string, Pending>();
   private reqCounter = 0;
+  private readonly watchers = new Set<(status: PeerLinkStatus) => void>();
   /** The stream's writes, one at a time in order (batches and resets). */
   private writes: Promise<void> = Promise.resolve();
 
@@ -235,7 +236,24 @@ export class PeerLink {
     this.current = state;
     const why = state.kind === "stopped" ? ` (${state.reason})` : state.kind === "waiting" ? ` (${state.error})` : "";
     this.log(`${state.kind}${why}`);
-    this.options.onStatus?.(this.status());
+    this.emitStatus();
+  }
+
+  /**
+   * Calls `listener` on every status change (beside `options.onStatus`), e.g. SatelliteLinks for R15's `srv:` rows.
+   * A listener that throws is logged and does not stop the others or the link.
+   */
+  watch(listener: (status: PeerLinkStatus) => void): () => void {
+    this.watchers.add(listener);
+    return () => { this.watchers.delete(listener); };
+  }
+
+  private emitStatus(): void {
+    const status = this.status();
+    this.options.onStatus?.(status);
+    for (const listener of [...this.watchers]) {
+      try { listener(status); } catch (error) { this.log(`status listener: ${peerCleanLine(error instanceof Error ? error.message : String(error))}`); }
+    }
   }
 
   private log(line: string): void { this.options.log?.(`peer link ${this.satelliteId}: ${line}`); }
@@ -353,7 +371,7 @@ export class PeerLink {
           this.failPending(session, new PeerLinkError("lost", "The link to the satellite closed before it answered; the request's effect there is unknown."));
           session.assembler.drop();
           socket.current?.close();
-          if (this.current.kind === "live") this.options.onStatus?.(this.status());
+          if (this.current.kind === "live") this.emitStatus();
           resolve(ended);
         },
       };
@@ -647,6 +665,22 @@ export function sshPeerConnector(transport: PeerTransport, remote: PeerRemotePat
  */
 export class SatelliteLinks {
   private readonly links = new Map<string, PeerLink>();
+  private readonly unwatch = new Map<string, () => void>();
+  private readonly listeners = new Set<(satelliteId: string) => void>();
+
+  constructor(private readonly log: (line: string) => void = () => undefined) {}
+
+  /** Calls `listener` with a satellite's id when its link's status changes, or a link is made or removed (R15). */
+  onChange(listener: (satelliteId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private changed(satelliteId: string): void {
+    for (const listener of [...this.listeners]) {
+      try { listener(satelliteId); } catch (error) { this.log(`satellite links: listener: ${peerCleanLine(error instanceof Error ? error.message : String(error))}`); }
+    }
+  }
 
   get(satelliteId: string): PeerLink | undefined { return this.links.get(satelliteId); }
 
@@ -656,7 +690,9 @@ export class SatelliteLinks {
     if (!link) {
       link = make();
       this.links.set(satelliteId, link);
+      this.unwatch.set(satelliteId, link.watch(() => this.changed(satelliteId)));
       link.start();
+      this.changed(satelliteId);
     }
     return link;
   }
@@ -670,6 +706,9 @@ export class SatelliteLinks {
     const link = this.links.get(satelliteId);
     if (!link) return;
     this.links.delete(satelliteId);
+    this.unwatch.get(satelliteId)?.();
+    this.unwatch.delete(satelliteId);
+    this.changed(satelliteId);
     await link.stop();
   }
 
