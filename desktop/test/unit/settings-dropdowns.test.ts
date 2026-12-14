@@ -348,7 +348,9 @@ describe("Settings' model, effort and permission choices", () => {
       await pick(host, "Worker effort", "High");
       await choose(select(host, "Worker model"), "gpt-b");
       expect(sent.at(-1)).toMatchObject({ change: { value: { coordinator: "claude", route: { engine: "codex", model: "gpt-b", effort: null } } } });
-      expect(host.querySelector('[aria-label="Worker effort"]')).toBeNull();
+      // A model that takes no effort keeps the control, greyed out, with the reason (it used to vanish).
+      expect(radios(host, "Worker effort").map(option => [option.textContent, option.disabled])).toEqual([["Default", true]]);
+      expect(host.querySelector('[role="radiogroup"][aria-label="Worker effort"]')!.getAttribute("title")).toBe("This model has no effort setting; the engine ignores it.");
     } finally { await done(); }
   });
 
@@ -570,7 +572,7 @@ describe("Settings' model, effort and permission choices", () => {
     const view: BotSettingsView = { botId: "main", engines: ["agy"], model: null, effort: null, subagentModel: null, codexModel: null, agyModel: "gemini-pro-orchestrator-neon", agyWorkerModel: "gemini-4-carbon-high" };
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view, {}, undefined, AGY_MODELS), bot }));
     try {
-      const head = select(host, "Antigravity effort");
+      const head = select(host, "Antigravity head effort");
       expect(head.disabled).toBe(true);
       expect(head.title).toBe(NO_EFFORT);
       const workers = select(host, "Antigravity workers' effort");
@@ -578,9 +580,9 @@ describe("Settings' model, effort and permission choices", () => {
       expect(workers.title).toBe("");
       expect(options(workers)).toEqual(["", "low", "medium", "high"]);
       // Back on a model that takes effort, the head's control is live again with that model's levels.
-      await choose(select(host, "Antigravity model"), "gemini-4-neon-high");
-      expect(select(host, "Antigravity effort").disabled).toBe(false);
-      expect(options(select(host, "Antigravity effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
+      await choose(select(host, "Antigravity head model"), "gemini-4-neon-high");
+      expect(select(host, "Antigravity head effort").disabled).toBe(false);
+      expect(options(select(host, "Antigravity head effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
     } finally { await done(); }
   });
 

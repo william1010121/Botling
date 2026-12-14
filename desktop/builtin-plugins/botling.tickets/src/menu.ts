@@ -25,6 +25,8 @@ export function menus(shell: HTMLElement) {
     });
   }
   const isMenu = () => pop.getAttribute("role") === "menu";
+  /** The button of menu `key` as drawn now (a redraw replaces it). */
+  const opener = (key: string | undefined) => key ? shell.querySelector<HTMLButtonElement>('[data-menu="' + key + '"]') ?? undefined : undefined;
 
   /** Moves focus to item `index` (wrapping) and, in a menu, makes it the one in the tab order. */
   function go(index: number) {
@@ -47,7 +49,7 @@ export function menus(shell: HTMLElement) {
     if (key && inside) queueMicrotask(() => {
       const now = document.activeElement;
       if (now && now !== document.body && now.isConnected) return;
-      shell.querySelector<HTMLButtonElement>('[data-menu="' + key + '"]')?.focus({ preventScroll: true });
+      opener(key)?.focus({ preventScroll: true });
     });
   }
 
@@ -145,7 +147,7 @@ export function menus(shell: HTMLElement) {
     else if (key === "Tab") {
       if (isMenu()) {
         // Out of the menu, on from its button: focus the button now and let the browser move on from there.
-        const from = anchor;
+        const from = opener(active);
         close();
         from?.focus({ preventScroll: true });
         return;
@@ -178,7 +180,7 @@ export function menus(shell: HTMLElement) {
     attach, render: () => render(), close, place,
     dismiss() {
       if (!active) return false;
-      const from = anchor;
+      const from = opener(active);
       close();
       from?.focus();
       return true;

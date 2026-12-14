@@ -216,6 +216,8 @@ it("moves through its menus by keyboard like the app's menus and gives focus bac
     expect(focused().textContent).toContain("gamma");
     key("Home");
     key("ArrowDown");
+    expect(focused().textContent).toContain("constructor");
+    key("ArrowDown");
     expect(focused().textContent).toContain("beta");
     expect(items().map(node => node.tabIndex)).toEqual([-1, -1, 0, -1]);
     // Type-ahead finds the next item starting with the letter.
