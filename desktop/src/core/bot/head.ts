@@ -74,10 +74,11 @@ export class BotHead {
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private async botTool(head: AgentHead, name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> {
     if (isHtmlVisualTool(name)) {
-      // html-render.ts (parse5, KaTeX) is loaded on the first chart tool call, not at startup (startup-budget.test.ts). It is
-      // awaited before the turn is read and checked, so no await falls between those checks and the attach below (CS-02).
-      const { attachHtmlRender } = await import("../app-tools/html-render");
+      // The call belongs to the turn current when it arrives. html-render.ts (parse5, KaTeX) is loaded on the first chart tool
+      // call, not at startup (startup-budget.test.ts); live() runs after that await, so a turn that ended or was replaced
+      // meanwhile refuses, and no await falls between that check and the attach below (CS-02).
       const turn = this.turn;
+      const { attachHtmlRender } = await import("../app-tools/html-render");
       const live = () => caller !== "worker" && !this.readOnly && !this.shuttingDown && this.planningHead !== head &&
         this.head === head && this.turn === turn && turn?.open === true && turn.head === head && turn.origin !== "tidy";
       if (!turn || !live()) {
