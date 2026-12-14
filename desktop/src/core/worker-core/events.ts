@@ -12,7 +12,8 @@ export type WaitingOn = WaitingOnView;
 export type { Engine };
 
 /** Where a worker physically runs. workers.ts `WorkerHostKind` is an alias of this. */
-export type WorkerAdapterKind = "claude-process" | "codex-thread" | "agy-acp" | "component-editor";
+/** `satellite-peer` (R12): a worker on a satellite's `botlingd`, reached over its peer link (satellite.ts). */
+export type WorkerAdapterKind = "claude-process" | "codex-thread" | "agy-acp" | "component-editor" | "satellite-peer";
 
 /** One normalized event of one run of one worker. Adapters emit ONLY these (through RunHandle.emit). */
 export type WorkerEvent =

@@ -22,7 +22,7 @@ import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
 import { defaultWorkerRoute, workerDefaultFor, workerPick, type WorkerChoice } from "../../contract/worker-default-model";
-import { ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
+import { HEAD_HANDOFF, namesHost, ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
@@ -352,6 +352,25 @@ export class WorkerCore implements WorkerHost {
     }), () => WorkerCore.BUSY);
   }
 
+  /**
+   * R12: a run under way on another machine when this app went away (its adapter `reattaches`): the same run takes its
+   * events again (one more segment). Nothing is started twice: the adapter sends the run's own key, which the satellite
+   * answers with the worker it already has.
+   */
+  reattach(id: string): Maybe<WorkerSendResult> {
+    const r = this.records.get(id);
+    if (!r || this.closed) return { ok: false, reason: "No such worker." };
+    const adapter = this.adapterOf(r);
+    if (!adapter?.reattaches) return { ok: false, reason: "This worker's runs do not go on without the app." };
+    if (r.status !== "interrupted" || r.run < 1) return { ok: false, reason: "Only an interrupted run is taken up again." };
+    const run = r.run;
+    return this.ops.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
+      if (blocker) return { ok: false, reason: blocker };
+      if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
+      return then(this.launch(r, "(the app restarted; this run goes on where it is)", false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
+    }), () => WorkerCore.BUSY);
+  }
+
   /** Clears an interruption or a failed cleanup once the adapter confirms its old processes are gone; else the reason it is blocked. */
   private recover(r: WorkerLedgerRecord, adapter: WorkerAdapter): Maybe<string | null> {
     if (r.recovery !== "required" && r.cleanup !== "failed") return null;
@@ -546,6 +565,13 @@ export class WorkerCore implements WorkerHost {
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
+    // R12: a `host` names a satellite's folder: its own adapter (head-only and its other limits: handoffNow, prepare).
+    if (namesHost(args)) {
+      const remote = this.options.adapters.find((candidate) => candidate.kind === "satellite-peer");
+      if (!remote) throw new Error("host is not available here: no other machine takes workers from this bot. Nothing was started.");
+      return { kind: remote.kind, configured: false, alternateDefaults: undefined, args: { ...args } };
+    }
+    if (Object.hasOwn(args, "host")) { args = { ...args }; delete args.host; }
     const coordinator = this.options.adapters[0]!.engine;
     const fallback = defaultWorkerRoute(coordinator, this.options.workerRoute?.());
     const engine = args.engine === undefined ? fallback.engine : args.engine;
@@ -583,6 +609,10 @@ export class WorkerCore implements WorkerHost {
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     const adapter = this.options.adapters.find((a) => a.kind === kind);
     if (!adapter) throw new Error(`No ${kind} workers here.`);
+    // R12 (design P, no chaining): only a head's own app_handoff may name a `host`, and a remote worker needs one.
+    // Before anything is recorded; the HEAD_HANDOFF symbol cannot come from JSON (a worker's or a plugin's arguments).
+    if (namesHost(args) !== (kind === "satellite-peer")) throw new Error("host names another machine's folder and only goes with a worker started there. Nothing was started.");
+    if (kind === "satellite-peer" && (startedBy || args[HEAD_HANDOFF] !== true)) throw new Error("Only a head may start a worker on another machine (host). Nothing was started.");
     const given = firstText(args.instructions, args.prompt, args.task) ?? "";
     if (!given.trim() || given.length > MAX_WORDS) throw new Error(`instructions required (maximum ${MAX_WORDS} characters).`);
     // Not from `args` (the coordinator's own words): only the host that checked the plugin passes who it is.

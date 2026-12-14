@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { processStartTime } from "../process/kill-tree";
 import { endTree, type TerminateResult } from "../process/tree";
 import {
-  ClaudeLegacyStore, WorkerCore,
+  ClaudeLegacyStore, HEAD_HANDOFF, WorkerCore,
   type HandoffRequest, type StartedBy, type WorkerCoreFactory, type WorkerCoreOptions, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord,
 } from "../worker-core";
 import { isBotTool, type BotToolRunner } from "../bot-tools";
@@ -627,7 +627,8 @@ export class ClaudeWorkers implements WorkerHost {
   async tool(name: string, args: Record<string, unknown>): Promise<unknown> {
     if (name === "app_handoff") {
       // The Agent tool's own names (prompt, description) and "task" are taken too: models carry them over (live check).
-      const route = this.core.route(args);
+      // The head's own call (R12): only it may name a `host`; the symbol cannot come from the model's JSON.
+      const route = this.core.route({ ...args, [HEAD_HANDOFF]: true });
       const started = await this.core.handoff(route.kind, route.args);
       if (route.kind !== "claude-process") return started;
       const record = this.core.get(started.task_id);
