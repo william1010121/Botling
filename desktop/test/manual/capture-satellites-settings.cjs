@@ -43,14 +43,14 @@ app.whenReady().then(async () => {
     await capture("02-satellites-dark-1100-zh-Hant-lower.png", "The same page scrolled down: the last rows and the plain no-approval line", null);
     // Double press (L-007): two clicks in the same tick on one satellite's set-up button send one satellites.setup.
     const double = await js(`(async () => {
-      window.previewCalls.length = 0;
+      window.satelliteCalls.length = 0;
       const button = document.querySelector('button[aria-label="設定 spare"]');
       button.click(); button.click();
       await new Promise((r) => setTimeout(r, 50));
       const disabledInFlight = button.disabled;
       button.click();
       await new Promise((r) => setTimeout(r, 700));
-      return { sent: window.previewCalls.filter((c) => c.type === 'satellites.setup').length, disabledInFlight };
+      return { sent: window.satelliteCalls.filter((c) => c.type === 'satellites.setup').length, disabledInFlight };
     })()`);
     if (double.sent !== 1 || !double.disabledInFlight) throw Error("double press: " + JSON.stringify(double));
     manifest.push({ check: "double press on set up (L-007)", result: double });

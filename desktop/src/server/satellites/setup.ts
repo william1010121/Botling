@@ -312,7 +312,8 @@ export type SetupResult = InstallResult & (
  */
 export async function setUpSatelliteHost(loginHost: InstallHost, options: SetupOptions): Promise<SetupResult> {
   const host = posixShell(loginHost);
-  const step = (name: SetupStep) => { try { options.onStep?.(name); } catch { /* progress only */ } };
+  // Progress only: a throwing listener must not fail a setup, so its error is dropped on purpose.
+  const step = (name: SetupStep) => { try { options.onStep?.(name); } catch (error) { void error; } };
   step("platform");
   const platform = await checkPlatform(host);
   step("linger");

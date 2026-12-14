@@ -11,6 +11,8 @@ import { Icon } from "./icons";
 import { Group, Row, why } from "./settings-controls";
 import { rowLine, type Lang, type Tone } from "./satellites-text";
 
+/** All the page asks of the window's client (narrow, so a fixture can stand in for it). */
+export type SatellitesClient = Pick<Client, "request">;
 type ListResult = { satellites: SatelliteView[]; runs?: SatelliteSetupRunView[]; statuses?: SatelliteStatusView[] };
 type FolderDraft = { key: number; id?: string; label: string; path: string };
 
@@ -37,7 +39,7 @@ function useOnce(onDone: () => void) {
   return { run, busy: (key: string) => taken.current.has(key) };
 }
 
-export function SatellitesSettings({ client, lang }: { client: Client; lang: Lang }) {
+export function SatellitesSettings({ client, lang }: { client: SatellitesClient; lang: Lang }) {
   const [data, setData] = useState<ListResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState<Record<string, string>>({});
@@ -68,9 +70,11 @@ export function SatellitesSettings({ client, lang }: { client: Client; lang: Lan
       <Group title={t(lang, "Satellites", "衛星機")} className="satellites-group"
         action={<button type="button" className="satellite-icon-button" title={t(lang, "Add a satellite", "加入衛星機")} aria-label={t(lang, "Add a satellite", "加入衛星機")}
           aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon name="plus" size={13} /></button>}
-        note={<>{t(lang, "Handoffs to a satellite that is set up need no approval.", "交給已設定好的衛星機的工作不需要批准。")} {t(lang, "Linux machines only, reached by an alias in your ssh config.", "只支援 Linux，經由 ssh config 的別名連線。")}</>}>
+        note={<>{t(lang, "Handoffs to a satellite that is set up need no approval.", "交給已設定好的衛星機的工作不需要批准。")}{" "}
+          {t(lang, "Linux machines only, reached by an alias in your ssh config.", "只支援 Linux，經由 ssh config 的別名連線。")}</>}>
         {!data && !problem && <Row label={<span role="status">{t(lang, "Loading…", "載入中…")}</span>} />}
-        {data && satellites.length === 0 && <Row label={t(lang, "No satellites yet", "還沒有衛星機")} hint={t(lang, "Add one with + to run workers on another Linux machine over SSH.", "按 + 加入一台，透過 SSH 在另一台 Linux 機器上跑工作者。")} />}
+        {data && satellites.length === 0 && <Row label={t(lang, "No satellites yet", "還沒有衛星機")}
+          hint={t(lang, "Add one with + to run workers on another Linux machine over SSH.", "按 + 加入一台，透過 SSH 在另一台 Linux 機器上跑工作者。")} />}
         {satellites.map((satellite) => {
           const run = data?.runs?.find((entry) => entry.satelliteId === satellite.id);
           const status = data?.statuses?.find((entry) => entry.satelliteId === satellite.id);
@@ -92,7 +96,8 @@ export function SatellitesSettings({ client, lang }: { client: Client; lang: Lan
                 </>}>
                 {satellite.state === "ready" && <EngineMarks status={status} lang={lang} />}
                 {line.retry && <button type="button" className="satellite-icon-button" title={t(lang, "Retry", "重試")} aria-label={t(lang, "Retry", "重試")}
-                  disabled={once.busy(`retry:${satellite.id}`)} onClick={() => act(satellite.id, "retry", () => client.request({ type: "satellites.retry", satelliteId: satellite.id }))}><Icon name="uturn" size={13} /></button>}
+                  disabled={once.busy(`retry:${satellite.id}`)}
+                  onClick={() => act(satellite.id, "retry", () => client.request({ type: "satellites.retry", satelliteId: satellite.id }))}><Icon name="uturn" size={13} /></button>}
                 <button type="button" className="satellite-icon-button" title={setupLabel} aria-label={`${setupLabel} ${satellite.name}`} disabled={settingUp || satellite.corrupt === true}
                   onClick={() => act(satellite.id, "setup", () => client.request({ type: "satellites.setup", satelliteId: satellite.id }))}><Icon name="download" size={13} /></button>
                 <button type="button" className="satellite-icon-button" title={t(lang, "Name and folders", "名稱與資料夾")} aria-label={t(lang, "Name and folders", "名稱與資料夾")}
@@ -145,7 +150,7 @@ function EngineMarks({ status, lang }: { status: SatelliteStatusView | undefined
 
 /** Add (alias, name, allowed folders) or edit (name, allowed folders). Folders are resolved on the satellite. */
 function SatelliteForm({ client, lang, satellite, once, onDone, onProblem }: {
-  client: Client; lang: Lang; satellite?: SatelliteView; once: ReturnType<typeof useOnce>;
+  client: SatellitesClient; lang: Lang; satellite?: SatelliteView; once: ReturnType<typeof useOnce>;
   onDone: () => void; onProblem: (failure: unknown, satelliteId?: string) => void;
 }) {
   const [aliases, setAliases] = useState<string[] | null>(null);
@@ -157,7 +162,9 @@ function SatelliteForm({ client, lang, satellite, once, onDone, onProblem }: {
   useEffect(() => {
     if (satellite) return;
     let live = true;
-    void client.request({ type: "satellites.aliases" }).then((value) => { if (live) setAliases((value as { aliases: string[] }).aliases); }, (failure) => { if (live) { setAliases([]); setProblem(why(failure)); } });
+    void client.request({ type: "satellites.aliases" }).then(
+      (value) => { if (live) setAliases((value as { aliases: string[] }).aliases); },
+      (failure) => { if (live) { setAliases([]); setProblem(why(failure)); } });
     return () => { live = false; };
   }, [client, satellite]);
   const key = satellite ? `edit:${satellite.id}` : "add";
@@ -194,7 +201,8 @@ function SatelliteForm({ client, lang, satellite, once, onDone, onProblem }: {
         </select>
       </Row>}
       <Row label={t(lang, "Name", "名稱")} hint={t(lang, "One word; places read <name>/<folder>.", "一個字；位置寫作 <名稱>/<資料夾>。")}>
-        <input type="text" aria-label={t(lang, "Name", "名稱")} placeholder={satellite?.name ?? (alias || t(lang, "same as the alias", "與別名相同"))} value={name} onChange={(event) => setName(event.target.value)} />
+        <input type="text" aria-label={t(lang, "Name", "名稱")} placeholder={satellite?.name ?? (alias || t(lang, "same as the alias", "與別名相同"))}
+          value={name} onChange={(event) => setName(event.target.value)} />
       </Row>
       <Row label={t(lang, "Allowed folders", "允許的資料夾")} hint={t(lang, "Workers start only in these folders on the satellite.", "工作者只會在衛星機上這些資料夾啟動。")}>
         <button type="button" className="satellite-icon-button" title={t(lang, "Add a folder", "加入資料夾")} aria-label={t(lang, "Add a folder", "加入資料夾")}
@@ -205,7 +213,8 @@ function SatelliteForm({ client, lang, satellite, once, onDone, onProblem }: {
           <div className="settings-control">
             <input type="text" className="satellite-folder-label" aria-label={t(lang, "Folder label", "資料夾標籤")} placeholder={t(lang, "label", "標籤")} value={folder.label}
               onChange={(event) => setFolders((all) => all.map((entry) => (entry.key === folder.key ? { ...entry, label: event.target.value } : entry)))} />
-            <input type="text" className="satellite-folder-path" aria-label={t(lang, "Folder path on the satellite", "衛星機上的資料夾路徑")} placeholder="/home/you/project" value={folder.path}
+            <input type="text" className="satellite-folder-path" aria-label={t(lang, "Folder path on the satellite", "衛星機上的資料夾路徑")}
+              placeholder="/home/you/project" value={folder.path}
               onChange={(event) => setFolders((all) => all.map((entry) => (entry.key === folder.key ? { ...entry, path: event.target.value } : entry)))} />
             <button type="button" className="satellite-icon-button" title={t(lang, "Remove the folder", "移除資料夾")} aria-label={t(lang, "Remove the folder", "移除資料夾")}
               onClick={() => setFolders((all) => all.filter((entry) => entry.key !== folder.key))}><Icon name="xmark" size={12} /></button>

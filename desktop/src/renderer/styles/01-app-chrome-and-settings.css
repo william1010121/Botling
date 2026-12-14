@@ -549,7 +549,7 @@ button { font: inherit; color: inherit; }
 .settings-control .satellite-icon-button, .satellite-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: var(--chip); color: var(--muted); border: 0; border-radius: 7px; cursor: pointer; }
 .satellite-icon-button:hover:not(:disabled) { color: var(--text); }
 .satellite-icon-button:disabled { opacity: 0.45; cursor: default; }
-.satellite-icon-button.danger { color: #fff; background: var(--error); }
+.satellite-icon-button.danger { color: var(--text); background: var(--error); }
 .satellite-form { border-bottom: 1px solid var(--line); }
 .satellite-form:last-child { border-bottom: 0; }
 .satellite-folder-row { justify-content: flex-end; padding: 4px 0; }
@@ -557,4 +557,4 @@ button { font: inherit; color: inherit; }
 .settings-control input[type="text"].satellite-folder-path { width: 260px; }
 .satellite-form-actions { gap: 8px; }
 .satellite-form-actions .settings-done:disabled { opacity: 0.5; cursor: default; }
-.satellite-form-actions .settings-done { background: var(--blue); color: #fff; }
+.satellite-form-actions .settings-done { background: var(--blue); }

@@ -3,10 +3,9 @@
 // satellites.* commands with one satellite per state of the failure table. It cannot reach SSH or botlingd.
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import { SatellitesSettings } from "../../src/renderer/SatellitesSettings";
-import type { Client } from "../../src/renderer/client";
-declare global { interface Window { previewCalls: unknown[]; previewLang: "en" | "zh-Hant"; previewMode: string } }
-window.previewCalls = [];
+import { SatellitesSettings, type SatellitesClient } from "../../src/renderer/SatellitesSettings";
+declare global { interface Window { satelliteCalls: { type: string }[]; previewLang: "en" | "zh-Hant"; previewMode: string } }
+window.satelliteCalls = [];
 const now = Date.now();
 const bundle = "4.0.0+3f9a1c2e8b7d";
 const sat = (id: string, alias: string, name: string, state: "setup" | "ready", folders: { id: string; label: string; path: string }[] = []) =>
@@ -35,22 +34,20 @@ const list = {
   ],
 };
 const empty = { satellites: [], runs: [], statuses: [] };
-const client = {
-  request: async (cmd: { type: string }) => {
-    window.previewCalls.push(cmd);
+const fake = async (cmd: { type: string }): Promise<unknown> => {
+    window.satelliteCalls.push(cmd);
     if (cmd.type === "satellites.list") return window.previewMode === "empty" ? empty : list;
     if (cmd.type === "satellites.aliases") return { aliases: ["gpu-box", "buildbox", "lab.lan", "old-ci", "nas", "edge", "spare", "pi4"] };
     // A setup that takes a while to answer, so a second press lands while the first is in flight.
     if (cmd.type === "satellites.setup") return new Promise((resolve) => setTimeout(() => resolve({ run: { phase: "running" } }), 400));
     return {};
-  },
-  onEvent: () => () => {},
-} as unknown as Client;
+};
+const client = { request: fake } as SatellitesClient;
 const lang = window.previewLang;
-const zh = lang === "zh-Hant";
-const nav: [string, string[]][] = zh
-  ? [["App", ["General", "Appearance", "Shortcuts"]], ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]], ["Connect", ["Engine setup", "Satellites", "Plugins"]], ["Advanced", ["Updates", "Developer"]]]
-  : [["App", ["General", "Appearance", "Shortcuts"]], ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]], ["Connect", ["Engine setup", "Satellites", "Plugins"]], ["Advanced", ["Updates", "Developer"]]];
+const nav: [string, string[]][] = [
+  ["App", ["General", "Appearance", "Shortcuts"]], ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]],
+  ["Connect", ["Engine setup", "Satellites", "Plugins"]], ["Advanced", ["Updates", "Developer"]],
+];
 createRoot(document.getElementById("root")!).render(
   h("div", { className: "settings-backdrop" },
     h("div", { className: "settings", role: "dialog", "aria-label": "Settings" },
