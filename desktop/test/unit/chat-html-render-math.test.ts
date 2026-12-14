@@ -69,3 +69,28 @@ it("draws KaTeX's font variants with Unicode math letters, which Chromium's Math
   expect(out.match(/mathvariant="([^"]*)"/g)?.every(attr => attr === 'mathvariant="normal"')).toBe(true);
   expect(out).toContain(">polar<");
 });
+
+it("keeps a price before a formula as text and still typesets the formula", () => {
+  const text = (html: string) => html.replace(/<span class="katex">.*?<annotation encoding="application\/x-tex">(.*?)<\/annotation>.*?<\/math><\/span>/g, "«$1»");
+  const cases: [string, string][] = [
+    // A price followed by a formula used to swallow both into one red KaTeX error.
+    ["$5 到 $10。$x$", "$5 到 $10。«x»"],
+    ["$5、$10。$x$", "$5、$10。«x»"],
+    ["成本 $5，公式 $c^2$。", "成本 $5，公式 «c^2»。"],
+    ["$5 和 $x$", "$5 和 «x»"],
+    // Prices alone.
+    ["價格 $5 到 $10。", "價格 $5 到 $10。"],
+    ["從 $5 漲到 $10", "從 $5 漲到 $10"],
+    ["$5,$10 與 $20", "$5,$10 與 $20"],
+    // Ordinary formulas.
+    ["$x$ 和 $y$", "«x» 和 «y»"],
+    [String.raw`$\tilde S_w = c^2\,\Omega$。`, String.raw`«\tilde S_w = c^2\,\Omega»。`],
+    ["$2^n$ 種，$x$-axis", "«2^n» 種，«x»-axis"],
+    [String.raw`$a\$b$`, String.raw`«a\$b»`],
+  ];
+  for (const [input, expected] of cases) {
+    const out = body(`<p>${input}</p>`);
+    expect(out, input).not.toContain("katex-error");
+    expect(text(out), input).toContain(`<p>${expected}</p>`);
+  }
+});
