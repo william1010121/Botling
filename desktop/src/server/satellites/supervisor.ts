@@ -8,7 +8,10 @@
 // - Backoff: full jitter on 2 s, 4 s, 8 s … capped at 5 min (an `effect` Schedule); reset only after a master stayed
 //   up for a whole budget window, so a master that dies right after login keeps backing off.
 // - Stop states, no retry until retry() (a user action) or a new supervisor: host key changed or unknown, Permission
-//   denied, no agent, unknown alias.
+//   denied, no agent, unknown alias, and a config that forks the master away (ForkAfterAuthentication, read from
+//   `ssh -G` before any connection: such a master never stays ours, so every try would only spend the budget).
+// - retry() never passes the budget: while the loop runs it only cuts a wait short, and the next try takes the budget
+//   like any other. stop() ends this run's loop for good; a start() after it begins a new loop once the old one ended.
 // - A new master starts only after the old one's process group is confirmed gone (CS-15; the transport refuses
 //   otherwise, and the supervisor stops the old one first).
 // - Wake (a wall-clock jump seen by a WAKE_TICK_MS tick, or the window's `satellites.wake` hint): every live master is
@@ -37,7 +40,7 @@ const LAUNCHCTL = "/bin/launchctl";
 const LAUNCHCTL_TIMEOUT_MS = 2_000;
 
 /** Why a supervisor stopped trying. Each waits for retry() (the user acting on the satellite row). */
-export type StopReason = "host-key" | "auth" | "no-agent" | "unknown-alias";
+export type StopReason = "host-key" | "auth" | "no-agent" | "unknown-alias" | "fork";
 
 export type SupervisorState =
   | { kind: "off" }
@@ -144,7 +147,11 @@ const STOP_TEXT: Record<StopReason, string> = {
   auth: "Permission denied by the satellite. Fix the key or the account, then retry.",
   "no-agent": "No ssh agent is running with a key for the satellite. Start or unlock the agent, then retry.",
   "unknown-alias": "The SSH alias is not in your ssh config. Add it (Host …), then retry.",
+  fork: "Your ssh config sends this alias to the background after login (ForkAfterAuthentication or -f), so Botling's master would not stay its own. Turn it off for this Host, then retry.",
 };
+
+/** ssh -G prints `forkafterauthentication yes` (OpenSSH 8.7+) when the config forks after login. */
+const forksAway = (resolved: Map<string, string[]>) => resolved.get("forkafterauthentication")?.some((value) => value.trim().toLowerCase() === "yes") ?? false;
 
 /** Full jitter: a random delay in [0, min(5 min, 2 s · 2^(n-1))) for the n-th failure in a row. */
 export function fullJitterBackoff(random: () => number = Math.random): Schedule.Schedule<Duration.Duration> {
@@ -199,6 +206,9 @@ export interface SupervisorOptions {
   onState?: (state: SupervisorState) => void;
 }
 
+/** One start(): on until stop() or a stop state. Each loop checks its own run, so a later start() never revives it. */
+type Run = { on: boolean };
+
 type Attempt = { kind: "live"; since: number } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
 
 /** One satellite's master: connects, keeps it up within the budget and backoff, and stops on the stop states. */
@@ -210,7 +220,7 @@ export class SshSupervisor {
   private readonly backoff: BackoffSteps;
   private readonly budget = new ConnectBudget();
   private current: SupervisorState = { kind: "off" };
-  private wanted = false;
+  private run: Run | undefined;
   private looping: Promise<void> | undefined;
   private abort = new AbortController();
   /** Resolved when the live master is gone (its own exit, a failed wake check, stop()). */
@@ -235,11 +245,19 @@ export class SshSupervisor {
     this.options.onState?.(state);
   }
 
-  /** Keeps a master up from now on. No-op while running or stopped (a stop state waits for retry()). */
+  /**
+   * Keeps a master up from now on. No-op while running or stopped (a stop state waits for retry()). After a stop() that
+   * has not finished yet, the new loop begins once the old one has ended (one loop drives the transport at a time).
+   */
   start(): void {
-    if (this.current.kind === "stopped") return;
-    this.wanted = true;
-    this.looping ??= this.loop().finally(() => { this.looping = undefined; });
+    if (this.current.kind === "stopped" || this.run?.on) return;
+    const run: Run = { on: true };
+    this.run = run;
+    const loop: Promise<void> = (this.looping ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.loop(run))
+      .finally(() => { if (this.looping === loop) this.looping = undefined; });
+    this.looping = loop;
   }
 
   /** Resolves once no connect loop is running (after stop(), a stop state, or before start()). */
@@ -247,8 +265,15 @@ export class SshSupervisor {
     return this.looping ?? Promise.resolve();
   }
 
-  /** The user's action on a stop state (or a "try now"): clears it and connects, still within the budget. */
+  /**
+   * The user's action on a stop state (or a "try now"): clears it and connects, still within the budget. While the loop
+   * runs it only cuts a backoff or budget wait short; the try after it takes the budget like any other.
+   */
   async retry(): Promise<void> {
+    if (this.run?.on) {
+      if (this.current.kind === "waiting") this.wakeSleep();
+      return;
+    }
     await this.idle();
     if (this.current.kind === "stopped") this.set({ kind: "off" });
     this.start();
@@ -256,14 +281,27 @@ export class SshSupervisor {
 
   /** Ends the master and every retry. True once the old process group is confirmed gone. */
   async stop(): Promise<boolean> {
-    this.wanted = false;
+    if (this.run) this.run.on = false;
+    this.run = undefined;
+    const ending = this.looping;
+    this.wakeSleep();
+    this.masterGone?.();
+    const gone = await this.stopMaster();
+    await ending;
+    // A start() while we stopped owns the state from here on.
+    if (!this.run && this.current.kind !== "stopped") this.set({ kind: "off" });
+    return gone;
+  }
+
+  /** The transport's stop(); one that throws counts as "not confirmed gone" (CS-15, fail closed), never a stuck loop. */
+  private stopMaster(): Promise<boolean> {
+    return this.transport.stop().catch(() => false);
+  }
+
+  /** Ends the loop's current sleep (a backoff or budget wait) now. */
+  private wakeSleep(): void {
     this.abort.abort();
     this.abort = new AbortController();
-    this.masterGone?.();
-    const gone = await this.transport.stop();
-    await this.idle();
-    if (this.current.kind !== "stopped") this.set({ kind: "off" });
-    return gone;
   }
 
   /**
@@ -274,29 +312,31 @@ export class SshSupervisor {
   wake(): Promise<void> {
     if (this.current.kind !== "live") return this.waking ?? Promise.resolve();
     const gone = this.masterGone; // this master's, not one a later connect makes while we check
+    const run = this.run;
     this.waking = (async () => {
       this.set({ kind: "unverified" });
       const ok = await this.transport.check().catch(() => false);
       // CS-02: the master may have gone, or the owner stopped us, while the check ran.
-      if (this.current.kind !== "unverified" || !this.wanted) return;
+      if (this.current.kind !== "unverified" || !run?.on) return;
       if (ok && this.transport.masterState === "live") {
         this.set({ kind: "live" });
         return;
       }
       this.options.log?.(`supervisor ${this.transport.alias}: -O check failed after wake`);
-      await this.transport.stop();
+      await this.stopMaster();
       gone?.();
     })().finally(() => { this.waking = undefined; });
     return this.waking;
   }
 
-  private async loop(): Promise<void> {
-    while (this.wanted) {
+  private async loop(run: Run): Promise<void> {
+    while (run.on) {
       const signal = this.abort.signal;
-      const attempt = await this.attempt();
-      if (!this.wanted || attempt.kind === "cancelled") break;
+      const attempt = await this.attempt(run);
+      if (!run.on || attempt.kind === "cancelled") break;
       if (attempt.kind === "stop") {
-        this.wanted = false;
+        run.on = false;
+        if (this.run === run) this.run = undefined;
         this.set({ kind: "stopped", reason: attempt.reason, message: STOP_TEXT[attempt.reason] });
         break;
       }
@@ -313,33 +353,35 @@ export class SshSupervisor {
           if (this.transport.masterState !== "live") resolve(); // it went while the attempt returned
         });
         this.masterGone = undefined;
-        if (!this.wanted) break;
+        if (!run.on) break;
         if (this.clock.now() - attempt.since >= CONNECT_WINDOW_MS) this.backoff.reset();
       }
       const now = this.clock.now();
       const delay = await this.backoff.next(now);
-      if (!this.wanted) break;
+      if (!run.on) break;
       this.set({ kind: "waiting", why: "backoff", until: now + delay, ...(attempt.kind === "retry" ? { error: attempt.error } : {}) });
       await this.clock.sleep(delay, signal);
     }
   }
 
   /** One try at a new master. Every check that lets the spawn go ahead is made again after the last await (CS-02). */
-  private async attempt(): Promise<Attempt> {
+  private async attempt(run: Run): Promise<Attempt> {
     this.set({ kind: "connecting" });
     const alias = this.transport.alias;
     if (this.transport.masterState !== "none") {
       // CS-15: the old group must be confirmed gone before a new master; the transport would refuse ("busy") anyway.
-      if (!(await this.transport.stop())) return { kind: "retry", error: "The old ssh master's processes did not exit yet." };
+      if (!(await this.stopMaster())) return { kind: "retry", error: "The old ssh master's processes did not exit yet." };
     }
     let env: MasterEnv;
     try {
-      env = await masterEnv(await this.transport.resolve(), this.agent);
+      const resolved = await this.transport.resolve();
+      if (forksAway(resolved)) return { kind: "stop", reason: "fork" };
+      env = await masterEnv(resolved, this.agent);
     } catch (error) {
       const reason = stopReasonOf(error, "env", true);
       return reason ? { kind: "stop", reason } : { kind: "retry", error: messageOf(error) };
     }
-    if (!this.wanted) return { kind: "cancelled" };
+    if (!run.on) return { kind: "cancelled" };
     if (this.transport.masterState !== "none") return { kind: "retry", error: "An ssh master for this satellite is already running." };
     if (!this.budget.take(this.clock.now())) return { kind: "budget" };
     try {
@@ -348,8 +390,8 @@ export class SshSupervisor {
       const reason = stopReasonOf(error, env.agent, safeAliasInConfig(this.aliasInConfig, alias));
       return reason ? { kind: "stop", reason } : { kind: "retry", error: messageOf(error) };
     }
-    if (!this.wanted) {
-      await this.transport.stop();
+    if (!run.on) {
+      await this.stopMaster();
       return { kind: "cancelled" };
     }
     const since = this.clock.now(); // when it came up, not when the loop got to wait on it
@@ -426,7 +468,7 @@ export class SatelliteSupervisors {
       const now = this.clock.now();
       const jumped = now - this.lastTick > WAKE_JUMP_MS;
       this.lastTick = now;
-      if (jumped) void this.wake("clock");
+      if (jumped) void this.wake("clock").catch((error) => this.options.log?.(`satellites: wake failed: ${messageOf(error)}`));
     });
   }
 

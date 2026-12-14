@@ -14,7 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
-import { mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
+import { lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
@@ -218,11 +218,11 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one; every other command goes to the core.
-  let satellites: Promise<import("./satellites").SatelliteCommands> | undefined;
+  // A load that fails (the import, or the registry it opens) is tried again by the next command, not kept (review R04).
+  const satellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => satelliteCommands({ dataDir: paths.dataDir, store, reader: () => hub.reader() })));
   const serverRun = (cmd: Command): Promise<unknown> | undefined => {
     if (!cmd.type.startsWith("satellites.")) return undefined;
-    satellites ??= import("./satellites").then(({ satelliteCommands }) => satelliteCommands({ dataDir: paths.dataDir, store, reader: () => hub.reader() }));
-    return satellites.then((own) => own.run(cmd));
+    return satellites().then((own) => own.run(cmd));
   };
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, serverRun });
   const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
