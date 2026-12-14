@@ -43,6 +43,44 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
 
 });
 
+describe.each(["codex", "agy", "claude"] as const)("a Resume of a worker hosted by a %s bot", (engine) => {
+  it("continues only the interrupted run it was shown, with a saved session, at most once, and is never queued", async () => {
+    stubTurns();
+    const f = fixture(engine);
+    opened.push(f.core);
+    const resume = (run: number) => f.core.agentMessageCommand(PROJECT, W1, "Continue from the checkpoint.", run);
+    // Missing or wrong inputs refuse (CS-12): no saved session, a run at work, a run that did not stop by an interruption.
+    f.host.states.set(W1, "interrupted");
+    await expect(resume(1)).rejects.toThrow(/no interrupted run/);
+    const list = f.host.listWorkers.bind(f.host);
+    vi.spyOn(f.host, "listWorkers").mockImplementation(() => list().map((worker) => ({ ...worker, conversationId: "saved" })));
+    for (const state of ["running", "idle", "stopped", "failed"] as const) {
+      f.host.states.set(W1, state);
+      await expect(resume(1)).rejects.toThrow(/no interrupted run/);
+    }
+    f.host.states.set(W1, "interrupted");
+    await expect(resume(2)).rejects.toThrow(/another run/);
+    expect(f.host.sent).toEqual([]);
+    const results = await Promise.allSettled([resume(1), resume(1)]);
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect(results[0]).toMatchObject({ value: { how: "newRun", run: 2 } });
+    expect(f.host.sent).toEqual([{ id: W1, text: "Continue from the checkpoint." }]);
+    expect(f.core.agents.byHostBot(PROJECT, W1)?.relay.pendingMessages).toEqual([]);
+  });
+
+  it("a Resume the host answers busy is refused, not queued for after the run", async () => {
+    stubTurns();
+    const f = fixture(engine);
+    opened.push(f.core);
+    const list = f.host.listWorkers.bind(f.host);
+    vi.spyOn(f.host, "listWorkers").mockImplementation(() => list().map((worker) => ({ ...worker, conversationId: "saved" })));
+    vi.spyOn(f.host, "sendToWorker").mockImplementation(() => ({ ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." }));
+    f.host.states.set(W1, "interrupted");
+    await expect(f.core.agentMessageCommand(PROJECT, W1, "Continue.", 1)).rejects.toThrow(/starting or stopping/);
+    expect(f.core.agents.byHostBot(PROJECT, W1)?.relay.pendingMessages).toEqual([]);
+  });
+});
+
 describe("a worker's own view shows the words it has not read yet as queued lines", () => {
   it("an Antigravity worker at work: the left words are a queued line until its next run takes them", async () => {
     stubTurns();
