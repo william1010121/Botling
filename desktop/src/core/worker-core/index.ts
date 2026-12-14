@@ -20,6 +20,7 @@ export {
   toLegacyAgy, toLegacyClaude, toLegacyCodex, type CodexJournal, type LegacySources,
 } from "./migrate";
 export type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
+export { HEAD_HANDOFF, namesHost } from "./adapter";
 export {
   CHECKPOINT_OUTCOMES, CLEANUP_FAILED_NOTE, settleAtLoad, UNRESOLVED_REPORT, WorkerCore, workerRequestId,
   type CheckpointArgs, type CheckpointResult, type CoordinatorPort, type HandoffResult, type MessageArgs, type MessageResult,
