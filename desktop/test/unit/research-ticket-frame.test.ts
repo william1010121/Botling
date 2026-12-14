@@ -336,7 +336,7 @@ it("brings back the last ticket, its reading mode and scroll per project, and fa
     expect(second.find(".meta .id").textContent).toBe("T-02");
     expect(second.find("nav").hidden).toBe(true);
     expect(second.root.querySelector('[aria-label="回到工單"]')).not.toBeNull();
-    expect(second.find("iframe").srcdoc).toContain("Report");
+    expect(second.root.querySelector("iframe")?.srcdoc).toContain("Report");
     expect(second.find("#messages").scrollTop).toBe(120);
     expect(second.find(".user-bubble").scrollTop).toBe(30);
     second.click("回到工單");
