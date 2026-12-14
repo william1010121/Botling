@@ -1,6 +1,6 @@
 {
   "version": "v24.24.0",
-  "checked": "gpgv SHASUMS256.txt.asc: signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356, nodejs/release-keys pubring.kbx sha256 b4536e67902b5dab7d4e284e0aa85c32506faee3bfa13b9b6bc4c9f4b2eeed91",
+  "checked": "gpgv SHASUMS256.txt.asc: signed by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356, nodejs/release-keys gpg-only-active-keys/pubring.kbx sha256 bb8e51afef919d60bd3731086d61e075a065877a05f0f93cbaf9e8dbe67535ad",
   "targets": {
     "linux-arm64": {
       "file": "node-v24.24.0-linux-arm64.tar.xz",

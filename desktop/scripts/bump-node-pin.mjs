@@ -3,9 +3,9 @@
 // version match", step 2) to another Node 24 release. A developer runs it; the app never does.
 //   node scripts/bump-node-pin.mjs [--version v24.x.y] [--keyring PATH]
 // With no --version it takes the newest v24 in https://nodejs.org/dist/index.json. It fetches that release's clear-signed
-// SHASUMS256.txt.asc from nodejs.org, checks the signature with `gpgv` against the nodejs/release-keys keyring (fetched from
-// GitHub, a second origin, unless --keyring names a local pubring.kbx), and takes the two Linux hashes from the text gpgv
-// says was signed, never from the unchecked file. Any failure leaves the pin file as it was.
+// SHASUMS256.txt.asc from nodejs.org, checks the signature with `gpgv` against the keyring of the active releasers in
+// nodejs/release-keys (fetched from GitHub, a second origin, unless --keyring names a local pubring.kbx), and takes the two
+// Linux hashes from the text gpgv says was signed, never from the unchecked file. Any failure leaves the pin file as it was.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +18,8 @@ export const NODE_MAJOR = 24;
 /** The two satellite targets, in pin order (Linux only: docs/remote-server-ssh.md, decision 1). */
 export const PIN_TARGETS = ["linux-arm64", "linux-x64"];
 export const DIST = "https://nodejs.org/dist";
-export const RELEASE_KEYRING = "https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx";
+/** Only the active releasers' keys: a retired releaser's key does not sign a new release (nodejs/release-keys README). */
+export const RELEASE_KEYRING = "https://github.com/nodejs/release-keys/raw/HEAD/gpg-only-active-keys/pubring.kbx";
 const VERSION = /^v(\d+)\.\d+\.\d+$/;
 
 /** Refuses anything but an exact Node 24 version such as "v24.24.0". */
@@ -50,14 +51,17 @@ export function pinFromShasums(text, version) {
 
 /**
  * Runs `gpgv` on the clear-signed file. Returns the text it says was signed and the fingerprint of the key that signed it;
- * throws unless gpgv exits 0 and reports exactly one VALIDSIG (a file with no or two signatures is refused).
+ * throws unless gpgv exits 0 and reports exactly one GOODSIG and one VALIDSIG (a file with no or two signatures is refused,
+ * and so is a signature by an expired or revoked key: gpgv reports EXPKEYSIG / REVKEYSIG there instead of GOODSIG).
  */
 export function gpgvSigned(ascFile, keyringFile, dir) {
   const signed = join(dir, "SHASUMS256.signed.txt");
   const run = spawnSync("gpgv", ["--status-fd", "1", "--keyring", resolve(keyringFile), "--output", signed, ascFile], { encoding: "utf8" });
-  const valid = [...String(run.stdout ?? "").matchAll(/^\[GNUPG:\] VALIDSIG ([0-9A-F]{40}) /gm)];
-  if (run.error || run.status !== 0 || valid.length !== 1) {
-    const detail = run.error ? run.error.message : String(run.stderr ?? "").trim().split("\n").at(-1) || `${valid.length} valid signatures`;
+  const status = String(run.stdout ?? "");
+  const valid = [...status.matchAll(/^\[GNUPG:\] VALIDSIG ([0-9A-F]{40}) /gm)];
+  const good = status.match(/^\[GNUPG:\] GOODSIG /gm)?.length ?? 0;
+  if (run.error || run.status !== 0 || valid.length !== 1 || good !== 1) {
+    const detail = run.error ? run.error.message : String(run.stderr ?? "").trim().split("\n").at(-1) || `${valid.length} valid, ${good} good signatures`;
     throw new Error(`bump-node-pin: gpgv refused SHASUMS256.txt.asc (${detail})`);
   }
   return { text: readFileSync(signed, "utf8"), key: valid[0][1] };
@@ -84,7 +88,8 @@ export async function bumpNodePin({ pinFile, version, keyring, fetch: fetchImpl 
     const { text, key } = verify(asc, keyringFile, dir);
     const keyringSha = createHash("sha256").update(readFileSync(keyringFile)).digest("hex");
     const { targets } = pinFromShasums(text, wanted);
-    const pin = { version: wanted, checked: `gpgv SHASUMS256.txt.asc: signed by ${key}, nodejs/release-keys pubring.kbx sha256 ${keyringSha}`, targets };
+    const source = keyring ? "local keyring" : "nodejs/release-keys gpg-only-active-keys/pubring.kbx";
+    const pin = { version: wanted, checked: `gpgv SHASUMS256.txt.asc: signed by ${key}, ${source} sha256 ${keyringSha}`, targets };
     writeFileAtomic(pinFile, `${JSON.stringify(pin, null, 2)}\n`);
     return pin;
   } finally {

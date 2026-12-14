@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { bumpNodePin, checkVersion, gpgvSigned, newestVersion, pinFromShasums, PIN_TARGETS } from "../../scripts/bump-node-pin.mjs";
@@ -112,6 +112,28 @@ describe("pack-satellite", () => {
     expect(readdirSync(dest)).toEqual([]);
   });
 
+  it("refuses a packed part that is a file or a link to a folder, not a folder", () => {
+    const out = fakeOut();
+    rmSync(join(out, "core"), { recursive: true });
+    writeFileSync(join(out, "core"), "a file\n");
+    expect(() => satelliteEntries(out)).toThrow(/out\/core is not a folder/);
+    rmSync(join(out, "core"));
+    const elsewhere = scratch("sat-elsewhere");
+    writeFileSync(join(elsewhere, "main.cjs"), "outside\n");
+    symlinkSync(elsewhere, join(out, "core"));
+    expect(() => satelliteEntries(out)).toThrow(/out\/core is not a folder/);
+  });
+
+  it("lists entries sorted by path whatever order the folder reads in, each folder before what it holds", () => {
+    const out = fakeOut();
+    for (let i = 19; i >= 0; i--) writeFileSync(join(out, "server", `f${String(i).padStart(2, "0")}.cjs`), `${i}\n`);
+    mkdirSync(join(out, "server", "zz")); writeFileSync(join(out, "server", "zz", "a.cjs"), "a\n");
+    const listed = satelliteEntries(out).map((entry) => entry.path);
+    expect(listed).toEqual([...listed].sort());
+    expect(listed.indexOf("server/zz/")).toBeLessThan(listed.indexOf("server/zz/a.cjs"));
+    expect(listed.indexOf("server/f19.cjs")).toBeLessThan(listed.indexOf("server/zz/"));
+  });
+
   it("packs the real build: every part of out/ is there, server/main.cjs included, no .map, no terminal plugin", () => {
     for (const part of SATELLITE_PARTS) expect(existsSync(join(desktop, "out", part)), `out/${part}`).toBe(true);
     const packed = packSatellite({ outDir: join(desktop, "out"), dest: scratch("sat-real"), packageVersion: "4.0.0" });
@@ -134,7 +156,7 @@ describe("node pin", () => {
       expect(entry.file).toBe(`node-${pin.version}-${target}.tar.xz`);
       expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(pin.checked).toMatch(/^gpgv SHASUMS256\.txt\.asc: signed by [0-9A-F]{40}, nodejs\/release-keys pubring\.kbx sha256 [0-9a-f]{64}$/);
+    expect(pin.checked).toMatch(/^gpgv SHASUMS256\.txt\.asc: signed by [0-9A-F]{40}, nodejs\/release-keys gpg-only-active-keys\/pubring\.kbx sha256 [0-9a-f]{64}$/);
   });
 
   it("takes only exact v24 versions, and the newest v24 release that ships both Linux targets", () => {
@@ -167,6 +189,9 @@ describe("node pin", () => {
     expect(() => pinFromShasums(shasums("v24.3.0").replace(/.*linux-arm64.*\n/, ""), "v24.3.0")).toThrow(/0 lines for node-v24\.3\.0-linux-arm64\.tar\.xz/);
     expect(() => pinFromShasums(`${shasums("v24.3.0")}\n${line(C, "node-v24.3.0-linux-x64.tar.xz")}`, "v24.3.0")).toThrow(/2 lines/);
     expect(() => pinFromShasums(shasums("v24.2.0"), "v24.3.0")).toThrow(/0 lines/);
+    const arm = /^.*linux-arm64\.tar\.xz$/m;
+    expect(() => pinFromShasums(shasums("v24.3.0").replace(arm, line(`0${A}`, "node-v24.3.0-linux-arm64.tar.xz")), "v24.3.0")).toThrow(/0 lines/);
+    expect(() => pinFromShasums(shasums("v24.3.0").replace(arm, `x ${line(A, "node-v24.3.0-linux-arm64.tar.xz")}`), "v24.3.0")).toThrow(/0 lines/);
   });
 
   /** A fetch that serves nodejs.org and the keyring from memory and records the URLs. */
@@ -184,21 +209,21 @@ describe("node pin", () => {
     const fetch = fakeFetch({
       "https://nodejs.org/dist/index.json": JSON.stringify([{ version: "v24.3.0", files: ["linux-arm64", "linux-x64"] }]),
       "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc": shasums("v24.3.0").replaceAll("a", "f"), // not what was signed
-      "https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx": "keyring",
+      "https://github.com/nodejs/release-keys/raw/HEAD/gpg-only-active-keys/pubring.kbx": "keyring",
     }, seen);
     const verified: string[] = [];
     const written = await bumpNodePin({ pinFile, fetch, verify: (asc, keyring) => { verified.push(readFileSync(keyring, "utf8")); expect(existsSync(asc)).toBe(true); return { text: shasums("v24.3.0"), key: "F".repeat(40) }; } });
     expect(verified).toEqual(["keyring"]);
-    expect(seen).toEqual(["https://nodejs.org/dist/index.json", "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc", "https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx"]);
+    expect(seen).toEqual(["https://nodejs.org/dist/index.json", "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc", "https://github.com/nodejs/release-keys/raw/HEAD/gpg-only-active-keys/pubring.kbx"]);
     expect(JSON.parse(readFileSync(pinFile, "utf8"))).toEqual(written);
     expect(written.targets["linux-arm64"].sha256).toBe(A);
-    expect(written.checked).toBe(`gpgv SHASUMS256.txt.asc: signed by ${"F".repeat(40)}, nodejs/release-keys pubring.kbx sha256 ${sha("keyring")}`);
+    expect(written.checked).toBe(`gpgv SHASUMS256.txt.asc: signed by ${"F".repeat(40)}, nodejs/release-keys gpg-only-active-keys/pubring.kbx sha256 ${sha("keyring")}`);
   });
 
   it("leaves the pin file as it was when gpgv refuses, a download fails or the version is not 24", async () => {
     const pinFile = join(scratch("pin"), "node-pin.json");
     writeFileSync(pinFile, "old\n");
-    const fetch = fakeFetch({ "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc": shasums("v24.3.0"), "https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx": "k" }, []);
+    const fetch = fakeFetch({ "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc": shasums("v24.3.0"), "https://github.com/nodejs/release-keys/raw/HEAD/gpg-only-active-keys/pubring.kbx": "k" }, []);
     await expect(bumpNodePin({ pinFile, version: "v24.3.0", fetch, verify: () => { throw new Error("bump-node-pin: gpgv refused SHASUMS256.txt.asc (BAD signature)"); } })).rejects.toThrow(/BAD signature/);
     await expect(bumpNodePin({ pinFile, version: "v24.4.0", fetch, verify: () => ({ text: shasums("v24.4.0"), key: "F".repeat(40) }) })).rejects.toThrow(/answered 404/);
     await expect(bumpNodePin({ pinFile, version: "v25.0.0", fetch })).rejects.toThrow(/not an exact Node 24/);
@@ -206,20 +231,37 @@ describe("node pin", () => {
     expect(readdirSync(join(pinFile, ".."))).toEqual(["node-pin.json"]);
   });
 
+  it("with --keyring uses that keyring, fetches none, and says so in the pin", async () => {
+    const pinFile = join(scratch("pin"), "node-pin.json");
+    const keyring = join(scratch("ring"), "pubring.kbx");
+    writeFileSync(keyring, "local ring");
+    const seen: string[] = [];
+    const fetch = fakeFetch({ "https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc": shasums("v24.3.0") }, seen);
+    const used: string[] = [];
+    const written = await bumpNodePin({ pinFile, version: "v24.3.0", keyring, fetch, verify: (_asc, ring) => { used.push(ring); return { text: shasums("v24.3.0"), key: "F".repeat(40) }; } });
+    expect(used).toEqual([keyring]);
+    expect(seen).toEqual(["https://nodejs.org/dist/v24.3.0/SHASUMS256.txt.asc"]);
+    expect(written.checked).toBe(`gpgv SHASUMS256.txt.asc: signed by ${"F".repeat(40)}, local keyring sha256 ${sha("local ring")}`);
+  });
+
   describe("gpgvSigned with a fake gpgv on PATH", () => {
     const path = process.env.PATH;
-    afterEach(() => { process.env.PATH = path; delete process.env.FAKE_GPGV; });
+    afterEach(() => { process.env.PATH = path; delete process.env.FAKE_GPGV; delete process.env.FAKE_GPGV_ARGS; });
     const KEY = "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356";
     function fake() {
       const bin = scratch("gpgv-bin");
       writeFileSync(join(bin, "gpgv"), [
         "#!/bin/sh",
+        "[ -n \"$FAKE_GPGV_ARGS\" ] && printf '%s\\n' \"$@\" > \"$FAKE_GPGV_ARGS\"",
         "out=''; while [ $# -gt 0 ]; do [ \"$1\" = --output ] && { out=$2; shift; }; shift; done",
         "printf 'signed text\\n' > \"$out\"",
         "case \"$FAKE_GPGV\" in",
         `  good) echo '[GNUPG:] GOODSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
         `  two) echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
         "  none) echo '[GNUPG:] NEWSIG' ;;",
+        `  exit1) echo '[GNUPG:] GOODSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0'; exit 1 ;;`,
+        `  revoked) echo '[GNUPG:] REVKEYSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
+        `  expired) echo '[GNUPG:] EXPKEYSIG 20B1A390B168D356 x'; echo '[GNUPG:] VALIDSIG ${KEY} 2026-12-09 0' ;;`,
         "  bad) echo 'gpgv: BAD signature from x' >&2; exit 1 ;;",
         "esac",
       ].join("\n"), { mode: 0o755 });
@@ -227,16 +269,27 @@ describe("node pin", () => {
       return scratch("gpgv-work");
     }
 
-    it("returns the signed text and the key only on exit 0 with exactly one VALIDSIG", () => {
+    it("returns the signed text and the key only on exit 0 with exactly one GOODSIG and one VALIDSIG", () => {
       const dir = fake();
       process.env.FAKE_GPGV = "good";
+      process.env.FAKE_GPGV_ARGS = join(dir, "argv");
       expect(gpgvSigned("x.asc", "k.kbx", dir)).toEqual({ text: "signed text\n", key: KEY });
+      // the status lines on stdout, only the given keyring (never gpgv's default trustedkeys), the signed text to a file
+      expect(readFileSync(join(dir, "argv"), "utf8").trimEnd().split("\n")).toEqual(["--status-fd", "1", "--keyring", resolve("k.kbx"), "--output", join(dir, "SHASUMS256.signed.txt"), "x.asc"]);
+      delete process.env.FAKE_GPGV_ARGS;
       process.env.FAKE_GPGV = "bad";
       expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/gpgv refused SHASUMS256\.txt\.asc \(gpgv: BAD signature from x\)/);
       process.env.FAKE_GPGV = "none";
-      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/0 valid signatures/);
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/0 valid, 0 good signatures/);
       process.env.FAKE_GPGV = "two";
-      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/2 valid signatures/);
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/2 valid, 0 good signatures/);
+      // a VALIDSIG with a failed exit (one good and one bad signature), and a valid signature by a revoked or expired key
+      process.env.FAKE_GPGV = "exit1";
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/gpgv refused/);
+      process.env.FAKE_GPGV = "revoked";
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/1 valid, 0 good signatures/);
+      process.env.FAKE_GPGV = "expired";
+      expect(() => gpgvSigned("x.asc", "k.kbx", dir)).toThrow(/1 valid, 0 good signatures/);
     });
 
     it("refuses when gpgv is not installed", () => {
