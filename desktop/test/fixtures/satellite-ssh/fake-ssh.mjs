@@ -10,12 +10,15 @@
 //
 // Knobs (environment): FAKE_SSH_MASTER=hostkey (the master fails like a changed host key), FAKE_SSH_WIDE=1 (a forwarded
 // socket is left 0666), FAKE_SSH_CHILD_PIDFILE=<file> (the master starts a child in its group that ignores SIGTERM and
-// writes its pid there). For the supervisor (R05, test/unit/satellite-supervisor.test.ts): FAKE_SSH_MASTER_STDERR=<text>
-// (the master fails with that message, as ssh would), FAKE_SSH_ENV_LOG=<file> (a master appends its SSH_AUTH_SOCK, or
-// "-" when it has none), FAKE_SSH_NO_IDENTITY_AGENT=1 (`-G` prints no IdentityAgent line).
+// writes its pid there), FAKE_SSH_FORK=1 (ForkAfterAuthentication: the master goes on in a new session, outside its
+// process group, once its control socket is up, and the first process exits 0; FAKE_SSH_FORK_PIDFILE gets its pid).
+// For the supervisor (R05, test/unit/satellite-supervisor.test.ts): FAKE_SSH_MASTER_STDERR=<text> (the master fails
+// with that message, as ssh would), FAKE_SSH_ENV_LOG=<file> (a master appends its SSH_AUTH_SOCK, or "-" when it has
+// none), FAKE_SSH_NO_IDENTITY_AGENT=1 (`-G` prints no IdentityAgent line).
 import { spawn } from "node:child_process";
-import { appendFileSync, chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 if (process.env.FAKE_SSH_LOG) appendFileSync(process.env.FAKE_SSH_LOG, `${JSON.stringify(args)}\n`);
@@ -53,6 +56,15 @@ if (args[0] === "-G") {
 } else if (args.includes("-N")) {
   if (process.env.FAKE_SSH_MASTER === "hostkey") fail("Host key verification failed.");
   if (process.env.FAKE_SSH_MASTER_STDERR) fail(process.env.FAKE_SSH_MASTER_STDERR);
+  if (process.env.FAKE_SSH_FORK === "1" && !process.env.FAKE_SSH_FORKED) {
+    const forked = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_SSH_FORKED: "1" } });
+    forked.unref();
+    if (process.env.FAKE_SSH_FORK_PIDFILE) writeFileSync(process.env.FAKE_SSH_FORK_PIDFILE, String(forked.pid));
+    const end = Date.now() + 10_000;
+    // CS-08: fixed delay kept — polling for the socket file the forked process binds
+    while (!existsSync(control) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+    process.exit(0);
+  }
   configForwards();
   const mask = parseInt(opt("StreamLocalBindMask") ?? "0", 8);
   const forwards = new Map();

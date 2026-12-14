@@ -23,7 +23,7 @@ it("lists Host aliases in order, from the file and its includes, without wildcar
     "  HostName 10.0.0.2",
     "Host *.internal !secret web?",
     "host=lower-case-keyword",
-    "Host \"quoted-name\" bad;alias -oProxyCommand=x %h",
+    "Host \"quoted-name\" bad;alias -oProxyCommand=x %h -p",
     "Include conf.d/*.conf",
     "Include ~/.ssh/extra",
     "Include config", // a loop back to this file

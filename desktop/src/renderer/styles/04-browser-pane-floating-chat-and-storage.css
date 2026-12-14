@@ -151,14 +151,15 @@ html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-sel
 .rail-wk-pip.done { background: var(--green); }
 .rail-wk-pip.failed { background: var(--error); }
 .rail-wk-members { display: flex; flex-direction: column; padding-left: 14px; }
-.rail-wk-mark { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #fff; line-height: 1; }
+/* The overview pane's step mark is the rail mark's shape and colours. */
+.rail-wk-mark, .wkov-step-mark { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #fff; line-height: 1; }
 .rail-wk-mark.running { border: 2px solid var(--blue); border-right-color: var(--accent-line); animation: wk-spin 1s linear infinite; }
 .rail-wk-mark.done { background: var(--green); }
 .rail-wk-mark.done.viewed { background: var(--faint); }
-.rail-wk-mark.failed { background: var(--error); color: #1A0E0D; }
+.rail-wk-mark.failed, .wkov-step-mark.failed { background: var(--error); color: #1A0E0D; }
 .rail-wk-mark.stopped { background: var(--faint); font-size: 6px; }
 @media (prefers-reduced-motion: reduce) { .rail-wk-mark.running { animation: none; } }
-:root[data-theme="light"] .rail-wk-mark.failed { color: #fff; }
+:root[data-theme="light"] .rail-wk-mark.failed, :root[data-theme="light"] .wkov-step-mark.failed { color: #fff; }
 .rail-wk-settle {
   width: 24px; height: 30px; margin-right: 6px; flex-shrink: 0; border: 0; border-radius: 6px; background: none; padding: 0;
   color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -241,10 +242,8 @@ html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-sel
 .wkov-step > summary::-webkit-details-marker { display: none; }
 .wkov-step > summary:hover { background: var(--hover); }
 .wkov-step[open] > summary { background: var(--hover); }
-.wkov-step-mark { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: var(--green); color: #fff; font-size: 8px; font-weight: 800; line-height: 1; }
+.wkov-step-mark { background: var(--green); }
 .wkov-step-mark.live { background: none; border: 2px solid var(--blue); border-right-color: var(--accent-line); animation: wk-spin 1s linear infinite; }
-.wkov-step-mark.failed { background: var(--error); color: #1A0E0D; }
-:root[data-theme="light"] .wkov-step-mark.failed { color: #fff; }
 @media (prefers-reduced-motion: reduce) { .wkov-step-mark.live { animation: none; } }
 .wkov-step-icon { flex-shrink: 0; color: var(--faint); }
 .wkov-step-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--text); }

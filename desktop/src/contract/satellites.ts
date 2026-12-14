@@ -58,3 +58,10 @@ export const SATELLITE_COMMANDS = [
   /** The window's `powerMonitor` resume (R05): every live SSH master is asked `-O check`; a dead one reconnects. */
   z.strictObject({ type: z.literal("satellites.wake") }),
 ] as const;
+
+type SatelliteCommandType = (typeof SATELLITE_COMMANDS)[number]["shape"]["type"]["value"];
+/**
+ * Every satellite command name. No plugin may be granted or send one (`CommandTypeEnum` excludes them; `grantAllows`
+ * refuses `satellites.*` from any plugin): only the user, in this machine's own window, adds satellites and folders.
+ */
+export const SATELLITE_COMMAND_TYPES = SATELLITE_COMMANDS.map((schema) => schema.shape.type.value) as [SatelliteCommandType, ...SatelliteCommandType[]];
