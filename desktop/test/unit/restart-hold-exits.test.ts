@@ -56,8 +56,8 @@ const tasksOf=(r:ChatRecord):BackgroundTask[]=>Array.isArray(r.backgroundTasks)?
 const chip=(b:Bot,id:string)=>b.records.flatMap(tasksOf).find(t=>t.id===id);
 const card=(b:Bot)=>b.records.find(r=>r.role==='notice'&&r.text.includes('waiting for active work'));
 const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
-/** Every send any head got that carries `words`: a message is delivered exactly once. */
-const deliveries=(words:string)=>fixture.heads.flatMap(h=>h.sent as string[]).filter(s=>s.includes(words)).length;
+/** The turns any head was sent for the message `words` (its words end what a turn sends; a new session's briefing may quote the chat before them). */
+const deliveries=(words:string)=>fixture.heads.flatMap(h=>h.sent as string[]).filter(s=>s.trimEnd().endsWith(words)).length;
 async function idleFirstTurn(b:Bot){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
  const first=fixture.heads[0];first.endTurn();await settle();return first;
@@ -80,7 +80,9 @@ it('reproduces the wedge: work that never ends holds the message, and the card o
  const notice=card(b)!;
  expect(notice.choices?.map(c=>c.label)).toEqual([HOLD_RESTART_NOW,HOLD_SEND_NOW]);
  expect(notice.appQuestion).toBe(true);
- expect(b.snapshot().messages.find((m:any)=>m.id===notice.id)?.open).toBe(true);
+ const view=b.snapshot().messages.find((m:any)=>m.id===notice.id)!;
+ expect(view.choices?.map(c=>c.label)).toEqual([HOLD_RESTART_NOW,HOLD_SEND_NOW]);
+ expect(view.chosen??null).toBeNull();expect(view.answer??null).toBeNull();
 });
 
 for(const engine of ['claude','codex','agy'] as const){
@@ -132,17 +134,17 @@ for(const engine of ['claude','codex','agy'] as const){
 }
 
 it('"Restart now" sends every queued message, in order, each once',async()=>{
- const {b,first}=await held('claude','one');
- b.send('two');await settle();
+ const {b,first}=await held('claude','first queued line');
+ b.send('second queued line');await settle();
  expect(b.queue).toHaveLength(2);
  expect(b.records.filter(r=>r.role==='notice'&&r.text.includes('waiting for active work'))).toHaveLength(1);
  b.choose(card(b)!.id,0);
  await until(()=>fixture.heads[1]?.sent.length);
- expect(fixture.heads[1].sent[0]).toContain('one');expect(fixture.heads[1].sent.join()).not.toContain('two');
+ expect(fixture.heads[1].sent[0]).toContain('first queued line');expect(fixture.heads[1].sent.join()).not.toContain('second queued line');
  fixture.heads[1].endTurn();await until(()=>fixture.heads[1].sent.length>1);
- expect(fixture.heads[1].sent[1]).toContain('two');
+ expect(fixture.heads[1].sent[1]).toContain('second queued line');
  expect(first.stops).toBe(1);
- expect(deliveries('one')).toBe(1);expect(deliveries('two')).toBe(1);
+ expect(deliveries('first queued line')).toBe(1);expect(deliveries('second queued line')).toBe(1);
 });
 
 it('"Send on current settings" lets go only what waits now: a later message waits again with a card of its own',async()=>{
