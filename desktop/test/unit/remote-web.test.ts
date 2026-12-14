@@ -352,16 +352,22 @@ describe("remote v1 page: phone UI", () => {
         ? { bots: [bot("B1", "alpha", { approvals: 2 })], waiting: [waitingQ1] }
         : { bots: [bot("B1", "alpha on laptop")], waiting: [{ ...waitingQ1, text: "Laptop asks" }, { ...waitingQ1, messageId: "q2", text: "Laptop again" }] } }
       : defaultAuto(op) });
+    // Stored Studio (H1) first, Laptop (H2) second: the page lists hosts by name, and starts on the first.
+    expect([...app.hosts.keys()]).toEqual(["H2", "H1"]);
+    expect(app.hostId).toBe("H2");
+    app.selectHost("H1"); // start on Studio: the tap below has to switch hosts
     await app.loadHost(app.hosts.get("H1")!);
     await app.loadHost(app.hosts.get("H2")!);
     const groups = [...root.querySelectorAll(".waiting-host")];
-    expect(groups.map((group) => group.querySelector(".waiting-host-head")!.textContent)).toEqual(["Studio1", "Laptop2"]);
+    expect(groups.map((group) => group.querySelector(".waiting-host-head")!.textContent)).toEqual(["Laptop2", "Studio1"]);
     expect(root.querySelector(".tabs .badge")?.textContent).toBe("3");
     expect(root.querySelector(".waiting-item.approval")?.textContent).toMatch(/2 tool approvals: handle them on the computer/);
     [...root.querySelectorAll<HTMLButtonElement>(".waiting-item")].find((el) => el.textContent?.includes("Laptop asks"))!.click();
     await flush();
     expect([app.hostId, app.botId, app.tab]).toEqual(["H2", "B1", "chat"]);
-    expect(hosts.get("H2")!.ops("chat.read")).toHaveLength(1);
+    // The jump read Laptop's chat at the question (limit 80) and marked it; Studio's chat was not read.
+    expect(hosts.get("H2")!.ops("chat.read").map((item) => item.args)).toEqual([{ botId: "B1", limit: 80 }]);
+    expect(root.querySelector("[data-line='q1']")!.classList.contains("flash")).toBe(true);
     expect(hosts.get("H1")!.ops("chat.read")).toHaveLength(0);
     // Only the visible pane is drawn: progress was never shown.
     expect(root.querySelector(".pane-progress")!.childElementCount).toBe(0);
@@ -399,10 +405,13 @@ describe("remote v1 page: phone UI", () => {
   it("keeps notices, picks and decisions with their own host", async () => {
     const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
     const { app, root, hosts } = mount(undefined, { pairings: [pairing, h2] });
+    expect(app.hostId).toBe("H2"); // by name, Laptop comes first
+    app.selectHost("H1"); // the first decision is Studio's
     app.openChat("B1");
     await flush();
     const first = app.choose(chat.lines[0]!, 0);
     await flush();
+    expect(hosts.get("H2")!.ops("chat.choose")).toHaveLength(0); // nothing went to Laptop
     hosts.get("H1")!.ops("chat.choose")[0]!.answer({ ok: false, error: { code: "already_answered", message: "x" } });
     await first;
     expect(root.querySelector(".notice")?.textContent).toMatch(/Already answered/);
@@ -414,6 +423,7 @@ describe("remote v1 page: phone UI", () => {
     void app.choose(chat.lines[0]!, 1);
     await flush();
     expect(hosts.get("H2")!.ops("chat.choose")).toHaveLength(1);
+    expect(hosts.get("H1")!.ops("chat.choose")).toHaveLength(1); // Studio still has only its own
     app.selectHost("H1");
     expect(root.querySelector(".notice")?.textContent).toMatch(/Already answered/);
   });
