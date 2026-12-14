@@ -29,7 +29,6 @@ import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
-import type { RestartEntry } from "../restart-continuation";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
@@ -887,11 +886,5 @@ export class BotWorkers {
     if (this.backgroundWorkRunning) parts.push("background tasks");
     if (this.outage) parts.push("the network to come back");
     return parts.join(", ") || "its work";
-  }
-
-  /** Its workers this restart interrupted, as its ledger says (an entry from before the ledger names them itself). */
-  restartedWorkers(entry: RestartEntry): WorkerLedgerRecord[] {
-    if (entry.restartedAt === undefined) return [];
-    return [...this.workerViews.values()].filter((r) => Satellites.live(r, this.claudeWorkerHost).status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= entry.restartedAt!);
   }
 }

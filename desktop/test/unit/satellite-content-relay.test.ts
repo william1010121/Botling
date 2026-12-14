@@ -239,7 +239,7 @@ describe("R18: satellites.content.* on botlingd's registry", () => {
     const reader = store.openReader();
     cleanups.push(() => reader.close());
     const own = satelliteCommands({
-      dataDir, store, reader: () => reader, readLinks: links,
+      dataDir, store, reader: () => reader, links,
       realFolder: async (_alias, path) => path, protectedFolders: async () => ["/home/u/.botling", "/home/u/.ssh"],
     });
     return { own, dataDir };

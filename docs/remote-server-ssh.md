@@ -160,8 +160,26 @@ refused (double press, retried slot), and the window takes the action before sen
 `setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
 right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
 satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
-command verbatim for the user to copy (the app never runs sudo). The runner (this build's bundle over the app's SSH
-master) is not wired in botlingd yet, so `satellites.setup` refuses with "not in this build yet" until it is.
+command verbatim for the user to copy (the app never runs sudo).
+
+**(R-ship decisions)** The runner is wired in botlingd (`satelliteCommands({ setup: { bundleDir, primary } })`,
+`src/server/satellites/setup-runner.ts`): R08's `setUpSatelliteHost` over the satellite's own supervisor transport (its
+master must be live, else the run fails as `ssh`), with the configuration `{ version: 1, primary: <this serverId>,
+folders }` from the registry. Every remote step asks again that the switch is on and the satellite still there (CS-02),
+so a run outliving either fails as `stopped`. The bundle is packed by `scripts/package.mjs` right after the build into
+`out/satellite/` (`satellite.tgz` + `version`) and shipped beside app.asar as `Resources/satellite`
+(`electron-builder.config.cjs` extraResources); a checkout makes it with `npm run pack:satellite`. botlingd reads only
+`Resources/satellite` (packaged) or `<out>/satellite` (checkout) (`bundle-source.ts`): a missing or unparsable `version`
+refuses `satellites.setup` before a run starts; a tgz that does not hash to its version fails the run as `bundle` before
+anything is sent. Until R12's ledger and R10's `peer.worker.status`, the upgrade's worker count is a narrow seam
+(`workersRunningSeam`, CS-19 shortcut): 0 only when no ledger rows name the satellite (this build has no ledger) and its
+peer link is not live and was never welcomed since botlingd started; anything else keeps the old service (`waiting`).
+When R12's handoffs are wired (R12-wire), `setup.ledgerRows` must be passed (or the seam replaced by
+`peer.worker.status`): without it a satellite whose link has not been welcomed yet in this botlingd run answers 0.
+Not verified (review R-ship, 2026-12-15): that a packaged build (`dist:dir` / `dist:mac`) really has
+`Resources/satellite` (only the config and package script are tested), and a setup on a real Linux host. There is no
+`nodeTarball` hook yet: a satellite that cannot download Node itself fails as `download` with one line saying to let it
+reach https://nodejs.org and retry. The folders sent in the configuration are the registry's at run start.
 `satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
 user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
 page says so in one plain line.
@@ -451,12 +469,34 @@ Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into bo
     switch and the registry are read again every 5 s; switch off or a removed satellite stops its link and supervisor.
     The supervisor's `allowed()` (switch on, satellite still there, botlingd not stopping) is asked right before each
     spawn (CS-02). A stop not confirmed gone is retried in the background (6 tries, 1 s doubling, logged), and no new
-    supervisor is made for that satellite meanwhile. botlingd stop closes every link and supervisor (finalizer
+    supervisor is made for that satellite meanwhile. A master still not confirmed after its retries is remembered by
+    alias for the rest of the run: a later supervisor on that alias (switch on again, satellite added again) stops it
+    first through its transport's `released()` and spawns nothing until that is confirmed, and botlingd stop tries it
+    once more (review R-wire, CS-15 within one run). botlingd stop closes every link and supervisor (finalizer
     "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
     (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
     `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
-    Not wired yet: botlingd passes no `peerLink` (no `peer:` entry sink, R12's ledger, and no stored socket/token paths
-    of the satellite), and no `setupRunner` (the satellite bundle is not shipped with the app).
+    The setup runner is wired by R-ship (above).
+  - R12-wire (`server/satellites/workers-source.ts`): with the switch on **at botlingd start**, a
+    `SatelliteWorkersBridge` is made before the core; every Claude bot's worker core (head capability row
+    `workersRunIn: "own-process"`) whose switch reads on when the core is made gets a `SatelliteWorkerAdapter` that
+    follows the bridge's routing before its interrupted runs are taken up again. CS-19 shortcut: a switch turned on
+    later takes workers from the next start (said on the Developer toggle); a switch turned off is read on every check
+    (prepare, each send; unreadable settings.json: off) and R-wire stops the links. The routing refuses (throws: the
+    link's batch rolls back, the session retries and reads it again) every `peer.*` batch until `open()`, which runs
+    after `runtime.start` (every bot built, every adapter bound): no entry is acked for a key nobody follows yet
+    (CS-13). Left out (follow-up): a worker core closed and made again while botlingd runs (a workflow coordinator stopped
+    and resumed, server/workflow.ts) does not follow meanwhile, so entries for its keys are acked unread; its reattached
+    runs ask the status by key, and an `ended` answer keeps the run under way (R12's reconcile waits for the report).
+    `peerLink` dials R08's fixed layout `$HOME/.botling/botlingd.sock` and
+    `$HOME/.botling/peer.token`, `$HOME` read once per link over the master (absolute, no `..`, no control
+    characters); a satellite set up under another data folder is not reachable (custom root: not supported in phase
+    1). Registry remove → `removed(id)` → each run on it ends `gone` with a report. `<app_task_result>` carries
+    `host="<machine>/<folder>"` (the place the run was started with, one clean line, attribute-escaped). The supervisor's
+    transport is wrapped (index.ts `guarded`): the link reads it by capability (`linkTransportOf`: forward,
+    cancelForward, readSecret, exec), never `instanceof SshTransport`. R-ship's `ledgerRows` (setup-runner
+    `workersRunningSeam`) counts the bots' satellite runs not done or failed (new, running, interrupted, stopped: a
+    cancel may be unanswered); null (refused) before `open()`, on any throw, and without the bridge.
 
 ### Approvals
 

@@ -35,9 +35,9 @@
 //   makes (app-<64 hex>, node-v<x.y.z>, .stage-<mktemp>, .current-<pid>); the home folder or / as the data folder is
 //   refused. The engines' sign-ins, the user's folders and the rest of the data folder (server.db) are kept.
 import { z } from "zod";
-import type { SatelliteSetupStep } from "../../contract/satellites";
 import { PeerFolders } from "../../contract/peer";
 import { ServerId } from "../../protocol/ids";
+import type { SatelliteSetupStep } from "../../contract/satellites";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, SYSTEMD_UNIT_NAME, systemdUnit } from "../service";
 import { checkPlatform, installSatellite, removePrevious, type InstallHost, type InstallOptions, type InstallResult } from "./install";
 import { sh, type RemoteCommand, type RunResult } from "./ssh";

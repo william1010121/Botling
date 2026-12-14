@@ -31,8 +31,20 @@ import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } 
 import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
+import type { WorkerLedgerRecord } from "../worker-core";
+import { liveRecord } from "../worker-core/satellite";
 
 /** The card's two ways out (`holdCard`); the chat page draws the card with these labels as icons (Web/src/restart-hold.ts). */
+/**
+ * A bot's workers this restart interrupted, as its ledger says (an entry from before the ledger names them itself). A
+ * satellite run is taken up again when its core is made: its live record says (R12-wire, worker-core/satellite.ts).
+ */
+export function restartedWorkers(views: Iterable<WorkerLedgerRecord>, host: Parameters<typeof liveRecord>[1], entry: RestartEntry): WorkerLedgerRecord[] {
+  const at = entry.restartedAt;
+  if (at === undefined) return [];
+  return [...views].filter((r) => liveRecord(r, host).status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= at);
+}
+
 export const HOLD_RESTART_NOW = "Restart now";
 export const HOLD_SEND_NOW = "Send on current settings";
 export type HoldExit = "restart" | "current";

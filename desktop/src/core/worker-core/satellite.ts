@@ -1,6 +1,6 @@
 // R12 · Primary routing: workers on a satellite's `botlingd`, reached over its peer link (R09), as one more worker
 // adapter of the shared worker core. Its runs are the core's runs: the satellite's `peer:` entries become the same
-// `WorkerEvent`s a local worker emits, so the report reaches the coordinator as any `<app_task_result>`.
+// `WorkerEvent`s a local worker emits, so the report reaches the coordinator like every `<app_task_result>`.
 //
 // The rules this file keeps (cards.md R12; design P):
 // - The worker ledger row holds the run's key (`engineData.satellite.key`) BEFORE any `peer.worker.start` is sent, and
@@ -11,13 +11,18 @@
 //   every await (CS-02). A cancel while the satellite was offline therefore never lets a start out.
 // - `host` comes only from a head (core.ts handoffNow + `HEAD_HANDOFF`), never with isolated_git / role /
 //   subagent_type / artifact; the engine's own row of ENGINE_CAPABILITIES decides what it may run (no engine-name branch).
-// - A key the satellite once answered `created` for and now calls `unknown` ends the run (interrupted there), never a
-//   new start. A satellite removed mid-run ends its runs `gone`, with a report.
+// - A key the satellite once answered for (`created` on a start, `accepted` on a send, or named in a status) and now
+//   calls `unknown` ends the run (interrupted there), never a new start or send. A satellite removed mid-run ends its
+//   runs `gone`, with a report.
+// - A cancel names the whole worker there (R11: the key of any of its runs), so a late replay of an earlier run's cancel would stop
+//   a later run: no command for a worker goes while a cancel of it is unanswered (review R12).
+// - Entries the satellite sends again (a stream rotate re-sends acked ones under a new logId) are applied once per run:
+//   the same seq with the same body is taken once (review R12; a report ends the run, so a second is never applied).
 import { createHash } from "node:crypto";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import {
-  PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
-  PEER_STATUS_MAX, type Command, type SatelliteHostView,
+  Command, PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
+  PEER_STATUS_MAX, type SatelliteHostView,
 } from "../../contract";
 import { ENGINE_CAPABILITIES } from "../agent/capabilities";
 import type { Engine } from "../heads";
@@ -66,7 +71,7 @@ export interface SatelliteWorkersHost {
  */
 export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled"> {
   /** The adapter takes the satellites' `peer:` entries, relinks and removals from now on; the answer stops that. */
-  follow(adapter: SatelliteWorkerAdapter): () => void;
+  follow(adapter: SatelliteWorkerAdapter, core: Pick<SatelliteCoreHost, "all">): () => void;
 }
 
 /** One bot's host: the shared source plus that bot's own parts (bot/workers.ts `satelliteAdapter`). */
@@ -104,7 +109,8 @@ export function satelliteAdapterFor(
   const options = bot.options;
   const source = options.satelliteWorkers;
   const enabled = () => options.satellitesEnabled?.() === true;
-  if (coordinator !== "claude" || !source || !enabled()) return { adapters: [], bind: () => undefined };
+  // Phase 1: Claude heads only, read as its capability row (workers in their own process: ClaudeWorkers), no engine name.
+  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== "own-process" || !source || !enabled()) return { adapters: [], bind: () => undefined };
   const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
@@ -113,7 +119,7 @@ export function satelliteAdapterFor(
     adapters: [adapter],
     bind: (core) => {
       adapter.onState = (satelliteId) => bot.subagents?.satelliteChanged?.(satelliteId); // R16: its badges drawn again
-      adapter.onClosed = source.follow(adapter);
+      adapter.onClosed = source.follow(adapter, core);
       adapter.bind(core);
     },
   };
@@ -121,7 +127,7 @@ export function satelliteAdapterFor(
 
 /**
  * R12-wire: a satellite run is taken up again at load (`bind` → reattach), so its live record, not the view projected
- * before its core was up, says whether a restart left it interrupted (bot/workers.ts `restartedWorkers`).
+ * before its core was up, says whether a restart left it interrupted (bot/restart.ts `restartedWorkers`).
  */
 export function liveRecord(record: WorkerLedgerRecord, host: { core: { get(id: string): WorkerLedgerRecord | undefined } } | null): WorkerLedgerRecord {
   return record.adapter === SATELLITE_ADAPTER ? host?.core.get(record.id) ?? record : record;
@@ -129,7 +135,7 @@ export function liveRecord(record: WorkerLedgerRecord, host: { core: { get(id: s
 
 /** What the adapter needs of its core once both exist (`bind`). */
 export interface SatelliteCoreHost {
-  all(): WorkerLedgerRecord[];
+  all(): readonly Pick<WorkerLedgerRecord, "id" | "adapter" | "run" | "status" | "engineData">[];
   reattach(id: string): unknown;
   notifyOwner(id: string, args: Record<string, unknown>): unknown;
 }
@@ -141,20 +147,24 @@ export interface SatelliteRef {
   place: string;
   /** The satellite's worker id (null until a start was answered or a status named it). */
   worker: string | null;
-  /** The satellite answered `created` (or named the worker) for this worker: an `unknown` later is an interruption. */
+  /** The satellite answered for this run's key (start `created`, send `accepted`, status named it): an `unknown` later is an interruption. */
   created: boolean;
   /** The current run's key and run, written before any command for that run is sent. */
   key?: string;
   run?: number;
 }
 
+/** `engineData.satellite` as read from the ledger file: id, folder and place required; the rest falls back. */
+const SatelliteRefFile = z.object({
+  id: z.string(), folder: z.string(), place: z.string(), worker: z.string().nullable().catch(null), created: z.boolean().catch(false),
+  key: z.string().optional().catch(undefined), run: z.number().int().optional().catch(undefined),
+});
+
 export function satelliteRefOf(record: Pick<WorkerLedgerRecord, "engineData">): SatelliteRef | null {
-  const ref = record.engineData.satellite as Partial<SatelliteRef> | undefined;
-  if (!ref || typeof ref !== "object" || typeof ref.id !== "string" || typeof ref.folder !== "string" || typeof ref.place !== "string") return null;
-  return {
-    id: ref.id, folder: ref.folder, place: ref.place, worker: typeof ref.worker === "string" ? ref.worker : null, created: ref.created === true,
-    ...(typeof ref.key === "string" ? { key: ref.key } : {}), ...(Number.isSafeInteger(ref.run) ? { run: ref.run } : {}),
-  };
+  const ref = SatelliteRefFile.safeParse(record.engineData.satellite);
+  if (!ref.success) return null;
+  const { key, run, ...rest } = ref.data;
+  return { ...rest, ...(key !== undefined ? { key } : {}), ...(run !== undefined && Number.isSafeInteger(run) ? { run } : {}) };
 }
 
 /**
@@ -200,21 +210,11 @@ interface Attached {
   created: boolean;
   /** waiting: nothing sent yet (offline); sending: a command is under way; unsure: its answer was lost; started. */
   phase: "waiting" | "sending" | "unsure" | "started";
-  /**
-   * R16: the stream entries of this run already taken (seq → hlc), the last `APPLIED_KEPT`. A `reset` (the satellite
-   * retired its logId) sends the kept entries again from the oldest, with the same seq and hlc (stream.ts
-   * `rotatePeerStream`), and a batch rolled back (a run being taken up again) is read again: neither is shown twice.
-   */
-  readonly applied: Map<number, string>;
+  /** `seq:body hash` of each entry applied to this run (entries sent again are taken once). */
+  readonly seen: Set<string>;
+  /** Counts the satellite's answers for this run: a status asked before a newer answer is stale for it. */
+  heard: number;
 }
-
-/** How many entries per run `Attached.applied` remembers (CS-19: an entry re-sent from further back is shown again). */
-const APPLIED_KEPT = 4_096;
-/** The entry's identity across a rotate: its seq and hlc (none: an entry with no position, never taken as seen). */
-const entryMark = (entry: { seq?: unknown; hlc?: unknown }): string | null => {
-  const hlc = entry.hlc as { ms?: unknown; c?: unknown } | undefined;
-  return Number.isSafeInteger(entry.seq) && hlc && Number.isSafeInteger(hlc.ms) && Number.isSafeInteger(hlc.c) ? `${String(hlc.ms)}.${String(hlc.c)}` : null;
-};
 
 const OUTCOME_END: Record<"done" | "failed" | "cancelled", RunEnd["how"]> = { done: "normal", failed: "error", cancelled: "cancelled" };
 
@@ -229,8 +229,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   private readonly runs = new Map<string, Attached>();
   /** Keys being taken up again after a restart: their entries wait (the batch is rolled back and read again). */
   private readonly reattaching = new Set<string>();
-  /** Stopped runs whose satellite may not have heard the cancel yet: sent again on the next link. */
-  private readonly cancelOwed = new Map<string, string>();
+  /** Stopped runs whose satellite has not answered the cancel yet (sent again on the next link), by key. */
+  private readonly cancelOwed = new Map<string, { satelliteId: string; taskId: string }>();
   /** The reconcile pass under way per satellite, and whether another was asked meanwhile. */
   private readonly reconciling = new Map<string, Promise<void>>();
   private readonly reconcileAgain = new Set<string>();
@@ -250,7 +250,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
       if (record.adapter !== SATELLITE_ADAPTER) continue;
       const ref = satelliteRefOf(record);
       if (!ref?.key || ref.run !== record.run) continue;
-      if (record.status === "stopped") { this.cancelOwed.set(ref.key, ref.id); continue; }
+      if (record.status === "stopped") { this.cancelOwed.set(ref.key, { satelliteId: ref.id, taskId: record.id }); continue; }
       if (record.status !== "interrupted") continue;
       this.reattaching.add(ref.key);
       try { core.reattach(record.id); } catch (error) { this.host.log(`satellite worker ${record.id}: not taken up again: ${(error as Error).message}`); }
@@ -263,7 +263,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     // Only a head names a host: core.ts handoffNow refuses it before this (HEAD_HANDOFF, no plugin starter).
     for (const name of NOT_WITH_HOST) if (given(args[name])) throw new Error(`host does not go with ${name}. Nothing was started.`);
     if (!this.host.enabled()) throw new Error("Workers on other machines are turned off. Nothing was started.");
-    const place = typeof args.host === "string" ? args.host.trim() : "";
+    const place = z.string().catch("").parse(args.host).trim();
     if (!place) throw new Error("host must be a place name such as \"<machine>/<folder>\". Nothing was started.");
     const found = this.host.place(place);
     if ("error" in found) throw new Error(`${found.error} Nothing was started.`);
@@ -272,7 +272,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const engine = (request.engine ?? this.engine) as Engine;
     const caps = Object.hasOwn(ENGINE_CAPABILITIES, engine) ? ENGINE_CAPABILITIES[engine] : null;
     if (!caps?.appWorkers || !found.engines.includes(engine)) throw new Error(`${place} takes no ${String(engine)} workers. Nothing was started.`);
-    const effort = typeof args.effort === "string" ? args.effort : null;
+    const effort = z.string().nullable().catch(null).parse(args.effort ?? null);
     if (effort && !(caps.effortLevels as readonly string[]).includes(effort)) throw new Error(`Effort "${effort}" is not one of ${caps.effortLevels.join(", ")}. Nothing was started.`);
     const ref: SatelliteRef = { id: found.satelliteId, folder: found.folder, place, worker: null, created: false };
     return { engine, engineData: { satellite: ref } };
@@ -288,12 +288,13 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const att: Attached = {
       key, taskId: record.id, satelliteId: ref.id, run: record.run, handle, words, folder: ref.folder, name: record.name, engine: record.engine,
       model: typeof record.engineData.model === "string" ? record.engineData.model : null,
-      worker: ref.worker, created: ref.created, phase: again ? "unsure" : "waiting", applied: new Map(),
+      // `created` is this key's: a follow-up's key is new there until its send is accepted.
+      worker: ref.worker, created: again && ref.created, phase: again ? "unsure" : "waiting", seen: new Set(), heard: 0,
     };
     this.runs.set(key, att);
     this.places.set(record.id, ref.place);
     // The ledger row holds this run's key before anything is sent (saved now: setEngineData writes the ledger).
-    if (!again) handle.setEngineData({ satellite: { ...ref, key, run: record.run } satisfies SatelliteRef });
+    if (!again) handle.setEngineData({ satellite: { ...ref, key, run: record.run, created: false } satisfies SatelliteRef });
     if (again) { void this.reconcileKeys(ref.id, [key]); return; }
     void this.dispatch(att);
   }
@@ -306,33 +307,41 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const setup = this.host.setupRefusal?.(att.satelliteId);
     if (setup) { this.end(att, { how: "error", finalText: null, error: oneLine(setup), detail: "setup" }); return false; }
     if (state !== "live") { att.phase = "waiting"; return false; }
+    // A cancel of this worker not answered yet would stop the run this sends if it arrived late: it is answered first.
+    if (this.cancelPending(att.taskId)) { att.phase = "waiting"; return false; }
     return true;
   }
 
+  /** The start (or follow-up) of this run, checked against the peer contract here (a throw: nothing is sent). */
   private command(att: Attached): Command {
     if (att.run === 1 && !att.worker) {
       const bot = this.host.bot();
-      return {
+      return Command.parse({
         type: "peer.worker.start", key: att.key, folder: att.folder, engine: att.engine, bypassPermissions: this.host.bypassPermissions(),
         name: oneLine(att.name, 200) || "worker", instructions: att.words, botId: bot.id, bot: oneLine(bot.name, 200) || bot.id,
         task: att.taskId, run: att.run, ...(att.model ? { model: att.model } : {}),
-      } as unknown as Command;
+      });
     }
-    return { type: "peer.worker.send", key: att.key, worker: att.worker!, run: att.run, message: att.words } as unknown as Command;
+    return Command.parse({ type: "peer.worker.send", key: att.key, worker: att.worker, run: att.run, message: att.words });
   }
 
   /** Sends this run's start (or follow-up) once every check passes now; its answer settles the run's phase. */
   private async dispatch(att: Attached): Promise<void> {
     if (!this.mayGo(att)) return;
-    const cmd = this.command(att);
     att.phase = "sending";
     try {
+      const cmd = this.command(att);
       if (cmd.type === "peer.worker.start") {
         const answer = await this.host.request(att.satelliteId, cmd, PeerStartResult);
         this.named(att, answer.worker);
       } else {
         const answer = await this.host.request(att.satelliteId, cmd, PeerSendResult);
-        if (answer.state !== "accepted") { this.end(att, { how: "error", finalText: null, error: answer.state === "busy" ? "The worker on the satellite is still at work." : "The worker on the satellite has ended.", detail: answer.state }); return; }
+        if (answer.state !== "accepted") {
+          const error = answer.state === "busy" ? BUSY_THERE : "The worker on the satellite has ended.";
+          this.end(att, { how: "error", finalText: null, error, detail: answer.state });
+          return;
+        }
+        this.named(att, att.worker!);
       }
       if (this.runs.get(att.key) === att) att.phase = "started";
     } catch (error) {
@@ -342,10 +351,12 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
 
   /** The satellite named this run's worker: kept on the ledger row (an `unknown` later is an interruption). */
   private named(att: Attached, worker: string): void {
+    att.heard += 1;
     att.worker = worker;
     if (att.created) return;
     att.created = true;
-    const ref: SatelliteRef = { id: att.satelliteId, folder: att.folder, place: this.places.get(att.taskId) ?? att.folder, worker, created: true, key: att.key, run: att.run };
+    const place = this.places.get(att.taskId) ?? att.folder;
+    const ref: SatelliteRef = { id: att.satelliteId, folder: att.folder, place, worker, created: true, key: att.key, run: att.run };
     if (this.runs.get(att.key) === att) att.handle.setEngineData({ satellite: ref });
   }
 
@@ -360,18 +371,30 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     this.end(att, { how: "error", finalText: null, error: `The satellite refused this run${typeof code === "string" ? ` (${oneLine(code, 64)})` : ""}: ${message}`, detail: "refused" });
     // An answer this primary cannot read came after the satellite acted on the command: the run there may be under way
     // although it ends here, so it is cancelled by key (owed until the satellite hears it), never left running unfollowed.
-    if (kind === "invalid") void this.sendCancel(att.satelliteId, att.key);
+    if (kind === "invalid") void this.sendCancel(att.satelliteId, att.key, att.taskId);
   }
 
-  private async sendCancel(satelliteId: string, key: string): Promise<void> {
-    this.cancelOwed.set(key, satelliteId);
+  private cancelPending(taskId: string): boolean {
+    for (const owed of this.cancelOwed.values()) if (owed.taskId === taskId) return true;
+    return false;
+  }
+
+  private async sendCancel(satelliteId: string, key: string, taskId: string): Promise<void> {
+    this.cancelOwed.set(key, { satelliteId, taskId });
     if (this.host.state(satelliteId) !== "live") return;
     try {
-      await this.host.request(satelliteId, { type: "peer.worker.cancel", key } as unknown as Command, PeerCancelResult);
-      this.cancelOwed.delete(key);
+      await this.host.request(satelliteId, Command.parse({ type: "peer.worker.cancel", key }), PeerCancelResult);
     } catch (error) {
-      this.host.log(`satellite ${satelliteId}: cancel not sent yet: ${oneLine((error as Error)?.message ?? String(error))}`);
+      const kind = (error as { kind?: unknown })?.kind;
+      this.host.log(`satellite ${satelliteId}: cancel not answered: ${oneLine((error as Error)?.message ?? String(error))}`);
+      // Not answered (never sent, or its answer lost): it may still arrive, so it stays owed and is sent again first.
+      if (kind === "offline" || kind === "lost" || kind === "timeout") return;
     }
+    if (this.cancelOwed.get(key)?.taskId !== taskId) return;
+    this.cancelOwed.delete(key);
+    // Answered: a follow-up of this worker that waited for it goes now (every check made again there).
+    if (this.cancelPending(taskId)) return;
+    for (const att of [...this.runs.values()]) if (att.taskId === taskId && att.phase === "waiting") void this.dispatch(att);
   }
 
   private end(att: Attached, end: RunEnd): void {
@@ -392,7 +415,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     // Nothing was ever sent for it: nothing to cancel there, and nothing will be sent. Else the satellite hears it by
     // key (its tombstone holds even before it learned the worker); one it cannot hear now is sent on the next link.
     if (att?.phase === "waiting") return { cleaned: true };
-    void this.sendCancel(ref.id, key);
+    void this.sendCancel(ref.id, key, record.id);
     return { cleaned: true };
   }
 
@@ -413,7 +436,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
    * The satellite's `peer:` entries (R09 `PeerEntrySink.apply`, inside the transaction that moves the cursor; a throw
    * rolls it back and the batch is read again). Only the satellite a run was sent to speaks for it.
    */
-  apply(satelliteId: string, entries: readonly { kind: string; body: Record<string, unknown>; seq?: number; hlc?: { ms: number; c: number } }[]): void {
+  apply(satelliteId: string, entries: readonly { kind: string; body: Record<string, unknown>; seq?: number }[]): void {
     for (const entry of entries) {
       if (!entry.kind.startsWith("peer.")) continue;
       const key = typeof entry.body.key === "string" ? entry.body.key : "";
@@ -421,13 +444,10 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
       const att = this.runs.get(key);
       if (!att || att.satelliteId !== satelliteId || entry.body.run !== att.run) continue;
       if (att.worker && entry.body.worker !== att.worker) continue;
-      // R16: an entry this run already took (re-sent after a reset, or read again after a rollback) is not shown twice.
-      const mark = entryMark(entry);
-      if (mark !== null) {
-        if (att.applied.get(entry.seq!) === mark) continue;
-        att.applied.set(entry.seq!, mark);
-        if (att.applied.size > APPLIED_KEPT) att.applied.delete(att.applied.keys().next().value!);
-      }
+      // Sent again (a rotate re-sends acked entries with their seq): taken once per run. Marked only once applied.
+      const seen = Number.isSafeInteger(entry.seq) ? `${entry.seq}:${createHash("sha256").update(JSON.stringify(entry.body)).digest("hex")}` : null;
+      if (seen && att.seen.has(seen)) continue;
+      if (seen) att.seen.add(seen);
       switch (entry.kind) {
         case "peer.event": {
           const body = PeerEventBody.safeParse(entry.body);
@@ -438,7 +458,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
         case "peer.report": {
           const body = PeerReportBody.safeParse(entry.body);
           if (!body.success) break;
-          this.end(att, { how: OUTCOME_END[body.data.outcome], finalText: body.data.text, error: body.data.outcome === "done" ? null : (body.data.text || null), detail: `satellite ${body.data.outcome}` });
+          const { outcome, text } = body.data;
+          this.end(att, { how: OUTCOME_END[outcome], finalText: text, error: outcome === "done" ? null : (text || null), detail: `satellite ${outcome}` });
           break;
         }
         case "peer.interrupted": {
@@ -480,17 +501,20 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
 
   private reconcileOnce(satelliteId: string): Promise<void> {
     const keys = [...this.runs.values()].filter((att) => att.satelliteId === satelliteId).map((att) => att.key);
-    const owed = [...this.cancelOwed].filter(([, id]) => id === satelliteId).map(([key]) => key);
-    for (const key of owed) void this.sendCancel(satelliteId, key);
+    const owed = [...this.cancelOwed].filter(([, owed]) => owed.satelliteId === satelliteId);
+    for (const [key, { taskId }] of owed) void this.sendCancel(satelliteId, key, taskId);
     return this.reconcileKeys(satelliteId, keys);
   }
 
   private async reconcileKeys(satelliteId: string, keys: readonly string[]): Promise<void> {
     if (!keys.length || this.host.state(satelliteId) !== "live") return;
     for (let at = 0; at < keys.length; at += PEER_STATUS_MAX) {
+      // What each run had heard when asked: an answer that came during the await (a start or send) is newer than this status.
+      const asked = new Map(keys.slice(at, at + PEER_STATUS_MAX).map((key) => [key, this.runs.get(key)?.heard]));
       let answer: PeerStatusResult;
       try {
-        answer = await this.host.request(satelliteId, { type: "peer.worker.status", keys: keys.slice(at, at + PEER_STATUS_MAX) } as unknown as Command, PeerStatusResult);
+        const status = Command.parse({ type: "peer.worker.status", keys: keys.slice(at, at + PEER_STATUS_MAX) });
+        answer = await this.host.request(satelliteId, status, PeerStatusResult);
       } catch (error) {
         this.host.log(`satellite ${satelliteId}: status not read: ${oneLine((error as Error)?.message ?? String(error))}`);
         return;
@@ -498,7 +522,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
       for (const item of answer.items) {
         // Read again after the await: a run cancelled meanwhile left `runs` (stop) and is never sent (CS-02).
         const att = this.runs.get(item.key);
-        if (!att || att.satelliteId !== satelliteId) continue;
+        if (!att || att.satelliteId !== satelliteId || asked.get(item.key) !== att.heard) continue;
         if (item.state !== "unknown") { this.named(att, item.worker); att.phase = "started"; continue; }
         // Once created there, `unknown` means the satellite lost it: an interruption, never a new start.
         if (att.created) { this.end(att, { how: "exited", finalText: null, error: LOST_THERE, detail: "unknown" }); continue; }
@@ -514,12 +538,13 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   /** The satellite was removed from the registry: its runs end `gone`, each with a report. */
   gone(satelliteId: string): void {
     for (const att of [...this.runs.values()]) if (att.satelliteId === satelliteId) this.end(att, { how: "error", finalText: null, error: GONE, detail: "gone" });
-    for (const [key, id] of [...this.cancelOwed]) if (id === satelliteId) this.cancelOwed.delete(key);
+    for (const [key, owed] of [...this.cancelOwed]) if (owed.satelliteId === satelliteId) this.cancelOwed.delete(key);
   }
 }
 
 /** At most this many of a satellite note's file paths are named in its text. */
 const NOTE_FILES_SHOWN = 20;
+const BUSY_THERE = "busy: the worker on the satellite is still at work, or its last run's processes are not confirmed gone yet; nothing was started there. Send the message again later.";
 const GONE = "gone: this worker's satellite was removed from this app, so its run there is no longer followed.";
 const INTERRUPTED_THERE = "interrupted: the satellite's botlingd restarted while this run was under way; nothing was run again. Send a message to go on.";
 const LOST_THERE = "interrupted: the satellite no longer knows this run (its record there is gone); it was not started again.";
@@ -527,18 +552,23 @@ const LOST_THERE = "interrupted: the satellite no longer knows this run (its rec
 /** The worker events a satellite may send (text and tools); anything else (process, permission, session, usage) is dropped. */
 function toWorkerEvent(event: Record<string, unknown>): WorkerEvent | null {
   const str = (value: unknown): value is string => typeof value === "string";
-  switch (event.type) {
-    case "textDelta": return str(event.text) ? { type: "textDelta", text: event.text } : null;
-    case "textWhole": return str(event.text) && (event.phase === "commentary" || event.phase === "final" || event.phase === null)
-      ? { type: "textWhole", text: event.text, phase: event.phase } : null;
-    case "textBreak": return { type: "textBreak" };
-    case "toolUse": return str(event.id) && str(event.tool) && str(event.title) && str(event.detail)
-      ? { type: "toolUse", id: event.id, tool: oneLine(event.tool, 64), title: oneLine(event.title), detail: event.detail, input: {} } : null;
-    case "toolResult": return str(event.id) && str(event.output) && typeof event.failed === "boolean"
-      ? { type: "toolResult", id: event.id, output: event.output, failed: event.failed } : null;
-    default: return null;
-  }
+  // Written in its smallest form there (R11 entry-body.ts): its text is shown as left out (CS-14), its tool is not.
+  if (str(event.leftOut)) return event.type === "textDelta" || event.type === "textWhole" ? { type: "textDelta", text: `\n${oneLine(event.leftOut)}\n` } : null;
+  const parsed = SatelliteEvent.safeParse(event);
+  if (!parsed.success) return null;
+  const known = parsed.data;
+  if (known.type === "toolUse") return { ...known, tool: oneLine(known.tool, 64), title: oneLine(known.title), input: {} };
+  return known;
 }
+
+/** The fields of each event kind a satellite may send (others dropped by the parse). */
+const SatelliteEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("textDelta"), text: z.string() }),
+  z.object({ type: z.literal("textWhole"), text: z.string(), phase: z.enum(["commentary", "final"]).nullable() }),
+  z.object({ type: z.literal("textBreak") }),
+  z.object({ type: z.literal("toolUse"), id: z.string(), tool: z.string(), title: z.string(), detail: z.string() }),
+  z.object({ type: z.literal("toolResult"), id: z.string(), output: z.string(), failed: z.boolean() }),
+]);
 
 /** R12-wire: what bot/workers.ts takes from here (one name on its import line). */
 export const Satellites = { adapterFor: satelliteAdapterFor, live: liveRecord, hostOf: satelliteHostOf, refOf: satelliteRefOf } as const;

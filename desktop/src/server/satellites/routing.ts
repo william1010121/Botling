@@ -10,8 +10,7 @@ import type { PeerEntrySink } from "./link";
 
 /** What this sink needs of one bot's satellite adapter. */
 export interface SatelliteRunFollower {
-  /** `seq` / `hlc`: the entry's place in the stream, kept across a rotate (R16: an entry re-sent is not shown twice). */
-  apply(satelliteId: string, entries: readonly (Pick<Entry, "kind" | "body"> & Partial<Pick<Entry, "seq" | "hlc">>)[]): void;
+  apply(satelliteId: string, entries: readonly Pick<Entry, "kind" | "body" | "seq">[]): void;
   /** R16: a satellite's state may have changed (its link, its removal): the rows showing it are drawn again. */
   stateChanged?(satelliteId: string): void;
   reconcile(satelliteId: string): Promise<void>;

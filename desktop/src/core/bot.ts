@@ -87,7 +87,7 @@ import { BotDelivery } from "./bot/delivery";
 import { BotViews } from "./bot/views";
 import { BotDecisions } from "./bot/decisions";
 import { BotWorkers } from "./bot/workers";
-import { BotRestart } from "./bot/restart";
+import { BotRestart, restartedWorkers } from "./bot/restart";
 import { BotHead } from "./bot/head";
 import { TurnControl } from "./bot/turn-control";
 import { HeadEvents, monitorStateOf } from "./bot/head-events";
@@ -740,7 +740,7 @@ export class Bot {
   restartEntries(): RestartEntry[] { return (this.restarts ?? new BotRestart(this, new BotContext(this))).restartEntries(); }
   retainRestartIdentity(entry: RestartEntry): Bot { return this.restarts.retainRestartIdentity(entry); }
 
-  restartedWorkers(entry: RestartEntry): WorkerLedgerRecord[] { return this.workers.restartedWorkers(entry); }
+  restartedWorkers(entry: RestartEntry): WorkerLedgerRecord[] { return restartedWorkers(this.workers.workerViews.values(), this.claudeWorkerHost, entry); }
 
   /** An entry the restart did not continue (`reason`): said in this chat, with the messages that waited behind it (BotRestart). */
   restartPaused(entry: RestartEntry, reason: string): string { return this.restarts.restartPaused(entry, reason); }

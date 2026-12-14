@@ -234,10 +234,18 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   // command, not kept (review R04).
   let satellitesLoaded: import("./satellites").SatelliteCommands | null = null;
   let satellitesClosed = false;
-  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands, satellitePeerLink, PeerCursorStore }) => {
+  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands, satelliteBundleDir, satellitePeerLink, PeerCursorStore }) => {
     const own = satelliteCommands({
       dataDir: paths.dataDir, store, reader: () => hub.reader(), log,
       ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
+      // R-ship: `satellites.setup` installs this build's bundle (Resources/satellite packaged, out/satellite in a
+      // checkout) over the satellite's own SSH master, as the satellite of this server. R12-wire: the bots' ledger rows
+      // on the satellite before an upgrade restart; without the bridge (switch off at start) they are unknown (null).
+      setup: {
+        bundleDir: satelliteBundleDir({ packaged: !!s.options.packaged, resourcesPath: process.resourcesPath, outDir: s.options.outDir }),
+        primary: serverId,
+        ledgerRows: (id: string) => satelliteWorkers?.ledgerRows(id) ?? null,
+      },
       // R12-wire: links (made by R-wire's reconcile) carry the `peer:` entries to the bots' satellite adapters; a
       // removed satellite's runs end `gone`. Without the bridge (switch off at start) no link is made.
       ...(satelliteWorkers ? {

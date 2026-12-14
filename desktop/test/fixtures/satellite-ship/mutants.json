@@ -1,0 +1,107 @@
+{
+  "tests": [
+    "test/unit/satellite-bundle-source.test.ts",
+    "test/unit/satellite-setup-runner.test.ts"
+  ],
+  "build": false,
+  "mutants": [
+    {
+      "id": "s1",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "  if (where.packaged) return where.resourcesPath ? join(where.resourcesPath, SATELLITE_BUNDLE_FOLDER) : null;",
+      "replace": "  if (where.packaged && false) return null;",
+      "why": "packaged app reads only Resources/satellite"
+    },
+    {
+      "id": "s2",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);\n  } catch {\n    return null;",
+      "replace": "constants.O_RDONLY | constants.O_NONBLOCK);\n  } catch {\n    return null;",
+      "why": "CS-17: a linked version file is no version"
+    },
+    {
+      "id": "s3",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "    parseBundleVersion(version);\n",
+      "replace": "",
+      "why": "an unparsable version is no version"
+    },
+    {
+      "id": "s4",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "if (!st.isFile() || st.size > VERSION_MAX) return null;",
+      "replace": "if (!st.isFile()) return null;",
+      "why": "the version file's size cap"
+    },
+    {
+      "id": "s5",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "    return readBundle(dir);",
+      "replace": "    try { return readBundle(dir); } catch { return { tgz: Buffer.alloc(1), version: bundleVersionAt(dir) ?? \"\" }; }",
+      "why": "the tgz is hash-checked on load (readBundle)"
+    },
+    {
+      "id": "s6",
+      "file": "src/server/satellites/setup-runs.ts",
+      "find": "    if (refused !== null) throw new SatelliteRegistryError(\"unavailable\", peerCleanLine(refused, MESSAGE_MAX));",
+      "replace": "",
+      "why": "preflight: no bundle refuses the start"
+    },
+    {
+      "id": "s7",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    if (!host.allowed(id)) throw new SetupRunError(\"stopped\", STOPPED);\n    // The whole bundle",
+      "replace": "    // The whole bundle",
+      "why": "a run refuses at once when the switch is off or the satellite gone"
+    },
+    {
+      "id": "s8",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "exec: (command, opts) => (host.allowed(id) ? transport.exec(command, opts)",
+      "replace": "exec: (command, opts) => (true ? transport.exec(command, opts)",
+      "why": "CS-02: each remote step re-checks switch and satellite"
+    },
+    {
+      "id": "s9",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    if (transport.masterState !== \"live\") throw",
+      "replace": "    if (false) throw",
+      "why": "a master that is not live sends nothing"
+    },
+    {
+      "id": "s10",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    const bundle = loadSatelliteBundle(host.bundleDir);\n    const transport = host.transport(id);",
+      "replace": "    const transport = host.transport(id);\n    const bundle = (() => { try { return loadSatelliteBundle(host.bundleDir); } catch { return { tgz: Buffer.alloc(0), version: \"4.0.0+\" + \"0\".repeat(64) }; } })();",
+      "why": "a damaged bundle fails the run before anything is sent"
+    },
+    {
+      "id": "s11",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    if (!deps.allowed(satelliteId)) throw new Error(STOPPED);",
+      "replace": "",
+      "why": "worker seam: switch off or satellite gone is not 0"
+    },
+    {
+      "id": "s12",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "if (link && (link.state.kind === \"live\" || link.linkedAt !== null))",
+      "replace": "if (link && link.state.kind === \"live\" && link.linkedAt !== null)",
+      "why": "worker seam: a live link, or one that was welcomed, is not 0"
+    },
+    {
+      "id": "s13",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    if (rows !== 0) throw",
+      "replace": "    if (rows !== null && rows < 0) throw",
+      "why": "worker seam: ledger rows or an unreadable ledger are not 0"
+    },
+    {
+      "id": "s14",
+      "file": "src/server/satellites/index.ts",
+      "find": "    allowed: (satelliteId) => allowedFor(satelliteId)(),\n    workersRunning",
+      "replace": "    allowed: () => true,\n    workersRunning",
+      "why": "the wired runner's allowed is the live switch and registry check"
+    }
+  ]
+}

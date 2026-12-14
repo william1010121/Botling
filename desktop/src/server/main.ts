@@ -29,7 +29,7 @@ import type { ElectronUtilityContext } from "./packaged-electron";
 import { serviceCommand, ServiceError } from "./service";
 import { botlingdPaths, PathsError, readToken, type BotlingdPaths } from "./session/paths";
 import { socketAnswers } from "./session/socket-probe";
-import { stopOnSystemQuit, type SystemQuitListener } from "./shell-bridge";
+import { stopOnSystemQuit, wakeOnSystemResume, type SystemQuitListener } from "./shell-bridge";
 import { takeBackup } from "./store/backup";
 import { openReaderDb } from "./store/connection";
 
@@ -85,7 +85,6 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
     fail(`did not start: ${(error as Error)?.stack ?? String(error)}`);
     return;
   }
-  out(`ready ${daemon.paths.socket}`);
   let stopping = false;
   const stop = (code: number) => {
     if (stopping) return;
@@ -100,11 +99,11 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   process.on("SIGTERM", () => stop(0));
   process.on("SIGINT", () => stop(0));
   process.on("SIGHUP", () => stop(0));
+  // "ready" only once SIGTERM is handled: a stop sent the moment it is read (scripts/measure-startup.mjs) otherwise
+  // finds no handler and the default action ends the process unclean (startup-budget, run 20261215-055432).
+  out(`ready ${daemon.paths.socket}`);
   stopOnSystemQuit(options.onSystemQuit, daemon, stop);
-  options.onSystemResume?.(() => {
-    if (stopping) return;
-    void daemon.wakeSatellites().catch((error: unknown) => process.stderr.write(`botlingd: satellites wake failed: ${(error as Error)?.message ?? String(error)}\n`));
-  });
+  wakeOnSystemResume(options.onSystemResume, daemon, () => stopping);
   process.on("uncaughtException", (error) => {
     process.stderr.write(`botlingd: uncaught: ${error?.stack ?? String(error)}
 `);
