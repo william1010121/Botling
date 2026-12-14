@@ -371,6 +371,7 @@ state=$(systemctl --user is-active "$name" 2>/dev/null)
 case "$state" in inactive|failed|unknown) ;; *) echo "the service is $state" >&2; exit 83;; esac
 rm -f -- "$unit" || exit 72
 systemctl --user daemon-reload >/dev/null 2>&1 || true
+systemctl --user reset-failed "$name" >/dev/null 2>&1 || true
 [ -e "$root" ] || [ -L "$root" ] || exit 0
 [ -d "$root" ] && [ ! -L "$root" ] && cd -- "$root" || exit 72
 exec 9>>install.lock || exit 72

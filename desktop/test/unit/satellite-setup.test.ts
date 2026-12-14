@@ -387,7 +387,11 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
     expect(JSON.stringify(result)).not.toContain(token);
     expect(systemctlLog()).toMatch(/--user daemon-reload\n--user enable botlingd\.service\n--user is-active --quiet botlingd\.service\n--user start botlingd\.service\n/);
     // The bundle's CLI ran with the data folder set by setup, and without the session's socket override.
-    expect(readFileSync(join(state, "main.log"), "utf8")).not.toContain("BOTLING_SERVER_SOCKET");
+    // (R07's --version try-run sets no data folder and is not one of these.)
+    const runs = readFileSync(join(state, "main.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { argv: string[]; env: string[] })
+      .filter((run) => run.argv[0] === "satellite" || run.argv[0] === "status");
+    expect(runs.map((run) => run.argv[0])).toEqual(expect.arrayContaining(["satellite", "status"]));
+    for (const run of runs) expect(run.env).not.toContain("BOTLING_SERVER_SOCKET");
     noSudo(texts);
   });
 
