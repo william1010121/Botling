@@ -13,6 +13,8 @@
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
 // ties its journal to the stored outbox, botlingd applies the action once, the receipt turns done, a decision stays
 // locked until then, and nothing is sent again.
+// And an agent stopped after the journal had an action done but before the outbox item was released: the restarted
+// agent releases it before it connects (no dial yet), the receipt is done, and the same key sends nothing again.
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
@@ -265,4 +267,65 @@ describe("remote v1 on a real botlingd", () => {
     const picked = await until(async () => (await readChat(fourth.gateway))?.lines.find((l) => l.id === question.id && l.chosen === 0) ?? null, { timeout: 30_000, every: 300, what: "the pick shown" });
     expect(picked.answerable).toBe(false);
   }, 180_000);
+  it("on restart releases an item the journal has done but whose first release never happened: before connecting, and nothing is sent again", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "late-release");
+    initHost(stateDir, { hostName: "late-release-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "r".repeat(43))!;
+    const storage = new MemoryFeStorage();
+    // Counts dials and commands; armed, drops botlingd's stream frames (the outcome still comes in), so the delivered
+    // item stays in the outbox: its entry never shows in the followed stream.
+    const wire = { dials: 0, cmds: 0, dropStreams: false };
+    const dial: Dial = (handlers) => {
+      wire.dials++;
+      const socket = unixDial({ path: daemon.socket })({ ...handlers, frame: (frame) => {
+        if (wire.dropStreams && ["batch", "snap", "live", "reset"].includes(typeOf(frame))) return;
+        handlers.frame(frame);
+      } });
+      return { close: () => socket.close(), send: (frame) => { if (typeOf(frame) === "cmd") wire.cmds++; socket.send(frame); } };
+    };
+    const text = "/say released once after a restart";
+
+    // First agent: follows the chat, sends; the journal has it done, but its release is held back (the agent stops first).
+    const first = await DaemonLink.open({ storage, dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    const held: string[] = [];
+    first.release = (slot: string) => { held.push(slot); };
+    const gatewayA = new RemoteGateway({ hostId: "HL", hostName: "late-release-mac", devices, journal: new Journal(stateDir), daemon: first });
+    first.start();
+    await until(() => first.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    expect(await gatewayA.call(device.id, "chat.read", { botId: MAIN })).toMatchObject({ ok: true });
+    wire.dropStreams = true;
+    expect(await gatewayA.call(device.id, "chat.send", { botId: MAIN, text, key: "late-release-1" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(held.length).toBeGreaterThan(0);
+    const slot = held[0]!;
+    expect(first.holds(slot)).toBe(true);
+    await first.close();
+    wire.dropStreams = false;
+
+    // Second agent on the same storage: before it connects, the kept item is released and the receipt is done.
+    const dialsBefore = wire.dials;
+    const cmdsBefore = wire.cmds;
+    const second = await DaemonLink.open({ storage, dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => second.close());
+    expect(second.restored().find((record) => record.slot === slot)?.outcome).toBeTruthy();
+    const gatewayB = new RemoteGateway({ hostId: "HL", hostName: "late-release-mac", devices, journal: new Journal(stateDir), daemon: second });
+    await until(() => !second.holds(slot), { timeout: 10_000, what: "the kept item released" });
+    expect(await gatewayB.call(device.id, "receipt", { key: "late-release-1" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(wire.dials).toBe(dialsBefore);
+
+    // Connected: the same key again is the same receipt, no command goes out, and the chat has the message once.
+    second.start();
+    await until(() => second.state() === "live", { timeout: 30_000, what: "daemon link live again" });
+    expect(await gatewayB.call(device.id, "chat.send", { botId: MAIN, text, key: "late-release-1" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const chat = await until(async () => {
+      const read = await gatewayB.call(device.id, "chat.read", { botId: MAIN, limit: 80 });
+      const result = read.ok ? read.result as RemoteChat : null;
+      return result && result.lines.some((l) => l.role === "bot" && l.text.includes("released once after a restart") && l.state === "done") ? result : null;
+    }, { timeout: 60_000, every: 300, what: "the reply" });
+    expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
+    expect(wire.cmds).toBe(cmdsBefore);
+    expect(second.holds(slot)).toBe(false);
+  }, 120_000);
 });

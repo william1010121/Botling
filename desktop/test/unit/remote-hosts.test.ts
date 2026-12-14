@@ -94,7 +94,8 @@ async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limit
   cleanups.push(() => relay.close());
   const url = `ws://127.0.0.1:${relay.port}/ws`;
   // A chat answer is ~750 bytes: two are well over a 1 200-byte device bound, one well under it.
-  const host = await runHost(made, url, "q".repeat(600), { checkMs: 50, log: (text) => logs.push(text), limits });
+  // No pings meanwhile (a ping is a room frame: the queue holds only what the test put there).
+  const host = await runHost(made, url, "q".repeat(600), { checkMs: 50, pingMs: 600_000, log: (text) => logs.push(text), limits });
   const device = async (label: string) => {
     const link = await linkFor(host);
     const pairing = await pair(url, link, label);
@@ -106,11 +107,11 @@ async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limit
     await until(() => conn.connState === "live", { timeout: 10_000, what: `${label} live` });
     return { conn, pairing, states };
   };
-  return { host, device };
+  return { host, device, relay };
 }
 
-/** Until nothing waits in the agent's queue for any device. */
-const drained = (host: TestHost) => until(() => Object.keys(host.link.queueStats().peers).length === 0, { what: "the queue drained" });
+/** Until nothing at all waits in the agent's queue. */
+const drained = (host: TestHost) => until(() => host.link.queueStats().frames === 0, { what: "the queue drained" });
 
 describe("remote v1 across two hosts", () => {
   it("keeps the same bot id apart per host; revocation ends one host only and survives that host's reconnect", async () => {
@@ -338,10 +339,15 @@ describe("remote v1 across two hosts", () => {
     const big = await device("big");
     const small = await device("small");
     await drained(host);
-    const smallCalls = Array.from({ length: MAX_CALLS_PER_PEER }, () => small.conn.call("host.info"));
-    // The small device's answers wait in the queue first (few bytes); then the big one's reads come in on top.
-    await until(() => Object.keys(host.link.queueStats().peers).length === 1, { what: "the small device's answers waiting" });
+    // The big device's four reads are held at botlingd; the small one's answers (few bytes) wait in the queue; then the
+    // big one's four answers come in on top of them all at once: over the bound of 5 device frames.
+    const slow = gate();
+    host.daemon.readGate = slow.wait;
     for (let i = 0; i < MAX_CALLS_PER_PEER; i++) void big.conn.call("chat.read", { botId: "SAME-BOT" });
+    await until(() => host.daemon.gatedReads >= MAX_CALLS_PER_PEER, { what: "the big device's reads held" });
+    const smallCalls = Array.from({ length: MAX_CALLS_PER_PEER }, () => small.conn.call("host.info"));
+    await until(() => { const stats = host.link.queueStats(); return Object.keys(stats.peers).length === 1 && stats.frames >= 2; }, { every: 5, what: "two of the small device's answers waiting" });
+    slow.open(); // in the same turn as the check above
     await until(() => big.states.includes("connecting"), { timeout: 10_000, what: "the biggest device closed" });
     big.conn.stop();
     expect(logs.some((text) => text.includes("queue is full"))).toBe(true);
@@ -351,7 +357,7 @@ describe("remote v1 across two hosts", () => {
 
   it("puts a revocation ahead of everything waiting: the device gets none of its queued answers", async () => {
     const logs: string[] = [];
-    const { host, device } = await slowHost("revoke-first", { pacePerSecond: 2, paceBurst: 1 }, logs);
+    const { host, device, relay } = await slowHost("revoke-first", { pacePerSecond: 2, paceBurst: 1 }, logs);
     const target = await device("target");
     await drained(host);
     const slow = gate();
@@ -362,9 +368,14 @@ describe("remote v1 across two hosts", () => {
     await until(() => host.link.queueStats().frames >= MAX_CALLS_PER_PEER - 1, { what: "the answers waiting" });
     const revokedAt = Date.now();
     new DeviceStore(host.dir).revoke(target.pairing.deviceId);
+    // Right after the revocation, while its notice and kick still wait (two room frames: the kick has not gone out, the
+    // relay still has the device): nothing else waits, the device's answers were dropped from the queue.
+    const after = await until(() => { const stats = host.link.queueStats(); return stats.controlFrames >= 2 ? stats : null; }, { every: 5, what: "the revocation queued" });
+    expect(after.peers).toEqual({});
+    expect(after.frames).toBe(after.controlFrames);
+    expect(relay.relay.stats().peers).toBe(1);
     await until(() => target.conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
     expect(Date.now() - revokedAt).toBeLessThan(1_500);
-    // Nothing waits for the revoked device any more: its answers were dropped from the queue, not sent late.
     expect(host.link.queueStats().peers).toEqual({});
     const results = await Promise.all(calls);
     // At most the one answer that had already gone out before the revocation; the rest were dropped from the queue.
