@@ -2,12 +2,18 @@
 // switcher on top) and a second computer (≥ 900 px: hosts and bots on the left, the chat on the right, the source host
 // and its connection state above it). It talks only to the hosts it is paired with, through the relay that serves it.
 //
-// The page is built once and updated in place: the composer, the pairing name field and the panes are never replaced, so
-// a background update never takes the focus or breaks an IME composition (Enter while composing does not send). Only the
-// visible pane is redrawn. A chat opens at its newest line; reading older lines keeps the line in view where it was; a
-// jump to a waiting question stays put. Reads are one at a time per host (bot list) and per chat, with at most one more
-// after it, and an answer for a chat no longer shown is dropped. Waiting questions of every host are on the Waiting tab;
-// a tap opens the right host's chat at the question; an approval is marked for the computer.
+// The page is built once and updated in place: the pairing name field and the panes are never replaced, and a chat's
+// composer stays the same element while that chat is open, so a background update never takes the focus or breaks an
+// IME composition. Each chat (host + bot) gets its own composer: switching chats retires the old one first (its draft
+// saved, its late events ignored: they never write another chat's draft or send), and words coming back from an action
+// go only to their own chat. While composing, Send and Ctrl/Cmd+Enter send nothing and say to finish the composition
+// first (the IME keeps its Enter). Only the visible pane is redrawn, and a chat's lines are rebuilt only where they
+// changed. A chat opens at its newest line; reading older lines keeps the line in view where it was; a jump to a waiting
+// question stays put (one not among the lines shown is said, and the chat goes to its newest line). Bot lists are read
+// one at a time per host; a chat is read at once when opened, and in the background (change notices) at most once a
+// second, notices meanwhile merged, nothing left waiting once the chat is left; an answer for a chat no longer shown is
+// dropped. Waiting questions of every host are on the Waiting tab; a tap opens the right host's chat at the question; an
+// approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
 //
 // Sending: offline, nothing is sent and the words stay as a draft. Every action carries a fresh random key; one that was
 // out when the connection dropped is shown "unconfirmed" and checked by its receipt once the host is back; the page never
@@ -40,7 +46,24 @@ export interface AppDeps {
   confirm?: (text: string) => boolean;
   /** Least time between two bot list reads of one host (ms; default 1 000). */
   listGapMs?: number;
+  /** Least time between two background reads of one chat (ms; default 1 000). */
+  readGapMs?: number;
+  /** The visual viewport to follow (default `window.visualViewport`; null: none) and the frame scheduler. */
+  viewport?: ViewportLike | null;
+  frame?: (run: () => void) => void;
 }
+
+/** What the page reads of `window.visualViewport`. */
+export interface ViewportLike { height: number; offsetTop: number; scale: number; addEventListener(type: "resize" | "scroll", listener: () => void): void }
+
+/** One chat's composer: its own textarea, retired (`live` false) when another chat is opened. */
+interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
+interface ReadState { running: boolean; again: boolean; urgent: boolean; at: number; timer: ReturnType<typeof setTimeout> | null; wake: (() => void) | null }
+
+/** The composer grows with its words up to this height (px), then scrolls. */
+const COMPOSER_MAX = 160;
+/** Within this of the bottom (px), the chat follows new lines and the keyboard. */
+const NEAR_BOTTOM = 48;
 
 interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean }
 type Tab = "waiting" | "chat" | "progress";
@@ -57,7 +80,7 @@ const T = zh ? {
   answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
   revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
   back: "返回 bot 清單", olderTarget: "這題在較早的訊息裡，這裡只看得到最近幾十行；請在電腦上回答", approvals: "個工具批准，請在電腦上處理",
-  onComputer: "請在電腦上處理",
+  onComputer: "請在電腦上處理", finishIme: "正在選字：請先完成選字再送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該主機的 ${drafts} 份草稿與 ${pending} 筆未確認動作。主機那邊的配對要在主機上撤銷。`,
 } : {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
@@ -70,7 +93,7 @@ const T = zh ? {
   answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
   revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
   back: "Back to bots", olderTarget: "This question is further back than the lines shown here; answer it on the computer", approvals: "tool approvals: handle them on the computer",
-  onComputer: "Handle this on the computer",
+  onComputer: "Handle this on the computer", finishIme: "Still composing: pick the characters first, then send",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the host itself.`,
 };
 
@@ -142,15 +165,14 @@ export class RemoteApp {
   private readonly deciding = new Set<string>();
   /** Reads in progress: bot lists per host, chats per host/bot (one each, plus at most one more asked meanwhile). */
   private readonly lists = new Map<string, { running: boolean; again: boolean; at: number }>();
-  private readonly reads = new Map<string, { running: boolean; again: boolean }>();
-  private readTimer: ReturnType<typeof setTimeout> | null = null;
-  /** An IME composition is going on in the composer (Enter belongs to it; nothing is sent or rewritten meanwhile). */
-  private composing = false;
-  /** Words to put back into the composer once the composition ends. */
-  private readonly restoreAfterComposing: string[] = [];
+  private readonly reads = new Map<string, ReadState>();
+  /** The open chat's composer (null: no chat open). */
+  private composer: Composer | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
   private shownChat: string | null = null;
-  private readonly composer: HTMLTextAreaElement;
+  /** The lines drawn for the shown chat, by id, with what they were drawn from (unchanged lines are not rebuilt). */
+  private readonly drawn = new Map<string, { sig: string; el: HTMLElement }>();
+  private viewportQueued = false;
   private readonly pairName: HTMLInputElement;
   private readonly el: {
     app: HTMLElement; header: HTMLElement; side: HTMLElement; main: HTMLElement; tabs: HTMLElement;
@@ -159,15 +181,6 @@ export class RemoteApp {
   };
 
   constructor(private readonly root: HTMLElement, private readonly deps: AppDeps) {
-    this.composer = h("textarea", { class: "composer-input", rows: "1", placeholder: T.placeholder, "aria-label": T.placeholder, oninput: () => this.saveDraft() });
-    this.composer.addEventListener("compositionstart", () => { this.composing = true; });
-    this.composer.addEventListener("compositionend", () => { this.composing = false; this.flushRestores(); });
-    this.composer.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-      if (event.isComposing || this.composing) return; // the IME takes this Enter
-      event.preventDefault();
-      void this.sendMessage();
-    });
     this.pairName = h("input", { class: "pair-name", value: zh ? "我的手機" : "My phone", maxlength: "60", "aria-label": T.deviceName });
     const send = h("button", { class: "send", title: T.send, "aria-label": T.send, onclick: () => { void this.sendMessage(); } }, svg(ICON.send, T.send));
     // A tap on Send does not take the focus from the composer (the keyboard stays up, the composition is not cut).
@@ -177,7 +190,7 @@ export class RemoteApp {
     const chatHead = h("div", { class: "chat-head" });
     const pick = h("div", { class: "pick" });
     const lines = h("div", { class: "lines" });
-    const composerBox = h("div", { class: "composer" }, this.composer, send);
+    const composerBox = h("div", { class: "composer" }, send);
     panes.chat.append(chatHead, pick, lines, composerBox);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const main = h("main", { class: "main" }, pair, notice, unconfirmed, empty, panes.waiting, panes.chat, panes.progress);
@@ -191,6 +204,39 @@ export class RemoteApp {
     for (const pairing of deps.store.pairings()) this.addHost(pairing);
     this.hostId = this.hosts.keys().next().value ?? null;
     this.render();
+    const viewport = deps.viewport !== undefined ? deps.viewport : typeof window !== "undefined" ? window.visualViewport ?? null : null;
+    if (viewport) {
+      const changed = () => this.viewportChanged(viewport);
+      viewport.addEventListener("resize", changed);
+      viewport.addEventListener("scroll", changed);
+      this.followViewport(viewport);
+    }
+  }
+
+  /** The visual viewport moved or resized (the soft keyboard): followed once per frame. */
+  private viewportChanged(viewport: ViewportLike): void {
+    if (this.viewportQueued) return;
+    this.viewportQueued = true;
+    const frame = this.deps.frame ?? ((run: () => void) => { requestAnimationFrame(() => run()); });
+    frame(() => { this.viewportQueued = false; this.followViewport(viewport); });
+  }
+
+  /**
+   * The page takes the visual viewport's height and offset (above the keyboard, where the browser scrolled it), only at
+   * scale 1 (zoomed in, the layout is left alone). A chat read at its bottom stays at its bottom.
+   */
+  private followViewport(viewport: ViewportLike): void {
+    const style = this.el.app.style;
+    if (viewport.scale !== 1) { style.removeProperty("--vv-height"); style.removeProperty("--vv-top"); return; }
+    const follow = this.nearBottom();
+    style.setProperty("--vv-height", `${Math.round(viewport.height)}px`);
+    style.setProperty("--vv-top", `${Math.round(viewport.offsetTop)}px`);
+    if (follow) this.el.main.scrollTop = this.el.main.scrollHeight;
+  }
+
+  private nearBottom(): boolean {
+    const main = this.el.main;
+    return main.scrollHeight - main.scrollTop - main.clientHeight < NEAR_BOTTOM;
   }
 
   private addHost(pairing: Pairing): void {
@@ -217,7 +263,7 @@ export class RemoteApp {
     // waiting questions and progress, so it is read on every change, the open chat when it is among the changed.
     void this.loadHost(host);
     if (bots === null) void this.checkReceipts(host);
-    if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) this.scheduleRead();
+    if (host.pairing.hostId === this.hostId && this.botId && (bots === null || bots.includes(this.botId))) void this.readChat();
   }
 
   /** Reads a host's bot list (waiting questions, progress): one read at a time, at most one more, spaced. */
@@ -248,60 +294,101 @@ export class RemoteApp {
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
 
-  private scheduleRead(): void {
-    if (this.readTimer) return;
-    this.readTimer = setTimeout(() => { this.readTimer = null; void this.readChat(); }, 150);
+  /** Reads the open chat in the background (a change notice): at most once per `readGapMs`, notices meanwhile merged. */
+  readChat(): Promise<void> { return this.read(false); }
+
+  /** The chat of this host and bot is the one shown. */
+  private showing(host: HostState, botId: string): boolean {
+    return this.current === host && this.botId === botId && this.hosts.get(host.pairing.hostId) === host;
   }
 
-  /** Reads the open chat: one read at a time per host/bot, at most one more; an answer for a chat not shown is dropped. */
-  async readChat(): Promise<void> {
+  /**
+   * Reads the open chat: one read at a time per host/bot, at most one more after it; a background read waits out the
+   * least gap since the last one (opening the chat, `now`, does not). An answer for a chat not shown is dropped.
+   */
+  private async read(now: boolean): Promise<void> {
     const host = this.current;
     const botId = this.botId;
     if (!host || !botId) return;
     const key = `${host.pairing.hostId}/${botId}`;
-    const state = this.reads.get(key) ?? { running: false, again: false };
-    this.reads.set(key, state);
-    if (state.running) { state.again = true; return; }
+    let state = this.reads.get(key);
+    if (!state) { state = { running: false, again: false, urgent: false, at: 0, timer: null, wake: null }; this.reads.set(key, state); }
+    if (state.running) {
+      state.again = true;
+      if (now) { state.urgent = true; state.wake?.(); }
+      return;
+    }
     state.running = true;
+    state.urgent = now;
     try {
       do {
+        if (!state.urgent) await this.readGap(state);
+        // Notices that came in while waiting are all answered by this read.
+        state.urgent = false;
         state.again = false;
+        if (!this.showing(host, botId)) break;
+        state.at = this.now();
         // Looking for a waiting question: as many lines as the host gives.
-        const read = await host.conn.call<RemoteChat>("chat.read", { botId, limit: this.focus ? 80 : 60 });
-        if (read.ok && read.result.botId === botId && this.current === host && this.botId === botId) {
+        const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: this.focus ? 80 : 60 });
+        if (read.ok && read.result.botId === botId && this.showing(host, botId)) {
           this.chat = read.result;
           this.render();
         }
-      } while (state.again && this.current === host && this.botId === botId);
+      } while (state.again && this.showing(host, botId));
     } finally {
       state.running = false;
     }
   }
 
+  /** Waits out the rest of the least gap between two reads of one chat (cut short by `wake`). */
+  private readGap(state: ReadState): Promise<void> {
+    const wait = state.at + (this.deps.readGapMs ?? 1_000) - this.now();
+    if (wait <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = (): void => {
+        if (state.timer) clearTimeout(state.timer);
+        state.timer = null;
+        state.wake = null;
+        resolve();
+      };
+      state.wake = done;
+      state.timer = setTimeout(done, wait);
+    });
+  }
+
+  /** Chats left: a background read waiting for its turn is dropped (it wakes, sees the chat is gone, and stops). */
+  private leaveReads(): void {
+    const open = this.hostId && this.botId ? `${this.hostId}/${this.botId}` : null;
+    for (const [key, state] of this.reads) {
+      if (key === open) continue;
+      state.again = false;
+      state.wake?.();
+      if (!state.running) this.reads.delete(key);
+    }
+  }
+
   selectHost(hostId: string): void {
     if (this.hostId === hostId) return;
-    this.saveDraft();
     this.hostId = hostId;
     this.botId = null;
     this.chat = null;
     this.focus = null;
+    this.leaveReads();
     this.render();
     const host = this.current;
     if (host && !host.loaded) void this.loadHost(host);
   }
 
   openChat(botId: string, focus: string | null = null): void {
-    this.saveDraft();
     if (this.botId !== botId) this.shownChat = null;
     this.botId = botId;
     this.focus = focus;
     this.tab = "chat";
     // A jump to a question waits for a fresh read (the shown lines may not have it yet).
     if (this.chat?.botId !== botId || focus) this.chat = null;
-    const host = this.current;
-    if (!this.composing) this.composer.value = host ? this.deps.store.draft(host.pairing.hostId, botId) : "";
+    this.leaveReads();
     this.render();
-    void this.readChat();
+    void this.read(true);
   }
 
   /** A waiting question of any host: switch to that host and open the chat at it. */
@@ -312,29 +399,96 @@ export class RemoteApp {
 
   /** Back to the bot list (phone). */
   closeChat(): void {
-    this.saveDraft();
     this.botId = null;
     this.chat = null;
     this.focus = null;
     this.shownChat = null;
+    this.leaveReads();
     this.render();
   }
 
-  private saveDraft(): void {
-    const host = this.current;
-    if (host && this.botId) this.deps.store.setDraft(host.pairing.hostId, this.botId, this.composer.value);
+  // ----------------------------------------------------------------------------------------------
+  // The composer: one per chat. Every event and write checks it is still the open chat's composer and its host is still
+  // paired, and writes only its own chat's draft.
+
+  /** The open chat's composer: kept while that chat is open, else the old one is retired and a new one made. */
+  private syncComposer(): void {
+    const want = this.hostId && this.botId && this.hosts.has(this.hostId) ? { hostId: this.hostId, botId: this.botId } : null;
+    const old = this.composer;
+    if (old && want && old.hostId === want.hostId && old.botId === want.botId) return;
+    if (old) {
+      // Retired before its element goes: a blur or compositionend fired by the removal finds it dead.
+      this.flushRestores(old);
+      this.saveDraft(old);
+      old.live = false;
+      this.composer = null;
+      old.el.remove();
+    }
+    if (!want) return;
+    const next = this.makeComposer(want.hostId, want.botId);
+    this.composer = next;
+    this.el.composerBox.prepend(next.el);
+    this.fit(next.el);
+  }
+
+  private makeComposer(hostId: string, botId: string): Composer {
+    const el = h("textarea", { class: "composer-input", rows: "1", placeholder: T.placeholder, "aria-label": T.placeholder });
+    el.value = this.deps.store.draft(hostId, botId);
+    const composer: Composer = { el, hostId, botId, live: true, composing: false, restores: [] };
+    // Events of a retired composer (a late input, compositionend or shortcut after another chat was opened) do nothing.
+    const mine = (event: Event): boolean => composer.live && this.composer === composer && event.currentTarget === el && this.hosts.has(hostId);
+    el.addEventListener("input", (event) => { if (!mine(event)) return; this.fit(el); this.saveDraft(composer); });
+    el.addEventListener("compositionstart", (event) => { if (mine(event)) composer.composing = true; });
+    el.addEventListener("compositionend", (event) => {
+      if (!mine(event)) return;
+      composer.composing = false;
+      this.flushRestores(composer);
+      if (this.notice?.text === T.finishIme) { this.notice = null; this.renderNotice(); }
+    });
+    el.addEventListener("keydown", (event) => {
+      if (!mine(event) || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+      // The IME keeps its Enter (picking characters): nothing is sent, the user is told why.
+      if (event.isComposing || composer.composing) { this.stillComposing(composer); return; }
+      event.preventDefault();
+      void this.sendMessage();
+    });
+    return composer;
+  }
+
+  /** Grows the composer with its words, up to COMPOSER_MAX; then it scrolls. */
+  private fit(el: HTMLTextAreaElement): void {
+    el.style.height = "auto";
+    const height = el.scrollHeight;
+    el.style.height = height ? `${Math.min(height, COMPOSER_MAX)}px` : "";
+    el.style.overflowY = height > COMPOSER_MAX ? "auto" : "hidden";
+  }
+
+  /** Send while composing: nothing goes, and the words are not sent later on their own. */
+  private stillComposing(composer: Composer): void {
+    this.say(T.finishIme, composer.hostId);
+    this.renderNotice();
+  }
+
+  private saveDraft(composer: Composer): void {
+    if (!composer.live || !this.hosts.has(composer.hostId)) return;
+    this.deps.store.setDraft(composer.hostId, composer.botId, composer.el.value);
   }
 
   async sendMessage(): Promise<void> {
-    const host = this.current;
-    const botId = this.botId;
-    const text = this.composer.value.trim();
-    if (!host || !botId || !text || this.composing) return;
-    this.saveDraft();
+    const composer = this.composer;
+    if (!composer?.live) return;
+    const host = this.hosts.get(composer.hostId);
+    const botId = composer.botId;
+    if (!host) return;
+    if (composer.composing) { this.stillComposing(composer); return; }
+    const text = composer.el.value.trim();
+    if (!text) return;
+    this.saveDraft(composer);
     if (host.state !== "live") { this.say(T.offlineDraft, host.pairing.hostId); this.render(); return; }
     const key = actionKey();
     this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op: "chat.send", text, at: this.now() });
-    this.composer.value = "";
+    composer.el.value = "";
+    this.fit(composer.el);
     this.deps.store.setDraft(host.pairing.hostId, botId, "");
     this.render();
     await this.run(host, key, () => host.conn.call<Receipt>("chat.send", { botId, text, key }));
@@ -415,29 +569,34 @@ export class RemoteApp {
     this.render();
     // The answer may have changed the chat, its waiting questions and progress.
     void this.loadHost(host);
-    if (hostId === this.hostId) this.scheduleRead();
+    if (hostId === this.hostId) void this.readChat();
   }
 
-  /** A message that did not go: its words back into the draft (the composer when that chat is open). */
+  /**
+   * A message that did not go: its words back into its own chat's draft (that chat's composer when it is open), never
+   * another chat's; a host removed from this device meanwhile gets nothing back.
+   */
   private restore(item: Unconfirmed): void {
-    if (item.op !== "chat.send") return;
-    const open = this.current?.pairing.hostId === item.hostId && this.botId === item.botId;
+    if (item.op !== "chat.send" || !this.hosts.has(item.hostId)) return;
+    const composer = this.composer;
+    const open = composer?.live && composer.hostId === item.hostId && composer.botId === item.botId ? composer : null;
     // The open chat's draft is the composer (it may be newer than the stored one).
-    const draft = open ? this.composer.value : this.deps.store.draft(item.hostId, item.botId);
+    const draft = open ? open.el.value : this.deps.store.draft(item.hostId, item.botId);
     // Already back (another tab of a browser without Web Locks settled the same action too): not a second copy.
-    if (draft === item.text || draft.startsWith(`${item.text}\n`)) return;
-    if (open && this.composing) { this.restoreAfterComposing.push(item.text); return; }
+    if (draft === item.text || draft.startsWith(`${item.text}\n`) || open?.restores.includes(item.text)) return;
+    if (open?.composing) { open.restores.push(item.text); return; }
     const text = draft ? `${item.text}\n${draft}` : item.text;
     this.deps.store.setDraft(item.hostId, item.botId, text);
-    if (open) this.composer.value = text;
+    if (open) { open.el.value = text; this.fit(open.el); }
   }
 
-  /** Words that came back while the user was composing, put in front once the composition ended. */
-  private flushRestores(): void {
-    if (!this.restoreAfterComposing.length) return;
-    const back = this.restoreAfterComposing.splice(0).join("\n");
-    this.composer.value = this.composer.value ? `${back}\n${this.composer.value}` : back;
-    this.saveDraft();
+  /** Words that came back while the user was composing, put in front once the composition ended (or the chat left). */
+  private flushRestores(composer: Composer): void {
+    if (!composer.restores.length) return;
+    const back = composer.restores.splice(0).join("\n");
+    composer.el.value = composer.el.value ? `${back}\n${composer.el.value}` : back;
+    this.fit(composer.el);
+    this.saveDraft(composer);
   }
 
   /**
@@ -504,16 +663,17 @@ export class RemoteApp {
     if (this.hostId === hostId) {
       this.hostId = this.hosts.keys().next().value ?? null;
       this.botId = null; this.chat = null; this.focus = null; this.shownChat = null;
-      if (!this.composing) this.composer.value = "";
     }
+    this.leaveReads();
     this.render();
   }
 
   // ----------------------------------------------------------------------------------------------
-  // Rendering: in place. The composer, the pairing field and the panes stay; only the visible pane is redrawn.
+  // Rendering: in place. The open chat's composer, the pairing field and the panes stay; only the visible pane is redrawn.
 
   render(): void {
     const host = this.current;
+    this.syncComposer();
     this.el.app.className = `app tab-${this.tab}`;
     this.el.header.replaceChildren(...this.header(host));
     this.el.side.replaceChildren(this.hostList(), host ? this.botList(host) : "");
@@ -552,11 +712,11 @@ export class RemoteApp {
   private renderChat(host: HostState | null): void {
     const pane = this.el.panes.chat;
     pane.classList.toggle("no-bot", !host || !this.botId);
-    if (!host) { this.el.chatHead.replaceChildren(); this.el.pick.replaceChildren(); this.el.lines.replaceChildren(); return; }
-    if (!this.botId) {
+    if (!host || !this.botId) {
       this.el.chatHead.replaceChildren();
-      this.el.pick.replaceChildren(h("p", { class: "empty" }, T.pickBot), this.botList(host));
+      this.el.pick.replaceChildren(...(host ? [h("p", { class: "empty" }, T.pickBot), this.botList(host)] : []));
       this.el.lines.replaceChildren();
+      this.drawn.clear();
       this.shownChat = null;
       return;
     }
@@ -569,22 +729,25 @@ export class RemoteApp {
     const chat = this.chat?.botId === this.botId ? this.chat : null;
     const scroller = this.el.main;
     const chatKey = `${host.pairing.hostId}/${this.botId}`;
+    if (this.shownChat !== chatKey) this.drawn.clear();
     const first = chat !== null && this.shownChat !== chatKey;
-    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    const atBottom = this.nearBottom();
     // Reading older lines: remember where the first line in view is, to keep it there after the redraw.
     const top = scroller.getBoundingClientRect().top;
     const anchorEl = first || atBottom ? undefined : [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.getBoundingClientRect().bottom > top);
     const anchor = anchorEl ? { id: anchorEl.dataset.line!, offset: anchorEl.getBoundingClientRect().top - top } : null;
-    const running = chat?.running ? h("div", { class: "running" }, h("span", { class: "dot working" }), `${T.running}${chat.running.steps.length ? ` · ${chat.running.steps.at(-1)}` : ""}`) : null;
-    this.el.lines.replaceChildren(...(chat?.more ? [h("p", { class: "more" }, T.more)] : []), ...(chat ? chat.lines.map((line) => this.lineView(line)) : []), running ?? "");
+    this.drawLines(chat);
     if (!chat) return;
     this.shownChat = chatKey;
     const lineEl = (id: string) => [...this.el.lines.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === id);
     if (this.focus) {
       const target = lineEl(this.focus);
-      if (target) { target.scrollIntoView?.({ block: "center" }); target.classList.add("flash"); }
-      else { this.say(T.olderTarget, host.pairing.hostId); this.renderNotice(); }
       this.focus = null;
+      if (target) { target.scrollIntoView?.({ block: "center" }); target.classList.add("flash"); return; }
+      // Not among the lines shown: said plainly, and the chat is at its newest line (not left wherever it was).
+      this.say(T.olderTarget, host.pairing.hostId);
+      this.renderNotice();
+      scroller.scrollTop = scroller.scrollHeight;
       return;
     }
     if (first || atBottom) { scroller.scrollTop = scroller.scrollHeight; return; }
@@ -592,9 +755,39 @@ export class RemoteApp {
     if (kept && anchor) scroller.scrollTop += kept.getBoundingClientRect().top - top - anchor.offset;
   }
 
+  /**
+   * The chat's lines, each rebuilt only when what it shows changed (its text, state, choices, or this page's picks and
+   * decision on its way); an unrelated redraw or a read with the same content leaves the elements alone.
+   */
+  private drawLines(chat: RemoteChat | null): void {
+    const used = new Set<string>();
+    const kept = (id: string, sig: string, make: () => HTMLElement): HTMLElement => {
+      used.add(id);
+      const hit = this.drawn.get(id);
+      if (hit && hit.sig === sig) return hit.el;
+      const el = make();
+      this.drawn.set(id, { sig, el });
+      return el;
+    };
+    const nodes: HTMLElement[] = [];
+    if (chat?.more) nodes.push(kept("\u0000more", "", () => h("p", { class: "more" }, T.more)));
+    for (const line of chat?.lines ?? []) {
+      const key = this.lineKey(line.id);
+      nodes.push(kept(line.id, JSON.stringify([line, this.deciding.has(key), this.picks.get(key) ?? null]), () => this.lineView(line)));
+    }
+    const running = chat?.running;
+    if (running) {
+      nodes.push(kept("\u0000running", JSON.stringify(running), () =>
+        h("div", { class: "running" }, h("span", { class: "dot working" }), `${T.running}${running.steps.length ? ` · ${running.steps.at(-1)}` : ""}`)));
+    }
+    for (const id of [...this.drawn.keys()]) if (!used.has(id)) this.drawn.delete(id);
+    const now = this.el.lines.children;
+    if (now.length !== nodes.length || nodes.some((node, index) => now[index] !== node)) this.el.lines.replaceChildren(...nodes);
+  }
+
   private dot(state: ConnState): HTMLElement { return h("span", { class: `dot ${state}`, title: T[state], "aria-label": T[state] }); }
 
-  private header(host: HostState | null): Node[] {
+  private header(host: HostState | null): Array<Node | string> {
     return [
       svg(ICON.host, T.hosts),
       h("span", { class: "host-name" }, host ? host.pairing.hostName : "Botling"),

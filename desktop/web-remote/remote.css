@@ -13,7 +13,9 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: l
 button:disabled { cursor: default; opacity: 0.55; }
 .icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-.app { display: grid; height: 100dvh; grid-template-rows: auto 1fr auto; grid-template-areas: "top" "main" "tabs"; }
+/* On a phone the page is the visual viewport (above the soft keyboard, where the browser scrolled it; app.ts sets these at
+   scale 1), inside the safe area. */
+.app { display: grid; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); grid-template-rows: auto 1fr auto; grid-template-areas: "top" "main" "tabs"; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 .top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
 .host-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conn-label, .crumb { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -84,7 +86,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 .composer { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: flex-end; background: var(--bubble); border: 1px solid var(--line); border-radius: 16px; padding: 6px 6px 6px 12px; }
 .composer.offline { border-color: var(--amber); }
-.composer-input { flex: 1; min-height: 24px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 4px 0; field-sizing: content; }
+.composer-input { flex: 1; min-height: 24px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; padding: 4px 0; overflow-y: hidden; }
 .send { width: var(--control-h); height: var(--control-h); border-radius: 50%; background: var(--blue); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
 .send .icon { width: 16px; height: 16px; }
 

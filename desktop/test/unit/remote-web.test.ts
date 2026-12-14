@@ -3,9 +3,13 @@
 // taken). Delivery rules: a receipt the host does not know never counts as "not delivered" (the action stays unconfirmed,
 // nothing is resent, the draft is untouched); receipts are not asked for an action whose call is still out (a change
 // notice while sending); a decision tapped twice goes out once; two tabs keep their records apart and settle one once;
-// a refusal reads in the page's words; a message may be sent again only under its own key.
-import { afterEach, describe, expect, it } from "vitest";
-import { RemoteApp, type RemoteChat } from "../../web-remote/src/app";
+// a refusal reads in the page's words; a message may be sent again only under its own key. Phone UI: each chat has its
+// own composer (a retired one's late events write and send nothing; words come back only to their own chat; a removed
+// host's never come back); composing blocks sending and says so; background reads at most once a second (fake clock);
+// unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
+// follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
 
@@ -42,7 +46,10 @@ const bot = (id: string, name: string, over: Record<string, unknown> = {}) => ({
 const defaultAuto = (op: string): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha")], waiting: [] } }
   : op === "chat.read" ? { ok: true, result: chat } : null;
 
-interface MountOptions { pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"] }
+interface MountOptions {
+  pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"];
+  readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"];
+}
 
 function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) {
   const root = document.createElement("div");
@@ -52,6 +59,8 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
   for (const item of options.pairings ?? [pairing]) store.savePairing(item);
   const app = new RemoteApp(root, {
     store, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => options.fragment ?? "", listGapMs: 0,
+    readGapMs: options.readGapMs ?? 0, viewport: options.viewport ?? null,
+    ...(options.frame ? { frame: options.frame } : {}),
     ...(options.confirm ? { confirm: options.confirm } : {}),
     connect: (p, connOptions) => {
       const host = new ScriptedHost(p);
@@ -240,7 +249,11 @@ describe("remote v1 page: phone UI", () => {
     root.querySelector<HTMLButtonElement>(".send")!.click();
     await flush();
     expect(host().ops("chat.send")).toHaveLength(0);
+    expect(root.querySelector(".notice")?.textContent).toMatch(/Still composing/);
     composer.dispatchEvent(new Event("compositionend"));
+    expect(root.querySelector(".notice")).toBeNull();
+    await flush();
+    expect(host().ops("chat.send")).toHaveLength(0); // nothing went on its own once the composition ended
     host().auto = (op, args) => op === "chat.send" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
     await flush();
@@ -403,5 +416,216 @@ describe("remote v1 page: phone UI", () => {
     expect(hosts.get("H2")!.ops("chat.choose")).toHaveLength(1);
     app.selectHost("H1");
     expect(root.querySelector(".notice")?.textContent).toMatch(/Already answered/);
+  });
+  it("gives each chat its own composer: a retired one's late events write and send nothing; words go back only to their chat; a removed host's never come back", async () => {
+    const twoBots = (op: string, args: Record<string, unknown>): CallResult | null => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta")], waiting: [] } }
+      : op === "chat.read" ? { ok: true, result: { ...chat, botId: args.botId as string } } : null;
+    const { app, root, store, host } = mount(undefined, { auto: () => twoBots });
+    app.openChat("B1");
+    await flush();
+    const one = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    one.value = "for alpha";
+    one.dispatchEvent(new Event("input"));
+    expect(store.draft("H1", "B1")).toBe("for alpha");
+    app.render();
+    expect(root.querySelector(".composer-input")).toBe(one); // the same chat keeps its composer
+
+    app.openChat("B2");
+    await flush();
+    const two = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    expect(two).not.toBe(one);
+    expect([one.isConnected, root.querySelectorAll(".composer-input").length]).toEqual([false, 1]);
+    two.focus();
+    two.dispatchEvent(new Event("compositionstart"));
+    two.value = "ni";
+    two.dispatchEvent(new Event("input"));
+    // The retired composer changes and fires late (input, composition, the shortcut): nothing written or sent.
+    one.value = "late words";
+    for (const event of [new Event("input"), new Event("compositionstart"), new Event("compositionend"), new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, cancelable: true })]) one.dispatchEvent(event);
+    await flush();
+    expect([store.draft("H1", "B1"), store.draft("H1", "B2")]).toEqual(["for alpha", "ni"]);
+    expect(host().ops("chat.send")).toEqual([]);
+    expect(document.activeElement).toBe(two);
+    expect(two.value).toBe("ni");
+    // Still composing in the new chat: Send and Cmd+Enter send nothing and say why; the IME keeps its Enter.
+    root.querySelector<HTMLButtonElement>(".send")!.click();
+    const cmd = new KeyboardEvent("keydown", { key: "Enter", metaKey: true, cancelable: true });
+    two.dispatchEvent(cmd);
+    await flush();
+    expect(cmd.defaultPrevented).toBe(false);
+    expect(host().ops("chat.send")).toEqual([]);
+    expect(root.querySelector(".notice")?.textContent).toMatch(/Still composing/);
+
+    // A message of alpha's that did not go: its words go back to alpha's draft, not into the open (composing) composer.
+    store.addUnconfirmed({ key: "k-alpha-0001", hostId: "H1", botId: "B1", op: "chat.send", text: "lost for alpha", at: 1 });
+    host().auto = (op, args) => op === "receipt" ? { ok: true, result: { key: args.key, state: "failed", error: { code: "forbidden", message: "no" } } } : twoBots(op, args);
+    await app.checkReceipts(app.hosts.get("H1")!);
+    expect([store.draft("H1", "B1"), store.draft("H1", "B2"), two.value]).toEqual(["lost for alpha\nfor alpha", "ni", "ni"]);
+    two.dispatchEvent(new Event("compositionend"));
+    await flush();
+    expect(host().ops("chat.send")).toEqual([]);
+
+    // Back to alpha: its own words. Removed while a send is out: late events and the late answer bring nothing back.
+    app.openChat("B1");
+    await flush();
+    const three = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    expect(three.value).toBe("lost for alpha\nfor alpha");
+    three.value = "going";
+    const sending = app.sendMessage();
+    await flush();
+    const [send] = host().ops("chat.send");
+    app.removeHost("H1");
+    three.value = "after removal";
+    three.dispatchEvent(new Event("input"));
+    send!.answer({ ok: false, error: { code: "forbidden", message: "no" } });
+    await sending;
+    expect([store.draft("H1", "B1"), store.drafts("H1"), store.pairings().length, three.isConnected]).toEqual(["", 0, 0, false]);
+  });
+
+  it("reads an open chat in the background at most once a second, merging notices; opening reads at once; leaving drops a waiting read (fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      const times: number[] = [];
+      const { app, root, host } = mount(undefined, { readGapMs: 1_000, auto: () => (op) => { if (op === "chat.read") times.push(Date.now()); return op === "chat.choose" ? null : defaultAuto(op); } });
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(times).toHaveLength(1);
+      const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+      composer.focus();
+      composer.value = "typing";
+      const line = root.querySelector("[data-line='q1']");
+      // Fifteen notices 50 ms apart: one more read, a second after the first.
+      for (let i = 0; i < 15; i++) { host().options.onChanged?.(["B1"]); await vi.advanceTimersByTimeAsync(50); }
+      await vi.advanceTimersByTimeAsync(400);
+      expect(times).toHaveLength(2);
+      expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(1_000);
+      // The same content: the line is not rebuilt; the composer is untouched.
+      expect(root.querySelector("[data-line='q1']")).toBe(line);
+      expect(root.querySelector(".composer-input")).toBe(composer);
+      expect(document.activeElement).toBe(composer);
+      expect(composer.value).toBe("typing");
+      // A decision on its way still shows on its line (rebuilt, buttons held).
+      void app.choose(chat.lines[0]!, 0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(root.querySelector("[data-line='q1']")).not.toBe(line);
+      expect(root.querySelectorAll("[data-line='q1'] .choice:disabled")).toHaveLength(2);
+      // A notice waits for its turn; the chat is left meanwhile: the read is dropped.
+      host().options.onChanged?.(["B1"]);
+      await vi.advanceTimersByTimeAsync(100);
+      app.closeChat();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(times).toHaveLength(2);
+      // Opening reads at once, whatever the gap.
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(times).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the line in view where it was when lines above it go (rows of 100 px: 230 → 130); a target not shown is said and the chat goes to its end", async () => {
+    const rows = (from: number) => Array.from({ length: 11 - from }, (_, i) => ({ id: `l${from + i}`, role: "bot", text: `line ${from + i}`, time: "", state: "done", cut: false }));
+    let shown: RemoteChat = { botId: "B1", more: false, running: null, lines: rows(1) };
+    const { app, root, host } = mount(undefined, { auto: () => (op) => op === "chat.read" ? { ok: true, result: shown } : defaultAuto(op) });
+    const main = scrollBox(root);
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 390, width: 390, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const id = (this as HTMLElement).dataset?.line;
+      if (!id) return rect(0, 300);
+      const index = [...this.parentElement!.querySelectorAll("[data-line]")].indexOf(this);
+      return rect(index * 100 - main.scrollTop, 100);
+    };
+    try {
+      app.openChat("B1");
+      await flush();
+      expect(main.scrollTop).toBe(1000);
+      const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+      composer.focus();
+      composer.value = "mid-sentence";
+      main.scrollTop = 230; // l3 is the first line in view, 30 px above the top
+      const l3 = root.querySelector("[data-line='l3']");
+      shown = { ...shown, lines: rows(2) };
+      host().options.onChanged?.(["B1"]);
+      await later(20);
+      expect(root.querySelector("[data-line='l1']")).toBeNull();
+      expect(main.scrollTop).toBe(130);
+      expect(root.querySelector("[data-line='l3']")).toBe(l3);
+      expect(root.querySelector(".composer-input")).toBe(composer);
+      expect(document.activeElement).toBe(composer);
+      expect(composer.value).toBe("mid-sentence");
+      // A jump to a question that is not among the lines: said, and the chat at its newest line.
+      main.scrollTop = 230;
+      app.openChat("B1", "long-gone");
+      await flush();
+      expect(root.querySelector(".notice")?.textContent).toMatch(/further back/);
+      expect(main.scrollTop).toBe(1000);
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it("follows the visual viewport at scale 1, once a frame, only pulling a chat read at its end; the composer grows up to 160 px", async () => {
+    const listeners: Record<string, () => void> = {};
+    const viewport = { height: 800, offsetTop: 0, scale: 1, addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; } };
+    const frames: Array<() => void> = [];
+    const { app, root } = mount(undefined, { viewport, frame: (run) => { frames.push(run); } });
+    const style = root.querySelector<HTMLElement>(".app")!.style;
+    expect(style.getPropertyValue("--vv-height")).toBe("800px");
+    const main = scrollBox(root);
+    app.openChat("B1");
+    await flush();
+    expect(main.scrollTop).toBe(1000);
+    // The keyboard comes up: one frame for both events.
+    viewport.height = 420;
+    viewport.offsetTop = 260;
+    listeners.resize!();
+    listeners.scroll!();
+    expect(frames).toHaveLength(1);
+    expect(style.getPropertyValue("--vv-height")).toBe("800px");
+    frames.shift()!();
+    expect([style.getPropertyValue("--vv-height"), style.getPropertyValue("--vv-top"), main.scrollTop]).toEqual(["420px", "260px", 1000]);
+    // Zoomed in: the layout is left alone.
+    viewport.scale = 2;
+    listeners.resize!();
+    frames.shift()!();
+    expect(style.getPropertyValue("--vv-height")).toBe("");
+    // Reading older lines: the keyboard does not pull the chat to its end.
+    viewport.scale = 1;
+    main.scrollTop = 100;
+    listeners.resize!();
+    frames.shift()!();
+    expect(main.scrollTop).toBe(100);
+    const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    let height = 90;
+    Object.defineProperty(composer, "scrollHeight", { configurable: true, get: () => height });
+    composer.value = "a\nb\nc";
+    composer.dispatchEvent(new Event("input"));
+    expect([composer.style.height, composer.style.overflowY]).toEqual(["90px", "hidden"]);
+    height = 400;
+    composer.dispatchEvent(new Event("input"));
+    expect([composer.style.height, composer.style.overflowY]).toEqual(["160px", "auto"]);
+  });
+
+  it("sends with Ctrl+Enter or Cmd+Enter; a plain Enter is a new line", async () => {
+    const { app, root, host } = mount();
+    host().auto = (op, args) => op === "chat.send" ? { ok: true, result: { key: args.key, state: "done" } } : defaultAuto(op);
+    app.openChat("B1");
+    await flush();
+    const composer = root.querySelector<HTMLTextAreaElement>(".composer-input")!;
+    composer.value = "one";
+    const plain = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    composer.dispatchEvent(plain);
+    await flush();
+    expect([plain.defaultPrevented, host().ops("chat.send").length]).toEqual([false, 0]);
+    const cmd = new KeyboardEvent("keydown", { key: "Enter", metaKey: true, cancelable: true });
+    composer.dispatchEvent(cmd);
+    await flush();
+    composer.value = "two";
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, cancelable: true }));
+    await flush();
+    expect(cmd.defaultPrevented).toBe(true);
+    expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["one", "two"]);
   });
 });
