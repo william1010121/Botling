@@ -18,6 +18,11 @@ export const HEAD_HANDOFF = Symbol("head handoff");
 export function namesHost(args: Readonly<Record<string, unknown>>): boolean {
   return Object.hasOwn(args, "host") && args.host !== undefined && args.host !== null && args.host !== "";
 }
+/** R13: a satellite worker's receipt names its place (`<machine>/<folder>`), as its `<app_task_result host="…">` will. */
+export function receiptHost(kind: string, engineData: Readonly<Record<string, unknown>>): { host?: string } {
+  const placed = kind === "satellite-peer" ? (engineData.satellite as { place?: unknown } | undefined)?.place : undefined;
+  return typeof placed === "string" ? { host: placed } : {};
+}
 export type AdvertisedModel = (id: string) => boolean;
 type ModelIdentity = { model: string } | { error: string };
 

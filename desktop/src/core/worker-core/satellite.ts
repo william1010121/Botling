@@ -38,6 +38,15 @@ export type SatelliteState = "live" | "offline" | "gone";
 /** A `host` place as the live link offers it now (R13 lists them; R04 registry + R09 `offers()`). */
 export interface SatellitePlace { satelliteId: string; folder: string; engines: readonly string[] }
 
+/**
+ * R13: one place `app_list_models` lists while the switch is on (`places`), the very names `place()` takes now:
+ * `<satellite name>/<folder label>`, the folder's path on that machine and the engines it offers there.
+ */
+export interface SatellitePlaceView { place: string; path: string; engines: string[] }
+
+/** R13: the most places `app_list_models` lists (outside text: each part is one clean line, capped by the source). */
+export const PLACES_MAX = 64;
+
 /** The narrow host this adapter takes (S4): never `Core`, never the link objects themselves. */
 export interface SatelliteWorkersHost {
   /** This primary's serverId (the key's first part). */
@@ -65,6 +74,11 @@ export interface SatelliteWorkersHost {
  * `bypassPermissions()` and the switch (`enabled`, read from settings by the core).
  */
 export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled"> {
+  /**
+   * R13: every place `place()` would accept now (the same registry, live links and welcome offers, so the list and the
+   * refusal agree). Absent: none.
+   */
+  places?(): SatellitePlaceView[];
   /** The adapter takes the satellites' `peer:` entries, relinks and removals from now on; the answer stops that. */
   follow(adapter: SatelliteWorkerAdapter): () => void;
 }
@@ -92,6 +106,17 @@ export function satelliteWorkersHost(
  * the satellites' entries BEFORE the interrupted runs are taken up again (none is read while no adapter follows it,
  * CS-13); the core's close stops following.
  */
+/**
+ * R13 · Whether this bot's head may name a `host` now (design P phase 1): a Claude coordinator, botlingd gives a
+ * source, and the switch is on. The `host` parameter, `places` in app_list_models and the adapter all follow it; the
+ * Codex and agy heads have no satellite adapter yet, so none of them gets either (CS-18).
+ */
+export function satelliteHandoffOn(
+  coordinator: Engine, options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean },
+): boolean {
+  return coordinator === "claude" && !!options.satelliteWorkers && options.satellitesEnabled?.() === true;
+}
+
 export function satelliteAdapterFor(
   coordinator: Engine,
   bot: {
@@ -102,7 +127,7 @@ export function satelliteAdapterFor(
   const options = bot.options;
   const source = options.satelliteWorkers;
   const enabled = () => options.satellitesEnabled?.() === true;
-  if (coordinator !== "claude" || !source || !enabled()) return { adapters: [], bind: () => undefined };
+  if (!satelliteHandoffOn(coordinator, options) || !source) return { adapters: [], bind: () => undefined };
   const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
@@ -485,5 +510,16 @@ function toWorkerEvent(event: Record<string, unknown>): WorkerEvent | null {
   }
 }
 
+/**
+ * R13: app_list_models' `places` for this bot's head, or undefined (no `places` key) when it may not name a `host`
+ * (`satelliteHandoffOn`). Read at the call, never cached: the same live source `place()` reads.
+ */
+export function satellitePlaces(
+  coordinator: Engine, options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean },
+): SatellitePlaceView[] | undefined {
+  if (!satelliteHandoffOn(coordinator, options)) return undefined;
+  return (options.satelliteWorkers?.places?.() ?? []).slice(0, PLACES_MAX);
+}
+
 /** R12-wire: what bot/workers.ts takes from here (one name on its import line). */
-export const Satellites = { adapterFor: satelliteAdapterFor, live: liveRecord } as const;
+export const Satellites = { adapterFor: satelliteAdapterFor, live: liveRecord, handoffOn: satelliteHandoffOn, places: satellitePlaces } as const;

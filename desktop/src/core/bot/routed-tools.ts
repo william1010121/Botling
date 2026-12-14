@@ -3,16 +3,20 @@ import type { Bot } from "../bot";
 import type { ToolCaller } from "../bot-tools";
 import { isEngine, type Engine } from "../heads";
 import type { WorkerChoice } from "../../contract/worker-default-model";
+import { Satellites } from "../worker-core/satellite";
 
 export class RoutedWorkerTools {
   private readonly advertisedModels = new Map<Engine, Set<string>>();
-  constructor(private readonly host: Readonly<Pick<Bot, "owner" | "turn" | "options" | "shuttingDown">>) {}
+  constructor(private readonly host: Readonly<Pick<Bot, "owner" | "turn" | "options" | "shuttingDown" | "engine">>) {}
 
   advertised(engine: Engine, id: string): boolean {
     return this.advertisedModels.get(engine)?.has(id) === true;
   }
 
-  /** app_list_models: the engine's catalog, with `workerDefault` (what app_handoff runs a worker there with when it names neither). */
+  /**
+   * app_list_models: the engine's catalog, with `workerDefault` (what app_handoff runs a worker there with when it names
+   * neither), and R13's `places` (the hosts this head's app_handoff may name now) only while it may name one.
+   */
   async models(args: Record<string, unknown>, caller: ToolCaller, workerDefault?: (engine: Engine) => WorkerChoice): Promise<unknown> {
     if (caller !== "coordinator" || this.host.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
     const engine = args?.engine;
@@ -28,7 +32,9 @@ export class RoutedWorkerTools {
       throw new Error(`${engine} model discovery (${result.status}): ${result.message}`);
     }
     this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
-    return { engine, ...(workerDefault ? { workerDefault: workerDefault(engine) } : {}), ...result };
+    // R13: read after the await (CS-02), so the list is what `host` would accept now; no key while it may name none.
+    const listed = Satellites.places(this.host.engine, this.host.options);
+    return { engine, ...(workerDefault ? { workerDefault: workerDefault(engine) } : {}), ...result, ...(listed ? { places: listed } : {}) };
   }
 
   tab(name: TabToolName, args: Record<string, unknown>, caller: ToolCaller): Promise<unknown> {

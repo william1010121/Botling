@@ -22,7 +22,7 @@ import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
 import { defaultWorkerRoute, workerDefaultFor, workerPick, type WorkerChoice } from "../../contract/worker-default-model";
-import { HEAD_HANDOFF, namesHost, ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
+import { HEAD_HANDOFF, namesHost, receiptHost, ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
@@ -112,7 +112,7 @@ export interface WorkerCoreOptions {
 
 /** What a new worker runs with, and whether that is the bot's default (`WorkerCore.choiceReceipt`). */
 export type ChoiceReceipt = WorkerChoice & { usesDefault: boolean; default?: WorkerChoice };
-export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number }
+export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string } // host: R13 receiptHost
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
 export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted" }
 export interface CheckpointArgs { task_id?: unknown; run?: unknown; outcome?: unknown; evidence?: unknown; dependency_task_id?: unknown }
@@ -651,7 +651,7 @@ export class WorkerCore implements WorkerHost {
       if (r.status === "new") this.records.delete(r.id);
       throw new Error(error);
     }
-    return { accepted: true, task_id: r.id, run: r.run, ...receipt };
+    return { accepted: true, task_id: r.id, run: r.run, ...receipt, ...receiptHost(kind, r.engineData) };
   }
 
   /** The coordinator's own app tool calls name a worker it still owns, on its current run. */

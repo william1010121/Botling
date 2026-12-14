@@ -34,7 +34,7 @@ import type { GraphicModeBlocked } from "../../contract/views-settings";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
-import type { WorkerCoreFactory } from "../worker-core";
+import { Satellites, type WorkerCoreFactory } from "../worker-core";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
 import { hasClaudeTranscript } from "../claude-files";
@@ -384,7 +384,9 @@ export class BotHead {
       const workers = !config.harmless && this.claudeWorkersOn() ? this.ensureClaudeWorkers() : null;
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
-      const tools = workflow || projectWorkflow ? appTools("claude", { workflow, workflowPlanning, projectWorkflow })
+      // R13: `host` and app_list_models' places only while this head may name one (a planning turn has no app_handoff).
+      const satellites = !workflowPlanning && Satellites.handoffOn(this.engine, this.options);
+      const tools = workflow || projectWorkflow || satellites ? appTools("claude", { workflow, workflowPlanning, projectWorkflow, ...(satellites ? { satellites } : {}) })
         : CLAUDE_APP_TOOLS;
       const available = [...(workers ? tools : [...CLAUDE_ROUTINE_TOOLS, ...tools.filter(tool => isProjectWorkflowTool(tool.name) || isHtmlVisualTool(tool.name))]), ...tabMcpTools(extraTools)];
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: available };
