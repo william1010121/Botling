@@ -78,6 +78,22 @@ export function systemQuitSource(electron: ElectronMainLike | undefined): ((list
   };
 }
 
+/**
+ * `botlingd start` in Electron (R-wire): the system's resume from sleep, from `powerMonitor` "resume" once the app is
+ * ready. Each resume calls the listener once (botlingd answers it with one `satellites.wake`: live SSH masters are asked
+ * `-O check`, none is opened). Undefined when there is no Electron app.
+ */
+export function systemResumeSource(electron: ElectronMainLike | undefined): ((listener: () => void) => void) | undefined {
+  const app = electron?.app;
+  if (typeof app?.on !== "function") return undefined;
+  // Without powerMonitor (or when it throws) the supervisors' clock-jump tick still notices a sleep; a wake hint never
+  // crashes the main process (botlingd's listener catches its own failures).
+  const listen = (listener: () => void) => electron?.powerMonitor?.on?.("resume", listener);
+  return (listener) => {
+    void Promise.resolve().then(() => app.whenReady?.()).then(() => listen(listener)).catch(() => undefined);
+  };
+}
+
 export interface MainV3Deps {
   argv?: readonly string[];
   platform?: NodeJS.Platform;
@@ -102,6 +118,7 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const command = botlingd[0] ?? "start";
     // Before awaiting readiness: a quit can come as soon as Electron is ready.
     const onSystemQuit = command === "start" ? systemQuitSource(electron) : undefined;
+    const onSystemResume = command === "start" ? systemResumeSource(electron) : undefined;
     if (platform === "darwin") {
       if (!app?.isReady?.()) app?.setActivationPolicy?.("prohibited");
       app?.dock?.hide?.();
@@ -128,6 +145,7 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
       outDir,
       ...(electronUtility ? { electronUtility } : {}),
       ...(onSystemQuit ? { onSystemQuit } : {}),
+      ...(onSystemResume ? { onSystemResume } : {}),
     });
     if (command !== "start") {
       const code = typeof process.exitCode === "number" ? process.exitCode : 0;

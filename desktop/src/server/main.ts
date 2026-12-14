@@ -56,6 +56,8 @@ export interface ServerCliOptions {
   electronUtility?: ElectronUtilityContext;
   /** `start` in Electron: where macOS's quits for this process arrive (main-v3/main.ts); see shell-bridge.ts `answerSystemQuit`. */
   onSystemQuit?: (listener: SystemQuitListener) => void;
+  /** `start` in Electron: the system's resume from sleep (main-v3 `systemResumeSource`); each is one `satellites.wake`. */
+  onSystemResume?: (listener: () => void) => void;
 }
 
 async function start(options: ServerCliOptions = {}): Promise<void> {
@@ -99,6 +101,10 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   process.on("SIGINT", () => stop(0));
   process.on("SIGHUP", () => stop(0));
   stopOnSystemQuit(options.onSystemQuit, daemon, stop);
+  options.onSystemResume?.(() => {
+    if (stopping) return;
+    void daemon.wakeSatellites().catch((error: unknown) => process.stderr.write(`botlingd: satellites wake failed: ${(error as Error)?.message ?? String(error)}\n`));
+  });
   process.on("uncaughtException", (error) => {
     process.stderr.write(`botlingd: uncaught: ${error?.stack ?? String(error)}
 `);

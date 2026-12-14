@@ -230,14 +230,18 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
       ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
     });
     satellitesLoaded = own;
-    if (satellitesClosed) own.close();
+    if (satellitesClosed) void own.close();
+    // R-wire: supervisors (and links) follow the switch and the registry from now on; nothing spawns with the switch off.
+    else if (s.satellite === null) own.watch();
     return own;
   }));
   const serverRun = (cmd: Command): Promise<unknown> | undefined => {
     if (!cmd.type.startsWith("satellites.")) return undefined;
     return loadSatellites().then((own) => own.run(cmd));
   };
-  yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; satellitesLoaded?.close(); });
+  // R-wire: every link and SSH master ends with botlingd (CS-15: the close waits for each group to be confirmed gone;
+  // one that is not is logged, and the next start's supervisors ask the control socket before any new master).
+  yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; return satellitesLoaded?.close(); });
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, serverRun });
   const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
     store, dataDir: paths.dataDir, serverId, onCommitted: (streams: StreamId[]) => hub.committed(streams), audit: (text) => log(`content: ${text}`),
@@ -280,7 +284,14 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
     void loadSatellites().catch((error: unknown) => log(`satellites: ${errorText(error)}`));
   }
   const satelliteServers = () => satellitesLoaded?.servers.entries() ?? [];
-  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins, satelliteServers, serverName };
+  // R-wire: the system's resume (main-v3 `powerMonitor`) as one `satellites.wake`; nothing loaded, nothing to wake.
+  const wakeSatellites = async (): Promise<number> => {
+    const own = satellitesLoaded;
+    if (!own || satellitesClosed) return 0;
+    const result = await own.run({ type: "satellites.wake" }) as { told: number };
+    return result.told;
+  };
+  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins, satelliteServers, serverName, wakeSatellites };
   return stage;
 });
 

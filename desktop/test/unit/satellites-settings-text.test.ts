@@ -18,7 +18,10 @@ describe("Settings → Satellites row texts", () => {
   for (const lang of ["en", "zh-Hant"] as Lang[]) {
     it(`${lang}: every stop reason and setup error kind has its own words, and the outside message stays visible`, () => {
       // The types' members, written out: a new reason without words here fails to compile (satisfies) or this test.
-      const ssh = ["host-key", "auth", "no-agent", "unknown-alias"] as const satisfies readonly StopReason[];
+      const ssh = ["host-key", "auth", "no-agent", "unknown-alias", "fork"] as const satisfies readonly StopReason[];
+      // Every member: a reason added to StopReason without words here fails to compile.
+      const _all: Record<StopReason, true> = Object.fromEntries(ssh.map((reason) => [reason, true])) as { [K in (typeof ssh)[number]]: true };
+      void _all;
       const links = ["not-satellite", "token", "incompatible", "diverged", "store"] as const satisfies readonly PeerLinkStopReason[];
       const setup = ["linger", "systemd", "config", "service", "health", "remove"] as const satisfies readonly Exclude<SetupErrorKind, "exit">[];
       expect(KNOWN.ssh.slice().sort()).toEqual([...ssh].sort());
