@@ -115,7 +115,7 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   const config: HeadConfig = {
     ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),
-    appMcp: { server: CLAUDE_APP_SERVER, tools: [...CLAUDE_WORKER_TOOLS, ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
+    appMcp: { server: CLAUDE_APP_SERVER, tools: [...(options.workerTools?.() ?? CLAUDE_WORKER_TOOLS), ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
     agentGuard: CLAUDE_WORKER_GUARD,
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
     systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null),
