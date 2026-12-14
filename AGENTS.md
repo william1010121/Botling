@@ -1,6 +1,6 @@
 # Agent notes
 
-- **Before writing or reviewing code, read `docs/code-standards.md`** (hard rules: breaking one is FIX FIRST; the common-mistakes checklist every handoff includes) and the lessons in `docs/LESSONS.md` tagged for your area.
+- **Before writing or reviewing code, read `docs/standards-summary.md`** (every hard rule in one line, breaking one is FIX FIRST, and the short checklist; handoffs paste this file, not the full documents). Read the full rule text in `docs/code-standards.md` and the lessons in `docs/LESSONS.md` only for the tags of your area. Before merging, `cd desktop && npm run lint:premerge` says which gates the diff needs (merged tree, `--typecheck-only`, mutation log).
 
 - **Before designing or changing any UI (design mocks, renderer/Web CSS, chat components), read `docs/ui-design-rules.md`** (hard rules: icons over text, copy the real app's look, compact controls, nothing removed to save space).
 
