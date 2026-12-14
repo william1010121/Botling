@@ -6,8 +6,11 @@
 //   command is the remote command, and it is built by `sh` below, which quotes every value it is given.
 // - The alias passes ALIAS_PATTERN, does not start with "-", and always comes right after "--" (CVE-2023-51385);
 //   a bad alias is refused before anything is spawned.
-// - Every ssh run carries FIXED_OPTIONS (BatchMode, strict host keys, no agent or X11 forwarding, no local or remote
-//   command from the user's config, no TTY, no DNS host keys).
+// - Every ssh run carries FIXED_OPTIONS (BatchMode, strict host keys, no host-key updates, no agent, X11, tunnel or
+//   config forwardings, no local or remote command from the user's config, no TTY, no DNS host keys, 0600 sockets).
+//   One exception, measured with `ssh -G`: ClearAllForwardings=yes also clears a `-L` given on the same command line, so
+//   `-O forward` / `-O cancel` run with `-F /dev/null` instead (no user config is read at all, so none of its
+//   forwardings can ride along to the master) and without ClearAllForwardings.
 // - The master is ours: its control socket sits in a 0700 folder under the primary's data folder with a short hashed
 //   name, never a ControlPath from the user's config. Clients use ControlMaster=no and a ProxyCommand that fails, so
 //   when the master is gone they fail instead of opening a TCP connection of their own (the connection budget is the
@@ -38,31 +41,37 @@ export const SOCKET_PATH_MAX = 103;
 export const CONTROL_SUFFIX_ROOM = 17;
 
 /** Options every ssh run carries. Command-line options win over ~/.ssh/config (ssh takes the first value it sees). */
+const CLEAR_FORWARDINGS = "ClearAllForwardings=yes";
 export const FIXED_OPTIONS: readonly string[] = [
   "-o", "BatchMode=yes",
   "-o", "StrictHostKeyChecking=yes",
+  "-o", "UpdateHostKeys=no",
   "-o", "VerifyHostKeyDNS=no",
   "-o", "ForwardAgent=no",
   "-o", "ForwardX11=no",
+  "-o", CLEAR_FORWARDINGS,
+  "-o", "GatewayPorts=no",
+  "-o", "Tunnel=no",
   "-o", "PermitLocalCommand=no",
   "-o", "RemoteCommand=none",
   "-o", "RequestTTY=no",
   "-o", "ExitOnForwardFailure=yes",
+  "-o", "StreamLocalBindMask=0177",
+  "-o", "StreamLocalBindUnlink=yes",
   "-o", "ServerAliveInterval=15",
   "-o", "ServerAliveCountMax=3",
 ];
 
-/** Only the master: it owns the TCP connection, binds forwarded sockets 0600 and sets up no forwarding from the config. */
-const MASTER_OPTIONS: readonly string[] = [
-  "-o", "ControlMaster=yes",
-  "-o", "ControlPersist=no",
-  "-o", "ConnectTimeout=15",
-  "-o", "StreamLocalBindMask=0177",
-  "-o", "StreamLocalBindUnlink=yes",
-  "-o", "ClearAllForwardings=yes",
-];
+/** FIXED_OPTIONS for `-O forward` / `-O cancel`, which run with `-F /dev/null` (see the head of this file). */
+const FORWARD_OPTIONS: readonly string[] = FIXED_OPTIONS.filter((value, i, all) => value !== CLEAR_FORWARDINGS && all[i + 1] !== CLEAR_FORWARDINGS);
 
-/** Every other run: ride the master or fail. `ProxyCommand=false` makes a fallback to a direct connection fail at once. */
+/** Only the master: it owns the TCP connection. Never `-R`. */
+const MASTER_OPTIONS: readonly string[] = ["-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-o", "ConnectTimeout=15"];
+
+/**
+ * Every other run: ride the master or fail. With ControlMaster=yes a client finding the socket taken would connect on its
+ * own; with ControlMaster=no and a dead master ssh falls back to a direct connection, which `ProxyCommand=false` ends.
+ */
 const CLIENT_OPTIONS: readonly string[] = ["-o", "ControlMaster=no", "-o", "ProxyCommand=false"];
 
 export type SshErrorKind = "alias" | "path" | "socket" | "busy" | "no-master" | "spawn" | "exit" | "timeout" | "output";
@@ -144,6 +153,30 @@ export function socketPaths(dataDir: string, alias: string): { control: string; 
   return { control, forward };
 }
 
+/** One ssh run, by kind. */
+export type SshRun =
+  | { kind: "resolve" }
+  | { kind: "master" }
+  | { kind: "control"; op: "check" | "exit" }
+  | { kind: "forward"; op: "forward" | "cancel"; spec: string }
+  | { kind: "exec"; command: RemoteCommand };
+
+/**
+ * The argv of one ssh run against `alias` through our control socket `control`: the only place argv is built. The
+ * alias is checked again here and always stands right after "--"; an exec's remote command is the one word after it.
+ */
+export function sshArgv(alias: string, control: string, run: SshRun, configFile?: string): string[] {
+  checkAlias(alias);
+  const head = [...(configFile ? ["-F", configFile] : []), "-S", control, ...FIXED_OPTIONS];
+  switch (run.kind) {
+    case "resolve": return ["-G", ...head, "--", alias];
+    case "master": return [...MASTER_OPTIONS, ...head, "--", alias];
+    case "control": return ["-O", run.op, ...head, ...CLIENT_OPTIONS, "--", alias];
+    case "forward": return ["-O", run.op, "-L", run.spec, "-F", "/dev/null", "-S", control, ...FORWARD_OPTIONS, ...CLIENT_OPTIONS, "--", alias];
+    case "exec": return ["-T", ...head, ...CLIENT_OPTIONS, "--", alias, run.command.text];
+  }
+}
+
 /** A remote socket path for `-L local:remote`: absolute, no ":" (the forward separator), no spaces or control characters. */
 const REMOTE_SOCKET_PATTERN = /^\/[A-Za-z0-9._/@+-]{1,200}$/;
 
@@ -211,10 +244,8 @@ export class SshTransport {
     return socketPaths(this.dataDir, this.alias).forward;
   }
 
-  /** `-F <file>` when set, then our control socket and FIXED_OPTIONS. */
-  private head(): string[] {
-    const { control } = socketPaths(this.dataDir, this.alias);
-    return [...(this.options.configFile ? ["-F", this.options.configFile] : []), "-S", control, ...FIXED_OPTIONS];
+  private argv(run: SshRun): string[] {
+    return sshArgv(this.alias, socketPaths(this.dataDir, this.alias).control, run, this.options.configFile);
   }
 
   private log(line: string): void {
@@ -262,7 +293,7 @@ export class SshTransport {
 
   /** `ssh -G`: the options ssh would use for the alias (handles Include, Match, ProxyJump). Keys are lower case. */
   async resolve(): Promise<Map<string, string[]>> {
-    const result = await this.run(["-G", ...this.head(), "--", this.alias]);
+    const result = await this.run(this.argv({ kind: "resolve" }));
     if (result.code !== 0) throw new SshError("exit", `ssh -G ${this.alias} failed (exit ${result.code}): ${oneLine(result.stderr)}`);
     return parseSshG(result.stdout.toString("utf8"));
   }
@@ -275,7 +306,7 @@ export class SshTransport {
   async startMaster(env: NodeJS.ProcessEnv = process.env): Promise<void> {
     if (this.state !== "none" || this.master) throw new SshError("busy", `The ssh master for ${this.alias} is ${this.state === "none" ? "still exiting" : this.state}.`);
     controlFolder(this.dataDir);
-    const args = ["-N", ...this.head(), ...MASTER_OPTIONS, "--", this.alias];
+    const args = this.argv({ kind: "master" });
     let master: ManagedProcess;
     try {
       master = this.adapter.spawn(this.program, args, { env });
@@ -357,8 +388,8 @@ export class SshTransport {
   }
 
   /** `ssh -O <op>` against our master. */
-  private async control(op: "check" | "exit", extra: string[] = []): Promise<RunResult> {
-    return this.run(["-O", op, ...extra, ...this.head(), ...CLIENT_OPTIONS, "--", this.alias], { timeoutMs: 10_000 });
+  private async control(op: "check" | "exit"): Promise<RunResult> {
+    return this.run(this.argv({ kind: "control", op }), { timeoutMs: 10_000 });
   }
 
   /** Whether our master answers (`-O check`). Never opens a connection. */
@@ -382,7 +413,7 @@ export class SshTransport {
     controlFolder(this.dataDir);
     const local = this.forwardSocket;
     const spec = `${local}:${remoteSocket}`;
-    const result = await this.run(["-O", "forward", "-L", spec, ...this.head(), ...CLIENT_OPTIONS, "--", this.alias], { timeoutMs: 10_000 });
+    const result = await this.run(this.argv({ kind: "forward", op: "forward", spec }), { timeoutMs: 10_000 });
     if (result.code !== 0) throw new SshError("exit", `ssh -O forward for ${this.alias} failed (exit ${result.code}): ${oneLine(result.stderr)}`);
     let st: Stats | undefined;
     try { st = lstatSync(local); } catch { st = undefined; }
@@ -398,7 +429,7 @@ export class SshTransport {
   async cancelForward(remoteSocket: string): Promise<void> {
     if (!REMOTE_SOCKET_PATTERN.test(remoteSocket)) throw new SshError("path", `Not a usable remote socket path: ${oneLine(remoteSocket)}`);
     const spec = `${this.forwardSocket}:${remoteSocket}`;
-    const result = await this.run(["-O", "cancel", "-L", spec, ...this.head(), ...CLIENT_OPTIONS, "--", this.alias], { timeoutMs: 10_000 });
+    const result = await this.run(this.argv({ kind: "forward", op: "cancel", spec }), { timeoutMs: 10_000 });
     if (result.code !== 0) throw new SshError("exit", `ssh -O cancel for ${this.alias} failed (exit ${result.code}): ${oneLine(result.stderr)}`);
     this.log("forward off");
   }
@@ -410,7 +441,7 @@ export class SshTransport {
   async exec(command: RemoteCommand, opts: ExecOptions = {}): Promise<RunResult> {
     if (command?.brand !== "RemoteCommand") throw new SshError("output", "exec takes a command built with sh``.");
     this.requireLive();
-    const result = await this.run(["-T", ...this.head(), ...CLIENT_OPTIONS, "--", this.alias, command.text], opts);
+    const result = await this.run(this.argv({ kind: "exec", command }), opts);
     this.log(opts.secret ? `exec (secret read) exit ${result.code}` : `exec exit ${result.code}${result.code ? `: ${oneLine(result.stderr)}` : ""}`);
     return result;
   }

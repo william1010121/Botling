@@ -111,16 +111,25 @@ describe("argv", () => {
       expect(argv[dash + 1]).toBe("buildbox");
       expect(argv.length - dash - 2).toBeLessThanOrEqual(1); // at most the one remote command string
       const before = argv.slice(0, dash);
+      const forwardRun = argv.includes("-O") && ["forward", "cancel"].includes(argv[argv.indexOf("-O") + 1]!);
       for (let i = 0; i < FIXED_OPTIONS.length; i += 2) {
+        if (forwardRun && FIXED_OPTIONS[i + 1] === "ClearAllForwardings=yes") continue;
         const at = before.findIndex((a, j) => a === "-o" && before[j + 1] === FIXED_OPTIONS[i + 1]);
         expect(at, `${FIXED_OPTIONS[i + 1]} in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
       }
-      for (const must of ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "RemoteCommand=none", "RequestTTY=no"]) expect(before).toContain(must);
+      for (const must of ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "RemoteCommand=none", "RequestTTY=no", "UpdateHostKeys=no", "GatewayPorts=no", "Tunnel=no", "StreamLocalBindMask=0177"]) expect(before).toContain(must);
+      expect(before).not.toContain("-R");
       expect(before[before.indexOf("-S") + 1]).toBe(control);
+      if (forwardRun) {
+        // ClearAllForwardings would clear this run's own -L; it reads no user config instead.
+        expect(before[before.indexOf("-F") + 1]).toBe("/dev/null");
+        expect(before).not.toContain("ClearAllForwardings=yes");
+      } else expect(before).toContain("ClearAllForwardings=yes");
       if (argv.includes("-N")) {
         kinds.add("master");
+        expect(before.slice(0, 2)).toEqual(["-M", "-N"]);
         expect(before).toContain("ControlMaster=yes");
-        expect(before).toContain("StreamLocalBindMask=0177");
+        expect(before).toContain("ControlPersist=no");
         expect(before).not.toContain("ControlMaster=no");
       } else if (argv[0] === "-G") kinds.add("resolve");
       else {
@@ -130,6 +139,8 @@ describe("argv", () => {
       }
     }
     expect([...kinds].sort()).toEqual(["-O cancel", "-O check", "-O exit", "-O forward", "exec", "master", "resolve"]);
+    // No run carried the user's config forwardings to the master.
+    expect(existsSync(`${control}.config-forwards`)).toBe(false);
   });
 
   it("ssh -G is parsed into lower-case keys, keeping repeated keys", async () => {

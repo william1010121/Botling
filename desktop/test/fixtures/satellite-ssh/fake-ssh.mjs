@@ -4,6 +4,10 @@
 // (standing in for the remote login shell) only while the master answers; `-G` prints "key value" lines.
 // Every run appends its argv as one JSON line to $FAKE_SSH_LOG.
 //
+// Like OpenSSH, ClearAllForwardings=yes also clears a `-L` on the same command line (so such a `-O forward` forwards
+// nothing), and a master, an exec or a `-O forward` that reads the user's config without it would carry the config's
+// forwardings along: the fake then writes `<control>.config-forwards` (the user's config here always has a RemoteForward).
+//
 // Knobs (environment): FAKE_SSH_MASTER=hostkey (the master fails like a changed host key), FAKE_SSH_WIDE=1 (a forwarded
 // socket is left 0666), FAKE_SSH_CHILD_PIDFILE=<file> (the master starts a child in its group that ignores SIGTERM and
 // writes its pid there).
@@ -23,6 +27,10 @@ const alias = dash >= 0 ? args[dash + 1] : undefined;
 const rest = dash >= 0 ? args.slice(dash + 2) : [];
 const control = args[args.indexOf("-S") + 1];
 
+const cleared = opt("ClearAllForwardings") === "yes";
+const noConfig = args[args.indexOf("-F") + 1] === "/dev/null" && args.includes("-F");
+const configForwards = () => { if (!cleared && !noConfig) writeFileSync(`${control}.config-forwards`, JSON.stringify(args)); };
+
 const fail = (text) => { process.stderr.write(`${text}\n`); process.exit(255); };
 
 function ask(message) {
@@ -41,6 +49,7 @@ if (args[0] === "-G") {
   process.exit(0);
 } else if (args.includes("-N")) {
   if (process.env.FAKE_SSH_MASTER === "hostkey") fail("Host key verification failed.");
+  configForwards();
   const mask = parseInt(opt("StreamLocalBindMask") ?? "0", 8);
   const forwards = new Map();
   if (process.env.FAKE_SSH_CHILD_PIDFILE) {
@@ -92,14 +101,17 @@ if (args[0] === "-G") {
   process.on("SIGTERM", () => { rmSync(control, { force: true }); process.exit(143); });
 } else if (args.includes("-O")) {
   const op = args[args.indexOf("-O") + 1];
-  const spec = args.includes("-L") ? args[args.indexOf("-L") + 1] : undefined;
-  const answer = await ask({ op, spec });
+  const spec = args.includes("-L") && !cleared ? args[args.indexOf("-L") + 1] : undefined;
+  if (op === "forward") configForwards();
+  // A forward request with nothing to forward (its -L was cleared) is a no-op that still succeeds, as in ssh.
+  const answer = op === "forward" && !spec ? (await ask({ op: "ping" })) : await ask({ op, spec });
   if (answer === null) fail(`Control socket connect(${control}): No such file or directory`);
   if (op === "check") process.stderr.write(`Master running (pid=1)\n`);
   process.exit(answer === "ok" ? 0 : 1);
 } else {
   // An exec. With the master gone, a real client would fall back to its own connection; ProxyCommand=false ends that.
   const answer = await ask({ op: "ping" });
+  configForwards();
   if (answer === null) {
     if (opt("ProxyCommand") === "false") fail("kex_exchange_identification: Connection closed by remote host");
     writeFileSync(`${control}.direct-connection`, "opened");
