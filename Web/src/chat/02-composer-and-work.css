@@ -218,6 +218,16 @@ body.panel-mode #scroller, body.panel-mode #composer-slot { display: none; }
 .subagent-title { font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-meta { font-size: 12px; color: var(--faint); }
 .subagent-open { flex-shrink: 0; font-size: 12px; color: var(--link); }
+/* R16: a satellite worker's host badge (satellite-host.ts): host icon + <machine>/<folder>, the name cut, never the icon. */
+.sat-host { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; min-width: 0; vertical-align: -2px; color: var(--muted); }
+.sat-host svg { flex-shrink: 0; }
+.sat-host-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sat-host-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
+.sat-host.offline { color: var(--orange-text); }
+.sat-host.gone { color: var(--faint); }
+.sat-host.gone .sat-host-name { text-decoration: line-through; }
+.sat-host.gone .sat-host-dot { background: var(--error); }
+#subagent-bar .sat-host { flex: 0 1 auto; font-size: 12px; }
 /* Keep tool traces readable without pushing past the avatar on narrow chats. */
 .bubble.working { min-width: min(280px, calc(100% - var(--chat-avatar-size) - 10px)); }
 .bubble.working .dots { padding: 8px 0 0; }

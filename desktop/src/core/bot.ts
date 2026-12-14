@@ -77,6 +77,7 @@ import { BotProgress } from "./bot/progress";
 import { BotTasks } from "./bot/tasks";
 import { BotGuests } from "./bot/guests";
 import { BotSettings } from "./bot/settings";
+import { SatelliteBadges } from "./bot/satellite-badges";
 import { NO_LONGER_NEEDED, readStoredSpec, type SessionStart, type BotOptions, type PresetTurnIds, type Origin, type AgentHead, type Turn, type GuestAnswer, type Approval, type Denial, type StoredSpec } from "./bot/types";
 import { sleep, preview, streamingText, isRule, allowRule, permissionText, stepView, subagentView, messageView } from "./bot/view-functions";
 import { BotRecords } from "./bot/records";
@@ -314,6 +315,14 @@ export class Bot {
     // Its app-managed workers' rows are the worker ledger's projection (`projectWorker`), never their end notices.
     this.subagents.workerProjection = true;
     this.subagents.loadSteps = (id) => this.store.readSubagentSteps(id).steps.slice(-500);
+    // R16: a worker on a satellite shows where it runs (its row, receipt and view), read from its ledger record now, and
+    // is drawn again when its satellite's state changes (the satellite adapter tells `satelliteChanged`).
+    const badges = new SatelliteBadges({
+      workerViews: () => this.workers.workerViews, source: () => this.options.satelliteWorkers, subagent: (id) => this.subagents.get(id),
+      redraw: (subagent) => this.subagentChanged(subagent, true, true), rowsChanged: () => this.subagentRowBook.rowsChanged(),
+    });
+    this.subagents.satelliteOf = (id) => badges.of(id);
+    this.subagents.satelliteChanged = (satelliteId) => badges.changed(satelliteId);
     lap("settings, unread, subagent list");
     if (!primary) {
       this.recordsBook.specList = this.recordsBook.readList("specs.json", readStoredSpec);

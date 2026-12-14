@@ -9,7 +9,7 @@
 // Every step and run boundary goes to `sink`, which the store appends.
 
 // Dates are Swift dates (seconds since 2001); keys 2.0 does not know are kept on each record.
-import { rowPromptPreview, type WaitingOnView } from "../contract";
+import { rowPromptPreview, type SatelliteHostView, type WaitingOnView } from "../contract";
 import { addSample, readTotals, type RequestEvent, type SpeedTotals } from "./token-speed";
 import type { Launch } from "./agent/stream";
 import { characterPrefix } from "./briefing";
@@ -186,6 +186,10 @@ export class SubagentBook {
   sink: ((id: string, line: SubagentLine) => void) | null = null;
   /** The current run's last steps of a subagent loaded without them (set by the bot). */
   loadSteps: ((id: string) => StepRecord[]) | null = null;
+  /** R16: a satellite worker's host badge, read now (set by the bot; absent or undefined: a worker on this machine). */
+  satelliteOf?: (id: string) => SatelliteHostView | undefined;
+  /** R16: a satellite's state may have changed (its satellite adapter tells it): the bot draws those badges again. */
+  satelliteChanged?: (satelliteId: string) => void;
   private readonly hydrated = new WeakSet<SubagentRecord>();
   /** What each running worker's undelivered words wait for (`waitingOn`). */
   private readonly waits = new Map<string, WaitingOnView>();

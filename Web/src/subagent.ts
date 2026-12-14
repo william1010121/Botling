@@ -7,6 +7,7 @@ import { renderMarkdown } from "./markdown";
 import { foldedRun, liveElement, statusWord } from "./steps";
 import { iconButton } from "./inline-card";
 import type { MessageView, StepView, SubagentHeaderView, SubagentWaitingOn } from "./types";
+import { satelliteHostBadge } from "./satellite-host";
 
 /**
  * A subagent's view, read only (there is nothing to type to it): a header with its bot › its
@@ -154,8 +155,21 @@ export function fillSubagentBar(bar: HTMLElement, header: SubagentHeaderView): v
   meta.textContent = [header.host ? `Host: ${header.host}` : null, header.model, worker ? null : type, t("subagent.effort", { effort }), engine === "codex" ? fast : null,
     waiting ? null : statusWord(status), resumeRun === null ? t("subagent.watchOnly") : null].filter(Boolean).join(" · ");
   meta.title = t("subagent.runtimeHelp") + (engine === "codex" && tier ? ` (${tier})` : "");
-  bar.append(back, separator, name, badge, meta);
+  bar.append(back, separator, name, badge);
+  // R16: a worker on a satellite: where it runs, after the engine badge.
+  const satellite = header.satellite ?? null;
+  if (satellite) bar.append(satelliteHostBadge(satellite));
+  bar.append(meta);
   if (resumeRun !== null) bar.append(iconButton("play", t("subagent.resume"), () => post({ type: "resumeWorker", id: header.id, run: resumeRun }), "resume-worker"));
+  if (satellite?.state === "offline" && status === "running") {
+    // R16: its satellite is not linked now. A line is added; nothing shown is cleared (CS-14): the steps so far stay,
+    // and the ones it takes meanwhile show once the link is back (they wait in its satellite's stream).
+    const line = document.createElement("span");
+    line.className = "waiting-on satellite-offline";
+    line.setAttribute("role", "status");
+    line.textContent = t("subagent.offlineLine", { place: satellite.place });
+    bar.append(line);
+  }
   if (waiting) {
     // Not "Running": its words have not reached it yet; say what they wait for and for how long.
     const line = document.createElement("span");

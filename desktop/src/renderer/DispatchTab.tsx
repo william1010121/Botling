@@ -9,6 +9,7 @@ import { axisOf, concurrency, ENGINES, orderLanes, projectsOf, results, rowsMayB
   type Engine, type Lane, type Step } from "./dispatch-model";
 import { DispatchSummary } from "./DispatchSummary";
 import { EngineMark, engineNames } from "./engine-mark";
+import { SatelliteBadge } from "./satellite-badge";
 import { Icon } from "./icons";
 import type { WorkspaceView } from "./store";
 import { clock } from "./worker-panel";
@@ -132,7 +133,8 @@ function Tip({ lane, now, zh }: { lane: Lane; now: number; zh: boolean }) {
   return <span className="dispatch-tip" role="tooltip">
     <b>{row.title || "Worker"}</b> · {STATES[lane.status][zh ? 1 : 0]}{row.host ? ` · ${zh ? "在" : "on"} ${row.host.name}` : ""}
     <span className="dispatch-tip-task">{taskText(row)}</span>
-    <span className="m">{lane.engine && <EngineMark engine={lane.engine} size={11} />}{facts}{wait && <><br />{wait}</>}</span>
+    <span className="m">{lane.engine && <EngineMark engine={lane.engine} size={11} />}
+      <SatelliteBadge satellite={row.satellite} lang={zh ? "zh-Hant" : "en"} className="subagent-sat" />{facts}{wait && <><br />{wait}</>}</span>
   </span>;
 }
 

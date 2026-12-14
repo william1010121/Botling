@@ -57,6 +57,8 @@ export class BotSubagentRows {
         ...(info?.agentId ? { agentId: info.agentId } : {}),
         ...(info?.movable ? { movable: info.movable } : {}),
         ...(pick.success && pick.data ? { pick: pick.data } : {}),
+        // R16: a worker on a satellite: its host badge, and offline / gone (read now).
+        ...satelliteField(bot.subagents.satelliteOf?.(row.id)),
       };
     });
     // Agents it owns that run on another bot, then its sub bots (hidden bots of their own under it: rows that open as a chat with an input box).
@@ -141,3 +143,5 @@ export class BotSubagentRows {
     }
   }
 }
+
+const satelliteField = (satellite: SubagentRowView["satellite"]) => (satellite ? { satellite } : {});

@@ -33,7 +33,11 @@ import type { SshSupervisor } from "./supervisor";
 /** What the bridge reads of the loaded satellites (index.ts `SatelliteCommands`). */
 export interface SatelliteWorkersParts {
   readonly registry: Pick<SatelliteRegistry, "resolve" | "list">;
-  readonly links: { get(satelliteId: string): Pick<PeerLink, "status" | "request"> | undefined };
+  readonly links: {
+    get(satelliteId: string): Pick<PeerLink, "status" | "request"> | undefined;
+    /** R16: told a satellite's id when its link's status changes (SatelliteLinks.onChange); absent: no redraws. */
+    onChange?(listener: (satelliteId: string) => void): () => void;
+  };
   readonly setupRuns: { handoffRefusal(satelliteId: string): string | null };
 }
 
@@ -75,8 +79,16 @@ export class SatelliteWorkersBridge implements SatelliteWorkersSource {
 
   constructor(private readonly options: SatelliteWorkersBridgeOptions) {}
 
-  /** The satellites were loaded (botlingd-start): states, places and links are read from them from now on. */
-  attach(parts: SatelliteWorkersParts): void { this.parts = parts; }
+  /**
+   * The satellites were loaded (botlingd-start): states, places and links are read from them from now on. R16: a link's
+   * status change is told to the bots' adapters, which draw their rows of that satellite again (offline / live).
+   */
+  attach(parts: SatelliteWorkersParts): void {
+    this.unwatch?.();
+    this.parts = parts;
+    this.unwatch = parts.links.onChange?.((satelliteId) => this.routing.stateChanged(satelliteId)) ?? null;
+  }
+  private unwatch: (() => void) | null = null;
 
   /**
    * Every bot that had worker runs is up and its adapter bound (botlingd-start, after the core's activation): entries

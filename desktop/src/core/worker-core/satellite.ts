@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { z, type ZodType } from "zod";
 import {
   Command, PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
-  PEER_STATUS_MAX,
+  PEER_STATUS_MAX, type SatelliteHostView,
 } from "../../contract";
 import { ENGINE_CAPABILITIES } from "../agent/capabilities";
 import type { Engine } from "../heads";
@@ -140,6 +140,8 @@ export function satelliteAdapterFor(
   bot: {
     readonly options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean; launch?: () => { claudeBypassPermissions?: boolean } };
     readonly id: string; readonly profile: { readonly name: string }; log(line: string): void;
+    /** R16: the bot's badges, told when a satellite's state may have changed (SubagentBook.satelliteChanged). */
+    readonly subagents?: { readonly satelliteChanged?: (satelliteId: string) => void };
   },
 ): { adapters: SatelliteWorkerAdapter[]; bind(core: SatelliteCoreHost): void } {
   const options = bot.options;
@@ -151,7 +153,15 @@ export function satelliteAdapterFor(
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
   }));
-  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter, core); adapter.bind(core); HOST_CORES.add(core); } };
+  return {
+    adapters: [adapter],
+    bind: (core) => {
+      adapter.onState = (satelliteId) => bot.subagents?.satelliteChanged?.(satelliteId); // R16: its badges drawn again
+      adapter.onClosed = source.follow(adapter, core);
+      adapter.bind(core);
+      HOST_CORES.add(core);
+    },
+  };
 }
 
 /**
@@ -195,6 +205,27 @@ export function satelliteRefOf(record: Pick<WorkerLedgerRecord, "engineData">): 
   const { key, run, ...rest } = ref.data;
   return { ...rest, ...(key !== undefined ? { key } : {}), ...(run !== undefined && Number.isSafeInteger(run) ? { run } : {}) };
 }
+
+/**
+ * R16: a satellite worker's host badge (its row, its receipt step, its own view), or undefined for any other worker.
+ * `state` is the satellite's now (the source's `state`, CS-02: read at each call); `offline` is shown only on a run under
+ * way (an ended run's satellite being down now says nothing about that run), `gone` on any run of a removed satellite.
+ */
+export function satelliteHostOf(
+  record: Pick<WorkerLedgerRecord, "adapter" | "engineData" | "status"> | undefined, state: (satelliteId: string) => SatelliteState,
+): SatelliteHostView | undefined {
+  if (record?.adapter !== SATELLITE_ADAPTER) return undefined;
+  const ref = satelliteRefOf(record);
+  if (!ref) return undefined;
+  // Outside text (a satellite and folder name the user typed, a label the satellite offered): one clean line, capped.
+  const place = oneLine(ref.place, PLACE_SHOWN) || oneLine(ref.id, PLACE_SHOWN);
+  if (!place) return undefined;
+  const now = state(ref.id);
+  return { place, state: now === "gone" ? "gone" : now === "offline" && record.status === "running" ? "offline" : "live" };
+}
+
+/** The longest place a badge shows (contract `SatelliteHostView.place`). */
+const PLACE_SHOWN = 200;
 
 /** Params a remote worker never takes (design P: narrow peer role, no isolated git, no artifacts there). */
 const NOT_WITH_HOST = ["isolated_git", "role", "subagent_type", "artifact"] as const;
@@ -539,6 +570,10 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     }
   }
 
+  /** R16: told when a satellite's state may have changed; the bot draws its rows of that satellite again. */
+  onState: ((satelliteId: string) => void) | null = null;
+  stateChanged(satelliteId: string): void { this.onState?.(satelliteId); }
+
   /** The satellite was removed from the registry: its runs end `gone`, each with a report. */
   gone(satelliteId: string): void {
     for (const att of [...this.runs.values()]) if (att.satelliteId === satelliteId) this.end(att, { how: "error", finalText: null, error: GONE, detail: "gone" });
@@ -588,4 +623,5 @@ export function satellitePlaces(
 /** R12-wire: what bot/workers.ts takes from here (one name on its import line). */
 export const Satellites = {
   adapterFor: satelliteAdapterFor, live: liveRecord, handoffOn: satelliteHandoffOn, takesHost: satelliteCoreTakesHost, places: satellitePlaces,
+  hostOf: satelliteHostOf, refOf: satelliteRefOf,
 } as const;

@@ -6,6 +6,8 @@
 import type { SubagentRowView } from "../contract";
 import { Icon } from "./icons";
 import { PickMark } from "./worker-pick";
+import { SatelliteBadge } from "./satellite-badge";
+import { satelliteBadgeText } from "./satellites-text";
 import {
   RAIL_JOB_MANY, railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime,
   type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List,
@@ -53,13 +55,16 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
   return (
     <div className={classes} data-worker={item.row.id}>
       <button type="button" className="rail-wk-open" title={[name, item.row.prompt].filter(Boolean).join("\n")} onClick={() => actions.onOpen(item.ownerId, item.row)}
-        aria-current={item.selected ? "page" : undefined} aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", state, time].filter(Boolean).join(", ")}>
+        aria-current={item.selected ? "page" : undefined}
+        aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", item.row.satellite ? satelliteBadgeText(item.row.satellite, lang) : "", state, time].filter(Boolean).join(", ")}>
         <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
         <StateMark state={item.state} viewed={item.viewed} />
         <span className="rail-wk-text">
           <span className="rail-wk-name">{name}</span>
           <span className="rail-wk-meta">
             <SubBotTag subBot={subBot} />
+            {/* R16: where a satellite worker runs (offline / gone marked), before the state text like the pick icon. */}
+            <SatelliteBadge satellite={item.row.satellite} lang={lang} className="rail-wk-machine" />
             {/* Before the state text: an ellipsis on a narrow rail cuts the text, never the icon. */}
             <PickMark pick={item.row.pick} lang={lang} className="rail-wk-pick" />
             <span className="rail-wk-state" title={waiting ? state : undefined}>{state}</span>{time && <>・{time}</>}

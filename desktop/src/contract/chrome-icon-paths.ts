@@ -10,4 +10,6 @@ export const chromeIconPaths = {
   pencil: "M4 10l6.8-6.8 2 2L6 12H4z",
   checkCircle: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM5.6 8.1l1.6 1.6 3.2-3.4",
   turnDownRight: "M4 3v5.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 7.5L12 10l-2.5 2.5",
+  /** R16: another machine (a satellite worker's host badge): a screen on its stand. */
+  host: "M2.5 3h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM6 13.5h4M8 11v2.5",
 } as const;

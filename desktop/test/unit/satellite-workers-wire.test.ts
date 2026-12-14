@@ -64,8 +64,11 @@ class FakeSatellites implements SatelliteWorkersParts {
     resolve: (id: string) => (this.satellite && this.satellite.id === id ? this.satellite : null),
     list: () => (this.satellite ? [this.satellite] : []),
   };
+  /** R16: the links' status listeners (SatelliteLinks.onChange). */
+  readonly listeners = new Set<(satelliteId: string) => void>();
   readonly links = {
     get: (id: string) => (this.satellite?.id === id && this.satellite.state !== "gone" ? this.link : undefined),
+    onChange: (listener: (satelliteId: string) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; },
   };
   readonly setupRuns = { handoffRefusal: (_id: string) => this.setup };
   private readonly link: Pick<PeerLink, "status" | "request"> = {
@@ -177,6 +180,25 @@ describe("a head's handoff with host through the real wiring", () => {
     await expect(headHandoff(t.core, { instructions: "x", host: "box/repo" })).rejects.toThrow(/being set up/);
     expect(t.store.records).toHaveLength(0);
     expect(t.parts.sent).toHaveLength(0);
+  });
+
+  it("R16: state reads the link now: live only while it is live, offline while it waits", () => {
+    const t = wired();
+    expect(t.bridge.state(SAT)).toBe("live");
+    t.parts.linkState = "waiting";
+    expect(t.bridge.state(SAT)).toBe("offline");
+    t.parts.linkState = "live";
+    expect(t.bridge.state(SAT)).toBe("live");
+  });
+
+  it("R16: a link's status change reaches every follower's stateChanged; attaching again drops the old watch", () => {
+    const t = wired();
+    const told: string[] = [];
+    t.bridge.routing.add({ apply: () => undefined, reconcile: async () => undefined, gone: () => undefined, stateChanged: (id) => { told.push(id); } });
+    for (const listener of t.parts.listeners) listener(SAT);
+    expect(told).toEqual([SAT]);
+    t.bridge.attach(t.parts);
+    expect(t.parts.listeners.size).toBe(1);
   });
 
   it("satellites not loaded yet: offline (never gone), no place offered", () => {
