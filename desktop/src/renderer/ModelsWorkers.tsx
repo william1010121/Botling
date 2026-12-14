@@ -8,7 +8,8 @@ import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsVie
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
 import { workerLimitWords } from "./worker-limit-text";
-import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortOptions, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
+import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortChoices, modelEfforts, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
+import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
 import type { SettingsSection } from "./settings-pages";
@@ -62,12 +63,11 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
   const liveCodex = discovery.codex.result;
   const codexFallback = liveCodex?.status === "ready" && liveCodex.models.length ? [] : codexModels;
   const catalog = discovery[target].result;
-  const models = catalog?.status === "ready" ? catalog.models : [];
-  const supported = (id: string | null) => models.find(model => id ? model.id === id : model.isDefault)?.efforts;
+  const supported = (id: string | null) => modelEfforts(catalog, id);
   const model = route?.model ?? null;
   const effort = route?.effort ?? null;
-  const levels = supported(model);
-  const efforts = effortOptions(target).filter(level => !levels || levels.includes(level.id));
+  const efforts = effortChoices(target, supported(model));
+  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
   const save = (next: NonNullable<NonNullable<SettingsView["workerRoutes"]>[EngineId]>) =>
     void change({ key: "workerRoute", value: { coordinator: engine, route: next } });
   const routed = target !== engine || !!route?.model || route?.effort !== undefined;
@@ -85,9 +85,9 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
           const available = supported(model);
           save({ engine: target, model, effort: effort && available && !available.includes(effort) ? null : effort });
         }} />,
-      Effort: efforts.length ? <Segmented label={effortLabel} className="effort-segmented" value={effort ?? ""}
-        options={[{ id: "", label: fallback }, ...efforts]}
-        onChange={id => save({ engine: target, model, effort: efforts.find(level => level.id === id)?.id ?? null })} /> : null,
+      Effort: <Segmented label={effortLabel} className="effort-segmented" value={effort ?? ""}
+        options={[{ id: "", label: fallback }, ...efforts]} disabled={!efforts.length} title={efforts.length ? undefined : noEffort}
+        onChange={id => save({ engine: target, model, effort: efforts.find(level => level.id === id)?.id ?? null })} />,
     } : null,
   };
   return (
@@ -117,7 +117,8 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
       {engine === "codex" && <CodexTable settings={settings} change={change} discovery={liveCodex} codexModels={codexFallback} />}
       {engine === "agy" && <AgyTable client={client} settings={settings} change={change} discovery={discovery.agy.result} onNavigate={onNavigate} />}
       </WorkerColumn.Provider>
-      <p className="settings-note">Effort: higher thinks longer — better on hard problems, slower, and uses more of your limits. Only the levels this engine supports are shown.</p>
+      <p className="settings-note">Effort: higher thinks longer — better on hard problems, slower, and uses more of your limits.
+        Only the levels this engine and model support are shown; a model without an effort setting shows it greyed out.</p>
       <NewBots client={client} settings={settings} change={change} bots={bots} onOpenBot={onOpenBot} />
       <Group title="Special jobs">
         <SummaryModelRow client={client} plugins={plugins} codexModels={codexModels} modelBotId={modelBotId} onProblem={onProblem} onOptions={() => onNavigate("chat")} />
@@ -159,6 +160,7 @@ function ClaudeTable({ settings, change, discovery }: { settings: SettingsView; 
   const headName = head ? choiceLabel("claude", "model", head) : "Claude default";
   const limit = workerLimitWords(settings.effectiveLanguage);
   const compact = settings.claudeAutoCompactWindow;
+  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
   return (
     <Table label="Claude" rows={[
       { label: "Model",
@@ -167,9 +169,9 @@ function ClaudeTable({ settings, change, discovery }: { settings: SettingsView; 
         workers: <><SelectSetting label="Claude workers model" blank={`Same as head (${headName})`} options={CLAUDE_MODELS} custom={claudeCustom} value={settings.subagentModel} onChange={(value) => void change({ key: "subagentModel", value: value as SettingsView["subagentModel"] })} />
           <Hint>{settings.subagentModel ? claudeHint(settings.subagentModel) : "Pick Sonnet to make routine work cheaper and faster."}</Hint></> },
       { label: "Effort",
-        head: <><EffortControl label="Claude head effort" engine="claude" blank="Default" value={defaults.efforts.claude} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "claude", effort } })} />
+        head: <><EffortControl label="Claude head effort" engine="claude" blank="Default" levels={modelEfforts(discovery, head)} unsupported={noEffort} value={defaults.efforts.claude} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "claude", effort } })} />
           <Hint>{defaults.efforts.claude ? `${effortName(defaults.efforts.claude)} · ${defaults.efforts.claude === "low" ? "answers quickly" : "thinks carefully before answering"}` : "Claude Code’s own default"}</Hint></>,
-        workers: <><EffortControl label="Claude workers effort" engine="claude" blank="Same" value={settings.subagentEffort ?? null} onChange={(effort) => void change({ key: "subagentEffort", value: effort })} />
+        workers: <><EffortControl label="Claude workers effort" engine="claude" blank="Same" levels={modelEfforts(discovery, settings.subagentModel ?? head)} unsupported={noEffort} value={settings.subagentEffort ?? null} onChange={(effort) => void change({ key: "subagentEffort", value: effort })} />
           <Hint>{settings.subagentEffort ? effortName(settings.subagentEffort) : "Same as head · or lower for quick jobs"}</Hint></> },
     ]} footer={<>
       <div className="mw-guide">
@@ -204,6 +206,7 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
   const file = settings.codexConfigFile ?? null;
   const options = codexModels.map((model) => ({ id: model.id, label: `${model.name}${model.isDefault ? " (default)" : ""}` }));
   const fromFile = (value: string | null | undefined, none: string) => <div className="mw-readonly" aria-label="From config.toml">{value || none}</div>;
+  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
   return (
     <Table label="Codex"
       workersHead={<label className="mw-follow">Follow config.toml <input type="checkbox" role="switch" aria-label="Follow ~/.codex/config.toml" checked={following} onChange={(event) => void change({ key: "codexWorkersFollow", value: event.target.checked })} /></label>}
@@ -216,10 +219,10 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
             : <><ModelSelect label="Codex workers model" blank="Same as head" options={options} discovery={discovery} value={workers.model} onChange={(value) => void change({ key: "codexWorkers", value: { ...workers, model: value } })} />
               <Hint>Turn on Follow config.toml to use ~/.codex/config.toml instead.</Hint></> },
         { label: "Effort",
-          head: <EffortControl label="Codex head effort" engine="codex" blank="Default" value={defaults.efforts.codex} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "codex", effort } })} />,
+          head: <EffortControl label="Codex head effort" engine="codex" blank="Default" levels={modelEfforts(discovery, defaults.models.codex)} unsupported={noEffort} value={defaults.efforts.codex} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "codex", effort } })} />,
           workers: following
             ? fromFile(effortName(file?.effort), "Default")
-            : <EffortControl label="Codex workers effort" engine="codex" blank="Same" value={workers.effort === "max" ? "xhigh" : workers.effort} onChange={(effort) => void change({ key: "codexWorkers", value: { ...workers, effort } })} /> },
+            : <EffortControl label="Codex workers effort" engine="codex" blank="Same" levels={modelEfforts(discovery, workers.model ?? defaults.models.codex)} unsupported={noEffort} value={workers.effort === "max" ? "xhigh" : workers.effort} onChange={(effort) => void change({ key: "codexWorkers", value: { ...workers, effort } })} /> },
         { label: "Speed",
           head: <span className="settings-hint">Standard</span>,
           workers: following
@@ -232,6 +235,7 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
 
 function AgyTable({ client, settings, change, discovery, onNavigate }: { client: Client; settings: SettingsView; change: Change; discovery: import("../contract/model-discovery").ModelDiscovery | null; onNavigate: (section: SettingsSection) => void }) {
   const defaults = settings.engineDefaults;
+  const noEffort = botSettingsWords(settings.effectiveLanguage).noEffort;
   const [runtime, setRuntime] = useState<{ valid: boolean; message?: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -250,8 +254,8 @@ function AgyTable({ client, settings, change, discovery, onNavigate }: { client:
           workers: <><ModelSelect label="Antigravity workers model" blank="Same as head" discovery={discovery} value={settings.agyWorkerModel} onChange={(value) => void change({ key: "agyWorkerModel", value })} />
             <Hint>The list comes from the Antigravity runtime.</Hint></> },
         { label: "Effort",
-          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
-          workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
+          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" levels={modelEfforts(discovery, defaults.models.agy)} unsupported={noEffort} value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
+          workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" levels={modelEfforts(discovery, settings.agyWorkerModel ?? defaults.models.agy)} unsupported={noEffort} value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
       ]} />
       <p className="settings-note">Antigravity workers are in preview. “Same” uses the Antigravity head’s model or effort.</p>
     </div>

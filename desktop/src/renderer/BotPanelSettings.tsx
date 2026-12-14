@@ -10,7 +10,7 @@ import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
 import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
 import { BotExternalMcp } from "./BotExternalMcp";
-import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
+import { Group, Row, SelectSetting, Toggle, claudeCustom, effortChoices, modelEfforts, why } from "./settings-controls";
 import { botSettingsWords } from "./bot-settings-text";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
 
@@ -57,13 +57,23 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     const found = discovery[engine].result;
     return found?.status === "ready" ? found.models.find((model) => model.id === id)?.name : undefined;
   };
+  /** The model an effort row applies to: the head's, or the workers' own (unset: the head's). */
+  const effortModel = (engine: EngineId, workers: boolean): string | null => {
+    const head = engine === "claude" ? view.model : engine === "codex" ? view.codexModel : view.agyModel;
+    if (!workers) return head ?? null;
+    return (engine === "claude" ? view.subagentModel : engine === "codex" ? view.codexWorkers?.model : view.agyWorkerModel) ?? head ?? null;
+  };
   /** The control of one row: what it shows and the change it makes. */
   const control = (row: ChoiceRow): React.ReactNode => {
     const name = ENGINE_NAMES[row.engine];
     const label = words.controlLabel(name, words.fields[row.field]);
     const value = typeof row.value === "string" ? row.value : null;
-    const effort = (blank: string, onChange: (level: BotSettingsView["effort"]) => void) =>
-      <SelectSetting label={label} blank={blank} options={effortOptions(row.engine).map(({ id }) => ({ id, label: words.efforts[id] }))} value={value} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
+    const effort = (blank: string, onChange: (level: BotSettingsView["effort"]) => void) => {
+      // Only the levels its model takes; a model that takes none (ACP Orchestrator) keeps the row, greyed out.
+      const choices = effortChoices(row.engine, modelEfforts(discovery[row.engine].result, effortModel(row.engine, row.field === "workerEffort")));
+      return <SelectSetting label={label} blank={blank} options={choices.map(({ id }) => ({ id, label: words.efforts[id] }))} value={value}
+        disabled={!choices.length} title={choices.length ? undefined : words.noEffort} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
+    };
     // What "Same as head" is in this bot: its head's model (by the engine's own name for it) or effort.
     const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, (id) => modelName(row.engine, id), lang);
     switch (`${row.engine}.${row.field}`) {

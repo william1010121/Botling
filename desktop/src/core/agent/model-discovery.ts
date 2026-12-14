@@ -9,6 +9,7 @@ import { agySpawnArgs, isAgy15Command, isSupportedAcpServer } from './agy-worker
 import { ndjsonLines } from './ndjson';
 import { JsonRpcError, JsonRpcPeer, stdioTransport } from './jsonrpc-peer';
 import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contract/model-discovery';
+import { EFFORT_LEVELS } from '../../contract/efforts';
 
 type Obj = Record<string, any>;
 // Discovery replies are a model catalog; a line past 2 MB is not one.
@@ -27,6 +28,39 @@ export function normalizeModels(engine: ModelEngine, values: unknown, defaultId?
     const effort = engine === 'claude' ? m.supportedEffortLevels : engine === 'codex' ? (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: any) => e?.reasoningEffort) : null) : null;
     return [{ id, name: String(m.displayName ?? m.name ?? id).slice(0, 200), isDefault: m.isDefault === true || id === defaultId || (engine === 'claude' && id === 'default'), efforts: Array.isArray(effort) ? effort.filter((e: unknown): e is string => typeof e === 'string').slice(0, 10) : null }];
   }).slice(0, 200);
+}
+const EFFORT_VALUES = new Set<string>(EFFORT_LEVELS);
+/** The effort levels in one ACP `configOptions` list: [] when it has no `thought_level` (the model takes none). */
+function acpEfforts(options: unknown): string[] | null {
+  if (!Array.isArray(options)) return null;
+  const level = options.find((o: Obj) => o?.id === 'thought_level' || o?.id === 'thinking_level');
+  if (!level) return [];
+  if (!Array.isArray(level.options)) return null;
+  return level.options.map((o: Obj) => o?.value).filter((v: unknown): v is string => typeof v === 'string' && EFFORT_VALUES.has(v)).slice(0, 10);
+}
+/**
+ * ACP 1.5 lists `thought_level` only for the session's current model, and Orchestrator models have none (so an
+ * effort sent to them is skipped). In this disposable session, select each model of the `model` option and keep the
+ * levels its reply lists; an advertised id belongs to the longest option it starts with ("gemini-4-neon-high" →
+ * "gemini-4-neon"). A refused or missing reply ends the probe and leaves the rest unknown (null).
+ */
+async function agyModelEfforts(rpc: JsonRpcPeer, sessionId: unknown, configOptions: unknown, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {
+  const choices = Array.isArray(configOptions) ? configOptions.find((o: Obj) => o?.id === 'model')?.options : null;
+  if (typeof sessionId !== 'string' || !Array.isArray(choices)) return models;
+  const bases = choices.map((o: Obj) => o?.value).filter(validId).slice(0, 50);
+  const levels = new Map<string, string[]>();
+  for (const base of bases) {
+    try {
+      const reply = await rpc.request<Obj | undefined>('session/set_config_option', { sessionId, configId: 'model', value: base }, { timeoutMs: 5_000 });
+      const efforts = acpEfforts(reply?.configOptions);
+      if (efforts) levels.set(base, efforts);
+    } catch { break; }
+  }
+  const baseOf = (id: string) => bases.filter(base => id === base || id.startsWith(`${base}-`)).sort((a, b) => b.length - a.length)[0];
+  return models.map(model => {
+    const base = baseOf(model.id);
+    return base !== undefined && levels.has(base) ? { ...model, efforts: levels.get(base)! } : model;
+  });
 }
 export interface DiscoveryCommand { file: string; prefixArgs?: string[]; env?: Record<string, string | undefined>; cwd?: string }
 /** No user/turn/prompt/authenticate requests. Close the process tree even on timeout or malformed output. */
@@ -101,6 +135,7 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
         });
         const models: DiscoveredModel[] = [];
         const cursors = new Set<string>();
+        let acp15 = false;
         const run = async () => {
           const init = await rpc.request<Obj | undefined>('initialize', engine === 'codex' ? { clientInfo: { name: 'botling_models', version: '2' } } : { protocolVersion: 1, clientInfo: { name: 'Botling', version: '2' }, clientCapabilities: {} });
           let page = 0;
@@ -112,14 +147,17 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
             if (!account?.account && account?.requiresOpenaiAuth === true) return fail('signed-out', 'Codex requires sign-in. Sign in through Codex, then retry.');
             method = 'model/list'; params = { limit: 100, includeHidden: false };
           } else {
-            if (init?.protocolVersion !== 1 || isSupportedAcpServer(init?.agentInfo) === null) return fail('unsupported', 'The ACP runtime did not confirm its supported version.');
+            const version = init?.protocolVersion === 1 ? isSupportedAcpServer(init?.agentInfo) : null;
+            if (version === null) return fail('unsupported', 'The ACP runtime did not confirm its supported version.');
+            acp15 = version === '1.5';
             method = 'session/new'; params = { cwd: scratch, mcpServers: [], _meta: { disableBuiltInTools: true, antigravity: { enabledTools: [] } } };
           }
           for (;;) {
             const result = await rpc.request<Obj | undefined>(method, params);
             const values = engine === 'codex' ? result?.data : result?.models?.availableModels;
             if (!Array.isArray(values)) return fail('unsupported', 'This runtime does not expose a model list. Keep the default or saved choice.');
-            models.push(...normalizeModels(engine, values, result?.models?.currentModelId));
+            const listed = normalizeModels(engine, values, result?.models?.currentModelId);
+            models.push(...(acp15 ? await agyModelEfforts(rpc, result?.sessionId, result?.configOptions, listed) : listed));
             const cursor = engine === 'codex' ? result?.nextCursor : null;
             if (!cursor) return ready([...new Map(models.map(m => [m.id, m])).values()].slice(0, 200));
             if (typeof cursor !== 'string' || cursors.has(cursor) || ++page > 10) return fail('error', 'The model catalog returned invalid pagination.');

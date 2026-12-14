@@ -412,7 +412,50 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
     expect(res.status).toBe("ready");
     expect(res.models.map((m) => m.id)).toEqual(["gemini-4-neon-high", "gemini-pro-orchestrator-neon"]);
+    // No `model` option to try: each model's effort stays unknown (the engine's levels are offered).
+    expect(res.models.map((m) => m.efforts)).toEqual([null, null]);
     const reqs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(reqs[1].params._meta.disableBuiltInTools).toBe(true);
+  });
+
+  it("reads each model's effort levels (none on Orchestrator) by selecting it in the disposable discovery session", async () => {
+    const dir = temp("agy-15-efforts-");
+    const script = join(dir, "fake-15.cjs");
+    const log = join(dir, "reqs.jsonl");
+    // As ACP 1.5.28 answers: the reply to set_config_option(model) carries that model's configOptions; the
+    // id "gemini-4-neon-high" belongs to the "gemini-4-neon" option; the last one is refused.
+    writeFileSync(script, `
+const fs = require("fs");
+const levels = { "gemini-4-neon": ["low", "medium", "high", "xhigh", "bogus"], "gemini-4-carbon": ["low", "medium", "high"], "gemini-pro-orchestrator-neon": null };
+const options = (model) => [{ id: "model", currentValue: model, options: Object.keys(levels).concat("refused").map((value) => ({ value })) }]
+  .concat(levels[model] ? [{ id: "thought_level", currentValue: "high", options: levels[model].map((value) => ({ value })) }] : [])
+  .concat([{ id: "mode", currentValue: "default" }]);
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } });
+  if (m.method === "session/new") send({ sessionId: "s", configOptions: options("gemini-4-neon"), models: { currentModelId: "gemini-4-neon-high", availableModels: [
+    { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" }, { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+    { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }, { modelId: "refused-high", name: "Refused" }] } });
+  if (m.method === "session/set_config_option") {
+    if (m.params.value === "refused") console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "no" } }));
+    else send({ configOptions: options(m.params.value) });
+  }
+});
+`);
+    const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
+    expect(res.status).toBe("ready");
+    expect(res.models.map((m) => [m.id, m.efforts])).toEqual([
+      ["gemini-4-neon-high", ["low", "medium", "high", "xhigh"]],
+      ["gemini-4-carbon-low", ["low", "medium", "high"]],
+      ["gemini-pro-orchestrator-neon", []],
+      ["refused-high", null],
+    ]);
+    const reqs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(reqs.slice(2).map((r) => [r.method, r.params.sessionId, r.params.configId, r.params.value])).toEqual(
+      ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon", "refused"].map((value) => ["session/set_config_option", "s", "model", value]));
+    // Discovery never prompts, authenticates or changes the approval mode.
+    expect(reqs.some((r) => /prompt|authenticate/.test(r.method) || r.params?.configId === "mode")).toBe(false);
   });
 });

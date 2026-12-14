@@ -50,7 +50,7 @@ function track<T>(answer: Promise<T>): Promise<T> {
 }
 
 function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: BotSettingsView, extra: Partial<SettingsView> = {},
-  codex = { cached: MODELS, live: MODELS }) {
+  codex = { cached: MODELS, live: MODELS }, agy: readonly { id: string; name: string; isDefault: boolean; efforts: string[] | null }[] = MODELS) {
   let settings = raw;
   let bot = botView;
   return {
@@ -59,7 +59,7 @@ function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: Bot
       if (cmd.type === "engine.models") {
         const models = cmd.engine === "claude"
           ? ["haiku", "sonnet", "opus"].map(id => ({ id, name: id, isDefault: false, efforts: null }))
-          : cmd.engine === "codex" ? codex.live : MODELS;
+          : cmd.engine === "codex" ? codex.live : cmd.engine === "agy" ? agy : MODELS;
         return { status: "ready", models, source: cmd.engine, message: "Runtime catalog" };
       }
       if (cmd.type === "codex.models") return { models: codex.cached };
@@ -538,7 +538,7 @@ describe("Settings' model, effort and permission choices", () => {
 
   it("a bot's Antigravity workers' model and effort (Preview)", async () => {
     const sent: any[] = [];
-    const bot = { id: "main", name: "Main bot", heads: ["agy"], phase: "asleep" } as unknown as BotView;
+    const bot = { id: "main", name: "Main bot", heads: ["agy"], phase: "asleep" } as BotView;
     const view: BotSettingsView = { botId: "main", engines: ["agy"], model: null, effort: null, subagentModel: null, codexModel: null, agyModel: null };
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({ agyWorkerEffortDefault: "high" }, sent, view), bot }));
     try {
@@ -553,6 +553,58 @@ describe("Settings' model, effort and permission choices", () => {
       expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", agyWorkerModel: "gpt-6-sol" });
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Antigravity: use app defaults"]')!.click());
       expect(sent.at(-1)).toMatchObject({ type: "bot.configure", botId: "main", agyModel: null, agyWorkerModel: null, agyWorkerEffort: "high", efforts: { agy: null } });
+    } finally { await done(); }
+  });
+
+  // ACP 1.5 reports each model's thought_level levels; Orchestrator models have none (the protocol skips an effort sent to them).
+  const AGY_MODELS = [
+    { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", isDefault: true, efforts: ["low", "medium", "high", "xhigh"] },
+    { id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)", isDefault: false, efforts: ["low", "medium", "high"] },
+    { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", isDefault: false, efforts: [] },
+  ];
+  const NO_EFFORT = "This model has no effort setting; the engine ignores it.";
+
+  it("a bot's Antigravity effort follows its model: only that model's levels, greyed out with the reason on Orchestrator", async () => {
+    const sent: any[] = [];
+    const bot = { id: "main", name: "Main bot", heads: ["agy"], phase: "asleep" } as BotView;
+    const view: BotSettingsView = { botId: "main", engines: ["agy"], model: null, effort: null, subagentModel: null, codexModel: null, agyModel: "gemini-pro-orchestrator-neon", agyWorkerModel: "gemini-4-carbon-high" };
+    const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view, {}, undefined, AGY_MODELS), bot }));
+    try {
+      const head = select(host, "Antigravity effort");
+      expect(head.disabled).toBe(true);
+      expect(head.title).toBe(NO_EFFORT);
+      const workers = select(host, "Antigravity workers' effort");
+      expect(workers.disabled).toBe(false);
+      expect(workers.title).toBe("");
+      expect(options(workers)).toEqual(["", "low", "medium", "high"]);
+      // Back on a model that takes effort, the head's control is live again with that model's levels.
+      await choose(select(host, "Antigravity model"), "gemini-4-neon-high");
+      expect(select(host, "Antigravity effort").disabled).toBe(false);
+      expect(options(select(host, "Antigravity effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
+    } finally { await done(); }
+  });
+
+  it("Models & workers: an Antigravity Orchestrator model greys out the head, workers and routed worker effort, with the reason", async () => {
+    const sent: any[] = [];
+    const bot = { id: "11111111-1111-4111-8111-111111111111", heads: ["agy"] } as BotView;
+    const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent, undefined, {}, undefined, AGY_MODELS), settings: null, bot, plugins: null, initialSection: "models", onClose() {} }));
+    try {
+      await tab(host, "Antigravity");
+      expect(radios(host, "Antigravity head effort").every((radio) => !radio.disabled)).toBe(true);
+      await choose(select(host, "Antigravity head model"), "gemini-pro-orchestrator-neon");
+      for (const label of ["Antigravity head effort", "Antigravity workers effort"]) {
+        expect(radios(host, label).every((radio) => radio.disabled)).toBe(true);
+        expect(host.querySelector(`[role="radiogroup"][aria-label="${label}"]`)!.getAttribute("title")).toBe(NO_EFFORT);
+      }
+      // The workers' own model decides theirs: Carbon takes low–high.
+      await choose(select(host, "Antigravity workers model"), "gemini-4-carbon-high");
+      expect(radios(host, "Antigravity workers effort").map((radio) => [radio.textContent, radio.disabled])).toEqual([["Same", false], ["Low", false], ["Medium", false], ["High", false]]);
+      // A worker route to an Orchestrator model keeps its effort control, disabled (it used to vanish without a word).
+      await tab(host, "Claude");
+      await choose(select(host, "Worker provider"), "agy");
+      await choose(select(host, "Worker model"), "gemini-pro-orchestrator-neon");
+      expect(radios(host, "Worker effort").every((radio) => radio.disabled)).toBe(true);
+      expect(host.querySelector('[role="radiogroup"][aria-label="Worker effort"]')!.getAttribute("title")).toBe(NO_EFFORT);
     } finally { await done(); }
   });
 

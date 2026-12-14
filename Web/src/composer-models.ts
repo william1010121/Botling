@@ -14,16 +14,25 @@ export function modelHint(id:string|null,name:string):string {
  return '';
 }
 const order = ['low','medium','high','xhigh','max'];
+/** The levels the engine reports for the bot's model of that engine (null: not reported; []: it takes none). */
+function reportedEfforts(settings: ModelPreferences, catalogs: Partial<Record<ModelEngine,ModelCatalog>>, engine: ModelEngine): string[]|null {
+ const catalog=catalogs[engine];
+ const model=catalog?.status==='ready' ? catalog.models.find(m=>settings[fields[engine]] ? m.id===settings[fields[engine]] : m.isDefault) : undefined;
+ return model?.efforts ?? null;
+}
 /** Effort is shared: offer the intersection, never guess absent model capabilities. */
 export function supportedEfforts(settings: ModelPreferences, catalogs: Partial<Record<ModelEngine,ModelCatalog>>): (string|null)[] {
  const supported = settings.engines.map(engine=>{
-  if(engine==='agy') return ['low','medium','high'];
-  const catalog=catalogs[engine];
-  const model=catalog?.status==='ready' ? catalog.models.find(m=>settings[fields[engine]] ? m.id===settings[fields[engine]] : m.isDefault) : undefined;
-  const levels=model?.efforts ?? [];
-  return engine==='codex' && levels.includes('xhigh') ? [...levels,'max'] : levels;
+  const levels=reportedEfforts(settings,catalogs,engine);
+  // Antigravity reports levels per model over ACP 1.5 (none for Orchestrator); older runtimes report none: low–high.
+  if(engine==='agy') return levels ?? ['low','medium','high'];
+  return engine==='codex' && levels?.includes('xhigh') ? [...levels,'max'] : levels ?? [];
  });
  return [null,...order.filter(level=>supported.length>0 && supported.every(levels=>levels.includes(level)))];
+}
+/** A model of the bot that its engine says takes no effort at all (ACP Orchestrator): the slider says why it is off. */
+export function effortIgnored(settings: ModelPreferences, catalogs: Partial<Record<ModelEngine,ModelCatalog>>): boolean {
+ return settings.engines.some(engine=>reportedEfforts(settings,catalogs,engine)?.length===0);
 }
 export class ComposerModels {
  private panel: HTMLElement|null=null;
@@ -148,11 +157,13 @@ export class ComposerModels {
    const separator=document.createElement('span');separator.className='effort-separator';separator.textContent='·';separator.setAttribute('aria-hidden','true');
    const output=document.createElement('span');output.className='effort-value';
    const current=labels[settings.effort??'default']??settings.effort;
-   const unavailable=settings.engines.includes('agy') && ['xhigh','max'].includes(settings.effort??'') ? 'unsupported' : 'not reported';
+   const ignored=effortIgnored(settings,this.catalogs);
+   const unavailable=ignored ? 'this model has no effort setting' : settings.engines.includes('agy') && ['xhigh','max'].includes(settings.effort??'') ? 'unsupported' : 'not reported';
    output.textContent=selected<0?`${current} · ${unavailable}`:current;
    const track=document.createElement('div');track.className='effort-track';track.style.setProperty('--n',String(levels.length));
    const slider=document.createElement('input');slider.id='composer-effort';slider.type='range';slider.min='0';slider.max=String(levels.length-1);slider.step='1';slider.value=String(Math.max(0,selected));slider.dataset.focus='effort';
    slider.disabled=busy||this.loading||levels.length<2;slider.setAttribute('aria-label','Reasoning effort, shared by this bot');
+   if(ignored && levels.length<2) track.title=section.title='This model has no effort setting; the engine ignores it.';
    let touched=false;
    const reflect=()=>{const index=Math.max(0,Math.min(levels.length-1,Math.round(Number(slider.value))));slider.value=String(index);const label=labels[levels[index]??'default'];output.textContent=label;slider.setAttribute('aria-valuetext',label);track.style.setProperty('--i',String(index));track.toggleAttribute('data-unset',selected<0 && !touched);track.querySelectorAll('.effort-stops span').forEach((el,i)=>el.classList.toggle('on',i===index && !track.hasAttribute('data-unset')));};
    slider.oninput=()=>{touched=true;reflect();};
@@ -164,7 +175,7 @@ export class ComposerModels {
    const dots=document.createElement('div');dots.className='effort-stops';dots.setAttribute('aria-hidden','true');
    dots.append(document.createElement('b'));levels.forEach((level,i)=>{const stop=document.createElement('span');stop.textContent=stops[level??'default']??String(level);stop.className=i===selected?'on':'';dots.append(stop);});
    heading.append(caption,separator,output,scope);
-   track.append(slider,dots);section.append(heading,track);reflect();if(selected<0){output.textContent=this.loading?current:`${current} · ${unavailable}`;slider.setAttribute('aria-valuetext',output.textContent);}
+   track.append(slider,dots);section.append(heading,track);reflect();if(selected<0 || (ignored && levels.length<2)){output.textContent=this.loading?current:`${current} · ${unavailable}`;slider.setAttribute('aria-valuetext',output.textContent);}
    if(selected<0 && !this.loading) section.append(button('Use default',()=>void this.save({effort:null}),'default-effort'));
    panel.append(section);
    const measure=()=>{const width=track.getBoundingClientRect().width;if(width>0)track.style.setProperty('--seg',`${width/levels.length}px`);};
