@@ -67,6 +67,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin",
       "externalMcp.view": "admin", "externalMcp.setBot": "admin", "subbot.discuss": "manage", "workflow.start": "machine", "workflow.control": "machine",
       "tabs.list": "read", "tabs.bind": "manage",
+      "peer.worker.start": "peer", "peer.worker.send": "peer", "peer.worker.cancel": "peer", "peer.worker.status": "peer", "peer.worker.approve": "peer",
+      "peer.content.read": "peer",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();

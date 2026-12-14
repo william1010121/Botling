@@ -6,7 +6,7 @@ import type { z } from "zod";
 import { describeIssues } from "../contract";
 import { MESSAGES, RES_PART_CHARS, RES_PARTS_MAX, type Message, type MessageOf } from "./messages";
 import { M3_MESSAGES, WIRE_MESSAGES, type WireMessage } from "./messages-m3";
-import { knownType, roleRefusal, type Sender, type SessionKind } from "./roles";
+import { knownType, peerRefusal, roleRefusal, type Sender, type SessionKind } from "./roles";
 
 /** The most a frame's plaintext may be (§5.2, §20). */
 export const FRAME_LIMIT = 256 * 1024;
@@ -38,6 +38,8 @@ function check(value: unknown, sender: Sender, session: SessionKind, registry: R
   if (t === "cmd" && sender === "fe" && (value as { scope?: unknown }).scope !== undefined) return refuse("role", "a front end does not state a command's scope");
   const parsed = (WIRE_MESSAGES as Record<string, z.ZodType>)[t]!.safeParse(value);
   if (!parsed.success) return refuse("malformed", `${t}: ${describeIssues(parsed.error)}`);
+  const peer = peerRefusal(parsed.data as WireMessage, session);
+  if (peer) return refuse("role", peer);
   return { ok: true, message: parsed.data as WireMessage };
 }
 

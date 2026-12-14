@@ -18,6 +18,8 @@ describe("protocol M2: scopes", () => {
       if (route === "app") expect(scope, type).toBe("machine");
       if (route === "read") expect(["read", "admin", "machine"], type).toContain(scope);
       if (route === "intent") expect(["reply", "approve", "manage", "server"], type).toContain(scope);
+      // Peer commands (design P): only a peer link asks them, as a req, never through a slot.
+      expect(route === "peer", type).toBe(scope === "peer");
     }
   });
 
