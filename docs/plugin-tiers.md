@@ -27,7 +27,7 @@ Actively maintained, refined, and evolved alongside the Botling core.
 ### Cross-machine surface (Tier 1, remote server only)
 | Surface | Scope |
 |---|---|
-| SSH-managed remote `botlingd` | The desktop app installs the same-version `botlingd` on a machine the user owns over SSH, runs it there as a service, and reaches its Unix socket through an SSH forward (user decision 2026-12-01: real cross-machine use with no Tailscale). Design: `docs/remote-server-ssh.md`. Only this surface moves back to Tier 1; the stacks below stay out. |
+| SSH-managed remote `botlingd` | The Mac's `botlingd` (the primary) installs the same-version `botlingd` on Linux machines the user owns over SSH, runs it there as a service, and starts workers on them through `app_handoff` `host` (user decisions 2026-12-01: real cross-machine use with no Tailscale; 2026-12-15: design P, satellites run workers only). Design: `docs/remote-server-ssh.md`. Only this surface moves back to Tier 1; the stacks below stay out. |
 
 ## Tier 2 — Maintenance-Frozen (10 built-in plugins)
 

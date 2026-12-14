@@ -139,6 +139,7 @@ export const shell = {
   "shell.botSettings.noModels": "No models returned",
   "shell.botSettings.modelSource": "From {source}",
   "shell.botSettings.checkedOnUse": "Access checked when used.",
+  "shell.botSettings.noEffort": "This model has no effort setting; the engine ignores it.",
   "shell.botSettings.missing": "Saved ID is not in the current list; kept unchanged.",
   "shell.botSettings.claudeCatalog": "Uses Claude’s catalog; whether workers can use a model is not reported separately.",
   // skills-text.ts
