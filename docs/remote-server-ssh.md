@@ -136,13 +136,23 @@ plus, by kind:
   control socket taken, disables multiplexing and connects on its own (a new TCP connection per exec, the T3 #11287
   failure below); with `ControlMaster=no` and a dead master, ssh falls back to a direct connection, which
   `ProxyCommand=false` turns into an immediate failure (the mux client runs before any proxy command)
-  **(unverified: R03 checks both against the real OpenSSH on a spike host)**.
+  (verified by R03 on OpenSSH 10.0p2: with the master killed an exec exits non-zero, and sshd logs one login and one TCP
+  connection in all, the master's; `ProxyCommand=false` on the command line also disables a `ProxyJump` from the config).
 - `ClearAllForwardings=yes` drops any `LocalForward`, `RemoteForward` or `DynamicForward` the user's config has for that
   host, so the master never opens a path from the satellite back to the Mac; the app never uses `-R`. The app's own
-  `-O forward` requests go through the control socket after start-up and are not affected **(unverified: R03 checks)**.
+  `-O forward` requests go through the control socket after start-up and are not affected (verified by R03).
+  **Exception (R03):** `ClearAllForwardings=yes` also clears a `-L` given on the same command line, so
+  `-O forward` / `-O cancel` run with `-F /dev/null` (no user or system config is read, so none of its forwardings can
+  ride along to the master) and without `ClearAllForwardings`; every other fixed option stays. The master, each exec,
+  `-O check|exit` and `-G` keep `ClearAllForwardings=yes`.
   `StreamLocalBindMask=0177` makes the forwarded socket 0600 (the default, spike finding 8, now explicit);
   `StreamLocalBindUnlink=yes` lets a relink replace a socket file a killed master left behind. `UpdateHostKeys=no`: the
   app never writes the user's `known_hosts`.
+- ssh expands `%` tokens, `${VAR}` and a leading `~` in `-S` and in a forward's local socket path, so a data folder
+  holding `%` or `$` (or a relative one) is refused before any ssh starts.
+- "Confirmed gone" (CS-15) is both halves: the old master's process group has exited **and** nothing answers `-O check`
+  on the control socket. A master that left its group (`ForkAfterAuthentication yes` in the user's config daemonizes it)
+  is told `-O exit` until it stops answering; until then the transport refuses a new master.
 
 - The host list and every resolved option come from the user's `~/.ssh/config` through `ssh -G <alias>` (handles
   `Include`, `Match`, `ProxyJump`, `IdentityAgent`). The app's own lister only enumerates `Host` aliases.

@@ -10,6 +10,8 @@
 // - `server` (M5-01, the call-in commands): only a valid server origin may send it, never a device or the local window.
 // - `peer` (design P): what a primary asks a satellite. Only a peer session may send it (roles.ts `peerRefusal`), a peer
 //   session sends nothing else, and no plugin may be granted one (`CommandTypeEnum` leaves them out).
+// - `satellites.*` (design P, R04) are `admin`, and no plugin may be granted or send one either (`CommandTypeEnum` leaves
+//   them out; `grantAllows` refuses them): only the user in this window adds satellites and their allowed folders.
 //
 // `Record<CommandType, …>` makes a new contract command a type error here until it is classified (as M1's
 // COMMAND_ROUTES). The owner enforces the scope; the accepting server checks too (§11.7).

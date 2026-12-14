@@ -246,8 +246,9 @@ export class SatelliteRegistry {
     for (const folder of requested) {
       const checked = SatelliteFolderRequest.safeParse(folder);
       if (!checked.success) throw new SatelliteRegistryError("invalid", FOLDER_KEY.test(String(folder?.label)) ? BAD_FOLDER_ID : BAD_LABEL);
-      if (Buffer.byteLength(checked.data.path) > MAX_PATH_BYTES || !posix.isAbsolute(checked.data.path)) {
-        throw new SatelliteRegistryError("invalid", `The folder "${checked.data.label}" needs an absolute path on the satellite.`);
+      // Checked before anything runs on the satellite: the path goes to its `realpath` over SSH (no control characters).
+      if (Buffer.byteLength(checked.data.path) > MAX_PATH_BYTES || !posix.isAbsolute(checked.data.path) || /[\u0000-\u001f\u007f]/.test(checked.data.path)) {
+        throw new SatelliteRegistryError("invalid", `The folder "${checked.data.label}" needs an absolute path on the satellite, without control characters.`);
       }
     }
     const before = fromRow(this.liveRow(this.host.reader(), id));

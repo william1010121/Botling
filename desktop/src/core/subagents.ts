@@ -14,6 +14,7 @@ import { addSample, readTotals, type RequestEvent, type SpeedTotals } from "./to
 import type { Launch } from "./agent/stream";
 import { characterPrefix } from "./briefing";
 import { isWorkerType } from "./agent/workers";
+import { isEngine } from "./heads";
 import { fromSwiftDate, toSwiftDate, type StepRecord } from "./store/records";
 import type { SubagentLine } from "./store/subagent-store";
 
@@ -483,7 +484,7 @@ export class SubagentBook {
     const runtime = record.runtime;
     if (!runtime || typeof runtime !== "object" || !Object.hasOwn(runtime, "engine") || !("engine" in runtime)) return {};
     const engine = runtime.engine;
-    if (engine !== "claude" && engine !== "codex" && engine !== "agy") return {};
+    if (!isEngine(engine)) return {};
     const evidence = this.reportedModels.get(record);
     const model = evidence?.engine === engine && evidence.model === record.model ? evidence.model.trim() : "";
     return { workerEngine: engine, ...(model && model.length <= 200 ? { workerModel: model } : {}) };

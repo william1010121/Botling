@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { applySetting, readSettings, satellitesSwitchOn, settingsView } from "../../src/core/settings";
-import { Command } from "../../src/contract";
+import { Command, CommandTypeEnum, SATELLITE_COMMAND_TYPES } from "../../src/contract";
 import type { Message, MessageOf, Slot } from "../../src/protocol";
 import { commandScope } from "../../src/protocol/scopes";
 import { Botlingd } from "../../src/server/botlingd";
@@ -208,6 +208,11 @@ describe("satellite registry (R04)", () => {
     // The asked path must be absolute before anything runs on the satellite.
     fake.asked.length = 0;
     expect(await refusal(registry.setFolders(box.id, [{ label: "rel", path: "work/api" }]))).toBe("invalid");
+    // Review R04: a control character (a newline into the satellite's `realpath` over SSH) is refused before it is asked.
+    for (const path of ["/srv/a\nb", "/srv/a\u0000b", "/srv/a\rb", "/srv/a\u007fb", "/srv/a\u001bb"]) {
+      fake.real.set(path, "/srv/a");
+      expect(await refusal(registry.setFolders(box.id, [{ label: "ctl", path }])), JSON.stringify(path)).toBe("invalid");
+    }
     expect(fake.asked).toEqual([]);
     // What the satellite answers is checked too.
     for (const [answer, why] of [["work/api", "relative"], ["/", "the whole disk"], ["/srv/../etc", "not normalized"], ["/srv/a/", "trailing /"], ["/srv/a\nb", "control"], ["", "empty"]] as const) {
@@ -416,6 +421,12 @@ describe("the experimental switch (settings.json experimentalSatellites)", () =>
     expect(Command.safeParse({ type: "satellites.wake", satelliteId: "s1" }).success).toBe(false);
     expect(COMMAND_ROUTES["satellites.wake"]).toMatchObject({ kind: "legacy", replay: "reserveSlot", risk: "none" });
     expect(COMMAND_ROUTES["satellites.list"].kind).toBe("read");
+    // Review R04 (manager decision): no plugin may be granted a satellite command, as no plugin may a peer command.
+    expect(SATELLITE_COMMAND_TYPES.length).toBe(5);
+    for (const type of SATELLITE_COMMAND_TYPES) expect(CommandTypeEnum.safeParse(type).success, type).toBe(false);
+    const grant = { type: "plugin.grant", plugin: "botling.note", codeHash: "sha256:abc", tier: "write", reads: [], requests: ["chat.send"] };
+    expect(Command.safeParse(grant).success).toBe(true);
+    for (const type of SATELLITE_COMMAND_TYPES) expect(Command.safeParse({ ...grant, requests: ["chat.send", type] }).success, type).toBe(false);
     for (const type of ["satellites.add", "satellites.rename", "satellites.setFolders", "satellites.remove"] as const) {
       expect(COMMAND_ROUTES[type], type).toMatchObject({ kind: "legacy", replay: "reserveSlot" });
     }
