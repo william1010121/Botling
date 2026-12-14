@@ -12,6 +12,7 @@ import {
   HTML_TITLE_LIMIT, HtmlRenderRef, offlineDocument, offlinePolicy,
 } from "../../contract/html-render";
 import { chartKit, htmlFile, inlineStyle, type HtmlWorkspace } from "./html-file";
+import { typesetMath } from "./html-math";
 import { stateFile } from "../state-file";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
@@ -86,6 +87,8 @@ body{margin:0;display:flow-root;font:14.5px var(--font);color:var(--fg)}
 figure{margin-inline:0}
 svg,img,canvas{max-width:100%}
 svg text{font-variant-numeric:tabular-nums}
+/* TeX is typeset to native MathML (html-math.ts), a little larger like the chat's formulas. */
+math{font-size:1.08em}
 pre,code,kbd,samp{font-family:var(--mono)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .bt-title{margin:0;font-size:16px;font-weight:650;line-height:1.35}
@@ -185,6 +188,8 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
     node.attrs = [];
     inlineStyle(node, css);
   });
+  // After the author markup is checked: KaTeX's own MathML is trusted (trust: false) and is not sanitized again.
+  typesetMath(document);
   const root = document.childNodes.find(defaultTreeAdapter.isElementNode)!;
   const [head, body] = root.childNodes.filter(defaultTreeAdapter.isElementNode);
   // Inline classic scripts lose defer. Run them after the rest of the DOM in their original order.

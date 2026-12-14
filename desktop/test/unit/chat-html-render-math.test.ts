@@ -62,3 +62,10 @@ it("shows TeX KaTeX rejects as its source, and keeps the stored card offline", (
       : (node.childNodes as typeof node[] | undefined)?.map(find).find(Boolean);
   expect(find(tree)).toBe("http://www.w3.org/1998/Math/MathML");
 });
+
+it("draws KaTeX's font variants with Unicode math letters, which Chromium's MathML Core keeps", () => {
+  const out = body(String.raw`<p>$\mathcal{F}(X)$ $\mathbb{R}^{15}$ $\mathbf{x}_2$ $\boldsymbol{\mu}$ $\mathfrak{g}$ $\mathbb{1}$ $\operatorname{polar}$</p>`);
+  for (const char of ["ℱ", "ℝ", "𝐱", "𝝁", "𝔤", "𝟙"]) expect(out).toContain(char);
+  expect(out.match(/mathvariant="([^"]*)"/g)?.every(attr => attr === 'mathvariant="normal"')).toBe(true);
+  expect(out).toContain(">polar<");
+});
