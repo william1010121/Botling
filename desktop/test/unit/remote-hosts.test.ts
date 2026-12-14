@@ -132,7 +132,7 @@ describe("remote v1 across two hosts", () => {
     expect(settled.ok ? (settled.result as ActionReceipt).state : (settled as { error: { code: string } }).error.code).toMatch(/^(pending|unconfirmed)$/);
     // Offline: an action is not sent at all.
     await until(() => conn.connState === "live", { timeout: 10_000, what: "live again" });
-    host.daemon.release();
+    host.daemon.deliver();
     const checked = await conn.call<ActionReceipt>("receipt", { key: "drop-key-001" });
     expect(checked).toMatchObject({ ok: true, result: { state: "done" } });
     expect(host.daemon.actions).toHaveLength(1);

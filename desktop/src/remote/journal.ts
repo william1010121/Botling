@@ -1,9 +1,14 @@
 // Remote v1 (docs/remote-v1.md): the host agent's record of device actions, so each action happens at most once.
 // A device names every action with its own random key (one per tap, kept while it waits); a key seen before gets the
-// first outcome back, never a second dispatch. Decisions (a choice, a question group) are also locked per line: once one
-// key answered a line, every other key gets `already_answered`. The record is kept in journal.json (0600) so a restarted
-// agent still knows what it did; an action it began but never heard back about stays `pending`, with the botlingd slot
-// it went out on, and is never sent again by the agent (botlingd's outbox delivers that slot once).
+// first outcome back, never a second dispatch, and a refusal is recorded too (a key has one outcome forever). Decisions
+// (a choice, a question group) are also locked per line: once one key answered a line, every other key gets
+// `already_answered`. The record is kept in journal.json (0600) so a restarted agent still knows what it did.
+//
+// An action is written here (`begin`, with its print, see action.ts) before it goes to botlingd's durable outbox, and its
+// outbox slot is written the moment the outbox holds it, before botlingd can answer. A restarted agent ties every
+// pending entry to its slot again before it reconnects (`RemoteGateway.reconcile`): by slot, else by print; an entry whose
+// action never reached the outbox is failed (it was never sent), and an outcome the outbox kept is applied. The agent never
+// sends an action again (botlingd's outbox delivers each slot once) and never unlocks a line by a timeout.
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ActionReceipt, RemoteError } from "./wire";
@@ -19,8 +24,15 @@ export interface JournalEntry {
   /** For decisions: the line answered. */
   messageId?: string;
   state: "pending" | "done" | "failed";
-  /** The botlingd slot it went out on (`slotKey`), once it did. */
+  /** What went out (`actionPrint`), for actions that went to botlingd. */
+  print?: string;
+  /** The botlingd slot it went out on (`slotKey`), once the outbox held it. */
   slot?: string;
+  /**
+   * Its slot is no longer in the outbox and no outcome was kept (the outbox storage was lost): what happened is not known.
+   * The receipt stays `pending` (never "not sent"), but the entry no longer locks its line: the line's own state decides.
+   */
+  orphan?: true;
   replyId?: string;
   error?: RemoteError;
   at: number;
@@ -43,7 +55,7 @@ export class Journal {
   /** The key (other than `except`) that already answered or is answering this line. */
   decisionOf(botId: string, messageId: string, exceptK: string): JournalEntry | null {
     for (const entry of this.entries.values()) {
-      if (entry.k !== exceptK && entry.botId === botId && entry.messageId === messageId && entry.state !== "failed") return entry;
+      if (entry.k !== exceptK && entry.botId === botId && entry.messageId === messageId && entry.state !== "failed" && !entry.orphan) return entry;
     }
     return null;
   }
@@ -55,16 +67,47 @@ export class Journal {
     return record;
   }
 
-  update(k: string, change: Partial<Pick<JournalEntry, "state" | "slot" | "replyId" | "error">>): void {
+  /** A refused action (nothing went to botlingd): the key keeps this outcome. */
+  refuse(entry: Omit<JournalEntry, "state" | "at" | "error">, error: RemoteError): JournalEntry {
+    const record: JournalEntry = { ...entry, state: "failed", error, at: this.now() };
+    this.entries.set(record.k, record);
+    this.save();
+    return record;
+  }
+
+  update(k: string, change: Partial<Pick<JournalEntry, "state" | "slot" | "replyId" | "error" | "orphan">>): void {
     const entry = this.entries.get(k);
     if (!entry) return;
     Object.assign(entry, change);
     this.save();
   }
 
+  /** Settles a pending entry once (a later outcome for the same entry changes nothing). */
+  settle(k: string, outcome: { state: "done"; replyId?: string } | { state: "failed"; error: RemoteError }): boolean {
+    const entry = this.entries.get(k);
+    if (!entry || entry.state !== "pending") return false;
+    const { orphan: _orphan, ...rest } = entry;
+    const next: JournalEntry = outcome.state === "done"
+      ? { ...rest, state: "done", ...(outcome.replyId ? { replyId: outcome.replyId } : {}) }
+      : { ...rest, state: "failed", error: outcome.error };
+    this.entries.set(k, next);
+    this.save();
+    return true;
+  }
+
   /** Entries still waiting on a botlingd slot. */
   pendingBySlot(slot: string): JournalEntry[] {
     return [...this.entries.values()].filter((entry) => entry.state === "pending" && entry.slot === slot);
+  }
+
+  /** Every outbox slot an entry names, settled or not. */
+  slots(): string[] {
+    return [...this.entries.values()].flatMap((entry) => entry.slot ? [entry.slot] : []);
+  }
+
+  /** Every entry still pending, oldest first. */
+  pending(): JournalEntry[] {
+    return [...this.entries.values()].filter((entry) => entry.state === "pending").sort((a, b) => a.at - b.at);
   }
 
   receipt(k: string, key: string): ActionReceipt {
@@ -76,7 +119,11 @@ export class Journal {
   private save(): void {
     const cutoff = this.now() - JOURNAL_KEEP_MS;
     for (const [k, entry] of this.entries) if (entry.at < cutoff && entry.state !== "pending") this.entries.delete(k);
-    while (this.entries.size > JOURNAL_MAX) this.entries.delete(this.entries.keys().next().value!);
+    // Over the cap the oldest settled entries go; a pending one is never dropped (it still has an outcome to come).
+    for (const [k, entry] of this.entries) {
+      if (this.entries.size <= JOURNAL_MAX) break;
+      if (entry.state !== "pending") this.entries.delete(k);
+    }
     if (!this.file) return;
     const temp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify({ v: 1, entries: [...this.entries.values()] }), { mode: 0o600 });

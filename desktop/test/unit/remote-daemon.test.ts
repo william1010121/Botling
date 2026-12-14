@@ -4,14 +4,17 @@
 // and botlingd. Checked: pairing; the bot list with the main bot; a message sent from the device gets the bot's reply
 // (a change notice, then a read); an ordinary choice is answered once (a repeated key gets the same receipt, another key
 // is refused, botlingd shows one pick); revoking ends the device at once; botlingd never takes the agent for the window.
+// Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
+// ties its journal to the stored outbox, botlingd applies the action once, the receipt turns done, a decision stays
+// locked until then, and nothing is sent again.
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
 import { startRelay } from "../../../relay/src/server";
-import { MemoryFeStorage } from "../../src/fe-link";
+import { MemoryFeStorage, type Dial } from "../../src/fe-link";
 import { unixDial } from "../../src/fe-link/unix-dial";
 import { DaemonLink } from "../../src/remote/daemon-port";
-import { DeviceStore, initHost, roomOfKey } from "../../src/remote/devices";
+import { DeviceStore, initHost, roomOfKey, sha256hex } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
@@ -24,12 +27,20 @@ const root = testRoot("remote-daemon");
 const closers: Array<() => unknown> = [];
 afterAll(async () => { for (const close of closers.reverse()) await close(); });
 
-describe("remote v1 on a real botlingd", () => {
-  it("pairs, lists bots, sends and gets the reply, answers a choice once, and revokes", async () => {
+let shared: Promise<{ daemon: BotlingdProcess; MAIN: string }> | null = null;
+/** One botlingd for the file (started once). */
+function botlingd(): Promise<{ daemon: BotlingdProcess; MAIN: string }> {
+  return shared ??= (async () => {
     const daemon = new BotlingdProcess(join(root, "data"));
     closers.push(() => daemon.stop("SIGKILL"));
     await daemon.ready();
-    const MAIN = mainBotOf(join(root, "data"));
+    return { daemon, MAIN: mainBotOf(join(root, "data")) };
+  })();
+}
+
+describe("remote v1 on a real botlingd", () => {
+  it("pairs, lists bots, sends and gets the reply, answers a choice once, and revokes", async () => {
+    const { daemon, MAIN } = await botlingd();
 
     const stateDir = join(root, "remote");
     const made = initHost(stateDir, { hostName: "test-mac", relay: "ws://127.0.0.1:1/ws" });
@@ -40,9 +51,10 @@ describe("remote v1 on a real botlingd", () => {
 
     const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.socket }), token: () => daemon.token, outcomeWaitMs: 30_000 });
     closers.push(() => port.close());
-    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
     const devices = new DeviceStore(stateDir);
     const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
     const host = new HostLink({ config, devices, gateway });
     closers.push(() => host.stop());
     host.start();
@@ -99,5 +111,70 @@ describe("remote v1 on a real botlingd", () => {
     new DeviceStore(stateDir).revoke(pairing.deviceId);
     await until(() => conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
     expect(await conn.call("bots.list")).toMatchObject({ ok: false, error: { code: "revoked" } });
+  }, 180_000);
+
+  it("delivers an action in flight when the agent stopped once after a restart, and keeps its decision locked until then", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "restart");
+    initHost(stateDir, { hostName: "restart-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "p".repeat(43))!;
+    // The outbox survives the agent (its storage), the journal is its file; botlingd's answers can be cut off.
+    const storage = new MemoryFeStorage();
+    // Armed, the dial stops passing botlingd's frames in from the moment a command goes out (the "crash" window).
+    const frozen = { armed: false, on: false };
+    const dial: Dial = (handlers) => {
+      const socket = unixDial({ path: daemon.socket })({ ...handlers, frame: (frame) => { if (!frozen.on) handlers.frame(frame); } });
+      return { close: () => socket.close(), send: (frame) => { if (frozen.armed && frame.includes('"t":"cmd"')) frozen.on = true; socket.send(frame); } };
+    };
+    const agent = async (freezeAtDispatch: boolean) => {
+      frozen.armed = freezeAtDispatch;
+      frozen.on = false;
+      const port = await DaemonLink.open({ storage, dial, token: () => daemon.token, outcomeWaitMs: 1_500 });
+      const gateway = new RemoteGateway({ hostId: "HR", hostName: "restart-mac", devices, journal: new Journal(stateDir), daemon: port });
+      port.start();
+      await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+      return { port, gateway };
+    };
+    const receiptOf = async (gateway: RemoteGateway, key: string) => {
+      const answer = await gateway.call(device.id, "receipt", { key });
+      return answer.ok ? answer.result as ActionReceipt : null;
+    };
+    const readChat = async (gateway: RemoteGateway) => {
+      const read = await gateway.call(device.id, "chat.read", { botId: MAIN, limit: 80 });
+      return read.ok ? read.result as RemoteChat : null;
+    };
+
+    // A message: botlingd takes it, the agent stops before the answer comes in.
+    const first = await agent(true);
+    expect(await first.gateway.call(device.id, "chat.send", { botId: MAIN, text: "/say once across a restart", key: "restart-send-1" })).toMatchObject({ ok: true, result: { state: "pending" } });
+    expect(frozen.on).toBe(true);
+    await first.port.close();
+    const second = await agent(false);
+    closers.push(() => second.port.close());
+    await until(async () => (await receiptOf(second.gateway, "restart-send-1"))?.state === "done" || null, { timeout: 30_000, every: 200, what: "the send's receipt" });
+    expect(await second.gateway.call(device.id, "chat.send", { botId: MAIN, text: "/say once across a restart", key: "restart-send-1" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const said = await until(async () => {
+      const chat = await readChat(second.gateway);
+      return chat && chat.lines.some((l) => l.role === "bot" && l.text.includes("once across a restart") && l.state === "done") ? chat : null;
+    }, { timeout: 60_000, every: 300, what: "the reply" });
+    expect(said.lines.filter((l) => l.role === "user" && l.text === "/say once across a restart")).toHaveLength(1);
+
+    // A decision: taken by botlingd, agent stopped; after the restart it stays locked until its outcome comes.
+    expect(await second.gateway.call(device.id, "chat.send", { botId: MAIN, text: "/choices", key: "restart-send-2" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const question = await until(async () => (await readChat(second.gateway))?.lines.find((l) => l.answerable && l.choices?.length) ?? null, { timeout: 60_000, every: 300, what: "the choice" });
+    await second.port.close();
+    const third = await agent(true);
+    expect(await third.gateway.call(device.id, "chat.choose", { botId: MAIN, messageId: question.id, index: 0, key: "restart-pick-1" })).toMatchObject({ ok: true, result: { state: "pending" } });
+    expect(frozen.on).toBe(true);
+    await third.port.close();
+    const fourth = await agent(false);
+    closers.push(() => fourth.port.close());
+    const other = await fourth.gateway.call(device.id, "chat.choose", { botId: MAIN, messageId: question.id, index: 1, key: "restart-pick-2" });
+    expect(other).toMatchObject({ ok: false, error: { code: "already_answered" } });
+    await until(async () => (await receiptOf(fourth.gateway, "restart-pick-1"))?.state === "done" || null, { timeout: 30_000, every: 200, what: "the pick's receipt" });
+    const picked = await until(async () => (await readChat(fourth.gateway))?.lines.find((l) => l.id === question.id && l.chosen === 0) ?? null, { timeout: 30_000, every: 300, what: "the pick shown" });
+    expect(picked.answerable).toBe(false);
   }, 180_000);
 });

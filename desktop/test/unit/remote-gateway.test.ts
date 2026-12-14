@@ -1,7 +1,10 @@
 // Remote v1's gateway (src/remote/gateway.ts, docs/remote-v1.md) over a scripted botlingd: only the whitelisted
 // operations; approvals and multi-choice questions are never answerable remotely; a decision takes effect once whatever
 // the keys or tabs; a device revoked at the last moment sends nothing; scopes isolate bots and projects; a restarted
-// agent keeps its receipts and never dispatches again; answers are paged to fit one relay frame.
+// agent keeps its receipts and never dispatches again; answers are paged to fit one relay frame. Delivery: a receipt asked
+// while the action is still being checked is pending (never unknown); a refusal is the key's outcome for good; the outbox
+// slot is journaled the moment the outbox holds it; a restart ties pending entries to the stored outbox by slot or print,
+// fails only what never reached the outbox, and never resends or unlocks a line by time.
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +13,10 @@ import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devic
 import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat } from "../../src/remote/wire";
-import { FakeDaemon, fakeBot, line } from "../remote-fakes";
+import { actionPrint } from "../../src/remote/action";
+import { FakeDaemon, fakeBot, gate, line, record } from "../remote-fakes";
 
-function setup(scope: DeviceScope = { bots: "*", project: null }) {
+function setup(scope: DeviceScope = { bots: "*", project: null }, prepare?: (daemon: FakeDaemon, journal: Journal, deviceId: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "remote-gw-"));
   const devices = new DeviceStore(dir);
   const offer = devices.createOffer(scope);
@@ -26,6 +30,7 @@ function setup(scope: DeviceScope = { bots: "*", project: null }) {
     line("m1", "Pick many", { questions: [{ question: "Which?", multiple: true, options: [{ label: "A", detail: null, recommended: false, action: null }, { label: "B", detail: null, recommended: false, action: null }] }] }),
   ]);
   const journal = new Journal(dir);
+  prepare?.(daemon, journal, device.id);
   const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon });
   return { dir, devices, device, daemon, journal, gateway };
 }
@@ -91,7 +96,8 @@ describe("remote v1 gateway", () => {
     const gateway = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon, beforeDispatch: () => { new DeviceStore(dir).revoke(device.id); } });
     expect(await gateway.call(device.id, "chat.send", { botId: "B1", text: "late", key: "late-key-001" })).toMatchObject({ ok: false, error: { code: "revoked" } });
     expect(daemon.actions).toEqual([]);
-    expect(journal.get(`${device.id}:late-key-001`)).toBeNull();
+    // The refusal is the key's outcome: asked again, it is still refused and still sends nothing.
+    expect(journal.get(`${device.id}:late-key-001`)).toMatchObject({ state: "failed", error: { code: "revoked" } });
     expect(await gateway.call(device.id, "bots.list", {})).toMatchObject({ ok: false, error: { code: "revoked" } });
   });
 
@@ -110,7 +116,7 @@ describe("remote v1 gateway", () => {
     daemon.hold = true;
     const first = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal: new Journal(dir), daemon });
     expect(receipt(await first.call(device.id, "chat.send", { botId: "B1", text: "hello", key: "keep-key-001" }))).toEqual({ key: "keep-key-001", state: "pending" });
-    daemon.release();
+    daemon.deliver();
     expect(receipt(await first.call(device.id, "receipt", { key: "keep-key-001" }))).toEqual({ key: "keep-key-001", state: "done" });
     const restarted = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal: new Journal(dir), daemon });
     expect(receipt(await restarted.call(device.id, "chat.send", { botId: "B1", text: "hello", key: "keep-key-001" }))).toEqual({ key: "keep-key-001", state: "done" });
@@ -129,5 +135,158 @@ describe("remote v1 gateway", () => {
     expect(chat.more).toBe(true);
     expect(chat.lines.at(-1)).toMatchObject({ id: "l59", cut: true });
     expect(chat.lines.at(-1)!.text.length).toBe(MAX_LINE_CHARS);
+  });
+});
+
+describe("remote v1 delivery: receipts in flight and across restarts", () => {
+  it("answers a receipt asked while the action's checks still wait on botlingd as pending, never unknown", async () => {
+    const { gateway, device, daemon } = setup();
+    const slow = gate();
+    daemon.readGate = slow.wait;
+    const sending = gateway.call(device.id, "chat.send", { botId: "B1", text: "slow", key: "slow-key-001" });
+    const choosing = gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 1, key: "slow-key-002" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // A change notice while sending makes the page check receipts: both must say pending.
+    daemon.changed(null);
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "slow-key-001" }))).toEqual({ key: "slow-key-001", state: "pending" });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "slow-key-002" }))).toEqual({ key: "slow-key-002", state: "pending" });
+    // The same key again (a second tab) joins the one in flight.
+    const again = gateway.call(device.id, "chat.send", { botId: "B1", text: "slow", key: "slow-key-001" });
+    slow.open();
+    expect(receipt(await sending)).toMatchObject({ state: "done" });
+    expect(receipt(await again)).toMatchObject({ state: "done" });
+    expect(receipt(await choosing)).toMatchObject({ state: "done" });
+    expect(daemon.actions.map((a) => a.op)).toEqual(["chat.send", "chat.choose"]);
+  });
+
+  it("keeps a refusal as the key's outcome: the same key later sends nothing even once it could", async () => {
+    const { gateway, device, daemon } = setup({ bots: ["B1", "B9"], project: null });
+    expect(await gateway.call(device.id, "chat.send", { botId: "B9", text: "x", key: "refused-k-01" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    daemon.bots_.push(fakeBot("B9", "late"));
+    expect(receipt(await gateway.call(device.id, "chat.send", { botId: "B9", text: "x", key: "refused-k-01" }))).toMatchObject({ state: "failed", error: { code: "not_found" } });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "refused-k-01" }))).toMatchObject({ state: "failed" });
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("journals the outbox slot the moment the outbox holds the action, durably", async () => {
+    const { dir, gateway, device, daemon } = setup();
+    daemon.hold = true;
+    expect(receipt(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "slot-key-001" }))).toEqual({ key: "slot-key-001", state: "pending" });
+    const saved = new Journal(dir).get(`${device.id}:slot-key-001`);
+    expect(saved).toMatchObject({ state: "pending", slot: "slot-1", print: actionPrint({ op: "chat.choose", botId: "B1", messageId: "q1", index: 0 }) });
+    daemon.deliver();
+    expect(new Journal(dir).get(`${device.id}:slot-key-001`)).toMatchObject({ state: "done" });
+    expect(daemon.released).toEqual(["slot-1"]);
+  });
+
+  it("fails an action whose outbox write failed (nothing went out) and frees its line", async () => {
+    const { gateway, device, daemon } = setup();
+    daemon.failWrite = true;
+    expect(receipt(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "write-k-001" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    daemon.failWrite = false;
+    expect(receipt(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 1, key: "write-k-002" }))).toMatchObject({ state: "done" });
+    expect(daemon.actions).toHaveLength(1);
+  });
+
+  it("on restart applies an outcome the outbox kept but the journal never heard, once", async () => {
+    const choose = { op: "chat.choose", botId: "B1", messageId: "q1", index: 0 } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      saved.begin({ k: `${id}:kept-key-001`, op: "chat.choose", botId: "B1", messageId: "q1", print: actionPrint(choose) });
+      saved.update(`${id}:kept-key-001`, { slot: "old-1" });
+      fake.stored = [record("old-1", choose, { state: "done" })];
+    });
+    expect(journal.get(`${device.id}:kept-key-001`)).toMatchObject({ state: "done" });
+    expect(daemon.released).toEqual(["old-1"]);
+    expect(receipt(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "kept-key-001" }))).toMatchObject({ state: "done" });
+    daemon.outcome("old-1", { state: "failed", error: { code: "internal", message: "late copy" } });
+    expect(journal.get(`${device.id}:kept-key-001`)).toMatchObject({ state: "done" });
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("on restart ties entries that never got their slot to the outbox by print, in order; fails only what never reached it", async () => {
+    const send = { op: "chat.send", botId: "B1", text: "same words" } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      saved.begin({ k: `${id}:print-k-001`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.begin({ k: `${id}:print-k-002`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.begin({ k: `${id}:print-k-003`, op: "chat.send", botId: "B1", print: actionPrint({ ...send, text: "never stored" }) });
+      fake.stored = [record("s-1", send), record("s-2", send)];
+    });
+    expect(journal.get(`${device.id}:print-k-001`)).toMatchObject({ state: "pending", slot: "s-1" });
+    expect(journal.get(`${device.id}:print-k-002`)).toMatchObject({ state: "pending", slot: "s-2" });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "print-k-003" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    daemon.outcome("s-2", { state: "done", replyId: "r-2" });
+    daemon.outcome("s-1", { state: "done", replyId: "r-1" });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "print-k-001" }))).toEqual({ key: "print-k-001", state: "done", messageId: "r-1" });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "print-k-002" }))).toEqual({ key: "print-k-002", state: "done", messageId: "r-2" });
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("follows a slot botlingd moved, and keeps a decision in flight across a restart locked until its outcome", async () => {
+    const choose = { op: "chat.choose", botId: "B1", messageId: "q1", index: 1 } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      saved.begin({ k: `${id}:moved-k-001`, op: "chat.choose", botId: "B1", messageId: "q1", print: actionPrint(choose) });
+      saved.update(`${id}:moved-k-001`, { slot: "e1-1" });
+      fake.stored = [record("e2-1", choose, null, "e1-1")];
+    });
+    expect(journal.get(`${device.id}:moved-k-001`)).toMatchObject({ state: "pending", slot: "e2-1" });
+    expect(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "moved-k-002" })).toMatchObject({ ok: false, error: { code: "already_answered" } });
+    daemon.outcome("e3-1", { state: "done" }, "e2-1");
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "moved-k-001" }))).toEqual({ key: "moved-k-001", state: "done" });
+    expect(daemon.released).toEqual(["e3-1"]);
+    expect(daemon.actions).toEqual([]);
+  });
+
+  it("marks an entry whose slot left the outbox with no outcome as an orphan: pending receipt, line decided by its own state", async () => {
+    const choose = { op: "chat.choose", botId: "B1", messageId: "q1", index: 0 } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (_fake, saved, id) => {
+      saved.begin({ k: `${id}:orphan-k-01`, op: "chat.choose", botId: "B1", messageId: "q1", print: actionPrint(choose) });
+      saved.update(`${id}:orphan-k-01`, { slot: "gone-1" });
+    });
+    expect(journal.get(`${device.id}:orphan-k-01`)).toMatchObject({ state: "pending", orphan: true });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "orphan-k-01" }))).toEqual({ key: "orphan-k-01", state: "pending" });
+    // The line is still open on botlingd (the old action never applied): another key may answer it, once.
+    expect(receipt(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 1, key: "orphan-k-02" }))).toMatchObject({ state: "done" });
+    expect(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "q1", index: 0, key: "orphan-k-03" })).toMatchObject({ ok: false, error: { code: "already_answered" } });
+    expect(daemon.actions).toHaveLength(1);
+  });
+
+  it("never gives a settled entry's slot, or an answered item nobody names, to another entry with the same print", async () => {
+    const send = { op: "chat.send", botId: "B1", text: "twice the same" } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      // An earlier send, settled, its item not dropped yet; an item answered for an entry long gone from the journal.
+      saved.begin({ k: `${id}:settled-k-01`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.update(`${id}:settled-k-01`, { slot: "s-old" });
+      saved.settle(`${id}:settled-k-01`, { state: "done", replyId: "r-old" });
+      // The same words again: the agent stopped before this one reached the outbox.
+      saved.begin({ k: `${id}:unsent-k-01`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      fake.stored = [record("s-old", send, { state: "done", replyId: "r-old" }), record("s-gone", send, { state: "done", replyId: "r-gone" })];
+    });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "unsent-k-01" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "settled-k-01" }))).toEqual({ key: "settled-k-01", state: "done", messageId: "r-old" });
+    expect(journal.get(`${device.id}:unsent-k-01`)!.slot).toBeUndefined();
+    expect(daemon.released).toEqual([]);
+  });
+
+  it("follows a slot moved twice: on restart by its print among moved items, at run time by print once its slot is gone", async () => {
+    const choose = { op: "chat.choose", botId: "B1", messageId: "q1", index: 0 } as const;
+    const send = { op: "chat.send", botId: "B1", text: "moved twice" } as const;
+    const { device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      saved.begin({ k: `${id}:twice-k-001`, op: "chat.choose", botId: "B1", messageId: "q1", print: actionPrint(choose) });
+      saved.update(`${id}:twice-k-001`, { slot: "e1-1" });
+      saved.begin({ k: `${id}:twice-k-002`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.update(`${id}:twice-k-002`, { slot: "e1-2" });
+      // e1-1 → e2-1 → e3-1 while the agent was down: only the last move is on the item.
+      fake.stored = [record("e3-1", choose, null, "e2-1"), record("e1-2", send)];
+      fake.holding = new Set(["e3-1", "e1-2"]);
+    });
+    expect(journal.get(`${device.id}:twice-k-001`)).toMatchObject({ state: "pending", slot: "e3-1" });
+    daemon.outcome("e3-1", { state: "done" });
+    expect(journal.get(`${device.id}:twice-k-001`)).toMatchObject({ state: "done" });
+    // At run time e1-2 moves to e2-2, then to e3-2 (no event for a move); its outcome names only e2-2.
+    daemon.holding = new Set(["e3-2"]);
+    daemon.outcome("e3-2", { state: "done", replyId: "r-3" }, "e2-2", actionPrint(send));
+    expect(journal.get(`${device.id}:twice-k-002`)).toMatchObject({ state: "done", slot: "e3-2", replyId: "r-3" });
+    expect(daemon.released).toEqual(["e3-1", "e3-2"]);
+    expect(daemon.actions).toEqual([]);
   });
 });

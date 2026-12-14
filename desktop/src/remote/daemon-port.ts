@@ -3,11 +3,14 @@
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
 // carry their own slot origin. It sends only what the gateway asks: three reads (`chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`) as `req`, and three actions (`chat.send`, `chat.choose`, `chat.answer`) as slots in
-// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart.
+// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
+// as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
+// drops a slot's item only when the gateway says the journal has its outcome (`release`).
 import type { BotView, ChatSnapshot, Command, WaitingView } from "../contract";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import { slotKey, type Target } from "../protocol";
-import type { DaemonChat, DaemonOutcome, DaemonPort } from "./gateway";
+import { actionOf, actionPrint, commandOf, type RemoteAction } from "./action";
+import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "./gateway";
 
 declare const __BOTLING_BUILD_VERSION__: string;
 const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
@@ -28,10 +31,10 @@ export interface DaemonLinkOptions {
   outcomeWaitMs?: number;
 }
 
-type Final = Exclude<DaemonOutcome, { state: "pending" }>;
+type Final = DaemonFinal;
 
 export class DaemonLink implements DaemonPort {
-  private readonly outcomeListeners = new Set<(slot: string, outcome: Final) => void>();
+  private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null) => void>();
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
@@ -40,20 +43,37 @@ export class DaemonLink implements DaemonPort {
   private pendingList = false;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private srv: string | null = null;
+  private started = false;
 
-  private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions) {
+  private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions, private readonly stored: OutboxRecord[]) {
     link.on((event) => this.onEvent(event));
   }
 
+  /** Opens the link without connecting: build the gateway (it reconciles with `restored()`), then `start()`. */
   static async open(options: DaemonLinkOptions): Promise<DaemonLink> {
+    const saved = await options.storage.load();
     const link = await FeLink.open({
       storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
       reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
       get token() { return options.token(); },
     });
-    const daemon = new DaemonLink(link, options);
-    link.start();
-    return daemon;
+    return new DaemonLink(link, options, saved.items.filter((item) => item.slot.origin === REMOTE_DEVICE_ID).map(recordOf));
+  }
+
+  /** Connects to botlingd (once). */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.link.start();
+  }
+
+  restored(): OutboxRecord[] { return this.stored.map((record) => ({ ...record })); }
+
+  holds(slot: string): boolean { return this.link.pending().some((view) => view.key === slot); }
+
+  release(slot: string): void {
+    const item = this.link.pending().find((view) => view.key === slot);
+    if (item && (item.state === "delivered" || item.state === "not sent")) void this.link.dismiss(item.slot).catch(() => undefined);
   }
 
   async close(): Promise<void> {
@@ -67,7 +87,7 @@ export class DaemonLink implements DaemonPort {
     return status.offline ? "offline" : "connecting";
   }
 
-  onOutcome(listener: (slot: string, outcome: Final) => void): () => void {
+  onOutcome(listener: (slot: string, outcome: Final, movedFrom: string | null, print: string | null) => void): () => void {
     this.outcomeListeners.add(listener);
     return () => this.outcomeListeners.delete(listener);
   }
@@ -93,18 +113,6 @@ export class DaemonLink implements DaemonPort {
     return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}) };
   }
 
-  send(botId: string, text: string): Promise<DaemonOutcome> {
-    return this.submit(botId, { type: "chat.send", botId, text });
-  }
-
-  choose(botId: string, messageId: string, index: number): Promise<DaemonOutcome> {
-    return this.submit(botId, { type: "chat.choose", botId, messageId, index });
-  }
-
-  answer(botId: string, messageId: string, picks: number[]): Promise<DaemonOutcome> {
-    return this.submit(botId, { type: "chat.answer", botId, messageId, text: "", picks: picks.map((pick) => ({ options: [pick] })) });
-  }
-
   private async read(cmd: Command): Promise<unknown> {
     if (!this.link.status.attached) throw new Error("botlingd is not connected");
     return this.link.request(cmd);
@@ -119,17 +127,19 @@ export class DaemonLink implements DaemonPort {
     while (this.followed.length > FOLLOW_LIMIT) this.link.unsubscribe(`bot:${this.followed.shift()!}` as never);
   }
 
-  private async submit(botId: string, cmd: Command): Promise<DaemonOutcome> {
+  async act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
     if (!this.link.status.attached) return { state: "failed", error: { code: "unavailable", message: "The Botling server is not connected; nothing was sent." } };
-    const target = `bot:${botId}` as Target;
+    const target = `bot:${action.botId}` as Target;
     let basis: { logId: string; seq: number } | undefined;
-    if (cmd.type !== "chat.send") {
-      this.follow(botId);
+    if (action.op !== "chat.send") {
+      this.follow(action.botId);
       basis = await this.cursorOf(target);
       if (!basis) return { state: "failed", error: { code: "unavailable", message: "The chat is not loaded yet; nothing was sent." } };
     }
-    const item = await this.link.submit(target, cmd, basis as never);
+    const item = await this.link.submit(target, commandOf(action), basis as never);
+    // Durable now, and nothing from botlingd can have come in since (no I/O between the write and this line).
     const key = slotKey(item.slot);
+    stored(key);
     if (item.outcome) return finalOf(item);
     return new Promise<DaemonOutcome>((resolve) => {
       const timer = setTimeout(() => { this.waiters.delete(key); resolve({ state: "pending", slot: key }); }, this.options.outcomeWaitMs ?? OUTCOME_WAIT_MS);
@@ -152,10 +162,13 @@ export class DaemonLink implements DaemonPort {
       if (!event.item.outcome) return;
       const key = slotKey(event.item.slot);
       const outcome = finalOf(event.item);
-      const waiter = this.waiters.get(key);
-      if (waiter) { this.waiters.delete(key); waiter(outcome); }
-      for (const listener of this.outcomeListeners) listener(key, outcome);
-      if (event.item.outcome) void this.link.dismiss(event.item.slot).catch(() => undefined);
+      const movedFrom = event.item.movedFrom ? slotKey(event.item.movedFrom) : null;
+      // The journal first (the listeners write it synchronously), then the waiter; the gateway releases the item.
+      const action = actionOf(event.item.cmd);
+      const print = action ? actionPrint(action) : null;
+      for (const listener of this.outcomeListeners) listener(key, outcome, movedFrom, print);
+      const waiter = this.waiters.get(key) ?? (movedFrom ? this.waiters.get(movedFrom) : undefined);
+      if (waiter) { this.waiters.delete(key); if (movedFrom) this.waiters.delete(movedFrom); waiter(outcome); }
       return;
     }
     if (event.type === "state") {
@@ -191,6 +204,14 @@ export class DaemonLink implements DaemonPort {
     }, NOTICE_MS);
     this.noticeTimer.unref?.();
   }
+}
+
+function recordOf(item: OutboxItem): OutboxRecord {
+  const action = actionOf(item.cmd);
+  return {
+    slot: slotKey(item.slot), movedFrom: item.movedFrom ? slotKey(item.movedFrom) : null,
+    print: action ? actionPrint(action) : null, outcome: item.outcome ? finalOf(item) : null, createdAt: item.createdAt, n: item.slot.n,
+  };
 }
 
 function finalOf(item: OutboxItem): Final {
