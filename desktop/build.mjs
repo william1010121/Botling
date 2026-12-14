@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { buildRenderer, readCharacters } from "./build-renderer.mjs";
 import { buildPreloads } from "./build-preloads.mjs";
 import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
+import { buildWebRemote } from "./web-remote/build.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const versionDefine = (root) => ({ __BOTLING_BUILD_VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version) });
@@ -54,6 +55,11 @@ await Promise.all([
   build({ entryPoints: [join(here, "src/host/utility.ts")], bundle: true, platform: "node", format: "esm", target: "node20", legalComments: "eof", outfile: join(out, "host/host-utility.mjs") }),
   // `ccb plugin check` for Maintainer (the checks the registry runs), as a small command.
   build({ ...node, entryPoints: [join(here, "src/core/plugins/check-cli.ts")], outfile: join(out, "host/check-plugin.cjs") }),
+  // Remote v1 (docs/remote-v1.md): the host agent (outbound to a self-owned relay, botlingd's local socket as remote-v1),
+  // the relay itself and the page it serves. None of them runs unless started by hand.
+  build({ ...node, define: versionDefine(here), entryPoints: [join(here, "src/remote/agent-main.ts")], outfile: join(out, "remote/agent.cjs") }),
+  build({ ...node, entryPoints: [join(here, "../relay/src/main.ts")], outfile: join(out, "relay/main.cjs") }),
+  buildWebRemote({ outdir: join(out, "web-remote") }),
   buildRenderer({ root: here }),
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
