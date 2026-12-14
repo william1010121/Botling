@@ -4,9 +4,12 @@
 // and botlingd. Checked: pairing; the bot list with the main bot; a message sent from the device gets the bot's reply
 // (a change notice, then a read); an ordinary choice is answered once (a repeated key gets the same receipt, another key
 // is refused, botlingd shows one pick); revoking ends the device at once; botlingd never takes the agent for the window.
-// Capability boundary, from the frames on the agent's own botlingd socket: botlingd never sends it a `shell.*` (or
-// `content.*`) frame, the agent only ever sends session frames (hello, sub, cmd, req, …), and a device asking for
-// `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or stop gets `forbidden` with nothing going to botlingd.
+// Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
+// asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
+// agent a `shell.*` (or `content.*`) frame; the agent only ever sends session frames (hello, sub, cmd, req, …) and only
+// three reads and three actions as commands; a device asking for `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or
+// stop gets `forbidden`, and one riding another op along in a read's or an action's arguments gets `bad_request`, with
+// nothing going to botlingd.
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
 // ties its journal to the stored outbox, botlingd applies the action once, the receipt turns done, a decision stays
 // locked until then, and nothing is sent again.
@@ -41,22 +44,46 @@ function botlingd(): Promise<{ daemon: BotlingdProcess; MAIN: string }> {
   })();
 }
 
+const text = (raw: string | Uint8Array): string => typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+
 /** The top-level `t` of a wire frame. */
 function typeOf(raw: string | Uint8Array): string {
-  const frame = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+  const frame = text(raw);
   try { return String((JSON.parse(frame) as { t?: unknown }).t); } catch { return /"t":"([^"]+)"/.exec(frame)?.[1] ?? "?"; }
 }
 
-/** A dial to botlingd that records every frame's type, both ways. */
-function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; outbound: string[] } {
+/** `req:<command>` / `cmd:<command>` for what the agent asks botlingd to read or do (null for other frames). */
+function commandOfFrame(raw: string | Uint8Array): string | null {
+  try {
+    const frame = JSON.parse(text(raw)) as { t?: unknown; cmd?: { type?: unknown } };
+    return frame.t === "req" || frame.t === "cmd" ? `${String(frame.t)}:${String(frame.cmd?.type)}` : null;
+  } catch { return null; }
+}
+
+/** A dial to botlingd that records every frame's type both ways, the agent's commands, and its first frame as sent. */
+function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; outbound: string[]; commands: string[]; first: { raw: string | null } } {
   const inbound: string[] = [];
   const outbound: string[] = [];
+  const commands: string[] = [];
+  const first: { raw: string | null } = { raw: null };
   const dial: Dial = (handlers) => {
     const socket = unixDial({ path: socketPath })({ ...handlers, frame: (frame) => { inbound.push(typeOf(frame)); handlers.frame(frame); } });
-    return { close: () => socket.close(), send: (frame) => { outbound.push(typeOf(frame)); socket.send(frame); } };
+    return {
+      close: () => socket.close(),
+      send: (frame) => {
+        first.raw ??= text(frame);
+        outbound.push(typeOf(frame));
+        const command = commandOfFrame(frame);
+        if (command) commands.push(command);
+        socket.send(frame);
+      },
+    };
   };
-  return { dial, inbound, outbound };
+  return { dial, inbound, outbound, commands, first };
 }
+
+/** The reads and actions the agent may ask botlingd for: three reads, three actions, nothing else. */
+const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:chat.open", "cmd:chat.send", "cmd:chat.choose", "cmd:chat.answer"]);
 
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
@@ -86,7 +113,7 @@ describe("remote v1 on a real botlingd", () => {
 
     const { secret } = devices.createOffer({ bots: "*", project: null });
     host.syncAllow();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
     const pairing = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
     const notices: Array<string[] | null> = [];
     const conn = new HostConnection(pairing, { url, onChanged: (bots) => notices.push(bots) });
@@ -128,13 +155,35 @@ describe("remote v1 on a real botlingd", () => {
     }, { timeout: 30_000, every: 300, what: "the pick shown" });
     expect(after.answerable).toBe(false);
 
-    // Not the window: botlingd never sent the agent a shell ask, and the agent's hello was not "desktop".
+    // Not the window: the agent's hello names device `remote-v1`; a bot asking for the window's browser (a harmless
+    // read of its tabs, sent from the device as an ordinary message) is told no window is attached, and botlingd sends
+    // the agent no `shell.*` ask for it.
+    expect(JSON.parse(wire.first.raw!)).toMatchObject({ t: "hello", deviceId: "remote-v1" });
+    const asked = await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/apptool app_browser_tabs {}", key: "e2e-send-0003" });
+    expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, result: { state: "done" } });
+    const toolReply = await until(async () => {
+      const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
+      return read.ok ? read.result.lines.find((l) => l.role === "bot" && l.text.startsWith("Tool ") && l.state === "done") ?? null : null;
+    }, { timeout: 60_000, every: 300, what: "the tool's answer" });
+    expect(toolReply.text).toMatch(/^Tool (error|answer): [\s\S]*no Botling 3 window is attached/);
     expect(daemon.log).not.toMatch(/cannot send/);
     // The device asks for what the remote channel does not carry: refused at the gateway, nothing reaches botlingd.
     const cmdsBefore = wire.outbound.filter((type) => type === "cmd").length;
     for (const op of ["admin", "content.find", "content.open", "shell.done", "shell.attach", "cmd", "req", "turn.stop", "component.approve", "settings.set", "files.add", "plugins.install"]) {
       expect(await conn.call(op, { botId: MAIN, req: "r1", ok: true, op: "pair", args: {} }), op).toMatchObject({ ok: false, error: { code: "forbidden" } });
     }
+    // Nor through a read or an action: another op, command or shell answer riding along in their arguments is refused
+    // before anything goes to botlingd (every op's arguments are a strict shape).
+    const smuggled: Array<[string, Record<string, unknown>]> = [
+      ["chat.read", { botId: MAIN, op: "admin" }],
+      ["chat.read", { botId: MAIN, cmd: { type: "turn.stop", botId: MAIN } }],
+      ["bots.list", { t: "req", cmd: { type: "settings.set" } }],
+      ["receipt", { key: "e2e-send-0001", op: "shell.done", req: "r1", ok: true }],
+      ["chat.send", { botId: MAIN, text: "x", key: "e2e-smuggle-1", type: "turn.stop" }],
+      ["chat.choose", { botId: MAIN, messageId: question.id, index: 0, key: "e2e-smuggle-2", cmd: { type: "component.approve" } }],
+      ["chat.answer", { botId: MAIN, messageId: question.id, picks: [0], key: "e2e-smuggle-3", via: "desktop" }],
+    ];
+    for (const [op, args] of smuggled) expect(await conn.call(op, args), `${op} ${JSON.stringify(args)}`).toMatchObject({ ok: false, error: { code: "bad_request" } });
     await new Promise((resolve) => setTimeout(resolve, 300));
     // No command went out for any of them (reads may, for change notices; actions are the only commands).
     expect(wire.outbound.filter((type) => type === "cmd").length).toBe(cmdsBefore);
@@ -142,6 +191,9 @@ describe("remote v1 on a real botlingd", () => {
     expect(wire.inbound.filter((type) => type.startsWith("shell.") || type.startsWith("content."))).toEqual([]);
     expect(wire.outbound.filter((type) => !AGENT_SENDS.has(type))).toEqual([]);
     expect(wire.outbound[0]).toBe("hello");
+    // Every read and action the agent asked botlingd for, the whole run: the three reads and the actions the device sent.
+    expect(wire.commands.filter((command) => !AGENT_COMMANDS.has(command))).toEqual([]);
+    expect([...new Set(wire.commands.filter((command) => command.startsWith("cmd:")))].sort()).toEqual(["cmd:chat.choose", "cmd:chat.send"]);
 
     // Revoke (as the CLI does, from another store): the device ends at once.
     new DeviceStore(stateDir).revoke(pairing.deviceId);

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
 import { startRelay, type RelayServer } from "../../../relay/src/server";
 import { acceptWebSocket, type WsConnection } from "../../../relay/src/ws-server";
-import { DeviceStore, initHost, roomOfKey, type HostConfig } from "../../src/remote/devices";
+import { DeviceStore, initHost, roomOfKey, sha256hex, type HostConfig } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink, MAX_CALLS_PER_PEER, type HostLinkOptions } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
@@ -25,6 +25,13 @@ import { until } from "../helpers";
 import { FakeDaemon, fakeBot, gate, line } from "../remote-fakes";
 
 const cleanups: Array<() => void | Promise<void>> = [];
+/** Every relay a test started, by its URL (a host's `config.relay`), so a test can wait on its allow list. */
+const relays = new Map<string, RelayServer>();
+async function startTestRelay(config: Parameters<typeof startRelay>[0]): Promise<RelayServer> {
+  const relay = await startRelay(config);
+  relays.set(`ws://127.0.0.1:${relay.port}/ws`, relay);
+  return relay;
+}
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
 
 interface TestHost { config: HostConfig; devices: DeviceStore; daemon: FakeDaemon; link: HostLink; dir: string; restart(): Promise<void> }
@@ -55,21 +62,23 @@ async function runHost(made: { config: HostConfig; dir: string }, url: string, c
 async function linkFor(host: TestHost): Promise<PairLink> {
   const { secret } = host.devices.createOffer({ bots: "*", project: null });
   host.link.syncAllow();
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  // Until the relay has the code in the room's allow list (the agent's queue may be slow).
+  const relay = relays.get(host.config.relay)!;
+  await until(() => relay.relay.allows(roomOfKey(host.config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
   return { v: 1, relayRoom: roomOfKey(host.config.roomKey), hostId: host.config.hostId, hostName: host.config.hostName, secret };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A relay that answers hellos as `answer` says and otherwise stays silent (a half-open or stuck relay). */
-async function stuckRelay(answer: (msg: { t?: string }, conn: WsConnection) => void): Promise<{ url: string; hellos: Array<{ t?: string }> }> {
+async function stuckRelay(answer: (msg: { t?: string; peer?: string }, conn: WsConnection) => void): Promise<{ url: string; hellos: Array<{ t?: string }> }> {
   const sockets = new Set<Socket>();
   const server: Server = createServer();
   const hellos: Array<{ t?: string }> = [];
   server.on("upgrade", (req, socket, head) => {
     sockets.add(socket as Socket);
     acceptWebSocket(req, socket, head, { maxMessage: 1 << 20, pingMs: 600_000, idleMs: 600_000, maxBuffered: 1 << 20 }, (conn) => ({
-      message: (text) => { const msg = JSON.parse(text) as { t?: string }; if (msg.t === "desk" || msg.t === "join") hellos.push(msg); answer(msg, conn); },
+      message: (text) => { const msg = JSON.parse(text) as { t?: string; peer?: string }; if (msg.t === "desk" || msg.t === "join") hellos.push(msg); answer(msg, conn); },
       closed: () => undefined,
     }));
   });
@@ -81,13 +90,13 @@ async function stuckRelay(answer: (msg: { t?: string }, conn: WsConnection) => v
 /** A host agent with slow pacing and small queue bounds (frames wait in its queue), and a way to pair devices with it. */
 async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limits"]>, logs: string[]) {
   const made = makeHost(name);
-  const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+  const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
   cleanups.push(() => relay.close());
   const url = `ws://127.0.0.1:${relay.port}/ws`;
-  const host = await runHost(made, url, "q".repeat(300), { checkMs: 50, log: (text) => logs.push(text), limits });
+  // A chat answer is ~750 bytes: two are well over a 1 200-byte device bound, one well under it.
+  const host = await runHost(made, url, "q".repeat(600), { checkMs: 50, log: (text) => logs.push(text), limits });
   const device = async (label: string) => {
     const link = await linkFor(host);
-    await sleep(700); // the allow list waits its turn in the slow queue
     const pairing = await pair(url, link, label);
     const states: ConnState[] = [];
     // A long backoff: a device closed for flooding does not come straight back while the test looks.
@@ -100,11 +109,14 @@ async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limit
   return { host, device };
 }
 
+/** Until nothing waits in the agent's queue for any device. */
+const drained = (host: TestHost) => until(() => Object.keys(host.link.queueStats().peers).length === 0, { what: "the queue drained" });
+
 describe("remote v1 across two hosts", () => {
   it("keeps the same bot id apart per host; revocation ends one host only and survives that host's reconnect", async () => {
     const madeA = makeHost("mac");
     const madeB = makeHost("linux");
-    const relay: RelayServer = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(madeA.config.roomKey), roomOfKey(madeB.config.roomKey)] });
+    const relay: RelayServer = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(madeA.config.roomKey), roomOfKey(madeB.config.roomKey)] });
     cleanups.push(() => relay.close());
     const url = `ws://127.0.0.1:${relay.port}/ws`;
     const hostA = await runHost(madeA, url, "chat on mac");
@@ -159,7 +171,7 @@ describe("remote v1 across two hosts", () => {
 
   it("settles an action that was out when the connection dropped as unconfirmed, and its receipt tells what happened", async () => {
     const made = makeHost("mini");
-    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
     cleanups.push(() => relay.close());
     const url = `ws://127.0.0.1:${relay.port}/ws`;
     const host = await runHost(made, url, "hello");
@@ -189,7 +201,7 @@ describe("remote v1 across two hosts", () => {
 
   it("lets a second agent with the same room key keep the room: the displaced one stops instead of taking it back", async () => {
     const made = makeHost("twin");
-    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
     cleanups.push(() => relay.close());
     const url = `ws://127.0.0.1:${relay.port}/ws`;
     const logs: string[] = [];
@@ -205,7 +217,7 @@ describe("remote v1 across two hosts", () => {
 
   it("answers a device's calls over its share busy at once, and a revocation ends the calls still out", async () => {
     const made = makeHost("busy");
-    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    const relay = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
     cleanups.push(() => relay.close());
     const url = `ws://127.0.0.1:${relay.port}/ws`;
     const host = await runHost(made, url, "slow");
@@ -230,7 +242,7 @@ describe("remote v1 across two hosts", () => {
   it("keeps a revoked device out after the relay restarts on the same port; others come back", async () => {
     const made = makeHost("restart");
     const rooms = [roomOfKey(made.config.roomKey)];
-    const first = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms });
+    const first = await startTestRelay({ ...DEFAULT_CONFIG, port: 0, rooms });
     const port = first.port;
     const url = `ws://127.0.0.1:${port}/ws`;
     const host = await runHost(made, url, "chat");
@@ -240,7 +252,7 @@ describe("remote v1 across two hosts", () => {
     host.link.syncAllow();
     await first.close();
     // Nothing of the old relay survives (allow lists are in memory only); the agent sends its list again on `ready`.
-    const second = await startRelay({ ...DEFAULT_CONFIG, port, rooms });
+    const second = await startTestRelay({ ...DEFAULT_CONFIG, port, rooms });
     cleanups.push(() => second.close());
     await until(() => host.link.connected && second.relay.stats().rooms === 1, { timeout: 10_000, what: "agent back on the new relay" });
     const revoked = new HostConnection(gone, { url, backoffMs: [50, 50, 50, 50] });
@@ -311,7 +323,7 @@ describe("remote v1 across two hosts", () => {
     const { device } = await slowHost("peer-cap", { pacePerSecond: 2, paceBurst: 1, peerQueueBytes: 1_200 }, logs);
     const flood = await device("flood");
     const calm = await device("calm");
-    // Four chat reads of ~500 bytes each wait for the flooding device at 2 frames/s: over its 1 200 bytes.
+    // Four chat reads of ~750 bytes each wait for the flooding device at 2 frames/s: two are already over its 1 200 bytes.
     for (let i = 0; i < MAX_CALLS_PER_PEER; i++) void flood.conn.call("chat.read", { botId: "SAME-BOT" });
     await until(() => flood.states.includes("connecting"), { timeout: 10_000, what: "flooding device closed" });
     flood.conn.stop();
@@ -322,11 +334,13 @@ describe("remote v1 across two hosts", () => {
 
   it("over the whole queue's bound closes the device with the most waiting, not the others", async () => {
     const logs: string[] = [];
-    const { device } = await slowHost("all-cap", { pacePerSecond: 2, paceBurst: 1, queueFrames: 6 }, logs);
+    const { host, device } = await slowHost("all-cap", { pacePerSecond: 2, paceBurst: 1, queueFrames: 5 }, logs);
     const big = await device("big");
     const small = await device("small");
+    await drained(host);
     const smallCalls = Array.from({ length: MAX_CALLS_PER_PEER }, () => small.conn.call("host.info"));
-    await sleep(100);
+    // The small device's answers wait in the queue first (few bytes); then the big one's reads come in on top.
+    await until(() => Object.keys(host.link.queueStats().peers).length === 1, { what: "the small device's answers waiting" });
     for (let i = 0; i < MAX_CALLS_PER_PEER; i++) void big.conn.call("chat.read", { botId: "SAME-BOT" });
     await until(() => big.states.includes("connecting"), { timeout: 10_000, what: "the biggest device closed" });
     big.conn.stop();
@@ -339,19 +353,67 @@ describe("remote v1 across two hosts", () => {
     const logs: string[] = [];
     const { host, device } = await slowHost("revoke-first", { pacePerSecond: 2, paceBurst: 1 }, logs);
     const target = await device("target");
+    await drained(host);
     const slow = gate();
     host.daemon.readGate = slow.wait;
     const calls = Array.from({ length: MAX_CALLS_PER_PEER }, () => target.conn.call("chat.read", { botId: "SAME-BOT" }));
-    await sleep(300);
+    await until(() => host.daemon.gatedReads >= MAX_CALLS_PER_PEER, { what: "four reads held at botlingd" });
     slow.open(); // four answers go into the queue at once; at 2 frames/s draining them would take 2 s
-    await sleep(100);
+    await until(() => host.link.queueStats().frames >= MAX_CALLS_PER_PEER - 1, { what: "the answers waiting" });
     const revokedAt = Date.now();
     new DeviceStore(host.dir).revoke(target.pairing.deviceId);
     await until(() => target.conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
     expect(Date.now() - revokedAt).toBeLessThan(1_500);
+    // Nothing waits for the revoked device any more: its answers were dropped from the queue, not sent late.
+    expect(host.link.queueStats().peers).toEqual({});
     const results = await Promise.all(calls);
     // At most the one answer that had already gone out before the revocation; the rest were dropped from the queue.
     expect(results.filter((result) => result.ok).length).toBeLessThanOrEqual(1);
     expect(results.filter((result) => !result.ok && result.error.code === "revoked").length).toBeGreaterThanOrEqual(MAX_CALLS_PER_PEER - 1);
   }, 60_000);
+  it("never closes a device because room frames pile up: kicks are queued once each, and past their bound the agent reconnects", async () => {
+    // A stand-in relay that takes the agent's frames but opens connections as the test says (no real relay paces this).
+    const seen: Array<{ t?: string; peer?: string }> = [];
+    let relayConn: WsConnection | null = null;
+    const relay = await stuckRelay((msg, conn) => {
+      seen.push(msg);
+      if (msg.t === "desk") { relayConn = conn; conn.send(JSON.stringify({ t: "ready", room: "r" })); }
+    });
+    const made = makeHost("control");
+    const logs: string[] = [];
+    const host = await runHost(made, relay.url, "chat", {
+      log: (text) => logs.push(text), checkMs: 60_000, pingMs: 600_000, idleMs: 600_000,
+      // One frame every 2 s: what is queued in this test stays queued while it looks.
+      limits: { pacePerSecond: 0.5, paceBurst: 1, queueFrames: 3, controlFrames: 6 },
+    });
+    await until(() => seen.some((msg) => msg.t === "allow"), { what: "the first allow list out" });
+    const open = (peer: string, h: string) => relayConn!.send(JSON.stringify({ t: "open", peer, h }));
+
+    // A paired device whose `ready` waits in the queue.
+    const { secret } = host.devices.createOffer({ bots: "*", project: null });
+    const token = "device-token-".padEnd(43, "x");
+    expect(host.devices.completePairing(sha256hex(secret), "kept", token)).not.toBeNull();
+    open("kept", sha256hex(token));
+    await until(() => (host.link.queueStats().peers.kept ?? 0) > 0, { what: "the device's ready waiting" });
+
+    // Strangers: each is kicked; the same one again is not queued twice. Five kicks and the device's frame: more frames
+    // than the devices' bound of 3, yet only room frames, so the device is not closed for them.
+    const stranger = "0".repeat(64);
+    open("x1", stranger);
+    await until(() => host.link.queueStats().controlFrames === 1, { what: "one kick waiting" });
+    open("x1", stranger);
+    for (const peer of ["x2", "x3", "x4", "x5"]) open(peer, stranger);
+    await until(() => host.link.queueStats().controlFrames === 5, { what: "five kicks waiting" });
+    expect(host.link.queueStats()).toMatchObject({ frames: 6, controlFrames: 5 });
+    expect(host.link.queueStats().peers.kept).toBeGreaterThan(0);
+    expect(logs.some((text) => text.includes("queue is full"))).toBe(false);
+
+    // Past the room frames' own bound: the agent drops this relay connection and connects again (every device joins
+    // again), and it never sent a kick for the device.
+    for (const peer of ["x6", "x7"]) open(peer, stranger);
+    await until(() => relay.hellos.filter((msg) => msg.t === "desk").length >= 2, { what: "the agent connected again" });
+    expect(logs.some((text) => text.includes("not taking frames"))).toBe(true);
+    expect(seen.some((msg) => msg.t === "kick" && msg.peer === "kept")).toBe(false);
+    expect(host.link.queueStats().controlFrames).toBeLessThanOrEqual(1);
+  }, 30_000);
 });

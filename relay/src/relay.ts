@@ -59,6 +59,12 @@ export class Relay {
     return { connections: this.conns.size, rooms: this.rooms.size, peers };
   }
 
+  /** Whether the room's current allow list has this token (read only; tests wait on it instead of a fixed delay). */
+  allows(room: string, token: string): boolean {
+    const exp = this.rooms.get(room)?.allow.get(hashToken(token));
+    return exp !== undefined && (exp === 0 || exp > this.now());
+  }
+
   /** Whether a new connection from this address may be accepted at all (checked before the WebSocket upgrade). */
   admit(ip: string): "ok" | "limited" | "full" {
     if (this.conns.size >= this.config.maxConnections) return "full";

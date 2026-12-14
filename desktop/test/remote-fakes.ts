@@ -33,6 +33,8 @@ export class FakeDaemon implements DaemonPort {
   live: "live" | "connecting" | "offline" = "live";
   /** Reads wait for this before answering (a slow botlingd). */
   readGate: Promise<void> | null = null;
+  /** Reads waiting at `readGate` now (tests wait on it instead of a fixed delay). */
+  gatedReads = 0;
   /** The outbox as stored when the agent started. */
   stored: OutboxRecord[] = [];
   /** Slots the gateway released. */
@@ -45,9 +47,14 @@ export class FakeDaemon implements DaemonPort {
   private readonly held: string[] = [];
 
   state() { return this.live; }
-  async bots() { if (this.readGate) await this.readGate; return this.bots_; }
+  private async atGate(): Promise<void> {
+    if (!this.readGate) return;
+    this.gatedReads++;
+    try { await this.readGate; } finally { this.gatedReads--; }
+  }
+  async bots() { await this.atGate(); return this.bots_; }
   async waiting() { return this.waiting_; }
-  async chat(botId: string): Promise<DaemonChat> { if (this.readGate) await this.readGate; return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
+  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
 
   act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
     if (this.failWrite) return Promise.reject(new Error("outbox write failed"));

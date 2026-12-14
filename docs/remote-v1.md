@@ -76,8 +76,12 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   (it logs why) instead of taking the room back, until it is started again.
 - Host agent bounds: at most 4 calls per device at the gateway at once (more are answered `busy` and never reach it;
   the page keeps an action answered `busy` unconfirmed and checks its receipt); at most 1 MiB queued for one device (over
-  it the device is kicked and its frames dropped) and 8 MiB in all. A revocation goes ahead of everything queued and
-  drops the device's waiting frames. The agent pings the relay every 20 s and reconnects (jittered backoff) when the
+  it the device is kicked and its frames dropped) and 8 MiB / 4 000 frames of devices' frames in all (over it the device
+  with the most waiting is kicked). Room frames (allow list, kicks, `revoked` notices, pings) are never charged to a
+  device and never get a device kicked: a kick or ping already waiting is not queued again, a newer allow list replaces
+  one still waiting, and past their own bound (1 000 frames / 2 MiB) the agent drops the relay connection and connects
+  again (every device joins again) instead of closing devices one by one. A revocation goes ahead of everything queued
+  and drops the device's waiting frames. The agent pings the relay every 20 s and reconnects (jittered backoff) when the
   relay is silent for 60 s or no `ready` comes; the page pings every 20 s, gives up after 45 s of silence or 15 s without
   the host's `ready`, and probes its connection when it comes back to the foreground.
 
@@ -180,8 +184,8 @@ setting enables them.
 |---|---|
 | `desktop/test/unit/remote-relay.test.ts` | forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
 | `desktop/test/unit/remote-gateway.test.ts` | whitelist (incl. `shell.done`, `turn.stop`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut |
-| `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing) close only the flooding device; a revocation goes ahead of queued answers; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
-| `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): bots list, a real message and reply, a choice taken once, revoke |
+| `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
+| `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): bots list, a real message and reply, a choice taken once, revoke; the agent's hello is device `remote-v1`; a bot asked from the device to read the window's browser gets "no window is attached" and botlingd sends the agent no `shell.*`/`content.*` frame; forbidden ops, and other ops riding in a read's or action's arguments, are refused with nothing sent; the agent's commands are only the three reads and three actions; an action in flight across an agent restart applied once |
 
 ## Not in v1 / next
 

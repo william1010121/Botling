@@ -7,7 +7,9 @@
 // Outbound frames go out in order through a pacer (15/s, burst 40) under the relay's per-connection limit (20/s, burst
 // 60), leaving room for control frames; each `d` is checked against MAX_D_BYTES before it is sent. Bounds: a device has
 // at most MAX_CALLS_PER_PEER calls at the gateway (more are answered `busy`, never queued) and at most PEER_QUEUE_BYTES
-// waiting to go out (more: its queued frames are dropped and it is kicked); the whole queue is bounded too. A revocation
+// waiting to go out (more: its queued frames are dropped and it is kicked); devices' frames together are bounded too
+// (over it, the device with the most waiting is kicked). Room frames (allow list, kicks, pings) are never charged to a
+// device and have their own bound (past it the agent reconnects), so they never get other devices closed. A revocation
 // jumps the queue: the device's waiting frames are dropped and `revoked` and its kick go first.
 //
 // Liveness: a `ping` every PING_MS; a relay silent for IDLE_MS (or no `ready` within IDLE_MS of connecting) is taken as
@@ -26,10 +28,17 @@ export const MAX_CALLS_PER_PEER = 4;
 const PEER_QUEUE_BYTES = 1024 * 1024;
 const QUEUE_BYTES = 8 * 1024 * 1024;
 const QUEUE_FRAMES = 4_000;
+// Room frames (allow list, kicks, revocation notices, pings) are bounded on their own: they are never charged to a
+// device, so they never make the agent close devices. A kick or ping already waiting is not queued twice, and a newer
+// allow list replaces one still waiting, so they stay few; past this bound the relay is not taking frames and the
+// agent reconnects (every device joins again) instead of closing devices one by one.
+const CONTROL_BYTES = 2 * 1024 * 1024;
+const CONTROL_FRAMES = 1_000;
 const REPLACED = 4401;
 
-/** A frame waiting to go out: to one device (`peer`), or for the room (allow list, kick, ping). */
-interface Queued { text: string; peer: string | null; bytes: number; urgent: boolean }
+/** A frame waiting to go out: to one device (`peer`), or for the room (`kind`: allow list, kick, revocation notice, ping). */
+interface Queued { text: string; peer: string | null; bytes: number; urgent: boolean; kind: Control | null; about: string | null }
+type Control = "allow" | "kick" | "revoked" | "ping";
 
 type Peer =
   | { kind: "device"; deviceId: string }
@@ -51,8 +60,18 @@ export interface HostLinkOptions {
   limits?: Partial<LinkLimits>;
 }
 
-export interface LinkLimits { pacePerSecond: number; paceBurst: number; peerQueueBytes: number; queueBytes: number; queueFrames: number }
-const LIMITS: LinkLimits = { pacePerSecond: PACE_PER_SECOND, paceBurst: PACE_BURST, peerQueueBytes: PEER_QUEUE_BYTES, queueBytes: QUEUE_BYTES, queueFrames: QUEUE_FRAMES };
+/** Device frames are bounded per device (`peerQueueBytes`) and together (`queueBytes`, `queueFrames`); room frames by `control*`. */
+export interface LinkLimits {
+  pacePerSecond: number; paceBurst: number; peerQueueBytes: number; queueBytes: number; queueFrames: number;
+  controlBytes: number; controlFrames: number;
+}
+const LIMITS: LinkLimits = {
+  pacePerSecond: PACE_PER_SECOND, paceBurst: PACE_BURST, peerQueueBytes: PEER_QUEUE_BYTES, queueBytes: QUEUE_BYTES, queueFrames: QUEUE_FRAMES,
+  controlBytes: CONTROL_BYTES, controlFrames: CONTROL_FRAMES,
+};
+
+/** What waits in the agent's queue (tests and diagnostics). */
+export interface QueueStats { frames: number; bytes: number; controlFrames: number; controlBytes: number; peers: Record<string, number> }
 
 export class HostLink {
   private socket: WebSocket | null = null;
@@ -63,7 +82,12 @@ export class HostLink {
   private allowSent = "";
   private queue: Queued[] = [];
   private queuedBytes = 0;
+  private controlBytes = 0;
+  private controlFrames = 0;
   private readonly peerBytes = new Map<string, number>();
+  /** Room frames waiting that are not queued twice: `kick:<peer>`, `ping`, `allow`. */
+  private readonly waitingControl = new Set<string>();
+  private trimming = false;
   private readonly calls = new Map<string, number>();
   private heardAt = 0;
   private pingedAt = 0;
@@ -95,6 +119,14 @@ export class HostLink {
   }
 
   get connected(): boolean { return this.ready; }
+
+  /** What waits to go out now; `peers` is the bytes waiting per device (none listed: nothing waits for it). */
+  queueStats(): QueueStats {
+    return {
+      frames: this.queue.length, bytes: this.queuedBytes, controlFrames: this.controlFrames, controlBytes: this.controlBytes,
+      peers: Object.fromEntries(this.peerBytes),
+    };
+  }
 
   /** Another agent with this room key took the room (4401): this one stopped serving until it is started again. */
   get displaced(): boolean { return this.replaced; }
@@ -129,9 +161,7 @@ export class HostLink {
     this.socket = null;
     this.ready = false;
     this.allowSent = "";
-    this.queue = [];
-    this.queuedBytes = 0;
-    this.peerBytes.clear();
+    this.clearQueue();
     for (const peer of this.peers.values()) if (peer.kind === "pairing" && peer.pending) clearTimeout(peer.pending.timer);
     this.peers.clear();
     if (this.stopped) return;
@@ -163,7 +193,7 @@ export class HostLink {
     if (now - this.heardAt >= (this.options.idleMs ?? 60_000)) { this.lost(this.ready ? "relay silent" : "no ready from the relay"); return; }
     if (this.ready && now - this.pingedAt >= (this.options.pingMs ?? 20_000)) {
       this.pingedAt = now;
-      this.enqueue(JSON.stringify({ t: "ping" }), null, true);
+      this.control("ping", null, JSON.stringify({ t: "ping" }), true);
     }
   }
 
@@ -209,8 +239,8 @@ export class HostLink {
   private revoke(peer: string): void {
     this.forget(peer);
     const d = JSON.stringify({ t: "revoked" } satisfies HostMessage);
-    this.enqueue(JSON.stringify({ t: "to", peer, d }), null, true);
-    this.enqueue(JSON.stringify({ t: "kick", peer }), null, true);
+    this.control("revoked", peer, JSON.stringify({ t: "to", peer, d }), true);
+    this.control("kick", peer, JSON.stringify({ t: "kick", peer }), true);
   }
 
   private async onFrom(peer: string, d: string): Promise<void> {
@@ -291,7 +321,7 @@ export class HostLink {
     const text = JSON.stringify({ t: "allow", tokens });
     if (!force && text === this.allowSent) return;
     this.allowSent = text;
-    this.enqueue(text, null, urgent);
+    this.control("allow", null, text, urgent);
   }
 
   private async notify(rev: number, bots: string[] | null): Promise<void> {
@@ -309,7 +339,7 @@ export class HostLink {
 
   private kick(peer: string): void {
     this.forget(peer);
-    this.enqueue(JSON.stringify({ t: "kick", peer }), null);
+    this.control("kick", peer, JSON.stringify({ t: "kick", peer }), false);
   }
 
   /** False when the message is too large to send. */
@@ -320,7 +350,7 @@ export class HostLink {
     return true;
   }
 
-  /** Drops every frame still waiting for this device. */
+  /** Drops every frame still waiting for this device (room frames about it, like its kick, stay). */
   private purge(peer: string): void {
     if (!this.peerBytes.has(peer)) return;
     this.queue = this.queue.filter((item) => {
@@ -331,33 +361,88 @@ export class HostLink {
     this.peerBytes.delete(peer);
   }
 
-  /**
-   * In order (a `ready` before the allow list that closes the pairing connection); `urgent` frames (revocations, the
-   * allow list from a check, pings) go ahead of the rest, in their own order. A device over its share of the queue is
-   * kicked (its frames dropped); a queue over its bound drops the device with the most waiting.
-   */
-  private enqueue(text: string, peer: string | null, urgent = false): void {
+  private clearQueue(): void {
+    this.queue = [];
+    this.queuedBytes = this.controlBytes = this.controlFrames = 0;
+    this.peerBytes.clear();
+    this.waitingControl.clear();
+  }
+
+  /** A frame for one device: over its share of the queue, the device is closed (its frames dropped) instead. */
+  private enqueue(text: string, peer: string): void {
     if (!this.socket || !this.ready) return;
     const bytes = Buffer.byteLength(text);
-    if (peer !== null) {
-      const mine = (this.peerBytes.get(peer) ?? 0) + bytes;
-      if (mine > this.limits.peerQueueBytes) {
-        this.options.log?.(`remote: a device is not keeping up (over ${this.limits.peerQueueBytes} bytes waiting); closing it`);
-        this.kick(peer);
+    const mine = (this.peerBytes.get(peer) ?? 0) + bytes;
+    if (mine > this.limits.peerQueueBytes) {
+      this.options.log?.(`remote: a device is not keeping up (over ${this.limits.peerQueueBytes} bytes waiting); closing it`);
+      this.kick(peer);
+      return;
+    }
+    this.peerBytes.set(peer, mine);
+    this.push({ text, peer, bytes, urgent: false, kind: null, about: null });
+  }
+
+  /**
+   * A room frame. A kick (per device) or ping already waiting is not queued again (an urgent one moves it ahead); a newer allow list replaces one still
+   * waiting (the newest is the one the relay must end up with; it stays urgent when the one it replaces was).
+   */
+  private control(kind: Control, about: string | null, text: string, urgent: boolean): void {
+    if (!this.socket || !this.ready) return;
+    const once = kind === "kick" ? `kick:${about}` : kind === "ping" ? "ping" : kind === "allow" ? "allow" : null;
+    if (once && this.waitingControl.has(once)) {
+      const at = this.queue.findIndex((item) => item.kind === kind && item.about === about);
+      if (kind !== "allow") {
+        // Already waiting; an urgent one (a revocation's kick) moves it ahead.
+        if (urgent && at >= 0 && !this.queue[at]!.urgent) {
+          const [moved] = this.queue.splice(at, 1);
+          moved!.urgent = true;
+          const ahead = this.queue.findIndex((item) => !item.urgent);
+          this.queue.splice(ahead < 0 ? this.queue.length : ahead, 0, moved!);
+        }
         return;
       }
-      this.peerBytes.set(peer, mine);
+      if (at >= 0) {
+        const [old] = this.queue.splice(at, 1);
+        if (old!.urgent) urgent = true;
+        this.queuedBytes -= old!.bytes;
+        this.controlBytes -= old!.bytes;
+        this.controlFrames -= 1;
+      }
     }
-    const item: Queued = { text, peer, bytes, urgent };
-    if (urgent) {
+    if (once) this.waitingControl.add(once);
+    const bytes = Buffer.byteLength(text);
+    this.controlBytes += bytes;
+    this.controlFrames += 1;
+    this.push({ text, peer: null, bytes, urgent, kind, about });
+  }
+
+  /**
+   * In order (a `ready` before the allow list that closes the pairing connection); `urgent` frames (revocations, the
+   * allow list from a check, pings) go ahead of the rest, in their own order. Then the bounds: devices' frames over the
+   * whole queue's bound close the device with the most waiting (its kick is a room frame: it never counts against
+   * another device, and closing one never starts another round from inside); room frames over their own bound mean the
+   * relay is not taking frames: the agent drops the connection and reconnects instead of closing devices.
+   */
+  private push(item: Queued): void {
+    if (item.urgent) {
       const at = this.queue.findIndex((queued) => !queued.urgent);
       this.queue.splice(at < 0 ? this.queue.length : at, 0, item);
     } else this.queue.push(item);
-    this.queuedBytes += bytes;
-    while ((this.queuedBytes > this.limits.queueBytes || this.queue.length > this.limits.queueFrames) && this.peerBytes.size) {
-      const [worst] = [...this.peerBytes].sort((a, b) => b[1] - a[1])[0]!;
-      this.options.log?.("remote: the relay queue is full; closing the device with the most waiting");
-      this.kick(worst);
+    this.queuedBytes += item.bytes;
+    if (!this.trimming) {
+      this.trimming = true;
+      try {
+        while (this.peerBytes.size && (this.queuedBytes - this.controlBytes > this.limits.queueBytes || this.queue.length - this.controlFrames > this.limits.queueFrames)) {
+          const [worst] = [...this.peerBytes].sort((a, b) => b[1] - a[1])[0]!;
+          this.options.log?.("remote: the relay queue is full; closing the device with the most waiting");
+          this.kick(worst);
+        }
+      } finally { this.trimming = false; }
+      if (this.controlBytes > this.limits.controlBytes || this.controlFrames > this.limits.controlFrames) {
+        this.options.log?.("remote: the relay is not taking frames (too many room frames waiting); connecting again");
+        this.lost("room frames over their bound");
+        return;
+      }
     }
     this.pace();
   }
@@ -374,6 +459,11 @@ export class HostLink {
       if (item.peer !== null) {
         const left = (this.peerBytes.get(item.peer) ?? item.bytes) - item.bytes;
         if (left > 0) this.peerBytes.set(item.peer, left); else this.peerBytes.delete(item.peer);
+      } else {
+        this.controlBytes -= item.bytes;
+        this.controlFrames -= 1;
+        if (item.kind === "kick") this.waitingControl.delete(`kick:${item.about}`);
+        else if (item.kind === "ping" || item.kind === "allow") this.waitingControl.delete(item.kind);
       }
       this.socket.send(item.text);
     }

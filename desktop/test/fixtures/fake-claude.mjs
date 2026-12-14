@@ -488,6 +488,18 @@ async function turn(job) {
     result(text);
     return;
   }
+  // "/apptool <name> [json args]": calls one of the app's tools and says what it answered ("Tool answer: …" or
+  // "Tool error: …"); remote v1's test has a bot ask for the window's browser where no window is attached.
+  const apptool = /^\/apptool\s+(\S+)\s*([\s\S]*)$/.exec(said.last);
+  if (apptool) {
+    let args = {};
+    try { args = apptool[2].trim() ? JSON.parse(apptool[2]) : {}; } catch { /* no arguments */ }
+    const response = await mcpCall(apptool[1], args);
+    const answer = response?.mcp_response?.result;
+    const text = await stream(`${answer?.isError ? "Tool error" : "Tool answer"}: ${answer?.content?.[0]?.text ?? JSON.stringify(response)}`);
+    result(text);
+    return;
+  }
   const say = /^\/say\s+/.exec(said.last);
   if (say) {
     const text = await stream(said.last.slice(say[0].length));
