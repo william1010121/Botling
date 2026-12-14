@@ -177,8 +177,12 @@ export class BotSettings {
     const text = on ? "Graphic mode enabled · This bot only" : "Graphic mode disabled";
     const last = owner.records.at(-1);
     if (last?.role === "divider" && typeof last.graphicMode === "boolean") {
-      Object.assign(last, { text, graphicMode: on, date: toSwiftDate() });
-      owner.changed(last);
+      // Toggled back with nothing in between: the divider said the state that is now undone.
+      if (last.graphicMode !== on) owner.remove(last);
+      else {
+        Object.assign(last, { text, date: toSwiftDate() });
+        owner.changed(last);
+      }
     } else {
       owner.add({ id: newId(), role: "divider", text, date: toSwiftDate(), graphicMode: on }, { archive: false });
     }
@@ -209,8 +213,13 @@ export class BotSettings {
     const owner = this.owner;
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
-    if (change.graphicMode !== undefined && !owner.members.some(bot => bot.headRun.canRenderHtml)) {
-      throw new ContractError("conflict", "html_render is unavailable for this bot.");
+    // Turning it off is always allowed; turning it on needs a head that can render HTML now.
+    if (change.graphicMode === true && !this.graphicMode) {
+      const reasons = owner.members.map(bot => bot.headRun.htmlBlocked);
+      if (!reasons.includes(null)) {
+        throw new ContractError("conflict", reasons.includes("planning")
+          ? "Graphic mode waits until the Workflow plan is approved." : "This bot's engine session has no html_render.");
+      }
     }
     if (change.primary !== undefined) {
       // Its own primary engine, or null to follow the app's; one the bot does not have is refused.

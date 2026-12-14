@@ -10,6 +10,9 @@ import { ContractId } from "./editor-card";
 import { AnswerTarget, BotId, DelegationRowView, Engine, StepView, SubagentRowView } from "./views";
 
 const id = ContractId;
+/** Why a bot cannot render HTML replies now: its chat is read-only, a Workflow plan is under review, or its engine or session has no html_render. */
+export const GraphicModeBlocked = z.enum(["readOnly", "planning", "unsupported"]);
+export type GraphicModeBlocked = z.infer<typeof GraphicModeBlocked>;
 const botId = BotId;
 
 export const BotView = z.strictObject({
@@ -56,11 +59,11 @@ export const BotView = z.strictObject({
   parent: BotId.nullable().optional(),
   /** Present (true) only on a /discuss room: a throw-away sub bot. The @ menu leaves it out; closing it asks whether to delete its files (`subbot.close` `deleteFiles`). */
   ephemeral: z.literal(true).optional(),
-  /** Absent when this chat cannot render HTML replies. */
+  /** Absent when this chat can neither render HTML replies nor turn a saved graphic mode off. */
   graphicMode: z.boolean().optional(),
+  /** Why no head of this bot can render HTML replies now; turning graphic mode off stays allowed (not read-only). */
+  graphicModeBlocked: GraphicModeBlocked.optional(),
   workflow: WorkflowRun.optional(),
-  /** The parent engine with a saved session eligible as Workflow context. */
-  workflowForkEngine: Engine.optional(),
   workflowProgress: z.strictObject({ waiting: z.boolean(), latest: z.string().max(200).optional() }).optional(),
   /** Its subagents sent off by the bot itself (not ones a subagent sent), newest kept. */
   subagentRows: z.array(SubagentRowView).max(100),

@@ -30,8 +30,8 @@ import type { BotContext } from "./context";
 import type { Engine, Heads } from "../heads";
 import { CACHE_TTL_MS, WARM_WINDOW_MS, type Outage } from "../network-resume";
 import { isPlainOK, type BotPrompts } from "../prompts";
-import type { BotSettingsView } from "../../contract";
-import { newId, toSwiftDate, type ChatRecord } from "../store/records";
+import type { BotSettingsView, GraphicModeBlocked } from "../../contract";
+import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
 import type { WorkerCoreFactory } from "../worker-core";
@@ -218,12 +218,16 @@ export class BotHead {
   tidyEnd(was = false) { this.tidying = was; }
 
   private harmlessHead?: AgentHead;
-  get canRenderHtml(): boolean {
+  /** Why this head cannot render HTML replies now (graphic mode), or null when it can. */
+  get htmlBlocked(): GraphicModeBlocked | null {
+    if (this.readOnly) return "readOnly";
     const workflow = this.profile.workflow;
-    const planning = workflowAwaitingReview(workflow) && workflowStartState(workflow, this.turn?.userId) !== "ready";
-    return !this.readOnly && supportsHtmlReplies(this.engine) && !planning &&
-      (!this.head || (this.head !== this.planningHead && this.head !== this.harmlessHead));
+    if (workflowAwaitingReview(workflow) && workflowStartState(workflow, this.turn?.userId) !== "ready") return "planning";
+    if (this.head && this.head === this.planningHead) return "planning";
+    if (!supportsHtmlReplies(this.engine) || (this.head && this.head === this.harmlessHead)) return "unsupported";
+    return null;
   }
+  get canRenderHtml(): boolean { return this.htmlBlocked === null; }
 
   private planningHead?: AgentHead;
   private retiringTabHead?: AgentHead;
@@ -494,7 +498,7 @@ export class BotHead {
   place(turn: Turn, render?: HtmlRenderRef): ChatRecord {
     if (turn.record) return turn.record;
     const record: ChatRecord = { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, state: "streaming", engine: this.engine };
-    if (turn.graphicMode) record.graphicMode = true;
+    markGraphicReply(record, turn.graphicMode);
     if (this.sharesChat) record.seenBy = [this.engine];
     if (render) record.htmlRenders = [render];
     turn.record = record;

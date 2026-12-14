@@ -17,7 +17,7 @@ import { displayName, isEngine, type Engine, type Heads } from "../heads";
 import type { BotPrompts } from "../prompts";
 import { readImagePaths } from "../read-images";
 import type { BotStore } from "../store/bot-store";
-import { newId, toSwiftDate, type ChatRecord } from "../store/records";
+import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Turn } from "./types";
 import { sleep } from "./view-functions";
@@ -338,6 +338,8 @@ export class BotDelivery {
       return words;
     }
     turn.graphicMode = this.owner.settings.graphicMode && this.host.headRun.canRenderHtml;
+    // A retry reuses the reply's line: its mark follows the mode sent this time.
+    if (turn.record && markGraphicReply(turn.record, turn.graphicMode)) this.host.changed(turn.record);
     if (turn.graphicMode) words = `${ruleAsNote(GRAPHIC_REPLY_RULE)}\n\n${words}`;
     const workflow = workflowTurnNote(this.owner.profile.workflow, turn.userId);
     if (workflow) words = `${workflow}\n\n${words}`;

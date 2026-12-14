@@ -305,6 +305,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const state: ChatState = {
     botID: bot.id,
     graphicMode: bot.graphicMode,
+    ...(bot.graphicModeBlocked ? { graphicModeBlocked: bot.graphicModeBlocked } : {}),
     botName: bot.name,
     messages,
     ...(chat.history?.hasMore ? { history: chat.history } : {}),

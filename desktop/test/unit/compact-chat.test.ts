@@ -14,7 +14,7 @@ import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/ses
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { parseCssRules } from "../helpers/css-rules";
 import { COMPOSER_MODEL_KEYS, composerModelChange } from "../../src/renderer/chat-frame/composer-model-keys";
-import { Composer } from "../../../Web/src/composer";
+import { Composer, slashItemsOf } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
 import type { BotView } from "../../src/contract";
 import type { MessageView, QuestionView } from "../../../Web/src/types";
@@ -533,4 +533,59 @@ it("keeps a graphic mode acknowledgement in its chat and rejects a mismatched bo
     expect(button.getAttribute("aria-pressed")).toBe("false");
     expect(send).not.toHaveBeenCalled();
   } finally { composer.view.destroy(); }
+});
+
+it("lets a blocked graphic mode be turned off, says why it cannot turn on, and reports a failed switch as a switch", async () => {
+  setLanguage("zh-Hant");
+  const send = vi.fn(async () => {});
+  const writes: ModelChange[] = [];
+  let fail = false;
+  host({ send, configureModels: async (_bot, change) => {
+    if (fail) throw new Error("boom");
+    writes.push(change);
+    return settings({ graphicMode: change.graphicMode });
+  } });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: true, graphicModeBlocked: "planning" });
+  const status = () => document.querySelector(".composer-submission-status")?.textContent;
+  const planning = "Workflow 計畫核准後才能開啟圖文模式";
+  try {
+    composer.update(state);
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.title).toContain(planning);
+    toggle.click();
+    await flush();
+    expect(writes).toEqual([{ graphicMode: false }]);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe(planning);
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(writes).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(status()).toBe(planning);
+    composer.setText("");
+    composer.update({ ...state, graphicMode: false, graphicModeBlocked: undefined });
+    expect(toggle.disabled).toBe(false);
+    fail = true;
+    toggle.click();
+    await flush();
+    expect(status()).toBe("圖文模式未切換：boom");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    setComposerHost(fake<ComposerHost>({ send }));
+    composer.update({ ...state, graphicMode: false, graphicModeBlocked: undefined });
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toBe("這個視窗無法切換圖文模式");
+  } finally { composer.view.destroy(); }
+});
+
+it("describes graphic mode as favoring visuals, not as one card", () => {
+  setLanguage("en");
+  expect(slashItemsOf(fake<ChatState>({ botID: "B", graphicMode: false })).find(row => row.name === "show-me-only-chart")?.about)
+    .toBe("Toggle graphic mode: replies favor visuals");
+  setLanguage("zh-Hant");
+  expect(slashItemsOf(fake<ChatState>({ botID: "B", graphicMode: true })).find(row => row.name === "show-me-only-chart")?.about)
+    .toBe("切換圖文模式：回覆多用圖表");
 });

@@ -23,7 +23,7 @@ import { isActive, type Engine } from "../heads";
 import { PAUSE_NOTE, RESUME_NOTE } from "../prompts";
 import { parseReply } from "../reply";
 import type { SubagentRecord } from "../subagents";
-import type { ChatRecord } from "../store/records";
+import { markGraphicReply, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { AgentHead, BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { turnCommandId } from "./view-functions";
@@ -423,12 +423,15 @@ export class TurnControl {
     current.origin = "user";
     current.userId = next.userId;
     current.words = next.words;
+    // The reply now answers the steered words, sent with the mode of that moment.
+    current.graphicMode = next.graphicMode;
     current.about.push(...next.about);
     for (const id of next.peer) current.peer.add(id);
     this.markSeen([...next.about, ...(next.userId ? [next.userId] : [])], this.engine);
     // The reply so far moves below your new line, where its end will be.
     const record = current.record;
     if (record) {
+      markGraphicReply(record, current.graphicMode);
       const at = this.records.indexOf(record);
       if (at >= 0) {
         this.records.splice(at, 1);

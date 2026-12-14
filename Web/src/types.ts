@@ -343,6 +343,8 @@ export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "pr
 
 export interface ChatState {
   graphicMode?: boolean;
+  /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
+  graphicModeBlocked?: "readOnly" | "planning" | "unsupported";
   /** This chat offers the /workflow command. */
   workflowEnabled?: boolean;
   workflowDefaultEngine?: "claude" | "codex" | "agy";

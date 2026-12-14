@@ -11,11 +11,15 @@ import type { AnswerWithView, ChatState, Draft } from "./types";
  * The submit half of `Composer` (M7-S82): the state sync (`update`), sending, the "Answer with" row and the
  * plugins' chips. `Composer` owns every field below the bridge block; this class forwards to them.
  */
+type GraphicBlocked = NonNullable<ChatState["graphicModeBlocked"]> | "host";
+
 export class ComposerSubmit {
   private readonly host: Composer;
 
   readonly graphicButton = iconButton("chart", "");
   private graphicMode?: boolean;
+  /** Why it cannot be turned on here now; an on mode can still be turned off. */
+  private graphicBlocked?: GraphicBlocked;
 
   constructor(host: Composer) {
     this.host = host;
@@ -83,7 +87,9 @@ export class ComposerSubmit {
     this.host.setPlaceholder(state.placeholder);
     this.setAnswer(state.answerWith ?? null, state.botID);
     this.session.sync(state.botID, state.botName, !state.subagent);
-    this.showGraphicMode(!state.subagent && composerHost?.configureModels ? state.graphicMode : undefined);
+    if (state.subagent) this.showGraphicMode(undefined, "unsupported");
+    else if (!composerHost?.configureModels) this.showGraphicMode(undefined, "host");
+    else this.showGraphicMode(state.graphicMode, state.graphicModeBlocked ?? (state.graphicMode === undefined ? "unsupported" : undefined));
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;
@@ -116,9 +122,20 @@ export class ComposerSubmit {
     this.refreshSend();
   }
 
-  private showGraphicMode(mode: boolean | undefined): void {
+  /** Turning it off is always allowed; turning it on only while nothing blocks it. */
+  private canToggleGraphic(): boolean {
+    return this.graphicMode === true || (this.graphicMode === false && !this.graphicBlocked);
+  }
+
+  private graphicReason(): string {
+    return t(`graphic.unavailable.${this.graphicBlocked ?? "unsupported"}`);
+  }
+
+  private showGraphicMode(mode: boolean | undefined, blocked: GraphicBlocked | undefined): void {
     this.graphicMode = mode;
-    const title = mode === undefined ? t("graphic.unavailable") : t(mode ? "graphic.on" : "graphic.off");
+    this.graphicBlocked = blocked;
+    const title = !this.canToggleGraphic() ? this.graphicReason()
+      : [t(mode ? "graphic.on" : "graphic.off"), ...(blocked ? [this.graphicReason()] : [])].join("\n");
     this.graphicButton.title = title;
     this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
     this.graphicButton.setAttribute("aria-pressed", String(mode === true));
@@ -137,9 +154,9 @@ export class ComposerSubmit {
     const key = this.draftKey;
     if (key && (this.sending.has(key) || this.submissionStates.get(key)?.uncertain)) { this.drawSubmissionStatus(); return true; }
     const toggle = buttonToggle || text.trim() === `/${GRAPHIC_COMMAND}`;
-    if (toggle && (!key || !composerHost?.configureModels || this.graphicMode === undefined)) {
+    if (toggle && (!key || !composerHost?.configureModels || !this.canToggleGraphic())) {
       if (key) {
-        this.submissionStates.set(key, { text: t("graphic.unavailable") });
+        this.submissionStates.set(key, { text: this.graphicReason() });
         this.drawSubmissionStatus();
       }
       return true;
@@ -188,15 +205,17 @@ export class ComposerSubmit {
         request = toggle
           ? composerHost.configureModels!(key, { graphicMode: !this.graphicMode }).then(saved => {
               // Chat snapshots are batched. Reflect the accepted value before the next click.
-              if (saved.botId !== key || typeof saved.graphicMode !== "boolean") throw new Error(t("graphic.unavailable"));
-              if (this.draftKey === key && this.graphicMode !== undefined) this.showGraphicMode(saved.graphicMode);
+              if (saved.botId !== key || typeof saved.graphicMode !== "boolean") throw new Error(t("graphic.unconfirmed"));
+              if (this.draftKey === key && this.graphicMode !== undefined) this.showGraphicMode(saved.graphicMode, this.graphicBlocked);
             })
           : composerHost.send({ type: "send", botID: key, text, ...(to ? { to } : {}) }, lateResult);
       }
       catch (error) { request = Promise.reject(error); }
       void request.then(accepted, (error: unknown) => {
         uncertainID = error instanceof DeliveryUncertain ? error.requestID : undefined;
-        this.submissionStates.set(key, { text: uncertainID ? (error as DeliveryUncertain).message : `Not sent: ${error instanceof Error ? error.message : String(error)}`, ...(uncertainID ? { uncertain: uncertainID } : {}) });
+        const reason = error instanceof Error ? error.message : String(error);
+        const text = uncertainID ? (error as DeliveryUncertain).message : toggle ? t("graphic.failed", { error: reason }) : `Not sent: ${reason}`;
+        this.submissionStates.set(key, { text, ...(uncertainID ? { uncertain: uncertainID } : {}) });
       }).finally(() => { finish(); this.drawSubmissionStatus(); });
       return true;
     }
@@ -314,7 +333,7 @@ export class ComposerSubmit {
   refreshSend(): void {
     const key = this.draftKey;
     const busy = !!key && (this.sending.has(key) || this.models.blocked(key) || this.session.blocked(key));
-    this.graphicButton.disabled = this.graphicMode === undefined || !key || busy || !!this.submissionStates.get(key)?.uncertain;
+    this.graphicButton.disabled = !this.canToggleGraphic() || !key || busy || !!this.submissionStates.get(key)?.uncertain;
     this.sendButton.disabled = busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 

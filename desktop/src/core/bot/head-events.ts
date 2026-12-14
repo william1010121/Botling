@@ -11,7 +11,6 @@ import { workflowRecoveryPaused, workflowStartState } from "../../contract/workf
 import { WORKFLOW_RECOVERY_PAUSED } from "./workflow";
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
-import { capabilitiesOf } from "../agent/capabilities";
 import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
@@ -31,7 +30,7 @@ import { connectionErrorLine, lostText, mentionsConnectionError } from "../netwo
 import { apiGaveUpText, apiRetryDelays } from "../api-retry";
 import { parseReply, unsupportedRequest, type BotRequest, type Display } from "../reply";
 import { scheduleCall, scheduledTask, scheduleCancellation, type ScheduleCancellation } from "../session-schedules";
-import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
+import { markGraphicReply, newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
 import { SUBAGENT_TOOLS, type SubagentBook, type SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
@@ -221,13 +220,10 @@ export class HeadEvents {
       if (this.engine === "agy") this.store.saveSetting("agyRecovery", undefined);
       const renamed = item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId) ? item.sessionId : undefined;
       if (this.session.started && !renamed) return;
-      const canFork = capabilitiesOf(this.engine).forkContext;
-      const previousForkEngine = canFork ? this.host.view().workflowForkEngine : undefined;
       if (!this.session.started) this.sessionStarted();
       if (renamed) this.sessionRenamed(renamed);
       this.store.saveHead(this.session);
       if (this.engine === "agy") this.store.saveSetting("agyConversation", this.session.sessionId);
-      if (canFork && previousForkEngine !== this.host.view().workflowForkEngine) this.updated();
       return;
     }
     if (item.kind === "controlResponse") return;
@@ -516,7 +512,7 @@ export class HeadEvents {
     }
     const fresh = !turn.record;
     const record: ChatRecord = turn.record ?? { id: turn.messageId, role: "bot", text: "", date: toSwiftDate(), turnID: turn.id, engine: this.engine };
-    if (turn.graphicMode) record.graphicMode = true;
+    markGraphicReply(record, turn.graphicMode);
     if (this.sharesChat) record.seenBy = union(record.seenBy, [this.engine]);
     turn.record = record;
     this.keepTasks(turn, record);
