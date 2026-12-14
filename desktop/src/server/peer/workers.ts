@@ -24,7 +24,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { isClaudeModel } from "../../contract/claude-model";
 import { ContractError, PEER_STATUS_MAX, type PeerCapabilities, type PeerStartResult, type PeerStatusResult } from "../../contract";
 import { claudeEffort, ClaudeWorkerAdapter, CLAUDE_WORKER_TOOLS, type ClaudeAdapterOptions, type ClaudeWorkerHead } from "../../core/agent/claude-workers";
@@ -68,6 +68,20 @@ function realOrNull(path: string): string | null {
 }
 
 /**
+ * `path`'s real path through its nearest existing ancestor (a guarded folder that does not exist yet, e.g. no
+ * `~/.ssh`, under a symlinked home still compares by real path, checklist 1 / L-001).
+ */
+function realNearest(path: string): string {
+  const rest: string[] = [];
+  for (let at = path; ; at = dirname(at)) {
+    const real = realOrNull(at);
+    if (real !== null) return join(real, ...rest.reverse());
+    if (dirname(at) === at) return path;
+    rest.push(basename(at));
+  }
+}
+
+/**
  * Folder `id` as this satellite allows it now: listed in `config` (read now), its real path exactly the configured one
  * (a symlink anywhere on the way, or a folder moved and replaced by a link, resolves elsewhere and is refused), a
  * folder, and neither the data folder or `~/.ssh` nor inside or around one of them. Throws the refusal (fail closed).
@@ -83,7 +97,7 @@ export function checkFolder(config: SatelliteConfig | null, id: string, guarded:
   try { stat = statSync(real); } catch { throw refuse(`the allowed folder "${id}" is not there`); }
   if (!stat.isDirectory()) throw refuse(`the allowed folder "${id}" is not a folder`);
   for (const path of guarded) {
-    const guard = realOrNull(path) ?? path;
+    const guard = realNearest(path);
     if (within(real, guard) || within(guard, real)) throw refuse(`the allowed folder "${id}" holds or lies in this satellite's own data or ~/.ssh`);
   }
   return { id: folder.id, path: real, dev: stat.dev, ino: stat.ino };
@@ -107,7 +121,11 @@ interface KeyRow { key: string; worker: string; owner: string; folder: string; t
 
 function keyRow(tx: Db, key: string): KeyRow | null {
   const row = tx.prepare("SELECT key, worker, owner, folder, task, run, bypass, admittedAt FROM peer_workers WHERE key = ?").get(key);
-  return row ? (row as unknown as KeyRow) : null;
+  if (!row) return null;
+  return {
+    key: String(row.key), worker: String(row.worker), owner: String(row.owner), folder: String(row.folder), task: String(row.task),
+    run: Number(row.run), bypass: Number(row.bypass), admittedAt: Number(row.admittedAt),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -324,6 +324,22 @@ enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `s
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
 
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
+
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 
 T3 Code had two tools for "do this on the other machine" (delegate a task, move the thread), and models picked the wrong one.

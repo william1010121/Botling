@@ -46,6 +46,8 @@ interface World {
   store: ServerStore;
   /** Runs right after each write transaction, while the start awaits it (the CS-02 window). */
   afterCommit?: () => void;
+  /** The guarded paths (default: the data folder). */
+  guarded?: string[];
   engines: Array<{ engine: "claude" | "codex" | "agy"; found: boolean; signedIn: boolean }>;
   workers: SatelliteWorkers;
 }
@@ -75,7 +77,7 @@ function workersOf(world: World): SatelliteWorkers {
       world.heads.push(head);
       return head;
     }),
-    guarded: () => [world.dataDir],
+    guarded: () => world.guarded ?? [world.dataDir],
     log: () => undefined,
   });
   sats.push(workers);
@@ -226,6 +228,16 @@ describe("R10: the allowed folder, checked where the worker starts (CS-02, L-001
     world.config = { version: 1, primary: PRIMARY, folders: [{ id: "work", label: "work", path: world.dataDir }] };
     expect((await refusal(start(world))).message).toContain("own data");
     expect(world.heads).toHaveLength(0);
+  });
+
+  it("a guarded path that does not exist yet, under a symlinked parent, still guards by real path (~/.ssh missing, home a link)", async () => {
+    const world = await setUp();
+    const home = join(world.root, "home-link");
+    symlinkSync(world.work, home);
+    world.guarded = [join(home, ".ssh")];
+    expect((await refusal(start(world))).message).toContain("own data");
+    expect(world.heads).toHaveLength(0);
+    expect(rowCount(world)).toBe(0);
   });
 
   it("a folder swapped for another while the start awaits its transaction is refused at the start; the key is forgotten", async () => {
