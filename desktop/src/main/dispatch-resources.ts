@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { cpus, type CpuInfo } from "node:os";
-import { DISPATCH_RESOURCES, type DispatchResources, type MemoryReading } from "../dispatch-resources";
+import { DISPATCH_RESOURCES, type DispatchResources, type DispatchSample, type MemoryReading, type ResourcePoint } from "../dispatch-resources";
 import { APP_ORIGIN, type AppFrameEvent } from "./commands/origin";
 
 type ResourceIpc = {
@@ -8,7 +8,9 @@ type ResourceIpc = {
 };
 
 export function registerDispatchResources(ipc: ResourceIpc, trusted: (event: AppFrameEvent) => boolean,
-  visibleShell: () => AppFrameEvent["sender"] | null, sample = createSampler()) {
+  visibleShell: () => AppFrameEvent["sender"] | null, sample = createSampler(), history: ResourceHistory = createResourceHistory()) {
+  // The hour line runs from app start, whether or not the tab is open (one cheap probe a minute, memory only).
+  history.start();
   ipc.handle(DISPATCH_RESOURCES, async (event, ...args) => {
     try {
       const frame = event.senderFrame;
@@ -16,7 +18,7 @@ export function registerDispatchResources(ipc: ResourceIpc, trusted: (event: App
         && frame.url === APP_ORIGIN + "/index.html" && trusted(event);
       if (args.length || !allowed()) return null;
       const snapshot = await sample();
-      return allowed() ? snapshot : null;
+      return allowed() ? { ...snapshot, history: history.points() } : null;
     } catch { return null; } // A closing frame or a failed probe never leaks native error text.
   });
 }
@@ -96,7 +98,7 @@ export function createSampler(probes: Probes = {
   cpu: () => cpus().map(core => core.times),
   memory: async () => memoryReading(await probe()),
   disk: async mount => diskAvailable(await probe(mount), mount),
-}): () => Promise<DispatchResources> {
+}): () => Promise<DispatchSample> {
   let previous: Times[] = [];
   let last = 0;
   const memory = shared(probes.memory, 10_000, memoryReading(""));
@@ -113,4 +115,63 @@ export function createSampler(probes: Probes = {
     return { sampledAt, cpu, ...ram, internal: local, external: ssd };
   }, 4500, null, 1900);
   return async () => await read() ?? { sampledAt: Date.now(), cpu: null, ...memoryReading(""), internal: null, external: null };
+}
+
+/** Points kept: one hour at one a minute. */
+export const HISTORY_POINTS = 60;
+const HISTORY_EVERY = 60_000;
+
+export interface ResourceHistory {
+  start(): void;
+  stop(): void;
+  /** Oldest first, copies. */
+  points(): ResourcePoint[];
+}
+
+type HistoryProbes = Pick<Probes, "cpu" | "memory">;
+type Clock = { now(): number; every(run: () => void, ms: number): { stop(): void } };
+const realClock: Clock = {
+  now: () => Date.now(),
+  every: (run, ms) => {
+    const timer = setInterval(run, ms);
+    timer.unref?.(); // Never keeps the app alive.
+    return { stop: () => clearInterval(timer) };
+  },
+};
+
+/**
+ * The Resource dispatch tab's hour line (B2 chart 5): every minute, the CPU share since the minute before (its own CPU
+ * clock, apart from the tab's 5-second one) and the memory pressure. A ring of 60 in memory; nothing is written.
+ */
+export function createResourceHistory(probes: HistoryProbes = {
+  cpu: () => cpus().map(core => core.times),
+  memory: async () => memoryReading(await probe()),
+}, clock: Clock = realClock): ResourceHistory {
+  const ring: ResourcePoint[] = [];
+  let previous: Times[] = [];
+  let timer: { stop(): void } | undefined;
+  let busy = false;
+  const cpuNow = () => { try { return probes.cpu(); } catch { return []; } };
+  const tick = async () => {
+    if (busy) return; // A stalled memory probe never stacks up readings.
+    busy = true;
+    try {
+      const times = cpuNow();
+      const cpu = utilisation(previous, times);
+      previous = times;
+      // A failed probe is an unknown pressure.
+      const pressure = await probes.memory().then(reading => reading.pressure, (): ResourcePoint["pressure"] => null);
+      ring.push({ at: clock.now(), cpu, pressure });
+      if (ring.length > HISTORY_POINTS) ring.splice(0, ring.length - HISTORY_POINTS);
+    } finally { busy = false; }
+  };
+  return {
+    start() {
+      if (timer) return;
+      previous = cpuNow();
+      timer = clock.every(() => { void tick(); }, HISTORY_EVERY);
+    },
+    stop() { timer?.stop(); timer = undefined; },
+    points: () => ring.map(point => ({ ...point })),
+  };
 }

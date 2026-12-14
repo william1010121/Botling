@@ -5,6 +5,8 @@ import type { Word } from "../en";
 export const storage = {
   // The Storage tab (desktop StorageTab.tsx)
   "storage.tab": "Storage",
+  // The Resource dispatch tab (desktop DispatchTab.tsx), right of Storage
+  "dispatch.tab": "Resource dispatch",
   "storage.search": "Search file names…",
   "storage.add": "Add files",
   "storage.sortLabel": "Sort",
