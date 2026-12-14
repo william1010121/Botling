@@ -253,8 +253,11 @@ export class ContentProtocol {
     const ask = (offset: number, length: number) => this.satelliteRead(link, { type: "satellites.content.read", ...file, offset, length, read } as Command);
     const probe = /^bytes=(\d+)-/.exec(request.headers.get("range") ?? "");
     const probeAt = probe && Number.isSafeInteger(Number(probe[1])) ? Number(probe[1]) : 0;
+    // Listened before the first read (R18 review): a request aborted while that read waits cancels it on the primary too.
+    request.signal?.addEventListener("abort", cancel, { once: true });
     let first: PeerReadResult;
     try {
+      if (request.signal?.aborted) throw new Error("the request was aborted");
       first = await ask(probeAt, PEER_READ_MAX_BYTES);
     } catch (error) {
       cancel();
@@ -262,7 +265,6 @@ export class ContentProtocol {
       this.options.audit?.(`content: satellite read failed (${typeof code === "string" ? code : "no answer"})`);
       return code === "not_found" || code === "forbidden" || code === "bad_request" ? new Response("Not found", { status: 404 }) : goneResponse("offline");
     }
-    request.signal?.addEventListener("abort", cancel, { once: true });
     const size = first.size;
     const ext = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase();
     const type = Object.hasOwn(SATELLITE_TYPES, ext) ? SATELLITE_TYPES[ext]! : "application/octet-stream";

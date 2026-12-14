@@ -280,17 +280,19 @@ response) as a `req`; scope `admin`, and the session refuses it from any session
 (`LOCAL_REQS`, `desktop/src/server/session/session-core.ts`) and on a satellite. The primary's relay
 (`desktop/src/server/satellites/content-relay.ts`) checks every part again, that the satellite is set up with the switch on
 (`registry.active()`), that its link is `live` and offers `contentRead` and that folder id, then asks
-`peer.content.read`. At most 4 reads per satellite are in flight (`SATELLITE_READS_IN_FLIGHT`); more wait in a queue
+`peer.content.read`; a protected name (`protectedPath`, as on the satellite) is refused before it is asked. At most 4 reads per satellite are in flight (`SATELLITE_READS_IN_FLIGHT`); more wait in a queue
 of 64 (beyond it: refused); a read leaving the queue is checked again (CS-02). Each read is one `req` whose answer comes
 as `res.part`s, so the `peer:` stream and other answers go between them on the link. An answer with more bytes than
 asked or bytes past its size is refused. Main serves `Range` from these reads (`rangedResponse`): the first read (at the
 range's start) gives the size; the body is read 256 KiB a time and a page whose `size` differs from the first ends the
 body with an error, as does a page with no bytes before the end (a rewrite that keeps the size is not seen, CS-19).
-Dropping the body or aborting the request sends `satellites.content.cancel` (`read`): the preview's waiting reads are
+Dropping the body or aborting the request (also while the first read waits; a request already aborted asks nothing) sends `satellites.content.cancel` (`read`): the preview's waiting reads are
 dropped and its in-flight ones are forgotten by the link at once (`request(…, { signal })`, late parts dropped
 unbuffered), so their slots are free. The satellite has no read cancel: a cancelled read it already started still
 finishes there and its answer is dropped on the primary, so after a cancel the satellite can briefly have more than 4
-reads running. A satellite file's response has the page policy `sandbox` plus the chat-media policy (a PDF none, for
+reads running. That stays bounded: each read is at most 256 KiB, and the satellite runs at most 16 reads at once
+(`PEER_READS_RUNNING_MAX`, `desktop/src/server/peer/content.ts`) and refuses one more (`conflict`) until one ends, so a
+preview opened and cancelled in a loop cannot pile reads up there. A satellite file's response has the page policy `sandbox` plus the chat-media policy (a PDF none, for
 Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into botlingd yet (R12/R15): until then
 `satelliteCommands` has no `links` and every read is refused (`conflict`, not linked).
 

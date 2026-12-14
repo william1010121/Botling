@@ -22,7 +22,7 @@ import { ContractError, type Command } from "../../src/contract";
 import { PEER_READ_MAX_BYTES, PeerReadResult, PeerWelcome } from "../../src/contract/peer";
 import { decodeFrame, encodeResFrames, FRAME_LIMIT, ResAssembler, type MessageOf, type SessionKind } from "../../src/protocol";
 import { folderRoot, type SatelliteConfig, type SatelliteFolder } from "../../src/server/peer/config";
-import { contentReadHandler, type ContentReadOptions } from "../../src/server/peer/content";
+import { contentReadHandler, PEER_READS_RUNNING_MAX, type ContentReadOptions } from "../../src/server/peer/content";
 import { PeerDispatcher, type PeerHost } from "../../src/server/peer/dispatch";
 import { Satellite } from "../../src/server/peer/satellite";
 
@@ -343,5 +343,30 @@ describe.runIf(process.platform === "linux")("R17: the recorded root stays on th
     expect(welcome?.folders).toEqual([{ id: "proj", label: "proj", path: folder.path }]);
     expect(PeerWelcome.safeParse(welcome).success).toBe(true);
     expect(welcome?.capabilities.contentRead).toBe(true);
+  });
+});
+
+describe.runIf(process.platform === "linux")("R18 review: reads running at once on the satellite are bounded", () => {
+  it("one read more than PEER_READS_RUNNING_MAX is refused (conflict) while they run; each one ended frees its place (10x)", async () => {
+    const { host } = satellite();
+    let parked: (() => void)[] = [];
+    let arrived: () => void = () => undefined;
+    const handler = contentReadHandler(host, {
+      step: (at) => at === "root" ? new Promise<void>((resolve) => { parked.push(resolve); arrived(); }) : undefined,
+    });
+    const ask = () => handler(readCmd("notes.txt"), { primary: PRIMARY }) as Promise<PeerReadResult>;
+    for (let round = 0; round < 10; round += 1) {
+      const all = new Promise<void>((resolve) => { arrived = () => { if (parked.length === PEER_READS_RUNNING_MAX) resolve(); }; });
+      const running = Array.from({ length: PEER_READS_RUNNING_MAX }, ask);
+      await all;
+      expect(await refusal(ask())).toMatchObject({ code: "conflict", message: expect.stringMatching(/too many reads/) });
+      for (const release of parked.splice(0)) release();
+      for (const answer of await Promise.all(running)) expect(text(answer)).toBe("hello satellite");
+    }
+    parked = [];
+    // A refused read (a protected name) frees its place too.
+    const noStep = contentReadHandler(host);
+    for (let i = 0; i < PEER_READS_RUNNING_MAX + 4; i += 1) expect((await refusal(noStep(readCmd(".env"), { primary: PRIMARY }))).code).toBe("forbidden");
+    expect(text(await (noStep(readCmd("notes.txt"), { primary: PRIMARY }) as Promise<PeerReadResult>))).toBe("hello satellite");
   });
 });

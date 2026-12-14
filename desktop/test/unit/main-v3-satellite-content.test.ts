@@ -246,4 +246,30 @@ describe("R18: a file that changes, a preview that is cancelled", () => {
     expect(r.cancels.length).toBe(1);
     expect(r.relay.inFlight("sat1")).toBe(0);
   });
+
+  it("R18 review: a request aborted while its first read waits cancels that read and frees its slot (10 rounds)", async () => {
+    const r = rig();
+    r.satellite.files.set("docs/report v2.pdf", PDF);
+    r.satellite.hold = true;
+    for (let round = 0; round < 10; round += 1) {
+      const controller = new AbortController();
+      const asked = r.satellite.asked.length;
+      const answer = r.protocol.handle(get(URL_PDF, {}, { signal: controller.signal }));
+      await r.satellite.until(() => r.satellite.asked.length === asked + 1, "the first read in flight");
+      expect(r.relay.inFlight("sat1")).toBe(1);
+      controller.abort();
+      expect(r.cancels.length).toBe(round + 1);
+      expect(r.relay.inFlight("sat1")).toBe(0);
+      expect(r.satellite.asked.at(-1)!.aborted()).toBe(true);
+      expect((await answer).ok).toBe(false);
+    }
+    r.satellite.hold = false;
+    r.satellite.release();
+    // A request already aborted asks nothing.
+    const gone = new AbortController();
+    gone.abort();
+    const asked = r.satellite.asked.length;
+    expect((await r.protocol.handle(get(URL_PDF, {}, { signal: gone.signal }))).ok).toBe(false);
+    expect(r.satellite.asked.length).toBe(asked);
+  });
 });

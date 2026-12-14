@@ -74,6 +74,9 @@ describe("R18: the relay checks every part of a content id and the satellite's o
     ["a zero length", { length: 0 }, "bad_request"],
     ["a length over 256 KiB", { length: PEER_READ_MAX_BYTES + 1 }, "bad_request"],
     ["a folder the satellite does not offer", { folder: "home" }, "not_found"],
+    // R18 review: R17's protected names are refused here too, before the satellite is asked.
+    ["a protected name (.env)", { path: "app/.env" }, "forbidden"],
+    ["a protected folder on the way (.ssh)", { path: ".ssh/id_ed25519" }, "forbidden"],
   ];
   for (const [name, over, code] of cases) {
     it(`refuses ${name} before asking the satellite`, async () => {

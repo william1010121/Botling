@@ -3,7 +3,8 @@
   "test/unit/satellite-content-relay.test.ts",
   "test/unit/main-v3-satellite-content.test.ts",
   "test/unit/satellite-link.test.ts",
-  "test/unit/plugin-commands-rescope.test.ts"
+  "test/unit/plugin-commands-rescope.test.ts",
+  "test/unit/peer-content-read.test.ts"
  ],
  "build": false,
  "mutants": [
@@ -244,6 +245,48 @@
    "find": "const type = Object.hasOwn(SATELLITE_TYPES, ext) ? SATELLITE_TYPES[ext]! : \"application/octet-stream\";",
    "replace": "const type = (SATELLITE_TYPES as Record<string, string>)[ext] ?? \"application/octet-stream\";",
    "why": "CS-01: an extension from the URL is looked up with Object.hasOwn"
+  },
+  {
+   "id": "m35-satellite-reads-cap",
+   "file": "src/server/peer/content.ts",
+   "find": "if (running >= PEER_READS_RUNNING_MAX) throw",
+   "replace": "if (false) throw",
+   "why": "R18 review: the satellite runs at most PEER_READS_RUNNING_MAX reads at once (a cancel loop on the primary cannot pile work up there)"
+  },
+  {
+   "id": "m36-satellite-reads-cap-frees",
+   "file": "src/server/peer/content.ts",
+   "find": "      running -= 1;\n",
+   "replace": "",
+   "why": "R18 review: an ended read frees its place on the satellite"
+  },
+  {
+   "id": "m37-satellite-reads-cap-frees-on-refusal",
+   "file": "src/server/peer/content.ts",
+   "find": "      return await readOne(cmd, context);\n    } finally {\n      running -= 1;\n    }",
+   "replace": "      const answer = await readOne(cmd, context);\n      running -= 1;\n      return answer;\n    } finally {\n      void 0;\n    }",
+   "why": "R18 review: a refused read frees its place too (finally)"
+  },
+  {
+   "id": "m38-relay-protected-name",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (protectedPath(cmd.path)) return",
+   "replace": "if (false) return",
+   "why": "R18 review: R17's protected names are refused on the primary before the satellite is asked"
+  },
+  {
+   "id": "m39-window-abort-before-first-read",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "    request.signal?.addEventListener(\"abort\", cancel, { once: true });\n    let first: PeerReadResult;",
+   "replace": "    let first: PeerReadResult;",
+   "why": "R18 review: an abort while the first read waits cancels it on the primary"
+  },
+  {
+   "id": "m40-window-already-aborted",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "if (request.signal?.aborted) throw new Error(\"the request was aborted\");",
+   "replace": "void 0;",
+   "why": "R18 review: a request already aborted asks nothing"
   }
  ]
 }

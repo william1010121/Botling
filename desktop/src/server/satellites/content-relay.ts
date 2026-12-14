@@ -4,8 +4,8 @@
 // the satellite's `{ data, size }` (R17).
 //
 // - A content id is only (satellite id, folder id, relative path): every part is checked here again (CS-12), the
-//   satellite id and the folder id as path parts (/^[A-Za-z0-9_-]{1,64}$/), the path by R17's rule. No absolute path
-//   and no `..` can be named; the satellite checks the path again where it reads (R17, CS-17).
+//   satellite id and the folder id as path parts (/^[A-Za-z0-9_-]{1,64}$/), the path by R17's rule (`PeerRelativePath`
+//   and no name `app_read` protects, `protectedPath`). No absolute path and no `..` can be named; the satellite checks the path again where it reads (R17, CS-17).
 // - Only a satellite that is set up (`ready` in the registry) and whose link is `live` and offers `contentRead` and that folder
 //   id is asked; this is checked when the read is asked and again when it leaves the queue (CS-02).
 // - At most `SATELLITE_READS_IN_FLIGHT` (4) reads per satellite are in flight on its link; more wait in a bounded queue
@@ -14,12 +14,15 @@
 //   frames of the stream and of other answers go between them on the link (head-of-line).
 // - `cancel(read)` drops the preview's waiting reads and ends its in-flight ones at once (the link forgets them, their
 //   late parts are dropped unbuffered): the slots are free for the next preview. The satellite has no read cancel; a
-//   cancelled read it already started still finishes there and its answer is dropped here (named shortcut, CS-19).
+//   cancelled read it already started still finishes there and its answer is dropped here (named shortcut, CS-19). It
+//   stays bounded: each read is at most 256 KiB, and the satellite runs at most `PEER_READS_RUNNING_MAX` (16) reads at
+//   once and refuses more (peer/content.ts), so a preview opened and cancelled in a loop cannot pile work up there.
 // - The answer is checked against the ask: no more bytes than asked, none past the size the satellite reported.
 import type { z } from "zod";
 import { ContractError, type Command, type ErrorCode } from "../../contract";
 import { PEER_READ_MAX_BYTES, PeerFolderId, PeerReadResult, PeerRelativePath } from "../../contract/peer";
 import { SATELLITE_READS_IN_FLIGHT, SatelliteKey, SatelliteReadId } from "../../contract/satellites";
+import { protectedPath } from "../../core/app-tools/read";
 import { PeerLinkError, type PeerOffers } from "./link";
 
 /** How many reads of one satellite may wait for a slot; more are refused. */
@@ -81,6 +84,7 @@ export class SatelliteContentRelay {
     if (!SatelliteKey.safeParse(cmd.satelliteId).success) return refused("bad_request", "not a satellite id");
     if (!PeerFolderId.safeParse(cmd.folder).success) return refused("bad_request", "not a folder id");
     if (!PeerRelativePath.safeParse(cmd.path).success) return refused("bad_request", "not a relative path inside the folder");
+    if (protectedPath(cmd.path)) return refused("forbidden", "a protected name");
     if (!SatelliteReadId.safeParse(cmd.read).success) return refused("bad_request", "not a read id");
     if (!Number.isSafeInteger(cmd.offset) || cmd.offset < 0) return refused("bad_request", "not an offset");
     if (!Number.isSafeInteger(cmd.length) || cmd.length < 1 || cmd.length > PEER_READ_MAX_BYTES) return refused("bad_request", `a length of 1 to ${PEER_READ_MAX_BYTES} bytes`);
