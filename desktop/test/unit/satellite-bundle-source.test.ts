@@ -1,6 +1,7 @@
 // Card R-ship: this build's satellite bundle — packed by scripts/package.mjs into out/satellite, shipped beside app.asar
 // as Resources/satellite (electron-builder.config.cjs), found by bundle-source.ts in both layouts, and refused (one clean
 // line) when missing or damaged. The real packaged check (a dist build's Resources/satellite) is not made here.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -43,6 +44,8 @@ describe("the satellite bundle's place (R-ship)", () => {
     // The package script packs right after the build, into the folder the config ships.
     const script = readFileSync(resolve(__dirname, "../../scripts/package.mjs"), "utf8");
     expect(script).toMatch(/pack-satellite\.mjs"\), join\(desktop, "out", SATELLITE_FOLDER\)/);
+    // A failed pack stops the package (no app without its bundle).
+    expect(script).toContain("if (packed.status !== 0) process.exit(packed.status ?? 1);");
   });
 
   it.each([
@@ -82,12 +85,24 @@ describe("the satellite bundle's place (R-ship)", () => {
     expect(bundleVersionAt(dir)).toBeNull();
     writeFileSync(join(dir, "version"), `${packed.version}\n${"x".repeat(5000)}`);
     expect(bundleVersionAt(dir)).toBeNull();
+    // Over the cap but parseable once trimmed (review R-ship, mutant s4): only the size cap refuses it.
+    writeFileSync(join(dir, "version"), `${packed.version}\n${" ".repeat(5000)}`);
+    expect(bundleVersionAt(dir)).toBeNull();
+    writeFileSync(join(dir, "version"), `${packed.version}\n${" ".repeat(4000)}`);
+    expect(bundleVersionAt(dir)).toBe(packed.version);
     const real = join(root, "real-version");
     writeFileSync(real, `${packed.version}\n`);
     rmSync(join(dir, "version"));
     symlinkSync(real, join(dir, "version"));
     expect(bundleVersionAt(dir)).toBeNull();
     expect(bundleRefusal(dir)).not.toBeNull();
+    // CS-17: a FIFO in its place is refused without blocking (O_NONBLOCK, then fstat), a folder too.
+    rmSync(join(dir, "version"));
+    execFileSync("mkfifo", [join(dir, "version")]);
+    expect(bundleVersionAt(dir)).toBeNull();
+    rmSync(join(dir, "version"));
+    mkdirSync(join(dir, "version"));
+    expect(bundleVersionAt(dir)).toBeNull();
   });
 
   it("a tgz that does not hash to its version (a mixed or cut pack) is refused on load, one clean line", () => {

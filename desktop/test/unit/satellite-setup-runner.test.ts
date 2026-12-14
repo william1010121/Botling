@@ -9,9 +9,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ContractError } from "../../src/contract";
 import type { SatelliteSetupRunView } from "../../src/contract/satellites";
-import { satelliteCommands, workersRunningSeam, type SatelliteCommands } from "../../src/server/satellites";
+import { satelliteCommands, satelliteSetupRunner, SatelliteSetupRuns, SetupRunError, workersRunningSeam, type SatelliteCommands } from "../../src/server/satellites";
 import type { InstallHost, InstallResult } from "../../src/server/satellites/install";
-import { NO_OFFERS, type PeerLinkStatus } from "../../src/server/satellites/link";
+import { NO_OFFERS, type PeerLink, type PeerLinkStatus } from "../../src/server/satellites/link";
 import type { SetupOptions, SetupResult, SetupStep } from "../../src/server/satellites/setup";
 import { sh, type ExecOptions, type MasterState, type RemoteCommand, type RunResult } from "../../src/server/satellites/ssh";
 import type { SupervisedTransport, SupervisorClock } from "../../src/server/satellites/supervisor";
@@ -95,7 +95,16 @@ function r08Script(calls: SetupOptions[], gate?: { at: SetupStep; reached: Defer
   };
 }
 
-async function setup(options: { bundle?: "ok" | "missing" | "damaged"; setUp?: StandIn; ledgerRows?: (id: string) => number | null; watch?: boolean } = {}) {
+/** A peer link that only answers its status (R-wire's `peerLink` seam), for the wired workersRunning seam. */
+function statusLink(satelliteId: string, status: Pick<PeerLinkStatus, "state" | "linkedAt">): PeerLink {
+  const link: Pick<PeerLink, "watch" | "start" | "stop" | "nudge" | "retry" | "status"> = {
+    watch: () => () => undefined, start: () => undefined, stop: async () => undefined, nudge: () => undefined, retry: async () => undefined,
+    status: () => ({ satelliteId, ...status, bundle: null, offers: NO_OFFERS }),
+  };
+  return link as PeerLink;
+}
+
+async function setup(options: { bundle?: "ok" | "missing" | "damaged"; setUp?: StandIn; ledgerRows?: (id: string) => number | null; watch?: boolean; link?: Pick<PeerLinkStatus, "state" | "linkedAt"> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botling-setup-runner-"));
   dirs.push(dir);
   const settings = (on: boolean) => writeFileSync(join(dir, "settings.json"), JSON.stringify({ experimentalSatellites: on }));
@@ -112,6 +121,7 @@ async function setup(options: { bundle?: "ok" | "missing" | "damaged"; setUp?: S
     dataDir: dir, store, reader: () => reader,
     transport: (alias) => { const t = new ExecTransport(alias); transports.push(t); return t; },
     supervisor: { clock, aliasInConfig: () => true, random: () => 0.5 },
+    ...(options.link ? { peerLink: (satellite: { id: string }) => statusLink(satellite.id, options.link!) } : {}),
     setup: {
       bundleDir: bundle.dir, primary: PRIMARY,
       setUp: options.setUp ?? r08Script(calls),
@@ -234,6 +244,54 @@ describe("satellites.setup runs R08 over the satellite's own master with this bu
     expect(t.satellite().state).toBe("setup");
     // The restart step never ran.
     expect(t.transports[0]!.execs.some((text) => text.includes("health"))).toBe(false);
+  });
+});
+
+describe("review R-ship: guards the first tests left out", () => {
+  it("the runner refuses at once when the switch is off or the satellite gone: no bundle read, no transport asked, no setup", async () => {
+    const asked: string[] = [];
+    const setUps: SetupOptions[] = [];
+    const runner = satelliteSetupRunner({
+      bundleDir: null, primary: PRIMARY,
+      transport: (id) => { asked.push(id); return undefined; },
+      allowed: () => false,
+      workersRunning: async () => 0,
+      setUp: r08Script(setUps),
+    });
+    const t = await setup({ watch: false });
+    const error = await runner(t.satellite(), () => undefined).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SetupRunError);
+    expect(error).toMatchObject({ kind: "stopped" });
+    expect(asked).toEqual([]);
+    expect(setUps).toHaveLength(0);
+  });
+
+  it("the wired seam reads the satellite's own link: a link that was welcomed keeps the old service (`waiting`)", async () => {
+    const t = await setup({ link: { state: { kind: "waiting", until: 2, error: "lost" }, linkedAt: 1 } });
+    await t.start();
+    await t.own.setupRuns.settled(t.id);
+    expect(t.run()).toMatchObject({ phase: "waiting", workers: null });
+    expect(t.satellite().state).toBe("setup");
+    // The same satellite with a link never welcomed this run: 0 workers, so the setup goes on to ready.
+    const fresh = await setup({ link: { state: { kind: "off" }, linkedAt: null } });
+    await fresh.start();
+    await fresh.own.setupRuns.settled(fresh.id);
+    expect(fresh.run()).toMatchObject({ phase: "ready" });
+  });
+
+  it("a preflight that throws refuses the start (fail closed), one clean line, nothing runs", async () => {
+    const t = await setup();
+    let ran = 0;
+    const runs = new SatelliteSetupRuns({
+      registry: t.own.registry, switchOn: () => true, now: () => 1,
+      runner: async () => { ran++; return { outcome: "ready", bundle: t.bundle.version }; },
+      preflight: () => { throw new Error("EACCES\nsecret line"); },
+    });
+    const error = (() => { try { runs.start(t.id); return null; } catch (e) { return e as Error & { code?: string }; } })();
+    expect(error).toMatchObject({ code: "unavailable" });
+    expect(error!.message).not.toMatch(/[\r\n]|secret/);
+    expect(ran).toBe(0);
+    expect(runs.views()).toEqual([]);
   });
 });
 
