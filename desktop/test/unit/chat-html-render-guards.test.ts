@@ -62,7 +62,7 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
     const changed = vi.fn();
     const host = fake<Bot>({ readOnly: condition === "read-only", shuttingDown: false, turn, changed });
     const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
-    const subject = new BotHead(host, fake<BotContext>({ owner }));
+    const subject = new BotHead(host, fake<BotContext>({ owner, options: fake<BotOptions>({}) }));
     subject.attach(head);
     if (condition === "planning") subject["planningHead"] = head;
     const caller: ToolCaller = condition === "worker" ? "worker" : "coordinator";
@@ -404,4 +404,19 @@ it("measures a resource when it loads without a resize or DOM mutation", async (
   } finally {
     close();
   }
+});
+
+it("reports CSS radio tab changes even when resize callbacks are deferred", async () => {
+  const { window, reported, close } = await embeddedHeight(
+    '<input type="radio" name="tabs" id="short" checked><input type="radio" name="tabs" id="tall">' +
+    '<label for="short">Short</label><label for="tall">Tall</label>',
+  );
+  try {
+    const { document } = window;
+    Object.defineProperty(document.body, "scrollHeight", {
+      get: () => document.querySelector("#tall:checked") ? 520 : 120,
+    });
+    for (const id of ["tall", "short"]) document.querySelector<HTMLLabelElement>(`label[for="${id}"]`)!.click();
+    expect(reported).toEqual([20, 520, 120]);
+  } finally { close(); }
 });
