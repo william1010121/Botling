@@ -52,6 +52,7 @@ export const DEFAULT_TIMING: HostTiming = { hook: 5_000, call: 60_000, load: 30_
 
 // Allow the utility launcher time for its graceful and forced kill before bounding the wait for exit.
 const UTILITY_EXIT_TIMEOUT = 5_000;
+const LOAD_ATTEMPTS = 3;
 
 const HostMessage = z.strictObject({
   id: z.number().int().nonnegative().optional(),
@@ -107,6 +108,7 @@ export class PluginHostClient {
   private loaded = new Set<string>();
   /** Loads asked of the host so far (the newest one's answer says what runs). */
   private loads = 0;
+  private loadExhausted = false;
   private connection: HostConnection | null = null;
   private closing: Promise<void> | null = null;
   private shuttingDown: Promise<void> | null = null;
@@ -143,7 +145,7 @@ export class PluginHostClient {
     this.specs = specs;
     if (!specs.length) this.stop();
     else if (!this.connection) this.start();
-    else if (this.running) void this.load();
+    else if (this.running || this.loadExhausted) void this.load();
   }
 
   /**
@@ -191,7 +193,7 @@ export class PluginHostClient {
   }
 
   async waitUntilReady(timeout = this.timing.ready): Promise<boolean> {
-    await Effect.runPromise(waitWhile(() => !this.running, timeout));
+    await Effect.runPromise(waitWhile(() => !this.running && !this.loadExhausted, timeout));
     return this.running;
   }
 
@@ -242,7 +244,7 @@ export class PluginHostClient {
   event(name: string, data: unknown) {
     if (this.running) {
       if (this.events.has(name)) this.write({ method: "event", params: { name, data } });
-    } else if (this.specs.length && !this.stopping) {
+    } else if (this.specs.length && !this.stopping && !this.loadExhausted) {
       this.early.push({ name, data, at: Date.now() });
       if (this.early.length > 100) this.early.shift();
     }
@@ -274,13 +276,14 @@ export class PluginHostClient {
     const waitStarted = Date.now();
     await this.whenLoaded(plugin, this.timing.load);
     if (Date.now() - waitStarted > 50) this.log(`plugin host: a web call waited ${Date.now() - waitStarted} ms for the plugin to load`);
-    if (this.running && this.loaded.has(plugin) && !this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
+    if (!this.runs(plugin) || this.stopping) throw new Error(`Plugin "${plugin}" is not loaded.`);
+    if (!this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
     return this.request("web", { plugin, method, params, from }, plugin, this.timing.call);
   }
 
   /** Resolves once the host runs `plugin`, it is no longer meant to, or `timeout` ms went by. */
   whenLoaded(plugin: string, timeout: number): Promise<void> {
-    return Effect.runPromise(waitWhile(() => !this.stopping && this.specs.some((spec) => spec.name === plugin) && !this.runs(plugin), timeout));
+    return Effect.runPromise(waitWhile(() => !this.loadExhausted && !this.stopping && this.specs.some((spec) => spec.name === plugin) && !this.runs(plugin), timeout));
   }
 
   request(method: string, params: unknown, plugin: string | null = null, timeout = this.timing.hook): Promise<unknown> {
@@ -309,6 +312,7 @@ export class PluginHostClient {
       this.problem = "Node not found, so plugins' program parts can't run.";
       return;
     }
+    this.loadExhausted = false;
     this.problem = null;
     this.stopping = false;
     this.shutDown = false;
@@ -367,6 +371,7 @@ export class PluginHostClient {
   private close(connection: HostConnection): Promise<void> {
     if (this.connection !== connection) return Promise.resolve();
     if (this.closing) return this.closing;
+    this.cancelRestart();
     this.clearRegistration();
     this.lines = this.splitterFor(connection);
     // Scope.close does not wait for an already-started close. Share the first close result.
@@ -375,7 +380,9 @@ export class PluginHostClient {
       this.closing = null;
       if (this.shutDown || !this.specs.length) return;
       if (this.stopping) this.restart();
-      else this.scheduleRestart();
+      else this.scheduleRestart(this.timing.restartDelay, () => {
+        if (!this.connection) this.restart();
+      });
     }, () => {
       this.problem = "The plugin host did not stop.";
       this.closing = null;
@@ -401,12 +408,13 @@ export class PluginHostClient {
     void this.close(connection).catch(() => { /* close reported the failure */ });
   }
 
-  private scheduleRestart() {
+  // A connected host can retry a load, a disconnected one can restart. Both stop on shutdown.
+  private scheduleRestart(delay: number, resume: () => void) {
     const wait = this.restartWait = new AbortController();
-    void Effect.runPromise(sleepUnref(this.timing.restartDelay), { signal: wait.signal }).then(() => {
+    void Effect.runPromise(sleepUnref(delay), { signal: wait.signal }).then(() => {
       if (this.restartWait !== wait) return;
       this.restartWait = null;
-      if (!this.connection && !this.stopping && this.specs.length) this.restart();
+      if (!this.stopping && this.specs.length) resume();
     }, () => { /* stopped during the delay */ });
   }
 
@@ -471,7 +479,7 @@ export class PluginHostClient {
     const value = (params ?? {}) as Record<string, unknown>;
     switch (method) {
       case "ready":
-        void this.load();
+        if (!this.loadExhausted && !this.restartWait) void this.load();
         return;
       case "registered": {
         const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
@@ -492,9 +500,11 @@ export class PluginHostClient {
     }
   }
 
-  private async load() {
+  private async load(attempt = 1) {
     const connection = this.connection;
     if (!connection?.connected || this.stopping) return;
+    this.cancelRestart();
+    this.loadExhausted = false;
     let result: unknown;
     const asked = this.specs;
     try { this.beforeLoad?.(); }
@@ -505,8 +515,29 @@ export class PluginHostClient {
       const plugins = asked.map(spec => spec.name === TICKETS_PLUGIN && spec.appDataDir !== undefined
         ? { ...spec, researchTickets: true } : spec);
       result = await this.request("load", { plugins }, null, this.timing.load);
-    } catch {
-      this.log("plugin host: loading failed");
+    } catch (error) {
+      // A host RPC error can contain plugin secrets. Only print known transport diagnostics.
+      const safe = [
+        `The plugin host did not answer within ${this.timing.load / 1000} s.`,
+        "The plugin host request could not be sent.", "The plugin host exited.", "The plugin host is not running.",
+      ];
+      const reason = error instanceof Error && safe.includes(error.message) ? error.message : "Remote load error (details redacted).";
+      const names = JSON.stringify(asked.map(spec => spec.name));
+      this.log(`plugin host: loading failed after ${Date.now() - loadStarted} ms (attempt ${attempt}/${LOAD_ATTEMPTS}); plugins ${names}; ${reason}`);
+      if (!connection.connected || this.stopping || load !== this.loads) return;
+      if (asked !== this.specs) return void this.load();
+      if (attempt >= LOAD_ATTEMPTS) {
+        this.loadExhausted = true;
+        this.early.length = 0;
+        return;
+      }
+      this.scheduleRestart(this.timing.restartDelay * 2 ** (attempt - 1), () => {
+        if (!connection.connected || load !== this.loads) return;
+        // Re-read grants and snapshots. The refresh can itself replace, disable or reload the host.
+        try { this.beforeRestart?.(); }
+        catch { this.update([]); return; }
+        if (connection.connected && load === this.loads) void this.load(attempt + 1);
+      });
       return;
     }
     if (!connection.connected) return;
@@ -547,6 +578,7 @@ export class PluginHostClient {
       this.log(`plugin host: a cleanup of ${known ? JSON.stringify(name) : "?"} failed`);
     }
     if (!connection.connected || this.stopping) return;
+    if (load !== this.loads) return;
     this.loaded = loaded;
     this.running = true;
     const early = this.early.splice(0).filter((event) => Date.now() - event.at < 30_000);
