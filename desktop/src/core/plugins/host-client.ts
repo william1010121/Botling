@@ -53,6 +53,7 @@ export const DEFAULT_TIMING: HostTiming = { hook: 5_000, call: 60_000, load: 30_
 // Allow the utility launcher time for its graceful and forced kill before bounding the wait for exit.
 const UTILITY_EXIT_TIMEOUT = 5_000;
 const LOAD_ATTEMPTS = 3;
+const LOAD_PROBE_DELAY = 60_000;
 
 const HostMessage = z.strictObject({
   id: z.number().int().nonnegative().optional(),
@@ -167,6 +168,7 @@ export class PluginHostClient {
 
   private clearRegistration() {
     this.running = false;
+    this.loadExhausted = false;
     this.beforeSendHooks = 0;
     this.afterReplyHooks = 0;
     this.commands = [];
@@ -504,7 +506,8 @@ export class PluginHostClient {
     const connection = this.connection;
     if (!connection?.connected || this.stopping) return;
     this.cancelRestart();
-    this.loadExhausted = false;
+    // Background attempts must not reopen the 30 s wait for callers.
+    if (attempt === 1) this.loadExhausted = false;
     let result: unknown;
     const asked = this.specs;
     try { this.beforeLoad?.(); }
@@ -523,15 +526,16 @@ export class PluginHostClient {
       ];
       const reason = error instanceof Error && safe.includes(error.message) ? error.message : "Remote load error (details redacted).";
       const names = JSON.stringify(asked.map(spec => spec.name));
-      this.log(`plugin host: loading failed after ${Date.now() - loadStarted} ms (attempt ${attempt}/${LOAD_ATTEMPTS}); plugins ${names}; ${reason}`);
+      const phase = attempt > LOAD_ATTEMPTS ? "background" : `attempt ${attempt}/${LOAD_ATTEMPTS}`;
+      this.log(`plugin host: loading failed after ${Date.now() - loadStarted} ms (${phase}); plugins ${names}; ${reason}`);
       if (!connection.connected || this.stopping || load !== this.loads) return;
       if (asked !== this.specs) return void this.load();
       if (attempt >= LOAD_ATTEMPTS) {
         this.loadExhausted = true;
         this.early.length = 0;
-        return;
       }
-      this.scheduleRestart(this.timing.restartDelay * 2 ** (attempt - 1), () => {
+      const delay = this.loadExhausted ? LOAD_PROBE_DELAY : this.timing.restartDelay * 2 ** (attempt - 1);
+      this.scheduleRestart(delay, () => {
         if (!connection.connected || load !== this.loads) return;
         // Re-read grants and snapshots. The refresh can itself replace, disable or reload the host.
         try { this.beforeRestart?.(); }
@@ -580,6 +584,7 @@ export class PluginHostClient {
     if (!connection.connected || this.stopping) return;
     if (load !== this.loads) return;
     this.loaded = loaded;
+    this.loadExhausted = false;
     this.running = true;
     const early = this.early.splice(0).filter((event) => Date.now() - event.at < 30_000);
     for (const { name, data } of early) this.event(name, data);
