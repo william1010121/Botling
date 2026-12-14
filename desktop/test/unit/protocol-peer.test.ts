@@ -160,6 +160,8 @@ describe("peer hello and welcome", () => {
     expect(refusedFor({ ...windowHello, deviceId: "desktop" }, "fe", windowLocal).reason).toBe("malformed");
     expect(refusedFor({ ...windowHello, want: [botStream], cursors: { [own]: { logId: logA, seq: 1 } } }, "fe", windowLocal).reason).toBe("malformed");
     expect(refusedFor({ ...windowHello, want: [botStream], cursors: {}, outbox: [cmdBody(peerCommands["peer.worker.cancel"]!)] }, "fe", windowLocal).reason).toBe("role");
+    // A window command queued for a peer stream (the codec's peerRefusal skips a hello's own fields; the schema refuses it).
+    expect(refusedFor({ ...windowHello, want: [botStream], cursors: {}, outbox: [cmdBody(chatSend, own)] }, "fe", windowLocal).reason).toBe("malformed");
     accepted({ ...windowHello, want: [botStream], cursors: {}, outbox: [cmdBody(chatSend)] }, "fe", windowLocal);
   });
 
