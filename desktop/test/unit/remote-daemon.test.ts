@@ -4,6 +4,9 @@
 // and botlingd. Checked: pairing; the bot list with the main bot; a message sent from the device gets the bot's reply
 // (a change notice, then a read); an ordinary choice is answered once (a repeated key gets the same receipt, another key
 // is refused, botlingd shows one pick); revoking ends the device at once; botlingd never takes the agent for the window.
+// Capability boundary, from the frames on the agent's own botlingd socket: botlingd never sends it a `shell.*` (or
+// `content.*`) frame, the agent only ever sends session frames (hello, sub, cmd, req, …), and a device asking for
+// `admin`, `content.*`, `shell.done`, raw `cmd`/`req` or stop gets `forbidden` with nothing going to botlingd.
 // Then an agent stopped while an action is in flight (botlingd took it, its answer never came in): the restarted agent
 // ties its journal to the stored outbox, botlingd applies the action once, the receipt turns done, a decision stays
 // locked until then, and nothing is sent again.
@@ -38,6 +41,26 @@ function botlingd(): Promise<{ daemon: BotlingdProcess; MAIN: string }> {
   })();
 }
 
+/** The top-level `t` of a wire frame. */
+function typeOf(raw: string | Uint8Array): string {
+  const frame = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+  try { return String((JSON.parse(frame) as { t?: unknown }).t); } catch { return /"t":"([^"]+)"/.exec(frame)?.[1] ?? "?"; }
+}
+
+/** A dial to botlingd that records every frame's type, both ways. */
+function recordingDial(socketPath: string): { dial: Dial; inbound: string[]; outbound: string[] } {
+  const inbound: string[] = [];
+  const outbound: string[] = [];
+  const dial: Dial = (handlers) => {
+    const socket = unixDial({ path: socketPath })({ ...handlers, frame: (frame) => { inbound.push(typeOf(frame)); handlers.frame(frame); } });
+    return { close: () => socket.close(), send: (frame) => { outbound.push(typeOf(frame)); socket.send(frame); } };
+  };
+  return { dial, inbound, outbound };
+}
+
+/** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
+const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
+
 describe("remote v1 on a real botlingd", () => {
   it("pairs, lists bots, sends and gets the reply, answers a choice once, and revokes", async () => {
     const { daemon, MAIN } = await botlingd();
@@ -49,7 +72,8 @@ describe("remote v1 on a real botlingd", () => {
     const url = `ws://127.0.0.1:${relay.port}/ws`;
     const config = { ...made, relay: url };
 
-    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.socket }), token: () => daemon.token, outcomeWaitMs: 30_000 });
+    const wire = recordingDial(daemon.socket);
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: wire.dial, token: () => daemon.token, outcomeWaitMs: 30_000 });
     closers.push(() => port.close());
     const devices = new DeviceStore(stateDir);
     const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(stateDir), daemon: port });
@@ -106,6 +130,18 @@ describe("remote v1 on a real botlingd", () => {
 
     // Not the window: botlingd never sent the agent a shell ask, and the agent's hello was not "desktop".
     expect(daemon.log).not.toMatch(/cannot send/);
+    // The device asks for what the remote channel does not carry: refused at the gateway, nothing reaches botlingd.
+    const cmdsBefore = wire.outbound.filter((type) => type === "cmd").length;
+    for (const op of ["admin", "content.find", "content.open", "shell.done", "shell.attach", "cmd", "req", "turn.stop", "component.approve", "settings.set", "files.add", "plugins.install"]) {
+      expect(await conn.call(op, { botId: MAIN, req: "r1", ok: true, op: "pair", args: {} }), op).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // No command went out for any of them (reads may, for change notices; actions are the only commands).
+    expect(wire.outbound.filter((type) => type === "cmd").length).toBe(cmdsBefore);
+    expect(wire.inbound.length).toBeGreaterThan(0);
+    expect(wire.inbound.filter((type) => type.startsWith("shell.") || type.startsWith("content."))).toEqual([]);
+    expect(wire.outbound.filter((type) => !AGENT_SENDS.has(type))).toEqual([]);
+    expect(wire.outbound[0]).toBe("hello");
 
     // Revoke (as the CLI does, from another store): the device ends at once.
     new DeviceStore(stateDir).revoke(pairing.deviceId);
