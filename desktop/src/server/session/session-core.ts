@@ -1,10 +1,11 @@
 // The session core (single-machine): what one front end's local session does (hello/welcome, streams, live gate,
 // commands, cancels, req/res, content.find/open, admin, shell.done, keepalive).
-import type { Command, CommandType } from "../../contract";
+import type { Command, CommandType, PeerWelcome } from "../../contract";
 import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId, type WelcomeServer, type WireMessage } from "../../protocol";
 import { routeOf } from "../intents";
 import type { LiveSubscription } from "../live";
 import { readStream, SnapTooLargeError, type LogReader } from "../log";
+import type { PeerGrant } from "../peer/dispatch";
 import { LiveGate } from "./live-gate";
 import { errorText, SessionCommands, type RequestTiming } from "./session-commands";
 import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
@@ -59,7 +60,7 @@ export abstract class SessionCore {
       send: (message, what) => this.send(message, what), sendRes: (message, command, timing) => this.sendRes(message, command, timing),
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
-      cancelRefusal: (message) => this.cancelRefusal(message),
+      cancelRefusal: (message) => this.cancelRefusal(message), peerGrant: () => this.peerGrant(),
     });
   }
 
@@ -78,6 +79,10 @@ export abstract class SessionCore {
   protected frameRefusal(): ShellRefusal | null { return null; }
   protected subRefusal(_stream: StreamId): string | null { return null; }
   protected opened(_hello: MessageOf<"hello">): void {}
+  /** A peer session's `welcome.peer` (design P); undefined for every other session. */
+  protected welcomePeer(): PeerWelcome | undefined { return undefined; }
+  /** A peer session's standing, checked again on every peer request (design P); null for every other session. */
+  protected peerGrant(): PeerGrant | null { return null; }
   protected closing(): void {}
 
   protected startTimers(): void {
@@ -211,11 +216,15 @@ export abstract class SessionCore {
       if (!this.send(message, streamOf(message))) throw new Error("cannot send log frame");
       this.onLogFrame(message);
     }, (stream, error) => this.subFailed(stream, error));
+    // A peer session sends no `cmd`, so it has no slots to continue (and names no stream but its own `peer:`).
     let next: Record<string, number> = {};
-    try { next = this.host.nextFor(hello.deviceId, hello.originEpoch); } catch (error) { this.host.log(`session: next for ${hello.deviceId}: ${errorText(error)}`); }
+    if (!this.kind.peer) {
+      try { next = this.host.nextFor(hello.deviceId, hello.originEpoch); } catch (error) { this.host.log(`session: next for ${hello.deviceId}: ${errorText(error)}`); }
+    }
+    const peer = this.welcomePeer();
     this.send({
       t: "welcome", serverId: this.host.serverId, protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }, minFeVersion: this.host.minFeVersion,
-      rosterDigest: null, servers: [this.selfServerEntry()], next, views: {},
+      rosterDigest: null, servers: [this.selfServerEntry()], next, views: {}, ...(peer ? { peer } : {}),
     } as MessageOf<"welcome">);
     this.opened(hello);
     for (const body of hello.outbox) this.queueCmd(body);

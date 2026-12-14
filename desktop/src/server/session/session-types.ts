@@ -4,6 +4,7 @@ import type { TurnEngine } from "../effects";
 import type { IntentRuntime } from "../intents";
 import type { LiveChannel } from "../live";
 import type { LogHub } from "../log";
+import type { Satellite } from "../peer/satellite";
 import type { ShellBridge } from "../shell-bridge";
 import type { LiveGateClock } from "./live-gate";
 
@@ -43,6 +44,11 @@ export interface SessionHost {
   admin?: AdminHost;
   /** Own `srv:` table feed for `plugin:` rows. */
   tables?: SessionTables;
+  /**
+   * Satellite mode (design P): the peer hello gate and request dispatcher. Absent or null on a primary, which refuses
+   * every `hello { as: "peer" }` and every `peer` command.
+   */
+  satellite?: Satellite | null;
 }
 
 /** Own table feed for `plugin:` rows pushed to local front ends beside the log stream. */
