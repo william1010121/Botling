@@ -21,8 +21,8 @@ const fixture=vi.hoisted(()=>{
  }
  return {heads,Head};
 });
-vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } }}; });
-vi.mock('../../src/core/agent/codex',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),CodexHead:class extends fixture.Head{ readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; }}; });
+vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<typeof import('../../src/core/agent/head')>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } }}; });
+vi.mock('../../src/core/agent/codex',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<typeof import('../../src/core/agent/codex')>(),CodexHead:class extends fixture.Head{ readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; }}; });
 vi.mock('../../src/core/agent/agy-acp-verify', () => ({ verifyAcpRuntime() {} }));
 vi.mock('../../src/core/agent/agy-acp-head',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; }}; });
 import {Bot} from '../../src/core/bot';
@@ -57,7 +57,7 @@ function poller(b:Bot,engine:string,id='poller'){
 const tasksOf=(r:ChatRecord):BackgroundTask[]=>Array.isArray(r.backgroundTasks)?r.backgroundTasks:[];
 const chip=(b:Bot,id:string)=>b.records.flatMap(tasksOf).find(t=>t.id===id);
 const card=(b:Bot)=>b.records.find(r=>r.role==='notice'&&r.text.includes('waiting for active work'));
-const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
+const texts=(b:Bot)=>b.snapshot().messages.map((m)=>m.text);
 /**
  * The turns any head was sent for the message `words`: a user message is a paragraph of its own in what its turn sends
  * (`BotGroup.send` joins with a blank line). A wake briefing quotes the chat as `[time] User: …` and the reactions note as
@@ -86,7 +86,7 @@ it('reproduces the wedge: work that never ends holds the message, and the card o
  const notice=card(b)!;
  expect(notice.choices?.map(c=>c.label)).toEqual([HOLD_RESTART_NOW,HOLD_SEND_NOW]);
  expect(notice.appQuestion).toBe(true);
- const view=b.snapshot().messages.find((m:any)=>m.id===notice.id)!;
+ const view=b.snapshot().messages.find((m)=>m.id===notice.id)!;
  expect(view.choices?.map(c=>c.label)).toEqual([HOLD_RESTART_NOW,HOLD_SEND_NOW]);
  expect(view.chosen??null).toBeNull();expect(view.answer??null).toBeNull();
 });
