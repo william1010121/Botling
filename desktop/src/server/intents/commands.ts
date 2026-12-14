@@ -172,6 +172,8 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "satellites.rename": reserveSlot("the satellite registry (server.db), written in its own transaction", "none", SAME),
   "satellites.setFolders": reserveSlot(ASYNC, "none", "resolves and sets the same folders again"),
   "satellites.remove": reserveSlot("the satellite registry (server.db), written in its own transaction", "none", "refused: already removed"),
+  // R05: the window's wake hint; the SSH masters live in botlingd's memory, nothing is written.
+  "satellites.wake": reserveSlot("the satellites' SSH masters live in botlingd's memory (supervisor.ts)", "none", "a second wake checks again; no new connection"),
   "routines.change": legacy("a bot's routines (routines.json); the core drops a repeated add with the same requestId", "low", "an add without a requestId makes a second routine"),
 
   // A primary's asks of a satellite (design P): `req` on a peer link only.
