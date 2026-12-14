@@ -3,7 +3,7 @@
 // shell scripts, flock, sha256sum, tar and the rename run as they would on a satellite, inside a temp folder. The Node
 // "tarball" is a tiny fake with its own pin (a shell script that answers --version and hands anything else to this
 // Node), and `curl` is a fake on PATH: nothing is downloaded. Linux test host only for the remote part.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -97,10 +97,43 @@ describe("bundle version and local checks", () => {
       expect(() => readBundle(dir)).toThrow(expect.objectContaining({ kind: "bundle" }));
       rmSync(join(dir, "satellite.tgz"));
       mkdirSync(join(dir, "satellite.tgz"));
-      expect(() => readBundle(dir)).toThrow();
+      expect(() => readBundle(dir)).toThrow(expect.objectContaining({ kind: "bundle", message: expect.stringMatching(/not a regular file/) }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("readBundle refuses a symlinked file and a FIFO, without blocking on the FIFO (CS-17)", () => {
+    const dir = mkdtempSync("/tmp/r07-read-");
+    const tgz = join(dir, "satellite.tgz");
+    let writer: ReturnType<typeof spawn> | undefined;
+    try {
+      const good = fakeBundle();
+      writeFileSync(join(dir, "real.tgz"), good.tgz);
+      writeFileSync(join(dir, "version"), `${good.version}\n`);
+      symlinkSync(join(dir, "real.tgz"), tgz); // points at the right bytes: only the link itself is refused
+      expect(() => readBundle(dir)).toThrow(expect.objectContaining({ kind: "bundle" }));
+      rmSync(tgz);
+      execFileSync("mkfifo", [tgz]);
+      // CS-08: fixed delay kept — a late writer is the safety net that ends an open that blocks (the bug this test
+      // catches); a non-blocking open is refused in milliseconds, long before it arrives.
+      writer = spawn("/bin/sh", ["-c", 'sleep 5; exec 3>"$1"', "sh", tgz], { stdio: "ignore" });
+      const started = Date.now();
+      expect(() => readBundle(dir)).toThrow(expect.objectContaining({ kind: "bundle" }));
+      expect(Date.now() - started).toBeLessThan(4000);
+    } finally {
+      writer?.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a Node download address that is not https is refused before anything runs on the satellite", async () => {
+    const commands: string[] = [];
+    const host: InstallHost = { alias: "x", exec: async (c) => { commands.push(c.text); return { code: 0, stdout: Buffer.alloc(0), stderr: "" }; } };
+    for (const baseUrl of ["http://nodejs.org/dist", "https://nodejs.org/dist?x=$(id)", "file:///etc"]) {
+      await expect(ensureNode(host, { root: "/home/sat/.botling", platform: LINUX_X64, baseUrl })).rejects.toThrow(expect.objectContaining({ kind: "download" }));
+    }
+    expect(commands).toEqual([]);
   });
 
   it("a bundle whose bytes do not hash to its version is refused before anything runs on the satellite", async () => {
@@ -207,6 +240,18 @@ function recorder(cut?: (stdin: Buffer) => Buffer): { host: InstallHost; calls: 
 }
 
 const botling = () => join(satHome, ".botling");
+/** Every item under `dir` (install.lock aside, its open-for-append changes nothing): kind, content hash, link target. */
+function tree(dir: string, prefix = ""): string[] {
+  return readdirSync(dir).sort().flatMap((name) => {
+    if (!prefix && name === "install.lock") return [];
+    const path = join(dir, name);
+    const rel = `${prefix}${name}`;
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) return [`${rel} -> ${readlinkSync(path)}`];
+    if (st.isDirectory()) return [`${rel}/ ${(st.mode & 0o777).toString(8)}`, ...tree(path, `${rel}/`)];
+    return [`${rel} ${(st.mode & 0o777).toString(8)} ${sha(readFileSync(path))}`];
+  });
+}
 const current = () => readlinkSync(join(botling(), "current"));
 const appDirs = () => readdirSync(botling()).filter((n) => n.startsWith("app-")).sort();
 const stages = () => readdirSync(botling()).filter((n) => n.startsWith(".stage-") || n.startsWith(".current-"));
@@ -264,6 +309,7 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
     expect(lstatSync(botling()).mode & 0o777).toBe(0o700);
     expect(existsSync(join(botling(), `node-${pin.version}`, "bin", "node"))).toBe(true);
     expect(readFileSync(join(root, "curl.log"), "utf8")).toContain(`https://nodejs.org/dist/${pin.version}/${node.pin.targets["linux-x64"].file}`);
+    expect(readFileSync(join(root, "curl.log"), "utf8")).toContain("--proto =https"); // no redirect to plain http
     expect(calls.filter((c) => c.stdinBytes === bundle.tgz.length)).toHaveLength(1);
     expect(stages()).toEqual([]);
 
@@ -286,7 +332,9 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
     const appA = current();
 
     calls.length = 0;
+    mkdirSync(join(botling(), ".stage-killedrun", "app"), { recursive: true }); // left by a run killed mid-way
     const second = await installSatellite(host, { bundle: b, pin: node.pin });
+    expect(stages()).toEqual([]); // removed under the lock
     expect(second.bundle).toBe("installed");
     expect(calls.filter((x) => x.stdinBytes === b.tgz.length)).toHaveLength(1);
     expect(second.kept).toBe(appA); // no health hook: kept
@@ -299,11 +347,41 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
     await removePrevious(host, { root: botling(), previous: appA });
     await expect(removePrevious(host, { root: botling(), previous: current() })).rejects.toThrow(expect.objectContaining({ kind: "conflict" }));
     expect(existsSync(join(botling(), current(), "version"))).toBe(true);
+    // `current` that reaches the same folder by another link text is still current (same folder by dev:ino).
+    const live = current();
+    for (const spelling of [`./${live}`, join(botling(), live)]) {
+      rmSync(join(botling(), "current"));
+      symlinkSync(spelling, join(botling(), "current"));
+      await expect(removePrevious(host, { root: botling(), previous: live })).rejects.toThrow(expect.objectContaining({ kind: "conflict" }));
+      expect(existsSync(join(botling(), live, "version"))).toBe(true);
+    }
+    rmSync(join(botling(), "current"));
+    symlinkSync(live, join(botling(), "current"));
 
     const healthy = await installSatellite(host, { bundle: b, pin: node.pin, healthy: async () => true });
     expect(healthy.kept).toBeUndefined();
     expect(current()).toBe(`app-${parseBundleVersion(b.version).hash}`);
     expect(appDirs()).toEqual([current()]); // c's folder (the previous one) went after health; a's by removePrevious
+  });
+
+  it("CS-02: current switched back to the previous folder during the healthy() await keeps that folder; the finished install still resolves", async () => {
+    const node = makeNode();
+    process.env.R07_CURL_FILE = node.file;
+    const { host } = recorder();
+    await installSatellite(host, { bundle: makeBundle("ok", "one"), pin: node.pin });
+    const appA = current();
+    const result = await installSatellite(host, {
+      bundle: makeBundle("ok", "two"), pin: node.pin,
+      healthy: async () => { // e.g. a rollback while the health wait ran: `current` is the previous folder again
+        rmSync(join(botling(), "current"));
+        symlinkSync(appA, join(botling(), "current"));
+        return true;
+      },
+    });
+    expect(result).toMatchObject({ bundle: "installed", kept: appA });
+    expect(result.keptError).toMatch(/that folder is current/);
+    expect(current()).toBe(appA);
+    expect(existsSync(join(botling(), appA, "version"))).toBe(true);
   });
 
   describe("a failed install leaves current, its folder and the service untouched", () => {
@@ -312,12 +390,13 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
       process.env.R07_CURL_FILE = node.file;
       const old = makeBundle("ok", "old");
       await installSatellite(recorder().host, { bundle: old, pin: node.pin });
-      const before = { current: current(), apps: appDirs(), version: readFileSync(join(botling(), "current", "version"), "utf8") };
+      const before = { current: current(), apps: appDirs(), version: readFileSync(join(botling(), "current", "version"), "utf8"), tree: tree(botling()) };
       const nodeBin = nodePaths(botling(), node.pin).bin;
       const unchanged = () => {
         expect(current()).toBe(before.current);
         expect(appDirs()).toEqual(before.apps);
         expect(readFileSync(join(botling(), "current", "version"), "utf8")).toBe(before.version);
+        expect(tree(botling())).toEqual(before.tree); // L-016: every item's kind, content hash and link target
         expect(stages()).toEqual([]);
         for (const text of sshCommands()) expect(text).not.toMatch(/\bsudo\b|systemctl/);
       };
@@ -348,16 +427,22 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
     });
   });
 
-  it("a current/version that disagrees with its folder is a conflict, not an overwrite of the live folder", async () => {
+  it.each(["plain", "absolute"] as const)("a current/version that disagrees with its folder is a conflict, not an overwrite of the live folder (%s link)", async (spelling) => {
     const node = makeNode();
     process.env.R07_CURL_FILE = node.file;
     const bundle = makeBundle("ok", "live");
     await installSatellite(recorder().host, { bundle, pin: node.pin });
     const live = current();
+    if (spelling === "absolute") { // the same folder by another link text is still the live folder
+      rmSync(join(botling(), "current"));
+      symlinkSync(join(botling(), live), join(botling(), "current"));
+    }
+    const inode = lstatSync(join(botling(), live)).ino;
     writeFileSync(join(botling(), live, "version"), "4.0.0+something-else\n");
     const nodeBin = nodePaths(botling(), node.pin).bin;
     await expect(installBundle(recorder().host, { root: botling(), nodeBin, bundle })).rejects.toThrow(expect.objectContaining({ kind: "conflict" }));
-    expect(current()).toBe(live);
+    expect(lstatSync(join(botling(), live)).ino).toBe(inode); // not deleted and unpacked again
+    expect(readlinkSync(join(botling(), "current"))).toBe(spelling === "absolute" ? join(botling(), live) : live);
     expect(readFileSync(join(botling(), live, "salt.txt"), "utf8")).toBe("live");
     expect(stages()).toEqual([]);
   });
@@ -400,6 +485,28 @@ describe.runIf(remoteUsable)("remote steps (real sh through the fake ssh)", () =
     expect(entered()).toBe(1); // C never unpacked or try-ran
     expect(current()).toBe(`app-${parseBundleVersion(slow.version).hash}`);
     expect(stages()).toEqual([]);
+  });
+
+  it("ensureNode and removePrevious wait for the install lock too: a held lock with no wait refuses, nothing changes", async () => {
+    const node = makeNode();
+    process.env.R07_CURL_FILE = node.file;
+    const { host } = recorder();
+    await installSatellite(host, { bundle: makeBundle("ok", "one"), pin: node.pin });
+    const appA = current();
+    await installSatellite(host, { bundle: makeBundle("ok", "two"), pin: node.pin });
+    rmSync(join(botling(), `node-${pin.version}`), { recursive: true }); // so ensureNode has work to do
+    const held = join(gate, "held");
+    const holder = spawn("flock", ["-x", join(botling(), "install.lock"), "/bin/sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", held, join(gate, "release")], { stdio: "ignore", detached: true });
+    try {
+      await until(() => existsSync(held));
+      await expect(ensureNode(host, { root: botling(), platform: { ...LINUX_X64, home: satHome }, pin: node.pin, lockWaitSec: 0 })).rejects.toThrow(expect.objectContaining({ kind: "busy" }));
+      expect(existsSync(join(botling(), `node-${pin.version}`))).toBe(false);
+      await expect(removePrevious(host, { root: botling(), previous: appA, lockWaitSec: 0 })).rejects.toThrow(expect.objectContaining({ kind: "busy" }));
+      expect(existsSync(join(botling(), appA, "version"))).toBe(true);
+    } finally {
+      writeFileSync(join(gate, "release"), "");
+      try { process.kill(-holder.pid!, "SIGKILL"); } catch { /* already gone */ }
+    }
   });
 
   describe("Node (step 2)", () => {
