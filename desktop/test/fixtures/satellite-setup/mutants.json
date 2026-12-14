@@ -1,0 +1,212 @@
+{
+ "tests": [
+  "test/unit/satellite-setup.test.ts",
+  "test/unit/peer-satellite-session.test.ts"
+ ],
+ "build": true,
+ "mutants": [
+  {
+   "id": "m01-linger-yes",
+   "file": "src/server/satellites/setup.ts",
+   "find": "if (!lines.includes(\"Linger=yes\")) {",
+   "replace": "if (false) {",
+   "why": "Linger=no (or no answer) blocks setup"
+  },
+  {
+   "id": "m02-linger-called",
+   "file": "src/server/satellites/setup.ts",
+   "find": "  await checkLinger(host);\n",
+   "replace": "",
+   "why": "the linger check runs before anything is written"
+  },
+  {
+   "id": "m03-unit-env-whitelist",
+   "file": "src/server/service/index.ts",
+   "find": "env: { BOTLING_SERVER_DATA_DIR: root, BOTLING_SERVICE: \"1\", PATH: loginPath },",
+   "replace": "env: { ...(process.env as Record<string, string>), BOTLING_SERVER_DATA_DIR: root, BOTLING_SERVICE: \"1\", PATH: loginPath },",
+   "why": "unit env: no SSH_AUTH_SOCK, DISPLAY, SSH_*"
+  },
+  {
+   "id": "m04-path-from-login-shell",
+   "file": "src/server/satellites/setup.ts",
+   "find": "\"$login\" -lc 'exec env' </dev/null 2>/dev/null | grep -a '^PATH=' | tail -n 1",
+   "replace": "env | grep -a '^PATH=' | tail -n 1",
+   "why": "PATH from the login shell, not the SSH session"
+  },
+  {
+   "id": "m05-last-path-line",
+   "file": "src/server/service/index.ts",
+   "find": "output.split(\"\\n\").reverse().find(",
+   "replace": "output.split(\"\\n\").find(",
+   "why": "profile output before env is ignored"
+  },
+  {
+   "id": "m06-path-absolute",
+   "file": "src/server/service/index.ts",
+   "find": "if (value.split(\":\").some((entry) => !entry.startsWith(\"/\"))) throw",
+   "replace": "if (false) throw",
+   "why": "relative PATH entries refused"
+  },
+  {
+   "id": "m07-path-control",
+   "file": "src/server/service/index.ts",
+   "find": " || /[\\u0000-\\u001f\\u007f]/.test(value)) {",
+   "replace": ") {",
+   "why": "control characters in PATH refused"
+  },
+  {
+   "id": "m08-workers-unknown",
+   "file": "src/server/satellites/setup.ts",
+   "find": "if (workers !== 0) return",
+   "replace": "if (workers !== 0 && workers !== null) return",
+   "why": "unknown worker count keeps the old service (fail closed)"
+  },
+  {
+   "id": "m09-workers-count-checked",
+   "file": "src/server/satellites/setup.ts",
+   "find": "return Number.isSafeInteger(count) && count >= 0 ? count : null;",
+   "replace": "return count;",
+   "why": "a worker count that is not a count is unknown"
+  },
+  {
+   "id": "m10-pending-staged",
+   "file": "src/server/satellites/setup.ts",
+   "find": "} else if (installed.bundle === \"installed\" || stale.length > 0) {",
+   "replace": "} else if (installed.bundle === \"installed\") {",
+   "why": "a bundle staged earlier is still pending"
+  },
+  {
+   "id": "m11-restart-only-when-pending",
+   "file": "src/server/satellites/setup.ts",
+   "find": "} else if (installed.bundle === \"installed\" || stale.length > 0) {",
+   "replace": "} else if (true) {",
+   "why": "no restart when nothing is pending"
+  },
+  {
+   "id": "m12-health-new-pid",
+   "file": "src/server/satellites/setup.ts",
+   "find": "status.pid !== null && status.pid !== options.notPid",
+   "replace": "status.pid !== null",
+   "why": "health needs a new pid after a restart (CS-15)"
+  },
+  {
+   "id": "m13-health-answers",
+   "file": "src/server/satellites/setup.ts",
+   "find": "status.running && status.answers &&",
+   "replace": "status.running &&",
+   "why": "health needs the socket to answer"
+  },
+  {
+   "id": "m14-health-before-delete",
+   "file": "src/server/satellites/setup.ts",
+   "find": "const health = await waitHealthy(host, { root, nodeBin, notPid, ...options.health });",
+   "replace": "const health = { pid: 1, socket: \"x\" };",
+   "why": "previous folders deleted only after health"
+  },
+  {
+   "id": "m15-remove-confirm-stopped",
+   "file": "src/server/satellites/setup.ts",
+   "find": "case \"$state\" in inactive|failed|unknown) ;; *) echo \"the service is $state\" >&2; exit 83;; esac",
+   "replace": "true",
+   "why": "remove deletes nothing while the service runs (CS-15)"
+  },
+  {
+   "id": "m16-remove-tokens",
+   "file": "src/server/satellites/setup.ts",
+   "find": "rm -f -- current satellite.json peer.token botlingd.token || exit 72",
+   "replace": "rm -f -- current satellite.json || exit 72",
+   "why": "remove leaves no token"
+  },
+  {
+   "id": "m17-remove-unit",
+   "file": "src/server/satellites/setup.ts",
+   "find": "rm -f -- \"$unit\" || exit 72",
+   "replace": "true",
+   "why": "remove leaves no unit"
+  },
+  {
+   "id": "m18-remove-disable",
+   "file": "src/server/satellites/setup.ts",
+   "find": "systemctl --user disable --now \"$name\" >/dev/null 2>&1 || true",
+   "replace": "true",
+   "why": "remove stops and disables the unit"
+  },
+  {
+   "id": "m19-posix-wrapper",
+   "file": "src/server/satellites/setup.ts",
+   "find": "return { alias: host.alias, exec: (command, opts) => host.exec(posixCommand(command), opts) };",
+   "replace": "return host;",
+   "why": "every script under /bin/sh whatever the login shell"
+  },
+  {
+   "id": "m20-config-env-clean",
+   "file": "src/server/satellites/setup.ts",
+   "find": "exec env -u BOTLING_SERVER_SOCKET -u BOTLING_DATA_DIR BOTLING_SERVER_DATA_DIR=\"$root\" \"$node\" \"$root/current/server/main.cjs\" satellite setup",
+   "replace": "exec env BOTLING_SERVER_DATA_DIR=\"$root\" \"$node\" \"$root/current/server/main.cjs\" satellite setup",
+   "why": "the session's socket/data overrides do not reach the satellite CLI"
+  },
+  {
+   "id": "m21-config-size-bytes",
+   "file": "src/server/satellites/setup.ts",
+   "find": "Buffer.byteLength(json) > CONFIG_MAX_BYTES",
+   "replace": "json.length > CONFIG_MAX_BYTES",
+   "why": "config size in UTF-8 bytes"
+  },
+  {
+   "id": "m22-folder-guard",
+   "file": "src/server/peer/config.ts",
+   "find": "if (guarded.some((path) => overlaps(path, folder.path))) {",
+   "replace": "if (false) {",
+   "why": "satellite refuses ~, ~/.botling, ~/.ssh/x"
+  },
+  {
+   "id": "m23-ssh-link-target",
+   "file": "src/server/peer/config.ts",
+   "find": "resolve(home, \".ssh\"), realOrResolved(join(home, \".ssh\")), ",
+   "replace": "resolve(home, \".ssh\"), ",
+   "why": "~/.ssh as a link guards its target"
+  },
+  {
+   "id": "m24-overlap-holds",
+   "file": "src/server/peer/config.ts",
+   "find": "return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);",
+   "replace": "return a === b || b.startsWith(`${a}/`);",
+   "why": "a folder that holds the data folder"
+  },
+  {
+   "id": "m25-overlap-inside",
+   "file": "src/server/peer/config.ts",
+   "find": "return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);",
+   "replace": "return a === b || a.startsWith(`${b}/`);",
+   "why": "a folder inside the data folder or ~/.ssh"
+  },
+  {
+   "id": "m26-root-from-satellite",
+   "file": "src/server/peer/config.ts",
+   "find": "return { ...folder, root };",
+   "replace": "return { ...folder };",
+   "why": "the root identity is read on the satellite (R17 contract)"
+  },
+  {
+   "id": "m27-real-folder",
+   "file": "src/server/peer/config.ts",
+   "find": "if (root === null) throw new SatelliteConfigError",
+   "replace": "if (false) throw new SatelliteConfigError",
+   "why": "missing, file or non-real path refused"
+  },
+  {
+   "id": "m28-check-called",
+   "file": "src/server/peer/config.ts",
+   "find": "folders: checkAllowedFolders(dataDir, parsed.data.folders, options.home ?? homedir())",
+   "replace": "folders: parsed.data.folders",
+   "why": "setUpSatellite enforces the list"
+  },
+  {
+   "id": "m29-gnu-mv",
+   "file": "src/server/satellites/install.ts",
+   "find": "\"$tool\" --help 2>&1 | grep -q -e --no-target-directory && printf",
+   "replace": "printf",
+   "why": "GNU mv -T probed"
+  }
+ ]
+}
