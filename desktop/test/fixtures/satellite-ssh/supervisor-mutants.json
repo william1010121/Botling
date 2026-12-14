@@ -1,0 +1,261 @@
+{
+  "tests": [
+    "test/unit/satellite-supervisor.test.ts",
+    "test/unit/botlingd-lazy-load.test.ts"
+  ],
+  "build": false,
+  "mutants": [
+    {
+      "id": "s01",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "return this.starts.length < this.limit ? 0 :",
+      "replace": "return this.starts.length <= this.limit ? 0 :",
+      "why": "budget: a 4th connection in the window"
+    },
+    {
+      "id": "s02",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (!this.budget.take(this.clock.now())) return { kind: \"budget\" };",
+      "replace": "this.budget.take(this.clock.now());",
+      "why": "budget checked right before the spawn"
+    },
+    {
+      "id": "s03",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": ".filter((t) => t > now - this.windowMs)",
+      "replace": ".filter((t) => t > now - this.windowMs / 2)",
+      "why": "budget window length"
+    },
+    {
+      "id": "s04",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "this.starts.map((t) => Math.min(t, now))",
+      "replace": "this.starts.map((t) => t)",
+      "why": "a clock set back never stalls the budget"
+    },
+    {
+      "id": "s05",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "this.starts.push(now);",
+      "replace": "",
+      "why": "a taken connection is counted"
+    },
+    {
+      "id": "s06",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "Math.min(BACKOFF_CAP_MS, ms)",
+      "replace": "ms",
+      "why": "backoff cap 5 min"
+    },
+    {
+      "id": "s07",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.clock.now() - attempt.since >= CONNECT_WINDOW_MS) this.backoff.reset();",
+      "replace": "this.backoff.reset();",
+      "why": "backoff resets only after a master stayed up a window"
+    },
+    {
+      "id": "s08",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (attempt.kind === \"stop\") {",
+      "replace": "if (attempt.kind === \"stop\" && attempt.reason === \"no such reason\") {",
+      "why": "stop states end retries"
+    },
+    {
+      "id": "s09",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.current.kind === \"stopped\" || this.run?.on) return;",
+      "replace": "if (this.run?.on) return;",
+      "why": "start() does not clear a stop state"
+    },
+    {
+      "id": "s10",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "host key verification failed|",
+      "replace": "",
+      "why": "host key failure is a stop state"
+    },
+    {
+      "id": "s11",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "return agent === \"none\" ? \"no-agent\" : \"auth\";",
+      "replace": "return \"auth\";",
+      "why": "Permission denied with no agent is no-agent"
+    },
+    {
+      "id": "s12",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (/permission denied/i.test(text))",
+      "replace": "if (/permission denied by nobody/i.test(text))",
+      "why": "Permission denied is a stop state"
+    },
+    {
+      "id": "s13",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (!aliasInConfig && /could not resolve hostname/i.test(text))",
+      "replace": "if (/could not resolve hostname/i.test(text))",
+      "why": "a configured alias that does not resolve is retried"
+    },
+    {
+      "id": "s14",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (error instanceof SshError && error.kind === \"alias\") return \"unknown-alias\";",
+      "replace": "",
+      "why": "a refused alias is a stop state"
+    },
+    {
+      "id": "s15",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "    if (!run.on) return { kind: \"cancelled\" };\n",
+      "replace": "",
+      "why": "CS-02: stop() during ssh -G starts no master"
+    },
+    {
+      "id": "s16",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (!(await this.stopMaster())) return { kind: \"retry\", error: \"The old ssh master's processes did not exit yet.\" };",
+      "replace": "await this.stopMaster();",
+      "why": "CS-15: old group confirmed gone first"
+    },
+    {
+      "id": "s17",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.current.kind !== \"live\") return this.waking ?? Promise.resolve();",
+      "replace": "if (this.current.kind !== \"live\" && this.current.kind !== \"unverified\") return this.waking ?? Promise.resolve();",
+      "why": "CS-11: a second wake during a check is the same wake"
+    },
+    {
+      "id": "s18",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (ok && this.transport.masterState === \"live\") {",
+      "replace": "if (true) {",
+      "why": "a failed check retires the master"
+    },
+    {
+      "id": "s19",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "const jumped = now - this.lastTick > WAKE_JUMP_MS;",
+      "replace": "const jumped = true;",
+      "why": "only a clock jump is a wake"
+    },
+    {
+      "id": "s20",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (jumped) void this.wake(\"clock\")",
+      "replace": "if (false) void this.wake(\"clock\")",
+      "why": "a clock jump wakes"
+    },
+    {
+      "id": "s21",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (own && sources.isSocket(own))",
+      "replace": "if (own)",
+      "why": "a stale SSH_AUTH_SOCK is not passed"
+    },
+    {
+      "id": "s22",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "return { env: rest, agent: \"identity-agent\" };",
+      "replace": "return { env: { ...rest, ...(own ? { SSH_AUTH_SOCK: own } : {}) }, agent: \"identity-agent\" };",
+      "why": "IdentityAgent: ssh resolves the agent itself"
+    },
+    {
+      "id": "s23",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (fromLaunchd && sources.isSocket(fromLaunchd))",
+      "replace": "if (fromLaunchd)",
+      "why": "launchctl value used only if the socket exists"
+    },
+    {
+      "id": "s24",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.transport.masterState !== \"live\") this.masterGone?.(); // it went while the attempt returned",
+      "replace": "",
+      "why": "a master gone before the wait is noticed"
+    },
+    {
+      "id": "s25",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.bySatellite.size === 0) this.stopTick();",
+      "replace": "",
+      "why": "the tick stops with the last supervisor"
+    },
+    {
+      "id": "s26",
+      "file": "src/server/satellites/ssh.ts",
+      "find": "if (this.master !== master || exited || this.state !== \"starting\") break;",
+      "replace": "if (this.master !== master || exited) break;",
+      "why": "review R05 / R03 finding 5: a stop() during the first -O check is not overwritten by live"
+    },
+    {
+      "id": "s27",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "    if (!run.on) {\n      await this.stopMaster();\n      return { kind: \"cancelled\" };\n    }\n",
+      "replace": "",
+      "why": "review R05: stop() during startMaster stops the master that came up"
+    },
+    {
+      "id": "s28",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "      if (this.current.kind === \"waiting\") this.wakeSleep();\n",
+      "replace": "",
+      "why": "review R05: retry() while waiting cuts the wait short"
+    },
+    {
+      "id": "s29",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "    if (this.run?.on) {\n      if (this.current.kind",
+      "replace": "    if (false) {\n      if (this.current.kind",
+      "why": "review R05: retry() never waits on a running loop"
+    },
+    {
+      "id": "s30",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "    await ending;\n",
+      "replace": "    await this.idle();\n",
+      "why": "review R05: stop() waits for its own loop, not one a later start() made"
+    },
+    {
+      "id": "s31",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "        this.masterGone = undefined;\n        if (!run.on) break;",
+      "replace": "        this.masterGone = undefined;\n        if (!this.run?.on) break;",
+      "why": "review R05: a later start() never revives the stopped loop"
+    },
+    {
+      "id": "s32",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (!this.run && this.current.kind !== \"stopped\")",
+      "replace": "if (this.current.kind !== \"stopped\")",
+      "why": "review R05: stop() does not write off over a new run"
+    },
+    {
+      "id": "s33",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "      if (forksAway(resolved)) return { kind: \"stop\", reason: \"fork\" };\n",
+      "replace": "",
+      "why": "review R05: ForkAfterAuthentication is a stop state"
+    },
+    {
+      "id": "s34",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "return this.transport.stop().catch(() => false);",
+      "replace": "return this.transport.stop();",
+      "why": "review R05: a throwing transport stop() is not-gone, never a stuck loop"
+    },
+    {
+      "id": "s35",
+      "file": "src/server/botlingd-config.ts",
+      "find": "    loading.catch(() => { if (pending === loading) pending = undefined; });\n",
+      "replace": "    loading.catch(() => undefined);\n",
+      "why": "review R05 / R04 Low: a failed satellites load is not kept"
+    },
+    {
+      "id": "s36",
+      "file": "src/server/satellites/supervisor.ts",
+      "find": "if (this.current.kind === \"stopped\" || this.run?.on) return;",
+      "replace": "if (this.current.kind === \"stopped\") return;",
+      "why": "review R05: a second start() is the same run"
+    }
+  ]
+}

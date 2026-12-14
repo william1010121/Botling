@@ -218,7 +218,12 @@ user's own SSH. Rules **(design)**:
 - Backoff for new masters: full jitter on 2 s, 4 s, 8 s … capped at 5 min, **and** a hard budget of at most 3 new TCP
   connections per satellite in any 60 s window, whatever the backoff says.
 - No retry at all, until the user acts or the setup changes, after: a host-key mismatch, `Permission denied`, a missing
-  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row.
+  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row. Review R05 adds one more,
+  found before any connection: `ssh -G` prints `forkafterauthentication yes` (the user's config forks the master away
+  after login, so it would never stay ours and every try would only spend the budget).
+- The user's "retry" on the row (`SshSupervisor.retry()`) clears a stop state; while the loop runs it only cuts the
+  current backoff or budget wait short. The try after it takes the budget like any other, so pressing it can never pass
+  3 connections in 60 s. R03's transport refusals (`busy`: the old master still retiring) are retried, never a stop state.
 - Sleep and wake: the primary notices wake from a clock jump (a 5 s tick that sees > 30 s pass) and from the window's
   `powerMonitor` resume when a window is open. On wake it marks every master unverified and runs `-O check` on each
   (T3 `markTunnelsUnverified`); only a failed check starts the backoff. Wake never opens new connections for live masters.
@@ -270,7 +275,7 @@ protocol boundary (CS-03 mutation batch at review).
 
 | Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `botId` (the starting bot's id: the satellite keeps one worker owner per primary bot id, R10), `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
 | `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
 | `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
 | `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |
@@ -360,6 +365,22 @@ The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabiliti
 enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
+
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 

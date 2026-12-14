@@ -55,6 +55,8 @@ export const SATELLITE_COMMANDS = [
   z.strictObject({ type: z.literal("satellites.setFolders"), satelliteId: SatelliteKey, folders: z.array(SatelliteFolderRequest).max(SATELLITE_FOLDERS_MAX) }),
   /** Removes it (accepted with the switch off too); tasks that named it find it `gone`. */
   z.strictObject({ type: z.literal("satellites.remove"), satelliteId: SatelliteKey }),
+  /** The window's `powerMonitor` resume (R05): every live SSH master is asked `-O check`; a dead one reconnects. */
+  z.strictObject({ type: z.literal("satellites.wake") }),
 ] as const;
 
 type SatelliteCommandType = (typeof SATELLITE_COMMANDS)[number]["shape"]["type"]["value"];

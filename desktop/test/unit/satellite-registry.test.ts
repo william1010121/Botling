@@ -413,12 +413,16 @@ describe("the experimental switch (settings.json experimentalSatellites)", () =>
     expect(Command.safeParse({ type: "satellites.rename", satelliteId: "s1", name: ".." }).success).toBe(false);
     expect(Command.safeParse({ type: "satellites.setFolders", satelliteId: "s1", folders: [{ label: "..", path: "/a" }] }).success).toBe(false);
     expect(Command.safeParse({ type: "satellites.setFolders", satelliteId: "s1", folders: Array.from({ length: 65 }, (_, i) => ({ label: `a${i}`, path: "/a" })) }).success).toBe(false);
-    for (const type of ["satellites.list", "satellites.add", "satellites.rename", "satellites.setFolders", "satellites.remove"] as const) {
+    for (const type of ["satellites.list", "satellites.add", "satellites.rename", "satellites.setFolders", "satellites.remove", "satellites.wake"] as const) {
       expect(commandScope({ type } as Command), type).toBe("admin");
     }
+    // R05: the window's wake hint takes nothing, and changes nothing in server.db.
+    expect(Command.safeParse({ type: "satellites.wake" }).success).toBe(true);
+    expect(Command.safeParse({ type: "satellites.wake", satelliteId: "s1" }).success).toBe(false);
+    expect(COMMAND_ROUTES["satellites.wake"]).toMatchObject({ kind: "legacy", replay: "reserveSlot", risk: "none" });
     expect(COMMAND_ROUTES["satellites.list"].kind).toBe("read");
     // Review R04 (manager decision): no plugin may be granted a satellite command, as no plugin may a peer command.
-    expect(SATELLITE_COMMAND_TYPES.length).toBe(5);
+    expect(SATELLITE_COMMAND_TYPES.length).toBe(6);
     for (const type of SATELLITE_COMMAND_TYPES) expect(CommandTypeEnum.safeParse(type).success, type).toBe(false);
     const grant = { type: "plugin.grant", plugin: "botling.note", codeHash: "sha256:abc", tier: "write", reads: [], requests: ["chat.send"] };
     expect(Command.safeParse(grant).success).toBe(true);
@@ -462,6 +466,8 @@ describe("satellites commands through botlingd's local socket (in-process botlin
     expect(off).toMatchObject({ kind: "refused" });
     expect(off.detail).toMatch(/forbidden: .*turned off/);
     expect(await running.client.req({ type: "satellites.list" })).toMatchObject({ ok: true, result: { satellites: [] } });
+    // R05: the window's wake hint reaches botlingd's supervisors (none run yet).
+    expect(await running.cmd({ type: "satellites.wake" })).toMatchObject({ kind: "applied", result: { told: 0 } });
     settings(true);
     const added = await running.cmd({ type: "satellites.add", alias: "buildbox", name: "box" });
     expect(added).toMatchObject({ kind: "applied", result: { satellite: { state: "setup" } } });

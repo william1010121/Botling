@@ -12,6 +12,21 @@ import type { CompactionOptions, Db } from "./store";
 
 export { BOTLINGD_VERSION } from "./botlingd-setup";
 
+/**
+ * A value loaded on first use and kept (one load at a time, callers share it). A load that fails is not kept: the next
+ * call loads again, so one failed dynamic `import()` does not refuse every later command for the daemon's whole life.
+ */
+export function lazyLoad<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    if (pending) return pending;
+    const loading = load();
+    pending = loading;
+    loading.catch(() => { if (pending === loading) pending = undefined; });
+    return loading;
+  };
+}
+
 /** How `welcome.servers` names this server (single machine, this Mac). */
 export const SERVER_NAME = "This Mac";
 /** Fallback poll interval (ms) for catching non-manifest plugin edits when plugins.updated does not fire. */
