@@ -230,19 +230,26 @@ describe("a pinned panel and a floating card given a new page or a failed run", 
     const sheet = document.querySelector<HTMLElement>(".pin-sheet")!;
     const [frame] = framesIn(sheet);
     render("idle", "10:43");
-    const failed = () => sheet.querySelector(cached ? ".command-stale" : ".command-error");
-    await vi.waitFor(() => expect(failed()).not.toBeNull());
-    expect(failed()?.textContent).toMatch(/失敗|failed/i);
+    // jsdom 27 caches a negative class selector match on a node whose class later changes.
+    // Wait for the live card's status, then inspect its children directly (as in Web/test/live.test.ts).
+    const command = sheet.querySelector<HTMLElement>(".command-card")!;
+    expect(command.dataset.status).toBe("idle");
+    await vi.waitFor(() => expect(command.dataset.status).toBe("failed"));
+    expect(sheet.contains(command)).toBe(true);
+    const children = [...command.children];
+    const failed = children.find(child => child.classList.contains(cached ? "command-stale" : "command-error"));
+    expect(failed?.getAttribute("role")).toBe("alert");
+    expect(failed?.textContent).toMatch(/失敗|failed/i);
     expect(sheet.textContent).not.toContain("private");
-    expect(sheet.querySelector(".command-updating, .command-waiting")).toBeNull();
-    expect(sheet.querySelector<HTMLElement>(".command-card")?.dataset.status).toBe("failed");
+    expect(children.some(child => child.classList.contains("command-updating") || child.classList.contains("command-waiting"))).toBe(false);
     if (cached) {
       expect(frame.srcdoc).toContain(data);
       expect(framesIn(sheet)).toEqual([frame]);
     }
     expect(call.mock.calls.filter(([, params]) => (params as { action?: { type: string } })?.action?.type === "pinCommand")).toHaveLength(1);
     render("done", "10:44");
-    expect(failed()).toBeNull();
+    expect(sheet.contains(failed!)).toBe(false);
+    expect(sheet.querySelector<HTMLElement>(".command-card")?.dataset.status).toBe("done");
     call.mockRestore();
   });
 
