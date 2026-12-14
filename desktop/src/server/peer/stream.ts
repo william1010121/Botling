@@ -93,7 +93,7 @@ export function entryBytes(entry: Entry | EntryContent): number {
 /**
  * Appends entries to the stream of `primaryId` (inside a write transaction): the next seqs, chained hashes, checked
  * against the protocol's entry schema and `PEER_ENTRY_BYTES`. A malformed or oversized entry throws (the caller cuts
- * its text first, workers.ts `fitBody`). Then prunes what the retention allows.
+ * its text first, entry-body.ts `fitBody`). Then prunes what the retention allows.
  */
 export function appendPeerEntries(tx: Db, primaryId: string, items: readonly PeerEntryItem[], now: number, retention: PeerRetention): Entry[] {
   const row = ensurePeerStream(tx, primaryId);
@@ -190,7 +190,10 @@ export function rotatePeerStream(tx: Db, primaryId: string): PeerStreamRow {
   let prevHash = row.tailHash;
   const update = tx.prepare("UPDATE peer_entries SET logId = ?, hash = ?, bytes = ? WHERE primaryId = ? AND seq = ?");
   for (const stored of tx.prepare("SELECT seq, hlc, kind, body FROM peer_entries WHERE primaryId = ? ORDER BY seq").all(primaryId)) {
-    const content: EntryContent = { stream, logId, seq: Number(stored.seq), hlc: JSON.parse(String(stored.hlc)) as Hlc, kind: String(stored.kind), body: JSON.parse(String(stored.body)) as Record<string, unknown> };
+    const content: EntryContent = {
+      stream, logId, seq: Number(stored.seq), hlc: JSON.parse(String(stored.hlc)) as Hlc, kind: String(stored.kind),
+      body: JSON.parse(String(stored.body)) as Record<string, unknown>,
+    };
     const hash = hashEntry(prevHash, content);
     update.run(logId, hash, entryBytes({ ...content, hash } as Entry), primaryId, content.seq);
     prevHash = hash;
@@ -360,7 +363,11 @@ export class PeerStreamReader {
       const read = await this.owner.host.submit((tx) => {
         const row = readPeerStream(tx, this.primaryId);
         if (!row) return { kind: "none" as const };
-        if (row.logId !== sub.logId || sub.sent < row.tail) return { kind: "moved" as const, row };
+        if (row.logId !== sub.logId) return { kind: "moved" as const, row };
+        // Pruned under this reader (another session of the primary acked past what this one sent): the logId is
+        // retired for real (rotated), so the `reset` never names the current logId as retired (the primary would then
+        // drop every later batch of it, R09 `onReset`).
+        if (sub.sent < row.tail) return { kind: "moved" as const, row: rotatePeerStream(tx, this.primaryId) };
         if (sub.sent >= row.head) return { kind: "none" as const };
         const page = readPeerEntries(tx, this.primaryId, sub.sent + 1, Math.min(roomEntries, row.head - sub.sent), Math.min(roomBytes, BATCH_BYTES));
         return { kind: "page" as const, head: row.head, prevHash: hashBefore(tx, row, sub.sent + 1), ...page };
@@ -368,7 +375,8 @@ export class PeerStreamReader {
       if (this.sub !== sub || this.closed) return;
       if (read.kind === "none") return;
       if (read.kind === "moved") {
-        // Retired under this reader (another session rotated it): `reset`, and the primary reads it again from null.
+        // Retired under this reader (another session rotated it, or it was rotated just now): `reset`, and the primary
+        // reads it again from null.
         this.sub = null;
         const retired = read.row.retired.some((old) => old.logId === sub.logId) ? read.row.retired : [...read.row.retired, { logId: sub.logId, keptSeq: sub.sent }];
         this.send({ t: "reset", stream: this.stream, logId: read.row.logId, retired: retired.slice(-RETIRED_MAX), reason: "restored" } as MessageOf<"reset">);
