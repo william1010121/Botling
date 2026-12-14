@@ -9,7 +9,7 @@ import type { BotView, ResultOf } from "../../src/contract";
 import { settingsView } from "../../src/core/settings";
 import { App } from "../../src/renderer/App";
 import { useWorkerOverview } from "../../src/renderer/app/use-worker-overview";
-import { STORAGE_TAB } from "../../src/renderer/main-tabs";
+import { DISPATCH_TAB, STORAGE_TAB } from "../../src/renderer/main-tabs";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { fake, fakeClient } from "../helpers/typed-fakes";
 
@@ -20,7 +20,7 @@ const project: BotView = { ...base, subagentRows: ["a", "b", "c", "d"].map(id =>
   startedAt: 1, settled: false, endedAt: null, unsettledAt: null })) };
 const other: BotView = { ...base, id: "other", name: "Other", folder: "/other" };
 
-it("opens the wall from a big job's row; a tab pick and a rail pick of another bot close it, and it does not come back", async () => {
+it("opens the wall from a big job's row; a tab pick (Chat, Resource dispatch) and a rail pick of another bot close it, and it does not come back", async () => {
   const store = new WorkspaceStore(async (id = project.id): Promise<ResultOf<"chat.snapshot">> => ({
     epoch: "fixture", seq: 0, bots: [project, other], imported: null, settings: settingsView({ railCollapsed: false }),
     components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
@@ -31,6 +31,8 @@ it("opens the wall from a big job's row; a tab pick and a rail pick of another b
     ? { subagent: { id: cmd.subagentId, steps: [], messages: [] } } : { specs: [] });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The desktop shell's resources bridge: Resource dispatch is offered as a tab.
+  vi.stubGlobal("botling", { dispatchResources: async () => null });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -57,6 +59,16 @@ it("opens the wall from a big job's row; a tab pick and a rail pick of another b
     expect(host.querySelector(".board-switch .tab-track > button:not([data-tab])")?.getAttribute("aria-pressed")).toBe("true");
     await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)); });
     expect(wall()).toBeNull();
+    // The wall and the Resource dispatch tab exclude each other: picking the tab closes the wall, opening the wall leaves the tab.
+    const dispatchButton = `.board-switch button[data-tab="${DISPATCH_TAB}"]`;
+    await openWall();
+    await click(dispatchButton);
+    expect(wall()).toBeNull();
+    expect(host.querySelector(".dispatch-tab")).toBeTruthy();
+    expect(host.querySelector(dispatchButton)?.getAttribute("aria-pressed")).toBe("true");
+    await openWall();
+    expect(host.querySelector(".dispatch-tab")).toBeNull();
+    expect(host.querySelector(dispatchButton)?.getAttribute("aria-pressed")).toBe("false");
     // A rail pick of another bot (not a workflow sub bot of the wall's project) closes it; coming back shows the chat, not the wall.
     await openWall();
     await click(`.bot-row[data-bot="${other.id}"]`);
