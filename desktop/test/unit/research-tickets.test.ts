@@ -83,10 +83,11 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   await until(() => logged().some(line => line.kind === "turn" && line.text.includes("〔研究工單 回覆 T-01 #1〕")
     && line.text.split("\n\n").includes("走 A")));
   expect(logged().filter(line => line.kind === "turn" && line.text.includes("回覆 T-01 #1"))).toHaveLength(1);
+  // The coordinator's plain answer waits on the turn gate; the reply's receipt is written once that turn is through.
+  writeFileSync(judgeGate, "");
   await until(async () => (await call("list"))[0]?.reviews?.[0]?.delivery === "sent");
   expect((await call("list")).map((row: { id: string }) => row.id)).toEqual(["T-01"]);
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
-  writeFileSync(judgeGate, "");
 }, 25_000);
 
 it("serializes independent CLI writers and reloads state, progress, and a report from the project", async () => {
@@ -126,7 +127,7 @@ it("walks a reply through the CLI to an answer with its report sections, and ref
   const reply = { requestId: randomUUID(), text: words, parentId: created.id };
   await createReply(folder, reply);
   await expect(createReply(folder, reply)).resolves.toMatchObject({ reviews: [{ text: words }] });
-  await expect(createReply(folder, { ...reply, text: "問".repeat(4001), requestId: randomUUID() })).rejects.toThrow();
+  expect(() => createReply(folder, { ...reply, text: "問".repeat(4001), requestId: randomUUID() })).toThrow(/4000/);
   await expect(createReply(folder, { ...reply, requestId: created.requestId })).rejects.toThrow(/already used/);
   await expect(createTicket(folder, { ...ticket(), requestId: reply.requestId })).rejects.toThrow(/already used/);
 
