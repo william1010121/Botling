@@ -10,12 +10,13 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { peerTokenPath, readPeerToken, readSatelliteConfig, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
+import { peerTokenPath, readBundleVersion, readPeerToken, readSatelliteConfig, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, systemdUnit } from "../../src/server/service";
 import { checkPlatform, parseBundleVersion, REQUIRED_TOOLS, type InstallHost, type NodePin, type SatelliteBundle } from "../../src/server/satellites/install";
 import { checkLinger, lingerCommand, posixCommand, writeSatelliteConfig, removeSatelliteInstall, setUpSatelliteHost, SetupError, unitPaths, type SetupOptions } from "../../src/server/satellites/setup";
 import { sh, SshTransport, type ExecOptions, type RemoteCommand } from "../../src/server/satellites/ssh";
 import pin from "../../src/server/satellites/node-pin.json";
+import { PEER_FOLDERS_BYTES } from "../../src/contract/peer";
 
 const FAKE = resolve(__dirname, "../fixtures/satellite-ssh/fake-ssh.mjs");
 const have = (tool: string) => ["/usr/bin", "/bin"].some((dir) => existsSync(join(dir, tool)));
@@ -34,7 +35,7 @@ const tempDir = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "r08
 // ---------------------------------------------------------------- unit text (no remote)
 
 describe("the satellite's systemd unit (service/index.ts, service/systemd.ts)", () => {
-  const root = "/home/sat 'x' %h \"q\"/.botling";
+  const root = "/home/sat 'x' %h \"q\" $HOME/.botling";
   const nodeBin = `${root}/node-${pin.version}/bin/node`;
 
   it("has PATH from the login shell, the data folder and BOTLING_SERVICE, and nothing else; runs through current", () => {
@@ -43,11 +44,14 @@ describe("the satellite's systemd unit (service/index.ts, service/systemd.ts)", 
     expect(spec.args).toEqual([`${root}/current/server/main.cjs`, "start"]);
     const unit = systemdUnit(spec);
     expect(unit.split("\n").filter((line) => line.startsWith("Environment="))).toEqual([
-      `Environment="BOTLING_SERVER_DATA_DIR=/home/sat 'x' %%h \\"q\\"/.botling"`,
+      `Environment="BOTLING_SERVER_DATA_DIR=/home/sat 'x' %%h \\"q\\" $HOME/.botling"`,
       `Environment="BOTLING_SERVICE=1"`,
       `Environment="PATH=${LOGIN_PATH}"`,
     ]);
-    expect(unit).toContain(`ExecStart="${nodeBin.replace(/%/g, "%%").replace(/"/g, '\\"')}" "${root.replace(/%/g, "%%").replace(/"/g, '\\"')}/current/server/main.cjs" start`);
+    // In ExecStart systemd expands `$NAME` and `%x`: both doubled (review R08); Environment= expands neither `$`.
+    const exec = (path: string) => path.replace(/%/g, "%%").replace(/\$/g, "$$$$").replace(/"/g, '\\"');
+    expect(unit).toContain(`ExecStart="${exec(nodeBin)}" "${exec(root)}/current/server/main.cjs" start`);
+    expect(unit).toContain("$$HOME/.botling/current/server/main.cjs");
     expect(unit).toContain("Restart=on-failure");
     expect(unit).not.toMatch(/SSH_|DISPLAY|app-/);
   });
@@ -55,6 +59,12 @@ describe("the satellite's systemd unit (service/index.ts, service/systemd.ts)", 
   it("refuses a Node outside the data folder and a relative data folder", () => {
     expect(() => satelliteServiceSpec({ root, nodeBin: "/usr/bin/node", loginPath: LOGIN_PATH })).toThrow(ServiceError);
     expect(() => satelliteServiceSpec({ root: "home/.botling", nodeBin: "home/.botling/node", loginPath: LOGIN_PATH })).toThrow(ServiceError);
+  });
+
+  it("refuses a line break in the data folder or Node path (it would start a unit directive of its own)", () => {
+    const evil = "/home/x\nExecStartPre=/bin/touch /tmp/pwned\n";
+    expect(() => satelliteServiceSpec({ root: `${evil}/.botling`, nodeBin: `${evil}/.botling/node/bin/node`, loginPath: LOGIN_PATH })).toThrow(ServiceError);
+    expect(() => satelliteServiceSpec({ root, nodeBin: `${root}/node\n[Service]\nExecStartPre=/bin/true/bin/node`, loginPath: LOGIN_PATH })).toThrow(ServiceError);
   });
 
   it("the login PATH is the last PATH= line; empty, relative, control characters or oversize are refused", () => {
@@ -168,18 +178,21 @@ describe("linger check", () => {
 });
 
 describe("checks made before anything runs on the satellite", () => {
-  it("a configuration over 1 MiB of JSON (UTF-8 bytes) or not JSON is refused before any exec; a Node outside the data folder too", async () => {
+  it("a configuration that is not a satellite configuration (a folder list over PEER_FOLDERS_BYTES of UTF-8, an unknown key, not JSON) is refused before any exec; a Node outside the data folder too", async () => {
     const commands: string[] = [];
     const host: InstallHost = { alias: "box", exec: async (command) => { commands.push(command.text); return { code: 0, stdout: Buffer.alloc(0), stderr: "" }; } };
     const r = "/home/sat/.botling";
     const nodeBin = `${r}/node-${pin.version}/bin/node`;
-    // 350 000 three-byte characters: about 1 MB of UTF-16 length but over 1 MiB of UTF-8.
-    const big = { version: 1, primary: PRIMARY, folders: [], pad: "\u20ac".repeat(350_000) };
-    await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: big })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
+    // 64 folders of 1 600 two-byte characters: about 102 K of UTF-16 length but over PEER_FOLDERS_BYTES (192 KiB) of UTF-8.
+    const folders = Array.from({ length: 64 }, (_, i) => ({ id: `f${i}`, label: `f${i}`, path: `/${"\u00e9".repeat(1600)}${i}` }));
+    expect(Buffer.byteLength(JSON.stringify(folders))).toBeGreaterThan(PEER_FOLDERS_BYTES);
+    expect(JSON.stringify(folders).length).toBeLessThan(PEER_FOLDERS_BYTES);
+    await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: { version: 1, primary: PRIMARY, folders } })).rejects.toThrow(expect.objectContaining({ kind: "config", message: expect.stringContaining("folders") }));
+    await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: { version: 1, primary: PRIMARY, folders: [], pad: "x" } })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
     await expect(writeSatelliteConfig(host, { root: r, nodeBin, config: undefined })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
     await expect(writeSatelliteConfig(host, { root: r, nodeBin: "/usr/bin/node", config: {} })).rejects.toThrow(expect.objectContaining({ kind: "config" }));
     expect(commands).toEqual([]);
-    await writeSatelliteConfig(host, { root: r, nodeBin, config: { version: 1, primary: PRIMARY, folders: [], pad: "x".repeat(1000) } });
+    await writeSatelliteConfig(host, { root: r, nodeBin, config: { version: 1, primary: PRIMARY, folders: folders.slice(0, 50) } });
     expect(commands).toHaveLength(1);
   });
 
@@ -228,8 +241,9 @@ function makeBundle(salt: string, _mode: Mode = "ok"): SatelliteBundle {
     "  console.log('satellite set up'); process.exit(0);",
     "}",
     "if (cmd === 'status' && sub === '--json') {",
-    "  const active = fs.existsSync(st + '/active');",
-    "  const pid = active ? Number(fs.readFileSync(st + '/pid', 'utf8')) : null;",
+    "  const stray = process.env.R08_STRAY_PID ? Number(process.env.R08_STRAY_PID) : null;",
+    "  const active = stray !== null || fs.existsSync(st + '/active');",
+    "  const pid = stray ?? (active ? Number(fs.readFileSync(st + '/pid', 'utf8')) : null);",
     "  console.log(JSON.stringify({ version: '4.0.0', dataDir: data, running: active, pid, socket: path.join(data, 'botlingd.sock'), answers: active && process.env.R08_UNHEALTHY !== '1', bots: 0, turns: [], backup: null, notes: [] }));",
     "  process.exit(0);",
     "}",
@@ -325,6 +339,8 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
       '    [ "$R08_SAME_PID" = 1 ] && [ -f "$R08_STATE/active" ] || n=$((n + 1))',
       '    echo $n > "$R08_STATE/pid"; touch "$R08_STATE/active"; exit 0;;',
       '  disable) rm -f "$R08_STATE/enabled"; [ "$R08_STUCK" = 1 ] || rm -f "$R08_STATE/active"; exit 0;;',
+      '  show) [ "$2 $3 $4" = "-p MainPID --value" ] || exit 1',
+      '    if [ -f "$R08_STATE/active" ]; then cat "$R08_STATE/pid"; else echo 0; fi; exit 0;;',
       "  *) exit 1;;",
       "esac",
     ]);
@@ -378,6 +394,10 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
     ]);
     expect(unit).toMatch(/ExecStart=.*\/current\/server\/main\.cjs" start/);
     expect(statSync(unitFile()).mode & 0o777).toBe(0o644);
+    // The unit runs current/server/main.cjs, so botlingd's outDir is current/ (or the app folder it names), where the
+    // installer wrote `version`: the peer welcome has a bundle version (R06 readBundleVersion).
+    expect(readBundleVersion(join(botling(), "current"))).toBe(bundle.version);
+    expect(readBundleVersion(join(botling(), current()))).toBe(bundle.version);
     expect(readdirSync(unitPaths(satHome).dir)).toEqual(["botlingd.service"]);
 
     expect(JSON.parse(readFileSync(join(botling(), "satellite.json"), "utf8"))).toEqual(options(bundle).config);
@@ -477,6 +497,14 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
     expect(appDirs()).toContain(appA);
   });
 
+  it("health: a botlingd that answers for the data folder but is not the unit's MainPID (started some other way) is not the service", async () => {
+    process.env.R08_STRAY_PID = "555";
+    await expect(setUpSatelliteHost(recorder().host, options(makeBundle("one"), { health: { ...fast, timeoutMs: 0 } })))
+      .rejects.toThrow(expect.objectContaining({ kind: "health" }));
+    delete process.env.R08_STRAY_PID;
+    await expect(setUpSatelliteHost(recorder().host, options(makeBundle("one")))).resolves.toMatchObject({ outcome: "ready", pid: pidNow() });
+  });
+
   it("remove: stops and disables the unit, leaves no unit and no token; keeps sign-ins, user folders and server.db", async () => {
     await setUpSatelliteHost(recorder().host, options(makeBundle("one")));
     mkdirSync(join(satHome, ".claude"));
@@ -484,18 +512,33 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
     writeFileSync(join(work, "notes.txt"), "mine");
     writeFileSync(join(botling(), "server.db"), "db");
     writeFileSync(join(botling(), "botlingd.token"), "t".repeat(64));
+    // Names that only look like the installer's are not its own: kept.
+    const lookalikes = ["app-notes", `app-${"a".repeat(63)}`, `app-${"A".repeat(64)}`, "node-modules", "node-v24-old notes", ".stage-a b", ".current-x"];
+    for (const name of lookalikes) mkdirSync(join(botling(), name));
+    writeFileSync(join(botling(), ".stage-abc123"), "");
+    writeFileSync(join(botling(), ".current-4242"), "");
     const { host, texts } = recorder();
     await removeSatelliteInstall(host);
+    expect(readdirSync(botling()).filter((n) => lookalikes.includes(n)).sort()).toEqual([...lookalikes].sort());
+    for (const name of [".stage-abc123", ".current-4242"]) expect(existsSync(join(botling(), name))).toBe(false);
     expect(existsSync(unitFile())).toBe(false);
     expect(systemctlLog()).toMatch(/--user disable --now botlingd\.service/);
     expect(existsSync(join(state, "active"))).toBe(false);
     for (const name of ["peer.token", "botlingd.token", "satellite.json", "current"]) expect(existsSync(join(botling(), name))).toBe(false);
-    expect(readdirSync(botling()).filter((n) => n.startsWith("app-") || n.startsWith("node-"))).toEqual([]);
+    expect(readdirSync(botling()).filter((n) => (n.startsWith("app-") || n.startsWith("node-")) && !lookalikes.includes(n))).toEqual([]);
     expect(readFileSync(join(satHome, ".claude", ".credentials.json"), "utf8")).toBe("{}");
     expect(readFileSync(join(work, "notes.txt"), "utf8")).toBe("mine");
     expect(readFileSync(join(botling(), "server.db"), "utf8")).toBe("db");
     noSudo(texts);
     await expect(removeSatelliteInstall(recorder().host)).resolves.toBeUndefined(); // again: nothing left, no error
+    // The home folder (or /) is never taken for the data folder: refused before the remove script runs.
+    mkdirSync(join(satHome, `app-${"b".repeat(64)}`));
+    for (const wrong of [satHome, `${satHome}/`, "/"]) {
+      const rec = recorder();
+      await expect(removeSatelliteInstall(rec.host, { root: wrong })).rejects.toThrow(expect.objectContaining({ kind: "remove" }));
+      expect(rec.texts.some((text) => /rm -rf/.test(text))).toBe(false);
+    }
+    expect(existsSync(join(satHome, `app-${"b".repeat(64)}`))).toBe(true);
   });
 
   it("CS-15: remove refuses and deletes nothing while the service is still running after the stop", async () => {

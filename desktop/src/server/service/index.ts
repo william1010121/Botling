@@ -142,6 +142,9 @@ export function satelliteServiceSpec(options: { root: string; nodeBin: string; l
   const root = options.root.replace(/\/+$/, "");
   if (!root.startsWith("/") || root.split("/").includes("..")) throw new ServiceError("The satellite's data folder is not an absolute path.");
   if (!options.nodeBin.startsWith(`${root}/`)) throw new ServiceError("The satellite's Node must be the pinned one under its data folder.");
+  // A line break would end the unit's ExecStart= or Environment= line and start a directive of its own (review R08).
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(root) || /[\u0000-\u001f\u007f]/.test(options.nodeBin)) throw new ServiceError("The satellite's data folder or Node path has a control character.");
   const loginPath = parseLoginPath(`${LOGIN_PATH_MARK}${options.loginPath}`);
   return {
     program: options.nodeBin,
