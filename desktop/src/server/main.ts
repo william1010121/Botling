@@ -172,6 +172,8 @@ async function adminSession(paths: BotlingdPaths): Promise<AdminClient> {
 
 export async function main(argv: string[], options: ServerCliOptions = {}): Promise<void> {
   const [command = "start", ...rest] = argv;
+  // The satellite installer's try-run (satellites/install.ts): load the bundle, print the version, touch no data folder.
+  if (command === "--version" || command === "version") { out(BOTLINGD_VERSION); return; }
   let paths!: BotlingdPaths;
   if (command !== "service") {
     try { paths = botlingdPaths(process.env); } catch (error) { fail((error as Error).message, 2); return; }
@@ -214,17 +216,9 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
     }
     case "satellite": {
       if (rest[0] !== "setup") fail("usage: botlingd satellite setup < satellite.json", 2);
-      const { setUpSatellite, SatelliteConfigError } = await import("./peer/config");
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      for await (const chunk of process.stdin) {
-        bytes += (chunk as Buffer).length;
-        if (bytes > 1024 * 1024) fail("the satellite configuration is over 1 MiB", 2);
-        chunks.push(chunk as Buffer);
-      }
-      let config: unknown;
-      try { config = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { fail("the satellite configuration on stdin is not JSON", 2); }
+      const { readSetupInput, setUpSatellite, SatelliteConfigError } = await import("./peer/config");
       try {
+        const config = await readSetupInput(process.stdin);
         mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
         chmodSync(paths.dataDir, 0o700);
         const written = setUpSatellite(paths.dataDir, config);

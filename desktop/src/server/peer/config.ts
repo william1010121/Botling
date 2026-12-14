@@ -9,10 +9,16 @@
 // Both are read through one opened descriptor (O_NOFOLLOW, a regular file, a size cap; CS-17): a symlink, a folder or
 // a FIFO in their place is refused without blocking. A missing or broken file refuses (L-009): no `peer.token` means
 // no peer link, and a `satellite.json` that is there but unreadable stops the start (it never falls back to a primary).
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+//
+// The 4.x switch (`experimentalSatellites`) is not read here: it is a setting of the primary's window, and only setup run
+// by that primary (behind its switch, R04/R08) writes `satellite.json`. The satellite's own settings.json has no say;
+// the file's presence is the satellite's switch, and removing it (or `peer.token`) closes every peer link at the next
+// hello or request.
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { PeerFolder } from "../../contract/peer";
+import { writeFileAtomic } from "../../core/durable/atomic";
+import { PeerFolder, PeerFolders } from "../../contract/peer";
 import { ServerId } from "../../protocol/ids";
 import { writeToken } from "../session/paths";
 
@@ -43,7 +49,11 @@ export const SatelliteConfig = z.strictObject({
   /** The serverId of the one primary this satellite serves: a peer `hello`'s `deviceId` must equal it. */
   primary: ServerId,
   /** The allowed folders this satellite enforces (sent to the primary as `welcome.peer.folders`). */
-  folders: z.array(SatelliteFolder).max(64).refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" }),
+  // `PeerFolders` (each id once, the list within `PEER_FOLDERS_BYTES`) holds for the list without `root`, which is
+  // what the welcome sends; `root` stays in satellite.json.
+  folders: z.array(SatelliteFolder).max(64)
+    .refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" })
+    .refine((folders) => PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success, { message: "the folder list (without root) is not a welcome's folder list" }),
 });
 export type SatelliteConfig = z.infer<typeof SatelliteConfig>;
 
@@ -129,19 +139,27 @@ export function readPeerToken(dataDir: string): string | null {
   }
 }
 
-/** Writes `text` to `file` 0600 through a new file beside it ("wx") and one rename. */
-function writeFileAtomic(file: string, text: string): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  rmSync(temp, { force: true });
-  const fd = openSync(temp, "wx", 0o600);
-  try {
-    writeSync(fd, text);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+/** The most bytes `botlingd satellite setup` reads from stdin. */
+export const SETUP_INPUT_MAX_BYTES = 1024 * 1024;
+
+/**
+ * The satellite configuration `botlingd satellite setup` is given on stdin, as JSON (not yet checked: `setUpSatellite`
+ * does). Stops reading at `max` bytes and refuses; refuses text that is not JSON (its contents are not echoed).
+ */
+export async function readSetupInput(input: AsyncIterable<Uint8Array | string>, max = SETUP_INPUT_MAX_BYTES): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > max) throw new SatelliteConfigError(`the satellite configuration is over ${max} bytes`);
+    chunks.push(buffer);
   }
-  chmodSync(temp, 0o600);
-  renameSync(temp, file);
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new SatelliteConfigError("the satellite configuration on stdin is not JSON");
+  }
 }
 
 /**
@@ -152,7 +170,8 @@ function writeFileAtomic(file: string, text: string): void {
 export function setUpSatellite(dataDir: string, config: unknown): SatelliteConfig {
   const parsed = SatelliteConfig.safeParse(config);
   if (!parsed.success) throw new SatelliteConfigError(`not a satellite configuration (${parsed.error.issues.map((issue) => issue.path.join(".") || "root").join(", ").slice(0, 200)})`);
-  writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(parsed.data, null, 2)}\n`);
+  // The shared staged write: a new 0600 file beside it ("wx"), fsync, one same-parent rename, the folder synced.
+  writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(parsed.data, null, 2)}\n`, () => undefined);
   writeToken(peerTokenPath(dataDir));
   return parsed.data;
 }

@@ -1,6 +1,7 @@
 {
  "tests": [
-  "test/unit/peer-content-read.test.ts"
+  "test/unit/peer-content-read.test.ts",
+  "test/unit/peer-satellite-session.test.ts"
  ],
  "build": false,
  "mutants": [
@@ -185,6 +186,20 @@
    "find": "if (!realpathSync.native(path, { encoding: \"buffer\" }).equals(Buffer.from(path, \"utf8\"))) return null;",
    "replace": "if (realpathSync.native(path) !== path) return null;",
    "why": "review: setup's real-path check compared as bytes"
+  },
+  {
+   "id": "m27-cap-without-root",
+   "file": "src/server/peer/config.ts",
+   "find": "PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success",
+   "replace": "PeerFolders.safeParse(folders).success",
+   "why": "merge: the PeerFolders cap counts the list the welcome sends (without root)"
+  },
+  {
+   "id": "m28-cap-kept",
+   "file": "src/server/peer/config.ts",
+   "find": "PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success",
+   "replace": "true",
+   "why": "merge: review-R06's folder-list cap still holds for satellite.json"
   }
  ]
 }
