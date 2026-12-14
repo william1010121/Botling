@@ -28,9 +28,9 @@ afterEach(() => { setLanguage("en"); window.ccb.setState(chatState({ ...bot, sub
 
 describe("the receipt (subagent card) of a satellite worker", () => {
   const receipt = (satellite?: SatelliteHostView): StepView => ({ id: "w-sat", kind: "subagent", tool: "app_handoff", title: "Tester", detail: null, output: null, failed: false, done: false, status: "running", count: 2, ...(satellite ? { satellite } : {}) });
-  const show = (satellite?: SatelliteHostView) => {
+  const show = (satellite?: SatelliteHostView, lang: string | null = null) => {
     const message: MessageView = { id: "m1", role: "bot", text: "Sent it to the box.", time: "2026-12-15T05:00:00Z", steps: [receipt(satellite)] };
-    window.ccb.setState(chatState(bot, { botId: "B", messages: [message], running: null, live: [] }).state);
+    window.ccb.setState(chatState(bot, { botId: "B", messages: [message], running: null, live: [] }, new Date(), null, { lang }).state);
     return document.querySelector<HTMLElement>(".subagent-card")!;
   };
 
@@ -52,8 +52,8 @@ describe("the receipt (subagent card) of a satellite worker", () => {
   });
 
   it("speaks Traditional Chinese with the page", () => {
-    setLanguage("zh-Hant");
-    expect(show(host("offline")).querySelector(".sat-host")?.getAttribute("title")).toBe("在 box/repo · 離線：工作在那台機器上繼續，已顯示的內容保留");
+    // The page takes its language from the state (Settings), as in the app.
+    expect(show(host("offline"), "zh-Hant").querySelector(".sat-host")?.getAttribute("title")).toBe("在 box/repo · 離線：工作在那台機器上繼續，已顯示的內容保留");
   });
 });
 
