@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  CONTROL_SUFFIX_ROOM, FIXED_OPTIONS, SOCKET_PATH_MAX, SshError, SshTransport, checkAlias, parseSshG, sh, socketPaths,
+  CONTROL_SUFFIX_ROOM, FIXED_OPTIONS, SOCKET_PATH_MAX, SshError, SshTransport, checkAlias, parseSshG, sh, socketPaths, sshArgv,
 } from "../../src/server/satellites/ssh";
 import { processTreeAdapter, type ProcessTreeAdapter } from "../../src/core/process/tree";
 
@@ -71,6 +71,12 @@ describe("alias check", () => {
     expect(() => checkAlias(alias)).toThrow(SshError);
     expect(() => make(alias)).toThrow(expect.objectContaining({ kind: "alias" }));
     expect(runs()).toEqual([]);
+  });
+
+  it("the argv builder checks the alias again and puts it right after --", () => {
+    expect(() => sshArgv("-oProxyCommand=x", "/tmp/c", { kind: "master" })).toThrow(expect.objectContaining({ kind: "alias" }));
+    const argv = sshArgv("buildbox", "/tmp/c", { kind: "exec", command: sh`true` });
+    expect(argv.slice(-3)).toEqual(["--", "buildbox", "true"]);
   });
 
   it("refuses a value that is not a string", () => {
@@ -224,11 +230,13 @@ describe("control folder and sockets", () => {
 
   it("a control folder that is a link is refused before ssh starts", async () => {
     const elsewhere = join(root, "elsewhere");
-    mkdirSync(elsewhere, { mode: 0o700 });
+    mkdirSync(elsewhere);
+    chmodSync(elsewhere, 0o755);
     symlinkSync(elsewhere, join(dataDir, "ssh"));
     const t = make();
     await expect(t.startMaster()).rejects.toMatchObject({ kind: "path" });
     expect(masters()).toEqual([]);
+    expect(lstatSync(elsewhere).mode & 0o777).toBe(0o755); // the link's target is not touched
   });
 
   it("names stay short and the control path leaves room for ssh's temporary suffix", () => {
