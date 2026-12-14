@@ -160,8 +160,26 @@ refused (double press, retried slot), and the window takes the action before sen
 `setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
 right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
 satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
-command verbatim for the user to copy (the app never runs sudo). The runner (this build's bundle over the app's SSH
-master) is not wired in botlingd yet, so `satellites.setup` refuses with "not in this build yet" until it is.
+command verbatim for the user to copy (the app never runs sudo).
+
+**(R-ship decisions)** The runner is wired in botlingd (`satelliteCommands({ setup: { bundleDir, primary } })`,
+`src/server/satellites/setup-runner.ts`): R08's `setUpSatelliteHost` over the satellite's own supervisor transport (its
+master must be live, else the run fails as `ssh`), with the configuration `{ version: 1, primary: <this serverId>,
+folders }` from the registry. Every remote step asks again that the switch is on and the satellite still there (CS-02),
+so a run outliving either fails as `stopped`. The bundle is packed by `scripts/package.mjs` right after the build into
+`out/satellite/` (`satellite.tgz` + `version`) and shipped beside app.asar as `Resources/satellite`
+(`electron-builder.config.cjs` extraResources); a checkout makes it with `npm run pack:satellite`. botlingd reads only
+`Resources/satellite` (packaged) or `<out>/satellite` (checkout) (`bundle-source.ts`): a missing or unparsable `version`
+refuses `satellites.setup` before a run starts; a tgz that does not hash to its version fails the run as `bundle` before
+anything is sent. Until R12's ledger and R10's `peer.worker.status`, the upgrade's worker count is a narrow seam
+(`workersRunningSeam`, CS-19 shortcut): 0 only when no ledger rows name the satellite (this build has no ledger) and its
+peer link is not live and was never welcomed since botlingd started; anything else keeps the old service (`waiting`).
+When R12's handoffs are wired (R12-wire), `setup.ledgerRows` must be passed (or the seam replaced by
+`peer.worker.status`): without it a satellite whose link has not been welcomed yet in this botlingd run answers 0.
+Not verified (review R-ship, 2026-12-15): that a packaged build (`dist:dir` / `dist:mac`) really has
+`Resources/satellite` (only the config and package script are tested), and a setup on a real Linux host. There is no
+`nodeTarball` hook yet: a satellite that cannot download Node itself fails as `download` with one line saying to let it
+reach https://nodejs.org and retry. The folders sent in the configuration are the registry's at run start.
 `satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
 user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
 page says so in one plain line.
@@ -459,7 +477,7 @@ Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into bo
     (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
     `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
     Not wired yet: botlingd passes no `peerLink` (no `peer:` entry sink, R12's ledger, and no stored socket/token paths
-    of the satellite), and no `setupRunner` (the satellite bundle is not shipped with the app).
+    of the satellite). The setup runner is wired by R-ship (above).
 
 ### Approvals
 
