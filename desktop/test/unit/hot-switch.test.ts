@@ -111,10 +111,12 @@ it('a change the head cannot take in place is queued at once while its work runs
 
 it('a plugin restart still waiting is not dropped by a model switch in place',async()=>{
  const b=make('claude');const first=await idleFirstTurn(b);
- b.restartFor({told:'loading new plugins',shown:'loading new plugins'});
+ b.reloadPlugins();
  b.configure({model:'sonnet'});b.send('next');
  await until(()=>fixture.heads[1]?.sent.length);
  expect(first.stops).toBe(1);
+ expect(texts(b)).toContain('Switched → Sonnet');
+ expect(texts(b)).toContain('Restarted → loading new plugins');
 });
 
 it('reverting a held effort change leaves only plugins pending and sends once while the subagent keeps running',async()=>{
@@ -137,7 +139,7 @@ it('reverting a held effort change leaves only plugins pending and sends once wh
   expect(b.restartForPluginsOnly).toBe(true);
   expect(texts(b).join('\n')).not.toContain('waiting for active work');
  } finally {spy.mockRestore();}
- first.endTurn();await settle();
+ first.endTurn();await until(()=>!b.turn);
  b.send('after the subagent');
  await until(()=>fixture.heads[1]?.sent.length);
  expect(fixture.heads[1].sent).toHaveLength(1);

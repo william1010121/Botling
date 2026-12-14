@@ -292,7 +292,7 @@ it('repeated plugin changes deliver once to a busy head and reload on the next i
  expect(first.stops).toBe(0);
  expect(texts(b).join('\n')).not.toContain('waiting for active work');
  expect(b.restartForPluginsOnly).toBe(true);
- first.endTurn();
+ first.endTurn();await until(()=>!b.turn);
  b.endBackground('poller','completed',null);
  b.send('next idle turn');
  await until(()=>fixture.heads[1]?.sent.length);
