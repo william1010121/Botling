@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createAppFrameGuard, APP_ORIGIN } from "../../src/main/commands/origin";
-import { createSampler, diskAvailable, memoryReading, registerDispatchResources } from "../../src/main/dispatch-resources";
+import { createResourceHistory, createSampler, diskAvailable, HISTORY_POINTS, memoryReading, registerDispatchResources, type ResourceHistory } from "../../src/main/dispatch-resources";
 import { dispatchPreload } from "../../src/preload/dispatch-resources";
 import type { DispatchResources } from "../../src/dispatch-resources";
 
 afterEach(() => { vi.useRealTimers(); });
+// The tests of the request keep the minute line still (no real timer, no real probe).
+const still = (points: ResourceHistory["points"] = () => []): ResourceHistory => ({ start: vi.fn(), stop: vi.fn(), points });
 
 it("only exposes a no-argument request to the desktop shell", async () => {
   const invoke = vi.fn().mockResolvedValue(null);
@@ -27,7 +29,7 @@ it("refuses untrusted frames, copied identities and arguments, rechecking after 
   let active = true;
   const read = vi.fn(async () => ({ cpu: 1 } as DispatchResources));
   const guard = createAppFrameGuard({ appContents: new Set([1]), appOrigin: APP_ORIGIN, note: () => {} });
-  registerDispatchResources({ handle }, guard, () => active ? sender : null, read);
+  registerDispatchResources({ handle }, guard, () => active ? sender : null, read, still());
   const [channel, invoke] = handle.mock.calls[0]!;
   expect(channel).toBe("botling:dispatchResources");
   expect(await invoke(event, undefined)).toBeNull();
@@ -79,7 +81,7 @@ it("shares 15 invokes, keeps the memory and disk clocks separate and recovers af
   const external = vi.fn(async () => 9000).mockReturnValueOnce(stalled);
   const internal = vi.fn(async () => 6000).mockResolvedValueOnce(5000);
   const sample = createSampler({ cpu, memory, disk: mount => mount === "/Volumes/My-SSD" ? external() : internal() });
-  registerDispatchResources({ handle }, () => true, () => sender, sample);
+  registerDispatchResources({ handle }, () => true, () => sender, sample, still());
   const invoke = () => handle.mock.calls[0]![1]({ sender, senderFrame: frame });
   const counts = () => [cpu, memory, internal, external].map(probe => probe.mock.calls.length);
   const batch = Promise.all(Array.from({ length: 15 }, invoke));
@@ -100,4 +102,62 @@ it("shares 15 invokes, keeps the memory and disk clocks separate and recovers af
   await vi.advanceTimersByTimeAsync(5000);
   expect(await invoke()).toMatchObject({ cpu: 75, internal: 6000, external: 9000 });
   expect(counts()).toEqual([5, 3, 2, 2]);
+});
+
+it("keeps an hour of minute readings from app start, apart from the tab's own clock, and hands them with each answer", async () => {
+  let now = 1_000_000;
+  let run: (() => void) | undefined;
+  const stop = vi.fn();
+  let tick = 0;
+  const cpu = vi.fn(() => [{ user: (tick += 1) * 3, nice: 0, sys: 0, idle: tick, irq: 0 }]);
+  const pressures = ["1", "2", "4"];
+  const memory = vi.fn(async () => {
+    const level = pressures.shift();
+    if (!level) throw new Error("sysctl failed");
+    return memoryReading(level);
+  });
+  const history = createResourceHistory({ cpu, memory }, { now: () => now, every: (next, ms) => { expect(ms).toBe(60_000); run = next; return { stop }; } });
+  history.start();
+  history.start();
+  expect(cpu).toHaveBeenCalledTimes(1);
+  const minute = async () => {
+    now += 60_000;
+    run!();
+    for (let i = 0; i < 20 && history.points().at(-1)?.at !== now; i++) await Promise.resolve();
+    expect(history.points().at(-1)?.at).toBe(now);
+  };
+  await minute();
+  await minute();
+  await minute();
+  await minute();
+  expect(history.points()).toEqual([
+    { at: 1_060_000, cpu: 75, pressure: "normal" }, { at: 1_120_000, cpu: 75, pressure: "warning" },
+    { at: 1_180_000, cpu: 75, pressure: "critical" }, { at: 1_240_000, cpu: 75, pressure: null },
+  ]);
+  for (let i = 0; i < HISTORY_POINTS; i++) { pressures.push("1"); await minute(); }
+  expect(history.points()).toHaveLength(HISTORY_POINTS);
+  expect(history.points()[0]!.at).toBe(now - (HISTORY_POINTS - 1) * 60_000);
+  history.points()[0]!.cpu = -1;
+  expect(history.points()[0]!.cpu).toBe(75);
+  history.stop();
+  expect(stop).toHaveBeenCalled();
+
+  const handle = vi.fn<Parameters<typeof registerDispatchResources>[0]["handle"]>();
+  const frame = { url: APP_ORIGIN + "/index.html" };
+  const sender = { id: 1, mainFrame: frame };
+  const line = still(() => [{ at: 5, cpu: 10, pressure: "normal" }]);
+  registerDispatchResources({ handle }, () => true, () => sender, async () => ({ cpu: 1 } as DispatchResources), line);
+  expect(line.start).toHaveBeenCalledTimes(1);
+  expect(await handle.mock.calls[0]![1]({ sender, senderFrame: frame })).toEqual({ cpu: 1, history: [{ at: 5, cpu: 10, pressure: "normal" }] });
+});
+
+it("never stacks minute readings behind a stalled memory probe", async () => {
+  let run: (() => void) | undefined;
+  const memory = vi.fn(() => new Promise<never>(() => {}));
+  const history = createResourceHistory({ cpu: () => [], memory }, { now: () => 1, every: (next) => { run = next; return { stop() {} }; } });
+  history.start();
+  run!(); run!(); run!();
+  await Promise.resolve();
+  expect(memory).toHaveBeenCalledTimes(1);
+  expect(history.points()).toEqual([]);
 });

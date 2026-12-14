@@ -9,6 +9,7 @@ import { writeFileAtomic } from "./durable/atomic";
 import { QuotaError, type QuotaRetriever, type QuotaStatus } from "./quota";
 import { readAntigravityQuota, refreshAntigravityQuota } from "./antigravity-quota";
 import { toSwiftDate } from "./store/records";
+import { QUOTA_WINDOWS_KEPT, QuotaHistory, type QuotaSeries } from "./quota-history";
 
 export interface TokenUsage { input: number; output: number; cacheWrite: number; cacheRead: number }
 export const noTokens = (): TokenUsage => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
@@ -173,6 +174,16 @@ export function readLimits(value: any): RateLimits {
   return limits;
 }
 
+const swiftToMs = (swift: number) => Math.round((swift + 978_307_200) * 1000);
+
+/** What `UsageBook.view()` hands `usageView`. */
+export interface UsageBookView {
+  antigravity?: import("../contract").AntigravityQuotaView; spending: Spending; claude: RateLimits; codex: RateLimits;
+  spendingStatus?: import("../contract").UsageView["spendingStatus"]; quotaStatus?: Record<"claude" | "codex", QuotaStatus>;
+  /** Present from a book: the current window's readings of each limit. */
+  quotaHistory?: QuotaSeries[];
+}
+
 /** The usage files, the latest readings kept as 1.x keeps them. */
 export class UsageBook {
   antigravity = readAntigravityQuota();
@@ -186,6 +197,8 @@ export class UsageBook {
   claude: RateLimits;
   codex: RateLimits;
   spendingStatus: import("../contract").UsageView["spendingStatus"];
+  /** The current window's readings of each limit, for the Resource dispatch tab's burn line (quota-history.json). */
+  readonly quotaHistory: QuotaHistory;
 
   constructor(private readonly dir: string, private readonly changed: () => void = () => {}, now = new Date(), private readonly retrieve?: QuotaRetriever) {
     const read = (name: string) => { try { return existsSync(join(dir, name)) ? JSON.parse(readFileSync(join(dir, name), "utf8")) : null; } catch { return null; } };
@@ -196,6 +209,27 @@ export class UsageBook {
     this.claude = readLimits(read("rate-limits.json"));
     this.codex = readLimits(read("codex-rate-limits.json"));
     for (const engine of ["claude", "codex"] as const) if (!isEmptyLimits(this[engine])) this.quotaStatus[engine] = "available";
+    this.quotaHistory = new QuotaHistory(dir);
+  }
+
+  /** Puts a reading of Claude's or Codex's windows on their history line (at most one point a minute, only changes). */
+  private track(engine: "claude" | "codex", limits: RateLimits, at = Date.now()) {
+    for (const name of ["fiveHour", "week"] as const) {
+      const window = limits[name];
+      if (window) this.quotaHistory.note(`${engine}.${name}`, { used: window.used, resetsAt: window.resetsAt === undefined ? null : swiftToMs(window.resetsAt) }, at);
+    }
+  }
+
+  /** Antigravity's buckets on their history line, by group and label (the provider's names; the first few only). */
+  private trackAntigravity(value: import("../contract").AntigravityQuotaView, at = Date.now()) {
+    if (value.status !== "available") return;
+    // The same buckets the tab draws (the first enabled ones with a fraction), so each drawn line has its readings.
+    let drawn = 0;
+    for (const bucket of value.buckets) {
+      if (bucket.disabled || bucket.remainingFraction === undefined) continue;
+      if (drawn++ >= 4) break;
+      this.quotaHistory.note(`agy.${bucket.group}.${bucket.label}`.slice(0, 120), { used: 1 - bucket.remainingFraction, resetsAt: bucket.resetsAt ?? null }, at);
+    }
   }
 
   /** Deduplicate concurrent opens and bound provider traffic, including failed requests. */
@@ -210,6 +244,7 @@ export class UsageBook {
         const lastKnown = previous.status === "available" ? {seen: previous.seen, buckets: previous.buckets} : previous.lastKnown;
         this.antigravity = value.status === "unavailable" && value.reason === "busy" && lastKnown
           ? {...value, lastKnown} : value;
+        this.trackAntigravity(value);
         if (value.status === "unavailable" && value.reason === "busy") this.lastAntigravityRefresh = -Infinity;
         this.changed();
       }).finally(() => { this.antigravityPending = undefined; });
@@ -230,6 +265,7 @@ export class UsageBook {
         // A read is a complete snapshot; stream events remain incremental in note().
         this[engine] = limits;
         this.quotaStatus[engine] = "available";
+        this.track(engine, limits);
         this.save(engine === "claude" ? "rate-limits.json" : "codex-rate-limits.json", limits);
         this.changed();
       } catch (error) {
@@ -257,15 +293,17 @@ export class UsageBook {
     const next = engine === "codex" && limits.week && !limits.fiveHour ? mergeLimits({ ...old, fiveHour: undefined }, limits) : mergeLimits(old, limits);
     if (JSON.stringify(next) === JSON.stringify(old)) return;
     if (engine === "claude") this.claude = next; else this.codex = next;
+    this.track(engine, limits);
     this.save(engine === "claude" ? "rate-limits.json" : "codex-rate-limits.json", next);
     this.changed();
   }
 
   /** Today's record, rolled over if the day changed since. */
-  view(now = new Date()): { antigravity: import("../contract").AntigravityQuotaView; spending: Spending; claude: RateLimits; codex: RateLimits; spendingStatus: import("../contract").UsageView["spendingStatus"]; quotaStatus: Record<"claude" | "codex", QuotaStatus> } {
+  view(now = new Date()): UsageBookView {
     const day = today(now);
     if (this.spending.day !== day) this.spending = rolled(this.spending, day);
-    return { antigravity: this.antigravity, spending: this.spending, claude: this.claude, codex: this.codex, spendingStatus: this.spendingStatus, quotaStatus: this.quotaStatus };
+    return { antigravity: this.antigravity, spending: this.spending, claude: this.claude, codex: this.codex, spendingStatus: this.spendingStatus, quotaStatus: this.quotaStatus,
+      quotaHistory: this.quotaHistory.view() };
   }
 
   private save(name: string, value: unknown) {
@@ -274,17 +312,18 @@ export class UsageBook {
 }
 
 /** What Settings → Usage shows (dates as ms since 1970): today's bots, most first, and the days before. */
-export function usageView(book: { antigravity?: import("../contract").AntigravityQuotaView; spending: Spending; claude: RateLimits; codex: RateLimits; spendingStatus?: import("../contract").UsageView["spendingStatus"]; quotaStatus?: Record<"claude" | "codex", QuotaStatus> }, breakdown = false): import("../contract").UsageView {
+export function usageView(book: UsageBookView, breakdown = false): import("../contract").UsageView {
   const { spending } = book;
   const names = [...new Set([...Object.keys(spending.byBot), ...Object.keys(spending.tokensByBot)])];
   const byBot = names.map((name) => ({ name: name.slice(0, 200), spent: Math.max(0, spending.byBot[name] ?? 0), tokens: totalTokens(spending.tokensByBot[name] ?? noTokens()), ...(breakdown ? { breakdown: spending.tokensByBot[name] ?? null } : {}) }))
     .sort((a, b) => b.spent - a.spent || b.tokens - a.tokens).slice(0, 500);
-  const ms = (swift: number) => Math.round((swift + 978_307_200) * 1000);
+  const ms = swiftToMs;
   const window = (value: RateLimitWindow | undefined) => (value ? { used: clamp01(value.used), resetsAt: value.resetsAt === undefined ? null : ms(value.resetsAt), seen: ms(value.seen) } : null);
   const limits = (value: RateLimits) => ({ fiveHour: window(value.fiveHour), week: window(value.week) });
   const nonNegative = (tokens: TokenUsage): TokenUsage => ({ input: Math.max(0, tokens.input), output: Math.max(0, tokens.output), cacheWrite: Math.max(0, tokens.cacheWrite), cacheRead: Math.max(0, tokens.cacheRead) });
   return {
     ...(book.quotaStatus ? { quotaStatus: book.quotaStatus } : {}),
+    ...(book.quotaHistory ? { quotaHistory: book.quotaHistory.slice(0, QUOTA_WINDOWS_KEPT) } : {}),
     antigravity: book.antigravity ?? readAntigravityQuota(),
     spendingStatus: book.spendingStatus ?? "available",
     day: spending.day.slice(0, 20), spent: Math.max(0, spending.spent), tokens: nonNegative(spending.tokens), byBot,

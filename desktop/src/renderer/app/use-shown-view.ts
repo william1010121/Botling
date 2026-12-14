@@ -3,10 +3,10 @@ import { resultLinks, type ResultView } from "../../contract";
 import { failureText, type WebChrome } from "../app-shared";
 import { chatMainTabs } from "../chat-slot";
 import type { Client } from "../client";
-import { mainTabsFor, shownTab, STORAGE_TAB, WHITEBOARD_PLUGIN } from "../main-tabs";
+import { DISPATCH_TAB, mainTabsFor, shownTab, STORAGE_TAB, WHITEBOARD_PLUGIN } from "../main-tabs";
 import type { WorkspaceStore, WorkspaceView } from "../store";
 import { CHAT_TAB, tabLayoutFor } from "../../contract/tab-layout";
-import { useDispatchTab } from "./use-dispatch-tab";
+import { resourceBridge } from "../DispatchSummary";
 import { useTabPicks } from "../app-hooks";
 
 /**
@@ -30,17 +30,15 @@ export function useShownView(client: Client, store: WorkspaceStore, view: Worksp
   const tabLayout = tabLayoutFor(view.settings?.tabLayouts, bot?.id);
   const tabPicks = useTabPicks(client, store, useCallback((failure: unknown) => setError(failureText(failure)), []),
     bot?.id, web ? null : view.settings ? tabLayout.defaultTab : undefined);
-  const dispatch = useDispatchTab(bot?.id, watching);
-  const choose = useCallback<typeof tabPicks.choose>((id, next) => {
-    dispatch.close();
-    tabPicks.choose(id, next);
-  }, [dispatch.close, tabPicks.choose]);
   const openingTab = tabPicks.openingTab;
   const shownKey = openingTab ?? (bot ? tabPicks.shown(bot.id) : null);
   const remembered = bot && !watching ? shownTab(tabs, shownKey ?? undefined) : null;
   const storageOn = !!bot && !web && !watching && shownKey === STORAGE_TAB;
+  // Resource dispatch reads this Mac's CPU and memory, so only the desktop shell (its resources bridge) offers the tab.
+  const dispatchOffered = !web && !!resourceBridge();
+  const dispatchOn = !!bot && dispatchOffered && !watching && shownKey === DISPATCH_TAB;
   // An explicit default has precedence at the start of a visit. An unavailable default falls back to Chat.
   const showBoard = boardTab && whiteboardOn && !watching && openingTab === null && shownKey !== CHAT_TAB;
-  const tab = dispatch.current || storageOn ? null : remembered ?? (showBoard ? boardTab : null);
-  return { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks: { ...tabPicks, choose }, dispatch, tab, storageOn, tabs, tabLayout };
+  const tab = dispatchOn || storageOn ? null : remembered ?? (showBoard ? boardTab : null);
+  return { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout };
 }

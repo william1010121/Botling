@@ -24,13 +24,13 @@ export function useOpenTabRequest(store: WorkspaceStore, web: WebChrome | undefi
  * (a restarted core knows nothing). Botling Web's page never says it: it is not the main window.
  */
 export function useShownReport(client: Client, web: WebChrome | undefined, view: WorkspaceView, bot: BotView | null,
-  watching: string | null, tab: MainTab | null, storageOn: boolean, fail?: (error: unknown) => void) {
+  watching: string | null, tab: MainTab | null, storageOn: boolean, dispatchOn: boolean, fail?: (error: unknown) => void) {
   const shownTabKey = tab ? tabKey(tab) : null;
   const declared = tab?.tabBot === true;
   useEffect(() => {
     if (web || !view.ready) return;
-    void client.request(shownChat(bot?.id ?? null, { subagent: !!watching, tab, storage: storageOn })).catch(error => { if (declared) fail?.(error); });
-  }, [client, web, view.ready, view.resyncs, bot?.id, watching, shownTabKey, declared, storageOn, fail]);
+    void client.request(shownChat(bot?.id ?? null, { subagent: !!watching, tab, storage: storageOn, dispatch: dispatchOn })).catch(error => { if (declared) fail?.(error); });
+  }, [client, web, view.ready, view.resyncs, bot?.id, watching, shownTabKey, declared, storageOn, dispatchOn, fail]);
 }
 
 /** Reading a chat clears its unread count. */
