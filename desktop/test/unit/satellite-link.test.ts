@@ -578,6 +578,26 @@ describe("R09: the hello, the welcome and what is offered (fail closed)", () => 
     expect(r.link.state.kind).toBe("live");
   }, 10_000);
 
+  it("review: stop() waits for its own loop only, even when a status callback starts the link again during the stop", async () => {
+    const r = await rig();
+    let stopping = false;
+    let restarted = false;
+    const link: PeerLink = r.make({
+      onStatus: (status) => {
+        // The live session's end inside stop() reports a status; this owner starts the link again right there.
+        if (stopping && !restarted && status.state.kind === "live") { restarted = true; link.start(); }
+        r.events.emit("progress");
+        r.sat.emit("progress");
+      },
+    });
+    link.start();
+    await r.sat.until(() => link.state.kind === "live", "live");
+    stopping = true;
+    await link.stop(); // never waits for the loop the callback began
+    expect(restarted).toBe(true);
+    await r.sat.until(() => r.sat.conns.length === 2 && link.state.kind === "live", "the restarted session");
+  }, 10_000);
+
   it("stop() during the connector's or the cursor load's await: no session is opened afterwards (CS-02)", async () => {
     for (const where of ["connect", "load"] as const) {
       const r = await rig();
