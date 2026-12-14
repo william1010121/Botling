@@ -8,7 +8,8 @@
 //   its `peer` requests reach the dispatcher, which checks primary and token again on every request (CS-02);
 // - a primary refuses every peer hello and every `peer` command; a satellite takes no window and no `cmd`.
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -18,8 +19,10 @@ import { decodeFrame, FrameSplitter, packFrame, peerStreamId, type Message, type
 import { Botlingd } from "../../src/server/botlingd";
 import { PeerDispatcher, peerCleanLine, type PeerHandlerTable } from "../../src/server/peer/dispatch";
 import { peerTokenPath, readPeerToken, readSatelliteConfig, satelliteConfigPath, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
-import { Satellite, satelliteCoreOptions } from "../../src/server/peer/satellite";
+import { admitHello, Satellite, satelliteCoreOptions } from "../../src/server/peer/satellite";
 import { Session, type SessionHost } from "../../src/server/session/session";
+import { botlingdEnv, testRoot } from "../botlingd-harness";
+import { desktop } from "../helpers";
 import { whenEmitted } from "../helpers/wait-d";
 
 const LOCAL_TOKEN = "l".repeat(64);
@@ -96,7 +99,8 @@ function open(satellite: Satellite | null, hello: object): { socket: FakeSocket;
     content: { handle: async () => { seen.received.push("content"); return { t: "content.found", req: "r1", ref: null }; } },
     admin: { handle: async () => { seen.received.push("admin"); return null; } },
     shell: { attach() {}, detach() {}, answer() {} },
-    nextFor: () => ({}), ensureBotStream: async () => false, log: () => undefined,
+    // A local origin has slots to continue; a peer session must not be given them (its welcome names no other stream).
+    nextFor: () => ({ "bot:b1": 2 }), ensureBotStream: async () => false, log: () => undefined,
     satellite,
   } as unknown as SessionHost;
   const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
@@ -482,6 +486,9 @@ describe("R06: satellite.json and peer.token on disk", () => {
     rmSync(file);
     expect(spawnSync("mkfifo", [file]).status).toBe(0);
     expect(() => readSatelliteConfig(dataDir)).toThrow(SatelliteConfigError);
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => readSatelliteConfig(dataDir)).toThrow(SatelliteConfigError);
   });
 
   it("satellite mode turns off the routine clock and quiet-run reminders; a primary keeps them", () => {
@@ -496,5 +503,82 @@ describe("R06: satellite.json and peer.token on disk", () => {
     await expect(Botlingd.start({ env: { BOTLING_SERVER_DATA_DIR: dataDir }, outDir: tempDir(), log: (line) => { lines.push(line); }, memory: false, compaction: false }))
       .rejects.toBeInstanceOf(SatelliteConfigError);
     expect(lines.some((line) => line.startsWith("started:"))).toBe(false);
+  });
+});
+
+describe("R06: the hello check itself", () => {
+  it("botlingd.token never opens a peer link, even if peer.token held the same value", () => {
+    const config = { version: 1 as const, primary: PRIMARY, folders: [] };
+    const gate = { config: () => config, peerToken: () => LOCAL_TOKEN, welcome: () => ({ bundle: BUNDLE, folders: [], capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false } }) };
+    const hello = peerHello(LOCAL_TOKEN) as unknown as MessageOf<"hello">;
+    expect(admitHello(hello, LOCAL_TOKEN, gate)).toMatchObject({ ok: false, refusal: { reason: "token" } });
+    expect(admitHello(hello, "f".repeat(64), gate)).toMatchObject({ ok: true, kind: PEER });
+  });
+});
+
+/** Says `hello` on the socket at `path` and returns the first frame botlingd answers, decoded as a session of `kind` reads it. */
+function firstAnswer(path: string, hello: object, kind: SessionKind): Promise<Message> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(path);
+    const splitter = new FrameSplitter();
+    socket.once("error", reject);
+    socket.once("connect", () => socket.write(packFrame(JSON.stringify(hello))));
+    socket.on("data", (chunk: Buffer) => {
+      const split = splitter.push(chunk);
+      if (!split.ok) { reject(new Error(split.detail)); return; }
+      const frame = split.frames[0];
+      if (frame === undefined) return;
+      socket.destroy();
+      const decoded = decodeFrame(frame, "server", kind);
+      if (decoded.ok) resolve(decoded.message); else reject(new Error(decoded.detail));
+    });
+  });
+}
+
+describe("R06: botlingd started in satellite mode (in process, real socket)", () => {
+  const roots: string[] = [];
+  const daemons: Botlingd[] = [];
+  afterEach(async () => {
+    for (const daemon of daemons.splice(0)) await daemon.stop().catch(() => undefined);
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** The built out/ (each entry linked) plus the installer's `version` file, as a satellite's install has it. */
+  function bundleDir(root: string): string {
+    const outDir = join(root, "out");
+    mkdirSync(outDir);
+    for (const name of readdirSync(join(desktop, "out"))) symlinkSync(join(desktop, "out", name), join(outDir, name));
+    writeFileSync(join(outDir, "version"), `${BUNDLE}\n`);
+    return outDir;
+  }
+
+  async function startDaemon(satellite: boolean): Promise<{ daemon: Botlingd; dataDir: string }> {
+    const root = testRoot("satellite-r06");
+    roots.push(root);
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    if (satellite) setUpSatellite(dataDir, { version: 1, primary: PRIMARY, folders: [] });
+    const daemon = await Botlingd.start({ env: botlingdEnv(dataDir), outDir: bundleDir(root), log: () => undefined, lockWaitMs: 0, memory: false, compaction: false });
+    daemons.push(daemon);
+    return { daemon, dataDir };
+  }
+  const clocks = (daemon: Botlingd) => (daemon.core as unknown as { coreWatch: { routineClock: unknown; watchClock: unknown } }).coreWatch;
+
+  it("admits its primary's peer hello with welcome.peer, refuses the window, and runs no routine or watch clock", async () => {
+    const { daemon, dataDir } = await startDaemon(true);
+    expect(clocks(daemon).routineClock).toBeNull();
+    expect(clocks(daemon).watchClock).toBeNull();
+    const welcome = await firstAnswer(daemon.paths.socket, peerHello(peerToken(dataDir)), PEER);
+    expect(welcome).toMatchObject({ t: "welcome", peer: { bundle: BUNDLE, folders: [] } });
+    const window = await firstAnswer(daemon.paths.socket, localHello("desktop", daemon.token), LOCAL);
+    expect(window).toMatchObject({ t: "bye", reason: "role" });
+  });
+
+  it("a primary keeps its clocks and refuses the same peer hello", async () => {
+    const { daemon } = await startDaemon(false);
+    expect(clocks(daemon).routineClock).not.toBeNull();
+    expect(clocks(daemon).watchClock).not.toBeNull();
+    const answer = await firstAnswer(daemon.paths.socket, peerHello("c".repeat(64)), LOCAL);
+    expect(answer).toMatchObject({ t: "bye", reason: "role" });
   });
 });

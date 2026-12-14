@@ -131,8 +131,6 @@ export class Session extends SessionCore implements ShellWindow {
     const peerCommand = routeOf(cmd.type).kind === "peer";
     if (this.kind.peer) return peerCommand ? null : { code: "forbidden", message: `a peer link may not ask "${cmd.type}"` };
     if (peerCommand) return { code: "forbidden", message: `"${cmd.type}" is asked only on a satellite's peer link` };
-    // No chaining: a satellite has no satellites of its own, so it answers none of the satellite registry's requests.
-    if (this.host.satellite && cmd.type.startsWith("satellites.")) return { code: "forbidden", message: "this botlingd is a satellite: it has no satellites of its own" };
     return servedAsReq(cmd.type) ? null : { code: "bad_request", message: `${cmd.type} changes state: send it as a cmd, not a req.` };
   }
 
