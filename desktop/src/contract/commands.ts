@@ -9,6 +9,7 @@ import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 import { WORKFLOW_COMMANDS } from "./workflow";
 import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
+import { SATELLITE_COMMANDS } from "./satellites";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -208,6 +209,7 @@ const BASE_COMMANDS = [
   ...WORKFLOW_COMMANDS,
   /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
   ...PEER_COMMANDS,
+  ...SATELLITE_COMMANDS,
   z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),

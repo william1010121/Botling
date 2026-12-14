@@ -22,6 +22,8 @@ export interface BotlingdEngineOptions {
   feed?: (event: ContractEvent) => void;
   /** The live channel the tap feeds (the text so far of a running turn). */
   live?: LiveChannel | null;
+  /** Commands botlingd answers itself (the satellite registry, R04): a promise, or undefined to let the core answer. */
+  serverRun?: (cmd: Command) => Promise<unknown> | undefined;
 }
 
 export class BotlingdEngine implements TurnEngine {
@@ -53,7 +55,7 @@ export class BotlingdEngine implements TurnEngine {
   stopTurn(botId: string, turnId: string): void { this.inner.stopTurn(botId, turnId); }
   discardTurn(botId: string, turnId: string): void { this.inner.discardTurn(botId, turnId); }
   removeBot(botId: string): Promise<void> { return this.inner.removeBot(botId); }
-  run(cmd: Command): Promise<unknown> { return this.inner.run(cmd); }
+  run(cmd: Command): Promise<unknown> { return this.options.serverRun?.(cmd) ?? this.inner.run(cmd); }
 
   /** What goes into the log before `event` (a step boundary's line update), if anything. */
   private before(event: ContractEvent): ContractEvent | null {

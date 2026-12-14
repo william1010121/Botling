@@ -20,7 +20,7 @@ import {
   isConversationsBackup, KEEP, listBackups, newestBackup, openReaderDb, openServerStore, openWriterDb, PRE_MIGRATION_FULL_COPY_MAX_BYTES, serverDbBytes,
   stampTime, takeBackup, takePreMigrationBackup, type ServerStore,
 } from "../../src/server/store";
-import { MIGRATIONS, type Migration } from "../../src/server/store/schema";
+import { LATEST_SCHEMA_VERSION, MIGRATIONS, type Migration } from "../../src/server/store/schema";
 import { chatLine, messageParent } from "../fixtures/message-codec";
 
 const dirs: string[] = [];
@@ -187,10 +187,10 @@ describe("pre-migration backup", () => {
     } finally {
       await prior.close();
     }
-    for (const expected of [[18], []]) {
+    for (const expected of [MIGRATIONS.filter(({ version }) => version > 17).map(({ version }) => version), []]) {
       const store = await openServerStore(dir, options);
       try {
-        expect(store.meta("schemaVersion")).toBe("18");
+        expect(store.meta("schemaVersion")).toBe(String(LATEST_SCHEMA_VERSION));
         expect(store.migrated).toEqual(expected);
         const [copy] = listBackups(store.backupsDir, "pre-migration");
         expect(tables(copy)).toEqual(["bots", "messages", "meta"]);
