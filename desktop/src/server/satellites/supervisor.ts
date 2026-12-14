@@ -95,7 +95,7 @@ export interface AgentSources {
 export const systemAgentSources: AgentSources = {
   env: () => process.env,
   isSocket: (path) => { try { return lstatSync(path).isSocket(); } catch { return false; } },
-  launchctl: () => process.platform !== "darwin" ? Promise.resolve(undefined) : new Promise((resolve) => {
+  launchctl: () => process.platform !== "darwin" ? Promise.resolve(undefined) : new Promise<string | undefined>((resolve) => {
     execFile(LAUNCHCTL, ["getenv", "SSH_AUTH_SOCK"], { timeout: LAUNCHCTL_TIMEOUT_MS, env: { PATH: "/usr/bin:/bin" } }, (error, stdout) => {
       const value = error ? "" : String(stdout).trim();
       resolve(value || undefined);
@@ -148,12 +148,12 @@ const STOP_TEXT: Record<StopReason, string> = {
 
 /** Full jitter: a random delay in [0, min(5 min, 2 s · 2^(n-1))) for the n-th failure in a row. */
 export function fullJitterBackoff(random: () => number = Math.random): Schedule.Schedule<Duration.Duration> {
-  return Schedule.exponential(Duration.millis(BACKOFF_BASE_MS)).pipe(Schedule.modifyDelay(({ duration }) => {
+  return Schedule.modifyDelay(Schedule.exponential(Duration.millis(BACKOFF_BASE_MS)), ({ duration }) => {
     const ms = Duration.toMillis(duration);
     const ceiling = Number.isFinite(ms) ? Math.min(BACKOFF_CAP_MS, ms) : BACKOFF_CAP_MS;
     const r = random();
     return Effect.succeed(Duration.millis(Math.floor((r >= 0 && r < 1 ? r : 0) * ceiling)));
-  }));
+  });
 }
 
 /** Steps a delay schedule one failure at a time; reset() starts it over. */
