@@ -6,7 +6,7 @@
 // - The worker ledger row holds the run's key (`engineData.satellite.key`) BEFORE any `peer.worker.start` is sent, and
 //   the satellite keeps one worker per key: a start replayed after a restart (or a lost answer) never makes a second
 //   worker (CS-11). A run found interrupted at load is taken up again as the same run (`WorkerCore.reattach`).
-// - A cancel is recorded here first (`cancelled`), and every check that lets a send go ahead (not cancelled, the switch
+// - A cancel is recorded here first (the run leaves `runs`, synchronously), and every check that lets a send go ahead (not cancelled, the switch
 //   on, the satellite still registered and linked, no setup in progress) is made again right before the send, after
 //   every await (CS-02). A cancel while the satellite was offline therefore never lets a start out.
 // - `host` comes only from a head (core.ts handoffNow + `HEAD_HANDOFF`), never with isolated_git / role /
@@ -21,7 +21,7 @@ import {
 } from "../../contract";
 import { ENGINE_CAPABILITIES } from "../agent/capabilities";
 import type { Engine } from "../heads";
-import { HEAD_HANDOFF, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
+import { type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import type { RunEnd, RunHandle, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord } from "./ledger";
 
@@ -109,7 +109,6 @@ interface Attached {
   readonly model: string | null;
   worker: string | null;
   created: boolean;
-  cancelled: boolean;
   /** waiting: nothing sent yet (offline); sending: a command is under way; unsure: its answer was lost; started. */
   phase: "waiting" | "sending" | "unsure" | "started";
 }
@@ -125,8 +124,6 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   private core: SatelliteCoreHost | null = null;
   /** The run under way of each key this primary follows. */
   private readonly runs = new Map<string, Attached>();
-  /** Keys cancelled here (recorded before any send is checked). */
-  private readonly cancelled = new Set<string>();
   /** Keys being taken up again after a restart: their entries wait (the batch is rolled back and read again). */
   private readonly reattaching = new Set<string>();
   /** Stopped runs whose satellite may not have heard the cancel yet: sent again on the next link. */
@@ -157,7 +154,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
 
   prepare(request: HandoffRequest): { engine: Engine; engineData: Record<string, unknown> } {
     const args = request.args;
-    if (args[HEAD_HANDOFF] !== true) throw new Error("Only a head may start a worker on another machine (host). Nothing was started.");
+    // Only a head names a host: core.ts handoffNow refuses it before this (HEAD_HANDOFF, no plugin starter).
     for (const name of NOT_WITH_HOST) if (given(args[name])) throw new Error(`host does not go with ${name}. Nothing was started.`);
     if (!this.host.enabled()) throw new Error("Workers on other machines are turned off. Nothing was started.");
     const place = typeof args.host === "string" ? args.host.trim() : "";
@@ -185,7 +182,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const att: Attached = {
       key, taskId: record.id, satelliteId: ref.id, run: record.run, handle, words, folder: ref.folder, name: record.name, engine: record.engine,
       model: typeof record.engineData.model === "string" ? record.engineData.model : null,
-      worker: ref.worker, created: ref.created, cancelled: this.cancelled.has(key), phase: again ? "unsure" : "waiting",
+      worker: ref.worker, created: ref.created, phase: again ? "unsure" : "waiting",
     };
     this.runs.set(key, att);
     this.places.set(record.id, ref.place);
@@ -197,7 +194,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
 
   /** The checks that let a send go ahead, made right before it (CS-02). False: nothing is sent now. */
   private mayGo(att: Attached): boolean {
-    if (att.cancelled || this.cancelled.has(att.key) || this.runs.get(att.key) !== att) return false;
+    // A cancel removed the run from `runs` before anything else (stop): it is never sent from here on.
+    if (this.runs.get(att.key) !== att) return false;
     const state = this.host.state(att.satelliteId);
     if (state === "gone") { this.end(att, { how: "error", finalText: null, error: GONE, detail: "gone" }); return false; }
     if (!this.host.enabled()) { this.end(att, { how: "error", finalText: null, error: "Workers on other machines were turned off before this run was sent.", detail: "switch" }); return false; }
@@ -236,8 +234,6 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     } catch (error) {
       this.failed(att, error);
     }
-    // A cancel that came while the command was under way: the satellite hears it now (by key).
-    if (att.cancelled || this.cancelled.has(att.key)) void this.sendCancel(att.satelliteId, att.key);
   }
 
   /** The satellite named this run's worker: kept on the ledger row (an `unknown` later is an interruption). */
@@ -283,11 +279,11 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const ref = satelliteRefOf(record);
     const key = ref?.key && ref.run === record.run ? ref.key : null;
     if (!key || !ref) return { cleaned: true };
-    // Recorded first: every later check before a send reads it (CS-02).
-    this.cancelled.add(key);
+    // Recorded first, synchronously: every check before a send (mayGo, a status answer) reads `runs` again (CS-02).
     const att = this.runs.get(key);
-    if (att) { att.cancelled = true; this.runs.delete(key); }
-    // Nothing was ever sent for it: nothing to cancel there, and nothing will be sent.
+    this.runs.delete(key);
+    // Nothing was ever sent for it: nothing to cancel there, and nothing will be sent. Else the satellite hears it by
+    // key (its tombstone holds even before it learned the worker); one it cannot hear now is sent on the next link.
     if (att?.phase === "waiting") return { cleaned: true };
     void this.sendCancel(ref.id, key);
     return { cleaned: true };

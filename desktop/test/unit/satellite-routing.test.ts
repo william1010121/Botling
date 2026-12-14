@@ -213,6 +213,19 @@ describe("cancel: recorded first, rechecked before any send (CS-02)", () => {
     expect(port.delivered[0]!.text).toMatch(/turned off/);
   });
 
+  it("a cancel while the status answer is awaited: the start that answer would allow is never sent", async () => {
+    const { core, host, satellite } = setup();
+    host.states.set(SAT, "offline");
+    const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
+    host.states.set(SAT, "live");
+    const status = satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(host.of("peer.worker.status")).toHaveLength(1));
+    await core.cancel(task_id);
+    host.of("peer.worker.status")[0]!.resolve({ items: [{ key: keyOf(task_id), state: "unknown" }] });
+    await status;
+    expect(host.of("peer.worker.start")).toEqual([]);
+  });
+
   it("a cancel while the start is under way: the satellite hears the cancel by key once the start is answered", async () => {
     const { core, host } = setup();
     const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
@@ -253,6 +266,22 @@ describe("restart and reconcile (CS-11, CS-13)", () => {
     await vi.waitFor(() => expect(after.port.delivered).toHaveLength(1));
     expect(after.port.delivered[0]!.text).toContain("Done after the restart.");
     expect(after.local.started).toBe(0);
+  });
+
+  it("restart after the satellite created the worker: asked by key only (no start, no send), its report reaches the head", async () => {
+    const store = new MemoryStore();
+    const before = setup({ store });
+    before.host.auto = () => ({ worker: "w1", created: true });
+    const { task_id } = await headHandoff(before.core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(store.get(task_id).engineData.satellite).toMatchObject({ worker: "w1", created: true }));
+    const host = new FakeHost();
+    host.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((key: string) => ({ key, worker: "w1", run: 1, state: "running" })) } : undefined);
+    const after = setup({ store, host });
+    await vi.waitFor(() => expect(host.of("peer.worker.status")).toHaveLength(1));
+    expect(host.sent.map((s) => s.cmd.type)).toEqual(["peer.worker.status"]);
+    after.routing.apply(null as never, SAT, [entry("peer.report", { ...runRef(keyOf(task_id)), outcome: "done", text: "Still done." })] as never);
+    await vi.waitFor(() => expect(after.port.delivered).toHaveLength(1));
+    expect(after.port.delivered[0]!.text).toContain("Still done.");
   });
 
   it("entries for a run being taken up again roll the batch back (read again, never lost)", () => {
