@@ -82,6 +82,27 @@ it.each(["worker", "read-only", "planning", "closed", "different head", "tidy", 
   },
 );
 
+it("refuses a chart whose turn is replaced while html-render.ts loads (CS-02)", async () => {
+  const directory = folder();
+  const head = fake<AgentHead>({ running: true });
+  const turnFor = (record: ChatRecord) => fake<Turn>({ head, open: true, origin: "user", messageId: record.id, record });
+  const first: ChatRecord = { id: newId(), date: toSwiftDate(), role: "bot", text: "" };
+  const next: ChatRecord = { id: newId(), date: toSwiftDate(), role: "bot", text: "" };
+  const changed = vi.fn();
+  const host = fake<Bot>({ readOnly: false, shuttingDown: false, turn: turnFor(first), changed });
+  const owner = fake<Bot>({ store: fake<Bot["store"]>({ directory }) });
+  const subject = new BotHead(host, fake<BotContext>({ owner, options: fake<BotOptions>({}) }));
+  subject.attach(head);
+  const outcome = subject["botTool"](head, "html_render", args, "coordinator");
+  // The call from the first turn is now waiting on the module import; the next turn starts on the same head.
+  host.turn = turnFor(next);
+  await expect(outcome).rejects.toThrow("HTML attachments require the current coordinator reply.");
+  expect(first.htmlRenders).toBeUndefined();
+  expect(next.htmlRenders).toBeUndefined();
+  expect(changed).not.toHaveBeenCalled();
+  expect(readdirSync(directory)).toEqual([]);
+});
+
 it("gives only the active coordinator a preview and expires it when its turn changes", async () => {
   const head = fake<AgentHead>({ running: true });
   const host = fake<Bot>({ turn: fake<Turn>({ head, open: true, origin: "user" }) });
