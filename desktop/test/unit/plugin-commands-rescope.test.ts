@@ -71,6 +71,9 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "chat.open": "read", "chat.meta": "read", "chat.htmlRender": "read",
       // 2026-12-15: 「這張不好」 sends the user's redraw request into that chat, a `reply` like chat.send (decision pinned below).
       "chat.badChart": "reply",
+      // 2026-12-15: design P's peer commands (R01), asked only on a peer link.
+      "peer.worker.start": "peer", "peer.worker.send": "peer", "peer.worker.cancel": "peer", "peer.worker.status": "peer", "peer.worker.approve": "peer",
+      "peer.content.read": "peer",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();

@@ -6,6 +6,7 @@
 //   again unless opted into `replay: "reserveSlot"`. `risk` describes the unprotected handler.
 // - read: changes nothing the server keeps; answered by the engine directly, never through a slot.
 // - app: handled by the desktop app's main process (windows, dialogs, Finder, updates); never reaches the server.
+// - peer: asked only as a `req` on a peer link, by a primary of a satellite (design P); never through a slot.
 // `Record<CommandType, …>` makes a new contract command a type error here until it is classified.
 import type { CommandType } from "../../contract";
 
@@ -15,11 +16,13 @@ export type CommandRoute =
   | { kind: "intent" }
   | { kind: "legacy"; why: string; risk: RerunRisk; rerun: string; replay?: "reserveSlot" }
   | { kind: "read" }
-  | { kind: "app" };
+  | { kind: "app" }
+  | { kind: "peer" };
 
 const intent: CommandRoute = { kind: "intent" };
 const read: CommandRoute = { kind: "read" };
 const app: CommandRoute = { kind: "app" };
+const peer: CommandRoute = { kind: "peer" };
 const legacy = (why: string, risk: RerunRisk, rerun: string): CommandRoute => ({ kind: "legacy", why, risk, rerun });
 
 /** Opt a legacy handler into durable admission before running its external effects. */
@@ -164,6 +167,14 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "chat.feedback": reserveSlot(ASYNC, "medium", "the feedback is sent twice"),
   "chat.badChart": reserveSlot(ASYNC, "medium", "the redraw request and the chart case are sent twice"),
   "routines.change": legacy("a bot's routines (routines.json); the core drops a repeated add with the same requestId", "low", "an add without a requestId makes a second routine"),
+
+  // A primary's asks of a satellite (design P): `req` on a peer link only.
+  "peer.worker.start": peer,
+  "peer.worker.send": peer,
+  "peer.worker.cancel": peer,
+  "peer.worker.status": peer,
+  "peer.worker.approve": peer,
+  "peer.content.read": peer,
 };
 
 export function routeOf(type: CommandType): CommandRoute {
