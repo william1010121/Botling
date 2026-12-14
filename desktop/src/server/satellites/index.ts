@@ -7,11 +7,13 @@ import { readSettings, satellitesSwitchOn } from "../../core/settings";
 import { Layout } from "../../core/store/workspace";
 import type { Db, ServerStore } from "../store";
 import { SatelliteRegistry, SatelliteRegistryError, type Satellite, type SatelliteErrorCode } from "./registry";
+import { SatelliteContentRelay, type ReadLink } from "./content-relay";
 import { SatelliteLinks } from "./link";
 import { SatelliteServers } from "./servers";
 import { SatelliteSupervisors } from "./supervisor";
 
 export * from "./registry";
+export { QUEUE_MAX, READ_TIMEOUT_MS, SatelliteContentRelay, type ContentReadCommand, type ReadLink } from "./content-relay";
 export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 export { SatelliteServers, satelliteEntry, satelliteRow, SERVER_ROW_PREFIX } from "./servers";
 
@@ -23,6 +25,8 @@ export interface SatelliteWiring {
   realFolder?: (alias: string, path: string) => Promise<string>;
   /** The satellite's data folder and `~/.ssh` as real paths there; absent until the transport exists. */
   protectedFolders?: (alias: string) => Promise<readonly string[]>;
+  /** A satellite's live peer link (R09 `SatelliteLinks.get`); absent until links are wired: every read is refused. */
+  links?: (satelliteId: string) => ReadLink | undefined;
   /**
    * R15: this server's own table stream (`srv:<self>`) and the feed to tell when `server:` rows were written. Absent:
    * no rows are kept (entries for `welcome` still are).
@@ -66,6 +70,8 @@ export interface SatelliteCommands {
   readonly registry: SatelliteRegistry;
   /** One SSH supervisor per satellite (R05); `satellites.wake` checks their masters. */
   readonly supervisors: SatelliteSupervisors;
+  /** Preview reads relayed to the satellites (R18). */
+  readonly relay: SatelliteContentRelay;
   /** One peer link per satellite (R09); empty until a link is made for one. */
   readonly links: SatelliteLinks;
   /** R15: the satellites as `welcome.servers` entries and `server:` rows of the own table. */
@@ -89,6 +95,12 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   if (ownTable) servers.start();
   // A registry change shows in the `server:` rows at once (the poll is the fallback).
   const changed = <T>(value: T): T => { if (ownTable) void servers.sync(); return value; };
+  const relay = new SatelliteContentRelay({
+    // Still `wiring.links` (R-wire passes `links.get` here); R15's `links` above is not given to the relay yet.
+    link: (id) => wiring.links?.(id),
+    // Set up, not corrupt, and the experimental switch on (`active`, read on every check).
+    ready: (id) => registry.active().some((satellite) => satellite.id === id),
+  });
   const answer = async (cmd: Command): Promise<unknown> => {
     switch (cmd.type) {
       case "satellites.list": return { satellites: registry.list().map(satelliteView) };
@@ -102,12 +114,15 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
         return changed({ satellite });
       }
       case "satellites.wake": return { told: await supervisors.wake("window") };
+      case "satellites.content.read": return relay.read(cmd);
+      case "satellites.content.cancel": return { cancelled: relay.cancel(cmd.read) };
       default: throw new ContractError("not_found", `${cmd.type} is not a satellite command.`);
     }
   };
   return {
     registry,
     supervisors,
+    relay,
     links,
     servers,
     close: () => servers.close(),
