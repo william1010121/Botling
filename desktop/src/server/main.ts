@@ -172,6 +172,8 @@ async function adminSession(paths: BotlingdPaths): Promise<AdminClient> {
 
 export async function main(argv: string[], options: ServerCliOptions = {}): Promise<void> {
   const [command = "start", ...rest] = argv;
+  // The satellite installer's try-run (satellites/install.ts): load the bundle, print the version, touch no data folder.
+  if (command === "--version" || command === "version") { out(BOTLINGD_VERSION); return; }
   let paths!: BotlingdPaths;
   if (command !== "service") {
     try { paths = botlingdPaths(process.env); } catch (error) { fail((error as Error).message, 2); return; }

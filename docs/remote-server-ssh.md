@@ -78,17 +78,27 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
 All steps run over the app's own SSH master **(design; steps 2–6 measured in the spike with a transient unit)**:
 
 1. **Platform check:** `uname -sm` and `getconf GNU_LIBC_VERSION` (glibc ≥ 2.28 for Node 24); refuse musl and other
-   systems with a clear message.
+   systems with a clear message. The tools later steps need are required here too: `flock` (util-linux), `tar`, `xz`,
+   `sha256sum`, `mktemp`, `readlink` and `mv`; a host without one is refused before anything is written. GNU `mv -T` is
+   required but not probed: a `mv` without `-T` (BusyBox) fails the install at the final move, `current` untouched
+   **(R07 decision)**.
 2. **Node:** if `~/.botling/node-<pinned>/` is missing, download the pinned tarball on the satellite (`curl` or `wget`) or,
    when it cannot reach nodejs.org, download on the Mac and upload (about 31–35 MB). Verify against the SHA-256 **the app
    carries**, never against a `SHASUMS256.txt` fetched from the same site. The dev script that bumps the pin verifies
-   `SHASUMS256.txt.asc` with `gpgv` and `nodejs/release-keys`.
+   `SHASUMS256.txt.asc` with `gpgv` and `nodejs/release-keys`. R07 (`desktop/src/server/satellites/install.ts`) does the
+   satellite side and the upload; the Mac-side download is the caller's `nodeTarball(target, file)` hook (left to
+   R08/R19): its bytes are hash-checked on the Mac before sending and again on the satellite; without the hook an
+   offline satellite stops setup with the download error **(R07 decision)**.
 3. **Bundle:** read `~/.botling/current/version`. If it differs from the app's `<package version>+<bundle sha256>`, send the
    satellite bundle (`out/{server,host,core,common-skills,builtin-plugins}` without `.map` files and without
    `botling.terminal`; 6.7 MB **(measured)**) over stdin of one exec on the master, verify with `sha256sum -c`, unpack into
-   `~/.botling/app-<hash>/` under a no-clobber lock file, run `--version` from the new folder, then swap the `current`
+   `~/.botling/app-<hash>/` under the install lock, run `--version` from the new folder, then swap the `current`
    symlink with one `rename(2)` done by the pinned Node. A failed or cut upload leaves `current` untouched. The previous
-   folder is deleted only after the new service reports healthy.
+   folder is deleted only after the new service reports healthy, and never while `current` resolves to it (same folder
+   by `test -ef`, whatever the link text). The install lock is `flock(1)` on `~/.botling/install.lock` held by the one
+   exec that changes anything (not a no-clobber lock file: the kernel releases it when that exec dies, so a killed run
+   leaves no stale lock); the installed version is compared again under it. A `~/.botling` that is a symlink is refused
+   (fail closed); it is created 0700 **(R07 decisions)**.
 4. **Satellite config:** write the satellite mode flag, its display name, the primary's `serverId` (the one primary this
    satellite serves), and its allowed-folder list (absolute real paths) into the satellite's config; mint `peer.token`
    (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
