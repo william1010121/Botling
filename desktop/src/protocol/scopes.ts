@@ -70,6 +70,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
 
   // Replying in a chat (§11.7: chat.send / choose / answer / react / stop), and stopping what runs.
   "chat.send": reply,
+  "chat.badChart": reply,
   "chat.choose": reply,
   "chat.answer": reply,
   "chat.ignoreQuestion": reply,

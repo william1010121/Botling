@@ -162,6 +162,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "component.report": reserveSlot(ASYNC, "medium", "the report is sent twice"),
   "component.revert": reserveSlot("Maintainer's git work on a component", "medium", "may revert one more change, or be refused"),
   "chat.feedback": reserveSlot(ASYNC, "medium", "the feedback is sent twice"),
+  "chat.badChart": reserveSlot(ASYNC, "medium", "the redraw request and the chart case are sent twice"),
   "routines.change": legacy("a bot's routines (routines.json); the core drops a repeated add with the same requestId", "low", "an add without a requestId makes a second routine"),
 };
 
