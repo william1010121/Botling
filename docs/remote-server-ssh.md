@@ -369,6 +369,18 @@ Code: `desktop/src/server/peer/content.ts`.
     sshPeerConnector(transport, remotePaths, () => supervisor.state.kind === "live"), … }))`, and the supervisor's
     `onState` calls `links.nudge(id)` when the state becomes `live`. The connector refuses unless the master is `live`
     (an `unverified` master after a wake counts as not live) and checks again after each await.
+  - Wiring at botlingd start (R-wire, `satellites/index.ts` `reconcile`/`watch`): while `experimentalSatellites` is on,
+    every registry satellite (not `gone`, not corrupt) gets exactly one supervisor (`supervisors.ensure`) and, when
+    the wiring has a `peerLink` factory, one link (`links.ensure`, the same `SatelliteLinks` R18's relay reads). The
+    switch and the registry are read again every 5 s; switch off or a removed satellite stops its link and supervisor.
+    The supervisor's `allowed()` (switch on, satellite still there, botlingd not stopping) is asked right before each
+    spawn (CS-02). A stop not confirmed gone is retried in the background (6 tries, 1 s doubling, logged), and no new
+    supervisor is made for that satellite meanwhile. botlingd stop closes every link and supervisor (finalizer
+    "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
+    (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
+    `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
+    Not wired yet: botlingd passes no `peerLink` (no `peer:` entry sink, R12's ledger, and no stored socket/token paths
+    of the satellite), and no `setupRunner` (the satellite bundle is not shipped with the app).
 
 ### Approvals
 

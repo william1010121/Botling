@@ -93,7 +93,7 @@ class FakeTransport implements SupervisedTransport {
 
 function fakeLink(satelliteId: string) {
   const counts = { starts: 0, stops: 0, nudges: 0 };
-  const link = {
+  const link: Pick<PeerLink, "watch" | "start" | "stop" | "nudge" | "retry" | "status"> = {
     watch: () => () => undefined,
     start: () => { counts.starts++; },
     stop: async () => { counts.stops++; },
@@ -101,7 +101,7 @@ function fakeLink(satelliteId: string) {
     retry: async () => undefined,
     status: () => ({ satelliteId, state: { kind: "off" as const }, linkedAt: null, bundle: null, offers: NO_OFFERS }),
   };
-  return { link: link as unknown as PeerLink, counts };
+  return { link: link as PeerLink, counts };
 }
 
 async function setup(options: { on?: boolean; dir?: string; store?: ServerStore; transport?: (alias: string) => FakeTransport } = {}) {
