@@ -788,7 +788,7 @@ Three kinds of mistakes, one category per evidence line:
 - Rule: a change that rewrites or reorders an existing flow (an installer, a delivery path) lists the guards and clean-up steps of the old code and shows where each one went; a step that is dropped on purpose is named in the note. A test covers each guard that moved.
 - Why: the updater's first fix did not reopen the old app when an install failed and removed two forced-close steps; the worker report digest rewrite dropped the check that refuses to write when a bot's chat file cannot be read.
 - Tags: test
-- Status: proposed → CS-20 (days 3: 2026-12-10, 2026-12-12, 2026-12-15); the 2026-12-14 case left out (see the watch list)
+- Status: promoted → CS-20 (days 3: 2026-12-10, 2026-12-12, 2026-12-15); the 2026-12-14 case left out (see the watch list)
 - Evidence:
   - 2026-12-10 | rework | (no review file; `.bot/archive/2026-12.md` lines 20719, 20735) installer review: after a failed install the old app was restored but not reopened, two forced-close steps were gone, and a lost connection to Botling could crash the background program | fix `b0052efb5`, merge `5fc26b3da`
   - 2026-12-12 | rework | (no review file; `.bot/archive/2026-12.md` line 21877) worker report digest review: the guard "do not write when the bot's chat file cannot be read" was lost in the rewrite, and deleted program notes had to be put back | follow-up commits `0001cbb44`, `57ef6c475` (no review of them found; branch not merged)
