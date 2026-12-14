@@ -79,9 +79,10 @@ describe("bottom panels on the app page", () => {
         { command: "beta.webCmd", key: "Mod+Alt+Shift+6", plugin: "beta", title: "Web" },
       ],
     };
-    const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+    const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+    const defaults = backingStore.getView();
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: pluginsView, chat: { botId: BOT, messages: [], running: null, live: [] } };
-    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() });
     const requests: Cmd[] = [];
     const client = fakeClient(
       vi.fn(async (command: Cmd) => {

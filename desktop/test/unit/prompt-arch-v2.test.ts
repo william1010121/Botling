@@ -234,7 +234,7 @@ describe("what the sections say", () => {
   it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
     expect(reply).toContain("Chart a trend or comparison only when a table cannot show it at a glance.");
-    expect(reply).toContain("Never show the same numbers in both a table and a chart.");
+    expect(reply).toContain("Put the same numbers in a table or a chart, not in both.");
     expect(reply).toContain("check `html_preview` before `html_render`");
     expect(reply).not.toMatch(/fenced `(?:plotly|block)`/);
     expect(reply).toContain('<render id="ID"/>');
