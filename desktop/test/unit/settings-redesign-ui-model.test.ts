@@ -13,7 +13,7 @@ describe("Settings' pages", () => {
     expect(settingsNav(plugins.settingsSections!).map((group) => [group.title, group.pages.map((page) => page.title)])).toEqual([
       ["App", ["General", "Appearance", "Shortcuts"]],
       ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]],
-      ["Connect", ["Engine setup", "Plugins", "Meter"]],
+      ["Connect", ["Engine setup", "Satellites", "Plugins", "Meter"]],
       ["Advanced", ["Updates", "Developer"]],
     ]);
     expect(settingsNav(plugins.settingsSections!).flatMap((group) => group.pages).find((page) => page.title === "Meter")).toMatchObject({ id: "meter/meter.page", indent: true });
