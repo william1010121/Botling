@@ -22,4 +22,5 @@ export { SKILL_CATEGORIES, SkillCategory, SkillEngine, SkillName, SkillSource, S
 export { ExternalMcpHash, ExternalMcpName, ExternalMcpServerView, ExternalMcpSource, ExternalMcpTransport, ExternalMcpTrustState, ExternalMcpView } from "./external-mcp";
 export { CLAUDE_MODEL_ALIASES, CLAUDE_MODEL_HINT, claudeModelOrNull, isClaudeModel } from "./claude-model";
 export * from "./commands";
+export * from "./peer";
 export * from "./results";
