@@ -134,10 +134,10 @@ export function drawBehind(shown: ComponentFrame, next: ComponentFrame): void {
  * Where a card's command requests go instead of a chat card's (a pinned card's). A request only asks to run: one not
  * allowed yet is asked about on the app page's own sheet, which this page cannot press (plugin-platform.md §5.4, G2).
  */
-export type CommandSend = (request: { command: string; folder: string; detail?: string; force?: boolean; live?: boolean }) => void;
+export type CommandSend = (request: { command: string; folder: string; detail?: string; force?: boolean; live?: boolean }) => void | Promise<boolean>;
 
 /** Cards whose command was asked to run once allowed, so a redraw does not ask again. */
-const requestedRuns = new Set<string>();
+const requestedRuns = new Map<string, void | Promise<boolean>>();
 
 export const refreshIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
 
@@ -371,6 +371,7 @@ export function commandCard(
       notice.textContent = updatingPin ? t("command.updating") : t("command.failedKept");
       if (keptAfterFailure) notice.title = display.error ?? "";
       card.append(notice);
+      if (updatingPin) runTarget = notice;
     }
   } else {
     const waiting = document.createElement("div");
@@ -388,10 +389,20 @@ export function commandCard(
     const key = JSON.stringify([messageID, index, shown.folder, shown.command]);
     const first = () => {
       if (requestedRuns.has(key)) return;
-      requestedRuns.add(key);
-      run({});
+      requestedRuns.set(key, undefined);
+      const sent = run({});
+      if (sent) requestedRuns.set(key, sent);
     };
     if (!requestedRuns.has(key) && !(options.lazy && whenNear(runTarget, first))) first();
+    // keepFrames moves the fresh notice to the kept card. Follow that notice, never a stale card.
+    if (options.bar === false) void requestedRuns.get(key)?.then((accepted) => {
+      const owner = runTarget.parentElement;
+      if (accepted || owner?.dataset.status !== "idle") return;
+      owner.dataset.status = "failed";
+      runTarget.className = hasData ? "command-stale first-refresh" : "command-error";
+      runTarget.setAttribute("role", "alert");
+      runTarget.textContent = hasData ? t("command.failedKept") : t("command.failed");
+    });
   }
   return card;
 }
