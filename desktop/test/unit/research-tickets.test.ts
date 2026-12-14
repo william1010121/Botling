@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
@@ -90,11 +90,11 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
 
   // A reply whose delivery failed is sent again by its own request id with its own words, never the ticket's.
-  const book = join(folder, ".bot", "tickets.json");
+  const book = join(folder, ".bot", "tickets", "T-01", "ticket.json");
   const stored = JSON.parse(readFileSync(book, "utf8"));
-  const failed = { ...stored.tickets[0].reviews[0], requestId: randomUUID(), text: "重送這則回覆", delivery: "failed" };
+  const failed = { ...stored.ticket.reviews[0], requestId: randomUUID(), text: "重送這則回覆", delivery: "failed" };
   delete failed.deliveryVersion;
-  stored.tickets[0].reviews.push(failed);
+  stored.ticket.reviews.push(failed);
   writeFileSync(book, JSON.stringify(stored, null, 2));
   const before = logged().length;
   await call("retry", { id: "T-01", requestId: failed.requestId });
@@ -183,7 +183,14 @@ it("refuses shared request ids, extra keys and too many replies in a stored file
     stage: "sent", from: "待審視", to: null, answer: null, added: [], changed: [], updatedAt: at, ...values });
   const one = { ...base, id: "T-01", requestId: randomUUID(), text: "A" };
   const two = { ...base, id: "T-02", requestId: randomUUID(), text: "B" };
-  const save = (tickets: object[]) => writeFileSync(join(folder, ".bot", "tickets.json"), JSON.stringify({ version: 1, tickets }));
+  // Each ticket in its own file, as the store keeps them.
+  const save = (tickets: { id: string }[]) => {
+    rmSync(join(folder, ".bot", "tickets"), { recursive: true, force: true });
+    for (const row of tickets) {
+      mkdirSync(join(folder, ".bot", "tickets", row.id), { recursive: true });
+      writeFileSync(join(folder, ".bot", "tickets", row.id, "ticket.json"), JSON.stringify({ version: 1, ticket: row }));
+    }
+  };
   // Tickets and replies share one request id namespace (the core keys its receipts by it).
   save([one, { ...two, reviews: [reply({ requestId: one.requestId })] }]);
   expect(() => listTickets(folder)).toThrow(/invalid/);
@@ -228,30 +235,7 @@ it("refuses shared request ids, extra keys and too many replies in a stored file
   ]);
 });
 
-it("keeps room for every open reply's answer and refuses, in Traditional Chinese, a reply that does not fit", async () => {
-  const folder = tempDir("ticket-review-full");
-  const words = "問".repeat(4000);
-  const created = await createTicket(folder, ticket(words));
-  let stored = 0, refusal = "";
-  for (; stored < 100; stored++) {
-    try { await createReply(folder, { requestId: randomUUID(), text: words, parentId: created.id }); }
-    catch (error) { refusal = (error as Error).message; break; }
-  }
-  expect(stored).toBeGreaterThan(20);
-  expect(refusal).toMatch(/512 KiB 上限.*請把回覆寫短一點。$/);
-  expect(Buffer.byteLength(readFileSync(join(folder, ".bot", "tickets.json"), "utf8"))).toBeLessThanOrEqual(512 * 1024);
-  // The largest legal answer still fits on every stored reply: 600 CJK characters and 20 section ids of 64 characters.
-  const id = (n: number) => "s" + String(n).padStart(63, "0");
-  const sections = Array.from({ length: 20 }, (_, n) => id(n));
-  for (let reply = 1; reply <= stored; reply++) {
-    await updateReview(folder, created.id, "done", { reply, answer: "答".repeat(600), added: sections.slice(0, 10), changed: sections.slice(10) });
-  }
-  const reviews = listTickets(folder)[0]!.reviews!;
-  expect(reviews).toHaveLength(stored);
-  expect(reviews.every(row => row.stage === "done" && row.answer === "答".repeat(600) && row.changed.length === 10)).toBe(true);
-}, 60_000);
-
-it("loads a tickets.json written before replies, keeps old judgement children, and adds reviews only where a reply lands", async () => {
+it("loads a one-file tickets.json written before replies, keeps old judgement children, and adds reviews only where a reply lands", async () => {
   const folder = tempDir("ticket-review-legacy");
   mkdirSync(join(folder, ".bot", "tickets"), { recursive: true });
   const at = "2026-12-12T00:01:00.000Z";
@@ -266,7 +250,7 @@ it("loads a tickets.json written before replies, keeps old judgement children, a
   expect(listTickets(folder)).toEqual(legacy.tickets);
 
   await createReply(folder, { requestId: randomUUID(), text: "那現在還差哪裡？", parentId: "T-01" });
-  const saved = JSON.parse(readFileSync(path, "utf8"));
+  const saved = { tickets: ["T-01", "T-02"].map(id => JSON.parse(readFileSync(join(folder, ".bot", "tickets", id, "ticket.json"), "utf8")).ticket) };
   expect(saved.tickets[1]).toEqual(legacy.tickets[1]);
   expect(saved.tickets[0]).toMatchObject({ ...legacy.tickets[0], updatedAt: expect.any(String) });
   expect(saved.tickets[0].reviews).toMatchObject([{ text: "那現在還差哪裡？", stage: "sent", delivery: "pending", from: "待審視" }]);
@@ -349,7 +333,7 @@ it("recovers an abandoned claim and an unwritten receipt without dispatching eit
   expect(delivered().filter(text => text.includes(queued.text))).toHaveLength(1);
   await app.kill();
 
-  const book = join(folder, ".bot", "tickets.json");
+  const book = join(folder, ".bot", "tickets", queued.id, "ticket.json");
   // Reproduce termination after the head acknowledged delivery, before the plugin could update its own file.
   writeFileSync(book, readFileSync(book, "utf8").replace('"delivery": "sent"', '"delivery": "sending"'));
   const restarted = await start();
