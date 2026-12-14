@@ -57,6 +57,7 @@ it("opens the wall from a big job's row; a tab pick (Chat, Resource dispatch) an
     await click(".board-switch .tab-track > button:not([data-tab])");
     expect(wall()).toBeNull();
     expect(host.querySelector(".board-switch .tab-track > button:not([data-tab])")?.getAttribute("aria-pressed")).toBe("true");
+    // CS-08: fixed delay kept — a zero-delay turn: the wall must stay closed after the pending renders settle (no event for "did not reopen").
     await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)); });
     expect(wall()).toBeNull();
     // The wall and the Resource dispatch tab exclude each other: picking the tab closes the wall, opening the wall leaves the tab.
