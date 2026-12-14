@@ -156,6 +156,23 @@ function checkpointRefusal(args: CheckpointArgs, outcome: string): string {
   return parts.join(" ");
 }
 
+/**
+ * A ledger record read after the app went away (its core's start, or the bot's start before a head's core is up): one at
+ * work is interrupted (never replayed) and one that was cleaning up needs its processes checked before a follow-up.
+ * True: it changed (save it).
+ */
+export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash", now: number): boolean {
+  if (record.status === "running") {
+    Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: now, report: { ...noReport(), text: INTERRUPTED_REPORT[by], status: "interrupted" } });
+    delete record.cleanup;
+    return true;
+  }
+  if (record.cleanup !== "pending") return false;
+  delete record.cleanup;
+  record.recovery = "required";
+  return true;
+}
+
 const firstText = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && !!value.trim());
 
 export class WorkerCore implements WorkerHost {
@@ -192,18 +209,7 @@ export class WorkerCore implements WorkerHost {
     const restarted = options.restarted?.() ?? new Set<string>();
     let changed = false;
     for (const record of options.store.load()) {
-      if (record.status === "running") {
-        // At work when the app went away: interrupted, never replayed.
-        const by = restarted.has(record.id) ? "restart" : "crash";
-        Object.assign(record, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: INTERRUPTED_REPORT[by], status: "interrupted" } });
-        delete record.cleanup;
-        changed = true;
-      } else if (record.cleanup === "pending") {
-        // The app went away while it cleaned up: its processes must be checked before a follow-up.
-        delete record.cleanup;
-        record.recovery = "required";
-        changed = true;
-      }
+      if (settleAtLoad(record, restarted.has(record.id) ? "restart" : "crash", this.now())) changed = true;
       this.records.set(record.id, record);
     }
     if (changed) this.save();

@@ -11,7 +11,7 @@ import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
-import { PLUGIN_COMMAND_NEEDS_GRANT, pluginCommandNeedsGrant } from "../../src/server/slots/grant-check";
+import { PLUGIN_COMMAND_NEEDS_GRANT, PLUGIN_FRAME_COMMANDS, grantAllows, pluginCommandNeedsGrant } from "../../src/server/slots/grant-check";
 import { openServerStore, type ServerStore } from "../../src/server/store";
 import { testRoot } from "../botlingd-harness";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
@@ -67,6 +67,15 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin",
       "externalMcp.view": "admin", "externalMcp.setBot": "admin", "subbot.discuss": "manage", "workflow.start": "machine", "workflow.control": "machine",
       "tabs.list": "read", "tabs.bind": "manage",
+      // 2026-12-10: the narrow bot-switch reads and the inline chart read (reads, like chat.snapshot).
+      "chat.open": "read", "chat.meta": "read", "chat.htmlRender": "read",
+      // 2026-12-15: 「這張不好」 sends the user's redraw request into that chat, a `reply` like chat.send (decision pinned below).
+      "chat.badChart": "reply",
+      // 2026-12-15: design P's peer commands (R01), asked only on a peer link.
+      "peer.worker.start": "peer", "peer.worker.send": "peer", "peer.worker.cancel": "peer", "peer.worker.status": "peer", "peer.worker.approve": "peer",
+      "peer.content.read": "peer",
+      // R04: the satellite registry, the local window only.
+      "satellites.list": "admin", "satellites.add": "admin", "satellites.rename": "admin", "satellites.setFolders": "admin", "satellites.remove": "admin",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();
@@ -75,11 +84,27 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
     // The `reply` list read as words, so a diff is readable: the old reply commands plus exactly the four.
     const reply = Object.entries(COMMAND_SCOPES).filter(([, scope]) => scope === "reply").map(([type]) => type).sort();
     expect(reply).toEqual([
-      "agent.message", "chat.answer", "chat.choose", "chat.ignoreQuestion", "chat.react", "chat.send", "files.data", "files.remove", "handoff.stop",
+      "agent.message", "chat.answer", "chat.badChart", "chat.choose", "chat.ignoreQuestion", "chat.react", "chat.send", "files.data", "files.remove", "handoff.stop",
       "plugins.call", "plugins.command", "plugins.linkCommand", "plugins.tabCommand", "rounds.stop", "turn.stop", "waiting.ignore",
     ]);
   });
 
+  it("the commands added after the base reach a plugin exactly as their peers do: no frame sends them, an installed plugin's via passes as for chat.send / chat.snapshot, an uninstalled one is refused", () => {
+    const badChart = { type: "chat.badChart", botId: BOT, messageId: "m1", renderId: "0".repeat(64), text: "" } as unknown as Command;
+    const reads = ["chat.open", "chat.meta"].map((type) => ({ type, botId: BOT }) as unknown as Command)
+      .concat({ type: "chat.htmlRender", botId: BOT, messageId: "m1", renderId: "0".repeat(64) } as unknown as Command);
+    const installed = row({ grants: { [H1]: grant("write") } });
+    for (const cmd of [badChart, ...reads]) {
+      // A plugin frame has no helper that sends one (the window's own chat frame does, without via).
+      expect(PLUGIN_FRAME_COMMANDS.has(cmd.type), cmd.type).toBe(false);
+      // Not one of the four plugin commands: the device scope alone decides without via.
+      expect(pluginCommandNeedsGrant(cmd, "reply"), cmd.type).toBeNull();
+      expect(grantAllows(installed, via(), cmd, "here", ["note"]), cmd.type).toEqual(grantAllows(installed, via(), { type: "chat.send", botId: BOT, text: "x" } as unknown as Command, "here", ["note"]));
+      expect(grantAllows(installed, via(), cmd, "here", ["note"]), cmd.type).toEqual({ ok: true });
+      expect(grantAllows(row(), via(), cmd, "here", ["note"]), cmd.type).toEqual({ ok: false, detail: "plugin note is not installed on here" });
+      expect(grantAllows(null, via(), cmd, "here", []), cmd.type).toEqual({ ok: false, detail: "plugin note is not installed on here" });
+    }
+  });
 });
 
 describe("M5-16: pluginCommandNeedsGrant (pure)", () => {

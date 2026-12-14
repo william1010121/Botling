@@ -22,6 +22,7 @@ export function WorkerBar({ client, bot, worker, subagent, onAsk,
   worker: AskWorker) => void; fail: (failure: unknown) => void }) {
   return (
     <WorkerAskBar owner={bot} worker={worker} files={filesChanged(subagent.steps)} onAsk={onAsk}
+      canResume={subagent.status !== "running" && !!subagent.resumeRun}
       onOpenFile={(path) => { void client.request({ type: "worker.file", botId: bot.id, subagentId: worker.id, path }).catch(fail); }} />
   );
 }

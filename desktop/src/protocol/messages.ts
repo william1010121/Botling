@@ -3,6 +3,8 @@ import { z } from "zod";
 import { BotId, Command, MessageView, WireError } from "../contract";
 import { AdminOp } from "./admin";
 import { ContentRef, Entry } from "./entries";
+import { PeerWelcome } from "../contract/peer";
+import { isPeerStream, peerStreamId } from "./peer";
 import {
   Cursor, EntryHash, EntryRef, Id, LocalContentId, LogId, OriginEpoch, Outcome, PluginName, PROTOCOL_VERSION, Scope, Seq, ServerId, ServerState, Slot, StreamId, Target,
 } from "./ids";
@@ -55,8 +57,27 @@ export const Hello = msg("hello", {
   cursors: z.record(StreamId, Cursor),
   outbox: z.array(CmdBody).max(1_000),
   want: z.array(StreamId).max(1_000),
-  /** The local token (local socket, §6.1). */
+  /** The local token (local socket, §6.1); on a peer link, the satellite's `peer.token`. */
   token: z.string().min(16).max(256).optional(),
+  /**
+   * `"peer"`: the primary `botlingd` dialing a satellite (design P). Then `deviceId` is the primary's serverId, the
+   * outbox is empty, and `want` / `cursors` name only its own `peer:<deviceId>` stream. Without it no `peer:` stream
+   * may be named.
+   */
+  as: z.literal("peer").optional(),
+}).superRefine((hello, ctx) => {
+  const own = hello.as === "peer" ? peerStreamId(hello.deviceId) : null;
+  const allowed = (stream: string) => (own === null ? !isPeerStream(stream) : stream === own);
+  hello.want.forEach((stream, index) => {
+    if (!allowed(stream)) ctx.addIssue({ code: "custom", path: ["want", index], message: own ? "a peer reads only its own peer stream" : "a peer stream is read only by a peer" });
+  });
+  for (const stream of Object.keys(hello.cursors)) {
+    if (!allowed(stream)) ctx.addIssue({ code: "custom", path: ["cursors", stream], message: own ? "a peer reads only its own peer stream" : "a peer stream is read only by a peer" });
+  }
+  if (own !== null && hello.outbox.length > 0) ctx.addIssue({ code: "custom", path: ["outbox"], message: "a peer sends no commands" });
+  hello.outbox.forEach((body, index) => {
+    if (isPeerStream(body.slot.target)) ctx.addIssue({ code: "custom", path: ["outbox", index, "slot", "target"], message: "a peer stream takes no commands" });
+  });
 });
 
 export const WelcomeServer = z.strictObject({
@@ -76,6 +97,8 @@ export const Welcome = msg("welcome", {
   /** The owner's `next` for this front end's current epoch, per target this server owns (§11.4). */
   next: z.record(Target, z.number().int().min(1)),
   views: z.record(z.string().max(100), z.unknown()),
+  /** Only in a satellite's welcome to a peer session: its bundle, its allowed folders and what it offers (design P). */
+  peer: PeerWelcome.optional(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -151,6 +174,7 @@ export const CancelNoted = msg("cancel.noted", { slot: Slot });
 // ---------------------------------------------------------------------------------------------
 // Reads that need no slot (§11.1): local socket requests answered by `res`
 
+/** A `peer`-scope command (contract/peer.ts) is asked only on a peer link, and a peer link asks only those (roles.ts `peerRefusal`). */
 export const Req = msg("req", { req: ReqId, cmd: Command });
 export const Res = z.union([
   msg("res", { req: ReqId, ok: z.literal(true), result: z.unknown() }),

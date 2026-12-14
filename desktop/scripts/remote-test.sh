@@ -21,6 +21,11 @@
 # folder, streams the output here, saves it and prints a short summary. Only committed code reaches the host: commit
 # (or make a WIP commit) first. Nothing under .bot/, no data and no secrets are copied.
 #
+# Step times: "remote-test: step <name> <seconds>s" lines (here and in the saved log) time the ssh probe (and whether
+# it reused a shared ssh connection), the push (objects and size sent), the host's start, memo check, queue,
+# housekeeping, checkout, clean, dependencies, build, the test command and the summary, and the whole run. The test
+# output is streamed live over the same ssh connection, so there is no separate log fetch.
+#
 # Slots keep their worktree between runs (<dir>/slots/<n>): the next run switches it to its commit (git checkout
 # --detach, untracked files removed) and keeps desktop/.cache/tsc (the tsc incremental cache), desktop/.cache/vite and
 # desktop/out, so a second run in the same slot starts warm. A slot left dirty by a crashed run is reset; if that fails
@@ -100,6 +105,9 @@ done
 
 rdir=${BOTLING_REMOTE_DIR:-botling-test}
 ssh_opts=(-o BatchMode=yes -o ServerAliveInterval=30)
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }   # macOS bash 3.2 has no EPOCHREALTIME
+since() { local d=$(( $(now_ms) - $1 )); printf '%d.%ds' $(( d / 1000 )) $(( d % 1000 / 100 )); }
+t_all=$(now_ms)
 quote() { printf '%q ' "$@"; }
 remote_part() { sed -n '/^#==REMOTE==$/,$p' "$0"; }
 # Runs the host part over ssh: the script up to an end line (read whole before it starts), then a newline a second for
@@ -196,11 +204,14 @@ done
 host=$BOTLING_TEST_HOST
 fallback=${BOTLING_TEST_FALLBACK:-}
 dslots=${BOTLING_TEST_HOST_SLOTS:-2}
+t_step=$(now_ms)
 if ! ssh "${ssh_opts[@]}" -o ConnectTimeout=8 "$host" true 2>/dev/null; then
   [ -n "$fallback" ] && [ "$fallback" != "$host" ] || { echo "remote-test: $host does not answer ssh and there is no fallback" >&2; exit 2; }
   echo "remote-test: $host does not answer ssh; using $fallback" >&2
   host=$fallback; dslots=${BOTLING_TEST_FALLBACK_SLOTS:-2}
 fi
+probe_s=$(since "$t_step")
+shared=no; ssh -O check "$host" 2>/dev/null && shared=yes   # an ssh ControlMaster (user's ssh config) carries the connections
 slots=${BOTLING_REMOTE_SLOTS:-$dslots}
 [[ $slots =~ ^[1-9][0-9]{0,2}$ ]] || { echo "remote-test: the slot count must be a number (got '$slots')" >&2; exit 2; }
 workers=${BOTLING_REMOTE_WORKERS:-}
@@ -220,20 +231,29 @@ run="$(date +%Y%m%d-%H%M%S)-$$-${sha:0:8}"
 logs=${BOTLING_REMOTE_LOGS:-$(dirname "$common")/.bot/remote-test-logs}
 mkdir -p "$logs"
 log="$logs/$run.log"
+note() { echo "remote-test: $*"; echo "remote-test: $*" >>"$log"; }   # this side's lines, also kept in the saved log
 
 # Push straight to the host's bare repo: the run's own ref (removed on the host when the run ends), the base for
-# --changed, and the branch itself when <ref> names a local branch. Never to GitHub.
+# --changed, and the branch itself when <ref> names a local branch. Never to GitHub. git sends only what the host's
+# advertised refs do not reach; each slot keeps refs/slots/<n> at its last commit (see prep_slot) so that is a recent
+# base. Without one (2026-12-15: newest base 5 days old) every push re-sent ~11 MB, 22-94 s over a slow link.
 refs=("+$sha:refs/runs/$run")
 [ -n "$basesha" ] && refs+=("+$basesha:refs/runs/$run-base")
 git show-ref --verify --quiet "refs/heads/$ref" && refs+=("+refs/heads/$ref:refs/heads/$ref")
-echo "remote-test: run $run: ${mode}${base:+ against $base} at ${sha:0:12} on $host (log: $log)"
-git push -q "$host:$rdir/repo.git" "${refs[@]}" || {
+note "run $run: ${mode}${base:+ against $base} at ${sha:0:12} on $host (log: $log)"
+note "step ssh-probe $probe_s (shared connection: $shared)"
+t_step=$(now_ms)
+push_err=$(git push --progress "$host:$rdir/repo.git" "${refs[@]}" 2>&1 >/dev/null) || {
+  printf '%s\n' "$push_err" | tr '\r' '\n' | grep -Ev '^(Enumerating|Counting|Delta|Compressing|Writing|Total|remote: (Resolving|Total))' >&2 || true
   echo "remote-test: push to $host failed; set the host up once with: desktop/scripts/remote-test.sh --setup $host" >&2; exit 2; }
+sent=$(printf '%s\n' "$push_err" | tr '\r' '\n' | sed -n 's/^Writing objects: 100% ([0-9]*\/\([0-9]*\)), \([0-9.]* [A-Za-z]*\).*/\1 objects, \2/p' | tail -n 1)
+note "step push $(since "$t_step") (${sent:-nothing new} sent)"
 
 set +e
-on_host "$host" "$rdir" "$run" "$sha" "$mode" "$basesha" "$slots" "$timeout" "$keep" "$workers" "$tc" "$envs" "$fresh" "$log" "$qopts" "$@" 2>&1 | tee "$log"
+on_host "$host" "$rdir" "$run" "$sha" "$mode" "$basesha" "$slots" "$timeout" "$keep" "$workers" "$tc" "$envs" "$fresh" "$log" "$qopts" "$@" 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
 set -e
+note "step total $(since "$t_all")"
 echo "remote-test: exit $status on $host; output saved to $log"
 exit "$status"
 
@@ -251,6 +271,8 @@ export PATH="$dir/tools/node/bin:$PATH"
 repo=$dir/repo.git wt=$dir/runs/$run out=$dir/logs/$run
 tmp=/tmp/botling-rt-$run
 say() { echo "remote-test: $*"; }
+lap_t=${EPOCHREALTIME/[.,]/}   # "step <name> <s>" lines: the time since the previous step (bash 5 here)
+lap() { local n=${EPOCHREALTIME/[.,]/} d; d=$(( n - lap_t )); lap_t=$n; say "step $1 $(( d / 1000000 )).$(( d % 1000000 / 100000 ))s${2:+ ($2)}"; }
 # The heartbeat: a background reader of stdin marks the run gone at end of input; nothing else reads stdin.
 hb=$(mktemp -u "/tmp/botling-rt-gone.XXXXXX")
 exec 7<&0 0</dev/null
@@ -280,6 +302,7 @@ if node_path=$(command -v node); then
 fi
 [ -n "$node_path" ] && [ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ] || { say "Node 24 missing in $dir/tools/node"; exit 2; }
 mkdir -p "$dir/runs" "$dir/logs" "$dir/locks" "$dir/slots" "$dir/queue" "$dir/memo" "$out" "$tmp"
+lap host-start
 
 small=0 repeat=1 reserve= loadmax=
 for w in $qopts; do
@@ -357,6 +380,7 @@ if [ "$fresh" != 1 ]; then
   fi
   echo "$run" >"$memo.running"
 fi
+lap memo
 
 # ---- Queue: first come, first served; a short run may also take the reserved slots; longer runs wait for host load ----
 # A ticket is a file in <dir>/queue named <ns timestamp>-<run>, locked (flock) by its run for as long as the run lives, so
@@ -419,11 +443,13 @@ while :; do
 done
 exec 5>&-; rm -f "$tk"; tk=
 say "slot $slot/$slots after $(( $(date +%s) - start ))s; host load $(cut -d' ' -f1-3 /proc/loadavg), $(free -g | awk '/^Mem:/{print $7}') GB RAM free"
+lap queue
 
 # Old runs left by a killed ssh (their slot is free again): drop worktrees and logs older than a day.
 find "$dir/runs" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null
 find "$dir/logs" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} + 2>/dev/null
 git -C "$repo" worktree prune
+lap housekeeping
 
 # The slot's worktree: switched to this commit with its caches kept (desktop/.cache/tsc, desktop/.cache/vite, desktop/out,
 # the dependency links); everything else untracked goes. Reset or, when git cannot, recreated.
@@ -431,21 +457,26 @@ prep_slot() {
   local gd
   if [ -e "$wt/.git" ] && gd=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null); then
     rm -f "$gd/index.lock"   # a crashed run's; this slot's flock is ours
-    if git -C "$wt" reset -q --hard HEAD && git -C "$wt" checkout -q -f --detach "$sha" &&
+    if git -C "$wt" reset -q --hard HEAD && git -C "$wt" checkout -q -f --detach "$sha" && lap checkout &&
        git -C "$wt" clean -ffdxq -e /desktop/.cache/tsc/ -e /desktop/.cache/vite/ -e /desktop/out/ -e node_modules; then
+      lap clean
       return 0
     fi
     say "slot $slot's worktree is in a bad state (a run that died?); recreating it, its caches start cold"
   fi
   git -C "$repo" worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt"; git -C "$repo" worktree prune
-  git -C "$repo" worktree add -q --detach "$wt" "$sha"
+  git -C "$repo" worktree add -q --detach "$wt" "$sha" && lap checkout "new worktree, cold"
 }
 if [ "$keep" = 1 ]; then
   git -C "$repo" worktree add -q --detach "$wt" "$sha" || { say "worktree add failed"; exit 2; }
+  lap checkout "kept worktree"
 else
   wt=$dir/slots/$slot
   prep_slot || { say "worktree add failed"; exit 2; }
   persist=1
+  # The slot's commit stays a ref (written only under this slot's flock), so the next push from the Mac negotiates
+  # against a recent commit and sends only what is new. Older copies of this script neither read nor remove it.
+  git -C "$repo" update-ref "refs/slots/$slot" "$sha" 2>/dev/null
 fi
 cd "$wt/desktop" || exit 2
 # Dependencies: one install per desktop lockfile under <dir>/deps (the layout link-deps.sh uses), then link-deps.sh links
@@ -482,12 +513,13 @@ install_deps() {
 }
 install_deps >"$out/deps.log" 2>&1 || { cat "$out/deps.log"; say "dependency install failed"; exit 2; }
 BOTLING_DEPS_DIR=$dir/deps sh scripts/link-deps.sh >>"$out/deps.log" 2>&1 || { cat "$out/deps.log"; say "link-deps failed"; exit 2; }
+lap deps
 
 json=$out/vitest.json
 reporters=(--reporter=default --reporter=./test/failure-reporter.ts --reporter=json "--outputFile.json=$json")
 extra=(); [ -n "$workers" ] && extra=(--maxWorkers="$workers")
 case "$mode" in
-  vitest)  cmd=(bash -c 'npm run build && exec npx vitest run "$@"' _ "${reporters[@]}" "${extra[@]}" "$@") ;;
+  vitest)  cmd=(bash -c 't=${EPOCHREALTIME/[.,]/}; npm run build || exit; d=$(( ${EPOCHREALTIME/[.,]/} - t )); echo "remote-test: step build $(( d / 1000000 )).$(( d % 1000000 / 100000 ))s"; exec npx vitest run "$@"' _ "${reporters[@]}" "${extra[@]}" "$@") ;;
   typecheck) cmd=(true) ;;
   unit)    cmd=(npm run test:unit -- "${reporters[@]}" "${extra[@]}" "$@") ;;
   changed) cmd=(npm run test:changed -- "$base") ;;
@@ -528,12 +560,14 @@ wait "$tailpid" 2>/dev/null   # not a bare wait: the heartbeat reader runs until
 kill -KILL -- "-$tpid" 2>/dev/null   # anything the tests left running
 tpid=
 secs=$(( $(date +%s) - t0 ))
+lap run "build, typecheck and tests"
 [ -n "$why" ] && { say "stopped: $why"; rc=124; }
 if [ "$mode" = typecheck ] || [ -e "$tmp/tcfail" ]; then
   line="$([ "$rc" = 0 ] && echo PASS || echo FAIL) (exit $rc) in ${secs}s"
   say "$line"
   grep '^remote-test: typecheck \(PASS\|FAIL\)' "$out/output.log" >"$sumf" 2>/dev/null
   echo "remote-test: $line" >>"$sumf"
+  lap summary
   finish "$rc"
 fi
 
@@ -585,4 +619,5 @@ if (mac.length) {
 process.exit(unmatched.length ? 3 : 0);
 NODE
 nrc=${PIPESTATUS[0]}; [ "$rc" = 0 ] && [ "$nrc" = 3 ] && rc=1   # 3: a filter matched no test file
+lap summary
 finish "$rc"
