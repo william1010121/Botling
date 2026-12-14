@@ -10,13 +10,16 @@
 //
 // Knobs (environment): FAKE_SSH_MASTER=hostkey (the master fails like a changed host key), FAKE_SSH_WIDE=1 (a forwarded
 // socket is left 0666), FAKE_SSH_CHILD_PIDFILE=<file> (the master starts a child in its group that ignores SIGTERM and
-// writes its pid there).
+// writes its pid there). For the supervisor (R05, test/unit/satellite-supervisor.test.ts): FAKE_SSH_MASTER_STDERR=<text>
+// (the master fails with that message, as ssh would), FAKE_SSH_ENV_LOG=<file> (a master appends its SSH_AUTH_SOCK, or
+// "-" when it has none), FAKE_SSH_NO_IDENTITY_AGENT=1 (`-G` prints no IdentityAgent line).
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 
 const args = process.argv.slice(2);
 if (process.env.FAKE_SSH_LOG) appendFileSync(process.env.FAKE_SSH_LOG, `${JSON.stringify(args)}\n`);
+if (process.env.FAKE_SSH_ENV_LOG && args.includes("-N")) appendFileSync(process.env.FAKE_SSH_ENV_LOG, `${process.env.SSH_AUTH_SOCK ?? "-"}\n`);
 
 const opt = (name) => {
   for (let i = 0; i < args.length - 1; i++) if (args[i] === "-o" && args[i + 1].startsWith(`${name}=`)) return args[i + 1].slice(name.length + 1);
@@ -45,10 +48,11 @@ function ask(message) {
 }
 
 if (args[0] === "-G") {
-  process.stdout.write(`user tester\nhostname ${alias}.example\nport 22\nidentityfile ~/.ssh/id_ed25519\nidentityfile ~/.ssh/id_rsa\nIdentityAgent /tmp/agent.sock\nbatchmode ${opt("BatchMode")}\n`);
+  process.stdout.write(`user tester\nhostname ${alias}.example\nport 22\nidentityfile ~/.ssh/id_ed25519\nidentityfile ~/.ssh/id_rsa\n${process.env.FAKE_SSH_NO_IDENTITY_AGENT === "1" ? "" : "IdentityAgent /tmp/agent.sock\n"}batchmode ${opt("BatchMode")}\n`);
   process.exit(0);
 } else if (args.includes("-N")) {
   if (process.env.FAKE_SSH_MASTER === "hostkey") fail("Host key verification failed.");
+  if (process.env.FAKE_SSH_MASTER_STDERR) fail(process.env.FAKE_SSH_MASTER_STDERR);
   configForwards();
   const mask = parseInt(opt("StreamLocalBindMask") ?? "0", 8);
   const forwards = new Map();

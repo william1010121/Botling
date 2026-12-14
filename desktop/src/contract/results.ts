@@ -233,6 +233,8 @@ export interface Results {
   "satellites.rename": { satellite: SatelliteView };
   "satellites.setFolders": { satellite: SatelliteView };
   "satellites.remove": { satellite: SatelliteView };
+  /** How many satellite supervisors were told to check their master. */
+  "satellites.wake": { told: number };
   "bot.configure": BotSettingsView;
   "bot.restart": { restart: "next-message" | "asleep" };
   "engineDefaults.applyAll": { applied: number; failed: { botId: string; name: string; reason: string }[] };

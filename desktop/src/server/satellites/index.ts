@@ -7,8 +7,10 @@ import { readSettings, satellitesSwitchOn } from "../../core/settings";
 import { Layout } from "../../core/store/workspace";
 import type { Db, ServerStore } from "../store";
 import { SatelliteRegistry, SatelliteRegistryError, type Satellite, type SatelliteErrorCode } from "./registry";
+import { SatelliteSupervisors } from "./supervisor";
 
 export * from "./registry";
+export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 
 export interface SatelliteWiring {
   dataDir: string;
@@ -53,24 +55,33 @@ const CODES: ReadonlyMap<SatelliteErrorCode, ErrorCode> = new Map<SatelliteError
 
 export interface SatelliteCommands {
   readonly registry: SatelliteRegistry;
+  /** One SSH supervisor per satellite (R05); `satellites.wake` checks their masters. */
+  readonly supervisors: SatelliteSupervisors;
   /** Answers one `satellites.*` command; a refusal is a ContractError (its code and text reach the window). */
   run(cmd: Command): Promise<unknown>;
 }
 
 export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   const registry = satelliteRegistry(wiring);
+  const supervisors = new SatelliteSupervisors();
   const answer = async (cmd: Command): Promise<unknown> => {
     switch (cmd.type) {
       case "satellites.list": return { satellites: registry.list().map(satelliteView) };
       case "satellites.add": return { satellite: satelliteView(await registry.add({ alias: cmd.alias, ...(cmd.name === undefined ? {} : { name: cmd.name }) })) };
       case "satellites.rename": return { satellite: satelliteView(await registry.rename(cmd.satelliteId, cmd.name)) };
       case "satellites.setFolders": return { satellite: satelliteView(await registry.setFolders(cmd.satelliteId, cmd.folders)) };
-      case "satellites.remove": return { satellite: satelliteView(await registry.remove(cmd.satelliteId)) };
+      case "satellites.remove": {
+        const satellite = satelliteView(await registry.remove(cmd.satelliteId));
+        await supervisors.remove(cmd.satelliteId); // its master and retries end with it
+        return { satellite };
+      }
+      case "satellites.wake": return { told: await supervisors.wake("window") };
       default: throw new ContractError("not_found", `${cmd.type} is not a satellite command.`);
     }
   };
   return {
     registry,
+    supervisors,
     run: async (cmd) => {
       try {
         return await answer(cmd);
