@@ -33,7 +33,9 @@ export function openReportBox(anchor: HTMLElement, spec: { question: string; pla
     spec.onClose?.();
   };
   const away = (event: MouseEvent) => { if (!box.contains(event.target as Node)) close(); };
+  // Once only: a second Enter or click after the box went away sends nothing (L-007).
   const send = () => {
+    if (shut) return;
     close();
     spec.send(textarea.value.trim(), images);
   };

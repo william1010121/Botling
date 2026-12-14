@@ -58,12 +58,14 @@ describe("a chart card's ⋯ → 「這張不好」", () => {
     expect(card.classList.contains("hovered")).toBe(false);
   });
 
-  it("sends with no words from the Send button too", async () => {
+  it("sends with no words from the Send button too, once for a double click", async () => {
     badChart.enabled = true;
     const card = await mount();
     card.querySelector<HTMLButtonElement>(".chart-more")!.click();
     document.querySelector<HTMLButtonElement>(".chart-menu [role=menuitem]")!.click();
-    document.querySelector<HTMLButtonElement>(".report .send")!.click();
+    const send = document.querySelector<HTMLButtonElement>(".report .send")!;
+    send.click();
+    send.click();
     expect(sent).toEqual([{ type: "badChart", messageID: "reply", renderID: ref.id, text: "" }]);
   });
 
