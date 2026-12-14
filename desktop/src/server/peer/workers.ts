@@ -208,16 +208,16 @@ export class SatelliteWorkers {
     const guarded = this.guarded();
     const worker = randomUUID();
     const now = this.host.now?.() ?? Date.now();
-    const admitted = await this.host.submit((tx) => {
+    const admitted = await this.host.submit((tx): { known: KeyRow; folder?: undefined } | { known: null; folder: CheckedFolder } => {
       const known = keyRow(tx, cmd.key);
       if (known) return { known };
       // The folder is checked inside the transaction that writes the key (config read now) …
       const folder = checkFolder(config(), cmd.folder, guarded);
       tx.prepare("INSERT INTO peer_workers (key, worker, owner, folder, task, run, bypass, admittedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(cmd.key, worker, cmd.botId, cmd.folder, cmd.task, cmd.run, cmd.bypassPermissions ? 1 : 0, now);
-      return { folder };
+      return { known: null, folder };
     });
-    if ("known" in admitted) return { worker: admitted.known.worker, created: false };
+    if (admitted.known) return { worker: admitted.known.worker, created: false };
     try {
       // … and again where the engine process starts (the adapter's `cwd()`), after this await (CS-02).
       await this.launch(cmd, admitted.folder, worker, config, guarded);

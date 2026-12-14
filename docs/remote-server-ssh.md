@@ -228,7 +228,7 @@ protocol boundary (CS-03 mutation batch at review).
 
 | Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `botId` (the starting bot's id: the satellite keeps one worker owner per primary bot id, R10), `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
 | `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
 | `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
 | `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |

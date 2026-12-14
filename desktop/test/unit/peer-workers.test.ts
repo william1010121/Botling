@@ -34,7 +34,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-interface FakeHead extends ClaudeWorkerHead { config: HeadConfig; sent: string[] }
+interface FakeHead extends ClaudeWorkerHead { config: HeadConfig; sent: string[]; running: boolean }
 
 interface World {
   root: string;
