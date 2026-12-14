@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-tables";
 import { legacyReservationsMigration } from "./migrations/v17-legacy-reservations";
 import { satellitesMigration } from "./migrations/v19-satellites";
-import { satellitePeerCursorsMigration } from "./migrations/v20-satellite-peer-cursors";
+import { satellitePeerCursorsMigration } from "./migrations/v21-satellite-peer-cursors";
 import type { Db } from "./sqlite";
 
 export interface Migration {

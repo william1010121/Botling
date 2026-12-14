@@ -1,5 +1,5 @@
 // Card R09 (design P): the primary's peer link to a satellite (src/server/satellites/link.ts) and its stored cursor
-// (peer-cursors.ts, server.db v20). A real server.db in a temp folder, the link's real Unix-socket dial, and a fake
+// (peer-cursors.ts, server.db v21). A real server.db in a temp folder, the link's real Unix-socket dial, and a fake
 // satellite on a real socket that speaks through the real codec as a satellite does (R06 answers `sub peer:` with
 // bye{closing} until R11 makes the stream, so the stream side is this fake). Each test waits for what it needs (CS-08).
 import { createHash } from "node:crypto";

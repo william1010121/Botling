@@ -1,5 +1,5 @@
 // The primary's read position in each satellite's `peer:` stream (docs/remote-server-ssh.md "The `peer:` stream",
-// card R09), in server.db's `satellite_peer_cursors` (migration v20, a DURABLE_TABLES table: flushed before its
+// card R09), in server.db's `satellite_peer_cursors` (migration v21, a DURABLE_TABLES table: flushed before its
 // promise settles).
 //
 // Rules this file holds:

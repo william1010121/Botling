@@ -7,7 +7,7 @@ import type { Migration } from "../schema";
  * written in the same transaction as the entries it covers, so the stream's `ack` follows a write that is on disk.
  */
 export const satellitePeerCursorsMigration: Migration = {
-  version: 20,
+  version: 21,
   description: "the primary's cursor in each satellite's peer: stream (src/server/satellites/peer-cursors.ts): satellite_peer_cursors",
   up(db) {
     db.exec(`
