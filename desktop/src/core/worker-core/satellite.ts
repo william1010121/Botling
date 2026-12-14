@@ -1,6 +1,6 @@
 // R12 · Primary routing: workers on a satellite's `botlingd`, reached over its peer link (R09), as one more worker
 // adapter of the shared worker core. Its runs are the core's runs: the satellite's `peer:` entries become the same
-// `WorkerEvent`s a local worker emits, so the report reaches the coordinator as any `<app_task_result>`.
+// `WorkerEvent`s a local worker emits, so the report reaches the coordinator like every `<app_task_result>`.
 //
 // The rules this file keeps (cards.md R12; design P):
 // - The worker ledger row holds the run's key (`engineData.satellite.key`) BEFORE any `peer.worker.start` is sent, and
@@ -14,15 +14,15 @@
 // - A key the satellite once answered for (`created` on a start, `accepted` on a send, or named in a status) and now
 //   calls `unknown` ends the run (interrupted there), never a new start or send. A satellite removed mid-run ends its
 //   runs `gone`, with a report.
-// - A cancel names the whole worker there (R11: any run's key), so a late replay of an earlier run's cancel would stop
+// - A cancel names the whole worker there (R11: the key of any of its runs), so a late replay of an earlier run's cancel would stop
 //   a later run: no command for a worker goes while a cancel of it is unanswered (review R12).
 // - Entries the satellite sends again (a stream rotate re-sends acked ones under a new logId) are applied once per run:
 //   the same seq with the same body is taken once (review R12; a report ends the run, so a second is never applied).
 import { createHash } from "node:crypto";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import {
-  PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
-  PEER_STATUS_MAX, type Command,
+  Command, PeerCancelResult, PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody, PeerSendResult, PeerStartResult, PeerStatusResult,
+  PEER_STATUS_MAX,
 } from "../../contract";
 import { ENGINE_CAPABILITIES } from "../agent/capabilities";
 import type { Engine } from "../heads";
@@ -66,7 +66,7 @@ export interface SatelliteWorkersHost {
 
 /** What the adapter needs of its core once both exist (`bind`). */
 export interface SatelliteCoreHost {
-  all(): WorkerLedgerRecord[];
+  all(): readonly Pick<WorkerLedgerRecord, "id" | "adapter" | "run" | "status" | "engineData">[];
   reattach(id: string): unknown;
   notifyOwner(id: string, args: Record<string, unknown>): unknown;
 }
@@ -85,13 +85,17 @@ export interface SatelliteRef {
   run?: number;
 }
 
+/** `engineData.satellite` as read from the ledger file: id, folder and place required; the rest falls back. */
+const SatelliteRefFile = z.object({
+  id: z.string(), folder: z.string(), place: z.string(), worker: z.string().nullable().catch(null), created: z.boolean().catch(false),
+  key: z.string().optional().catch(undefined), run: z.number().int().optional().catch(undefined),
+});
+
 export function satelliteRefOf(record: Pick<WorkerLedgerRecord, "engineData">): SatelliteRef | null {
-  const ref = record.engineData.satellite as Partial<SatelliteRef> | undefined;
-  if (!ref || typeof ref !== "object" || typeof ref.id !== "string" || typeof ref.folder !== "string" || typeof ref.place !== "string") return null;
-  return {
-    id: ref.id, folder: ref.folder, place: ref.place, worker: typeof ref.worker === "string" ? ref.worker : null, created: ref.created === true,
-    ...(typeof ref.key === "string" ? { key: ref.key } : {}), ...(Number.isSafeInteger(ref.run) ? { run: ref.run } : {}),
-  };
+  const ref = SatelliteRefFile.safeParse(record.engineData.satellite);
+  if (!ref.success) return null;
+  const { key, run, ...rest } = ref.data;
+  return { ...rest, ...(key !== undefined ? { key } : {}), ...(run !== undefined && Number.isSafeInteger(run) ? { run } : {}) };
 }
 
 /** Params a remote worker never takes (design P: narrow peer role, no isolated git, no artifacts there). */
@@ -169,7 +173,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     // Only a head names a host: core.ts handoffNow refuses it before this (HEAD_HANDOFF, no plugin starter).
     for (const name of NOT_WITH_HOST) if (given(args[name])) throw new Error(`host does not go with ${name}. Nothing was started.`);
     if (!this.host.enabled()) throw new Error("Workers on other machines are turned off. Nothing was started.");
-    const place = typeof args.host === "string" ? args.host.trim() : "";
+    const place = z.string().catch("").parse(args.host).trim();
     if (!place) throw new Error("host must be a place name such as \"<machine>/<folder>\". Nothing was started.");
     const found = this.host.place(place);
     if ("error" in found) throw new Error(`${found.error} Nothing was started.`);
@@ -178,7 +182,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     const engine = (request.engine ?? this.engine) as Engine;
     const caps = Object.hasOwn(ENGINE_CAPABILITIES, engine) ? ENGINE_CAPABILITIES[engine] : null;
     if (!caps?.appWorkers || !found.engines.includes(engine)) throw new Error(`${place} takes no ${String(engine)} workers. Nothing was started.`);
-    const effort = typeof args.effort === "string" ? args.effort : null;
+    const effort = z.string().nullable().catch(null).parse(args.effort ?? null);
     if (effort && !(caps.effortLevels as readonly string[]).includes(effort)) throw new Error(`Effort "${effort}" is not one of ${caps.effortLevels.join(", ")}. Nothing was started.`);
     const ref: SatelliteRef = { id: found.satelliteId, folder: found.folder, place, worker: null, created: false };
     return { engine, engineData: { satellite: ref } };
@@ -218,30 +222,35 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     return true;
   }
 
+  /** The start (or follow-up) of this run, checked against the peer contract here (a throw: nothing is sent). */
   private command(att: Attached): Command {
     if (att.run === 1 && !att.worker) {
       const bot = this.host.bot();
-      return {
+      return Command.parse({
         type: "peer.worker.start", key: att.key, folder: att.folder, engine: att.engine, bypassPermissions: this.host.bypassPermissions(),
         name: oneLine(att.name, 200) || "worker", instructions: att.words, botId: bot.id, bot: oneLine(bot.name, 200) || bot.id,
         task: att.taskId, run: att.run, ...(att.model ? { model: att.model } : {}),
-      } as unknown as Command;
+      });
     }
-    return { type: "peer.worker.send", key: att.key, worker: att.worker!, run: att.run, message: att.words } as unknown as Command;
+    return Command.parse({ type: "peer.worker.send", key: att.key, worker: att.worker, run: att.run, message: att.words });
   }
 
   /** Sends this run's start (or follow-up) once every check passes now; its answer settles the run's phase. */
   private async dispatch(att: Attached): Promise<void> {
     if (!this.mayGo(att)) return;
-    const cmd = this.command(att);
     att.phase = "sending";
     try {
+      const cmd = this.command(att);
       if (cmd.type === "peer.worker.start") {
         const answer = await this.host.request(att.satelliteId, cmd, PeerStartResult);
         this.named(att, answer.worker);
       } else {
         const answer = await this.host.request(att.satelliteId, cmd, PeerSendResult);
-        if (answer.state !== "accepted") { this.end(att, { how: "error", finalText: null, error: answer.state === "busy" ? BUSY_THERE : "The worker on the satellite has ended.", detail: answer.state }); return; }
+        if (answer.state !== "accepted") {
+          const error = answer.state === "busy" ? BUSY_THERE : "The worker on the satellite has ended.";
+          this.end(att, { how: "error", finalText: null, error, detail: answer.state });
+          return;
+        }
         this.named(att, att.worker!);
       }
       if (this.runs.get(att.key) === att) att.phase = "started";
@@ -256,7 +265,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     att.worker = worker;
     if (att.created) return;
     att.created = true;
-    const ref: SatelliteRef = { id: att.satelliteId, folder: att.folder, place: this.places.get(att.taskId) ?? att.folder, worker, created: true, key: att.key, run: att.run };
+    const place = this.places.get(att.taskId) ?? att.folder;
+    const ref: SatelliteRef = { id: att.satelliteId, folder: att.folder, place, worker, created: true, key: att.key, run: att.run };
     if (this.runs.get(att.key) === att) att.handle.setEngineData({ satellite: ref });
   }
 
@@ -283,7 +293,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     this.cancelOwed.set(key, { satelliteId, taskId });
     if (this.host.state(satelliteId) !== "live") return;
     try {
-      await this.host.request(satelliteId, { type: "peer.worker.cancel", key } as unknown as Command, PeerCancelResult);
+      await this.host.request(satelliteId, Command.parse({ type: "peer.worker.cancel", key }), PeerCancelResult);
     } catch (error) {
       const kind = (error as { kind?: unknown })?.kind;
       this.host.log(`satellite ${satelliteId}: cancel not answered: ${oneLine((error as Error)?.message ?? String(error))}`);
@@ -351,7 +361,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
         case "peer.report": {
           const body = PeerReportBody.safeParse(entry.body);
           if (!body.success) break;
-          this.end(att, { how: OUTCOME_END[body.data.outcome], finalText: body.data.text, error: body.data.outcome === "done" ? null : (body.data.text || null), detail: `satellite ${body.data.outcome}` });
+          const { outcome, text } = body.data;
+          this.end(att, { how: OUTCOME_END[outcome], finalText: text, error: outcome === "done" ? null : (text || null), detail: `satellite ${outcome}` });
           break;
         }
         case "peer.interrupted": {
@@ -405,7 +416,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
       const asked = new Map(keys.slice(at, at + PEER_STATUS_MAX).map((key) => [key, this.runs.get(key)?.heard]));
       let answer: PeerStatusResult;
       try {
-        answer = await this.host.request(satelliteId, { type: "peer.worker.status", keys: keys.slice(at, at + PEER_STATUS_MAX) } as unknown as Command, PeerStatusResult);
+        const status = Command.parse({ type: "peer.worker.status", keys: keys.slice(at, at + PEER_STATUS_MAX) });
+        answer = await this.host.request(satelliteId, status, PeerStatusResult);
       } catch (error) {
         this.host.log(`satellite ${satelliteId}: status not read: ${oneLine((error as Error)?.message ?? String(error))}`);
         return;
@@ -441,15 +453,18 @@ function toWorkerEvent(event: Record<string, unknown>): WorkerEvent | null {
   const str = (value: unknown): value is string => typeof value === "string";
   // Written in its smallest form there (R11 entry-body.ts): its text is shown as left out (CS-14), its tool is not.
   if (str(event.leftOut)) return event.type === "textDelta" || event.type === "textWhole" ? { type: "textDelta", text: `\n${oneLine(event.leftOut)}\n` } : null;
-  switch (event.type) {
-    case "textDelta": return str(event.text) ? { type: "textDelta", text: event.text } : null;
-    case "textWhole": return str(event.text) && (event.phase === "commentary" || event.phase === "final" || event.phase === null)
-      ? { type: "textWhole", text: event.text, phase: event.phase } : null;
-    case "textBreak": return { type: "textBreak" };
-    case "toolUse": return str(event.id) && str(event.tool) && str(event.title) && str(event.detail)
-      ? { type: "toolUse", id: event.id, tool: oneLine(event.tool, 64), title: oneLine(event.title), detail: event.detail, input: {} } : null;
-    case "toolResult": return str(event.id) && str(event.output) && typeof event.failed === "boolean"
-      ? { type: "toolResult", id: event.id, output: event.output, failed: event.failed } : null;
-    default: return null;
-  }
+  const parsed = SatelliteEvent.safeParse(event);
+  if (!parsed.success) return null;
+  const known = parsed.data;
+  if (known.type === "toolUse") return { ...known, tool: oneLine(known.tool, 64), title: oneLine(known.title), input: {} };
+  return known;
 }
+
+/** The fields of each event kind a satellite may send (others dropped by the parse). */
+const SatelliteEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("textDelta"), text: z.string() }),
+  z.object({ type: z.literal("textWhole"), text: z.string(), phase: z.enum(["commentary", "final"]).nullable() }),
+  z.object({ type: z.literal("textBreak") }),
+  z.object({ type: z.literal("toolUse"), id: z.string(), tool: z.string(), title: z.string(), detail: z.string() }),
+  z.object({ type: z.literal("toolResult"), id: z.string(), output: z.string(), failed: z.boolean() }),
+]);

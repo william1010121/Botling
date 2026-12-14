@@ -467,7 +467,7 @@ describe("restart and reconcile (CS-11, CS-13)", () => {
     const adapter = new SatelliteWorkerAdapter("claude", host);
     let applied: unknown;
     adapter.bind({
-      all: () => [{ id: record.id, adapter: "satellite-peer", run: 1, status: "interrupted", engineData: { satellite: { id: SAT, folder: "repo", place: PLACE, key: record.key, run: 1 } } } as unknown as WorkerLedgerRecord],
+      all: () => [{ id: record.id, adapter: "satellite-peer", run: 1, status: "interrupted", engineData: { satellite: { id: SAT, folder: "repo", place: PLACE, key: record.key, run: 1 } } }],
       reattach: () => {
         try { adapter.apply(SAT, [entry("peer.report", { ...runRef(record.key), outcome: "done", text: "x" })]); } catch (error) { applied = error; }
       },
