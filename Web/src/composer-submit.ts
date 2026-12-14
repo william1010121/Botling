@@ -83,11 +83,7 @@ export class ComposerSubmit {
     this.host.setPlaceholder(state.placeholder);
     this.setAnswer(state.answerWith ?? null, state.botID);
     this.session.sync(state.botID, state.botName, !state.subagent);
-    this.graphicMode = !state.subagent && composerHost?.configureModels ? state.graphicMode : undefined;
-    const title = this.graphicMode === undefined ? t("graphic.unavailable") : t(this.graphicMode ? "graphic.on" : "graphic.off");
-    this.graphicButton.title = title;
-    this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
-    this.graphicButton.setAttribute("aria-pressed", String(this.graphicMode === true));
+    this.showGraphicMode(!state.subagent && composerHost?.configureModels ? state.graphicMode : undefined);
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;
@@ -120,12 +116,26 @@ export class ComposerSubmit {
     this.refreshSend();
   }
 
+  private showGraphicMode(mode: boolean | undefined): void {
+    this.graphicMode = mode;
+    const title = mode === undefined ? t("graphic.unavailable") : t(mode ? "graphic.on" : "graphic.off");
+    this.graphicButton.title = title;
+    this.graphicButton.setAttribute("aria-label", title.split("\n")[0]!);
+    this.graphicButton.setAttribute("aria-pressed", String(mode === true));
+    const item = this.slashItems.find(row => row.graphicMode !== undefined);
+    if (item && item.graphicMode !== mode) {
+      item.graphicMode = mode;
+      this.refreshMentions();
+    }
+  }
+
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(buttonToggle = false): boolean {
     // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
     if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
     const key = this.draftKey;
+    if (key && (this.sending.has(key) || this.submissionStates.get(key)?.uncertain)) { this.drawSubmissionStatus(); return true; }
     const toggle = buttonToggle || text.trim() === `/${GRAPHIC_COMMAND}`;
     if (toggle && (!key || !composerHost?.configureModels || this.graphicMode === undefined)) {
       if (key) {
@@ -138,7 +148,6 @@ export class ComposerSubmit {
     const here = toggle ? [] : this.chips.get(key ?? "") ?? [];
     const chips = here.filter((entry) => !entry.chip.standing).map((entry) => ({ entry, text: entry.chip.serialize() }));
     if (!toggle && text.trim() === "" && !this.hasFiles && !chips.length) return true;
-    if (key && (this.sending.has(key) || this.submissionStates.get(key)?.uncertain)) { this.drawSubmissionStatus(); return true; }
     const original = text;
     const typed = this.answer ? answerPrefix(text, this.answer) : null;
     if (typed) text = typed.rest;
@@ -177,7 +186,11 @@ export class ComposerSubmit {
       let request: Promise<void>;
       try {
         request = toggle
-          ? composerHost.configureModels!(key, { graphicMode: !this.graphicMode }).then(() => {})
+          ? composerHost.configureModels!(key, { graphicMode: !this.graphicMode }).then(saved => {
+              // Chat snapshots are batched. Reflect the accepted value before the next click.
+              if (saved.botId !== key || typeof saved.graphicMode !== "boolean") throw new Error(t("graphic.unavailable"));
+              if (this.draftKey === key && this.graphicMode !== undefined) this.showGraphicMode(saved.graphicMode);
+            })
           : composerHost.send({ type: "send", botID: key, text, ...(to ? { to } : {}) }, lateResult);
       }
       catch (error) { request = Promise.reject(error); }
@@ -299,8 +312,10 @@ export class ComposerSubmit {
   }
 
   refreshSend(): void {
-    this.graphicButton.disabled = this.graphicMode === undefined || !this.draftKey || this.sending.has(this.draftKey);
-    this.sendButton.disabled = !!(this.draftKey && (this.sending.has(this.draftKey) || this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(this.draftKey ?? "") ?? []).some((entry) => !entry.chip.standing));
+    const key = this.draftKey;
+    const busy = !!key && (this.sending.has(key) || this.models.blocked(key) || this.session.blocked(key));
+    this.graphicButton.disabled = this.graphicMode === undefined || !key || busy || !!this.submissionStates.get(key)?.uncertain;
+    this.sendButton.disabled = busy || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(key ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 
   /** A plugin's chip in the chat open now; it stays with that chat's draft until sent or removed. */

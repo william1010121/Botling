@@ -21,7 +21,7 @@ import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type HeadItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
-import { appTools } from "../app-tools/registry";
+import { appTools, supportsHtmlReplies } from "../app-tools/registry";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
@@ -217,10 +217,11 @@ export class BotHead {
   /** The tidy is over (or it goes back to what it was before a nested one: `was`). */
   tidyEnd(was = false) { this.tidying = was; }
 
-  // All three coordinator inventories include the HTML pair except planning and harmless sessions.
   private harmlessHead?: AgentHead;
   get canRenderHtml(): boolean {
-    return !this.readOnly && !workflowAwaitingReview(this.profile.workflow) &&
+    const workflow = this.profile.workflow;
+    const planning = workflowAwaitingReview(workflow) && workflowStartState(workflow, this.turn?.userId) !== "ready";
+    return !this.readOnly && supportsHtmlReplies(this.engine) && !planning &&
       (!this.head || (this.head !== this.planningHead && this.head !== this.harmlessHead));
   }
 

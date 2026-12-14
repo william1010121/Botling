@@ -481,7 +481,7 @@ it("replaces the workflow picker, shares the per-bot save with the slash command
     await flush();
     expect(composer.text).toBe("Keep this draft");
     composer.setText("");
-    composer.update({ ...state, graphicMode: true });
+    // The save can be accepted before the batched chat snapshot arrives.
     expect(getComputedStyle(knob).opacity).toBe("1");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     composer.view.dispatch({ changes: { from: 0, insert: "/sh" }, selection: { anchor: 3 } });
@@ -491,6 +491,7 @@ it("replaces the workflow picker, shares the per-bot save with the slash command
     await flush();
     expect(writes).toEqual([{ graphicMode: true }, { graphicMode: false }]);
     expect(composer.text).toBe("");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
     composer.update({ ...state, graphicMode: undefined });
     expect(toggle.disabled).toBe(true);
     expect(toggle.title).toContain("html_render");
@@ -505,6 +506,31 @@ it("draws the stored graphic divider and reply mark on the notes board", () => {
   setLanguage("zh-Hant");
   const divider = messageElement(message({ role: "divider", graphicMode: true }), {});
   expect(divider.querySelector(".label")?.textContent).toBe("圖文模式已開啟 · 只套用這個 bot");
+  const off = messageElement(message({ role: "divider", graphicMode: false }), {});
+  expect(off.querySelector(".label.off")?.textContent).toBe("圖文模式已關閉");
   const row = messageElement(message({ sourceAuthor: "Author", graphicMode: true }), {}, "B", true);
   expect(row.querySelector(".note-name + [title='圖文模式回覆'] svg")).not.toBeNull();
+});
+
+it("keeps a graphic mode acknowledgement in its chat and rejects a mismatched bot response", async () => {
+  let accept!: (result: ModelPreferences) => void;
+  const send = vi.fn(async () => {});
+  host({ send, configureModels: bot => bot === "B" ? new Promise<ModelPreferences>(resolve => { accept = resolve; }) : Promise.resolve(settings({ graphicMode: true })) });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: false });
+  try {
+    composer.update(state);
+    const button = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    button.click();
+    composer.update({ ...state, botID: "C", botName: "C" });
+    accept(settings({ graphicMode: true }));
+    await flush();
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(composer.text).toBe("/show-me-only-chart");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(send).not.toHaveBeenCalled();
+  } finally { composer.view.destroy(); }
 });

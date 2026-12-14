@@ -712,9 +712,9 @@ export function mentionsOf(names: string[] | undefined): Mention[] {
   return unique((names ?? []).map((name) => ({ name, kind: "bot" })));
 }
 
-/** The app's commands first, then the bot's own components, then the rest of the library. */
 export const GRAPHIC_COMMAND = "show-me-only-chart";
 
+/** The app's commands first, then the bot's own components, then the rest of the library. */
 export function slashItemsOf(state: ChatState): Mention[] {
   return unique([
     ...(state.workflowEnabled
