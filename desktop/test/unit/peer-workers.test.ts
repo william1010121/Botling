@@ -176,6 +176,8 @@ describe("R10: one worker per start key (CS-11)", () => {
     world.store = await openServerStore(world.dataDir, { compaction: false });
     stores.push(world.store);
     world.workers = workersOf(world);
+    // botlingd opens the workers once server.db is open (R11): the run under way at the stop is settled `interrupted`.
+    await world.workers.open(() => world.config);
     const before = world.heads.length;
     expect(await start(world)).toEqual({ worker: first.worker, created: false });
     expect(world.heads).toHaveLength(before);

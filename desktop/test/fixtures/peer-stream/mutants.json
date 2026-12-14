@@ -1,0 +1,134 @@
+{
+ "tests": [
+  "test/unit/peer-stream.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "m01-open-settles-once",
+   "file": "src/server/peer/workers.ts",
+   "find": "tx.prepare(\"UPDATE peer_runs SET state = 'interrupted' WHERE key = ? AND state = 'running'\").run(ref.key);",
+   "replace": "",
+   "why": "CS-11: a second start after kill -9 writes no second peer.interrupted"
+  },
+  {
+   "id": "m02-flush-settles-once",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (Number(changed) !== 1) continue;",
+   "replace": "if (false) continue;",
+   "why": "CS-11: a run settled (interrupted) gets no second last entry"
+  },
+  {
+   "id": "m03-start-refused-when-full",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (this.stream.full(tx, primaryId)) throw new ContractError(\"conflict\", \"this satellite's peer stream is full of entries the primary has not acknowledged; no new worker starts until it does\");",
+   "replace": "",
+   "why": "unacked entries filling the cap refuse new starts"
+  },
+  {
+   "id": "m04-send-refused-when-full",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (this.stream.full(tx, primaryId)) throw new ContractError(\"conflict\", \"this satellite's peer stream is full of entries the primary has not acknowledged; nothing new runs until it does\");",
+   "replace": "",
+   "why": "unacked entries filling the cap refuse new sends"
+  },
+  {
+   "id": "m05-cancel-before-start-refuses",
+   "file": "src/server/peer/workers.ts",
+   "find": "// A cancel that came before this start: the run is never started (CS-11).\n      if (tx.prepare",
+   "replace": "// A cancel that came before this start: the run is never started (CS-11).\n      if (false && tx.prepare",
+   "why": "a start whose key was cancelled first is refused"
+  },
+  {
+   "id": "m06-send-known-key",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (runRow(tx, cmd.key)) return { known: true };",
+   "replace": "if (false) return { known: true };",
+   "why": "CS-11: a replayed send answers its first answer, starts nothing"
+  },
+  {
+   "id": "m07-prune-only-acked",
+   "file": "src/server/peer/stream.ts",
+   "find": ".all(primaryId, row.tail, row.acked);",
+   "replace": ".all(primaryId, row.tail, row.head);",
+   "why": "an unacked entry is never pruned"
+  },
+  {
+   "id": "m08-prune-by-age",
+   "file": "src/server/peer/stream.ts",
+   "find": "const old = Number(entry.at) < now - retention.keepMs;",
+   "replace": "const old = false;",
+   "why": "acked entries older than 14 days are pruned"
+  },
+  {
+   "id": "m09-ack-past-sent",
+   "file": "src/server/peer/stream.ts",
+   "find": "if (!sub || cursor.logId !== sub.logId || cursor.seq > sub.sent || cursor.seq <= sub.acked) return;",
+   "replace": "if (!sub || cursor.logId !== sub.logId || cursor.seq <= sub.acked) return;",
+   "why": "CS-12: an ack past what was sent prunes nothing"
+  },
+  {
+   "id": "m10-reset-names-foreign",
+   "file": "src/server/peer/stream.ts",
+   "find": "const retired = known ? row.retired : [...row.retired, { logId: cursor.logId, keptSeq: 0 }];",
+   "replace": "const retired = row.retired;",
+   "why": "R09 contract: the reset retires the primary's logId"
+  },
+  {
+   "id": "m11-past-head-rotates",
+   "file": "src/server/peer/stream.ts",
+   "find": "if (cursor.seq >= row.tail && cursor.seq <= row.head) return { kind: \"follow\"",
+   "replace": "if (cursor.seq >= row.tail) return { kind: \"follow\"",
+   "why": "a cursor past the head retires the logId (never a silent gap)"
+  },
+  {
+   "id": "m12-sub-null-from-oldest",
+   "file": "src/server/peer/stream.ts",
+   "find": "if (cursor === null) return { kind: \"follow\", logId: row.logId, from: row.tail };",
+   "replace": "if (cursor === null) return { kind: \"follow\", logId: row.logId, from: row.head };",
+   "why": "sub(null) starts at the oldest kept entry"
+  },
+  {
+   "id": "m13-process-left-out",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (event.type === \"process\") return;",
+   "replace": "",
+   "why": "CS-19: process events (local pids) are left out"
+  },
+  {
+   "id": "m14-entry-fits",
+   "file": "src/server/peer/workers.ts",
+   "find": "this.write({ primaryId: ref.primaryId, item: { kind: \"peer.event\", body: fitBody({ key: ref.key, worker: ref.worker, run: ref.run, event }) } });",
+   "replace": "this.write({ primaryId: ref.primaryId, item: { kind: \"peer.event\", body: { key: ref.key, worker: ref.worker, run: ref.run, event } } });",
+   "why": "CS-10: the largest event is cut to fit one entry"
+  },
+  {
+   "id": "m15-session-token",
+   "file": "src/server/session/session.ts",
+   "find": "if (!grant.tokenCurrent()) { this.bye(\"token\"",
+   "replace": "if (false) { this.bye(\"token\"",
+   "why": "CS-12: a sub after peer.token changed is refused"
+  },
+  {
+   "id": "m16-cancel-unknown-kept",
+   "file": "src/server/peer/workers.ts",
+   "find": "tx.prepare(\"INSERT OR IGNORE INTO peer_cancels (key, at) VALUES (?, ?)\").run(cmd.key, now);",
+   "replace": "",
+   "why": "a cancel of a key not known yet is kept"
+  },
+  {
+   "id": "m17-cancel-serial",
+   "file": "src/server/peer/workers.ts",
+   "find": "cancel(cmd: CancelCommand): Promise<PeerCancelResult> {\n    return this.serial(cmd.key, async () => {",
+   "replace": "cancel(cmd: CancelCommand): Promise<PeerCancelResult> {\n    return (async (_: string, step: () => Promise<PeerCancelResult>) => step())(cmd.key, async () => {",
+   "why": "a cancel waits for the start of its key (cancel before the primary knew the worker)"
+  },
+  {
+   "id": "m18-note-taken",
+   "file": "src/server/peer/workers.ts",
+   "find": "note: (note) => this.noted(note),",
+   "replace": "note: () => false,",
+   "why": "app_notify_owner of a satellite worker becomes one peer.note (R10 left no onNote: the tool threw)"
+  }
+ ]
+}

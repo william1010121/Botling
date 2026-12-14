@@ -138,6 +138,9 @@ export class Botlingd {
       const workers = yield* lifetime.acquire("core", fromPromise(async () =>
         satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env, log })
       ), "satellite workers", (own) => own.close());
+      // R11: runs found under way at the last stop become `interrupted` (one `peer:` entry each, never run again) and
+      // the worker ledgers are opened again, before the sessions listen (no peer can ask yet).
+      yield* fromPromise(() => workers.open(() => attached.config()));
       attached.attachWorkers(workers);
     }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).

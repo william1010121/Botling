@@ -7,6 +7,7 @@ import { legacyReservationsMigration } from "./migrations/v17-legacy-reservation
 import { satellitesMigration } from "./migrations/v19-satellites";
 import { peerWorkersMigration } from "./migrations/v20-peer-workers";
 import { satellitePeerCursorsMigration } from "./migrations/v21-satellite-peer-cursors";
+import { peerStreamMigration } from "./migrations/v22-peer-stream";
 import type { Db } from "./sqlite";
 
 export interface Migration {
@@ -394,6 +395,7 @@ export const MIGRATIONS: readonly Migration[] = [
   satellitesMigration,
   peerWorkersMigration,
   satellitePeerCursorsMigration,
+  peerStreamMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
