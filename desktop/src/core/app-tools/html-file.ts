@@ -4,6 +4,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { defaultTreeAdapter, type DefaultTreeAdapterTypes } from "parse5";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT } from "../../contract/html-render";
 import { PREVIEW_TYPES } from "../../contract/preview-policy";
+import { protectedPath } from "./read";
 
 type Element = DefaultTreeAdapterTypes.Element;
 export type HtmlWorkspace = { project: string; artifacts: string; worktree?: string };
@@ -31,6 +32,7 @@ function locate(file: string, workspace: HtmlWorkspace) {
     const artifact = folder === project && below(project, artifacts) && below(artifacts, join(project, rel));
     if (folder !== working && !artifact) continue;
     const local = artifact ? relative(artifacts, join(project, rel)) : rel;
+    if (protectedPath(local)) continue;
     if (local.split(sep).some(part => part.startsWith("."))) continue;
     return join(canonical, rel);
   }
@@ -75,7 +77,7 @@ function localPath(base: string, from: string, ref: string) {
   if (!name || /^(?:[a-z][\w+.-]*:|[/\\])/i.test(name)) return null;
   const decoded = decodeURIComponent(name);
   const path = resolve(dirname(from), decoded);
-  if (isAbsolute(decoded) || decoded.includes("\\") || !below(base, path) ||
+  if (isAbsolute(decoded) || decoded.includes("\\") || !below(base, path) || protectedPath(relative(base, path)) ||
       relative(base, path).split(sep).some(part => part.startsWith("."))) throw unavailable();
   return path;
 }
@@ -114,7 +116,9 @@ export function htmlFile(file: string, workspace?: HtmlWorkspace) {
   }
   function css(text: string, from = path, depth = 0): string {
     // Ignore comments and quoted strings. Resolve each URL against the stylesheet that contains it.
-    const refs = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@import\s+([^\s;{}][^;{}]*)(?:;|(?=[{}]|$))|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]+))\s*\)/gi;
+    // Consume unfinished strings through EOF, even a dangling escape. Otherwise every escaped
+    // quote in malformed CSS restarts the scan of the remaining suffix on the core thread.
+    const refs = /\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*(?:"|\\?$)|'(?:\\.|[^'\\])*(?:'|\\?$)|@import\s+([^\s;{}][^;{}]*)(?:;|(?=[{}]|$))|url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]+))\s*\)/gis;
     return text.replace(refs, (match, imported, double, single, bare) => {
       if (imported) {
         const parts = /^(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^'")\s]+))\)?(.*)$/is.exec(imported);

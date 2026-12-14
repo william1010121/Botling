@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { constants, linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, linkSync, mkdirSync, readSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HtmlRenderRef, offlineDocument } from "../../src/contract/html-render";
@@ -21,6 +21,7 @@ vi.mock("node:fs", async original => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
+    readSync: vi.fn(fs.readSync),
     openSync(...args: Parameters<typeof fs.openSync>) {
       io.swap?.(args[0], args[1]);
       return fs.openSync(...args);
@@ -219,4 +220,94 @@ it("bounds repeated assets, CSS cycles and malformed UTF-8", async () => {
     await expect(tools.preview({ file })).rejects.toThrow(/unavailable/);
   }
   expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it("blocks hidden directories and protected names outside this bot's own artifacts without a worktree", async () => {
+  const project = folder(), tools = coordinator(project);
+  for (const dir of [".bot/sub-bots/other/artifacts", ".git", "credentials-backup"]) {
+    mkdirSync(join(project, dir), { recursive: true });
+    const file = join(project, dir, "x.html");
+    writeFileSync(file, "<p>private</p>");
+    await expect(tools.preview({ file })).rejects.toThrow(/unavailable/);
+  }
+  const file = join(project, "Credentials.html");
+  writeFileSync(file, "<p>private</p>");
+  await expect(tools.render({ file })).rejects.toThrow(/unavailable/);
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it("blocks hidden and protected asset names and directories even when the references resolve", async () => {
+  const root = folder(), tools = coordinator(root), file = join(root, "page.html");
+  for (const dir of [".bot", ".git", "credentials"]) mkdirSync(join(root, dir));
+  for (const [asset, markup] of [
+    [".bot/x.png", '<img src=".bot/x.png">'],
+    [".env.js", '<script src=".env.js"></script>'],
+    [".hidden.js", '<script src=".hidden.js"></script>'],
+    [".git/x.css", '<link rel="stylesheet" href=".git/x.css">'],
+    ["credentials/x.png", '<img src="credentials/x.png">'],
+    ["credentials.js", '<script src="credentials.js"></script>'],
+  ]) {
+    writeFileSync(join(root, asset), "x");
+    writeFileSync(file, markup);
+    await expect(tools.preview({ file })).rejects.toThrow(/unavailable/);
+  }
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it.each([
+  { size: CHAT_HTML_DOCUMENT_LIMIT + 1, copies: 1, allowed: 0 },
+  { size: 100 * 1024, copies: 4, allowed: 1 },
+])("stops before allocating or reading beyond the asset budget ($copies × $size bytes)", async ({ size, copies, allowed }) => {
+  const root = folder(), tools = coordinator(root), file = join(root, "page.html");
+  writeFileSync(file, '<img src="a.png">'.repeat(copies));
+  writeFileSync(join(root, "a.png"), Buffer.alloc(size));
+  const alloc = vi.spyOn(Buffer, "alloc");
+  try {
+    await expect(tools.preview({ file })).rejects.toThrow(/128 KiB/);
+    // The bounded reader reserves one extra byte for growth and reads through EOF.
+    expect(alloc.mock.calls.filter(([length]) => length === size + 1)).toHaveLength(allowed);
+    const buffers = vi.mocked(readSync).mock.calls.map(([, buffer]) => buffer).filter(buffer => buffer.byteLength === size + 1);
+    expect(new Set(buffers).size).toBe(allowed);
+  } finally { alloc.mockRestore(); }
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it("rejects a symlinked project root even if it points to an otherwise readable directory", async () => {
+  const link = join(folder(), "project"), real = folder();
+  symlinkSync(real, link);
+  writeFileSync(join(real, "page.html"), "<p>x</p>");
+  await expect(coordinator(link).preview({ file: join(link, "page.html") })).rejects.toThrow(/unavailable/);
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it("rechecks the parent after open even when a swapped directory link leads to the same inode", async () => {
+  const project = folder(), dir = join(project, "pages"), moved = join(folder(), "moved");
+  const file = join(dir, "page.html"), tools = coordinator(project);
+  mkdirSync(dir);
+  writeFileSync(file, "<p>x</p>");
+  let swapped = false;
+  io.swap = path => {
+    if (path !== file) return;
+    renameSync(dir, moved);
+    symlinkSync(moved, dir);
+    swapped = true;
+  };
+  await expect(tools.preview({ file })).rejects.toThrow(/unavailable/);
+  expect(swapped).toBe(true);
+  expect(captureHtmlPreview).not.toHaveBeenCalled();
+});
+
+it("scans an unterminated CSS string with repeated escaped quotes in bounded time", async () => {
+  const root = folder(), tools = coordinator(root), file = join(root, "page.html");
+  writeFileSync(file, '<link rel="stylesheet" href="a.css">');
+  for (const quote of ['"', "'"]) {
+    const css = (quote + "\\").repeat(55_000);
+    writeFileSync(join(root, "a.css"), css);
+    for (let run = 0; run < 10; run++) {
+      const start = performance.now();
+      await tools.preview({ file });
+      expect(performance.now() - start).toBeLessThan(1000);
+    }
+    expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toContain(css);
+  }
 });
