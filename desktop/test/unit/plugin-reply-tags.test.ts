@@ -410,25 +410,25 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
   });
 
   it("a command bots run, and the slot line that names it, come from a plugin shipped with the app only", async () => {
-    const report = { contributes: {
-      agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs: "skills/report/guide.md" }],
-      promptSlots: [{ id: "botling.report.page", slot: "reply.output", command: "botling.report.build", line: "RULE {{command}} {{docs}}" }, { id: "botling.report.note", slot: "actions.tags", line: "NOTE" }],
+    const pages = { contributes: {
+      agentCommands: [{ id: "acme.pages.make", script: "make-page.cjs", flag: "--make-page", docs: "skills/pages/guide.md" }],
+      promptSlots: [{ id: "acme.pages.page", slot: "reply.output", command: "acme.pages.make", line: "RULE {{command}} {{docs}}" }, { id: "acme.pages.note", slot: "actions.tags", line: "NOTE" }],
     } };
     const library = tempDir("plugin-command");
-    plugin(library, "botling.report", report);
+    plugin(library, "acme.pages", pages);
     const squatter = await setup(library);
     expect(squatter.plugins.agentCommands()).toEqual([]);
-    expect(squatter.plugins.promptSlots().map((entry) => entry.id)).toEqual(["botling.report.note"]);
+    expect(squatter.plugins.promptSlots().map((entry) => entry.id)).toEqual(["acme.pages.note"]);
     await squatter.plugins.shutdown();
 
     const shipped = tempDir("plugin-command-builtin");
-    plugin(shipped, "botling.report", report, join(shipped, "app-plugins"));
+    plugin(shipped, "acme.pages", pages, join(shipped, "app-plugins"));
     const builtIn = await setup(shipped, join(shipped, "app-plugins"));
-    const folder = join(shipped, "app-plugins", "botling.report");
-    expect(builtIn.plugins.agentCommands()).toEqual([{ plugin: "botling.report", id: "botling.report.build", folder, script: join(folder, "build-report.cjs"), flag: "--build-report", docs: join(folder, "skills/report/guide.md") }]);
-    expect(builtIn.plugins.promptSlots().map((entry) => [entry.id, entry.command])).toEqual([["botling.report.page", "botling.report.build"], ["botling.report.note", undefined]]);
+    const folder = join(shipped, "app-plugins", "acme.pages");
+    expect(builtIn.plugins.agentCommands()).toEqual([{ plugin: "acme.pages", id: "acme.pages.make", folder, script: join(folder, "make-page.cjs"), flag: "--make-page", docs: join(folder, "skills/pages/guide.md") }]);
+    expect(builtIn.plugins.promptSlots().map((entry) => [entry.id, entry.command])).toEqual([["acme.pages.page", "acme.pages.make"], ["acme.pages.note", undefined]]);
     // Turned off, the rule and the command go together.
-    builtIn.plugins.setEnabled("botling.report", false);
+    builtIn.plugins.setEnabled("acme.pages", false);
     expect(builtIn.plugins.agentCommands()).toEqual([]);
     expect(builtIn.plugins.promptSlots()).toEqual([]);
   });
@@ -447,7 +447,7 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
     expect(ofKind(read.contributions, "promptSlot")).toEqual([{ kind: "promptSlot", plugin: "botling.x", id: "botling.x.rule", slot: "reply.output", line: "x", roles: ["main", "manager", "bot"], command: "botling.x.run" }]);
     expect(read.problems).toEqual([
       'Agent command "botling.x.out": script and docs must be relative paths inside the plugin folder.',
-      'Agent command "botling.x.bad": flag "run" must look like --build-report.',
+      'Agent command "botling.x.bad": flag "run" must look like --make-page.',
       'Agent command "other.run" must start with "botling.x.".',
     ]);
   });

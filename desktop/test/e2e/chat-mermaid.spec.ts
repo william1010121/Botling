@@ -46,7 +46,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await browser?.close(); });
 
 async function openChat(page: Page, nativeDiagram = false): Promise<void> {
-  const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
+  const render = createChatDiagramRenderer(join(desktop, "out/chat-visual"));
   await page.exposeFunction("testRenderDiagram", (source: unknown) => nativeDiagram ? render(source) : null);
   await page.addInitScript(() => {
     const listeners = new Set<(packet: { message: unknown }) => void>();

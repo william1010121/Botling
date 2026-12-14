@@ -6,7 +6,7 @@
     "lines": 3
   },
   "texts": [],
-  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/lines.json",
+  "source": "plotly-examples/lines.json of the former report kit (removed 2026-12-15)",
   "note": "原生 kit JSON，原樣雙路 replay",
   "routes": [
     "report",

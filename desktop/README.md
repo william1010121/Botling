@@ -61,7 +61,7 @@ npm install
 | `npm run link-deps` | Link `node_modules` to the shared install in a new worktree (`scripts/link-deps.sh`). |
 | `npm run lint` / `lint:update` | Lint baseline check (`scripts/lint/check.mjs`) / update the baseline. |
 | `npm run release:check` / `test:release` | Release metadata check / its node tests (`docs/release-v3.md`). |
-| `npm run build:plugins` | Build the shipped plugins into `out/builtin-plugins/`. To hot-update Reports in a running app, turn on Developer mode and run `desktop/scripts/push-builtin-plugin.sh botling.report` from the checkout root. The next `--build-report` invocation uses the validated push, and the core refreshes the guide link under `<core data>/plugin-guides/botling.report`. Pass `--remove` to restore the shipped copy. |
+| `npm run build:plugins` | Build the shipped plugins into `out/builtin-plugins/`. To hot-update a built-in plugin in a running app, turn on Developer mode and run `desktop/scripts/push-builtin-plugin.sh <name>` (for example `botling.catchup`) from the checkout root; the core takes the validated push and refreshes an agent command's guide link under `<core data>/plugin-guides/<plugin>`. Pass `--remove` to restore the shipped copy. |
 | `npm run dist:mac` | Build out/, then electron-builder: `dist/mac-arm64/Botling 3.app`, `dist/Botling-3-<version>-mac-arm64.zip`, `.dmg` and `<channel>-mac.yml` (ad-hoc signed unless a Developer ID is given). `npm run dist:dir` builds only the unpacked app. macOS arm64 only. |
 | `npm run test:packaged` | Packaged smoke and delivery tests (after `npm run dist:mac`; `BOTLING_PACKAGED_APP=<…/Botling 3.app>` for another copy). |
 

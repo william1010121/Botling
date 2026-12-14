@@ -1,5 +1,5 @@
-import { renderMermaidDiagram } from "../../../builtin-plugins/botling.report/src/lib/mermaid";
-import { SKETCH_CSS } from "../../../builtin-plugins/botling.report/src/lib/sketch";
+import { renderMermaidDiagram } from "../../chat-visual/lib/mermaid";
+import { SKETCH_CSS } from "../../chat-visual/lib/sketch";
 
 let markerSequence = 0;
 

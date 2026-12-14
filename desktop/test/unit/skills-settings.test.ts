@@ -107,7 +107,7 @@ describe("what the page decides from a view", () => {
     expect(sharedOn({ source: "common", pending: "remove" })).toBe(false);
     expect(sharedOn({ source: "user" })).toBe(false);
     expect(sharedOn({ source: "user", pending: "add" })).toBe(true);
-    expect(canShare({ source: "plugin", where: "botling.report" })).toBe(false);
+    expect(canShare({ source: "plugin", where: "acme.pages" })).toBe(false);
     expect(canShare({ source: "folder", where: "special-skills" })).toBe(true);
     expect(canShare({ source: "user", where: "~/.codex/skills" })).toBe(false);
   });
@@ -129,7 +129,7 @@ const baseView = (over: Record<string, unknown> = {}) => ({
   skills: [
     { name: "ego-browser", source: "common", where: "common-skills", description: "Drive a browser", category: "browser" },
     { name: "colab-ops", source: "user", where: "~/.claude/skills", description: "Run notebooks", category: "cloud" },
-    { name: "botling-report", source: "plugin", where: "botling.report", description: "Reports", category: "writing" },
+    { name: "acme-pages", source: "plugin", where: "acme.pages", description: "Reports", category: "writing" },
   ],
   bots: [{ id: "A", name: "Alpha", folder: "/x/a", role: "bot", running: false, special: [] }, { id: "B", name: "Beta", folder: "/x/b", role: "bot", running: false, special: [] }],
   common: ["ego-browser"], pending: { add: [], remove: [], whenIdle: false }, running: [], max: 12, lastApplied: null, ...over,
@@ -154,7 +154,7 @@ describe("Settings → Skills page", () => {
       ...view.skills[0], name: "crazy-scientist-hillclimb",
       availableFrom: { claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"] },
     }, {
-      ...view.skills[2], availableFrom: { claude: ["botling.report"] },
+      ...view.skills[2], availableFrom: { claude: ["acme.pages"] },
     }];
     const m = await mount(SkillsSettings, { lang: "en", client: fakeClient(async () => ({ ...view, skills, codexChecked: true })) });
     try {
@@ -164,7 +164,7 @@ describe("Settings → Skills page", () => {
       expect(labels(rows[0]!)).toEqual([
         "Can use it · Shared in Botling", "Can use it · ~/.codex/skills", "Can use it · Shared in Botling",
       ]);
-      expect(labels(rows[1]!)).toEqual(["Can use it · Plugin · botling.report", "Cannot use it", "Cannot use it"]);
+      expect(labels(rows[1]!)).toEqual(["Can use it · Plugin · acme.pages", "Cannot use it", "Cannot use it"]);
       await click(button(m.el, words.lib.sharedList));
       expect(m.el.querySelector("table")).toBeNull();
       expect(toggle(m.el, words.sharedToggle("crazy-scientist-hillclimb"))?.checked).toBe(true);
@@ -192,7 +192,7 @@ describe("Settings → Skills page", () => {
       expect(headings).toEqual([words.categories.browser, words.categories.cloud, words.categories.writing]);
       expect(toggle(m.el, words.sharedToggle("ego-browser"))!.checked).toBe(true);
       expect(toggle(m.el, words.sharedToggle("colab-ops"))!.checked).toBe(false);
-      expect(toggle(m.el, words.sharedToggle("botling-report"))).toBeNull();
+      expect(toggle(m.el, words.sharedToggle("acme-pages"))).toBeNull();
       expect(m.el.textContent).toContain(words.pluginTag);
     } finally { await m.done(); }
   });
@@ -351,7 +351,7 @@ describe("a bot's Skills block", () => {
     try {
       expect(m.el.textContent).toContain("ego-browser"); // the shared one, said once
       expect(toggle(m.el, words.botToggle("ego-browser"))).toBeNull();
-      expect(toggle(m.el, words.botToggle("botling-report"))).toBeNull();
+      expect(toggle(m.el, words.botToggle("acme-pages"))).toBeNull();
       expect(toggle(m.el, words.botToggle("colab-ops"))!.checked).toBe(false);
       expect(m.el.textContent).toContain(words.botCount(0, 12));
       await click(toggle(m.el, words.botToggle("colab-ops")));

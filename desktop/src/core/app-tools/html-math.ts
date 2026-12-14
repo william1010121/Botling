@@ -1,5 +1,6 @@
 // TeX in html_render cards, with the chat's delimiters (src/main/markdown-math.ts): `$…$` and `\(…\)` inline,
-// `$$…$$` and `\[…\]` display, `\$` a plain dollar. Single dollars follow Pandoc's rule so prices are left alone.
+// `$$…$$` and `\[…\]` display, `\$` a plain dollar. Single dollars follow Pandoc's rule, made stricter in
+// closingDollar, so prices are left alone.
 // Only text nodes are read, never attributes, code, scripts, styles, SVG or existing MathML. KaTeX writes MathML
 // alone: Chromium draws it natively, so the offline card needs no KaTeX stylesheet or fonts within its 128 KiB.
 import katex from "katex";
@@ -12,13 +13,18 @@ type Piece = string | { tex: string; display: boolean };
 
 const verbatim = new Set(["script", "style", "code", "pre", "kbd", "samp", "textarea", "title", "svg", "math", "template", "noscript", "xmp"]);
 
-/** The index of the `$` that closes an inline formula opened at `open`, or -1 (the chat's rule). */
+/**
+ * The index of the `$` that closes an inline formula opened at `open`, or -1. The chat's rule, made stricter so a
+ * price before a formula stays text ("$5 到 $10。$x$"): a formula holds no unescaped `$`, so the first one decides,
+ * and the closing `$` is not followed by an ASCII letter or digit (Pandoc already refuses a digit).
+ */
 function closingDollar(src: string, open: number): number {
   const first = src[open + 1];
   if (first === undefined || /\s/.test(first)) return -1;
   for (let at = src.indexOf("$", open + 2); at !== -1; at = src.indexOf("$", at + 1)) {
     const before = src[at - 1], after = src[at + 1] ?? "";
-    if (before !== "\\" && !/\s/.test(before) && !/[0-9]/.test(after)) return at;
+    if (before === "\\") continue;
+    return !/\s/.test(before) && !/[0-9A-Za-z]/.test(after) ? at : -1;
   }
   return -1;
 }

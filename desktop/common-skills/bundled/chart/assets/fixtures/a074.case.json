@@ -15,7 +15,7 @@
     "隔日結案  350",
     "轉研發  130"
   ],
-  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/sankey.json",
+  "source": "plotly-examples/sankey.json of the former report kit (removed 2026-12-15)",
   "note": "原生 kit JSON，原樣雙路 replay",
   "routes": [
     "report",

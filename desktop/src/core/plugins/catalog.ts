@@ -24,9 +24,12 @@ export const OFFICIAL_INDEX_URL = `https://raw.githubusercontent.com/${OFFICIAL.
 /** These former shipped names may enter as ordinary library plugins from the official catalog. */
 const migratedNames = new Set([
   "botling.cards", "botling.catchup", "botling.whiteboard", "botling.usage", "botling.deps",
-  "botling.chat-extras", "botling.pin-area", "botling.report",
+  "botling.chat-extras", "botling.pin-area",
 ]);
 export const isMigratedName = (name: string): boolean => migratedNames.has(name);
+/** Former shipped plugins whose feature the app removed: a library copy of one is not loaded (its folder stays on disk). */
+const retiredNames = new Set(["botling.report"]);
+export const isRetiredName = (name: string): boolean => retiredNames.has(name);
 
 /** The settings.json key that points the catalog elsewhere, for testing. */
 export const INDEX_URL_SETTING = "pluginIndexURL";

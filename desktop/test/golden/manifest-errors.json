@@ -14005,1198 +14005,6 @@
       }
     ]
   },
-  "botling.report": {
-    "parsed": {
-      "install": {
-        "ok": true,
-        "manifest": {
-          "name": "botling.report",
-          "version": "1.0.0",
-          "displayName": "Reports",
-          "description": "Report pages for the bots: a skill (the free-form HTML report guide, shell and chart/diagram kit) and a command (Botling --build-report body.html page.html) that assembles and checks one, with the rule that tells every bot to use them.",
-          "license": "GPL-3.0-or-later",
-          "engines": {
-            "ccb": "^2.0.0"
-          },
-          "ccb": {
-            "contributes": {}
-          }
-        }
-      },
-      "manifest": {
-        "format": "ccb",
-        "name": "botling.report",
-        "version": "1.0.0",
-        "styles": [],
-        "activation": "startup",
-        "capabilities": [],
-        "contributions": [
-          {
-            "kind": "promptSlot",
-            "plugin": "botling.report",
-            "id": "botling.report.page",
-            "slot": "reply.output",
-            "line": "A report page is written as free-form HTML in Botling's shell: before writing one, load the report skill (botling.report); it reads {{docs}} for the rules, shell, and chart/diagram kit, runs {{command}} body.html {{artifacts:<english-name>.html}}, and fixes its warnings.",
-            "roles": [
-              "main",
-              "manager",
-              "bot"
-            ],
-            "skill": "botling.report:report",
-            "command": "botling.report.build"
-          },
-          {
-            "kind": "agentCommand",
-            "plugin": "botling.report",
-            "id": "botling.report.build",
-            "script": "build-report.cjs",
-            "flag": "--build-report",
-            "docs": "skills/report/guide.md"
-          },
-          {
-            "kind": "agent",
-            "plugin": "botling.report",
-            "claude": null,
-            "mcp": null,
-            "skills": [
-              {
-                "name": "report",
-                "dir": "skills/report"
-              }
-            ],
-            "agents": []
-          }
-        ],
-        "problems": [],
-        "warnings": [],
-        "displayName": "Reports",
-        "publisher": "Botling",
-        "engine": "^2.0.0"
-      },
-      "kernel": {
-        "fields": {
-          "kernel": 1,
-          "provides": {
-            "services": [],
-            "slots": []
-          },
-          "requires": {
-            "services": []
-          },
-          "uses": {
-            "services": []
-          }
-        },
-        "problems": []
-      }
-    },
-    "baseline": [
-      [],
-      [],
-      [],
-      []
-    ],
-    "cases": 108,
-    "errors": [
-      {
-        "path": [
-          "name"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: name has the wrong type"
-          ],
-          [
-            "name has the wrong type.",
-            "name is missing.",
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \":<skill folder>\"."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "name"
-        ],
-        "change": "null",
-        "errors": [
-          [
-            "package.json is malformed: missing name"
-          ],
-          [
-            "name is missing.",
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \":<skill folder>\"."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "name"
-        ],
-        "change": "removed",
-        "errors": [
-          [
-            "package.json is malformed: missing name"
-          ],
-          [
-            "name is missing.",
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \":<skill folder>\"."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "displayName"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: displayName has the wrong type"
-          ],
-          [
-            "displayName has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "version"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: version has the wrong type"
-          ],
-          [
-            "version has the wrong type.",
-            "version is missing."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "version"
-        ],
-        "change": "null",
-        "errors": [
-          [
-            "package.json is malformed: missing version"
-          ],
-          [
-            "version is missing."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "version"
-        ],
-        "change": "removed",
-        "errors": [
-          [
-            "package.json is malformed: missing version"
-          ],
-          [
-            "version is missing."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "description"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: description has the wrong type"
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "license"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: license has the wrong type"
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "publisher"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "publisher has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: engines has the wrong type"
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines"
-        ],
-        "change": "null",
-        "errors": [
-          [
-            "engines.ccb is missing (for example \"^2.0.0\")."
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines"
-        ],
-        "change": "removed",
-        "errors": [
-          [
-            "engines.ccb is missing (for example \"^2.0.0\")."
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines",
-          "ccb"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: engines.ccb has the wrong type"
-          ],
-          [
-            "engines.ccb has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines",
-          "ccb"
-        ],
-        "change": "null",
-        "errors": [
-          [
-            "package.json is malformed: engines.ccb has the wrong type"
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "engines",
-          "ccb"
-        ],
-        "change": "removed",
-        "errors": [
-          [
-            "engines.ccb is missing (for example \"^2.0.0\")."
-          ],
-          [],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: ccb has the wrong type"
-          ],
-          [
-            "ccb has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb"
-        ],
-        "change": "null",
-        "errors": [
-          [
-            "The ccb field is missing."
-          ],
-          [
-            "The botling field is missing."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb"
-        ],
-        "change": "removed",
-        "errors": [
-          [
-            "The ccb field is missing."
-          ],
-          [
-            "The botling field is missing."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "kernel"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.kernel must be 1."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "provides"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.provides has the wrong type.",
-            "ccb.provides has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "provides",
-          "services"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.provides.services has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "provides",
-          "slots"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.provides.slots has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "requires"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.requires has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "requires",
-          "services"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.requires.services has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "uses"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.uses has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "uses",
-          "services"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [],
-          [],
-          [
-            "ccb.uses.services has the wrong type."
-          ]
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [
-            "package.json is malformed: ccb.contributes has the wrong type"
-          ],
-          [
-            "contributes has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "skills"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \"botling.report:<skill folder>\".",
-            "contributes.skills has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "skills"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \"botling.report:<skill folder>\"."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "skills"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": skill \"botling.report:report\" must name a skill of this plugin as \"botling.report:<skill folder>\"."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "id"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type for id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "id"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "id"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "script"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type for script."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "script"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing script."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "script"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing script."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "flag"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type for flag."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "flag"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing flag."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "flag"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 is missing flag."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "agentCommands",
-          0,
-          "docs"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.agentCommands.0 has the wrong type for docs."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "id"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type for id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "id"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "id"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing id."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "slot"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type for slot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "slot"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing slot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "slot"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing slot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          0
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          0
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          1
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          1
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          2
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "roles",
-          2
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "Prompt slot \"botling.report.page\": roles must be a list of main, manager or bot."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "command"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type for command."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "skill"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type for skill."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "line"
-        ],
-        "change": "wrong type",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 has the wrong type for line."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "line"
-        ],
-        "change": "null",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing line."
-          ],
-          [],
-          []
-        ]
-      },
-      {
-        "path": [
-          "ccb",
-          "contributes",
-          "promptSlots",
-          0,
-          "line"
-        ],
-        "change": "removed",
-        "errors": [
-          [],
-          [
-            "contributes.promptSlots.0 is missing line."
-          ],
-          [],
-          []
-        ]
-      }
-    ]
-  },
   "botling.routines": {
     "parsed": {
       "install": {
@@ -17189,6 +15997,831 @@
           [],
           [
             "contributes.views.0 has the wrong type for toggle."
+          ],
+          [],
+          []
+        ]
+      }
+    ]
+  },
+  "botling.tickets": {
+    "parsed": {
+      "install": {
+        "ok": true,
+        "manifest": {
+          "name": "botling.tickets",
+          "version": "1.0.0",
+          "displayName": "研究工單",
+          "description": "Project research tickets, worker progress, and offline HTML reports.",
+          "license": "GPL-3.0-or-later",
+          "engines": {
+            "ccb": "^2.7.0"
+          },
+          "ccb": {
+            "permissions": [
+              "bots",
+              "files"
+            ],
+            "web": "dist/web.js",
+            "host": "dist/host.mjs",
+            "contributes": {}
+          }
+        }
+      },
+      "manifest": {
+        "format": "ccb",
+        "name": "botling.tickets",
+        "version": "1.0.0",
+        "styles": [],
+        "activation": "startup",
+        "capabilities": [
+          "bots",
+          "files"
+        ],
+        "contributions": [
+          {
+            "kind": "view",
+            "plugin": "botling.tickets",
+            "id": "botling.tickets.tab",
+            "title": "研究工單",
+            "icon": "list.bullet.rectangle",
+            "where": "mainTab",
+            "forRole": "project",
+            "chat": "float"
+          },
+          {
+            "kind": "agent",
+            "plugin": "botling.tickets",
+            "claude": null,
+            "mcp": null,
+            "skills": [
+              {
+                "name": "research-tickets",
+                "dir": "skills/research-tickets"
+              }
+            ],
+            "agents": []
+          }
+        ],
+        "problems": [],
+        "warnings": [],
+        "displayName": "研究工單",
+        "publisher": "Botling",
+        "engine": "^2.7.0",
+        "main": "dist/host.mjs",
+        "chat": "dist/web.js",
+        "ui": "dist/web.js"
+      },
+      "kernel": {
+        "fields": {
+          "kernel": 1,
+          "provides": {
+            "services": [],
+            "slots": []
+          },
+          "requires": {
+            "services": []
+          },
+          "uses": {
+            "services": []
+          }
+        },
+        "problems": []
+      }
+    },
+    "baseline": [
+      [],
+      [],
+      [],
+      []
+    ],
+    "cases": 75,
+    "errors": [
+      {
+        "path": [
+          "name"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: name has the wrong type"
+          ],
+          [
+            "name has the wrong type.",
+            "name is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "name"
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: missing name"
+          ],
+          [
+            "name is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "name"
+        ],
+        "change": "removed",
+        "errors": [
+          [
+            "package.json is malformed: missing name"
+          ],
+          [
+            "name is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "displayName"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: displayName has the wrong type"
+          ],
+          [
+            "displayName has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "version"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: version has the wrong type"
+          ],
+          [
+            "version has the wrong type.",
+            "version is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "version"
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: missing version"
+          ],
+          [
+            "version is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "version"
+        ],
+        "change": "removed",
+        "errors": [
+          [
+            "package.json is malformed: missing version"
+          ],
+          [
+            "version is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "description"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: description has the wrong type"
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "license"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: license has the wrong type"
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "publisher"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "publisher has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: engines has the wrong type"
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines"
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "engines.ccb is missing (for example \"^2.0.0\")."
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines"
+        ],
+        "change": "removed",
+        "errors": [
+          [
+            "engines.ccb is missing (for example \"^2.0.0\")."
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines",
+          "ccb"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: engines.ccb has the wrong type"
+          ],
+          [
+            "engines.ccb has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines",
+          "ccb"
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: engines.ccb has the wrong type"
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "engines",
+          "ccb"
+        ],
+        "change": "removed",
+        "errors": [
+          [
+            "engines.ccb is missing (for example \"^2.0.0\")."
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb has the wrong type"
+          ],
+          [
+            "ccb has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb"
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "The ccb field is missing."
+          ],
+          [
+            "The botling field is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb"
+        ],
+        "change": "removed",
+        "errors": [
+          [
+            "The ccb field is missing."
+          ],
+          [
+            "The botling field is missing."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "kernel"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [],
+          [],
+          [
+            "ccb.kernel must be 1."
+          ]
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          0
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.0 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          0
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.0 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          1
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.1 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          1
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.1 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "host"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.host has the wrong type"
+          ],
+          [
+            "ccb.host has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "web"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.web has the wrong type"
+          ],
+          [
+            "ccb.web has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.contributes has the wrong type"
+          ],
+          [
+            "contributes has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0
+        ],
+        "change": "null",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "id"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for id."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "id"
+        ],
+        "change": "null",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 is missing id."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "id"
+        ],
+        "change": "removed",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 is missing id."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "title"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for title."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "title"
+        ],
+        "change": "null",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 is missing title."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "title"
+        ],
+        "change": "removed",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 is missing title."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "icon"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for icon."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "where"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for where."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "where"
+        ],
+        "change": "null",
+        "errors": [
+          [],
+          [
+            "View \"botling.tickets.tab\": forRole is only for where \"mainTab\", \"rightPanel.section\" or \"composerBar\"."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "where"
+        ],
+        "change": "removed",
+        "errors": [
+          [],
+          [
+            "View \"botling.tickets.tab\": forRole is only for where \"mainTab\", \"rightPanel.section\" or \"composerBar\"."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "forRole"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for forRole."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "views",
+          0,
+          "chat"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.views.0 has the wrong type for chat."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "contributes",
+          "skills"
+        ],
+        "change": "wrong type",
+        "errors": [
+          [],
+          [
+            "contributes.skills has the wrong type."
           ],
           [],
           []

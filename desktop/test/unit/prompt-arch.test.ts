@@ -107,7 +107,7 @@ function makeMatrixCtx(opts: {
     },
     engine: opts.engine,
     claudeWorkers: opts.claudeWorkers,
-    slots: opts.slots ?? [{ id: "botling.report.page", slot: "reply.output", line: "Report page via {{command}} (docs {{docs}}).", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
+    slots: opts.slots ?? [{ id: "acme.pages.page", slot: "reply.output", line: "Report page via {{command}} (docs {{docs}}).", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     rules,
     maintainer: opts.kind === "maintainer" ? { checkCommand: "chk", shotCommand: "shot", siteToolsFolder: "/tmp/site-tools" } : null,
   };
@@ -340,7 +340,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                     instructionsFile: kind === "projectHead" && withHeads ? "/tmp/p-1/instr.md" : null,
                     plugin: kind === "subBot" ? "acme.coach" : undefined,
                     slots: [
-                      { id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } },
+                      { id: "acme.pages.page", slot: "reply.output", line: "Report line.", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } },
                       { id: "s.actions", slot: "actions.tags", line: "Actions slot.", roles: ["manager"] },
                       { id: "s.state", slot: "state.extra", line: "State slot.", roles: ["manager"] },
                     ],
@@ -364,13 +364,13 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     const codexCtx = makeMatrixCtx({
       kind: "ownBot", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false,
       instructions: "Own instructions.",
-      slots: [{ id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
+      slots: [{ id: "acme.pages.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
     collect(composeCodexWorker(codexCtx).manifest);
     const agyCtx = makeMatrixCtx({
       kind: "ownBot", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false,
       instructions: "Own instructions.",
-      slots: [{ id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
+      slots: [{ id: "acme.pages.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
     collect(composeAgyWorker(agyCtx).manifest);
 

@@ -686,7 +686,7 @@ Three kinds of mistakes, one category per evidence line:
   surface is listed in the token test of every surface that reads it.
 - Why: the compact chat CSS used `--hover`, which the chat page does not define (it reads `--chip`), and the card
   toolbar's figure bars waited for a `.hovered` class that only Board tiles, pins and floats set, so they never
-  appeared in the chat; `tokens.test` also did not know the three new chat spacing tokens; the report plugin's standalone `--diagram` SVG came out without the CSS and fonts that the report page normally supplies.
+  appeared in the chat; `tokens.test` also did not know the three new chat spacing tokens; the former report plugin's standalone diagram SVG (its `--diagram` command; the plugin was removed on 2026-12-15) came out without the CSS and fonts that the report page normally supplies.
 - Tags: ui, web, test
 - Status: promoted → CS-16 (days 5: 2026-11-21, 2026-11-22, 2026-12-06, 2026-12-10, 2026-12-12; seen after promotion on 2 days (2026-12-10, 2026-12-12); proposed again 2026-12-06 after the first proposal `c0fc68d8f` was reverted in `f6fa842bd` because its Check named only `<style>` and `@font-face`; independent Opus review passed 2026-12-06; the rule wording was widened on 2026-12-06 to cover a stylesheet a standalone file needs)
 - Evidence:

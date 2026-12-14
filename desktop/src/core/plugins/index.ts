@@ -31,7 +31,6 @@ import { ofKind, type Contribution } from "./contributions";
 import { PluginHostClient, DEFAULT_TIMING } from "./host-client";
 import { folderHash } from "./catalog";
 import { presentNameWarning, title, type JSONValue } from "./manifest";
-import { shipsCommand } from "./app-command";
 import { PluginRegistry, type HostSpec, type InstalledPlugin } from "./registry";
 import { SealedSecretStore } from "./secrets";
 import { WORKSPACE_EVENT, type WorkspaceChange } from "../workspace";
@@ -46,7 +45,7 @@ import { requested } from "./requests";
 import { PluginWorkers } from "../orchestration/plugin-workers";
 import { writeFileAtomic } from "../durable/atomic";
 import { isRegularFile, type BotInfo, type LineContentRef, type MessageDecoration, type PluginStatusItem, type PluginsOptions, type SnapshotFile } from "./types";
-import { materializeSnapshot, snapshotIntact, pruneSnapshots, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
+import { materializeSnapshot, pruneSnapshots, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
 import type { PluginEventName } from "./request-params";
 import { tabPartDeclarations, tabPartRevision } from "./tab-parts";
 import type { StartedBy } from "../worker-core/started-by";
@@ -103,17 +102,6 @@ export class Plugins {
     this.registry = new PluginRegistry(join(dataDir, "plugins"), join(dataDir, "plugins.json"), this.secrets, options.builtIns ?? null, options.builtIns ? join(dataDir, "builtin-overrides") : null, options.developerMode ?? (() => false));
     this.dataRoot = join(dataDir, "plugin-data");
     this.snapshotRoot = join(dataDir, "plugin-snapshots");
-    this.registry.reportSkillRoot = () => {
-      try {
-        // The server's live approval, the official install record, and the copy's own bytes must all name the same revision.
-        const revision = this.options.separateHosts ? this.options.approvedReportRevision?.() : null;
-        if (!revision || !this.registry.reportInstallMatches(revision)) return null;
-        const dir = hostEvents.reportSnapshot.call(this, this.snapshotRoot, revision);
-        if (!dir || !shipsCommand(dir, "botling.report.build", "--build-report")) return null;
-        const root = join(dir, "skills");
-        return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "guide.md")) ? root : null;
-      } catch { return null; }
-    };
     this.held = new PendingTags(join(dataDir, "plugin-pending-tags.json"));
     this.folders = new SessionFolders(join(dataDir, "plugin-session-folders.json"));
     this.briefings = new BriefingBook(join(dataDir, "plugin-dev-briefing.json"));
@@ -216,11 +204,6 @@ export class Plugins {
     client.onNotification = (method, params) => this.notified(method, params, owner);
     client.onRequest = (method, params) => this.requested(method, params, owner);
     // M5-18a: a restart after a crash runs only what may run now (a file the fingerprint does not cover may have changed).
-    if (owner === "botling.report") client.beforeLoad = () => {
-      const revision = this.options.approvedReportRevision?.();
-      if (!revision || this.hostMeta.get(owner)?.dir !== join(this.snapshotRoot, revision)
-        || !this.registry.reportInstallMatches(revision) || !snapshotIntact(join(this.snapshotRoot, revision), revision)) throw new Error("Report package unavailable.");
-    };
     if (options.mayRunServerPart) client.beforeRestart = () => this.sync();
     return client;
   }
@@ -387,13 +370,6 @@ export class Plugins {
       }
     }
     marks.lap("start or update hosts");
-    if (this.options.separateHosts) {
-      // The report package has no host spec above, so its copy (`reportSnapshot`) stays only while it is still the approved, official install.
-      try {
-        const report = this.options.approvedReportRevision?.();
-        if (report && this.registry.reportInstallMatches(report)) activeSnapshots.add(report);
-      } catch { /* not approved now: its copy goes */ }
-    }
     if (this.options.separateHosts || this.tabParts.size) pruneSnapshots(this.snapshotRoot, activeSnapshots);
     marks.lap("prune snapshots");
     for (const name of [...this.status.keys()]) if (!this.loaded(name)) this.status.delete(name);

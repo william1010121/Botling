@@ -2,8 +2,7 @@
 import type { Engine } from "../heads";
 import { agyWorkerRuntimeEnabled } from "../agent/agy-capabilities";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments } from "../orchestration/default-rules";
-import { DELEGATION_CAPS, delegationPolicy, REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
-import { slotEntries } from "./slot-lines";
+import { DELEGATION_CAPS, delegationPolicy, MAINTAINER_PROMPT_ID } from "./words";
 import type { ContextKind, DesktopLayer, PromptContext, PromptFlags, PromptInput } from "./types";
 
 /** The input with every default filled in. */
@@ -64,12 +63,8 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     appWorkers: workers,
     nativeSubagents: native,
     onRequest,
-    reportCommand: false,
     customRules,
     desktopMaintainer: dMaintainer,
   };
-  const ctx: PromptContext = { kind, engine, input, flags, desktop: d };
-  // botling.report's one line (slot reply.output, with its command resolved) is TOLD to this bot.
-  const told = d !== null && slotEntries(ctx, "reply.output").some((entry) => entry.id === REPORT_SECTION_ID && Boolean(entry.tool));
-  return told ? { ...ctx, flags: { ...ctx.flags, reportCommand: true } } : ctx;
+  return { kind, engine, input, flags, desktop: d };
 }

@@ -29,9 +29,10 @@ export function registerChatDiagramIpc(
   });
 }
 
-export function createChatDiagramRenderer(builtinPluginsDir: string) {
+/** `chatVisualDir`: the shipped chat-visual folder (build.mjs buildChatVisual; Resources/chat-visual when packaged). */
+export function createChatDiagramRenderer(chatVisualDir: string) {
   // Always the shipped bundle. The source can select neither executable code nor an asset path.
-  const entry = join(builtinPluginsDir, "botling.report", "build-report.cjs");
+  const entry = join(chatVisualDir, "chat-diagram.cjs");
   let active = 0;
   return async (source: unknown): Promise<ChatDiagram | null> => {
     if (!isDiagramSource(source) || active >= MAX_ACTIVE) return null;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { Reply, Review, Submission, Ticket } from "../../builtin-plugins/botling.tickets/src/store";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -132,21 +132,16 @@ it("keeps the report mounted through progress and topic edits and draws the app 
   } finally { dispose(); }
 });
 
-it("ships an offline answer-first report with local evidence disclosures and a final decision", () => {
-  const template = readFileSync(join(desktop, "out", "builtin-plugins", "botling.tickets", "skills", "research-tickets", "report.html"), "utf8");
-  expect(Buffer.byteLength(template)).toBeLessThanOrEqual(128 * 1024);
-  const doc = new DOMParser().parseFromString(reportFrame(template).srcdoc, "text/html");
-  expect(doc.querySelector("article")?.firstElementChild?.querySelector("h1")?.textContent).toContain("回答原題");
-  expect(doc.querySelector("style")?.textContent).toContain("prefers-color-scheme");
-  expect(doc.querySelectorAll("figure svg[role=img]").length).toBeGreaterThan(0);
-  expect(doc.querySelector(".matrix")).not.toBeNull();
-  for (const section of doc.querySelectorAll("section")) {
-    expect(section.querySelector("h2")).not.toBeNull();
-    expect(section.querySelector("figure, .result")).not.toBeNull();
-    expect(section.querySelector("details:not([open]) code")).not.toBeNull();
-  }
-  expect(doc.querySelector("article")?.lastElementChild?.querySelector("h2")?.textContent).toContain("決定");
-  expect(doc.querySelector("footer details:not([open]) summary")?.textContent).toBe("使用者原文");
+it("asks the worker for a free-form offline page, with no fixed template and no other plugin's report rules", () => {
+  const folder = join(desktop, "builtin-plugins", "botling.tickets", "skills", "research-tickets");
+  expect(readdirSync(folder)).toEqual(["SKILL.md"]);
+  const skill = readFileSync(join(folder, "SKILL.md"), "utf8");
+  expect(skill).toMatch(/Design it freely in your own style/);
+  // Only what the ticket tab needs: the size the store reads, the sandbox's offline rule, the section ids it marks.
+  expect(skill).toContain("128 KiB");
+  expect(skill).toMatch(/no `<script>`/);
+  expect(skill).toMatch(/stable `id`/);
+  expect(skill).not.toMatch(/template|botling\.report|build-report|<details>|caption/i);
 });
 
 function row(id: string, values: Partial<Ticket> = {}): Ticket {
@@ -817,9 +812,9 @@ function taggedHeadings(html: string, marks: { added: string[]; changed: string[
 }
 
 it("tags one heading per marked section, the same one the answer's chips are titled by", () => {
-  const template = readFileSync(join(desktop, "builtin-plugins", "botling.tickets", "skills", "research-tickets", "report.html"), "utf8");
-  // The template's sections hold an h2 and a nested <details><summary>: only the h2 is tagged and names the chip.
-  expect(template).toMatch(/<section id="s1">[\s\S]*?<summary>[\s\S]*?<\/section>/);
+  // Sections that hold an h2 and a nested <details><summary>: only the h2 is tagged and names the chip.
+  const template = ["s1", "s2", "s3"].map(id => `<section id="${id}"><h2>Title ${id}</h2><p>Claim</p>`
+    + `<details><summary>Evidence ${id}</summary><code>run.log</code></details></section>`).join("");
   expect(taggedHeadings(template, { added: ["s1"], changed: ["s2", "s3"] })).toEqual([["s1:h2"], ["s2:h2", "s3:h2"]]);
   const doc = new DOMParser().parseFromString(template, "text/html");
   const titles = sectionTitles(template);

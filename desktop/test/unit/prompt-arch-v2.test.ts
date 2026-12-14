@@ -21,7 +21,7 @@ import { Core } from "../../src/core/server";
 import { CoreSend } from "../../src/core/server/send";
 import { saveProjectRow } from "../../src/core/projects";
 import { MAIN_BOT_ID, MAINTAINER_ID } from "../../src/core/store/records";
-import { REPORT_SLOT } from "../report-section";
+import { COMMAND_SLOT } from "../command-slot";
 import type { Engine } from "../../src/core/heads";
 
 const agyRuntime = vi.hoisted(() => ({ enabled: true }));
@@ -30,7 +30,7 @@ afterEach(() => { agyRuntime.enabled = true; });
 
 const ORDER: SectionId[] = ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"];
 const kind = (name: string) => KINDS.find((entry) => entry.name === name)!;
-const REPORT: SlotEntry & { plugin: string } = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --build-report", docs: "/x/guide.md" } };
+const REPORT: SlotEntry & { plugin: string } = { plugin: "acme.pages", id: COMMAND_SLOT.id, slot: COMMAND_SLOT.slot, line: COMMAND_SLOT.line, roles: COMMAND_SLOT.roles, tool: { command: "'/Apps/Botling 3' --acme-pages", docs: "/x/guide.md" } };
 const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
   checkCommand: "'/Apps/Botling 3' --check-plugin",
   shotCommand: "'/Apps/Botling 3' --component-shot",
@@ -359,8 +359,8 @@ describe("what the sections say", () => {
     ]);
     const full = textOf("manager", { slots, folder: "/home/a/eeg" });
     const reply = section("reply", full);
-    expect(reply.trimEnd().endsWith("and fixes its warnings.") || reply.includes("--build-report")).toBe(true);
-    expect(reply.indexOf("When a message signals doubt")).toBeLessThan(reply.indexOf("--build-report"));
+    expect(reply.trimEnd().endsWith("and fixes its warnings.") || reply.includes("--acme-pages")).toBe(true);
+    expect(reply.indexOf("When a message signals doubt")).toBeLessThan(reply.indexOf("--acme-pages"));
     expect(section("state", full)).toContain("Acme state: the shelf is in '<artifacts folder>/acme/shelf'.");
     expect(section("actions", full)).toContain("- <acme>JSON</acme> shows an acme.");
     expect(section("actions", full)).toContain("- <whiteboard");
@@ -422,7 +422,7 @@ describe("M5 / B13: Main bot on v2", () => {
     expect(reply).toContain("<choices>");
     expect(reply).toContain('Routing/setup: 1 sentence ("Handed to X" / "Created X")');
     expect(reply).toContain("only when this reply carries the inbox line or tag");
-    expect(reply).toContain("--build-report");
+    expect(reply).toContain("--acme-pages");
     expect(full).not.toContain("<show");
     expect(full).not.toContain("inline-report-block");
     // v2.reply-main must never leak into project heads or Maintainer.
@@ -482,12 +482,12 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
   const full = textOf("maintainer", { folder: "/data/plugins", instructions: null, slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = full) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
-  it("never writes <card>, uses natural Markdown with <choices> and --build-report", () => {
+  it("never writes <card>, uses natural Markdown with <choices> and --acme-pages", () => {
     expect(full).not.toContain("<card");
     const reply = section("reply");
     expect(reply).toContain("Write naturally in Markdown");
     expect(reply).toContain("<choices>");
-    expect(reply).toContain("--build-report");
+    expect(reply).toContain("--acme-pages");
   });
 
   it("has Maintainer-accurate <role>, <invariants>, direct component-editor <work>, and moves build-first/shelf/visual-tool steps out of the system prompt", () => {
@@ -962,7 +962,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "Full permission", "In-turn steering of this head is unsupported", "app_routines", "app_note_*",
       "@Name", "<install>", "<sub-bot", "When your wake note lists sub bots",
       "Where Antigravity's own guidance differs from this text, this text applies", "Results stay local",
-      "peer handoff tags are unavailable", "--build-report",
+      "peer handoff tags are unavailable", "--acme-pages",
     ]) expect(text, `agy must have ${expected}`).toContain(expected);
 
     for (const forbidden of [

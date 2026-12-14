@@ -7,7 +7,6 @@ import { Core } from "../../src/core/server";
 import { writeSettings } from "../../src/core/settings";
 import { Layout } from "../../src/core/store/workspace";
 import { placeOverride } from "../../scripts/push-builtin-plugin.mjs";
-import { runBuildReportCommand } from "../../src/main-v3/report-cli";
 import { tempDir } from "../helpers";
 
 function core(settings: Record<string, unknown> | null) {
@@ -32,24 +31,24 @@ describe("the developer mode the core gives its plugins", () => {
   });
 });
 
-it("uses a valid pushed report command and its guide in a running core, then restores both when Developer mode turns off", async () => {
-  const appData = tempDir("pushed-report");
+it("uses a valid pushed agent command's guide and skills in a running core, then restores both when Developer mode turns off", async () => {
+  const appData = tempDir("pushed-command");
   const dir = join(appData, "server");
   const builtIns = join(appData, "shipped");
-  const docs = "skills/report/guide.md";
-  const writeReport = (root: string, message: string) => {
-    const folder = join(root, "botling.report");
-    mkdirSync(join(folder, "skills", "report"), { recursive: true });
+  const docs = "skills/pages/guide.md";
+  const writePlugin = (root: string, message: string) => {
+    const folder = join(root, "acme.pages");
+    mkdirSync(join(folder, "skills", "pages"), { recursive: true });
     writeFileSync(join(folder, "package.json"), JSON.stringify({
-      name: "botling.report", version: "1.0.0", engines: { ccb: "^2.0.0" },
-      ccb: { contributes: { skills: "skills", agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs }] } },
+      name: "acme.pages", version: "1.0.0", engines: { ccb: "^2.0.0" },
+      ccb: { contributes: { skills: "skills", agentCommands: [{ id: "acme.pages.make", script: "make-page.cjs", flag: "--make-page", docs }] } },
     }));
-    writeFileSync(join(folder, "build-report.cjs"), `exports.runCli = (_, io) => { io.stdout(${JSON.stringify(message)}); return 0; };`);
+    writeFileSync(join(folder, "make-page.cjs"), `// ${message}\n`);
     writeFileSync(join(folder, docs), message);
-    writeFileSync(join(folder, "skills", "report", "SKILL.md"), `---\nname: report\ndescription: ${message}\n---\n`);
+    writeFileSync(join(folder, "skills", "pages", "SKILL.md"), `---\nname: pages\ndescription: ${message}\n---\n`);
     return folder;
   };
-  writeReport(builtIns, "shipped");
+  writePlugin(builtIns, "shipped");
   mkdirSync(dir, { recursive: true });
   writeSettings(Layout.settings(dir), { developerMode: true });
   const made = new Core({
@@ -57,26 +56,17 @@ it("uses a valid pushed report command and its guide in a running core, then res
     plugins: { node: null, hostScript: "", sealer: null, builtIns },
   });
   const command = made.plugins.agentCommands()[0]!;
-  expect(made.skillPlace(command.plugin, join(builtIns, "botling.report", "skills"), false)).toBe(join(builtIns, "botling.report", "skills"));
-  expect(existsSync(join(dir, "plugin-guides", "botling.report"))).toBe(false);
+  expect(made.skillPlace(command.plugin, join(builtIns, "acme.pages", "skills"), false)).toBe(join(builtIns, "acme.pages", "skills"));
+  expect(existsSync(join(dir, "plugin-guides", "acme.pages"))).toBe(false);
   const guide = made.commandGuide(command);
-  const run = async (env: NodeJS.ProcessEnv = { BOTLING_APP_DATA_DIR: appData }) => {
-    let out = "";
-    expect(await runBuildReportCommand([], builtIns, env, { stdout: (s) => { out += s; }, stderr: () => {} })).toBe(0);
-    return out;
-  };
-  expect(await run()).toBe("shipped");
   expect(readFileSync(guide, "utf8")).toBe("shipped");
-  placeOverride({ built: writeReport(join(appData, "rebuilt"), "pushed"), name: "botling.report", root: join(dir, "builtin-overrides") });
-  expect(await run()).toBe("pushed");
-  expect(await run({ BOTLING_SERVER_DATA_DIR: dir, BOTLING_APP_DATA_DIR: join(appData, "other") })).toBe("pushed");
+  placeOverride({ built: writePlugin(join(appData, "rebuilt"), "pushed"), name: "acme.pages", root: join(dir, "builtin-overrides") });
   made.scanComponents();
   expect(readFileSync(guide, "utf8")).toBe("pushed");
-  const skillRoot = join(dir, "plugin-guides", "botling.report", "skills");
+  const skillRoot = join(dir, "plugin-guides", "acme.pages", "skills");
   expect(made.agentWiring().skillRoots).toContain(skillRoot);
-  expect(readFileSync(join(skillRoot, "report", "SKILL.md"), "utf8")).toContain("description: pushed");
+  expect(readFileSync(join(skillRoot, "pages", "SKILL.md"), "utf8")).toContain("description: pushed");
 
   made.changeSetting({ key: "developerMode", value: false });
-  expect(await run()).toBe("shipped");
   expect(readFileSync(guide, "utf8")).toBe("shipped");
 });

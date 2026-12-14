@@ -99,15 +99,14 @@ describe("the shell hash covers the assets the renderer ships", () => {
     expect(verdict).toEqual({ kind: "plugin-only", problems: [] });
   });
 
-  it("hashes shared chart code and excludes plugin-only report code from the same bundle inputs", () => {
+  it("hashes the app's chat-visual code and excludes plugin code from the same bundle inputs", () => {
     const { repo, commit } = makeRepo();
-    const reportLib = "desktop/builtin-plugins/botling.report/src/lib";
-    const sharedChart = `${reportLib}/chart-svg.ts`;
-    const pluginOnly = `${reportLib}/mermaid.ts`;
+    const sharedChart = "desktop/src/chat-visual/lib/chart-svg.ts";
+    const pluginOnly = "desktop/builtin-plugins/botling.board/src/diagram.ts";
     const base = commit({
       "desktop/src/renderer/chat-frame/entry.ts": [
-        'export { chart } from "../../../builtin-plugins/botling.report/src/lib/chart-svg";',
-        'export { diagram } from "../../../builtin-plugins/botling.report/src/lib/mermaid";',
+        'export { chart } from "../../chat-visual/lib/chart-svg";',
+        'export { diagram } from "../../../builtin-plugins/botling.board/src/diagram";',
       ].join("\n"),
       [sharedChart]: "export const chart = 1;\n",
       [pluginOnly]: "export const diagram = 1;\n",
@@ -186,7 +185,7 @@ describe("the asset list and what build-renderer.mjs copies stay equal", () => {
     for (const path of assets) expect(inputs, path).toContain(path);
     expect(inputs).toContain("desktop/src/renderer/main.tsx");
     expect(inputs).toContain("desktop/src/renderer/chat-frame/entry.ts");
-    expect(inputs).toContain("desktop/builtin-plugins/botling.report/assets/plotly.min.js.br");
+    expect(inputs).toContain("desktop/assets/chat-visual/plotly.min.js.br");
     expect(inputs.filter((path) => path.includes("node_modules") || isPluginSourcePath(path))).toEqual([]);
   }, 120_000);
 });

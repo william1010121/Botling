@@ -49,4 +49,4 @@ description: Select and produce Botling charts for chat or reports, including st
 
 ## 配方索引
 
-使用者點名圖種，或需要不常見的圖法時，才查[配方索引](references/index.md)。只讀用得上的配方和樣本。報告可依配方用 `data-plotly` 或 `data-diagram` 建置，分別驗原版及放大後的文字。
+使用者點名圖種，或需要不常見的圖法時，才查[配方索引](references/index.md)。只讀用得上的配方和樣本。報告頁是手寫的單一離線 HTML，依配方把圖畫進頁內，分別驗原版及放大後的文字。

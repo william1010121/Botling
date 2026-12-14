@@ -6,21 +6,21 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../helpers";
 import { CoreSend } from "../../src/core/server/send";
-import { HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE } from "../../src/core/prompts";
+import { HAND_WRITTEN_PAGE } from "../../src/core/prompts";
 import { makeHeads } from "../../src/core/heads";
 import { Layout } from "../../src/core/store/workspace";
 
-import { REPORT_SLOT as REPORT_ENTRY } from "../report-section";
+import { COMMAND_SLOT as REPORT_ENTRY } from "../command-slot";
 
 const WHITEBOARD_ENTRY = {
   id: "botling.whiteboard.picture", slot: "actions.tags", roles: ["manager", "bot"],
   engines: ["claude", "codex"], requires: ["components"], line: "Use the whiteboard skill for a picture.",
 };
 const slotEntries = [
-  { kind: "promptSlot", plugin: "botling.report", ...REPORT_ENTRY },
+  { kind: "promptSlot", plugin: "acme.pages", ...REPORT_ENTRY },
   { kind: "promptSlot", plugin: "botling.whiteboard", ...WHITEBOARD_ENTRY },
 ];
-const commands = [{ plugin: "botling.report", id: REPORT_ENTRY.command, folder: "/plugins/botling.report", script: "/plugins/botling.report/build-report.cjs", flag: "--build-report", docs: "/plugins/botling.report/skills/report/guide.md" }];
+const commands = [{ plugin: "acme.pages", id: REPORT_ENTRY.command, folder: "/plugins/acme.pages", script: "/plugins/acme.pages/pages.cjs", flag: "--acme-pages", docs: "/plugins/acme.pages/guide.md" }];
 
 const profile = { id: "mgr", name: "P", role: "manager" as const, avatar: "", folder: "/tmp/p", memoryPath: ".bot/memory.md", storeDir: "/tmp/p/.bot", tools: [], job: null, problem: null, instructions: null };
 
@@ -49,24 +49,24 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     for (const engine of ["claude", "codex"] as const) expect(lines(core.prompts(profile as never, engine).system), engine).toContain(`- ${WHITEBOARD_ENTRY.line}`);
     expect(core.prompts(profile as never, "agy").system).not.toContain(WHITEBOARD_ENTRY.line);
   });
-  it("an entry with neither keeps neither (the report line is for every engine)", () => {
+  it("an entry with neither keeps neither (the command line is for every engine)", () => {
     const given = send(() => "report-cmd").promptSlots().find((entry: { id: string }) => entry.id === REPORT_ENTRY.id)!;
     expect(given).not.toHaveProperty("engines");
     expect(given).not.toHaveProperty("requires");
-    expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/guide.md" });
-    for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd body.html");
-    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).toContain("A report page is written as free-form HTML in Botling's shell");
+    expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/acme.pages/guide.md" });
+    for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd page.json");
+    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).toContain("An Acme page is drawn with the pages skill (acme.pages)");
     expect(send(() => "report-cmd").prompts(profile as never, "claude").system).not.toContain("ReportSpec");
   });
-  it("an entry whose command cannot be resolved is dropped whole: no line, no literal placeholder, no report slot", () => {
+  it("an entry whose command cannot be resolved is dropped whole: no line, no literal placeholder, no command slot", () => {
     for (const [name, core] of [["the command runs to nothing", send(() => null)], ["the plugin lists no such command", send(() => "report-cmd", [])]] as const) {
       expect(core.promptSlots().map((entry: { id: string }) => entry.id), name).not.toContain(REPORT_ENTRY.id);
-      expect(core.prompts(profile as never, "claude").system, name).not.toContain("A report page is written as free-form HTML in Botling's shell");
+      expect(core.prompts(profile as never, "claude").system, name).not.toContain("An Acme page is drawn with the pages skill (acme.pages)");
       for (const engine of ["claude", "codex", "agy"] as const) {
         const system = core.prompts(profile as never, engine).system;
         expect(system, `${name} ${engine}`).not.toContain("{{command}}");
         expect(system, `${name} ${engine}`).not.toContain("{{docs}}");
-        expect(system, `${name} ${engine}`).not.toContain("load the report skill (botling.report)");
+        expect(system, `${name} ${engine}`).not.toContain("the pages skill (acme.pages)");
       }
     }
   });

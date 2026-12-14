@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 import { messageElement } from "../../../Web/src/messages";
 import { message } from "../../../Web/test/helpers/plugin-host";
 import { parsePlot, plotImage, prepareChartImage } from "../../../Web/src/plotly-chart";
-import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime.mjs";
+import { PLOTLY_RENDER_SOURCE } from "../../src/chat-visual/lib/plotly-runtime.mjs";
 import { desktop } from "../helpers";
 
 const labels = [
@@ -56,7 +56,7 @@ async function exportChart(
         },
       });
     }
-    const plotly = brotliDecompressSync(readFileSync(join(desktop, "builtin-plugins/botling.report/assets/plotly.min.js.br")));
+    const plotly = brotliDecompressSync(readFileSync(join(desktop, "assets/chat-visual/plotly.min.js.br")));
     window.eval(plotly.toString("utf8") + "\n;" + PLOTLY_RENDER_SOURCE);
     const image: unknown = await window.eval(`renderPlotlySvg(${JSON.stringify(JSON.stringify(figure))})`);
     const cleaned = prepareChartImage(image);

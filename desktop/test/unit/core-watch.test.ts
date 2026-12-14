@@ -25,7 +25,7 @@ describe("the core watches instead of polling", () => {
   it.each(Array.from({ length: 10 }, (_, i) => i + 1))("a first push and a second push reach the running core without the scan clock (%i)", async () => {
     const dataDir = tempDir("core-watch-overrides");
     const builtIns = tempDir("core-watch-shipped");
-    const name = "botling.report";
+    const name = "botling.catchup";
     const overrides = join(dataDir, "builtin-overrides");
     const plugin = (root: string, version: string) => {
       const dir = join(root, name);

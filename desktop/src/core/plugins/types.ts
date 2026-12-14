@@ -183,7 +183,6 @@ export interface PluginsOptions {
   onPid?: (pid: number, alive: boolean) => void;
   /** Botling 3 (M5-18a): whether a plugin's program part may start at its current code hash (absent: always allowed). */
   mayRunServerPart?: (name: string, codeHash: string) => boolean;
-  approvedReportRevision?: () => string | null;
   whiteboardApproval?: () => { codeHash: string; logId: string; rowRev: number } | null;
   /** Botling 3 (M5-18b): run each non-built-in plugin's program part in its own host process (2.x: shared host). */
   separateHosts?: boolean;

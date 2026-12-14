@@ -162,18 +162,18 @@ describe("listSkills", () => {
     skill(w.user, "ego-browser", "Same name, another copy");
     skill(w.agents, "paper-notes", "Read research papers");
     skill(w.special, "my-own", "Mine");
-    skill(join(w.dir, "plugin-skills"), "botling-report", "Make a report");
+    skill(join(w.dir, "plugin-skills"), "acme-pages", "Make a report");
     mkdirSync(join(w.user, "no-skill-md"), { recursive: true });
-    const list = listSkills({ dataDir: w.data, env: w.env, home: w.home, pluginRoots: [{ plugin: "botling.report", root: join(w.dir, "plugin-skills") }], pending: { add: ["colab-ops"], remove: ["ego-browser"], whenIdle: false } });
+    const list = listSkills({ dataDir: w.data, env: w.env, home: w.home, pluginRoots: [{ plugin: "acme.pages", root: join(w.dir, "plugin-skills") }], pending: { add: ["colab-ops"], remove: ["ego-browser"], whenIdle: false } });
     const by = Object.fromEntries(list.map((entry) => [entry.name, entry]));
-    expect(Object.keys(by).sort()).toEqual(["botling-report", "colab-ops", "ego-browser", "my-own", "paper-notes"]);
+    expect(Object.keys(by).sort()).toEqual(["acme-pages", "colab-ops", "ego-browser", "my-own", "paper-notes"]);
     expect(list.filter((entry) => entry.name === "ego-browser")).toHaveLength(1);
     expect(by["ego-browser"]).toMatchObject({ source: "common", where: "common-skills", category: "browser", pending: "remove" });
     expect(by["colab-ops"]).toMatchObject({ source: "user", where: "~/.claude/skills", category: "cloud", pending: "add", description: "Run notebooks on cloud Colab" });
     expect(by["paper-notes"]).toMatchObject({ source: "user", where: "~/.agents/skills", category: "research" });
     expect(by["my-own"]).toMatchObject({ source: "folder", where: "special-skills" });
-    expect(by["botling-report"]).toMatchObject({ source: "plugin", where: "botling.report" });
-    expect(by["botling-report"]!.pending).toBeUndefined();
+    expect(by["acme-pages"]).toMatchObject({ source: "plugin", where: "acme.pages" });
+    expect(by["acme-pages"]!.pending).toBeUndefined();
     expect(list[0]!.source).toBe("common");
   });
   it("mirrors legacy Claude plugin mounts, Codex personal precedence, and first AGY copy", async () => {
@@ -730,11 +730,11 @@ describe("SkillsService", () => {
 
   it("a plugin's skill is listed but cannot be made shared or given to one bot", () => {
     const w = world();
-    skill(join(w.dir, "plug"), "botling-report");
-    const { svc } = service(w, [row("A")], [{ plugin: "botling.report", root: join(w.dir, "plug") }]);
-    expect(svc.view().skills.map((entry) => [entry.name, entry.source])).toEqual([["botling-report", "plugin"]]);
-    expect(() => svc.common("botling-report", "add")).toThrow(ContractError);
-    expect(() => svc.setBot("A", "botling-report", true)).toThrow(ContractError);
+    skill(join(w.dir, "plug"), "acme-pages");
+    const { svc } = service(w, [row("A")], [{ plugin: "acme.pages", root: join(w.dir, "plug") }]);
+    expect(svc.view().skills.map((entry) => [entry.name, entry.source])).toEqual([["acme-pages", "plugin"]]);
+    expect(() => svc.common("acme-pages", "add")).toThrow(ContractError);
+    expect(() => svc.setBot("A", "acme-pages", true)).toThrow(ContractError);
   });
 });
 
@@ -787,7 +787,7 @@ describe("CoreSkills (the core's wiring)", () => {
   it("hands the service the bots with what running means (a partner head's turn, a subagent), the plugins' skill folders, and tells every bot to look at its stamp", () => {
     const w = world();
     skill(w.user, "s1");
-    skill(join(w.dir, "plug"), "botling-report");
+    skill(join(w.dir, "plug"), "acme-pages");
     const reloads: string[] = [];
     const bot = (id: string, members: { working: boolean; subagents: { running: unknown[] } }[], parent: string | null = null) => {
       const self = { profile: { id, name: `Bot ${id}`, folder: `/nowhere/${id}`, parent, role: "bot" }, members, working: members[0]!.working, subagents: members[0]!.subagents, reloadPlugins: () => reloads.push(id) };
@@ -800,7 +800,7 @@ describe("CoreSkills (the core's wiring)", () => {
       ["C", bot("C", [{ working: false, subagents: { running: [{}] } }])], // a subagent, no turn
       ["S", bot("S", [quiet], "A")],
     ]);
-    const host = { options: { dataDir: w.data }, bots, skillPlace: (_plugin: string, root: string) => root, plugins: { registry: { skillRoots: () => [{ plugin: "botling.report", root: join(w.dir, "plug"), extra: 1 }] } }, log: () => {} };
+    const host = { options: { dataDir: w.data }, bots, skillPlace: (_plugin: string, root: string) => root, plugins: { registry: { skillRoots: () => [{ plugin: "acme.pages", root: join(w.dir, "plug"), extra: 1 }] } }, log: () => {} };
     const saved = { home: process.env.HOME, claude: process.env.CLAUDE_CONFIG_DIR };
     process.env.HOME = w.home; process.env.CLAUDE_CONFIG_DIR = w.env.CLAUDE_CONFIG_DIR;
     try {
@@ -808,7 +808,7 @@ describe("CoreSkills (the core's wiring)", () => {
       const view = svc.view();
       expect(view.running.map((one) => one.id)).toEqual(["B", "C"]);
       expect(view.bots.map((one) => one.id)).toEqual(["A", "B", "C"]); // a sub bot is in its parent's row
-      expect(view.skills.find((one) => one.name === "botling-report")).toMatchObject({ source: "plugin", where: "botling.report" });
+      expect(view.skills.find((one) => one.name === "acme-pages")).toMatchObject({ source: "plugin", where: "acme.pages" });
       svc.setBot("A", "s1", true);
       expect(reloads.sort()).toEqual(["A", "B", "C", "S"]);
     } finally {

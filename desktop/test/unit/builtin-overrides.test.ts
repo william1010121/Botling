@@ -722,18 +722,18 @@ describe("when a push counts as older than the build (the shipped folder's time 
 describe("push-builtin-plugin and a plugin with agent commands", () => {
   it("says when the pushed app commands take effect", async () => {
     const desktop = tempDir("push-agent-desktop");
-    plugin(join(desktop, "builtin-plugins"), "botling.report", "1.0.0", "src");
+    plugin(join(desktop, "builtin-plugins"), "acme.pages", "1.0.0", "src");
     const dataDir = tempDir("push-agent-data");
     const lines: string[] = [];
     const build = async (name: string) => {
       const folder = plugin(tempDir("push-agent-built"), name, "1.0.0", "b");
-      writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js", contributes: { agentCommands: [{ flag: "--build-report", script: "dist/web.js" }] } } }));
+      writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js", contributes: { agentCommands: [{ flag: "--make-page", script: "dist/web.js" }] } } }));
       return folder;
     };
-    await pushBuiltinPlugin({ name: "botling.report", desktopDir: desktop, dataDir, build, check: () => [], log: (line) => lines.push(line) });
+    await pushBuiltinPlugin({ name: "acme.pages", desktopDir: desktop, dataDir, build, check: () => [], log: (line) => lines.push(line) });
     expect(lines.some((line) => line.includes("agent commands") && line.includes("Developer mode") && line.includes("next invocation"))).toBe(true);
     const quiet: string[] = [];
-    await pushBuiltinPlugin({ name: "botling.report", desktopDir: desktop, dataDir, build: async (name) => plugin(tempDir("push-agent-plain"), name, "1.0.0", "p"), check: () => [], log: (line) => quiet.push(line) });
+    await pushBuiltinPlugin({ name: "acme.pages", desktopDir: desktop, dataDir, build: async (name) => plugin(tempDir("push-agent-plain"), name, "1.0.0", "p"), check: () => [], log: (line) => quiet.push(line) });
     expect(quiet.some((line) => line.includes("agent commands"))).toBe(false);
   });
 });

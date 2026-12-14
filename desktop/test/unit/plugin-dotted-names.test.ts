@@ -169,4 +169,21 @@ describe("a plugin already installed with a dotted name", () => {
       expect(checkPluginIssues(join(shipped, name), "builtIn").some((i) => i.code === "NAME_DOTTED" || i.code === "NAME_RESERVED"), name).toBe(false);
     }
   });
+
+  it("does not load a library copy of a plugin Botling removed (botling.report), says why, and leaves its folder on disk", () => {
+    const dir = tempDir("retired");
+    const library = join(dir, "plugins");
+    const retired = plugin(library, "botling.report");
+    plugin(library, "botling.evil");
+    const registry = new PluginRegistry(library, join(dir, "plugins.json"), new MemorySecretStore());
+    expect(registry.plugin("botling.report")).toBeUndefined();
+    expect(registry.problems["botling.report"]).toEqual(["botling.report was removed from Botling; this library copy is not loaded."]);
+    expect(registry.plugin("botling.evil")?.builtIn).toBe(false);
+    expect(existsSync(join(retired, "package.json"))).toBe(true);
+    // The folder name is not what decides: a renamed folder that claims the retired name is not loaded either.
+    plugin(library, "botling.report", { folder: "report-copy" });
+    registry.rescan(true);
+    expect(registry.plugins.some((p) => p.manifest.name === "botling.report")).toBe(false);
+    expect(registry.problems["report-copy"]).toEqual(["botling.report was removed from Botling; this library copy is not loaded."]);
+  });
 });

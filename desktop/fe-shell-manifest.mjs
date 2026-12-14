@@ -36,16 +36,11 @@ export const PAGE_ASSETS = [
 ];
 /** The code that makes the renderer output, beside its assets: a change to how files are copied or listed changes what ships. */
 export const PLOTLY_FRAME = "Web/src/plotly-frame.js";
-export const PLOTLY_ASSET = "desktop/builtin-plugins/botling.report/assets/plotly.min.js.br";
-const PLOTLY_RUNTIME = "desktop/builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
+export const PLOTLY_ASSET = "desktop/assets/chat-visual/plotly.min.js.br";
+const PLOTLY_RUNTIME = "desktop/src/chat-visual/lib/plotly-runtime.mts";
 export const HISTORY_DIR = "desktop/builtin-plugins/botling.cards/history";
 export const HISTORY_NAMES = ["inline-chart", "inline-report-block"];
 const HISTORY_TEMPLATES = HISTORY_NAMES.map((name) => `${HISTORY_DIR}/${name}.html`);
-const SHARED_CHART_INPUTS = [
-  PLOTLY_ASSET, PLOTLY_RUNTIME, ...HISTORY_TEMPLATES,
-  "desktop/builtin-plugins/botling.report/src/lib/plotly-figure.ts",
-  "desktop/builtin-plugins/botling.report/src/lib/chart-svg.ts",
-];
 
 export const PAGE_BUILD_FILES = ["desktop/build-renderer.mjs", "desktop/fe-build-manifest.mjs", "desktop/fe-shell-manifest.mjs", "desktop/fe-manifest-define.mjs"];
 /** Where `MIN_FE_VERSION` is looked for (by name). */
@@ -58,8 +53,8 @@ const inside = (path, roots) => roots.some((root) => path === root || path.start
 const NOT_CODE_DIR = /(?:^|\/)(?:node_modules|dist|test|tests|__tests__|fixtures)\//;
 const NOT_CODE_FILE = /(?:\.(?:test|spec)\.[a-z]+|\.md|\.DS_Store|dist\.inputs\.json)$/;
 
-// The report's Plotly files are also chat shell inputs and are versioned with that shell.
-export const isPluginSourcePath = (path) => inside(path, PLUGIN_SOURCE_ROOTS) && !SHARED_CHART_INPUTS.includes(path);
+// The cards plugin's history templates are also chat shell inputs and are versioned with that shell.
+export const isPluginSourcePath = (path) => inside(path, PLUGIN_SOURCE_ROOTS) && !HISTORY_TEMPLATES.includes(path);
 /** A test, a doc or a note: changes that cannot make a plugin-only commit into a shell commit. */
 export const isNeutralPath = (path) => NOT_CODE_DIR.test(path) || NOT_CODE_FILE.test(path) || /^(?:docs|\.bot)\//.test(path);
 

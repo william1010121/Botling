@@ -180,7 +180,9 @@ if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
 let mainWindow: BrowserWindow | null = null;
 const openingWindows = new WeakMap<BrowserWindow, Promise<boolean>>();
 const appContents = new Set<number>();
-registerChatDiagramIpc(ipcMain, appContents, `${APP_ORIGIN}/index.html`, createChatDiagramRenderer(builtinPluginsDir));
+// The chat diagram worker and its fonts, beside app.asar like the built-in plugins (electron-builder.config.cjs).
+const chatVisualDir = app.isPackaged ? join(process.resourcesPath, "chat-visual") : join(root, "out", "chat-visual");
+registerChatDiagramIpc(ipcMain, appContents, `${APP_ORIGIN}/index.html`, createChatDiagramRenderer(chatVisualDir));
 
 // The application menu's accelerators follow Settings > Shortcuts; rebuilt whenever they change.
 let shortcutOverrides: unknown = {};
@@ -351,7 +353,7 @@ function coreEnvironment(): Record<string, string> {
     : (shotCommandText ??= shotCommand([process.execPath, ...(app.isPackaged ? [] : [root])], shotWrapperDirs({ dataDir, home: process.env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() })));
   // And its plugin check (1.x: "'<botling>' --check-plugin"); a packaged build cannot run Electron as Node.
   env.BOTLING_CHECK_COMMAND ??= `${self} --check-plugin`;
-  // The app itself, for the commands shipped plugins give the bots (botling.report: `--build-report`; its guide is in the plugin, outside app.asar).
+  // The app itself, for the commands shipped plugins give the bots (`agentCommands`; a guide stays in its plugin, outside app.asar).
   env.BOTLING_APP_COMMAND ??= self;
   // The plugins shipped with the app (step M11), outside app.asar so bots can read them too.
   env.BOTLING_BUILTIN_PLUGINS ??= app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");

@@ -80,7 +80,6 @@ export class CorePluginWorld {
       onPid: (pid, alive) => (alive ? this.host.ledger.record(pid) : this.host.ledger.forget(pid)),
       ...(options.mayRunServerPart ? { mayRunServerPart: options.mayRunServerPart } : {}),
       whiteboardApproval: options.whiteboardApproval,
-      ...(options.approvedReportRevision ? { approvedReportRevision: options.approvedReportRevision } : {}),
       ...(options.separateHosts !== undefined ? { separateHosts: options.separateHosts } : {}),
       ...(options.pluginGrant ? { pluginGrant: options.pluginGrant } : {}),
       ...(options.pluginAsks ? { pluginAsks: options.pluginAsks } : {}),

@@ -434,22 +434,6 @@
       "panels": []
     },
     {
-      "name": "botling.report",
-      "title": "Reports",
-      "version": "1.0.0",
-      "description": "Report pages for the bots: a skill (the free-form HTML report guide, shell and chart/diagram kit) and a command (Botling --build-report body.html page.html) that assembles and checks one, with the rule that tells every bot to use them.",
-      "enabled": true,
-      "failure": null,
-      "hostState": "none",
-      "installedFrom": null,
-      "builtIn": true,
-      "permissions": [],
-      "parts": [],
-      "settings": [],
-      "commands": [],
-      "panels": []
-    },
-    {
       "name": "botling.routines",
       "title": "Routines",
       "version": "1.0.0",

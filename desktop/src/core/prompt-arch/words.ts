@@ -7,7 +7,7 @@ import { displayName, otherHead } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments, type OrchestrationRules } from "../orchestration/default-rules";
 import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
-import type { AppLanguage, HeadsSettings, ResultPublishing, ReportTool } from "./types";
+import type { AppLanguage, CommandTool, HeadsSettings, ResultPublishing } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
 /** Per-turn, so an already running session can change modes without replacing its system prompt. */
@@ -151,18 +151,16 @@ export function noteRule(note: string): string {
   return `The user's notes for this bot are in ${note} (the Note tab): read them when relevant; edit them only when the user asks. Use the app_note_* tools for it: app_note_outline, app_note_read and app_note_search read your Note or another bot's of this project by cell id; app_note_edit, app_note_insert, app_note_delete, app_note_move, app_note_split, app_note_merge and app_note_branch change your own Note one cell at a time (give the rev you read; on a conflict, read again). The <!-- cell: id --> lines in the file are those ids: keep them if you edit the file directly. Its format (cells, branches and routes, live cards) is in the note skill (botling.note): load it before writing the Note or when unsure, instead of searching Botling's source.`;
 }
 
-/** `reportCommand`: botling.report's page rule is told, so a page that is not a report names the hand-written one as "any other page" (REPORT_FIRST_PAGE). */
-export function localPage(folder: string, reportCommand = false): string {
-  return `${reportCommand ? REPORT_FIRST_PAGE : HAND_WRITTEN_PAGE} saved to ${folder}/<english-file-name>.html; link it in your reply as [name](file://full path of that file). The app opens it in a window of its own.`;
+export function localPage(folder: string): string {
+  return `${HAND_WRITTEN_PAGE} saved to ${folder}/<english-file-name>.html; link it in your reply as [name](file://full path of that file). The app opens it in a window of its own.`;
 }
 
 export const ARTIFACT_PAGE = "one page published as a claude.ai Artifact with the Artifact tool (private by default; follow the tool's own instructions, which load its design skill first); link it in your reply as [name](the https://claude.ai/… link it returns).";
 
-/** `reportCommand`: botling.report's one line (slot reply.output) is told, so a page that is not a report names the hand-written one as "any other page" (REPORT_FIRST_PAGE); the chat-or-page sentences stay here, the line carries only how a report is built. */
 const RESULTS_LIST = "Results meant for the user (a report or comparison only when the user asks or agrees after you ask in the chat; screenshots, previews)";
 
-export function resultsRule(choice: ResultPublishing, folder: string, reportCommand = false): string {
-  const local = localPage(folder, reportCommand);
+export function resultsRule(choice: ResultPublishing, folder: string): string {
+  const local = localPage(folder);
   const artifact = ARTIFACT_PAGE;
   const rule = choice === "artifactUnlessSensitive"
     ? `go into ${artifact} Only when the content is sensitive (secrets, credentials, personal data, private work the user marked private, anything the user said to keep local) or the Artifact tool is unavailable or fails (offline, not signed in), make it ${local}`
@@ -172,17 +170,14 @@ export function resultsRule(choice: ResultPublishing, folder: string, reportComm
   return `${RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`;
 }
 
-/**
- * Where text goes (2026-11-30, the user: free-form HTML in Botling's shell): what is still being discussed stays short in
- * chat; every result page is built with the report skill and build command (also the local fallback).
- */
+/** Where text goes: what is still being discussed stays short in chat; a result page answers the question first. */
 export function reportOnlyRule(_folder: string): string {
-  return `${DISCUSS_IN_CHAT} ${REPORT_PAGE_SENTENCES}`;
+  return `${DISCUSS_IN_CHAT} ${RESULT_PAGE_SENTENCE}`;
 }
 /** What stays in chat (results rule). */
 export const DISCUSS_IN_CHAT = "Text still being discussed or explained (explanations, how to read a figure, research reasoning, drafts, translations) stays short in chat.";
-/** What the results rule says of a result page (botling.report's line only says how a report is built; its skill holds the rest). */
-export const REPORT_PAGE_SENTENCES = `Every result page, the local fallback included, is one report built with the report skill and build command (free-form HTML inside Botling's shell). A page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
+/** What the results rule says of a result page. */
+export const RESULT_PAGE_SENTENCE = `A result page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
 
 /** What a bot does first when the user's message signals confusion or doubt (approved 2026-11-04). */
 export const RESTATE_TEXT = "When the user's message signals confusion or doubt (\"why\", \"seems wrong\", \"I don't understand\", 怪怪的, 為什麼, 看不懂), first restate in one or two sentences what they are asking and your working hypothesis, then wait for them to confirm before making a page or starting a worker.";
@@ -207,11 +202,11 @@ export function headsRule(heads: HeadsSettings, engine: Engine = "claude"): stri
   return parts.join("");
 }
 /** `BotPrompts.codexLocalReportRule`: Codex-only, local reports load through the app's preview scheme. */
-export function codexLocalReportRule(folder: string, reportCommand = false): string {
+export function codexLocalReportRule(folder: string): string {
   return [
     "Local HTML report image rules:",
     "- Keep preview commands, tool names, and decode checks in the internal evidence handback. In user reports, state any missing content or failed check that affects the conclusion or decision, with its practical effect. Omit routine validation boilerplate; never conceal defects or claim checks you did not run.",
-    `- Keep reports in ${localPage(folder, reportCommand)}`,
+    `- Keep reports in ${localPage(folder)}`,
     "- Prefer embedding original image/animation bytes as a base64 data URI with the correct MIME type; verify the embedded bytes match the source. Do not use file:// URLs or temporary worktree paths as HTML subresources: the app's ccb-preview: scheme blocks file:// images. Standalone images/videos in chat still use file:// links.",
     "- Before delivery, validate the saved report in production PagePreview/WKWebView through ccb-preview: (window and sandbox/card routes as applicable). Any alternative supported resource method must pass the same route. Await load/decode for every img and require complete plus naturalWidth > 0, or equivalent decoding evidence; capture rendered screenshots and inspect them yourself. File existence or opening the HTML directly via file:// is not display acceptance.",
     "- For animations, preserve all frames and verify playback with multiple distinct decoded frames over time, not only the first frame. If images are missing, recover a traceable original or state the missing content; never fabricate replacement images or claim unperformed checks passed. If preview/decode/playback checks are unavailable, disclose that limitation instead of claiming display acceptance.",
@@ -255,15 +250,13 @@ export const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
  * What a section's text may name (`{{…}}`), as the plugin that gave it wrote it: `{{command}}` the command it runs and `{{docs}}` the
  * shell-quoted path of its guide (the section's `tool`), `{{artifacts:REST}}` the shell-quoted path `<artifacts folder>/REST`.
  */
-export function fillSection(text: string, tool: ReportTool | undefined, artifacts: string): string {
+export function fillSection(text: string, tool: CommandTool | undefined, artifacts: string): string {
   return text
     .replace(/\{\{artifacts:([^}]*)\}\}/g, (_all, rest: string) => shellQuote(`${artifacts}/${rest}`)) // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
     .replace(/\{\{command\}\}/g, () => tool?.command ?? "{{command}}") // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
     .replace(/\{\{docs\}\}/g, () => (tool ? shellQuote(tool.docs) : "{{docs}}")); // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
 }
-export const REPORT_SECTION_ID = "botling.report.page";
 export const HAND_WRITTEN_PAGE = `one HTML page: a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">,`;
-export const REPORT_FIRST_PAGE = `one HTML page (a report page built with the report skill and build command as the report page rule says; any other page is a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">),`;
 /** The main bot's 1.x line (kept byte for byte in the Swift goldens) that sent the user to the left column to remove a bot. */
 export const MAIN_REMOVE_LINE = "To remove or rename a bot, tell the user to right-click it in the left column.";
 /**

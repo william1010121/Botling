@@ -87,7 +87,7 @@ export interface CoreOptions {
   /** The component-shot command Maintainer is given (Phase 5a; null: none, it reads the template). */
   shotCommand?: string | null;
   /**
-   * How a bot runs a command a shipped plugin gives it (`agentCommands`: botling.report's `--build-report`): the command line
+   * How a bot runs a command a shipped plugin gives it (`agentCommands`): the command line
    * for its script and the app's `flag`, null when this core has no way to (a section that names the command is then not told).
    */
   runCommand?: ((command: { script: string; flag: string }) => string | null) | null;
@@ -127,7 +127,6 @@ export interface CoreOptions {
   lineContent?: PluginWorld["lineContent"];
   /** Botling 3's server only (2.x leaves it unset): whether a plugin's program part may start at `codeHash` (M5-18a). */
   mayRunServerPart?: (name: string, codeHash: string) => boolean;
-  approvedReportRevision?: () => string | null;
   whiteboardApproval?: import("../plugins/types").PluginsOptions["whiteboardApproval"];
   /** Botling 3's server only (2.x leaves it unset): run each non-built-in plugin's program part in its own host process (M5-18b). */
   separateHosts?: boolean;

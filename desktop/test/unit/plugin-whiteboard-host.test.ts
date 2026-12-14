@@ -10,7 +10,6 @@ import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
 import { PendingTags, HELD_DAYS, HELD_MOST } from "../../src/core/plugins/pending-tags";
 import { whiteboardServer } from "../helpers/whiteboard-approval";
-import { approvedReportRevision } from "../../src/server/report-approval";
 import { folderHash, OFFICIAL } from "../../src/core/plugins/catalog";
 import { testSealer } from "../../src/core/plugins/secrets";
 
@@ -219,10 +218,8 @@ it("binds a whiteboard reply and its persisted replay to the enabled, approved o
     record(source, revision);
     const { plugins, sent, releaseLoad } = await setup(dir, { holdLoad: true, server });
     const raw = 'Chat <whiteboard name="status">{"n":2}</whiteboard>';
-    // Ordinary host and report approvals carry across versions. The reserved tag requires a grant at this hash.
+    // Ordinary host approvals carry across versions. The reserved tag requires a grant at this hash.
     expect(server.options.mayRunServerPart(name, revision)).toBe(true);
-    server.write(revision, older, "botling.report");
-    expect(approvedReportRevision(server.reader, server.stream)).toBe(revision);
     expect(parseReply(raw).body).toBe(raw);
     expect(plugins.promptSlots().some(entry => entry.id === slot)).toBe(false);
     server.write(revision, revision);

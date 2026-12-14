@@ -11,7 +11,7 @@
     "76",
     "50"
   ],
-  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/facets.json",
+  "source": "plotly-examples/facets.json of the former report kit (removed 2026-12-15)",
   "note": "原生 kit JSON，原樣雙路 replay",
   "routes": [
     "report",

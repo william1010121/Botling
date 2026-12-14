@@ -35,11 +35,11 @@ import { botPrompts, desktopPrompts, withPluginSlots } from "../../src/core/prom
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
 import type { BotProfile } from "../../src/core/store/workspace";
-import { REPORT_SLOT } from "../report-section";
+import { COMMAND_SLOT } from "../command-slot";
 import { desktop, tempDir, until } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
-const REPORT = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --build-report", docs: "/x/guide.md" } };
+const REPORT = { plugin: "acme.pages", id: COMMAND_SLOT.id, slot: COMMAND_SLOT.slot, line: COMMAND_SLOT.line, roles: COMMAND_SLOT.roles, tool: { command: "'/Apps/Botling 3' --acme-pages", docs: "/x/guide.md" } };
 
 function makeProfile(folder: string): BotProfile {
   return {
@@ -129,7 +129,7 @@ describe("Claude session: new v2 session and legacy -> v2 transition", () => {
 });
 
 describe("Codex session: new + resumed v2 delivery and skill roots", () => {
-  const skillRoots = ["/data/plugin-guides/botling.note/skills", "/data/plugin-guides/botling.report/skills", "/data/common-skills"];
+  const skillRoots = ["/data/plugin-guides/botling.note/skills", "/data/plugin-guides/acme.pages/skills", "/data/common-skills"];
   const baseConfig = (change: Partial<CodexConfig>): CodexConfig => ({
     cwd: "/tmp/demo", instructions: "", workerInstructions: "You are a worker.", resumeThread: null,
     model: null, workerModel: null, effort: null, restoredWorkers: [], skillRoots, ...change,

@@ -7,7 +7,7 @@ test("a literal for an uncatalogued plugin grows the count; comments, paths and 
   const path = "desktop/src/core/plugins/router.ts";
   const baseline = { rules: { [rule.id]: { literals: 1 } } };
   const files = [
-    { path, text: 'register("botling.note");\n// "botling.report"\nconst path = "botling.note/skill";' },
+    { path, text: 'register("botling.note");\n// "botling.retired"\nconst path = "botling.note/skill";' },
     { path: "desktop/src/core/plugins/catalog.ts", text: 'register("botling.note");' },
     { path: "desktop/builtin-plugins/botling.note/src/main.ts", text: 'register("botling.note");' },
   ];
