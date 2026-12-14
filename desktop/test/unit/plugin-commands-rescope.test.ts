@@ -76,6 +76,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "peer.content.read": "peer",
       // R04: the satellite registry, the local window only.
       "satellites.list": "admin", "satellites.add": "admin", "satellites.rename": "admin", "satellites.setFolders": "admin", "satellites.remove": "admin", "satellites.wake": "admin",
+      // R19: Settings → Satellites (alias picker, setup run, retry on a stop state), the local window only.
+      "satellites.aliases": "admin", "satellites.setup": "admin", "satellites.retry": "admin",
       // R18: a preview's bytes from a satellite folder.
       "satellites.content.read": "admin", "satellites.content.cancel": "admin",
     };

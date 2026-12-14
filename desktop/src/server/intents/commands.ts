@@ -174,6 +174,9 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "satellites.remove": reserveSlot("the satellite registry (server.db), written in its own transaction", "none", "refused: already removed"),
   // R05: the window's wake hint; the SSH masters live in botlingd's memory, nothing is written.
   "satellites.wake": reserveSlot("the satellites' SSH masters live in botlingd's memory (supervisor.ts)", "none", "a second wake checks again; no new connection"),
+  "satellites.aliases": read,
+  "satellites.setup": reserveSlot("the setup run lives in botlingd's memory (setup-runs.ts) until it records the bundle in server.db", "low", "refused: a setup of that satellite is already running"),
+  "satellites.retry": reserveSlot("the satellites' SSH masters and links live in botlingd's memory", "none", "a second retry nudges again; no second connection"),
   // R18: a preview's bytes, relayed to the satellite as `peer.content.read` (req only, local window only).
   "satellites.content.read": read,
   "satellites.content.cancel": read,

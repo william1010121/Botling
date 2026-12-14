@@ -37,6 +37,7 @@
 import { z } from "zod";
 import { PeerFolders } from "../../contract/peer";
 import { ServerId } from "../../protocol/ids";
+import type { SatelliteSetupStep } from "../../contract/satellites";
 import { parseLoginPath, satelliteServiceSpec, ServiceError, SYSTEMD_UNIT_NAME, systemdUnit } from "../service";
 import { checkPlatform, installSatellite, removePrevious, type InstallHost, type InstallOptions, type InstallResult } from "./install";
 import { sh, type RemoteCommand, type RunResult } from "./ssh";
@@ -320,7 +321,12 @@ export interface SetupOptions extends Omit<InstallOptions, "healthy"> {
    */
   workersRunning?: () => Promise<number>;
   health?: HealthOptions;
+  /** Told as each step starts (R19's Settings progress); a throw from it is ignored. */
+  onStep?: (step: SetupStep) => void;
 }
+
+/** The steps setup reports as it goes: install is Node, the bundle and the `current` switch (install.ts). */
+export type SetupStep = SatelliteSetupStep;
 
 export type SetupResult = InstallResult & (
   | { outcome: "ready"; pid: number; socket: string; restarted: boolean; removed: string[] }
@@ -335,11 +341,18 @@ export type SetupResult = InstallResult & (
  */
 export async function setUpSatelliteHost(loginHost: InstallHost, options: SetupOptions): Promise<SetupResult> {
   const host = posixShell(loginHost);
+  // Progress only: a throwing listener must not fail a setup, so its error is dropped on purpose.
+  const step = (name: SetupStep) => { try { options.onStep?.(name); } catch (error) { void error; } };
+  step("platform");
   const platform = await checkPlatform(host);
+  step("linger");
   await checkLinger(host);
+  step("install");
   const installed = await installSatellite(host, { ...options, healthy: undefined });
   const { root, nodeBin } = installed;
+  step("config");
   await writeSatelliteConfig(host, { root, nodeBin, config: options.config });
+  step("service");
   const path = await loginPath(host);
   await writeServiceUnit(host, { home: platform.home, root, nodeBin, loginPath: path });
 
@@ -357,6 +370,7 @@ export async function setUpSatelliteHost(loginHost: InstallHost, options: SetupO
     await systemctl(host, "restart");
     restarted = true;
   }
+  step("health");
   const health = await waitHealthy(host, { root, nodeBin, notPid, ...options.health });
   // Only now, after a healthy report, are the other app folders deleted; one that cannot be (current again, the lock
   // busy) is kept and named, as installSatellite does (kept/keptError), instead of failing a finished setup.

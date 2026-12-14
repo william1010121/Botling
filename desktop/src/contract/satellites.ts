@@ -54,6 +54,43 @@ export const SatelliteView = z.strictObject({
 });
 export type SatelliteView = z.infer<typeof SatelliteView>;
 
+/** The steps a satellite's setup reports as it goes (server/satellites/setup.ts; install = Node, bundle, switch). */
+export const SATELLITE_SETUP_STEPS = ["platform", "linger", "install", "config", "service", "health"] as const;
+export type SatelliteSetupStep = (typeof SATELLITE_SETUP_STEPS)[number];
+
+/**
+ * One setup (or upgrade) run of a satellite, as Settings shows it (R19). While `running`, the primary refuses new
+ * handoffs to that satellite (`SatelliteSetupRuns.handoffRefusal`, R12/R13). Texts are one clean line.
+ */
+export interface SatelliteSetupRunView {
+  satelliteId: string;
+  /** `waiting`: the new bundle is staged but the old service keeps running while workers run (`workers`: null = unknown). */
+  phase: "running" | "ready" | "waiting" | "failed";
+  step: SatelliteSetupStep | null;
+  startedAt: number;
+  endedAt: number | null;
+  /** The bundle this run installs. */
+  bundle: string | null;
+  workers?: number | null;
+  /** `kind` is setup's or install's error kind; `command` (linger) is shown verbatim for the user to run, never run by the app. */
+  error?: { kind: string; message: string; command?: string };
+}
+
+/** What Settings shows of a satellite's SSH master (R05 supervisor) and peer link (R09); null: none running. */
+export interface SatelliteStatusView {
+  satelliteId: string;
+  ssh: { kind: "off" | "connecting" | "live" | "unverified" | "waiting" | "stopped"; reason?: string; message?: string } | null;
+  link: {
+    kind: "off" | "connecting" | "live" | "waiting" | "stopped";
+    reason?: string;
+    message?: string;
+    linkedAt: number | null;
+    bundle: string | null;
+    /** Engines the satellite found and is signed in to (its capabilities; phase 1: signedIn = found). */
+    engines: ("claude" | "codex" | "agy")[];
+  } | null;
+}
+
 export const SATELLITE_COMMANDS = [
   /** The satellites set up on this machine (removed ones left out). */
   z.strictObject({ type: z.literal("satellites.list") }),
@@ -66,6 +103,15 @@ export const SATELLITE_COMMANDS = [
   z.strictObject({ type: z.literal("satellites.remove"), satelliteId: SatelliteKey }),
   /** The window's `powerMonitor` resume (R05): every live SSH master is asked `-O check`; a dead one reconnects. */
   z.strictObject({ type: z.literal("satellites.wake") }),
+  /** The SSH `Host` aliases in the user's ssh config (R03 lister), for the add picker. Reads only. */
+  z.strictObject({ type: z.literal("satellites.aliases") }),
+  /**
+   * Sets the satellite up (or upgrades it) with this build's bundle (R07/R08 steps). Starts a run and answers at once;
+   * a second while one runs is refused (L-007, CS-11). Progress is in `satellites.list`'s `runs`.
+   */
+  z.strictObject({ type: z.literal("satellites.setup"), satelliteId: SatelliteKey }),
+  /** The user's action on a stop state: the satellite's SSH supervisor and peer link try again. */
+  z.strictObject({ type: z.literal("satellites.retry"), satelliteId: SatelliteKey }),
   /**
    * Bytes of one file in a satellite's allowed folder, for a preview in this window (R18): relayed as
    * `peer.content.read`. A content id is only (satellite, folder id, relative path): no absolute path, no `..`.

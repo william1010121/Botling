@@ -148,6 +148,9 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "satellites.setFolders": admin,
   "satellites.remove": admin,
   "satellites.wake": admin,
+  "satellites.aliases": admin,
+  "satellites.setup": admin,
+  "satellites.retry": admin,
   // R18: a preview's bytes from a satellite folder; the session also refuses these reqs from any non-local session.
   "satellites.content.read": admin,
   "satellites.content.cancel": admin,

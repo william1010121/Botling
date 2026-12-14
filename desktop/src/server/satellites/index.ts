@@ -2,20 +2,24 @@
 // (contract/satellites.ts), which botlingd answers before the core (BotlingdEngine `serverRun`). Loaded on the first
 // such command, so the entry files keep no new static import (startup-imports).
 import { ContractError, type Command, type ErrorCode } from "../../contract";
-import type { SatelliteView } from "../../contract/satellites";
+import type { SatelliteStatusView, SatelliteView } from "../../contract/satellites";
 import { readSettings, satellitesSwitchOn } from "../../core/settings";
 import { Layout } from "../../core/store/workspace";
 import type { Db, ServerStore } from "../store";
-import { SatelliteRegistry, SatelliteRegistryError, type Satellite, type SatelliteErrorCode } from "./registry";
+import { SatelliteRegistry, SatelliteRegistryError, SSH_ALIAS, type Satellite, type SatelliteErrorCode } from "./registry";
+import { peerCleanLine } from "../peer/clean-line";
 import { SatelliteContentRelay, type ReadLink } from "./content-relay";
-import { SatelliteLinks } from "./link";
+import { SatelliteLinks, type PeerLinkStatus } from "./link";
 import { SatelliteServers } from "./servers";
-import { SatelliteSupervisors } from "./supervisor";
+import { SatelliteSetupRuns, type SatelliteSetupRunner } from "./setup-runs";
+import { listHostAliases } from "./ssh-hosts";
+import { SatelliteSupervisors, type SupervisorState } from "./supervisor";
 
 export * from "./registry";
 export { QUEUE_MAX, READ_TIMEOUT_MS, SatelliteContentRelay, type ContentReadCommand, type ReadLink } from "./content-relay";
 export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 export { SatelliteServers, satelliteEntry, satelliteRow, SERVER_ROW_PREFIX } from "./servers";
+export { SatelliteSetupRuns, type SatelliteSetupOutcome, type SatelliteSetupRunner } from "./setup-runs";
 
 export interface SatelliteWiring {
   dataDir: string;
@@ -25,6 +29,12 @@ export interface SatelliteWiring {
   realFolder?: (alias: string, path: string) => Promise<string>;
   /** The satellite's data folder and `~/.ssh` as real paths there; absent until the transport exists. */
   protectedFolders?: (alias: string) => Promise<readonly string[]>;
+  /** Sets a satellite up over its SSH master with this build's bundle (R08); absent until the transport and bundle exist. */
+  setupRunner?: SatelliteSetupRunner;
+  /** This build's satellite bundle version (`<version>+<sha256>`), shown on a run. */
+  bundleVersion?: () => string | null;
+  /** The ssh config's `Host` aliases (default: ~/.ssh/config through listHostAliases). */
+  aliases?: () => string[];
   /** A satellite's live peer link (R09 `SatelliteLinks.get`); absent until links are wired: every read is refused. */
   links?: (satelliteId: string) => ReadLink | undefined;
   /**
@@ -62,6 +72,25 @@ export function satelliteView(satellite: Satellite): SatelliteView {
   };
 }
 
+const MESSAGE_MAX = 600;
+const SWITCH_OFF = "SSH satellites are turned off (Settings → Developer).";
+
+function sshView(state: SupervisorState | undefined): SatelliteStatusView["ssh"] {
+  if (!state) return null;
+  if (state.kind === "stopped") return { kind: "stopped", reason: state.reason, message: peerCleanLine(state.message, MESSAGE_MAX) };
+  if (state.kind === "waiting") return { kind: "waiting", reason: state.why, ...(state.error ? { message: peerCleanLine(state.error, MESSAGE_MAX) } : {}) };
+  return { kind: state.kind };
+}
+
+function linkView(status: PeerLinkStatus | undefined): SatelliteStatusView["link"] {
+  if (!status) return null;
+  const { state } = status;
+  const base = { linkedAt: status.linkedAt, bundle: status.bundle === null ? null : peerCleanLine(status.bundle, 200), engines: [...status.offers.engines] };
+  if (state.kind === "stopped") return { kind: "stopped", reason: state.reason, message: peerCleanLine(state.message, MESSAGE_MAX), ...base };
+  if (state.kind === "waiting") return { kind: "waiting", message: peerCleanLine(state.error, MESSAGE_MAX), ...base };
+  return { kind: state.kind, ...base };
+}
+
 const CODES: ReadonlyMap<SatelliteErrorCode, ErrorCode> = new Map<SatelliteErrorCode, ErrorCode>([
   ["forbidden", "forbidden"], ["invalid", "bad_request"], ["not_found", "not_found"], ["conflict", "conflict"], ["unavailable", "conflict"],
 ]);
@@ -70,6 +99,8 @@ export interface SatelliteCommands {
   readonly registry: SatelliteRegistry;
   /** One SSH supervisor per satellite (R05); `satellites.wake` checks their masters. */
   readonly supervisors: SatelliteSupervisors;
+  /** Setup runs (R19); `handoffRefusal(id)` is what R12/R13 ask before a handoff to a satellite. */
+  readonly setupRuns: SatelliteSetupRuns;
   /** Preview reads relayed to the satellites (R18). */
   readonly relay: SatelliteContentRelay;
   /** One peer link per satellite (R09); empty until a link is made for one. */
@@ -95,6 +126,19 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   if (ownTable) servers.start();
   // A registry change shows in the `server:` rows at once (the poll is the fallback).
   const changed = <T>(value: T): T => { if (ownTable) void servers.sync(); return value; };
+  const switchOn = () => satellitesSwitchOn(readSettings(Layout.settings(wiring.dataDir)));
+  const setupRuns = new SatelliteSetupRuns({
+    registry, switchOn, now: () => Date.now(), log,
+    // A run that recorded a set-up satellite changes its `server:` row too.
+    recorded: () => { changed(undefined); },
+    ...(wiring.setupRunner ? { runner: wiring.setupRunner } : {}),
+    ...(wiring.bundleVersion ? { bundleVersion: wiring.bundleVersion } : {}),
+  });
+  const statusOf = (satelliteId: string): SatelliteStatusView => ({
+    satelliteId,
+    ssh: sshView(supervisors.get(satelliteId)?.state),
+    link: linkView(links.get(satelliteId)?.status()),
+  });
   const relay = new SatelliteContentRelay({
     // Still `wiring.links` (R-wire passes `links.get` here); R15's `links` above is not given to the relay yet.
     link: (id) => wiring.links?.(id),
@@ -103,7 +147,15 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   });
   const answer = async (cmd: Command): Promise<unknown> => {
     switch (cmd.type) {
-      case "satellites.list": return { satellites: registry.list().map(satelliteView) };
+      case "satellites.list": {
+        const satellites = registry.list();
+        const ids = new Set(satellites.map((satellite) => satellite.id));
+        return {
+          satellites: satellites.map(satelliteView),
+          runs: setupRuns.views().filter((run) => ids.has(run.satelliteId)),
+          statuses: satellites.map((satellite) => statusOf(satellite.id)),
+        };
+      }
       case "satellites.add": return changed({ satellite: satelliteView(await registry.add({ alias: cmd.alias, ...(cmd.name === undefined ? {} : { name: cmd.name }) })) });
       case "satellites.rename": return changed({ satellite: satelliteView(await registry.rename(cmd.satelliteId, cmd.name)) });
       case "satellites.setFolders": return { satellite: satelliteView(await registry.setFolders(cmd.satelliteId, cmd.folders)) };
@@ -111,9 +163,37 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
         const satellite = satelliteView(await registry.remove(cmd.satelliteId));
         await supervisors.remove(cmd.satelliteId); // its master and retries end with it
         await links.remove(cmd.satelliteId);
+        setupRuns.forget(cmd.satelliteId);
         return changed({ satellite });
       }
       case "satellites.wake": return { told: await supervisors.wake("window") };
+      case "satellites.aliases": {
+        // Fail closed (CS-12): the ssh config is not read while the switch is off.
+        if (!registry.switchOn()) throw new SatelliteRegistryError("forbidden", SWITCH_OFF);
+        // The lister reads only `Host`/`Include`; a name ssh.ts would refuse is already left out there, and checked again.
+        const all = (wiring.aliases ?? (() => listHostAliases()))();
+        return { aliases: all.filter((alias) => typeof alias === "string" && SSH_ALIAS.test(alias)).slice(0, 500) };
+      }
+      case "satellites.setup": return { run: setupRuns.start(cmd.satelliteId) };
+      case "satellites.retry": {
+        // Fail closed (CS-12): no connection is retried while the switch is off, or for a removed or damaged satellite.
+        const retryable = (): void => {
+          if (!registry.switchOn()) throw new SatelliteRegistryError("forbidden", SWITCH_OFF);
+          const satellite = registry.resolve(cmd.satelliteId);
+          if (!satellite || satellite.state === "gone") throw new SatelliteRegistryError("not_found", "No such satellite.");
+          if (satellite.corrupt) throw new SatelliteRegistryError("conflict", `${satellite.name || cmd.satelliteId}'s stored record is damaged; set its folders again first.`);
+        };
+        retryable();
+        const supervisor = supervisors.get(cmd.satelliteId);
+        const link = links.get(cmd.satelliteId);
+        // CS-02: removed or turned off during the supervisor's await: what that retry started is stopped again, and
+        // the link is not retried.
+        await supervisor?.retry();
+        try { retryable(); } catch (error) { await supervisor?.stop(); throw error; }
+        await link?.retry();
+        try { retryable(); } catch (error) { await link?.stop(); await supervisor?.stop(); throw error; }
+        return { retried: supervisor !== undefined || link !== undefined };
+      }
       case "satellites.content.read": return relay.read(cmd);
       case "satellites.content.cancel": return { cancelled: relay.cancel(cmd.read) };
       default: throw new ContractError("not_found", `${cmd.type} is not a satellite command.`);
@@ -122,6 +202,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   return {
     registry,
     supervisors,
+    setupRuns,
     relay,
     links,
     servers,
