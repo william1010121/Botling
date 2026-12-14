@@ -15,13 +15,21 @@ import { desktop } from "../helpers";
 
 /** What start did, in order: `log <tag>`, `interval <ms>`, `timeout <ms>`, `listen <kind>`, `files +a +b` (new in the data folder). */
 const EXPECTED_START: string[] = [
-  "files +core.lock +server.db",
+  // loop-timing.ts (2fb475cde, 2026-12-10): the event-loop lag look every second, started right after the lock and
+  // before the store opens.
+  "files +core.lock",
+  "interval 1000",
+  "files +server.db",
   "log identity",
   "files +agents.json +common-skills +component-editor.json +main +plugins",
   "interval 60000",
   "interval 15000",
   "interval 20000",
   "interval 60000",
+  // The end of the core's activate: core/server/workflow.ts startWorkflowCleanup (f2bf8b5e6), the expired-workflow scan
+  // every 6 h, then core/agent/agy-worker-storage.ts startAgyWorkerMaintenance (ebaa82737), its first sweep in a minute.
+  "interval 21600000",
+  "timeout 60000",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
   // creates the folder. The summary rows (and their log line between) went with stage 3b-3a (a3b968bbb), so the folder now
@@ -52,10 +60,14 @@ const EXPECTED_STOP: string[] = [
   "clear interval 60000",
   "files -botlingd.sock",
   "clear interval 1000",
+  // Core.shutdown stops the workflow scan first (stopWorkflowCleanup), then its clocks.
+  "clear interval 21600000",
   "clear interval 15000",
   "clear interval 20000",
   "clear interval 60000",
   "clear interval 60000",
+  // The loop timing look (acquired right after the lock) is released just before the lock.
+  "clear interval 1000",
   // No `log core` here any more: the test stops right after start, while the plugin host is still loading, and the
   // "core: plugin host: loaded in N ms" line used to arrive in this window. A load result from a connection that is
   // closed is dropped now (`if (!connection.connected) return` in host-client.ts load(), f8a8d3113, with its test

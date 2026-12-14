@@ -104,6 +104,8 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
    allowed folder that is, contains, or lies inside the satellite's data folder (`~/.botling`, the `botlingd` data
    folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
+   The list is at most 64 folders and `PEER_FOLDERS_BYTES` (192 KiB) of JSON (`desktop/src/contract/peer.ts`
+   `PeerFolders`), so the peer `welcome` that carries it always fits one frame; setup refuses a longer list.
    **(R08 decisions)** The data folder is `~/.botling` itself (beside `app-*`, `current`, `node-*`). The configuration
    goes as JSON on stdin of the satellite's own `botlingd satellite setup` (from `current`), which checks every folder
    again (an existing folder given as its real path, compared with `realpath`, and not overlapping the data folder or
@@ -232,7 +234,8 @@ protocol boundary (CS-03 mutation batch at review).
 ### Satellite mode and the `peer` role
 
 - A satellite `botlingd` runs in **satellite mode** (a flag in its config, written at setup). In satellite mode it has no
-  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining).
+  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining):
+  it takes no `cmd` at all, and refuses every `satellites.*` `req` (`satellites.list` included) from a local session.
 - `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare) **and** a `deviceId`
   equal to the primary `serverId` in its config (one primary per satellite); a `peer.token` hello without `as: "peer"` is
   refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
@@ -260,7 +263,7 @@ protocol boundary (CS-03 mutation batch at review).
 
 | Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `botId` (the starting bot's id: the satellite keeps one worker owner per primary bot id, R10), `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
 | `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
 | `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
 | `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |
@@ -279,10 +282,15 @@ carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `Pe
 same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
-descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
-(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
-`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
-`desktop/src/server/content/serve-file.ts` where it fits (S1).
+descriptor opened `O_NOFOLLOW | O_NONBLOCK` through the root's descriptor (`/proc/self/fd/<root fd>/<path>`), `fstat` a
+regular file with one link (a hard link is refused, as `app_read` does), and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux; no `/proc` refuses every read) inside the folder's root, compared as bytes
+(CS-17). The root is opened `O_DIRECTORY | O_NOFOLLOW` and must have the dev:ino setup recorded in `satellite.json`
+(`folders[].root`, filled by `folderRoot(path)`; a folder without it is refused) and still its recorded real path. Names
+`app_read` protects (`protectedPath`, `desktop/src/core/app-tools/read.ts`) are refused, asked or reached. The answer
+carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
+does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
+Code: `desktop/src/server/peer/content.ts`.
 
 ### Idempotent start keys (T3 #17051)
 
@@ -332,12 +340,32 @@ locally, not a per-handoff approval.
 ### `welcome.servers` with several entries
 
 The primary's `welcome` to the window lists itself and each satellite:
-`{ id, name, state, since }` with `state` from the existing `ServerState` (`live`, `stale` = linked before but not now,
-`gone` = removed or failing setup). `welcome` is sent once per attach, so a state change after it reaches the window as a
-row of the primary's `srv:` table stream, not a new `welcome`. Today nothing in the window reads `welcome.servers`;
-the display is new (Settings → Satellites and the worker host badge). The window never dials them. `SERVER_NAME = "This Mac"`
-(`desktop/src/server/botlingd-config.ts`) becomes the machine's host name or the name the user gave, on the primary and
-on satellites alike. Tests that assume one entry are found and fixed under CS-04. The array cap stays 64.
+`{ id, name, state, since }` with `state` from the existing `ServerState` (R15, `desktop/src/server/satellites/servers.ts`):
+
+| state | when | `since` |
+|---|---|---|
+| `live` | the satellite's peer link is welcomed now | when that session was welcomed |
+| `stale` | linked before but not now, or never yet: no link made, connecting, waiting to retry | the last welcome, null if never |
+| `gone` | removed from the registry; a corrupt registry row; a link stopped for good (not a satellite, token refused, incompatible, diverged, store), i.e. failing setup | removedAt for a removal, else null |
+
+`welcome` is sent once per attach, so a state change after it reaches the window as a `server:<id>` row of the
+primary's `srv:` table stream (`ServerRow` in `protocol/table-rows.ts`), not a new `welcome`. A row is always the whole
+entry (an omitted row means "unchanged", CS-19); a `gone` row for a stopped link also says why in `stopped` (`diverged`:
+the remedy is a retry), which the strict `welcome` entries leave out. Rows are written when a link's status changes,
+after a `satellites.*` registry command, and on a 5 s poll (the switch is a setting without a change event); a
+removed satellite stays as a `gone` row and is no longer in a new `welcome`. With the experimental switch off there are
+no satellite entries at all: `welcome` lists this machine only and every `server:` row is deleted (a tombstone). A
+peer session's `welcome` lists the satellite itself only. A primary with the switch on loads the satellite module at
+start; switched on later, the list appears with the first `satellites.*` command (Settings → Satellites sends one).
+Display data only: nothing reads authority from an entry or a row. Today nothing in the window reads
+`welcome.servers`; the display is new (Settings → Satellites, R19, and the worker host badge, R16), and a window reads
+the `server:` rows over the `welcome` entries by id (a tombstone removes one). The window never dials them.
+
+`SERVER_NAME = "This Mac"` is gone (`desktop/src/server/botlingd-config.ts` `serverName()`): a server names itself by
+the name the user gave (settings.json `serverName`, no UI yet) or else its host name (a trailing `.local` dropped), on
+the primary and on satellites alike, chosen once per start; outside text is one clean line (control characters
+escaped, at most 200 UTF-16 units). The primary shows a satellite by its registry name. Tests that assumed one entry
+or "This Mac" were found and fixed under CS-04. The array cap stays 64 (this machine and at most 63 satellites).
 
 ### Capabilities in the peer `welcome`
 
@@ -345,6 +373,22 @@ The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabiliti
 enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
+
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 

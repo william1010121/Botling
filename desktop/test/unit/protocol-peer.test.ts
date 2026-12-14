@@ -30,7 +30,7 @@ const json = (value: unknown) => JSON.stringify(value);
 
 const start = {
   type: "peer.worker.start", key, folder: "api", engine: "claude", model: "claude-opus-5-5", effort: "high", bypassPermissions: false, name: "Fix the build",
-  instructions: "Run the tests and fix what fails.", bot: "Botling", task: "task-1", run: 1,
+  instructions: "Run the tests and fix what fails.", botId: "bot-1", bot: "Botling", task: "task-1", run: 1,
 } as const;
 const peerCommands: Record<string, Record<string, unknown>> = {
   "peer.worker.start": start,

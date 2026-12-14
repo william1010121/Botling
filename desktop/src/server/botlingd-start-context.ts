@@ -4,6 +4,7 @@
 // phase reads once a later phase has made it: each slot throws `LateSlotUnsetError` when read before it is set.
 import type { Core } from "../core/server";
 import type { DataDirLock } from "../core/store/data-dir-lock";
+import type { WelcomeServer } from "../protocol/messages";
 import type { BotlingdOptions } from "./botlingd-config";
 import type { BotlingdEngine } from "./botlingd-engine";
 import type { DbBotStores } from "./botstore";
@@ -14,7 +15,7 @@ import type { fixedIds } from "./fixed-ids";
 import type { CoreEngine, IntentRuntime } from "./intents";
 import type { LiveChannel } from "./live";
 import type { LogHub } from "./log";
-import type { SatelliteConfig } from "./peer/config";
+import type { Satellite } from "./peer/satellite";
 import type { PluginAdmin } from "./plugin-admin";
 import type { TableFeeds } from "./replica";
 import type { PluginHashCache } from "./replica/plugin-rows";
@@ -75,8 +76,11 @@ export interface StoreStage<D = StartDaemon> {
   later: Later<D>;
   lock: DataDirLock;
   store: ServerStore;
-  /** Satellite mode (design P): `satellite.json` as read at start, or null on a primary. */
-  satellite: SatelliteConfig | null;
+  /**
+   * Satellite mode (design P): decided once at start from `satellite.json`; null on a primary. Its `config()` and
+   * `peerToken()` read the files again on every call (each hello and peer request).
+   */
+  satellite: Satellite | null;
 }
 
 /** `openIdentity`: the server id and the fixed bot ids. */
@@ -106,6 +110,10 @@ export interface RuntimeStage {
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
+  /** R15: this primary's satellites for `welcome.servers` (empty while the switch is off or not loaded yet). */
+  satelliteServers: () => readonly WelcomeServer[];
+  /** This server's name for `welcome.servers` (settings.json `serverName`, else the host name), chosen at start. */
+  serverName: string;
 }
 
 /** `startSessions`: the Unix socket session server and the plugin admin. */

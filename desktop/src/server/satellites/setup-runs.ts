@@ -13,7 +13,7 @@
 // - Outside text (ssh stderr inside setup errors) reaches the window as one clean line; the linger command stays verbatim
 //   apart from control characters (the user copies it; the app never runs sudo).
 import type { SatelliteSetupRunView, SatelliteSetupStep } from "../../contract/satellites";
-import { peerCleanLine } from "../peer/dispatch";
+import { peerCleanLine } from "../peer/clean-line";
 import { SatelliteRegistryError, type Satellite, type SatelliteRegistry } from "./registry";
 
 const MESSAGE_MAX = 600;
@@ -35,6 +35,8 @@ export interface SatelliteSetupRunsHost {
   bundleVersion?(): string | null;
   now(): number;
   log?(line: string): void;
+  /** Told after a run recorded a satellite as set up (R15: its `server:` row changes). */
+  recorded?(): void;
 }
 
 const NO_RUNNER = "Setting a satellite up needs this build's satellite bundle and SSH transport (not in this build yet).";
@@ -122,6 +124,7 @@ export class SatelliteSetupRuns {
         await this.host.registry.recordSetup(satellite.id, result.bundle);
         run.phase = "ready";
         run.step = null;
+        try { this.host.recorded?.(); } catch (error) { this.host.log?.(`satellites: after setup of ${satellite.id}: ${peerCleanLine(String(error), 200)}`); }
       }
     } catch (error) {
       run.phase = "failed";

@@ -16,6 +16,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { MemoryFeStorage } from "../../src/fe-link";
 import { ServerClient } from "../../src/main-v3/server-client";
 import type { Entry, Message, MessageOf, Slot } from "../../src/protocol";
+import { hostServerName } from "../../src/server/botlingd-config";
 import { BotlingdProcess, botlingdCommand, mainBotOf, ScriptClient, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
 
@@ -63,7 +64,9 @@ describe("botlingd (plain Node, no window, fake engine)", () => {
 
     const client = new ScriptClient("script", originEpoch);
     const welcome = await client.connect(daemon.socket, daemon.token);
-    expect(welcome).toMatchObject({ protocol: { min: 1, max: 1 }, servers: [expect.objectContaining({ state: "live" })] });
+    // R15: one entry (the satellites switch is off here), named after this machine, never "This Mac" (this runs on Linux too).
+    expect(welcome).toMatchObject({ protocol: { min: 1, max: 1 }, servers: [expect.objectContaining({ state: "live", name: hostServerName() })] });
+    expect(welcome.servers[0]!.name).not.toBe("This Mac");
     await client.sub(client.srv);
     const srvSnap = await client.wait((m): m is MessageOf<"snap"> => m.t === "snap" && m.stream === client.srv, "srv snap");
     expect((srvSnap.view as { bots: string[] }).bots).toContain(MAIN);
