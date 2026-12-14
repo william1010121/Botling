@@ -85,4 +85,9 @@ export const workflow = {
   "card.questionsMany": "{n} questions",
   "card.answered": "Answered",
   "card.install": "Install plugin",
+  // restart-hold.ts: a message waits for a restart
+  "restartHold.title": "Restart waits for active work",
+  "restartHold.waiting": "Waiting",
+  "restartHold.restartNow": "Restart now (stops its active work)",
+  "restartHold.sendNow": "Send now on current settings (the restart still waits)",
 } as const satisfies Record<string, Word>;

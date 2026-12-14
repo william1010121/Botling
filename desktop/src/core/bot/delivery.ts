@@ -124,8 +124,14 @@ export class BotDelivery {
       this.holdForSettings(turn);
       return;
     }
-    if (!given && this.restartPending && old?.running && !this.restartWorkRunning) {
+    // "Restart now" on the card it waited behind: the restart goes ahead and its active work (said in the restart note) ends with the process.
+    const cutWork = !given && this.host.restarts.holdExit(turn) === "restart" && this.restartWorkRunning ? this.host.workers.ownWorkWords() : null;
+    if (!given && this.restartPending && old?.running && (!this.restartWorkRunning || cutWork !== null)) {
       restarted = this.host.consumeRestart(old);
+      if (cutWork !== null) {
+        const reason = restarted ?? { told: "restarted at your user's request", shown: "restart now" };
+        restarted = { ...reason, told: `${reason.told}; your active work (${cutWork}) was stopped for this restart at your user's request, so start again what is still needed` };
+      }
       this.log("starting its process again before this message");
       if (this.host.headRun.hasChangedTabTools()) {
         try { await this.host.headRun.finishTabRetirement(old); }

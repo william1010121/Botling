@@ -32,6 +32,11 @@ import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
 
+/** The card's two ways out (`holdCard`); the chat page draws the card with these labels as icons (Web/src/restart-hold.ts). */
+export const HOLD_RESTART_NOW = "Restart now";
+export const HOLD_SEND_NOW = "Send on current settings";
+export type HoldExit = "restart" | "current";
+
 function chartSnapshot(turn: Turn | null): { chart?: ChartKind } {
   return turn?.chart ? { chart: turn.chart === "index" ? "index" : "recipe" } : {};
 }
@@ -131,6 +136,8 @@ export class BotRestart {
    * settings. `noticeId`: the chat card that says so.
    */
   settingsHold: { noticeId: string; timer: ReturnType<typeof setInterval> } | null = null;
+  /** The turns let go from that card, and how (`holdPicked`): a restart that stops its work first, or the current settings. */
+  private readonly holdExits = new WeakMap<Turn, HoldExit>();
   /** Why it starts again before its next message (1.x's `RestartReason`): what it is told, what its divider says. */
   restartReason: { told: string; shown: string } | null = null;
   /** The restart waiting is only for plugins: when they changed back, it is not needed (1.x's `pendingRestartForPluginsOnly`). */
@@ -317,11 +324,8 @@ export class BotRestart {
   holdForSettings(turn: Turn) {
     this.host.turns.enqueueFirst(turn);
     if (!this.settingsHold) {
-      const id = newId();
       const settings = this.restartReason?.shown ?? "the new model or effort";
-      const what = this.modelSettingsPending ? "Model or effort change" : "Moving to its new working folder";
-      const after = this.modelSettingsPending ? `on ${settings}` : "there";
-      this.owner.add({ id, role: "notice", text: `${what} is waiting for active work to finish (${displayName(this.engine)}: ${this.ownWorkWords()}). ${turn.origin === "user" ? "Your message is" : "Its next message is"} queued and is sent ${after} as soon as that work finishes.`, date: toSwiftDate() });
+      const id = this.holdCard(turn.origin === "user");
       // Work whose end the app hears of without an event (a background task too old to hold the bot) is seen here.
       const timer = setInterval(() => this.checkSettingsHold(), 15_000);
       timer.unref?.();
@@ -332,10 +336,81 @@ export class BotRestart {
   }
 
   /**
+   * The card that says a message waits, with its two ways out (2026-12-15): restart now (its active work is stopped) or send now on
+   * the current settings (the restart still waits). A folder move offers only the first: nothing may go to the old folder's process.
+   */
+  private holdCard(yours: boolean): string {
+    const settings = this.restartReason?.shown ?? "the new model or effort";
+    const what = this.modelSettingsPending ? "Model or effort change" : "Moving to its new working folder";
+    const after = this.modelSettingsPending ? `on ${settings}` : "there";
+    const text = `${what} is waiting for active work to finish (${displayName(this.engine)}: ${this.ownWorkWords()}). ${yours ? "Your message is" : "Its next message is"} queued and is sent ${after} as soon as that work finishes.`;
+    const choices = [{ label: HOLD_RESTART_NOW, detail: "Stops its active work" }, ...(this.folderPending ? [] : [{ label: HOLD_SEND_NOW, detail: "The restart still waits" }])];
+    let id = "";
+    id = this.appNotice(text, choices, (index) => this.holdPicked(id, index));
+    return id;
+  }
+
+  /** A way out of the card was picked: the messages waiting now go, after a restart that stops its work or on the current settings. */
+  private holdPicked(id: string, index: number) {
+    const hold = this.settingsHold;
+    // A card whose hold already ended (its work finished meanwhile): nothing is left to let go.
+    if (!hold || hold.noticeId !== id) return;
+    const exit: HoldExit = index === 0 ? "restart" : "current";
+    // Made again where it happens (CS-02): its folder may have moved since the card was drawn; the old folder's process never gets it.
+    if (exit === "current" && this.folderPending) {
+      this.closeHoldCard(hold);
+      this.settingsHold = { noticeId: this.holdCard(true), timer: hold.timer };
+      this.updated();
+      return;
+    }
+    // Only the messages waiting now (each once: they stay where they are in line); a later one waits again with a card of its own.
+    const waiting = this.queue.filter((turn) => turn.open && this.waitsForRestart(turn));
+    for (const turn of exit === "restart" ? this.queue.filter((turn) => turn.open) : waiting) this.holdExits.set(turn, exit);
+    clearInterval(hold.timer);
+    this.settingsHold = null;
+    this.closeHoldCard(hold);
+    this.log(exit === "restart" ? "restart now: its active work is stopped and the queued message goes on the new settings"
+      : `the ${waiting.length} queued message(s) go now on the current settings; the restart waits for its work to finish`);
+    this.updated();
+    if (!this.turn && !this.tidying && !this.switching) this.next();
+  }
+
+  /** The way out picked for `turn` on the card it waited behind, if any. */
+  holdExit(turn: Turn): HoldExit | undefined { return this.holdExits.get(turn); }
+
+  /** The card goes from the chat; nothing waits for its buttons any more. */
+  private closeHoldCard(hold: { noticeId: string }) {
+    const owner = this.owner;
+    owner.appQuestions.delete(hold.noticeId);
+    owner.appAnswers.delete(hold.noticeId);
+    const card = owner.records.find((record) => record.id === hold.noticeId);
+    if (card) owner.remove(card);
+  }
+
+  /** The app quits with a message held (`Bot.shutdown`): the card says it was not sent, with no buttons left. */
+  abandonSettingsHold() {
+    const hold = this.settingsHold;
+    if (!hold) return;
+    clearInterval(hold.timer);
+    this.settingsHold = null;
+    const owner = this.owner;
+    owner.appQuestions.delete(hold.noticeId);
+    owner.appAnswers.delete(hold.noticeId);
+    const card = owner.records.find((record) => record.id === hold.noticeId);
+    if (!card) return;
+    card.text = "Model or effort change was waiting for active work to finish; the app quit first, so the queued message was not sent.";
+    delete card.choices;
+    delete card.appQuestion;
+    owner.changed(card);
+  }
+
+  /**
    * Whether `turn` waits for this head's own work before the restart it owes. Yours always; after a move every turn but
    * the tidy (a routine, a worker's report, a follow-up, the resume note): none may go to the process in the old folder.
+   * A turn let go from the card (`holdPicked`) waits no more.
    */
   waitsForRestart(turn: Turn): boolean {
+    if (this.holdExits.has(turn)) return false;
     return turn.origin === "user" || (this.folderPending && turn.origin !== "tidy");
   }
 
@@ -349,8 +424,7 @@ export class BotRestart {
     }
     clearInterval(hold.timer);
     this.settingsHold = null;
-    const card = this.owner.records.find((record) => record.id === hold.noticeId);
-    if (card) this.owner.remove(card);
+    this.closeHoldCard(hold);
     if (waiting) this.log("settings hold released: your queued message goes now");
     return true;
   }
