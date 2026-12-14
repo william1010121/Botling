@@ -1,6 +1,7 @@
 // The rows of agents moved in and of sub bots, built by the core for every bot's `subagentRows`, carry the short prompt
 // preview too (the rows of a worker's own bot are in switch-snapshot.test.ts).
 import { describe, expect, it } from "vitest";
+import { SubagentBook } from "../../src/core/subagents";
 import { CoreAgents } from "../../src/core/server/agents";
 import { CoreBots } from "../../src/core/server/bots";
 import { SUBAGENT_ROW_PROMPT_CHARS, SubagentRowView } from "../../src/contract";
@@ -26,7 +27,7 @@ describe("row prompts of moved-in agents and sub bots", () => {
       host: { botId: "host", engine: "claude" }, summary: { description: "Moved", prompt: brief.slice(0, 900) },
       ownerView: { unsettledAt: null, settledAt: null },
     });
-    const hostRow = { outputTokens: null, title: "Moved", head: "claude", startedAt: 1, endedAt: null, prompt: brief };
+    const hostRow = { workerEngine: "codex", workerModel: "cross", outputTokens: null, title: "Moved", head: "claude", startedAt: 1, endedAt: null, prompt: brief };
     const self = {
       agentFlags: () => ({ agentMoves: false }),
       agents: { movedIn: () => [record("w1"), record("w2")] },
@@ -37,6 +38,26 @@ describe("row prompts of moved-in agents and sub bots", () => {
     expect(rows.map((row) => row.id)).toEqual(["w1", "w2"]);
     expect(rows[0]!.prompt).toBe(brief.slice(0, SUBAGENT_ROW_PROMPT_CHARS));
     expect(rows[1]!.prompt).toBe(brief.slice(0, SUBAGENT_ROW_PROMPT_CHARS));
+    expect(rows[0]).toMatchObject({ head: "claude", workerEngine: "codex", workerModel: "cross" });
+    expect(rows[1]).not.toHaveProperty("workerEngine");
+    expect(rows[1]).not.toHaveProperty("workerModel");
     for (const row of rows) expect(SubagentRowView.safeParse(row).success).toBe(true);
   });
+});
+
+it("projects worker runtime independently of the owning head without hydrating steps", () => {
+  const book = new SubagentBook();
+  book.started({ id: "w", description: "Check", type: null, prompt: "Check", background: true });
+  book.loadSteps = () => { throw Error("no history reads"); };
+  const record = book.list[0]!;
+  record.stepCount = 42;
+  record.model = "requested-only";
+  const read = () => SubagentRowView.parse(book.rows("claude")[0]);
+  expect(read()).not.toHaveProperty("workerEngine");
+  expect(read()).not.toHaveProperty("workerModel");
+  book.runtime("w", { engine: "codex" }, "resolved");
+  expect(read()).toMatchObject({ head: "claude", workerEngine: "codex", workerModel: "resolved" });
+  expect(read()).not.toHaveProperty("steps");
+  record.runtime = { engine: "constructor" };
+  expect(read()).not.toHaveProperty("workerEngine");
 });

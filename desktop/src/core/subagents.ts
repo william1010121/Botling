@@ -20,7 +20,7 @@ import type { SubagentLine } from "./store/subagent-store";
 export type SubagentStatus = "running" | "completed" | "failed" | "stopped";
 
 /** A row for the left column / "Settled" (the contract's SubagentRowView). */
-export interface SubagentRow { waitingOn?: WaitingOnView; outputTokens?: number | null; id: string; title: string; status: SubagentStatus; head: "claude" | "codex" | "agy" | null; startedAt: number; endedAt: number | null; unsettledAt: number | null; settled: boolean; prompt: string; group?: { id: string; title: string } }
+export interface SubagentRow extends Pick<import("../contract").SubagentRowView, "workerEngine" | "workerModel"> { waitingOn?: WaitingOnView; outputTokens?: number | null; id: string; title: string; status: SubagentStatus; head: "claude" | "codex" | "agy" | null; startedAt: number; endedAt: number | null; unsettledAt: number | null; settled: boolean; prompt: string; group?: { id: string; title: string } }
 
 export { LISTED_AFTER_ENDING_MS, LISTED_AT_MOST, listedRows, settledRows } from "../contract";
 
@@ -470,6 +470,16 @@ export class SubagentBook {
     }));
   }
 
+  /** Runtime reports are independent of the owning head. An Agent call alone can carry only a requested model. */
+  private runtimeRow(record: SubagentRecord): Pick<SubagentRow, "workerEngine" | "workerModel"> {
+    const runtime = record.runtime;
+    if (!runtime || typeof runtime !== "object" || !Object.hasOwn(runtime, "engine") || !("engine" in runtime)) return {};
+    const engine = runtime.engine;
+    if (engine !== "claude" && engine !== "codex" && engine !== "agy") return {};
+    const model = typeof record.model === "string" ? record.model.trim() : "";
+    return { workerEngine: engine, ...(model && model.length <= 200 ? { workerModel: model } : {}) };
+  }
+
   /** The rows the left column and "Settled" draw: the ones the bot sent itself (not a subagent's own). */
   rows(head: "claude" | "codex" | "agy" | null): SubagentRow[] {
     return this.list.filter((subagent) => !subagent.parentID).map((subagent) => ({
@@ -477,6 +487,7 @@ export class SubagentBook {
       title: subagent.description.slice(0, 400),
       status: subagent.status,
       head,
+      ...this.runtimeRow(subagent),
       outputTokens: reportedOutputTokens(subagent),
       startedAt: fromSwiftDate(subagent.startedAt),
       endedAt: typeof subagent.endedAt === "number" ? fromSwiftDate(subagent.endedAt) : null,

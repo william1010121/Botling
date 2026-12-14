@@ -122,6 +122,8 @@ export class CoreAgents {
         title: (row?.title || record.summary.description).slice(0, 400),
         status: rowStatus(record.state),
         head: row?.head ?? record.host.engine,
+        ...(row?.workerEngine ? { workerEngine: row.workerEngine } : {}),
+        ...(row?.workerModel ? { workerModel: row.workerModel } : {}),
         startedAt: row?.startedAt ?? record.createdAt,
         endedAt: record.state === "running" ? null : row?.endedAt ?? record.endedAt,
         unsettledAt: record.ownerView.unsettledAt,
