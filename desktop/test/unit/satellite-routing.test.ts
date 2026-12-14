@@ -178,6 +178,127 @@ describe("review R12: satellite paths and unreadable answers", () => {
   });
 });
 
+describe("review R12 after R11: a cancel names the whole worker, keys are per run, entries sent again", () => {
+  /** A head handoff whose first run the satellite created (w1). */
+  async function created(over: Parameters<typeof setup>[0] = {}) {
+    const ctx = setup(over);
+    ctx.host.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true } : undefined);
+    const { task_id } = await headHandoff(ctx.core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(ctx.core.get(task_id)?.engineData.satellite).toMatchObject({ created: true }));
+    ctx.host.auto = undefined;
+    return { ...ctx, task_id };
+  }
+
+  it("a follow-up while the cancel of its worker is unanswered: no send until the cancel is answered", async () => {
+    const { core, host, task_id } = await created();
+    await core.cancel(task_id);
+    await vi.waitFor(() => expect(host.of("peer.worker.cancel")).toHaveLength(1));
+    await core.message({ task_id, message: "more" });
+    expect(host.of("peer.worker.send")).toEqual([]);
+    host.auto = () => ({ state: "accepted" });
+    host.of("peer.worker.cancel")[0]!.resolve({ noted: true });
+    await vi.waitFor(() => expect(host.of("peer.worker.send")).toHaveLength(1));
+    expect(host.of("peer.worker.send")[0]!.cmd).toMatchObject({ worker: "w1", run: 2, key: keyOf(task_id, 2), message: "more" });
+  });
+
+  it("a cancel whose answer was lost stays owed: sent again first on the next link, the follow-up after its answer", async () => {
+    const { core, host, satellite, task_id } = await created();
+    await core.cancel(task_id);
+    await vi.waitFor(() => expect(host.of("peer.worker.cancel")).toHaveLength(1));
+    host.of("peer.worker.cancel")[0]!.reject(Object.assign(new Error("closed"), { kind: "lost" }));
+    await vi.waitFor(() => expect(host.logs.some((line) => line.includes("cancel not answered"))).toBe(true));
+    await core.message({ task_id, message: "more" });
+    expect(host.of("peer.worker.send")).toEqual([]);
+    host.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((key: string) => ({ key, state: "unknown" })) }
+      : cmd.type === "peer.worker.cancel" ? { noted: true } : { state: "accepted" });
+    await satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(host.of("peer.worker.send")).toHaveLength(1));
+    const types = host.sent.map((sent) => sent.cmd.type);
+    expect(types.lastIndexOf("peer.worker.cancel")).toBeGreaterThan(0);
+    expect(types.indexOf("peer.worker.send")).toBeGreaterThan(types.lastIndexOf("peer.worker.cancel"));
+  });
+
+  it("a status asked before the follow-up's send was accepted is stale for it: the run goes on (CS-02)", async () => {
+    const { core, host, satellite, port, task_id } = await created();
+    await core.cancel(task_id);
+    await vi.waitFor(() => expect(host.of("peer.worker.cancel")).toHaveLength(1));
+    host.of("peer.worker.cancel")[0]!.reject(Object.assign(new Error("closed"), { kind: "lost" }));
+    await vi.waitFor(() => expect(host.logs.some((line) => line.includes("cancel not answered"))).toBe(true));
+    await core.message({ task_id, message: "more" });
+    const delivered = port.delivered.length;
+    const pass = satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(host.of("peer.worker.status")).toHaveLength(1));
+    expect(host.of("peer.worker.cancel")).toHaveLength(2);
+    // The cancel is answered while the status is awaited: the follow-up's send goes and is accepted.
+    host.auto = () => ({ state: "accepted" });
+    host.of("peer.worker.cancel")[1]!.resolve({ noted: true });
+    await vi.waitFor(() => expect(core.get(task_id)?.engineData.satellite).toMatchObject({ key: keyOf(task_id, 2), created: true }));
+    host.of("peer.worker.status")[0]!.resolve({ items: [{ key: keyOf(task_id, 2), state: "unknown" }] });
+    await pass;
+    expect(core.get(task_id)?.status).toBe("running");
+    expect(port.delivered).toHaveLength(delivered);
+    expect(host.of("peer.worker.send")).toHaveLength(1);
+  });
+
+  it("a follow-up made while offline is unknown there: once linked it is sent, never ended as lost", async () => {
+    const { core, host, satellite, port, task_id } = await created();
+    satellite.apply(SAT, [entry("peer.report", { ...runRef(keyOf(task_id)), outcome: "done", text: "first" })]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    host.states.set(SAT, "offline");
+    await core.message({ task_id, message: "more" });
+    expect(host.of("peer.worker.send")).toEqual([]);
+    host.states.set(SAT, "live");
+    host.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((key: string) => ({ key, state: "unknown" })) } : { state: "accepted" });
+    await satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(host.of("peer.worker.send")).toHaveLength(1));
+    expect(host.of("peer.worker.send")[0]!.cmd.key).toBe(keyOf(task_id, 2));
+    expect(port.delivered).toHaveLength(1);
+    expect(core.get(task_id)?.status).toBe("running");
+  });
+
+  it("a follow-up the satellite accepted and later calls unknown is interrupted, never sent again", async () => {
+    const { core, host, satellite, port, task_id } = await created();
+    satellite.apply(SAT, [entry("peer.report", { ...runRef(keyOf(task_id)), outcome: "done", text: "first" })]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    host.auto = () => ({ state: "accepted" });
+    await core.message({ task_id, message: "more" });
+    await vi.waitFor(() => expect(core.get(task_id)?.engineData.satellite).toMatchObject({ key: keyOf(task_id, 2), created: true }));
+    host.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((key: string) => ({ key, state: "unknown" })) } : { state: "accepted" });
+    await satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(2));
+    expect(port.delivered[1]!.text).toMatch(/no longer knows this run/);
+    expect(host.of("peer.worker.send")).toHaveLength(1);
+  });
+
+  it("entries sent again (a rotate re-sends acked ones): one note and one report; a new body under a reused seq is applied", async () => {
+    const { satellite, port, notes, task_id } = await created();
+    const key = keyOf(task_id);
+    const note = (seq: number, message: string) => ({ seq, ...entry("peer.note", { ...runRef(key), kind: "report", name: "w", message, files: [] }) });
+    satellite.apply(SAT, [note(5, "half")]);
+    satellite.apply(SAT, [note(5, "half")]);
+    expect(notes.map((n) => n.note.message)).toEqual(["half"]);
+    satellite.apply(SAT, [note(5, "restored")]);
+    expect(notes.map((n) => n.note.message)).toEqual(["half", "restored"]);
+    const report = { seq: 6, ...entry("peer.report", { ...runRef(key), outcome: "done", text: "end" }) };
+    satellite.apply(SAT, [note(5, "half"), report]);
+    satellite.apply(SAT, [note(5, "half"), report]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    expect(notes).toHaveLength(2);
+    expect(port.delivered).toHaveLength(1);
+  });
+
+  it("an event written in its smallest form there shows its text as left out (CS-14)", async () => {
+    const { satellite, port, task_id } = await created();
+    const key = keyOf(task_id);
+    satellite.apply(SAT, [
+      entry("peer.event", { ...runRef(key), event: { type: "textDelta", leftOut: "[left out on the satellite: this entry could not be written as it was]" } }),
+      entry("peer.report", { ...runRef(key), outcome: "done", text: "" }),
+    ]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    expect(port.delivered[0]!.text).toContain("[left out on the satellite: this entry could not be written as it was]");
+  });
+});
+
 describe("host: head only, never with isolated_git / role / subagent_type / artifact (no chaining)", () => {
   it("refuses host from any caller that is not a head, with nothing recorded or sent", async () => {
     const { core, host, store } = setup();
