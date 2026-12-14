@@ -217,6 +217,7 @@ export class HeadEvents {
       return;
     }
     if (item.kind === "init") {
+      this.host.headRun.sessionReady(head);
       if (this.engine === "agy") this.store.saveSetting("agyRecovery", undefined);
       const renamed = item.sessionId !== this.session.sessionId && /^[0-9a-f-]{36}$/i.test(item.sessionId) ? item.sessionId : undefined;
       if (this.session.started && !renamed) return;
@@ -604,6 +605,9 @@ export class HeadEvents {
     const recoveryPaused = workflowRecoveryPaused(this.owner.profile.workflow);
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
     const lostSession = lostToNetwork && this.session.started ? { ...this.session } : null;
+    // The restart's strict resume was refused after the head had started (Codex's `thread/resume` failed): retrying it would be
+    // refused again on every message, so the recovery is over, as for a refused mapping (head.ts `ensureHead`). Nothing is replayed.
+    const resumeRefused = this.host.headRun.strictResumeRefused(head) && !exit.expected && !this.shuttingDown && !lostToNetwork;
     this.detach();
     this.progress.retryingEnded();
     this.progress.codexRetryEnded();
@@ -643,7 +647,17 @@ export class HeadEvents {
     // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).
     this.stopTasks(exit.expected && this.restarting === head);
     this.log(`head exited (${why})${exit.expected ? "" : " unexpectedly"}`);
-    if (exit.expected && this.restarting === head) {
+    if (resumeRefused) {
+      // The session keeps its identity; the next message starts a fresh one, briefed from memory.md and the chat.
+      this.host.restarts.restartResumed();
+      this.host.restarts.recoveryEnded();
+      this.host.headRun.freshSessionAsked();
+      this.briefingDue();
+      if (!failedTurn) {
+        this.add({ id: newId(), role: "error", text: `The conversation could not be resumed after the restart. Your next message starts a new one. ${exit.stderr.slice(-1_000)}`.trim(), date: toSwiftDate() });
+        this.bumpUnread();
+      }
+    } else if (exit.expected && this.restarting === head) {
       // Ended to start again before a message: the same session goes on (`--resume`).
       this.host.restartEnded();
     } else if ((this.restartRecovery && !(exit.expected && this.engine === "claude")) || (exit.expected && this.engine === "agy")) {

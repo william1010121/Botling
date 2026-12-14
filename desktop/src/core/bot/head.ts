@@ -152,6 +152,8 @@ export class BotHead {
   tidyFollowUp: ((text: string) => void) | null = null;
   /** The next start opens a fresh session even if the current session still looks resumable. */
   freshSessionPending = false;
+  /** Heads started on a restart's strict resume whose session has not been ready yet (no `init`): an exit before it is a refused resume. */
+  private readonly strictResumes = new WeakSet<AgentHead>();
   /** ensureHead began a new session for the message being sent (its briefing says it all; no restart note). */
   startedFresh = false;
   /** The new session has been served its first message. */
@@ -211,6 +213,10 @@ export class BotHead {
   adoptedAs(adopted: boolean) { this.adoptedSession = adopted; }
   /** The next head starts the session afresh even if it looks unchanged (a manual restart). */
   freshSessionAsked() { this.freshSessionPending = true; }
+  /** `head` has its session (`init`): its strict resume was taken. */
+  sessionReady(head: AgentHead) { this.strictResumes.delete(head); }
+  /** `head` ended before its strict resume gave it a session (once per head). */
+  strictResumeRefused(head: AgentHead): boolean { return this.strictResumes.delete(head); }
   /** The briefing is due again, unless the session never started (an exit that keeps the session). */
   briefingDue() { this.briefing = !this.session.started; }
   /** The wake briefing has been given. */
@@ -368,12 +374,14 @@ export class BotHead {
       const restartWorkers=this.restartWorkerRecords;
       const restartTurn=this.restartProviderTurn;
       const restartRecovery=this.restartWorkersSince;
+      const strictResume=this.restartRecovery && config.resume;
       this.host.restarts.restartResumed();
       head = new CodexHead({...config, projectWorkflow, extraTools, tabToolStamp, ...(workflow ? { workflow, workflowReviewPending, workflowPlanning } : {}),
-        browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume:this.restartRecovery && config.resume,
+        browser: (name, args, caller) => this.botTool(head, name, args, caller), restartWorkers, restartRecovery, restartTurn, strictResume,
         workerCore: this.workerCore, workerSink: (item) => this.onWorkerOutput(item)}, { onItem: item => {
         this.onItem(head, item);
       }, onExit: exit => this.onExit(head, exit) });
+      if (strictResume) this.strictResumes.add(head);
     } else {
       const base = this.options.headConfig(this.profile, start);
       const config = tree ? { ...base, cwd: tree.cwd, addDirs: [...new Set([...(base.addDirs ?? []), ...tree.addDirs])] } : base;
