@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The 4A worker wall (WorkerOverview.tsx) in the chat's place, without any Workflow: the guards of the overview flow that moved from
 // App.tsx into app/use-worker-overview.ts (CS-20). Opening it shows Chat; a tab pick and a rail pick of another bot close it for good;
-// a watched worker, a tab, Storage or Resource dispatch only cover it.
+// a watched worker, a tab, Storage or Resource dispatch only cover it. Any rail pick of a bot closes it (App.tsx onSelectBot).
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -87,10 +87,8 @@ it("opens the wall from a big job's row; a tab pick (Chat, Resource dispatch) an
 
 type Overview = ReturnType<typeof useWorkerOverview>;
 
-it("keeps every guard of the moved overview flow: open's side effects, covered hides without closing, choose and keepFor close", async () => {
+it("keeps every guard of the moved overview flow: open's side effects, covered hides without closing, choose and close close it", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const workflowChild: BotView = { ...base, id: "wf", parent: project.id, workflow: { startedAt: 1 } };
-  const plainChild: BotView = { ...base, id: "sub", parent: project.id };
   let chatBot = other.id;
   const store = fake<WorkspaceStore>({ watch: vi.fn(), select: vi.fn(async (id: string) => { chatBot = id; }), getView: () => ({ chat: { botId: chatBot } }) as never });
   const chooseTab = vi.fn();
@@ -133,13 +131,6 @@ it("keeps every guard of the moved overview flow: open's side effects, covered h
     await act(async () => hook.choose(project.id, STORAGE_TAB));
     expect(hook.current).toBeNull();
     expect(chooseTab).toHaveBeenCalledExactlyOnceWith(project.id, STORAGE_TAB);
-    // Rail picks: a workflow sub bot of the wall's project keeps it; a plain sub bot, another bot, an unknown bot or the web close it.
-    for (const [target, web, kept] of [[workflowChild, false, true], [plainChild, false, false], [other, false, false], [undefined, false, false],
-      [workflowChild, true, false]] as const) {
-      await act(async () => hook.open(project.id, null));
-      await act(async () => hook.keepFor(target, web));
-      expect(hook.current !== null, `${target?.id ?? "unknown"} web=${web}`).toBe(kept);
-    }
     await act(async () => hook.open(project.id, null));
     await act(async () => hook.close());
     expect(hook.current).toBeNull();

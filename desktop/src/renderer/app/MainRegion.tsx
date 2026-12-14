@@ -6,7 +6,6 @@ import type { useApprovalSheet } from "../ApprovalSheet";
 import { FloatingChat, type useFloatMemory } from "../FloatingChat";
 import { useSecondChat } from "./use-second-chat";
 import { tabChild, tabKey, type MainTab } from "../main-tabs";
-import { ColumnDivider } from "../ColumnDivider";
 import { ChatBody } from "../NoteDock";
 import { MainTabFrame, type BuiltinRunner } from "../Plugins";
 import { RegionSlot } from "../shell/regions";
@@ -52,9 +51,8 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
   const child = noteKey ? tabChild(view.bots, bot?.id, tab) : undefined;
   const tabChat = useSecondChat(client, store, noteOpen && !workflow.bot ? child : null, fail);
   const active = workflow.bot ? workflow : tabChat;
-  // A docked workflow chat gets its own divider (workflowChat); the Note's divider is only for the Note's chats.
-  const workflowDocked = !!workflow.bot && floatMemory.workflow.docked;
-  const noteDocked = workflow.bot ? false : child ? noteOpen && floatMemory.tab.docked : parentNoteDocked;
+  const noteDocked = workflow.bot ? floatMemory.workflow.docked
+    : child ? noteOpen && floatMemory.tab.docked : parentNoteDocked;
   const onOpenChat = (botId: string, messageId?: string) => {
     if (!messageId && openWorkflowChat(store, botId, fail)) return;
     runBuiltin("page", { id: "botling.openChat", botId, ...(messageId ? { messageId } : {}) });
@@ -64,7 +62,7 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
       <div ref={column} className={`chat-column${tab || storageOn ? " main-tab-on" : ""}`}>
       {topBar}
       {alerts}
-      <ChatBody docked={noteDocked} workflowDocked={workflowDocked}>
+      <ChatBody docked={noteDocked}>
       {tab && bot ? <MainTabFrame key={`${bot.id}/${tabKey(tab)}`} client={client} plugin={tab.plugin} view={tab.id} title={tab.title} botId={bot.id} onBuiltin={runBuiltin}
         components={view.components} bots={view.bots} ask={ask} quoteBotId={child?.id}
         overlay={noteKey && !workflow.bot ? <FloatingChat place={child ? "tab" : "note"} bot={child ?? bot} look={view.settings?.botLook ?? "original"}
@@ -74,7 +72,6 @@ export function MainRegion({ client, store, view, bot, tab, storageOn, topBar, a
       <>
       {active.bot && <ChatFrame passive client={client} store={store} onError={fail}
         onSent={() => setError(null)} onAsk={ask} onOpenChat={onOpenChat} />}
-      {workflowDocked && <ColumnDivider column="workflowChat" />}
       <ChatFrame client={client} store={active.bot ? active.store : store} onError={fail} onSent={() => setError(null)} onAsk={ask}
         onOpenChat={onOpenChat}
         bubbleBot={!active.bot && bot && !paneOpen && (!(tab || storageOn) || noteDocked || !floatMemory.preview.docked) ? bot : null}

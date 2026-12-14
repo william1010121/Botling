@@ -175,7 +175,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       chatBotId: store.selected ?? null, switchTrace: store.railTrace,
       query, setQuery, search, makingBot: dialogs.makingBot, setMakingBot: dialogs.setMakingBot, creating: dialogs.creating, viewedWorkers, settingsOpen: settings.settingsOpen,
       onOpenSettings: openSettings, onCreateBot: createBot,
-      onSelectBot: (botId) => { overview.keepFor(view.bots.find((candidate) => candidate.id === botId), !!web); selectBot(botId); },
+      onSelectBot: (botId) => { overview.close(); selectBot(botId); },
       onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
       onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: openSubagent, onOpenOverview: overview.open, onSettleSubagent: settleSubagent,
       onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) void store.select(maintainer.id); },

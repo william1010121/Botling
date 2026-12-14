@@ -4,7 +4,7 @@
 // (the chat, the browser's page) follow their placeholders' boxes as usual (editor-surface.ts, BrowserPane.tsx).
 // Handles never sit over those boxes (styles.css insets the page by HANDLE px), so the pointer always reaches them.
 
-export type ColumnId = "rail" | "right" | "browser" | "noteChat" | "workflowChat";
+export type ColumnId = "rail" | "right" | "browser" | "noteChat";
 
 export interface ColumnSpec {
   id: ColumnId;
@@ -40,8 +40,6 @@ export const COLUMNS: Record<ColumnId, ColumnSpec> = {
   // The bot's chat docked beside the Note (NoteDock.tsx): the Note keeps NOTE_MIN.
   noteChat: { id: "noteChat", key: "botling.noteChatWidth", cssVar: "--note-chat-w", selector: ".chat-body.note-docked > #chat-frame", min: 300, max: 900, fallback: 380, side: "right", label: "Resize the chat beside the Note",
     within: { neighbour: ".chat-body.note-docked > .main-tab", min: 320 } },
-  workflowChat: { id: "workflowChat", key: "botling.workflowChatWidth", cssVar: "--workflow-chat-w", selector: ".workflow-docked > #chat-frame", min: 300, max: 900, fallback: 380, side: "right", label: "Resize the workflow chat",
-    within: { neighbour: ".workflow-docked > .main-tab, .workflow-docked > .workflow-parent-chat", min: 320 } },
 };
 
 /** The width a column may take: its own limits, and at most `room` (what leaves the chat its minimum), never under min. */
