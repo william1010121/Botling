@@ -28,7 +28,8 @@ describe("the main bot is told to use subagents, not teams", () => {
       const prompts = botPrompts({ profile: profile("main"), engine });
       const all = JSON.stringify(prompts);
       expect(all).not.toMatch(/<team\b|temporary team/i);
-      if (engine === "claude") expect(JSON.stringify(prompts)).toContain("use a subagent");
+      // Since M8 v2 (58f348979) no-project work goes to an app worker, not a helper team of any kind.
+      if (engine === "claude") expect(prompts.system).toContain("hand it to an app worker (app_handoff); start no other helper team");
     });
   }
   it("the wake briefing lists projects and bots but no teams", () => {
@@ -56,6 +57,11 @@ describe("New group is gone", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(createElement(App, { client: fixture.client, store: fixture.store })));
+      // The compact chrome (1eba562d9) put Add project and New bot behind "+ New ▾".
+      const add = host.querySelector<HTMLButtonElement>(".rail-new-button");
+      expect(add).toBeTruthy();
+      await act(async () => add!.click());
+      expect(host.querySelector(".rail-new-menu")?.textContent).toContain("Add project");
       expect(host.textContent).toContain("New bot");
       expect(host.textContent).not.toMatch(/New group|Add a project, a bot or a group/);
       expect(host.querySelector(".new-group-button, .group-row")).toBeNull();

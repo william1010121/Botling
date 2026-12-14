@@ -165,6 +165,8 @@ export class CodexHead implements HeadAdapter {
   private expected = false;
   private closed = false;
   private failure: string | null = null;
+  /** Codex refused the restart's strict resume (`HeadExit.resumeRefused`). */
+  private resumeRefused = false;
   private savedWorkers = "";
   private savedMonitors = "";
   readonly session: CodexSession;
@@ -253,7 +255,7 @@ export class CodexHead implements HeadAdapter {
       this.perform(this.session.exited(stderr));
       this.handlers.onExit({
         code: this.failure ? 1 : code, signal, stderr,
-        expected: this.expected, silent: !this.printed,
+        expected: this.expected, silent: !this.printed, ...(this.resumeRefused ? { resumeRefused: true as const } : {}),
       });
     };
     child.once("error", (error) => report(null, null, cliStartError("codex", this.config.command, error)));
@@ -368,6 +370,7 @@ export class CodexHead implements HeadAdapter {
           break;
         case "failed":
           this.failure = output.message;
+          if (output.resumeRefused) this.resumeRefused = true;
           this.stopEditors();
           this.closeInput();
           void this.process?.terminate({ graceMs: 1_000 });

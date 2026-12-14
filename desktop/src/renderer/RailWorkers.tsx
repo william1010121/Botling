@@ -6,7 +6,7 @@
 import type { SubagentRowView } from "../contract";
 import { Icon } from "./icons";
 import { PickMark } from "./worker-pick";
-import { railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime, type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List } from "./rail-workers";
+import { RAIL_JOB_MANY, railJobCounts, railJobMany, railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime, type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List } from "./rail-workers";
 
 export interface RailWorkerActions {
   onOpen: (ownerId: string, row: SubagentRowView) => void;
@@ -15,6 +15,19 @@ export interface RailWorkerActions {
   onAll: (key: string) => void;
   /** A job clicked open or folded (its key). */
   onToggleJob: (key: string) => void;
+  /** The worker overview page for a bot (job null: every worker) or one of its jobs. Absent: a big job just unfolds. */
+  onOverview?: (ownerId: string, job: string | null) => void;
+}
+
+/** A job's workers as one segmented bar (running, done, failed, stopped, in the list's order): its progress at a glance, however many. */
+function SegBar({ members }: { members: RailJob["members"] }) {
+  const counts = railJobCounts(members);
+  return (
+    <span className="rail-wk-seg" aria-hidden="true">
+      {(["running", "done", "failed", "stopped"] as const).filter((state) => counts[state] > 0)
+        .map((state) => <span key={state} className={`rail-wk-segpart ${state}`} style={{ flexGrow: counts[state] }} />)}
+    </span>
+  );
 }
 
 function StateMark({ state, viewed }: { state: RailWorkerItem["state"]; viewed: boolean }) {
@@ -76,7 +89,7 @@ function More({ more, showingAll, label, onClick, lang }: { more: number; showin
 }
 
 /** One job's workers as one item; opened, its workers under it. */
-function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang: string | null; actions: RailWorkerActions }) {
+function JobItem({ botId, job, now, lang, actions }: { botId: string; job: RailJob; now: number; lang: string | null; actions: RailWorkerActions }) {
   const w = railWords(lang);
   const state = railJobState(job);
   const meta = railJobMeta(job, now, lang);
@@ -84,7 +97,40 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
   const workflowJob = job.subBot?.workflow && job.title === job.subBot.name;
   const subBot = workflowJob ? null : job.subBot;
   // Its state is not a class: the worker rows' state colours (green "Done", red "Failed") are not its second line's.
-  const classes = ["rail-wk-row", "rail-wk-job", job.open ? "open" : "", job.selected ? "selected" : ""].filter(Boolean).join(" ");
+  const many = railJobMany(job) && !!actions.onOverview;
+  const classes = ["rail-wk-row", "rail-wk-job", many ? "many" : "", job.open ? "open" : "", job.selected ? "selected" : ""].filter(Boolean).join(" ");
+  if (many) {
+    // Many workers: the row opens the overview page (a click anywhere on it); the arrow at its start is the only part that unfolds the list in the column.
+    const label = w.overviewOf(job.title, job.members.length);
+    return (
+      <div className="rail-wk-jobwrap" data-job={job.key}>
+        <div className={classes} data-state={state}>
+          <button type="button" className="rail-wk-fold" aria-expanded={job.open} title={job.open ? w.closeJob(job.title) : w.expandJob(job.members.length)}
+            aria-label={job.open ? w.closeJob(job.title) : w.openJob(job.title, job.members.length)} onClick={() => actions.onToggleJob(job.key)}>
+            <span className="subagent-arrow" aria-hidden="true"><Icon name={job.open ? "chevronDown" : "turnDownRight"} size={11} /></span>
+          </button>
+          <button type="button" className="rail-wk-open" title={label} aria-label={[label, subBot ? w.ofSubBot(subBot.name) : "", meta].filter(Boolean).join(", ")}
+            onClick={() => actions.onOverview?.(botId, job.key)}>
+            <StateMark state={state} viewed={false} />
+            <span className="rail-wk-text">
+              <span className="rail-wk-jobline">
+                <span className="rail-wk-name">{job.title}</span>
+                <SegBar members={job.members} />
+              </span>
+              <span className="rail-wk-meta"><SubBotTag subBot={subBot} /><span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span></span>
+            </span>
+            <span className="rail-wk-go" aria-hidden="true"><Icon name="grid" size={12} /><span className="rail-wk-chevron"><Icon name="chevronLeft" size={9} /></span></span>
+          </button>
+        </div>
+        {job.open && (
+          <div className="rail-wk-members">
+            {job.shown.map((item) => <WorkerItem key={item.row.id} item={workflowJob ? { ...item, subBot: null } : item} now={now} lang={lang} actions={actions} />)}
+            <More more={job.more} showingAll={job.showingAll} label={w.moreLabel(job.title, job.more)} onClick={() => actions.onAll(job.key)} lang={lang} />
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="rail-wk-jobwrap" data-job={job.key}>
       <div className={classes} data-state={state}>
@@ -118,15 +164,23 @@ const entryKey = (entry: RailEntry) => (entry.kind === "job" ? entry.key : entry
 
 /** A bot's list (its sub bots' workers in it, labelled). */
 export function RailWorkerList({ botId, list, name, now, lang, actions }: {
-  botId: string; list: Pick<List, "items" | "more" | "showingAll">; name: string; now: number; lang: string | null; actions: RailWorkerActions;
+  botId: string; list: List; name: string; now: number; lang: string | null; actions: RailWorkerActions;
 }) {
   const w = railWords(lang);
+  const overview = actions.onOverview && list.total >= RAIL_JOB_MANY ? actions.onOverview : null;
   return (
     <div className="rail-wk" data-bot={botId}>
       {list.items.map((entry) => entry.kind === "job"
-        ? <JobItem key={entryKey(entry)} job={entry} now={now} lang={lang} actions={actions} />
+        ? <JobItem key={entryKey(entry)} botId={botId} job={entry} now={now} lang={lang} actions={actions} />
         : <WorkerItem key={entryKey(entry)} item={entry} now={now} lang={lang} actions={actions} />)}
-      <More more={list.more} showingAll={list.showingAll} label={w.moreLabel(name, list.more)} onClick={() => actions.onAll(botId)} lang={lang} />
+      {overview ? (
+        <div className="rail-wk-foot">
+          <More more={list.more} showingAll={list.showingAll} label={w.moreLabel(name, list.more)} onClick={() => actions.onAll(botId)} lang={lang} />
+          <button type="button" className="rail-wk-all" title={w.overviewAll(list.total)} aria-label={w.overviewAll(list.total)} onClick={() => overview(botId, null)}>
+            <Icon name="grid" size={12} />{list.total}
+          </button>
+        </div>
+      ) : <More more={list.more} showingAll={list.showingAll} label={w.moreLabel(name, list.more)} onClick={() => actions.onAll(botId)} lang={lang} />}
     </div>
   );
 }

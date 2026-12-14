@@ -6,7 +6,8 @@ import { chatTokens } from "./helpers/chat-tokens";
 import { Composer } from "../src/composer";
 import { setLanguage, t } from "../src/i18n";
 import { regatherText } from "../src/regather";
-import { extensions, feedback, messageElement, messageMenu, openReportBox, refreshThinkNote, typingElement, updateTypingElement } from "../src/messages";
+import { extensions, feedback, messageElement, messageMenu, refreshThinkNote, typingElement, updateTypingElement } from "../src/messages";
+import { openReportBox } from "../src/report-box";
 import type { ChatState, MessageView, PinSize } from "../src/types";
 
 function message(overrides: Partial<MessageView>): MessageView {

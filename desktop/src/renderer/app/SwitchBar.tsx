@@ -39,6 +39,8 @@ export interface SwitchBarProps {
   /** Whether the Resource dispatch tab is offered here (the desktop shell's resources bridge). */
   dispatchOffered: boolean;
   storageOn: boolean;
+  /** The worker overview page is in the chat's place: no tab is pressed. */
+  overviewOn?: boolean;
   tabs: MainTab[];
   tabLayout: TabLayout;
   setWhiteboardOn: (on: boolean) => void;
@@ -48,8 +50,9 @@ export interface SwitchBarProps {
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge and the Sub bots button. */
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
-  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, dispatchOffered, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
-  const current = dispatchOn ? DISPATCH_TAB : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, dispatchOffered, overviewOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  // Resource dispatch is a tab; the worker wall is none (nothing pressed). The two never show at once (App.tsx `covered`).
+  const current = dispatchOn ? DISPATCH_TAB : overviewOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
   const history = useRef(new Map<string, string[]>());
   const recent = history.current.get(bot.id) ?? [];
   useEffect(() => {
