@@ -82,6 +82,9 @@ it("sends the shown run's Resume once, and nothing for another worker, another r
     await view.press({ id: "task-1", run: 1 });
     expect(view.sent).toEqual([{ type: "agent.message", botId: bot.id, subagentId: "task-1", resumeRun: 1, text: expect.stringContaining("saved conversation") }]);
     await view.settle();
+    // A stale view that still names the run while it is at work again sends nothing.
+    await act(async () => view.store.watch({ ...worker, status: "running" }));
+    await view.press({ id: "task-1", run: 1 });
     await act(async () => view.store.watch({ ...worker, status: "running", resumeRun: null }));
     await view.press({ id: "task-1", run: 1 });
     await act(async () => view.store.watch({ ...worker, resumeRun: null }));
