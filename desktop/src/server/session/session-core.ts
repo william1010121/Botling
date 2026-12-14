@@ -14,6 +14,11 @@ export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.read", "chat.shown", "doctor.run", "worker.cwd", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
   "plugins.secret",
 ]);
+/**
+ * Reqs only this machine's own window may ask, on the local socket (R18: a satellite folder's preview bytes). Every
+ * other session is refused them in `reqRefusal`, whatever its scope.
+ */
+export const LOCAL_REQS: ReadonlySet<CommandType> = new Set<CommandType>(["satellites.content.read", "satellites.content.cancel"]);
 export function servedAsReq(type: CommandType): boolean {
   const kind = routeOf(type).kind;
   return kind === "read" || REQ_ALSO.has(type);
@@ -86,6 +91,10 @@ export abstract class SessionCore {
   /** A peer session's standing, checked again on every peer request (design P); null for every other session. */
   protected peerGrant(): PeerGrant | null { return null; }
   protected closing(): void {}
+  /** A peer session's `sub` / `ack` / `unsub` of its `peer:` stream (design P, R11; session.ts). */
+  protected peerStreamFrame(message: MessageOf<"sub"> | MessageOf<"ack"> | MessageOf<"unsub">): void {
+    this.bye("closing", `subscription failed: ${message.stream}`);
+  }
 
   protected startTimers(): void {
     const helloTimer = setTimeout(() => { if (this.state === "hello") this.bye("malformed", "hello first, within 10 s"); }, this.options.helloTimeoutMs ?? HELLO_TIMEOUT_MS);
@@ -179,6 +188,7 @@ export abstract class SessionCore {
     }
     const refused = this.frameRefusal();
     if (refused) { this.bye(refused.reason, refused.detail); return; }
+    if ((message.t === "sub" || message.t === "ack" || message.t === "unsub") && this.kind.peer) { this.peerStreamFrame(message); return; }
     switch (message.t) {
       case "hello": this.bye("role", "one hello per session"); return;
       case "sub": this.queueSub(message.stream, message.cursor); return;

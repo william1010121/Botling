@@ -415,6 +415,25 @@ describe("process group exit (CS-15)", () => {
     expect(t.masterState).toBe("none");
   });
 
+  it("released(): no socket costs no ssh; a master an earlier run left is told -O exit first; a transport's own master is never released", async () => {
+    const next = make();
+    expect(await next.released(1_000)).toBe(true);
+    expect(runs()).toEqual([]); // a clean start: one stat, no spawn
+
+    const earlier = make(); // the earlier botlingd run, same data folder and alias, whose stop was not confirmed
+    await earlier.startMaster();
+    expect(await earlier.released(1_000)).toBe(false); // its own master: never told to exit from here
+    expect(await earlier.check()).toBe(true);
+
+    expect(await next.released(1_000)).toBe(true);
+    expect(runs().some((argv) => argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit")).toBe(true);
+    expect(await next.check()).toBe(false);
+    await until(() => earlier.masterState === "none"); // the earlier transport saw its master exit (its own retire ends first)
+    await next.startMaster();
+    expect(next.masterState).toBe("live");
+    expect(await next.released(1_000)).toBe(false);
+  });
+
   it("a master that dies by itself frees the transport once its group is gone, and says so", async () => {
     const real = processTreeAdapter();
     const pids: number[] = [];
