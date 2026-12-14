@@ -12,6 +12,9 @@
 // socket is left 0666), FAKE_SSH_CHILD_PIDFILE=<file> (the master starts a child in its group that ignores SIGTERM and
 // writes its pid there), FAKE_SSH_FORK=1 (ForkAfterAuthentication: the master goes on in a new session, outside its
 // process group, once its control socket is up, and the first process exits 0; FAKE_SSH_FORK_PIDFILE gets its pid).
+// For the supervisor (R05, test/unit/satellite-supervisor.test.ts): FAKE_SSH_MASTER_STDERR=<text> (the master fails
+// with that message, as ssh would), FAKE_SSH_ENV_LOG=<file> (a master appends its SSH_AUTH_SOCK, or "-" when it has
+// none), FAKE_SSH_NO_IDENTITY_AGENT=1 (`-G` prints no IdentityAgent line).
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -19,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 if (process.env.FAKE_SSH_LOG) appendFileSync(process.env.FAKE_SSH_LOG, `${JSON.stringify(args)}\n`);
+if (process.env.FAKE_SSH_ENV_LOG && args.includes("-N")) appendFileSync(process.env.FAKE_SSH_ENV_LOG, `${process.env.SSH_AUTH_SOCK ?? "-"}\n`);
 
 const opt = (name) => {
   for (let i = 0; i < args.length - 1; i++) if (args[i] === "-o" && args[i + 1].startsWith(`${name}=`)) return args[i + 1].slice(name.length + 1);
@@ -47,10 +51,11 @@ function ask(message) {
 }
 
 if (args[0] === "-G") {
-  process.stdout.write(`user tester\nhostname ${alias}.example\nport 22\nidentityfile ~/.ssh/id_ed25519\nidentityfile ~/.ssh/id_rsa\nIdentityAgent /tmp/agent.sock\nbatchmode ${opt("BatchMode")}\n`);
+  process.stdout.write(`user tester\nhostname ${alias}.example\nport 22\nidentityfile ~/.ssh/id_ed25519\nidentityfile ~/.ssh/id_rsa\n${process.env.FAKE_SSH_NO_IDENTITY_AGENT === "1" ? "" : "IdentityAgent /tmp/agent.sock\n"}batchmode ${opt("BatchMode")}\n`);
   process.exit(0);
 } else if (args.includes("-N")) {
   if (process.env.FAKE_SSH_MASTER === "hostkey") fail("Host key verification failed.");
+  if (process.env.FAKE_SSH_MASTER_STDERR) fail(process.env.FAKE_SSH_MASTER_STDERR);
   if (process.env.FAKE_SSH_FORK === "1" && !process.env.FAKE_SSH_FORKED) {
     const forked = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { detached: true, stdio: "ignore", env: { ...process.env, FAKE_SSH_FORKED: "1" } });
     forked.unref();
