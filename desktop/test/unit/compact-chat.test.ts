@@ -455,3 +455,45 @@ describe("review probes (bot/compact-ui-chat)", () => {
   });
 
 });
+
+it("replaces the workflow picker, shares the per-bot save with the slash command and never sends it", async () => {
+  setLanguage("zh-Hant");
+  const send = vi.fn(async () => {});
+  const { writes } = host({ send });
+  const composer = new Composer(document.body);
+  const state = { botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, workflowEnabled: true, graphicMode: false } as ChatState;
+  try {
+    composer.update(state);
+    expect(document.querySelector(".workflow-model")).toBeNull();
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.title).toBe("圖文模式：關 · 點一下開啟\n只套用這個 bot · 也可輸入 /show-me-only-chart");
+    toggle.click();
+    toggle.click();
+    expect(writes).toEqual([{ graphicMode: true }]);
+    await flush();
+    composer.update({ ...state, graphicMode: true });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    composer.view.dispatch({ changes: { from: 0, insert: "/sh" }, selection: { anchor: 3 } });
+    expect(document.querySelector(".mention-list.slash")?.textContent).toContain("目前：開");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    await flush();
+    expect(writes).toEqual([{ graphicMode: true }, { graphicMode: false }]);
+    expect(composer.text).toBe("");
+    composer.update({ ...state, graphicMode: undefined });
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.title).toContain("html_render");
+    composer.setText("/show-me-only-chart");
+    composer.submit();
+    expect(send).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(2);
+  } finally { composer.view.destroy(); }
+});
+
+it("draws the stored graphic divider and reply mark on the notes board", () => {
+  setLanguage("zh-Hant");
+  const divider = messageElement(message({ role: "divider", graphicMode: true }), {});
+  expect(divider.querySelector(".label")?.textContent).toBe("圖文模式已開啟 · 只套用這個 bot");
+  const row = messageElement(message({ sourceAuthor: "Author", graphicMode: true }), {}, "B", true);
+  expect(row.querySelector(".note-name + [title='圖文模式回覆'] svg")).not.toBeNull();
+});

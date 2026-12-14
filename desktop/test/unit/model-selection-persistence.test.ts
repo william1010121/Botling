@@ -104,3 +104,42 @@ it('keeps a bot\'s own Antigravity workers\' model and effort and Codex workers\
   expect('agyWorkerModel' in saved||'agyWorkerEffort' in saved||'codexWorkers' in saved).toBe(false);
  } finally {await bot.shutdown({tidy:false});}
 });
+
+it.each(["claude", "codex", "agy"])("persists graphic mode for one bot and applies it per reply on %s", async engine => {
+  const dir = tempDir("graphic-mode"), profile = mainProfile(dir);
+  mkdirSync(profile.storeDir, { recursive: true });
+  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, heads: { engines: [engine] } }));
+  const make = () => new Bot({
+    profile, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+    headConfig() { throw Error("No inference authorized"); }, prompts() { throw Error("No inference authorized"); },
+    emit() {}, log() {}, approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10,
+  });
+  let bot = make();
+  try {
+    const command = { type: "bot.configure", botId: profile.id, graphicMode: true };
+    expect(Command.safeParse({ ...command, graphicMode: "true" }).success).toBe(false);
+    expect(Command.safeParse(command).success).toBe(true);
+    const prompt = () => bot.compose(bot.newTurn("user", "Compare these", null), false);
+    expect(prompt()).not.toContain("html_render");
+    bot.configure({ graphicMode: true });
+    bot.configure({ graphicMode: true });
+    expect(bot.records.filter(row => row.role === "divider")).toHaveLength(1);
+    expect(bot.view().graphicMode).toBe(true);
+    expect(prompt()).toContain("html_preview");
+    expect(bot.compose(bot.newTurn("tidy", "clean up", null), false)).not.toContain("html_render");
+    await bot.shutdown({ tidy: false });
+    bot = make();
+    expect(BotSettingsView.parse(bot.settingsView()).graphicMode).toBe(true);
+    const turn = bot.newTurn("user", "Compare these", null);
+    const words = bot.compose(turn, false);
+    for (const token of ["html_preview", "html_render", "botling-kit.css", "<choices>"]) expect(words).toContain(token);
+    bot.configure({ graphicMode: false });
+    expect(turn.graphicMode).toBe(true);
+    expect(prompt()).not.toContain("html_render");
+    expect(bot.records.map(row => [row.role, row.graphicMode])).toEqual([["divider", false]]);
+    bot.add({ id: "next", role: "user", text: "Hello", date: 1 });
+    bot.configure({ graphicMode: true });
+    expect(bot.records.map(row => row.role)).toEqual(["divider", "user", "divider"]);
+    expect(bot.turn).toBeNull();
+  } finally { await bot.shutdown({ tidy: false }); }
+});
