@@ -11,6 +11,7 @@ import { PINNED_KEYS } from "../app-shared";
 import { SubBotNav } from "../SubBotNav";
 import { movePinned, togglePinned } from "../sub-bot-nav";
 import type { WorkspaceView } from "../store";
+import { Icon } from "../icons";
 import { WorkersBadge, WorkersMenu } from "../Workers";
 
 export interface SwitchBarProps {
@@ -35,6 +36,7 @@ export interface SwitchBarProps {
   setClosingSubBot: (bot: BotView) => void;
   tab: MainTab | null;
   boardTab: MainTab | null;
+  dispatchOn?: boolean;
   storageOn: boolean;
   tabs: MainTab[];
   tabLayout: TabLayout;
@@ -45,12 +47,13 @@ export interface SwitchBarProps {
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge and the Sub bots button. */
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
-  newSubBot, setClosingSubBot, tab, boardTab, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
-  const current = storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  const dispatchTitle = view.settings?.effectiveLanguage === "zh-Hant" ? "資源調度" : "Resource dispatch";
+  const current = dispatchOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
   const history = useRef(new Map<string, string[]>());
   const recent = history.current.get(bot.id) ?? [];
   useEffect(() => {
-    history.current.set(bot.id, [current, ...recent.filter((key) => key !== current)].slice(0, 6));
+    if (current) history.current.set(bot.id, [current, ...recent.filter((key) => key !== current)].slice(0, 6));
   }, [bot.id, current]);
   return (
     <div className="board-switch-bar">
@@ -78,7 +81,9 @@ export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMen
           } catch (error) { fail(error); }
         }}
         tabEngine={(candidate) => tabChild(view.bots, bot.id, candidate)?.heads[0]}
-        tabBotMenu={!web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
+        tabBotMenu={dispatchOn ? <button type="button" className="main-tab-switch" data-tab="botling/dispatch" aria-pressed="true"
+          aria-label={dispatchTitle} title={dispatchTitle} onClick={() => document.querySelector<HTMLInputElement>(".dispatch-filters input")?.focus()}>
+          <Icon name="chip" /></button> : !web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
           <TabBotMenu key={tabKey(tab)} client={client} owner={bot} tab={tab} child={tabChild(view.bots, bot.id, tab)}
             chinese={view.settings?.effectiveLanguage === "zh-Hant"} fail={fail} />} />
     </div>

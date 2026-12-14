@@ -3,6 +3,7 @@
 // stays tiny on purpose so there is little privileged code to get wrong.
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {editorBridge} from "./editor-bridge";
+import { dispatchPreload } from "./dispatch-resources";
 import { chatDiagramPreload } from "./chat-diagram";
 import { BROWSER_CHANNEL } from "../browser-wire";
 
@@ -16,6 +17,8 @@ ipcRenderer.on("botling:message", (_event, message: unknown) => {
 
 contextBridge.exposeInMainWorld("botling", Object.freeze({
   protocol: 2,
+  ...dispatchPreload(process.isMainFrame, process.argv.includes("--botling-editor-shell=1"), globalThis.location?.href ?? "",
+    channel => ipcRenderer.invoke(channel)),
   ...chatDiagramPreload(process.isMainFrame, (channel, source) => ipcRenderer.invoke(channel, source)),
   ...(process.isMainFrame ? { shortcuts: Object.freeze({
     /** Settings > Shortcuts is recording a key: main takes the menu's accelerators off meanwhile. */

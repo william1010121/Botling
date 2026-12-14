@@ -23,7 +23,7 @@ export function rowBusy(row: { unread: number; needsYou: number; waiting: boolea
   return row.unread > 0 || row.needsYou > 0 || row.waiting || row.working || row.workers > 0;
 }
 
-export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts, onMenu, pinned, onTogglePin, idle, peek, workers }: {
+export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts, onMenu, pinned, onTogglePin, idle, peek, workers, dispatch }: {
   bot: BotView; selected: boolean;
   /** Navigation v5: the sub bot of this project bot on screen ("› Release" on the row); sub bots are never rows of their own. */
   inside?: string; look: "original" | "cute"; waiting: boolean; onMenu?: (x: number, y: number) => void;
@@ -38,6 +38,7 @@ export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts,
   /** Its status card: the pointer came onto the row (corner buttons included) or left it; the keyboard focused the row. */
   peek?: { enter: (row: HTMLElement) => void; leave: () => void; focus: (row: HTMLElement) => void };
   /** Its worker list's count at the row's end (rail-workers.ts): a click folds or unfolds the list; folded, the unread number beside it. */
+  dispatch?: { title: string; open: () => void };
   workers?: { total: number; unread: number; folded: boolean; label: string; unreadTip: string; onToggle: () => void };
 }) {
   const asleep = bot.phase === "asleep" && !bot.working;
@@ -48,7 +49,7 @@ export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts,
   const label = [bot.name, statusText(bot), needsYou ? `${needsYou} waiting on you` : waiting ? "waiting on you" : null, unread ? `${unread} unread` : null,
     inside ? `in ${inside}` : null, pinned ? "pinned" : null, idle?.away ? "in Idle" : null].filter(Boolean).join(", ");
   return (
-    <div className={`bot-row-wrap${pinned !== undefined ? " pinnable" : ""}${idle ? " idleable" : ""}${workers ? " has-workers" : ""}`}
+    <div className={`bot-row-wrap${pinned !== undefined ? " pinnable" : ""}${idle ? " idleable" : ""}${workers ? " has-workers" : ""}${dispatch ? " has-dispatch" : ""}`}
       // A touch has no hover: its tap opens the card instead (onSelect).
       onPointerEnter={peek ? (event) => { if (event.pointerType !== "touch") peek.enter(event.currentTarget.querySelector<HTMLElement>(".bot-row") ?? event.currentTarget); } : undefined}
       onPointerLeave={peek ? (event) => { if (event.pointerType !== "touch") peek.leave(); } : undefined}>
@@ -77,6 +78,8 @@ export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts,
           <Icon name={pinned ? "pinSlash" : "pin"} size={12} />
         </button>
       )}
+      {dispatch && <button type="button" className="rail-dispatch" aria-label={dispatch.title} title={dispatch.title}
+        onClick={dispatch.open}><Icon name="chip" size={14} /></button>}
       {workers && (
         <button type="button" className={`rail-wk-pill${workers.folded ? " folded" : ""}`} aria-expanded={!workers.folded} aria-label={workers.label} title={workers.label} onClick={workers.onToggle}>
           {workers.total}

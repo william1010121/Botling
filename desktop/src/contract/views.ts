@@ -411,6 +411,9 @@ export const rowPromptPreview = (prompt: string): string => prompt.slice(0, SUBA
 
 /** A subagent's row under its bot in the left column, or in the right panel's "Settled" (1.x's `Subagent`). Times are ms since 1970. */
 export const SubagentRowView = z.strictObject({
+  /** Worker runtime metadata when reported. The owning head can use another engine. */
+  workerEngine: Engine.optional(),
+  workerModel: z.string().min(1).max(200).optional(),
   /** Reported worker output only; never a share of parent usage. */
   outputTokens: z.number().int().nonnegative().nullable().optional(),
   id: z.string().max(200),
