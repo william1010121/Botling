@@ -11,9 +11,10 @@ import { commandScope } from "../../src/protocol/scopes";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
 import { COMMAND_ROUTES } from "../../src/server/intents";
 import { satelliteCommands, type SatelliteSetupOutcome, type SatelliteSetupRunner, type SshSupervisor } from "../../src/server/satellites";
-import type { PeerLink } from "../../src/server/satellites/link";
+import { NO_OFFERS, type PeerLink } from "../../src/server/satellites/link";
 import { SetupError } from "../../src/server/satellites/setup";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
+import { fake } from "../helpers/typed-fakes";
 
 const dirs: string[] = [];
 const stores: ServerStore[] = [];
@@ -220,7 +221,7 @@ describe("satellites.aliases, satellites.retry, statuses (R19)", () => {
     const t = await setup();
     const id = await t.add("buildbox");
     const retried: string[] = [];
-    t.commands.supervisors.ensure(id, () => ({ retry: async () => { retried.push("ssh"); }, stop: async () => true, wake: async () => undefined } as unknown as SshSupervisor));
+    t.commands.supervisors.ensure(id, () => fake<SshSupervisor>({ retry: async () => { retried.push("ssh"); }, stop: async () => true, wake: async () => undefined }));
     t.settings(false);
     expect(await t.refusal({ type: "satellites.retry", satelliteId: id })).toMatch(/^forbidden: /);
     t.settings(true);
@@ -235,17 +236,17 @@ describe("satellites.aliases, satellites.retry, statuses (R19)", () => {
     const events: string[] = [];
     const sshRetry = deferred<void>();
     const sshReached = deferred<void>();
-    t.commands.supervisors.ensure(id, () => ({
+    t.commands.supervisors.ensure(id, () => fake<SshSupervisor>({
       retry: async () => { events.push("ssh.retry"); sshReached.resolve(); await sshRetry.promise; },
       stop: async () => { events.push("ssh.stop"); return true; },
       wake: async () => undefined,
-    } as unknown as SshSupervisor));
-    t.commands.links.ensure(id, () => ({
+    }));
+    t.commands.links.ensure(id, () => fake<PeerLink>({
       watch: () => () => undefined, start: () => undefined, nudge: () => undefined,
       retry: async () => { events.push("link.retry"); },
       stop: async () => { events.push("link.stop"); },
-      status: () => ({ satelliteId: id, state: { kind: "off" }, linkedAt: null, bundle: null, offers: { engines: [] } }),
-    } as unknown as PeerLink));
+      status: () => ({ satelliteId: id, state: { kind: "off" }, linkedAt: null, bundle: null, offers: NO_OFFERS }),
+    }));
     const pending = t.refusal({ type: "satellites.retry", satelliteId: id });
     await sshReached.promise;
     await t.commands.run({ type: "satellites.remove", satelliteId: id });

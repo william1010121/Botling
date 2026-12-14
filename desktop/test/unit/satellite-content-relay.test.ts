@@ -16,6 +16,7 @@ import { satelliteCommands, SatelliteContentRelay, type ContentReadCommand, type
 import { PeerLinkError, type PeerOffers } from "../../src/server/satellites/link";
 import { Session, type SessionHost } from "../../src/server/session/session";
 import { openServerStore, type ServerStore } from "../../src/server/store";
+import { foreign } from "../helpers/typed-fakes";
 import { whenEmitted } from "../helpers/wait-d";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -302,10 +303,15 @@ describe("R18: only this machine's window may ask (local socket)", () => {
     feed(message: object): void { this.emit("data", Buffer.from(packFrame(JSON.stringify(message)))); }
   }
 
+  /** The real session, with a way to see it as another kind (a remote front end) after its hello. */
+  class WindowSession extends Session {
+    seenAs(kind: SessionKind): void { this.kind = kind; }
+  }
+
   function open() {
     const ran: string[] = [];
     const socket = new FakeSocket();
-    const host = {
+    const host = foreign<SessionHost>({
       serverId: "primary-1", serverName: "Mac", startedAt: 0, minFeVersion: "3.0.0", token: () => LOCAL_TOKEN,
       hub: { attach: () => ({ close() {}, sub: async () => ({ ok: false, reason: "unknown stream" }), ack() {}, history: () => null }), reader: () => null },
       live: { subscribe: () => ({ close() {}, resync() {} }) },
@@ -316,9 +322,9 @@ describe("R18: only this machine's window may ask (local socket)", () => {
       shell: { attach() {}, detach() {}, answer() {} },
       nextFor: () => ({}), ensureBotStream: async () => false, log: () => undefined,
       satellite: null,
-    } as unknown as SessionHost;
-    const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
-    cleanups.push(() => (session as unknown as { close(): void }).close());
+    });
+    const session = new WindowSession(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
+    cleanups.push(() => session.close());
     socket.feed({ t: "hello", deviceId: "desktop", feVersion: "4.0.0", protocol: 1, originEpoch: EPOCH, cursors: {}, outbox: [], want: [], token: LOCAL_TOKEN });
     return { socket, session, ran };
   }
@@ -333,7 +339,7 @@ describe("R18: only this machine's window may ask (local socket)", () => {
     expect(resOf(socket, "r1")).toMatchObject({ ok: true });
     expect(ran).toEqual(["satellites.content.read"]);
     // The same session seen as not local (a remote front end): refused before anything runs.
-    (session as unknown as { kind: SessionKind }).kind = { local: false };
+    session.seenAs({ local: false });
     socket.feed({ t: "req", req: "r2", cmd: readCmd() });
     socket.feed({ t: "req", req: "r3", cmd: { type: "satellites.content.cancel", read: "pv1" } });
     await until(socket, () => resOf(socket, "r3") !== undefined, "the refusals");
