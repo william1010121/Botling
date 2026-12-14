@@ -184,11 +184,12 @@ it("refuses shared request ids, extra keys and too many replies in a stored file
   const one = { ...base, id: "T-01", requestId: randomUUID(), text: "A" };
   const two = { ...base, id: "T-02", requestId: randomUUID(), text: "B" };
   // Each ticket in its own file, as the store keeps them.
-  const save = (tickets: { id: string }[]) => {
+  const save = (tickets: Record<string, unknown>[]) => {
     rmSync(join(folder, ".bot", "tickets"), { recursive: true, force: true });
     for (const row of tickets) {
-      mkdirSync(join(folder, ".bot", "tickets", row.id), { recursive: true });
-      writeFileSync(join(folder, ".bot", "tickets", row.id, "ticket.json"), JSON.stringify({ version: 1, ticket: row }));
+      const dir = join(folder, ".bot", "tickets", String(row.id));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "ticket.json"), JSON.stringify({ version: 1, ticket: row }));
     }
   };
   // Tickets and replies share one request id namespace (the core keys its receipts by it).
