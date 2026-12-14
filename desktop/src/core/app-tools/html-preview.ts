@@ -2,13 +2,15 @@ import { HTML_PREVIEW_WIDTH } from "../../contract/html-render";
 import type { HtmlWorkspace } from "./html-file";
 import { HtmlPreviewArgs, renderDocument } from "./html-render";
 import type { PreviewCapture, PreviewDiagnostics, PreviewTheme } from "./html-preview-browser";
+import type { PreviewState } from "./html-preview-tabs";
 
 export class HtmlPreviewOutput {
-  readonly metadata: PreviewDiagnostics & Required<Omit<PreviewCapture, "png">> & { width: number };
+  readonly metadata: PreviewDiagnostics & Omit<PreviewCapture, "png" | "states"> & { width: number; states: PreviewState[] };
 
+  // width, contentHeight and screenshotHeight are CSS px of the preview frame; a tab sheet's own pixel size is in `sheet`.
   constructor(capture: PreviewCapture, diagnostics: PreviewDiagnostics) {
-    const { png, states = [], contentHeight, screenshotHeight } = capture;
-    this.metadata = { ...diagnostics, width: HTML_PREVIEW_WIDTH, contentHeight, screenshotHeight, states };
+    const { png, states = [], contentHeight, screenshotHeight, sheet } = capture;
+    this.metadata = { ...diagnostics, width: HTML_PREVIEW_WIDTH, contentHeight, screenshotHeight, states, ...(sheet ? { sheet } : {}) };
     this.png = png;
   }
 

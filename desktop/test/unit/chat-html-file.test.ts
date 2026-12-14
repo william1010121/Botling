@@ -344,7 +344,41 @@ it.each(["html", "file"])("inlines the packaged chart kit in %s for both tools b
   expect(() => renderDocument(kitLink, undefined, { bundledSkillsRoot: root })).toThrow(/128 KiB/);
 });
 
-it.each(["missing", "symlink"])("warns and drops a %s kit without falling back to the project", async kind => {
+// CS-03: each near miss would be inlined without the exact rel/href/two-attribute match (k1, k3) or resolved beside the file.
+it.each([
+  '<link rel="stylesheet" href="botling-kit.css" media="print">', '<link rel="preload" href="botling-kit.css">',
+  '<link rel="Stylesheet" href="botling-kit.css">', '<link rel="stylesheet" href="./botling-kit.css">',
+])("drops the near miss %s with the exact form, in html and file mode", async link => {
+  const project = folder(), root = join(folder(), "common-skills", "bundled");
+  mkdirSync(join(root, "chart", "assets"), { recursive: true });
+  writeFileSync(join(root, "chart", "assets", "kit.css"), ".kit{}");
+  writeFileSync(join(project, "botling-kit.css"), ".shadow{}");
+  const file = join(project, "card.html");
+  writeFileSync(file, link + link + "<p>Keep</p>");
+  const exact = expect.stringContaining('exactly as <link rel="stylesheet" href="botling-kit.css">');
+  const warnings: string[] = [];
+  expect(renderDocument(link + "<p>Keep</p>", undefined, { bundledSkillsRoot: root, warnings })).toBe(renderDocument("<p>Keep</p>"));
+  expect(warnings).toEqual([exact]);
+  const tools = coordinator(project, folder(), undefined, root);
+  await expect(tools.preview({ file })).resolves.toMatchObject({ metadata: { console: [exact] } });
+  expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toBe(renderDocument("<p>Keep</p>"));
+  await expect(tools.render({ file })).resolves.toMatchObject({ warnings: [exact] });
+});
+
+it("keeps a closing style tag in the kit inside the inlined style (k9)", () => {
+  const root = join(folder(), "common-skills", "bundled");
+  mkdirSync(join(root, "chart", "assets"), { recursive: true });
+  writeFileSync(join(root, "chart", "assets", "kit.css"), ".a{}</STYLE><p id=breakout>x</p><style>");
+  const document = renderDocument(kitLink, undefined, { bundledSkillsRoot: root });
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: new (markup: string) => { window: Window } };
+  const { window } = new JSDOM(document);
+  try {
+    expect(window.document.querySelector("#breakout")).toBeNull();
+    expect([...window.document.querySelectorAll("style")].some(style => style.textContent!.includes(".a{}<\\/STYLE><p id=breakout>"))).toBe(true);
+  } finally { window.close(); }
+});
+
+it.each(["missing", "symlink", "blank"])("warns and drops a %s kit without falling back to the project", async kind => {
   const project = folder(), root = join(folder(), "common-skills", "bundled");
   const assets = join(root, "chart", "assets");
   mkdirSync(assets, { recursive: true });
@@ -352,6 +386,7 @@ it.each(["missing", "symlink"])("warns and drops a %s kit without falling back t
   writeFileSync(file, kitLink + "<p>Keep</p>");
   writeFileSync(shadow, ".shadow{}");
   if (kind === "symlink") symlinkSync(shadow, join(assets, "kit.css"));
+  if (kind === "blank") writeFileSync(join(assets, "kit.css"), " \n\t");
   const tools = coordinator(project, folder(), undefined, root);
   const warning = expect.stringContaining("botling-kit.css unavailable");
   await expect(tools.preview({ file })).resolves.toMatchObject({ metadata: { console: [warning] } });

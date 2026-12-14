@@ -36,6 +36,7 @@ export const HTML_RENDER_CSP = [
 ].join("; ");
 const removed = new Set(["base", "meta", "link", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
 type KitOptions = { bundledSkillsRoot?: string; warnings?: string[] };
+const kitLink = '<link rel="stylesheet" href="botling-kit.css">';
 
 function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, inline: (node: DefaultTreeAdapterTypes.Element) => void) {
   parent.childNodes = parent.childNodes.filter(node => {
@@ -161,10 +162,16 @@ export function renderDocument(source: string | Source, workspace?: HtmlWorkspac
   // Charge the authored source above and the final snapshot below. Bound expansion even with repeated links.
   let css: string | null | undefined;
   let remaining = CHAT_HTML_DOCUMENT_LIMIT;
+  const nearMiss = `warning: Write the kit link exactly as ${kitLink}. A link that only names botling-kit.css was removed.`;
   sanitize(document, node => {
     if (node.tagName !== "link" || node.attrs.length !== 2 ||
         !node.attrs.some(a => a.name === "rel" && a.value === "stylesheet") ||
         !node.attrs.some(a => a.name === "href" && a.value === "botling-kit.css")) {
+      // The name is reserved for the bundled kit: a near miss is never resolved beside the author's file.
+      if (node.tagName === "link" && node.attrs.some(a => a.name === "href" && /(^|\/)botling-kit\.css$/i.test(a.value.trim()))) {
+        if (!kit.warnings?.includes(nearMiss)) kit.warnings?.push(nearMiss);
+        return;
+      }
       local?.inline(node);
       return;
     }
