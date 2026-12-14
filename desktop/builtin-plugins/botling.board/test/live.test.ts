@@ -5,7 +5,7 @@ import { componentElement, componentPage, keepFrames, refreshDueCards } from "..
 import { messageElement } from "../../../../Web/src/messages";
 import { FloatLayer } from "../src/float";
 import { PinArea } from "../src/pins";
-import { installBoard, sent } from "./support";
+import { installBoard, pageCss, sent } from "./support";
 import type { ComponentInfo, DisplayView, MessageView } from "../../../../Web/src/types";
 import type { PinView, BoardState } from "../src/types";
 
@@ -166,15 +166,43 @@ describe("a pinned panel and a floating card given a new page or a failed run", 
     expect(next.style.height).toBe("60px");
   });
 
+  it("shows a cached shown pin through idle and running, issues one refresh, then clears the notice", () => {
+    const area = new PinArea(document.getElementById("pin-area")!);
+    const render = (status: "idle" | "running" | "done") => area.update(state([
+      pin('{"cpu":10}', { id: "cached", refresh: "shown", display: card({ status, every: null }) }),
+    ]));
+    render("idle");
+    document.querySelector<HTMLElement>(".pin-chip:not(.add)")!.click();
+    const sheet = document.querySelector<HTMLElement>(".pin-sheet")!;
+    const [frame] = framesIn(sheet);
+    expect(frame?.srcdoc).toContain('{"cpu":10}');
+    expect(sheet.querySelector(".command-waiting")).toBeNull();
+    expect(sheet.querySelector(".command-updating")?.textContent).toMatch(/更新中|Updating/);
+    render("running");
+    expect(framesIn(sheet)).toEqual([frame]);
+    expect(sheet.querySelector(".command-updating")).not.toBeNull();
+    render("done");
+    expect(sheet.querySelector(".command-updating")).toBeNull();
+    expect(sent.filter(action => action.type === "pinCommand")).toHaveLength(1);
+  });
+
   it("an opened pin that waits for its first result is as tall as it last was", () => {
     const area = new PinArea(document.getElementById("pin-area")!);
     area.update(state([pin(`{"cpu":1}`)]));
     document.querySelector<HTMLElement>(".pin-chip:not(.add)")!.click();
     const sheet = () => document.querySelector<HTMLElement>(".pin-sheet")!;
     const [frame] = framesIn(sheet());
-    say(frame, { ccb: "size", height: 150 });
+    say(frame, { ccb: "size", height: 1268 });
     area.update(state([pin("null", { display: card({ data: "null", every: null, status: "running" }) })]));
-    expect(sheet().querySelector<HTMLElement>(".command-waiting")?.style.minHeight).toBe("150px");
+    const waiting = sheet().querySelector<HTMLElement>(".command-waiting")!;
+    expect(waiting.style.minHeight).toBe("1268px");
+    const style = document.createElement("style");
+    style.textContent = pageCss();
+    document.head.append(style);
+    try {
+      expect(getComputedStyle(waiting).alignItems).toBe("flex-start");
+      expect(waiting.textContent).toBeTruthy();
+    } finally { style.remove(); }
   });
 
   it("a floating card whose template changes keeps its drawing until the new page is ready", () => {

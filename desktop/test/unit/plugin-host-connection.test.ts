@@ -292,6 +292,76 @@ describe("the plugin host connection scope", () => {
     await client.shutdown();
   });
 
+  it("retries a timed-out load with current settings and flushes startup events once", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { client, first, log } = fixture();
+    first.receive({ method: "ready" });
+    client.event("opened", { bot: "b" });
+    await vi.advanceTimersByTimeAsync(timing.load);
+    client.update([spec]);
+    expect(first.write).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    expect(first.write).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/loading failed.*100 ms.*example.*did not answer within 0.1 s/));
+    first.receive({ id: 1, result: {} });
+    first.receive({ method: "registered", params: { events: ["opened"], exposed: { example: ["ping"] } } });
+    first.receive({ id: 2, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.runs(spec.name)).toBe(true);
+    const call = client.webCall(spec.name, "ping", {}, "chat");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.write.mock.calls.map(([line]) => JSON.parse(line).method)).toEqual(["load", "load", "event", "web"]);
+    first.receive({ id: 3, result: "pong" });
+    await expect(call).resolves.toBe("pong");
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("bounds failed loads, refuses repeated web calls immediately and recovers on changed specs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    first.receive({ method: "ready" });
+    for (const id of [1, 2, 3]) {
+      first.receive({ id, error: { message: "private load error" } });
+      await vi.advanceTimersByTimeAsync(timing.restartDelay * 2 ** (id - 1));
+    }
+    client.update([spec]);
+    for (const from of ["chat", "frame"] as const) {
+      const refused = vi.fn();
+      void client.webCall(spec.name, "ping", {}, from).catch(refused);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refused).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/load/i) }));
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(first.write.mock.calls.map(([line]) => JSON.parse(line).method)).toEqual(["load", "load", "load"]);
+    client.update([{ ...spec, fingerprint: "2" }]);
+    expect(JSON.parse(first.write.mock.calls[3]![0]).params.plugins[0].fingerprint).toBe("2");
+    first.receive({ id: 4, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.runs(spec.name)).toBe(true);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("rechecks grants before retrying and cancels a retry on disable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const disable of [false, true]) {
+      const { client, first } = fixture();
+      client.beforeRestart = vi.fn(() => client.update([]));
+      first.receive({ method: "ready" });
+      first.receive({ id: 1, error: { message: "private load error" } });
+      await vi.advanceTimersByTimeAsync(0);
+      if (disable) client.update([]);
+      first.stopped.release();
+      await vi.advanceTimersByTimeAsync(timing.restartDelay);
+      expect(client.beforeRestart).toHaveBeenCalledTimes(disable ? 0 : 1);
+      expect(first.write).toHaveBeenCalledTimes(1);
+      await client.shutdown();
+    }
+  });
+
   it("redacts unknown cleanup names and remote load error messages", async () => {
     const { client, first, log } = fixture();
     first.receive({ method: "ready" });
@@ -307,7 +377,7 @@ describe("the plugin host connection scope", () => {
     first.receive({ method: "ready" });
     first.receive({ id: 2, error: { message: "private load error" } });
     await flush();
-    expect(log.mock.calls.map(([line]) => line)).toContain("plugin host: loading failed");
+    expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/loading failed.*example.*remote/i));
     expect(JSON.stringify(log.mock.calls)).not.toContain("private");
     client.update([]);
     first.stopped.release();
