@@ -3,7 +3,7 @@ import { CHAT_TAB, type TabLayout, type TabLayoutEdit } from "../../contract/tab
 import type { BotView } from "../../contract";
 import { EngineMark, engineNames } from "../engine-mark";
 import { Icon } from "../icons";
-import { STORAGE_TAB, tabKey, type MainTab } from "../main-tabs";
+import { DISPATCH_TAB, STORAGE_TAB, tabKey, type MainTab, type NativeTab } from "../main-tabs";
 import { say, shortcutLabel } from "../shortcut-labels";
 import { ShellOverlay } from "../ShellOverlay";
 import { MoreTabs } from "../TabMore";
@@ -16,7 +16,7 @@ import { TAB_SHORTCUT_EVENT } from "../tab-shortcuts";
 
 type Edit = Omit<TabLayoutEdit, "botId" | "catalog">;
 type Popup = { kind: "arrange"; recent: boolean } | { kind: "context"; key: string; x: number; y: number };
-type Pick = MainTab | typeof STORAGE_TAB | null;
+type Pick = MainTab | NativeTab | null;
 
 interface Props {
   lang: Parameters<typeof say>[0];
@@ -26,6 +26,8 @@ interface Props {
   history: string[];
   boardTab: MainTab | null;
   desktop: boolean;
+  /** Whether the Resource dispatch tab is offered (the desktop shell, with its resources bridge). */
+  dispatch: boolean;
   customizable: boolean;
   onChoose: (tab: Pick) => void;
   onEdit: (catalog: string[], edit: Edit) => Promise<void>;
@@ -33,14 +35,14 @@ interface Props {
   tabEngine: (tab: MainTab) => BotView["heads"][number] | undefined;
 }
 
-export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desktop, customizable, onChoose, onEdit, tabBotMenu, tabEngine }: Props) {
+export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desktop, dispatch, customizable, onChoose, onEdit, tabBotMenu, tabEngine }: Props) {
   const [popup, setPopup] = useState<Popup | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState<{ order: string[]; visibility?: Edit["visibility"] } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const arrangeButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
-  const catalog = tabCatalog(tabs, say(lang, "storage.tab"));
+  const catalog = tabCatalog(tabs, say(lang, "storage.tab"), dispatch ? say(lang, "dispatch.tab") : undefined);
   const catalogKeys = catalog.map((tab) => tab.key);
   const save = (edit: Edit) => onEdit(catalogKeys, edit);
   const drag = useTabDrag(({ order, key, pinned }) => saveOrder(order, pinned === undefined ? undefined : { tab: key, shown: pinned }));
@@ -107,7 +109,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
     setPopup({ kind: "context", key, x: Math.max(8, Math.min(rect.left, innerWidth - 244)), y: rect.bottom });
   }
 
-  const choose = (tab: HeaderTab) => onChoose(tab.key === STORAGE_TAB ? STORAGE_TAB : tab.pluginTab ?? null);
+  const choose = (tab: HeaderTab) => onChoose(tab.key === STORAGE_TAB ? STORAGE_TAB : tab.key === DISPATCH_TAB ? DISPATCH_TAB : tab.pluginTab ?? null);
   useEffect(() => {
     if (!customizable) return;
     const shortcut = (event: Event) => {
@@ -159,7 +161,7 @@ export function BotTabBar({ lang, tabs, layout, current, history, boardTab, desk
         if (renaming === tab.key) return <span className="tab-inline-editor" key={tab.key}>
           <RenameTab tab={tab} lang={lang} onSave={(text) => saveLabel(tab.key, text)} onCancel={() => setRenaming(null)} />
         </span>;
-        const variant = tab.pluginTab === boardTab ? " whiteboard-switch" : tab.key === STORAGE_TAB ? " storage-switch" : "";
+        const variant = tab.pluginTab === boardTab ? " whiteboard-switch" : tab.key === STORAGE_TAB ? " storage-switch" : tab.key === DISPATCH_TAB ? " dispatch-switch" : "";
         return <button key={tab.key} type="button" className={fixed ? undefined : `main-tab-switch${variant}`}
           data-tab={fixed ? undefined : tab.key} data-arrange-key={tab.key} data-temporary={!tab.pinned || undefined}
           style={active === tab ? { maxWidth: fit.fit.activeWidth ?? undefined } : undefined} data-dragging={drag.preview?.key === tab.key}

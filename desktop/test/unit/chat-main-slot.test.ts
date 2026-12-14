@@ -9,11 +9,10 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { Kernel, canonicalSlot, type PluginDeclaration } from "../../../Web/src/plugin-kernel";
-import type { BotView, PluginsView } from "../../src/contract";
+import type { BotView, PluginsView, SubagentRowView } from "../../src/contract";
 import { CHAT_PLUGIN, CHAT_SLOTS, CHAT_UNAVAILABLE } from "../../src/renderer/chat-names";
 import { chatMainTabs } from "../../src/renderer/chat-slot";
-import * as rail from "../../src/renderer/SidebarRail";
-import { STORAGE_TAB } from "../../src/renderer/main-tabs";
+import { DISPATCH_TAB, STORAGE_TAB } from "../../src/renderer/main-tabs";
 import { activate as activateChat, chatDeclaration } from "../../src/renderer/plugins/chat";
 import { notifySlots, rendererKernel, SHELL_SURFACE } from "../../src/renderer/renderer-kernel";
 import { FEED_SLOTS, PLUGIN_OWNED_SLOTS } from "../../src/renderer/shell/feed-slots";
@@ -370,144 +369,85 @@ describe("the call sites", () => {
 });
 
 describe("resource dispatch", () => {
-  const worker = (id: string) => ({
-    id, title: id, head: "claude" as const, status: "running" as const,
-    startedAt: 12, endedAt: null, settled: false, unsettledAt: null, prompt: "Task: " + id,
+  const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+  const worker = (id: string, extra: Partial<SubagentRowView> = {}): SubagentRowView => ({
+    id, title: id, head: "claude", status: "running", startedAt: minutesAgo(30), endedAt: null, settled: false, unsettledAt: null, prompt: "Task: " + id, ...extra,
   });
-  const site = { ...siteBotLike(SITE), subagentRows: [worker("alpha"), worker("beta")] };
+  const site = { ...siteBotLike(SITE), subagentRows: [worker("alpha"), worker("beta", { status: "failed", endedAt: minutesAgo(5) })] };
+  const child = { ...siteBotLike(OTHER), id: "B0000000-0000-4000-8000-0000000000D1", name: "Release", parent: SITE, subagentRows: [worker("delta")] };
   const blog = { ...siteBotLike(OTHER), subagentRows: [worker("gamma")] };
-  const entry = (id: string) => `.bot-row[data-bot="${id}"] ~ .rail-dispatch`;
+  const resources = { sampledAt: Date.now(), cpu: 12, pressure: "normal", swapUsed: null, swapTotal: null, internal: null, external: null, history: [] };
+  const bridge = () => { (globalThis as { botling?: unknown }).botling = { dispatchResources: vi.fn(async () => resources) }; };
+  afterEach(() => { delete (globalThis as { botling?: unknown }).botling; });
+  const tabButton = (page: Page) => page.host.querySelector<HTMLButtonElement>(`.board-switch button[data-tab="${DISPATCH_TAB}"]`);
   const click = (page: Page, selector: string) => act(async () => {
     page.host.querySelector<HTMLButtonElement>(selector)!.click();
   });
+  const lanes = (page: Page) => [...page.host.querySelectorAll(".dispatch-lane")].map(lane => lane.getAttribute("data-worker"));
 
-  it("keeps unread and Note intact and requests just the opened row despite another worker updating", async () => {
-    const rows = Array.from({ length: 15 }, (_, i) => worker("wk" + i));
-    const page = await draw({ bots: [{ ...site, subagentRows: rows }], shown: SITE, mainTabs: { [SITE]: NOTE_TAB } });
-    expect(pressed(page)).toBe(NOTE_TAB);
-    const viewed = () => localStorage.getItem("botling.railWorkers.viewedCompletions");
-    const before = viewed();
-    const start = page.requests.length;
-    await click(page, entry(SITE));
-    const requests = () => page.requests.filter(request => request.type === "subagent.view");
-    expect(pressed(page)).toBe("botling/dispatch");
-    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(15);
-    expect(requests()).toHaveLength(0);
-    await click(page, ".dispatch-row");
-    expect(requests()).toHaveLength(1);
-    const updated = rows.map(row => row.id === requests()[0].subagentId ? row : {
-      ...row, status: "completed" as const, endedAt: Date.now(), outputTokens: 123,
-    });
-    await page.update({ bots: [{ ...site, unread: 3, subagentRows: updated }] });
-    expect(requests()).toHaveLength(1);
-    expect(page.host.querySelectorAll(".dispatch-detail")).toHaveLength(1);
-    expect(page.requests.slice(start).some(r => r.type === "chat.read")).toBe(false);
-    expect(viewed()).toBe(before);
-    await click(page, ".dispatch-close");
+  it("is offered only by the desktop shell (its resources bridge); a remembered pick elsewhere shows the chat", async () => {
+    const page = await draw({ bots: [site], shown: SITE, mainTabs: { [SITE]: DISPATCH_TAB } });
+    expect(tabButton(page)).toBeNull();
     expect(page.host.querySelector(".dispatch-tab")).toBeNull();
-    expect(pressed(page)).toBe(NOTE_TAB);
-    expect(asks(page)).toEqual([]);
-  });
-
-  it("isolates project, all-project and scroll memory even when re-entering through the same rail button", async () => {
-    const page = await draw({ bots: [site, blog], shown: SITE });
-    const selected = () => page.host.querySelector(".dispatch-label[aria-current=true]")?.getAttribute("title");
-    const list = () => page.host.querySelector<HTMLElement>(".dispatch-scroll")!;
-    const tree = () => page.host.querySelector<HTMLElement>(".dispatch-workspace nav")!;
-    const remember = (el: HTMLElement, top: number) => {
-      el.scrollTop = top;
-      el.dispatchEvent(new Event("scroll"));
-    };
-    await click(page, entry(SITE));
-    const usage = () => page.requests.filter(r => r.type === "usage.view").length;
-    const initialRequests = usage();
-    await click(page, '.dispatch-label[title="alpha"]');
-    const status = () => page.host.querySelector<HTMLSelectElement>(".dispatch-filters select")!;
-    await act(async () => {
-      status().value = "running";
-      status().dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await click(page, '.dispatch-node button[aria-expanded=true][title="Site"]');
-    remember(list(), 42);
-    remember(tree(), 21);
-    await click(page, '.dispatch-label[title="Blog"]');
-    expect(selected()).toBe("Blog");
-    expect(list().scrollTop).toBe(0);
-    expect(status().value).toBe("");
-    expect(page.host.querySelector('.dispatch-node button[aria-expanded=true][title="Site"]')).not.toBeNull();
-    await click(page, '.dispatch-label[title="gamma"]');
-    await click(page, entry(SITE));
-    expect(page.host.querySelector('.dispatch-node button[aria-expanded=false][title="Site"]')).not.toBeNull();
-    expect(page.host.querySelector(".dispatch-tab header")?.textContent).toContain("alpha");
-    expect(status().value).toBe("running");
-    expect(list().scrollTop).toBe(42);
-    expect(tree().scrollTop).toBe(21);
-    expect(page.host.querySelector(".dispatch-detail")).not.toBeNull();
-    await click(page, '.dispatch-node button[aria-expanded=false][title="Site"]');
-    await click(page, ".dispatch-all");
-    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(3);
-    expect(usage()).toBe(initialRequests);
-    expect(page.host.querySelector(".dispatch-detail")).toBeNull();
-    await click(page, ".dispatch-close");
-    await click(page, entry(SITE));
-    expect(selected()).toBe("alpha");
-    await click(page, entry(OTHER));
-    expect(selected()).toBe("gamma");
-    await page.update({ bots: [site, { ...blog, subagentRows: [] }] });
-    expect(selected()).toBe("Blog");
-    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(0);
-    await click(page, entry(SITE));
-    expect(page.host.querySelector('.dispatch-label[title="Blog"]')).toBeNull();
-    expect(asks(page)).toEqual([]);
-  });
-
-  it("leaves dispatch on bot and tab navigation, including selecting the same chat", async () => {
-    const page = await draw({ bots: [site, blog], shown: SITE });
-    await click(page, entry(SITE));
-    await click(page, `.bot-row[data-bot="${SITE}"]`);
+    expect(page.host.querySelector(".rail-dispatch")).toBeNull();
     expect(pressed(page)).toBe("chat");
-    await click(page, entry(SITE));
+  });
+
+  it("is an ordinary tab: picked, remembered, reported as shown; a project bot's shows its project only", async () => {
+    bridge();
+    const page = await draw({ bots: [site, child, blog], shown: SITE, mainTabs: { [SITE]: NOTE_TAB } });
+    expect(tabButton(page)).not.toBeNull();
+    await click(page, `.board-switch button[data-tab="${DISPATCH_TAB}"]`);
+    expect(pressed(page)).toBe(DISPATCH_TAB);
+    expect(asks(page)).toEqual([{ type: "settings.set", change: { key: "mainTab", value: { botId: SITE, tab: DISPATCH_TAB } } }]);
+    expect(page.requests.filter(request => request.type === "chat.shown").at(-1)).toEqual({ type: "chat.shown", botId: SITE, view: "tab", tab: DISPATCH_TAB });
+    expect(page.host.querySelector(".dispatch-tab")?.getAttribute("data-scope")).toBe("project");
+    // Running first by start, then today's ended; the sub bot's worker is tagged, the other project's is not here.
+    expect(lanes(page)).toEqual(["alpha", "delta", "beta"]);
+    expect(page.host.querySelector('.dispatch-lane[data-worker="delta"] .dispatch-botag')?.textContent).toBe("Release");
+    await click(page, '.dispatch-lane[data-worker="alpha"]');
+    expect(page.requests.filter(request => request.type === "subagent.view").at(-1)).toMatchObject({ botId: SITE, subagentId: "alpha" });
     await page.update({ shown: OTHER });
     expect(page.host.querySelector(".dispatch-tab")).toBeNull();
     await page.update({ shown: SITE });
-    expect(pressed(page)).toBe("chat");
-    await click(page, entry(SITE));
+    expect(pressed(page)).toBe(DISPATCH_TAB);
     await click(page, `.board-switch button[data-tab="${NOTE_TAB}"]`);
     expect(page.host.querySelector(".dispatch-tab")).toBeNull();
-    expect(pressed(page)).toBe(NOTE_TAB);
-    expect(asks(page)).toEqual([{ type: "settings.set", change: { key: "mainTab", value: { botId: SITE, tab: NOTE_TAB } } }]);
   });
 
-  it("exits on show-main and asked even when the requested chat is already selected", async () => {
-    const slot = vi.spyOn(rail, "RailSlot");
-    const page = await draw({ bots: [mainBot, site, { ...blog, maintainer: true }], shown: mainBot.id });
-    for (const [shown, action] of [[mainBot.id, "onShowMain"], [OTHER, "onAsked"]] as const) {
-      await page.update({ shown });
-      await click(page, entry(SITE));
-      expect(page.host.querySelector(".dispatch-tab")).not.toBeNull();
-      await act(async () => { slot.mock.calls.at(-1)![0].value[action](); });
-      expect(page.host.querySelector(".dispatch-tab")).toBeNull();
-    }
-    expect(asks(page)).toEqual([]);
+  it("lists today's failed workers from the result bar's failed part", async () => {
+    bridge();
+    const page = await draw({ bots: [site], shown: SITE, mainTabs: { [SITE]: DISPATCH_TAB } });
+    expect(page.host.querySelector(".dispatch-fails")).toBeNull();
+    await click(page, ".dispatch-results .dispatch-rbar button.failed");
+    expect([...page.host.querySelectorAll(".dispatch-fails [role=menuitem] .wk-nm")].map(name => name.textContent)).toEqual(["beta"]);
+    expect(page.requests.some(request => request.type === "subagent.view" && request.subagentId === "beta")).toBe(true);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(page.host.querySelector(".dispatch-fails")).toBeNull();
   });
 
-  it("marks worker state as a previous snapshot only while the core is updating", async () => {
-    const page = await draw({ bots: [site], shown: SITE, failing: ["usage.view"] });
-    await click(page, entry(SITE));
-    const stale = () => page.host.querySelector(".dispatch-tab header [role=status]");
-    const running = () => page.host.querySelectorAll('.dispatch-row [data-state="running"]').length;
+  it("on the main bot shows every project, and ↗ opens a project's own tab", async () => {
+    bridge();
+    const page = await draw({ bots: [mainBot, site, child, blog], shown: mainBot.id, mainTabs: { [mainBot.id]: DISPATCH_TAB } });
+    expect(page.host.querySelector(".dispatch-tab")?.getAttribute("data-scope")).toBe("all");
+    expect([...page.host.querySelectorAll(".dispatch-proj[data-project]")].map(row => row.getAttribute("data-project"))).toEqual([SITE, OTHER]);
+    expect(lanes(page)).toEqual(["alpha", "delta", "gamma"]);
+    await click(page, `.dispatch-proj[data-project="${OTHER}"] .dispatch-open`);
+    expect(asks(page).at(-1)).toEqual({ type: "settings.set", change: { key: "mainTab", value: { botId: OTHER, tab: DISPATCH_TAB } } });
+  });
+
+  it("marks the counts as a previous snapshot only while the core is updating", async () => {
+    bridge();
+    const page = await draw({ bots: [site], shown: SITE, mainTabs: { [SITE]: DISPATCH_TAB }, failing: ["usage.view"] });
+    const stale = () => page.host.querySelector(".dispatch-today [role=status]");
     expect(stale()).toBeNull();
     await page.update({ coreSwap: "draining" });
     expect(stale()).toBeNull();
-    expect(running()).toBe(2);
     await page.update({ coreSwap: "updating" });
     expect(stale()?.textContent).toMatch(/snapshot|快照/i);
-    expect(running()).toBe(0);
-    expect(page.host.querySelector(".dispatch-summary")?.textContent).toMatch(/Last:|上次/);
-    expect(page.host.querySelector(".dispatch-tab footer")?.textContent).toMatch(/snapshot|快照/i);
-    expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(2);
+    expect(page.host.querySelector(".dispatch-mac h3")?.textContent).toMatch(/Last:|上次/);
+    expect(lanes(page)).toEqual(["alpha", "beta"]);
     await page.update({ coreSwap: null });
     expect(stale()).toBeNull();
-    expect(running()).toBe(2);
   });
 });

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { Command, SettingsChange, type PluginsView } from "../../src/contract";
 import { applySetting, settingsView } from "../../src/core/settings";
-import { composerBarFor, mainTabsFor, namedBot, rightPanelSectionsFor, shownChat, shownTab, STORAGE_TAB, tabKey } from "../../src/renderer/main-tabs";
+import { composerBarFor, mainTabsFor, namedBot, rightPanelSectionsFor, shownChat, shownTab, DISPATCH_TAB, STORAGE_TAB, tabKey } from "../../src/renderer/main-tabs";
 
 const MAIN = "6A0B0000-0000-4000-8000-000000000002";
 const PROJECT = "B0000000-0000-4000-8000-000000000001";
@@ -110,5 +110,14 @@ describe("what the main window says it shows (chat.shown, for workspace.current)
     expect(SettingsChange.safeParse({ key: "mainTab", value: { botId: MAIN, tab: STORAGE_TAB } }).success).toBe(true);
     expect(settingsView(applySetting({}, { key: "mainTab", value: { botId: MAIN, tab: STORAGE_TAB } })).mainTabs).toEqual({ [MAIN]: STORAGE_TAB });
     expect(shownTab(mainTabsFor(plugins, { role: "main" }), STORAGE_TAB)).toBeNull();
+  });
+
+  it("the Resource dispatch tab is remembered the same way and reported as a tab by its key", () => {
+    expect(settingsView(applySetting({}, { key: "mainTab", value: { botId: PROJECT, tab: DISPATCH_TAB } })).mainTabs).toEqual({ [PROJECT]: DISPATCH_TAB });
+    expect(shownTab(mainTabsFor(plugins, { role: "project" }), DISPATCH_TAB)).toBeNull();
+    const shown = shownChat(PROJECT, { subagent: false, tab: null, dispatch: true });
+    expect(shown).toEqual({ type: "chat.shown", botId: PROJECT, view: "tab", tab: DISPATCH_TAB });
+    expect(Command.safeParse(shown).success).toBe(true);
+    expect(shownChat(PROJECT, { subagent: true, tab: null, dispatch: true }).view).toBe("subagent");
   });
 });

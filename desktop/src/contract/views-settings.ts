@@ -360,6 +360,14 @@ export const UsageView = z.strictObject({
   history: z.array(z.strictObject({ day: z.string().max(20), spent: z.number().nonnegative(), tokens: z.number().int().nonnegative() })).max(31),
   claude: LimitsView,
   codex: LimitsView,
+  /**
+   * The current window's readings of each limit (quota-history.json), oldest first: at most one point a minute, only
+   * changes. Keys: "claude.fiveHour", "claude.week", "codex.fiveHour", "codex.week", "agy.<group>.<label>". Absent from an older core.
+   */
+  quotaHistory: z.array(z.strictObject({
+    key: z.string().min(1).max(120), resetsAt: z.number().nullable(),
+    points: z.array(z.strictObject({ at: z.number(), used: z.number().min(0).max(1) })).max(400),
+  })).max(12).optional(),
 });
 export type UsageView = z.infer<typeof UsageView>;
 /** A bot's own choices (bot.json): its heads, its model and effort, its subagents' model, Codex's model. */

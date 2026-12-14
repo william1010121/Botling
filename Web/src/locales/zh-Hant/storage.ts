@@ -5,6 +5,8 @@ import type { Word } from "../en";
 export const storage: Record<keyof typeof en, Word> = {
   // The Storage tab (desktop StorageTab.tsx)
   "storage.tab": "檔案庫",
+  // The Resource dispatch tab (desktop DispatchTab.tsx), right of Storage
+  "dispatch.tab": "資源調度",
   "storage.search": "搜尋檔名…",
   "storage.add": "加入檔案",
   "storage.sortLabel": "排序",

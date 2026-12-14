@@ -13,6 +13,15 @@ export const WHITEBOARD_PLUGIN = "botling.whiteboard";
  */
 export const STORAGE_TAB = "botling/storage";
 
+/**
+ * The app's own Resource dispatch tab (資源調度, DispatchTab.tsx), right of Storage on the desktop: remembered like Storage. It reads
+ * this Mac's resources through the desktop shell's bridge, so it is offered only where that bridge is (not in the browser page).
+ */
+export const DISPATCH_TAB = "botling/dispatch";
+
+/** The app's own tabs, picked by their key. */
+export type NativeTab = typeof STORAGE_TAB | typeof DISPATCH_TAB;
+
 /** The first-party plugin whose tab is Note: always in the header (with Chat, Storage and the main bot's Whiteboard). */
 export { NOTE_PLUGIN };
 
@@ -54,10 +63,12 @@ export function shownTab(tabs: MainTab[], remembered: string | undefined): MainT
 }
 
 /** What the main window tells the core it shows (`chat.shown`, for plugins' `workspace.current`). */
-export function shownChat(botId: string | null, shown: { subagent: boolean; tab: MainTab | null; storage?: boolean }): { type: "chat.shown"; botId: string | null; view: "chat" | "storage" | "tab" | "subagent"; tab: string | null } {
+export function shownChat(botId: string | null, shown: { subagent: boolean; tab: MainTab | null; storage?: boolean; dispatch?: boolean }): { type: "chat.shown"; botId: string | null; view: "chat" | "storage" | "tab" | "subagent"; tab: string | null } {
   if (!botId) return { type: "chat.shown", botId: null, view: "chat", tab: null };
   if (shown.subagent) return { type: "chat.shown", botId, view: "subagent", tab: null };
   if (shown.tab) return { type: "chat.shown", botId, view: "tab", tab: tabKey(shown.tab) };
+  // The app's own Resource dispatch tab is reported as a tab by its key (plugin names have a dot, so no plugin view shares it).
+  if (shown.dispatch) return { type: "chat.shown", botId, view: "tab", tab: DISPATCH_TAB };
   return { type: "chat.shown", botId, view: shown.storage ? "storage" : "chat", tab: null };
 }
 
