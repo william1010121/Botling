@@ -581,6 +581,29 @@ it("lets a blocked graphic mode be turned off, says why it cannot turn on, and r
   } finally { composer.view.destroy(); }
 });
 
+it("holds the graphic toggle while its save is pending and keeps a plugin chip in the box", async () => {
+  const send = vi.fn(async () => {});
+  const { writes } = host({ send });
+  const composer = new Composer(document.body);
+  const state = fake<ChatState>({ botID: "B", botName: "B", placeholder: "", pendingFiles: [], replyingTo: null, graphicMode: false });
+  try {
+    composer.update(state);
+    const chip = document.createElement("span");
+    chip.className = "test-chip";
+    composer.addChip({ render: () => chip, serialize: () => "chip words" });
+    const toggle = document.querySelector<HTMLButtonElement>(".graphic-mode")!;
+    expect(toggle.disabled).toBe(false);
+    toggle.click();
+    expect(toggle.disabled).toBe(true);
+    await flush();
+    expect(writes).toEqual([{ graphicMode: true }]);
+    expect(toggle.disabled).toBe(false);
+    expect(composer.chipsHere()).toHaveLength(1);
+    expect(document.querySelector(".test-chip")).toBe(chip);
+    expect(send).not.toHaveBeenCalled();
+  } finally { composer.view.destroy(); }
+});
+
 it("describes graphic mode as favoring visuals, not as one card", () => {
   setLanguage("en");
   expect(slashItemsOf(fake<ChatState>({ botID: "B", graphicMode: false })).find(row => row.name === "show-me-only-chart")?.about)
