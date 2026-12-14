@@ -214,7 +214,7 @@ export class BotSettings {
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
     // Turning it off is always allowed; turning it on needs a head that can render HTML now.
-    if (change.graphicMode === true && !this.graphicMode) {
+    if (change.graphicMode === true && !owner.settings.graphicMode) {
       const reasons = owner.members.map(bot => bot.headRun.htmlBlocked);
       if (!reasons.includes(null)) {
         throw new ContractError("conflict", reasons.includes("planning")
