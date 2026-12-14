@@ -130,6 +130,16 @@ export class Botlingd {
         onLostTail: lostTailRewind(log),
       })), "store", (store) => store.close()),
     );
+    if (satellite) {
+      // R10: the satellite's workers (`claude` in the allowed folders, keyed in server.db `peer_workers`), loaded lazily
+      // (startup-imports) once the store is open; stopped with the core, before the store closes.
+      const attached = satellite;
+      const { satelliteWorkers } = yield* fromPromise(() => import("./peer/workers"));
+      const workers = yield* lifetime.acquire("core", fromPromise(async () =>
+        satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env, log })
+      ), "satellite workers", (own) => own.close());
+      attached.attachWorkers(workers);
+    }
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
     const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));

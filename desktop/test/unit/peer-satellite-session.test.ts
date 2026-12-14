@@ -575,6 +575,8 @@ describe("R06: botlingd started in satellite mode (in process, real socket)", ()
     expect(clocks(daemon).watchClock).toBeNull();
     const welcome = await firstAnswer(daemon.paths.socket, peerHello(peerToken(dataDir)), PEER);
     expect(welcome).toMatchObject({ t: "welcome", peer: { bundle: BUNDLE, folders: [] } });
+    // R10 review: botlingd attaches the satellite's workers once server.db is open, so the welcome declares Claude.
+    expect((welcome as { peer: { capabilities: { engines: Array<{ engine: string }> } } }).peer.capabilities.engines.map((row) => row.engine)).toEqual(["claude"]);
     const window = await firstAnswer(daemon.paths.socket, localHello("desktop", daemon.token), LOCAL);
     expect(window).toMatchObject({ t: "bye", reason: "role" });
   });

@@ -22,6 +22,7 @@ import type { MessageOf, SessionKind } from "../../protocol";
 import { sameToken } from "../session/paths";
 import { readBundleVersion, readPeerToken, readSatelliteConfig, type SatelliteConfig } from "./config";
 import { PEER_HANDLERS, PeerDispatcher, type PeerGrant, type PeerHandlerTable } from "./dispatch";
+import type { SatelliteWorkers } from "./workers";
 
 /** The `deviceId` the desktop window says hello with (session.ts `opened`). */
 const WINDOW_DEVICE = "desktop";
@@ -84,14 +85,29 @@ export interface SatelliteOptions {
   log(line: string): void;
   /** Tests give their own; the real one is `PEER_HANDLERS`. */
   handlers?: PeerHandlerTable;
+  /** The satellite's workers (R10, workers.ts); absent (and none attached): no worker is started, no engine declared. */
+  workers?: SatelliteWorkers;
 }
 
 /** A `botlingd` in satellite mode: its hello gate, its peer `welcome` and its request dispatcher. */
 export class Satellite implements SatelliteGate {
   readonly dispatcher: PeerDispatcher;
+  private workers: SatelliteWorkers | null;
 
   constructor(private readonly options: SatelliteOptions) {
-    this.dispatcher = new PeerDispatcher({ dataDir: options.dataDir, config: () => this.config(), log: options.log }, options.handlers ?? PEER_HANDLERS);
+    this.workers = options.workers ?? null;
+    this.dispatcher = new PeerDispatcher({
+      dataDir: options.dataDir, config: () => this.config(), log: options.log, workers: () => this.workers,
+    }, options.handlers ?? PEER_HANDLERS);
+  }
+
+  /**
+   * The workers, once server.db is open (botlingd.ts builds the `Satellite` before the store; R10). Until then a worker
+   * command is refused and no engine is declared. Attached once.
+   */
+  attachWorkers(workers: SatelliteWorkers): void {
+    if (this.workers) throw new Error("the satellite's workers are attached once");
+    this.workers = workers;
   }
 
   config(): SatelliteConfig | null {
@@ -105,10 +121,10 @@ export class Satellite implements SatelliteGate {
 
   peerToken(): string | null { return readPeerToken(this.options.dataDir); }
 
-  /** What this satellite declares: only what has a handler; no engine until worker start (R10) checks them. */
+  /** What this satellite declares: only what has a handler; the engines its worker start (R10) runs, found here. */
   capabilities(): PeerCapabilities {
     return {
-      engines: [],
+      engines: this.dispatcher.offers("peer.worker.start") ? this.workers?.engines() ?? [] : [],
       contentRead: this.dispatcher.offers("peer.content.read"),
       workerStart: 1,
       approvals: this.dispatcher.offers("peer.worker.approve"),
