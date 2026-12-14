@@ -93,7 +93,7 @@ export function satelliteRefOf(record: Pick<WorkerLedgerRecord, "engineData">): 
 const NOT_WITH_HOST = ["isolated_git", "role", "subagent_type", "artifact"] as const;
 const given = (value: unknown) => value !== undefined && value !== null && value !== "" && value !== false;
 /** Outside text as one clean line (a satellite's tool titles and errors), cut short. */
-const oneLine = (text: string, max = 400) => text.replace(/[\p{Cc}  ]+/gu, " ").trim().slice(0, max);
+const oneLine = (text: string, max = 400) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, max);
 
 interface Attached {
   readonly key: string;
