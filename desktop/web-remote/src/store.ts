@@ -1,45 +1,116 @@
 // Remote v1 page: what this browser keeps (localStorage, this origin only): its pairings (one per host), drafts per
-// host and bot, and the actions sent but not yet confirmed (checked by receipt, never sent again by the page).
+// host and bot, and the actions sent but not yet confirmed (checked by receipt, never sent again by the page on its own).
+// Every record has a key of its own, so two tabs never overwrite each other's records with a stale list (there is no
+// read-modify-write of a shared list). Reading an unconfirmed action and taking it off are two steps, which two tabs could
+// interleave (localStorage has no transactions): they run under a lock per action shared by every tab of the origin (the
+// Web Locks API in the page, `main.ts`), so its outcome is applied once, and a late "unknown" never brings it back.
 import type { Pairing } from "./client";
 
-const PAIRINGS = "botling-remote.v1.pairings";
-const DRAFTS = "botling-remote.v1.drafts";
-const UNCONFIRMED = "botling-remote.v1.unconfirmed";
+const PREFIX = "botling-remote.v1.";
+const PAIRING = `${PREFIX}pairing.`;
+const DRAFT = `${PREFIX}draft.`;
+const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 
-export interface Unconfirmed { key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string }
+export interface Unconfirmed {
+  key: string; hostId: string; botId: string; op: string; text: string; at: number; messageId?: string;
+  /** The host had no record of it when last asked (it may still be on its way): not confirmed, not failed. */
+  unknown?: true;
+}
 
-export interface KeyValue { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+export interface KeyValue {
+  getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void;
+  key(index: number): string | null; readonly length: number;
+}
+
+/** A Map-backed `KeyValue` (tests, or a browser without localStorage). */
+export class MemoryKeyValue implements KeyValue {
+  readonly map = new Map<string, string>();
+  getItem(key: string): string | null { return this.map.get(key) ?? null; }
+  setItem(key: string, value: string): void { this.map.set(key, value); }
+  removeItem(key: string): void { this.map.delete(key); }
+  key(index: number): string | null { return [...this.map.keys()][index] ?? null; }
+  get length(): number { return this.map.size; }
+}
+
+/** Runs `fn` holding the named lock (every tab of the origin shares the names). */
+export type LockFn = <T>(name: string, fn: () => Promise<T> | T) => Promise<T>;
+
+/** A lock within this page only (tests, or a browser without Web Locks). */
+export function localLock(): LockFn {
+  const tails = new Map<string, Promise<unknown>>();
+  return <T>(name: string, fn: () => Promise<T> | T): Promise<T> => {
+    const run = (tails.get(name) ?? Promise.resolve()).then(() => fn());
+    const tail = run.catch(() => undefined);
+    tails.set(name, tail);
+    void tail.then(() => { if (tails.get(name) === tail) tails.delete(name); });
+    return run;
+  };
+}
 
 export class PageStore {
-  constructor(private readonly storage: KeyValue) {}
+  constructor(private readonly storage: KeyValue, private readonly lock: LockFn = localLock()) {}
 
-  private read<T>(key: string, fallback: T): T {
-    try { const raw = this.storage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
+  private read<T>(key: string): T | null {
+    try { const raw = this.storage.getItem(key); return raw ? JSON.parse(raw) as T : null; } catch { return null; }
   }
 
-  private write(key: string, value: unknown): void { this.storage.setItem(key, JSON.stringify(value)); }
+  private keysWith(prefix: string): string[] {
+    const keys: string[] = [];
+    for (let i = 0; i < this.storage.length; i++) { const key = this.storage.key(i); if (key?.startsWith(prefix)) keys.push(key); }
+    return keys;
+  }
 
-  pairings(): Pairing[] { return this.read<Pairing[]>(PAIRINGS, []); }
+  private all<T>(prefix: string): T[] {
+    const values: T[] = [];
+    for (const key of this.keysWith(prefix)) { const value = this.read<T>(key); if (value !== null) values.push(value); }
+    return values;
+  }
+
+  pairings(): Pairing[] { return this.all<Pairing>(PAIRING).sort((a, b) => a.hostName.localeCompare(b.hostName)); }
 
   /** Adds or replaces the pairing of that host. */
-  savePairing(pairing: Pairing): void { this.write(PAIRINGS, [...this.pairings().filter((item) => item.hostId !== pairing.hostId), pairing]); }
+  savePairing(pairing: Pairing): void { this.storage.setItem(PAIRING + pairing.hostId, JSON.stringify(pairing)); }
 
+  /** Forgets a host: its pairing, its unconfirmed actions and its drafts (`drafts(hostId)` says how many will go). */
   removePairing(hostId: string): void {
-    this.write(PAIRINGS, this.pairings().filter((item) => item.hostId !== hostId));
-    this.write(UNCONFIRMED, this.unconfirmed().filter((item) => item.hostId !== hostId));
+    this.storage.removeItem(PAIRING + hostId);
+    for (const item of this.unconfirmed().filter((x) => x.hostId === hostId)) this.storage.removeItem(UNCONFIRMED + item.key);
+    for (const key of this.keysWith(`${DRAFT}${hostId}/`)) this.storage.removeItem(key);
   }
 
-  draft(hostId: string, botId: string): string { return this.read<Record<string, string>>(DRAFTS, {})[`${hostId}/${botId}`] ?? ""; }
+  draft(hostId: string, botId: string): string { return this.read<string>(`${DRAFT}${hostId}/${botId}`) ?? ""; }
 
   setDraft(hostId: string, botId: string, text: string): void {
-    const drafts = this.read<Record<string, string>>(DRAFTS, {});
-    if (text) drafts[`${hostId}/${botId}`] = text.slice(0, 8_000); else delete drafts[`${hostId}/${botId}`];
-    this.write(DRAFTS, drafts);
+    if (text) this.storage.setItem(`${DRAFT}${hostId}/${botId}`, JSON.stringify(text.slice(0, 8_000)));
+    else this.storage.removeItem(`${DRAFT}${hostId}/${botId}`);
   }
 
-  unconfirmed(): Unconfirmed[] { return this.read<Unconfirmed[]>(UNCONFIRMED, []); }
+  /** How many drafts this browser keeps for a host. */
+  drafts(hostId: string): number { return this.keysWith(`${DRAFT}${hostId}/`).length; }
 
-  addUnconfirmed(item: Unconfirmed): void { this.write(UNCONFIRMED, [...this.unconfirmed().filter((x) => x.key !== item.key), item].slice(-50)); }
+  unconfirmed(): Unconfirmed[] { return this.all<Unconfirmed>(UNCONFIRMED).sort((a, b) => a.at - b.at); }
 
-  dropUnconfirmed(key: string): void { this.write(UNCONFIRMED, this.unconfirmed().filter((item) => item.key !== key)); }
+  addUnconfirmed(item: Unconfirmed): void { this.storage.setItem(UNCONFIRMED + item.key, JSON.stringify(item)); }
+
+  /** Marks an action whose receipt the host did not know: it stays unconfirmed (it may still be on its way), never failed. */
+  markUnknown(key: string): Promise<void> {
+    return this.lock(UNCONFIRMED + key, () => {
+      const item = this.read<Unconfirmed>(UNCONFIRMED + key);
+      if (item && !item.unknown) this.storage.setItem(UNCONFIRMED + key, JSON.stringify({ ...item, unknown: true }));
+    });
+  }
+
+  /**
+   * Takes an unconfirmed action off and runs `then` with it, once across tabs; false when it was already gone (another
+   * tab or call settled it).
+   */
+  settle(key: string, then: (item: Unconfirmed) => void = () => undefined): Promise<boolean> {
+    return this.lock(UNCONFIRMED + key, () => {
+      const item = this.read<Unconfirmed>(UNCONFIRMED + key);
+      if (!item) return false;
+      this.storage.removeItem(UNCONFIRMED + key);
+      then(item);
+      return true;
+    });
+  }
 }

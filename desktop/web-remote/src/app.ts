@@ -4,7 +4,9 @@
 //
 // Sending: offline, nothing is sent and the words stay as a draft. Every action carries a fresh random key; one that was
 // out when the connection dropped is shown "unconfirmed" and checked by its receipt once the host is back; the page never
-// sends an action again by itself (decisions included).
+// sends an action again by itself (decisions included). A receipt the host does not know (`unknown`) is never taken as
+// "not delivered": the action stays unconfirmed; the user may check again, send a message again under the same key (the
+// host does it at most once), or stop tracking it. Only a definite outcome (done, failed, refused) settles an action.
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink } from "./client";
 import { actionKey, parsePairLink } from "./client";
 import type { PageStore, Unconfirmed } from "./store";
@@ -40,6 +42,9 @@ const T = zh ? {
   answered: "已回答", pairTitle: "與這台主機配對", deviceName: "裝置名稱", pairBtn: "配對", pairing: "配對中…", noHosts: "還沒有配對的主機。請在主機上執行 pair，開啟它給的連結。",
   working: "工作中", idle: "閒置", workers: "workers", sendAnswer: "送出回答", hosts: "主機", cut: "（內容過長，已截斷）", more: "較早的訊息請在電腦上看",
   removeHost: "移除", failed: "沒有完成", running: "執行中", check: "查回執",
+  unknownReceipt: "主機還沒有這個動作的紀錄；仍未確認，不會自動重送", resendSame: "以同一請求再送", forget: "不再追蹤",
+  answeredElsewhere: "這題已在電腦或其他裝置回答，畫面已更新", notAnswerable: "這題請在電腦上處理", notFound: "找不到這個 bot 或這一題",
+  revokedShort: "此裝置已被撤銷", forgotten: "已不再追蹤；若對話裡沒有出現，可重新輸入",
 } : {
   waiting: "Waiting", chat: "Chat", progress: "Progress", live: "Connected", connecting: "Connecting", offline: "Offline", revoked: "Revoked",
   nothingWaiting: "Nothing is waiting on you", pickBot: "Pick a bot", send: "Send", placeholder: "Message…", answerElsewhere: "Answer this on the computer",
@@ -47,7 +52,22 @@ const T = zh ? {
   answered: "Answered", pairTitle: "Pair with this host", deviceName: "Device name", pairBtn: "Pair", pairing: "Pairing…", noHosts: "No paired hosts yet. Run pair on a host and open the link it gives.",
   working: "Working", idle: "Idle", workers: "workers", sendAnswer: "Send answer", hosts: "Hosts", cut: "(too long; cut here)", more: "Older lines are on the computer",
   removeHost: "Remove", failed: "Not done", running: "Running", check: "Check",
+  unknownReceipt: "The host has no record of it yet; still unconfirmed, never resent on its own", resendSame: "Send again (same request)", forget: "Stop tracking",
+  answeredElsewhere: "Already answered on the computer or another device; updated", notAnswerable: "Handle this one on the computer", notFound: "That bot or question is not there",
+  revokedShort: "This device was revoked", forgotten: "No longer tracked; if it is not in the chat, type it again",
 };
+
+/** A host's refusal in the page's words. */
+function errorText(error: { code: string; message: string } | undefined): string {
+  switch (error?.code) {
+    case "already_answered": return T.answeredElsewhere;
+    case "not_answerable": return T.notAnswerable;
+    case "not_found": return T.notFound;
+    case "revoked": return T.revokedShort;
+    case "offline": return T.offlineDraft;
+    default: return error?.message ?? "";
+  }
+}
 
 const ICON = {
   waiting: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2",
@@ -93,6 +113,12 @@ export class RemoteApp {
   pairLink: PairLink | null = null;
   pairBusy = false;
   private readonly picks = new Map<string, number[]>();
+  /** Action keys whose call is still out from this tab (their receipts are not asked meanwhile). */
+  private readonly inFlight = new Set<string>();
+  /** Hosts whose receipts are being checked now (one check at a time per host). */
+  private readonly checking = new Set<string>();
+  /** Lines (host/bot/message) with a decision on its way from this tab. */
+  private readonly deciding = new Set<string>();
   private readonly composer: HTMLTextAreaElement;
   private readTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -196,8 +222,13 @@ export class RemoteApp {
     this.composer.value = "";
     this.deps.store.setDraft(host.pairing.hostId, botId, "");
     this.render();
-    const result = await host.conn.call<Receipt>("chat.send", { botId, text, key });
-    this.settleAction(host, key, result);
+    await this.run(host, key, () => host.conn.call<Receipt>("chat.send", { botId, text, key }));
+  }
+
+  /** Runs an action's call, marked in flight meanwhile, and settles it by its answer. */
+  private async run(host: HostState, key: string, call: () => Promise<CallResult<Receipt>>): Promise<void> {
+    this.inFlight.add(key);
+    try { await this.settleAction(host, key, await call()); } finally { this.inFlight.delete(key); }
   }
 
   async choose(line: RemoteLine, index: number): Promise<void> {
@@ -205,7 +236,7 @@ export class RemoteApp {
   }
 
   async answer(line: RemoteLine): Promise<void> {
-    const picks = this.picks.get(line.id) ?? [];
+    const picks = this.picks.get(this.lineKey(line.id)) ?? [];
     if (!line.questions || picks.length !== line.questions.length || picks.some((pick) => pick < 0)) return;
     await this.decide(line, "chat.answer", { picks });
   }
@@ -215,52 +246,91 @@ export class RemoteApp {
     const botId = this.botId;
     if (!host || !botId) return;
     if (host.state !== "live") { this.notice = T.offlineDraft; this.render(); return; }
+    const lineKey = `${host.pairing.hostId}/${botId}/${line.id}`;
+    // One decision per line from this tab (a double tap does nothing), and none while one is unconfirmed.
+    if (this.deciding.has(lineKey) || this.deps.store.unconfirmed().some((x) => x.hostId === host.pairing.hostId && x.botId === botId && x.messageId === line.id)) return;
+    this.deciding.add(lineKey);
     const key = actionKey();
     this.deps.store.addUnconfirmed({ key, hostId: host.pairing.hostId, botId, op, text: line.text.slice(0, 80), at: (this.deps.now ?? Date.now)(), messageId: line.id });
     this.render();
-    const result = await host.conn.call<Receipt>(op, { botId, messageId: line.id, key, ...args });
-    this.settleAction(host, key, result);
+    try {
+      await this.run(host, key, () => host.conn.call<Receipt>(op, { botId, messageId: line.id, key, ...args }));
+    } finally {
+      this.deciding.delete(lineKey);
+      this.picks.delete(lineKey);
+      this.render();
+    }
   }
 
-  private settleAction(host: HostState, key: string, result: CallResult<Receipt>): void {
-    const item = this.deps.store.unconfirmed().find((x) => x.key === key);
+  /** A line's key in this page: host, bot and message (picks and decisions never mix across hosts or bots). */
+  private lineKey(messageId: string): string { return `${this.hostId ?? ""}/${this.botId ?? ""}/${messageId}`; }
+
+  /** A message whose receipt the host did not know, sent again under its own key (the host does it at most once). */
+  async resendSame(host: HostState, item: Unconfirmed): Promise<void> {
+    if (item.op !== "chat.send" || host.state !== "live" || this.inFlight.has(item.key)) return;
+    await this.run(host, item.key, () => host.conn.call<Receipt>("chat.send", { botId: item.botId, text: item.text, key: item.key }));
+  }
+
+  /** Stops tracking an unconfirmed action (nothing is sent; its words are not put back). */
+  async forget(item: Unconfirmed): Promise<void> {
+    if (this.inFlight.has(item.key)) return;
+    await this.deps.store.settle(item.key);
+    this.notice = T.forgotten;
+    this.render();
+  }
+
+  private async settleAction(host: HostState, key: string, result: CallResult<Receipt>): Promise<void> {
+    const store = this.deps.store;
     if (result.ok) {
-      if (result.result.state === "done") this.deps.store.dropUnconfirmed(key);
-      else if (result.result.state === "failed") { this.deps.store.dropUnconfirmed(key); this.restore(item); this.notice = `${T.failed}: ${result.result.error?.message ?? ""}`; }
+      const receipt = result.result;
+      if (receipt.state === "done") await store.settle(key);
+      else if (receipt.state === "failed") { if (await store.settle(key, (item) => this.restore(item))) this.notice = `${T.failed}: ${errorText(receipt.error)}`; }
+      else if (receipt.state === "unknown") await store.markUnknown(key);
       // pending: kept, its receipt is checked later.
     } else if (result.error.code === "unconfirmed" || result.error.code === "timeout") {
       this.notice = T.unconfirmed;
     } else {
-      // Refused or not sent (offline, revoked, already answered…): nothing happened; a message's words go back.
-      this.deps.store.dropUnconfirmed(key);
-      this.restore(item);
-      this.notice = result.error.code === "offline" ? T.offlineDraft : result.error.message;
+      // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.
+      const error = result.error;
+      if (await store.settle(key, (item) => this.restore(item))) this.notice = error.code === "offline" ? T.offlineDraft : errorText(error);
     }
     this.render();
     if (host.pairing.hostId === this.hostId) this.scheduleRead();
   }
 
   /** A message that did not go: its words back into the draft (the composer when that chat is open). */
-  private restore(item: Unconfirmed | undefined): void {
-    if (!item || item.op !== "chat.send") return;
+  private restore(item: Unconfirmed): void {
+    if (item.op !== "chat.send") return;
     const draft = this.deps.store.draft(item.hostId, item.botId);
     const text = draft ? `${item.text}\n${draft}` : item.text;
     this.deps.store.setDraft(item.hostId, item.botId, text);
     if (this.current?.pairing.hostId === item.hostId && this.botId === item.botId) this.composer.value = text;
   }
 
-  /** After a reconnect: ask the host what became of each unconfirmed action (never send it again). */
+  /**
+   * After a reconnect (or on the check button): asks the host what became of each unconfirmed action of this host, one
+   * check at a time, skipping actions whose call is still out from this tab. Never sends an action again. `unknown`
+   * keeps the action unconfirmed (it may still be on its way).
+   */
   async checkReceipts(host: HostState): Promise<void> {
-    for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === host.pairing.hostId)) {
-      const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
-      if (!answer.ok) continue;
-      if (answer.result.state === "done") this.deps.store.dropUnconfirmed(item.key);
-      else if (answer.result.state === "failed" || answer.result.state === "unknown") {
-        this.deps.store.dropUnconfirmed(item.key);
-        this.restore(item);
-        this.notice = answer.result.state === "unknown" ? T.notDelivered : `${T.failed}: ${answer.result.error?.message ?? ""}`;
+    const hostId = host.pairing.hostId;
+    if (this.checking.has(hostId)) return;
+    this.checking.add(hostId);
+    let unknown = false;
+    try {
+      for (const item of this.deps.store.unconfirmed().filter((x) => x.hostId === hostId && !this.inFlight.has(x.key))) {
+        const answer = await host.conn.call<Receipt>("receipt", { key: item.key });
+        if (!answer.ok || this.inFlight.has(item.key)) continue;
+        const state = answer.result.state;
+        const error = answer.result.error;
+        if (state === "done") await this.deps.store.settle(item.key);
+        else if (state === "failed") { if (await this.deps.store.settle(item.key, (taken) => this.restore(taken))) this.notice = `${T.failed}: ${errorText(error)}`; }
+        else if (state === "unknown") { await this.deps.store.markUnknown(item.key); unknown = true; }
       }
+    } finally {
+      this.checking.delete(hostId);
     }
+    if (unknown) this.notice = T.unknownReceipt;
     this.render();
   }
 
@@ -315,7 +385,8 @@ export class RemoteApp {
       }))));
     if (hadFocus) this.composer.focus();
     if (this.focus) {
-      const target = this.root.querySelector(`[data-line="${CSS.escape(this.focus)}"]`);
+      const focus = this.focus;
+      const target = [...this.root.querySelectorAll<HTMLElement>("[data-line]")].find((el) => el.dataset.line === focus);
       if (target) { target.scrollIntoView?.({ block: "center" }); target.classList.add("flash"); this.focus = null; }
     }
   }
@@ -381,12 +452,13 @@ export class RemoteApp {
           choice.label, choice.detail ? h("span", { class: "detail" }, choice.detail) : null))));
     }
     if (line.questions) {
-      const picks = this.picks.get(line.id) ?? line.questions.map(() => -1);
+      const pickKey = this.lineKey(line.id);
+      const picks = this.picks.get(pickKey) ?? line.questions.map(() => -1);
       body.push(h("div", { class: "questions" }, ...line.questions.map((question, qi) => h("div", { class: "question" },
         h("div", { class: "q" }, question.question),
         h("div", { class: "choices" }, ...question.options.map((option, oi) => {
           const on = line.answerable ? picks[qi] === oi : line.picked?.[qi] === oi;
-          return h("button", { class: `choice${on ? " chosen" : ""}`, disabled: !line.answerable, onclick: () => { picks[qi] = oi; this.picks.set(line.id, picks); this.render(); } }, option.label);
+          return h("button", { class: `choice${on ? " chosen" : ""}`, disabled: !line.answerable, onclick: () => { picks[qi] = oi; this.picks.set(pickKey, picks); this.render(); } }, option.label);
         })))),
       line.answerable ? h("button", { class: "answer", disabled: picks.some((pick) => pick < 0), onclick: () => { void this.answer(line); } }, T.sendAnswer) : null));
     }
@@ -410,9 +482,15 @@ export class RemoteApp {
     if (!host) return null;
     const items = this.deps.store.unconfirmed().filter((item) => item.hostId === host.pairing.hostId);
     if (!items.length) return null;
-    return h("div", { class: "unconfirmed" }, ...items.map((item) => h("div", { class: "unconfirmed-item" },
-      h("span", {}, `${T.unconfirmed}: ${item.text.slice(0, 60)}`),
-      h("button", { class: "check", disabled: host.state !== "live", onclick: () => { void this.checkReceipts(host); } }, T.check))));
+    const live = host.state === "live";
+    return h("div", { class: "unconfirmed" }, ...items.map((item) => {
+      const busy = this.inFlight.has(item.key);
+      return h("div", { class: `unconfirmed-item${item.unknown ? " unknown" : ""}` },
+        h("span", {}, `${item.unknown ? T.unknownReceipt : T.unconfirmed}: ${item.text.slice(0, 60)}`),
+        h("button", { class: "check", disabled: !live || busy || this.checking.has(host.pairing.hostId), onclick: () => { void this.checkReceipts(host); } }, T.check),
+        item.unknown && item.op === "chat.send" ? h("button", { class: "check", disabled: !live || busy, onclick: () => { void this.resendSame(host, item); } }, T.resendSame) : null,
+        item.unknown ? h("button", { class: "check", disabled: busy, onclick: () => { void this.forget(item); } }, T.forget) : null);
+    }));
   }
 
   private pairCard(): HTMLElement {

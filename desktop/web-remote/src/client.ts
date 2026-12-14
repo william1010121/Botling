@@ -106,7 +106,14 @@ export class HostConnection {
     if (this.timer) clearTimeout(this.timer);
     this.ws?.close(1000, "page closed");
     this.ws = null;
-    for (const [id, call] of this.outstanding) this.settle(id, call, { ok: false, error: { code: "offline", message: "Closed." } });
+    this.dropOutstanding("offline", "Closed.");
+  }
+
+  /** Ends every call: an action already sent is `unconfirmed` (it may have arrived), anything else gets `code`. */
+  private dropOutstanding(code: string, message: string): void {
+    for (const [id, call] of this.outstanding) {
+      this.settle(id, call, call.sent && ACTIONS.has(call.op) ? { ok: false, error: { code: "unconfirmed", message: "It was sent; no answer came before the connection ended." } } : { ok: false, error: { code, message } });
+    }
   }
 
   /** Connect again now (the page came back, the network changed). */
@@ -187,7 +194,7 @@ export class HostConnection {
     this.stopped = true;
     this.ws?.close(1000, "revoked");
     this.ws = null;
-    for (const [id, call] of this.outstanding) this.settle(id, call, { ok: false, error: { code: "revoked", message: "This device is no longer paired with this host." } });
+    this.dropOutstanding("revoked", "This device is no longer paired with this host.");
   }
 
   private onClose(ws: WebSocket): void {

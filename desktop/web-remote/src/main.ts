@@ -1,11 +1,14 @@
 // Remote v1 page entry (docs/remote-v1.md): served by the user's own relay at /, talks to /ws on the same origin.
 import { RemoteApp } from "./app";
 import { HostConnection, pair } from "./client";
-import { PageStore } from "./store";
+import { PageStore, type LockFn } from "./store";
 
 const url = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
+// One lock per unconfirmed action across this origin's tabs (Web Locks); a page without it falls back to its own lock.
+const locks = (navigator as unknown as { locks?: { request<T>(name: string, fn: () => Promise<T> | T): Promise<T> } }).locks;
+const lock: LockFn | undefined = locks ? (name, fn) => locks.request(name, fn) : undefined;
 const app = new RemoteApp(document.getElementById("app")!, {
-  store: new PageStore(localStorage),
+  store: new PageStore(localStorage, lock),
   url,
   connect: (pairing, options) => new HostConnection(pairing, options),
   pair,
