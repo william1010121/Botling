@@ -102,8 +102,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - **Connection limits.** Per client address: connects per minute (60) and refused joins per minute (10; a join
   refused because the host is offline does not count, so a device waiting for its host does not lock itself out).
   Per connection: 20 messages/s, burst 60; frames up to 2 MiB; text frames only (a binary frame closes with 1003,
-  oversize 1009, bad UTF-8 1007). A connection silent for 70 s (no frame, no pong to the pings sent after 25 s) is
-  dropped, so a half-open socket does not hold a room or a device slot; one that does not read while more than 8 MiB
+  oversize 1009, bad UTF-8 1007). A connection silent for 70 s (no frame, no pong to the pings sent after 25 s;
+  `--idle-seconds`, `--ping-seconds`, idle at least twice ping) is dropped, so a half-open socket does not hold a room or a device slot; one that does not read while more than 8 MiB
   wait for it is dropped (backpressure).
 - Rooms not listed in the relay's config are refused (`room_not_listed`, 4403), so a relay cannot be used by
   strangers' hosts. With no rooms configured the relay serves nobody.
@@ -180,7 +180,7 @@ setting enables them.
 |---|---|
 | `desktop/test/unit/remote-relay.test.ts` | forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
 | `desktop/test/unit/remote-gateway.test.ts` | whitelist (incl. `shell.done`, `turn.stop`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut |
-| `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
+| `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing) close only the flooding device; a revocation goes ahead of queued answers; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
 | `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): bots list, a real message and reply, a choice taken once, revoke |
 
 ## Not in v1 / next

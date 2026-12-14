@@ -85,6 +85,10 @@ export function loadConfig(args: string[], env: NodeJS.ProcessEnv = process.env)
   const trustedProxies = list("trust-proxy", "RELAY_TRUST_PROXY");
   // Literal addresses only (no "1", "true", host names or ranges): a value that is not one would trust nothing or the wrong peer.
   for (const proxy of trustedProxies) if (isIP(proxy) === 0) throw new Error(`--trust-proxy takes the proxies' IP addresses, comma separated (${proxy.slice(0, 40)} is not one)`);
+  const pingSeconds = int("ping-seconds", "RELAY_PING_SECONDS", DEFAULT_CONFIG.pingSeconds, 5, 300);
+  const idleTimeoutSeconds = int("idle-seconds", "RELAY_IDLE_SECONDS", DEFAULT_CONFIG.idleTimeoutSeconds, 10, 900);
+  // A connection must get at least one ping (and time to answer it) before it counts as silent.
+  if (idleTimeoutSeconds < pingSeconds * 2) throw new Error(`--idle-seconds (${idleTimeoutSeconds}) must be at least twice --ping-seconds (${pingSeconds})`);
   for (const origin of allowedOrigins) if (new URL(origin).origin !== origin) throw new Error(`--origins entries must be bare origins (${origin})`);
   return {
     ...DEFAULT_CONFIG,
@@ -93,8 +97,8 @@ export function loadConfig(args: string[], env: NodeJS.ProcessEnv = process.env)
     rooms,
     staticDir: pick("static", "RELAY_STATIC")?.trim() || null,
     allowedOrigins,
-    pingSeconds: int("ping-seconds", "RELAY_PING_SECONDS", DEFAULT_CONFIG.pingSeconds, 5, 300),
-    idleTimeoutSeconds: int("idle-seconds", "RELAY_IDLE_SECONDS", DEFAULT_CONFIG.idleTimeoutSeconds, 10, 900),
+    pingSeconds,
+    idleTimeoutSeconds,
     trustedProxies,
   };
 }

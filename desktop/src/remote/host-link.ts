@@ -47,7 +47,12 @@ export interface HostLinkOptions {
   pingMs?: number;
   idleMs?: number;
   checkMs?: number;
+  /** Queue bounds and pacing (tests use small ones). */
+  limits?: Partial<LinkLimits>;
 }
+
+export interface LinkLimits { pacePerSecond: number; paceBurst: number; peerQueueBytes: number; queueBytes: number; queueFrames: number }
+const LIMITS: LinkLimits = { pacePerSecond: PACE_PER_SECOND, paceBurst: PACE_BURST, peerQueueBytes: PEER_QUEUE_BYTES, queueBytes: QUEUE_BYTES, queueFrames: QUEUE_FRAMES };
 
 export class HostLink {
   private socket: WebSocket | null = null;
@@ -63,7 +68,8 @@ export class HostLink {
   private heardAt = 0;
   private pingedAt = 0;
   private replaced = false;
-  private tokens = PACE_BURST;
+  private readonly limits: LinkLimits;
+  private tokens: number;
   private refilledAt = Date.now();
   private paceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly checkTimer: ReturnType<typeof setInterval>;
@@ -72,6 +78,8 @@ export class HostLink {
   private readyWaiters: Array<() => void> = [];
 
   constructor(private readonly options: HostLinkOptions) {
+    this.limits = { ...LIMITS, ...options.limits };
+    this.tokens = this.limits.paceBurst;
     this.backoff = options.backoffMinMs ?? 1_000;
     this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
@@ -333,8 +341,8 @@ export class HostLink {
     const bytes = Buffer.byteLength(text);
     if (peer !== null) {
       const mine = (this.peerBytes.get(peer) ?? 0) + bytes;
-      if (mine > PEER_QUEUE_BYTES) {
-        this.options.log?.(`remote: a device is not keeping up (over ${PEER_QUEUE_BYTES} bytes waiting); closing it`);
+      if (mine > this.limits.peerQueueBytes) {
+        this.options.log?.(`remote: a device is not keeping up (over ${this.limits.peerQueueBytes} bytes waiting); closing it`);
         this.kick(peer);
         return;
       }
@@ -346,8 +354,9 @@ export class HostLink {
       this.queue.splice(at < 0 ? this.queue.length : at, 0, item);
     } else this.queue.push(item);
     this.queuedBytes += bytes;
-    while ((this.queuedBytes > QUEUE_BYTES || this.queue.length > QUEUE_FRAMES) && this.peerBytes.size) {
+    while ((this.queuedBytes > this.limits.queueBytes || this.queue.length > this.limits.queueFrames) && this.peerBytes.size) {
       const [worst] = [...this.peerBytes].sort((a, b) => b[1] - a[1])[0]!;
+      this.options.log?.("remote: the relay queue is full; closing the device with the most waiting");
       this.kick(worst);
     }
     this.pace();
@@ -356,7 +365,7 @@ export class HostLink {
   private pace(): void {
     if (this.paceTimer) return;
     const now = Date.now();
-    this.tokens = Math.min(PACE_BURST, this.tokens + ((now - this.refilledAt) / 1000) * PACE_PER_SECOND);
+    this.tokens = Math.min(this.limits.paceBurst, this.tokens + ((now - this.refilledAt) / 1000) * this.limits.pacePerSecond);
     this.refilledAt = now;
     while (this.queue.length && this.tokens >= 1 && this.socket) {
       this.tokens -= 1;
@@ -369,7 +378,7 @@ export class HostLink {
       this.socket.send(item.text);
     }
     if (this.queue.length) {
-      this.paceTimer = setTimeout(() => { this.paceTimer = null; this.pace(); }, Math.ceil(1000 / PACE_PER_SECOND));
+      this.paceTimer = setTimeout(() => { this.paceTimer = null; this.pace(); }, Math.ceil(1000 / this.limits.pacePerSecond));
       this.paceTimer.unref?.();
     }
   }

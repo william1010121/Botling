@@ -78,6 +78,28 @@ async function stuckRelay(answer: (msg: { t?: string }, conn: WsConnection) => v
   return { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`, hellos };
 }
 
+/** A host agent with slow pacing and small queue bounds (frames wait in its queue), and a way to pair devices with it. */
+async function slowHost(name: string, limits: NonNullable<HostLinkOptions["limits"]>, logs: string[]) {
+  const made = makeHost(name);
+  const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+  cleanups.push(() => relay.close());
+  const url = `ws://127.0.0.1:${relay.port}/ws`;
+  const host = await runHost(made, url, "q".repeat(300), { checkMs: 50, log: (text) => logs.push(text), limits });
+  const device = async (label: string) => {
+    const link = await linkFor(host);
+    await sleep(700); // the allow list waits its turn in the slow queue
+    const pairing = await pair(url, link, label);
+    const states: ConnState[] = [];
+    // A long backoff: a device closed for flooding does not come straight back while the test looks.
+    const conn = new HostConnection(pairing, { url, backoffMs: [5_000], onState: (state) => states.push(state) });
+    cleanups.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: `${label} live` });
+    return { conn, pairing, states };
+  };
+  return { host, device };
+}
+
 describe("remote v1 across two hosts", () => {
   it("keeps the same bot id apart per host; revocation ends one host only and survives that host's reconnect", async () => {
     const madeA = makeHost("mac");
@@ -283,4 +305,53 @@ describe("remote v1 across two hosts", () => {
     back.resume(); // the page came back: the relay does not answer the probe
     await until(() => probe.hellos.length >= 2, { timeout: 5_000, what: "joined again after the probe" });
   }, 30_000);
+
+  it("closes a device with too much waiting for it, and leaves the others alone", async () => {
+    const logs: string[] = [];
+    const { device } = await slowHost("peer-cap", { pacePerSecond: 2, paceBurst: 1, peerQueueBytes: 1_200 }, logs);
+    const flood = await device("flood");
+    const calm = await device("calm");
+    // Four chat reads of ~500 bytes each wait for the flooding device at 2 frames/s: over its 1 200 bytes.
+    for (let i = 0; i < MAX_CALLS_PER_PEER; i++) void flood.conn.call("chat.read", { botId: "SAME-BOT" });
+    await until(() => flood.states.includes("connecting"), { timeout: 10_000, what: "flooding device closed" });
+    flood.conn.stop();
+    expect(logs.some((text) => text.includes("not keeping up"))).toBe(true);
+    expect(calm.conn.connState).toBe("live");
+    expect(await calm.conn.call("host.info")).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("over the whole queue's bound closes the device with the most waiting, not the others", async () => {
+    const logs: string[] = [];
+    const { device } = await slowHost("all-cap", { pacePerSecond: 2, paceBurst: 1, queueFrames: 6 }, logs);
+    const big = await device("big");
+    const small = await device("small");
+    const smallCalls = Array.from({ length: MAX_CALLS_PER_PEER }, () => small.conn.call("host.info"));
+    await sleep(100);
+    for (let i = 0; i < MAX_CALLS_PER_PEER; i++) void big.conn.call("chat.read", { botId: "SAME-BOT" });
+    await until(() => big.states.includes("connecting"), { timeout: 10_000, what: "the biggest device closed" });
+    big.conn.stop();
+    expect(logs.some((text) => text.includes("queue is full"))).toBe(true);
+    for (const call of smallCalls) expect(await call).toMatchObject({ ok: true });
+    expect(small.conn.connState).toBe("live");
+  }, 60_000);
+
+  it("puts a revocation ahead of everything waiting: the device gets none of its queued answers", async () => {
+    const logs: string[] = [];
+    const { host, device } = await slowHost("revoke-first", { pacePerSecond: 2, paceBurst: 1 }, logs);
+    const target = await device("target");
+    const slow = gate();
+    host.daemon.readGate = slow.wait;
+    const calls = Array.from({ length: MAX_CALLS_PER_PEER }, () => target.conn.call("chat.read", { botId: "SAME-BOT" }));
+    await sleep(300);
+    slow.open(); // four answers go into the queue at once; at 2 frames/s draining them would take 2 s
+    await sleep(100);
+    const revokedAt = Date.now();
+    new DeviceStore(host.dir).revoke(target.pairing.deviceId);
+    await until(() => target.conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
+    expect(Date.now() - revokedAt).toBeLessThan(1_500);
+    const results = await Promise.all(calls);
+    // At most the one answer that had already gone out before the revocation; the rest were dropped from the queue.
+    expect(results.filter((result) => result.ok).length).toBeLessThanOrEqual(1);
+    expect(results.filter((result) => !result.ok && result.error.code === "revoked").length).toBeGreaterThanOrEqual(MAX_CALLS_PER_PEER - 1);
+  }, 60_000);
 });

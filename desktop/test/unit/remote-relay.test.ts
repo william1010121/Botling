@@ -183,6 +183,10 @@ describe("remote v1 relay", () => {
     // Proxies are literal addresses: "1" (the old on/off switch), names and ranges are refused, not read as "trust all".
     for (const bad of ["1", "true", "proxy.local", "10.0.0.0/8"]) expect(() => loadConfig(["--trust-proxy", bad], {}), bad).toThrow(/IP addresses/);
     expect(loadConfig([], { RELAY_TRUST_PROXY: "127.0.0.1, ::1" }).trustedProxies).toEqual(["127.0.0.1", "::1"]);
+    // A connection is pinged (and has time to answer) before it can count as silent.
+    expect(loadConfig(["--ping-seconds", "10", "--idle-seconds", "20"], {})).toMatchObject({ pingSeconds: 10, idleTimeoutSeconds: 20 });
+    expect(() => loadConfig(["--ping-seconds", "30", "--idle-seconds", "40"], {})).toThrow(/twice/);
+    expect(() => loadConfig(["--ping-seconds", "30", "--idle-seconds", "30"], {})).toThrow(/twice/);
   });
 });
 
