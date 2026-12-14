@@ -346,7 +346,7 @@ export class BotWorkers {
   }
 
   private readonly presets: WorkerPresetSource = {
-    choices: () => this.owner.choices(), codexModel: () => this.ctx.heads.codexModel, agyModel: () => this.owner.settingsView().agyModel,
+    choices: () => this.owner.choices(), codexModel: () => this.ctx.heads.codexModel, agyModel: () => this.owner.settingsView().agyModel ?? null,
   };
 
   private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: HeadItem) => void) {

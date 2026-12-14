@@ -3,8 +3,8 @@
 import type { SubagentRowView } from "../contract";
 import { Icon } from "./icons";
 
-type Pick = NonNullable<SubagentRowView["pick"]>;
-type Choice = Pick["default"];
+type RowPick = NonNullable<SubagentRowView["pick"]>;
+type Choice = RowPick["default"];
 
 const WORDS = {
   en: { chose: "Bot chose", preset: "default", effort: "effort", engine: "engine default" },
@@ -12,7 +12,7 @@ const WORDS = {
 } as const;
 
 /** Its tooltip: only the parts that differ (the model, the effort or both), the bot's then the default. */
-export function pickTitle(pick: Pick, lang: string | null | undefined): string {
+export function pickTitle(pick: RowPick, lang: string | null | undefined): string {
   const zh = lang === "zh-Hant";
   const w = zh ? WORDS["zh-Hant"] : WORDS.en;
   const modelDiffers = (pick.model ?? "") !== (pick.default.model ?? "");

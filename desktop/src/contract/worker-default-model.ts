@@ -37,8 +37,8 @@ export function defaultWorkerModel(coordinator: Engine, route: Route | undefined
 export type WorkerChoice = { model: string | null; effort: string | null };
 
 type EngineEfforts = Partial<Record<Engine, string | null>>;
-type WorkerSettings = EngineModels & Partial<Pick<BotSettingsView, "subagentEffort" | "agyWorkerEffort">> & {
-  codexWorkers?: { model: string | null; effort?: string | null } | null;
+type WorkerSettings = EngineModels & {
+  subagentEffort?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort?: string | null } | null;
   efforts?: EngineEfforts | null;
 };
 
