@@ -12,7 +12,8 @@
 //   3. the file: opened *through the root descriptor* (`/proc/self/fd/<root fd>/<path>`, Linux's openat), O_NOFOLLOW
 //      (a symlink as the last part is refused) and O_NONBLOCK (a FIFO does not block the open), `fstat` a regular file
 //      with one link, and its descriptor's real path inside the root with no protected name on it. O_NOFOLLOW covers
-//      only the last part: a symlinked folder on the way is caught by this real-path check;
+//      only the last part: a symlinked folder on the way is caught by this real-path check. Both descriptor paths are
+//      compared as bytes, never as decoded strings (a name that is not UTF-8 decodes to U+FFFD);
 //   4. the folder is still allowed, with the same root, when the bytes are read (`satellite.json` read again, CS-02);
 //      then at most `length` bytes from `offset` are read from that descriptor.
 //
@@ -46,9 +47,13 @@ export interface ContentReadOptions {
 
 const refused = (code: "bad_request" | "forbidden" | "not_found", why: string) => new ContractError(code, `peer.content.read refused: ${why}`);
 
-/** The path below `root` that `real` names, or null when it is not below it. */
-function below(root: string, real: string): string | null {
-  return real.startsWith(`${root}/`) && real.length > root.length + 1 ? real.slice(root.length + 1) : null;
+/**
+ * The path below `root` that `real` names, or null when it is not below it. Compared as bytes: a name that is not
+ * UTF-8 would read as U+FFFD in a string, so `/a/\xff` and a recorded `/a/\u{fffd}` would compare equal.
+ */
+function below(root: Buffer, real: Buffer): string | null {
+  const prefix = Buffer.concat([root, Buffer.from("/")]);
+  return real.length > prefix.length && real.subarray(0, prefix.length).equals(prefix) ? real.subarray(prefix.length).toString("utf8") : null;
 }
 
 const sameRoot = (a: SatelliteFolder, b: SatelliteFolder) =>
@@ -57,10 +62,10 @@ const sameRoot = (a: SatelliteFolder, b: SatelliteFolder) =>
 /** The `peer.content.read` handler (`PEER_HANDLERS`). */
 export function contentReadHandler(host: PeerHost, options: ContentReadOptions = {}): PeerHandler<"peer.content.read"> {
   const procFd = options.procFd ?? PROC_SELF_FD;
-  /** The path the kernel holds for an open descriptor; throws (refused) when it cannot be read. */
-  const descriptorPath = async (fd: number): Promise<string> => {
+  /** The path the kernel holds for an open descriptor, as bytes; throws (refused) when it cannot be read. */
+  const descriptorPath = async (fd: number): Promise<Buffer> => {
     try {
-      return await readlink(`${procFd}/${fd}`);
+      return await readlink(`${procFd}/${fd}`, { encoding: "buffer" });
     } catch {
       throw refused("forbidden", "this satellite cannot see where an open file is (no /proc/self/fd)");
     }
@@ -91,7 +96,8 @@ export function contentReadHandler(host: PeerHost, options: ContentReadOptions =
       if (!rootStat.isDirectory() || String(rootStat.dev) !== recorded.dev || String(rootStat.ino) !== recorded.ino) {
         throw refused("forbidden", "the folder is not the one checked at setup");
       }
-      if (await descriptorPath(root.fd) !== folder.path) throw refused("forbidden", "the folder is no longer at its recorded path");
+      const rootPath = Buffer.from(folder.path, "utf8");
+      if (!(await descriptorPath(root.fd)).equals(rootPath)) throw refused("forbidden", "the folder is no longer at its recorded path");
       await options.step?.("root");
 
       // 3. The file, opened through the root descriptor.
@@ -108,7 +114,7 @@ export function contentReadHandler(host: PeerHost, options: ContentReadOptions =
         const stat = await file.stat({ bigint: true });
         if (!stat.isFile()) throw refused("forbidden", "not a regular file");
         if (stat.nlink !== 1n) throw refused("forbidden", "a file with more than one link");
-        const inner = below(folder.path, await descriptorPath(file.fd));
+        const inner = below(rootPath, await descriptorPath(file.fd));
         if (inner === null) throw refused("forbidden", "outside the folder");
         if (protectedPath(inner)) throw refused("forbidden", "a protected name");
         await options.step?.("file");

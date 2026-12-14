@@ -1,31 +1,205 @@
 {
  "tests": [
-  "test/unit/peer-content-read.test.ts"
+  "test/unit/peer-content-read.test.ts",
+  "test/unit/peer-satellite-session.test.ts"
  ],
  "build": false,
  "mutants": [
-  { "id": "m01-relative-path", "file": "src/server/peer/content.ts", "find": "if (!PeerRelativePath.safeParse(cmd.path).success) throw", "replace": "if (false) throw", "why": "relative path: no '..', '.', empty part, absolute" },
-  { "id": "m02-length-cap", "file": "src/server/peer/content.ts", "find": "cmd.length > PEER_READ_MAX_BYTES) throw", "replace": "cmd.length > Infinity) throw", "why": "length <= 256 KiB" },
-  { "id": "m03-offset", "file": "src/server/peer/content.ts", "find": "if (!Number.isSafeInteger(cmd.offset) || cmd.offset < 0) throw", "replace": "if (false) throw", "why": "offset a non-negative integer" },
-  { "id": "m04-folder-id", "file": "src/server/peer/content.ts", "find": "if (!PeerFolderId.safeParse(cmd.folder).success) throw", "replace": "if (false) throw", "why": "folder id as a path part" },
-  { "id": "m05-asked-protected", "file": "src/server/peer/content.ts", "find": "if (protectedPath(cmd.path)) throw", "replace": "if (false) throw", "why": "protected name asked for (S1)" },
-  { "id": "m06-unknown-folder", "file": "src/server/peer/content.ts", "find": "if (!folder) throw refused(\"not_found\"", "replace": "if (false) throw refused(\"not_found\"", "why": "only allowed folders" },
-  { "id": "m07-root-recorded", "file": "src/server/peer/content.ts", "find": "if (!recorded) throw", "replace": "if (false) throw", "why": "a folder without a recorded root is refused (fail closed)" },
-  { "id": "m08-root-dev-ino", "file": "src/server/peer/content.ts", "find": " || String(rootStat.dev) !== recorded.dev || String(rootStat.ino) !== recorded.ino) {", "replace": ") {", "why": "root dev:ino as checked at setup" },
-  { "id": "m09-root-nofollow", "file": "src/server/peer/content.ts", "find": "constants.O_DIRECTORY | constants.O_NOFOLLOW |", "replace": "constants.O_DIRECTORY |", "why": "root itself not a symlink" },
-  { "id": "m10-root-real-path", "file": "src/server/peer/content.ts", "find": "if (await descriptorPath(root.fd) !== folder.path) throw", "replace": "if (false) throw", "why": "root descriptor still at the recorded real path; /proc missing fails closed" },
-  { "id": "m11-open-through-root-fd", "file": "src/server/peer/content.ts", "find": "file = await open(`${procFd}/${root.fd}/${cmd.path}`, FILE_FLAGS);", "replace": "file = await open(`${folder.path}/${cmd.path}`, FILE_FLAGS);", "why": "file opened through the checked root descriptor, not the path" },
-  { "id": "m12-file-nofollow", "file": "src/server/peer/content.ts", "find": "const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW |", "replace": "const FILE_FLAGS = constants.O_RDONLY |", "why": "last component not a symlink" },
-  { "id": "m13-file-nonblock", "file": "src/server/peer/content.ts", "find": "| constants.O_NONBLOCK | constants.O_NOCTTY", "replace": "| constants.O_NOCTTY", "why": "a FIFO does not block the open" },
-  { "id": "m14-regular-file", "file": "src/server/peer/content.ts", "find": "if (!stat.isFile()) throw", "replace": "if (false) throw", "why": "fstat a regular file" },
-  { "id": "m15-one-link", "file": "src/server/peer/content.ts", "find": "if (stat.nlink !== 1n) throw", "replace": "if (false) throw", "why": "no hard link from elsewhere" },
-  { "id": "m16-containment", "file": "src/server/peer/content.ts", "find": "return real.startsWith(`${root}/`) && real.length > root.length + 1 ? real.slice(root.length + 1) : null;", "replace": "return real;", "why": "descriptor real path inside the root (intermediate symlinks, swapped folders)" },
-  { "id": "m17-real-protected", "file": "src/server/peer/content.ts", "find": "if (protectedPath(inner)) throw", "replace": "if (false) throw", "why": "protected name reached through a symlink" },
-  { "id": "m18-still-allowed", "file": "src/server/peer/content.ts", "find": "if (!now || !sameRoot(now, folder)) throw", "replace": "if (false) throw", "why": "CS-02: folder still allowed where the read happens" },
-  { "id": "m19-same-root-ino", "file": "src/server/peer/content.ts", "find": "a.root.ino === b.root.ino", "replace": "true", "why": "CS-02: same recorded root (setup ran again)" },
-  { "id": "m20-read-window", "file": "src/server/peer/content.ts", "find": "Math.min(cmd.length, PEER_READ_MAX_BYTES, size - cmd.offset)", "replace": "Math.min(PEER_READ_MAX_BYTES, size - cmd.offset)", "why": "read at most length bytes" },
-  { "id": "m21-handler-entry", "file": "src/server/peer/dispatch.ts", "find": "  \"peer.content.read\": (host) => contentReadHandler(host),\n", "replace": "", "why": "the table entry (offered, answered)" },
-  { "id": "m22-welcome-strips-root", "file": "src/server/peer/satellite.ts", "find": "const folders = config.folders.map(({ id, label, path }) => ({ id, label, path }));", "replace": "const folders = config.folders;", "why": "root identity never sent" },
-  { "id": "m23-folder-root-real", "file": "src/server/peer/config.ts", "find": "if (realpathSync.native(path) !== path) return null;", "replace": "", "why": "setup records a real path's root only" }
+  {
+   "id": "m01-relative-path",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!PeerRelativePath.safeParse(cmd.path).success) throw",
+   "replace": "if (false) throw",
+   "why": "relative path: no '..', '.', empty part, absolute"
+  },
+  {
+   "id": "m02-length-cap",
+   "file": "src/server/peer/content.ts",
+   "find": "cmd.length > PEER_READ_MAX_BYTES) throw",
+   "replace": "cmd.length > Infinity) throw",
+   "why": "length <= 256 KiB"
+  },
+  {
+   "id": "m03-offset",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!Number.isSafeInteger(cmd.offset) || cmd.offset < 0) throw",
+   "replace": "if (false) throw",
+   "why": "offset a non-negative integer"
+  },
+  {
+   "id": "m04-folder-id",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!PeerFolderId.safeParse(cmd.folder).success) throw",
+   "replace": "if (false) throw",
+   "why": "folder id as a path part"
+  },
+  {
+   "id": "m05-asked-protected",
+   "file": "src/server/peer/content.ts",
+   "find": "if (protectedPath(cmd.path)) throw",
+   "replace": "if (false) throw",
+   "why": "protected name asked for (S1)"
+  },
+  {
+   "id": "m06-unknown-folder",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!folder) throw refused(\"not_found\"",
+   "replace": "if (false) throw refused(\"not_found\"",
+   "why": "only allowed folders"
+  },
+  {
+   "id": "m07-root-recorded",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!recorded) throw",
+   "replace": "if (false) throw",
+   "why": "a folder without a recorded root is refused (fail closed)"
+  },
+  {
+   "id": "m08-root-dev-ino",
+   "file": "src/server/peer/content.ts",
+   "find": " || String(rootStat.dev) !== recorded.dev || String(rootStat.ino) !== recorded.ino) {",
+   "replace": ") {",
+   "why": "root dev:ino as checked at setup"
+  },
+  {
+   "id": "m09-root-nofollow",
+   "file": "src/server/peer/content.ts",
+   "find": "constants.O_DIRECTORY | constants.O_NOFOLLOW |",
+   "replace": "constants.O_DIRECTORY |",
+   "why": "root itself not a symlink"
+  },
+  {
+   "id": "m10-root-real-path",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!(await descriptorPath(root.fd)).equals(rootPath)) throw",
+   "replace": "if (false) throw",
+   "why": "root descriptor still at the recorded real path; /proc missing fails closed"
+  },
+  {
+   "id": "m11-open-through-root-fd",
+   "file": "src/server/peer/content.ts",
+   "find": "file = await open(`${procFd}/${root.fd}/${cmd.path}`, FILE_FLAGS);",
+   "replace": "file = await open(`${folder.path}/${cmd.path}`, FILE_FLAGS);",
+   "why": "file opened through the checked root descriptor, not the path"
+  },
+  {
+   "id": "m12-file-nofollow",
+   "file": "src/server/peer/content.ts",
+   "find": "const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW |",
+   "replace": "const FILE_FLAGS = constants.O_RDONLY |",
+   "why": "last component not a symlink"
+  },
+  {
+   "id": "m13-file-nonblock",
+   "file": "src/server/peer/content.ts",
+   "find": "| constants.O_NONBLOCK | constants.O_NOCTTY",
+   "replace": "| constants.O_NOCTTY",
+   "why": "a FIFO does not block the open"
+  },
+  {
+   "id": "m14-regular-file",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!stat.isFile()) throw",
+   "replace": "if (false) throw",
+   "why": "fstat a regular file"
+  },
+  {
+   "id": "m15-one-link",
+   "file": "src/server/peer/content.ts",
+   "find": "if (stat.nlink !== 1n) throw",
+   "replace": "if (false) throw",
+   "why": "no hard link from elsewhere"
+  },
+  {
+   "id": "m16-containment",
+   "file": "src/server/peer/content.ts",
+   "find": "return real.length > prefix.length && real.subarray(0, prefix.length).equals(prefix) ? real.subarray(prefix.length).toString(\"utf8\") : null;",
+   "replace": "return real.toString(\"utf8\");",
+   "why": "descriptor real path inside the root (intermediate symlinks, swapped folders)"
+  },
+  {
+   "id": "m17-real-protected",
+   "file": "src/server/peer/content.ts",
+   "find": "if (protectedPath(inner)) throw",
+   "replace": "if (false) throw",
+   "why": "protected name reached through a symlink"
+  },
+  {
+   "id": "m18-still-allowed",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!now || !sameRoot(now, folder)) throw",
+   "replace": "if (false) throw",
+   "why": "CS-02: folder still allowed where the read happens"
+  },
+  {
+   "id": "m19-same-root-ino",
+   "file": "src/server/peer/content.ts",
+   "find": "a.root.ino === b.root.ino",
+   "replace": "true",
+   "why": "CS-02: same recorded root (setup ran again)"
+  },
+  {
+   "id": "m20-read-window",
+   "file": "src/server/peer/content.ts",
+   "find": "Math.min(cmd.length, PEER_READ_MAX_BYTES, size - cmd.offset)",
+   "replace": "Math.min(PEER_READ_MAX_BYTES, size - cmd.offset)",
+   "why": "read at most length bytes"
+  },
+  {
+   "id": "m21-handler-entry",
+   "file": "src/server/peer/dispatch.ts",
+   "find": "  \"peer.content.read\": (host) => contentReadHandler(host),\n",
+   "replace": "",
+   "why": "the table entry (offered, answered)"
+  },
+  {
+   "id": "m22-welcome-strips-root",
+   "file": "src/server/peer/satellite.ts",
+   "find": "const folders = config.folders.map(({ id, label, path }) => ({ id, label, path }));",
+   "replace": "const folders = config.folders;",
+   "why": "root identity never sent"
+  },
+  {
+   "id": "m23-folder-root-real",
+   "file": "src/server/peer/config.ts",
+   "find": "if (!realpathSync.native(path, { encoding: \"buffer\" }).equals(Buffer.from(path, \"utf8\"))) return null;",
+   "replace": "",
+   "why": "setup records a real path's root only"
+  },
+  {
+   "id": "m24-bytes-below",
+   "file": "src/server/peer/content.ts",
+   "find": "real.subarray(0, prefix.length).equals(prefix)",
+   "replace": "real.toString(\"utf8\").startsWith(prefix.toString(\"utf8\"))",
+   "why": "review: the file's real path compared as bytes (a non-UTF-8 name decodes to U+FFFD)"
+  },
+  {
+   "id": "m25-bytes-root",
+   "file": "src/server/peer/content.ts",
+   "find": "if (!(await descriptorPath(root.fd)).equals(rootPath)) throw",
+   "replace": "if ((await descriptorPath(root.fd)).toString(\"utf8\") !== folder.path) throw",
+   "why": "review: the root's real path compared as bytes"
+  },
+  {
+   "id": "m26-bytes-folder-root",
+   "file": "src/server/peer/config.ts",
+   "find": "if (!realpathSync.native(path, { encoding: \"buffer\" }).equals(Buffer.from(path, \"utf8\"))) return null;",
+   "replace": "if (realpathSync.native(path) !== path) return null;",
+   "why": "review: setup's real-path check compared as bytes"
+  },
+  {
+   "id": "m27-cap-without-root",
+   "file": "src/server/peer/config.ts",
+   "find": "PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success",
+   "replace": "PeerFolders.safeParse(folders).success",
+   "why": "merge: the PeerFolders cap counts the list the welcome sends (without root)"
+  },
+  {
+   "id": "m28-cap-kept",
+   "file": "src/server/peer/config.ts",
+   "find": "PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success",
+   "replace": "true",
+   "why": "merge: review-R06's folder-list cap still holds for satellite.json"
+  }
  ]
 }

@@ -32,7 +32,6 @@ import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
-import { Satellite, satelliteCoreOptions } from "./peer/satellite";
 import { seedCommonSkills } from "./seed-common-skills";
 import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
@@ -180,7 +179,7 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
       ...(options.packaged && process.resourcesPath ? { resourcesDir: process.resourcesPath } : {}),
     }),
     // Satellite mode: no routine clock and no quiet-run reminders, so no head starts by itself (design P).
-    ...satelliteCoreOptions(satellite !== null),
+    ...(satellite?.coreOptions() ?? {}),
     deferTurn,
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
@@ -341,7 +340,7 @@ export function startSessions(s: ContentInput): SessionStage {
       subscribe: (stream, cursor, sink) => feeds.subscribe(stream, cursor, sink),
     },
     // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
-    satellite: satellite ? new Satellite({ dataDir: paths.dataDir, outDir: options.outDir, log }) : null,
+    satellite,
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();
