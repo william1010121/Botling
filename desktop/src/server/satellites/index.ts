@@ -11,6 +11,8 @@ import { peerCleanLine } from "../peer/clean-line";
 import { SatelliteLinks, type PeerLink, type PeerLinkStatus } from "./link";
 import { SatelliteServers } from "./servers";
 import { SatelliteSetupRuns, type SatelliteSetupRunner } from "./setup-runs";
+import { bundleRefusal, bundleVersionAt } from "./bundle-source";
+import { satelliteSetupRunner, workersRunningSeam, type SetupRunnerHost } from "./setup-runner";
 import { listHostAliases } from "./ssh-hosts";
 import { SshTransport } from "./ssh";
 import { SatelliteSupervisors, SshSupervisor, systemClock, type SupervisedTransport, type SupervisorClock, type SupervisorOptions, type SupervisorState } from "./supervisor";
@@ -19,6 +21,8 @@ export * from "./registry";
 export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 export { SatelliteServers, satelliteEntry, satelliteRow, SERVER_ROW_PREFIX } from "./servers";
 export { SatelliteSetupRuns, type SatelliteSetupOutcome, type SatelliteSetupRunner } from "./setup-runs";
+export { satelliteBundleDir, bundleVersionAt, SATELLITE_BUNDLE_FOLDER } from "./bundle-source";
+export { satelliteSetupRunner, workersRunningSeam, SetupRunError } from "./setup-runner";
 
 export interface SatelliteWiring {
   dataDir: string;
@@ -32,6 +36,20 @@ export interface SatelliteWiring {
   setupRunner?: SatelliteSetupRunner;
   /** This build's satellite bundle version (`<version>+<sha256>`), shown on a run. */
   bundleVersion?: () => string | null;
+  /**
+   * R-ship: with this, and no `setupRunner`, `satellites.setup` runs R08's setup over the satellite's own SSH master
+   * (its supervisor's transport) with the bundle in `bundleDir` (satelliteBundleDir), as the satellite of `primary`
+   * (this server's id). A missing bundle refuses every start (preflight); `bundleVersion` defaults to its version file.
+   */
+  setup?: {
+    bundleDir: string | null;
+    primary: string;
+    /** R12's ledger rows naming the satellite (null: unreadable). Absent: this build has no ledger (CS-19, setup-runner.ts). */
+    ledgerRows?: (satelliteId: string) => number | null;
+    /** Tests: setUpSatelliteHost knobs and stand-in. */
+    setupOptions?: SetupRunnerHost["setupOptions"];
+    setUp?: SetupRunnerHost["setUp"];
+  };
   /** The ssh config's `Host` aliases (default: ~/.ssh/config through listHostAliases). */
   aliases?: () => string[];
   /**
@@ -153,12 +171,28 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   // A registry change shows in the `server:` rows at once (the poll is the fallback).
   const changed = <T>(value: T): T => { if (ownTable) void servers.sync(); return value; };
   const switchOn = () => satellitesSwitchOn(readSettings(Layout.settings(wiring.dataDir)));
+  // R-ship: the wired runner (closures: allowedFor, supervisors and links are read when a run starts, not now).
+  const setup = wiring.setup;
+  const runner = wiring.setupRunner ?? (setup ? satelliteSetupRunner({
+    bundleDir: setup.bundleDir, primary: setup.primary,
+    transport: (satelliteId) => supervisors.get(satelliteId)?.transport,
+    allowed: (satelliteId) => allowedFor(satelliteId)(),
+    workersRunning: workersRunningSeam({
+      link: (satelliteId) => links.get(satelliteId)?.status(),
+      allowed: (satelliteId) => allowedFor(satelliteId)(),
+      ...(setup.ledgerRows ? { ledgerRows: setup.ledgerRows } : {}),
+    }),
+    ...(setup.setupOptions ? { setupOptions: setup.setupOptions } : {}),
+    ...(setup.setUp ? { setUp: setup.setUp } : {}),
+  }) : undefined);
+  const bundleVersion = wiring.bundleVersion ?? (setup ? () => bundleVersionAt(setup.bundleDir) : undefined);
   const setupRuns = new SatelliteSetupRuns({
     registry, switchOn, now: () => Date.now(), log,
     // A run that recorded a set-up satellite changes its `server:` row too.
     recorded: () => { changed(undefined); },
-    ...(wiring.setupRunner ? { runner: wiring.setupRunner } : {}),
-    ...(wiring.bundleVersion ? { bundleVersion: wiring.bundleVersion } : {}),
+    ...(runner ? { runner } : {}),
+    ...(bundleVersion ? { bundleVersion } : {}),
+    ...(setup ? { preflight: () => bundleRefusal(setup.bundleDir) } : {}),
   });
   // ---- R-wire: supervisors and links follow the switch and the registry ----
   let closed = false;
