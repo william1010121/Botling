@@ -22,7 +22,8 @@ import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
 import { defaultWorkerRoute, workerDefaultFor, workerPick, type WorkerChoice } from "../../contract/worker-default-model";
-import { HEAD_HANDOFF, namesHost, receiptHost, ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
+import { CHECKPOINT_OUTCOMES, checkpointRefusal, MAX_EVIDENCE } from "./checkpoint-text";
+import { receiptHost, refuseHostHandoff, ROUTE_MODEL_EFFORT, routeHost, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
@@ -122,39 +123,8 @@ export interface ReconcileArgs { task_id?: unknown; run?: unknown; action?: unkn
 export interface ReconcileResult { task_id: string; run: number; action: "acknowledge" | "retry"; taskReplayed: false }
 
 export { CLEANUP_FAILED_NOTE, UNRESOLVED_REPORT, workerRequestId } from "./lives";
-export const CHECKPOINT_OUTCOMES = ["complete", "waiting_user", "waiting_dependency", "blocked"] as const;
+export { CHECKPOINT_OUTCOMES };
 const MAX_WORDS = 64_000;
-const MAX_EVIDENCE = 16_000;
-
-/** What a refused checkpoint field held, in a few words (the evidence text itself is never echoed). */
-function receivedKind(value: unknown): string {
-  if (value === undefined) return "nothing";
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "a list";
-  return typeof value === "object" ? "an object" : `a ${typeof value}`;
-}
-
-/** Quoted with JSON.stringify (no raw line break) and cut short. */
-function quoteShort(value: unknown): string {
-  if (value === undefined) return "nothing";
-  let text: string;
-  try { text = JSON.stringify(value) ?? String(value); } catch { text = String(value); }
-  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
-}
-
-/** The message for a refused app_task_checkpoint: names each wrong field. Only the text; which inputs pass is decided by the caller. */
-function checkpointRefusal(args: CheckpointArgs, outcome: string): string {
-  const parts = ["Checkpoint outcome and concrete evidence required."];
-  if (!(CHECKPOINT_OUTCOMES as readonly string[]).includes(outcome))
-    parts.push(`outcome must be exactly one of ${CHECKPOINT_OUTCOMES.map((o) => JSON.stringify(o)).join(", ")} (received ${quoteShort(args.outcome)}).`);
-  const evidence = args.evidence;
-  if (typeof evidence !== "string") parts.push(`evidence must be ONE string, not a list or object, and not empty (received ${receivedKind(evidence)}).`);
-  else if (!evidence.trim()) parts.push("evidence must not be empty: state the concrete check you made.");
-  else if (evidence.length > MAX_EVIDENCE) parts.push(`evidence is ${evidence.length} characters; the limit is ${MAX_EVIDENCE}. Shorten it.`);
-  const nested = (args as Record<string, unknown>).arguments;
-  if (typeof nested === "object" && nested !== null) parts.push('Put task_id, run, outcome and evidence at the top level, not inside an "arguments" object.');
-  return parts.join(" ");
-}
 
 /**
  * A ledger record read after the app went away (its core's start, or the bot's start before a head's core is up): one at
@@ -352,22 +322,17 @@ export class WorkerCore implements WorkerHost {
     }), () => WorkerCore.BUSY);
   }
 
-  /**
-   * R12: a run under way on another machine when this app went away (its adapter `reattaches`): the same run takes its
-   * events again (one more segment). Nothing is started twice: the adapter sends the run's own key, which the satellite
-   * answers with the worker it already has.
-   */
+  /** R12: an interrupted run whose adapter `reattaches` (a satellite's) takes its events again as the same run (nothing started twice). */
   reattach(id: string): Maybe<WorkerSendResult> {
     const r = this.records.get(id);
-    if (!r || this.closed) return { ok: false, reason: "No such worker." };
-    const adapter = this.adapterOf(r);
-    if (!adapter?.reattaches) return { ok: false, reason: "This worker's runs do not go on without the app." };
-    if (r.status !== "interrupted" || r.run < 1) return { ok: false, reason: "Only an interrupted run is taken up again." };
+    const adapter = r && this.adapterOf(r);
+    if (!r || this.closed || !adapter?.reattaches || r.status !== "interrupted" || r.run < 1) return { ok: false, reason: "No interrupted run to take up again." };
     const run = r.run;
     return this.ops.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
       if (blocker) return { ok: false, reason: blocker };
       if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
-      return then(this.launch(r, "(the app restarted; this run goes on where it is)", false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
+      const words = "(the app restarted; this run goes on where it is)";
+      return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);
   }
 
@@ -565,13 +530,9 @@ export class WorkerCore implements WorkerHost {
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
-    // R12: a `host` names a satellite's folder: its own adapter (head-only and its other limits: handoffNow, prepare).
-    if (namesHost(args)) {
-      const remote = this.options.adapters.find((candidate) => candidate.kind === "satellite-peer");
-      if (!remote) throw new Error("host is not available here: no other machine takes workers from this bot. Nothing was started.");
-      return { kind: remote.kind, configured: false, alternateDefaults: undefined, args: { ...args } };
-    }
-    if (Object.hasOwn(args, "host")) { args = { ...args }; delete args.host; }
+    const hosted = routeHost(this.options.adapters, args);
+    if ("route" in hosted) return hosted.route;
+    args = hosted.args;
     const coordinator = this.options.adapters[0]!.engine;
     const fallback = defaultWorkerRoute(coordinator, this.options.workerRoute?.());
     const engine = args.engine === undefined ? fallback.engine : args.engine;
@@ -609,10 +570,7 @@ export class WorkerCore implements WorkerHost {
     if (this.closed) throw new Error("Workers are closed: the app is stopping.");
     const adapter = this.options.adapters.find((a) => a.kind === kind);
     if (!adapter) throw new Error(`No ${kind} workers here.`);
-    // R12 (design P, no chaining): only a head's own app_handoff may name a `host`, and a remote worker needs one.
-    // Before anything is recorded; the HEAD_HANDOFF symbol cannot come from JSON (a worker's or a plugin's arguments).
-    if (namesHost(args) !== (kind === "satellite-peer")) throw new Error("host names another machine's folder and only goes with a worker started there. Nothing was started.");
-    if (kind === "satellite-peer" && (startedBy || args[HEAD_HANDOFF] !== true)) throw new Error("Only a head may start a worker on another machine (host). Nothing was started.");
+    refuseHostHandoff(kind, args, startedBy);
     const given = firstText(args.instructions, args.prompt, args.task) ?? "";
     if (!given.trim() || given.length > MAX_WORDS) throw new Error(`instructions required (maximum ${MAX_WORDS} characters).`);
     // Not from `args` (the coordinator's own words): only the host that checked the plugin passes who it is.
