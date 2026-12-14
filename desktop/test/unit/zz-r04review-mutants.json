@@ -1,0 +1,317 @@
+{
+ "tests": [
+  "test/unit/satellite-registry.test.ts",
+  "test/unit/protocol-m2.test.ts",
+  "test/unit/server-store-durability.test.ts",
+  "test/unit/grant-check.test.ts",
+  "test/unit/plugin-row-schema.test.ts",
+  "test/unit/protocol-peer.test.ts",
+  "test/unit/plugin-commands-rescope.test.ts",
+  "test/unit/server-store.test.ts",
+  "test/unit/server-backup-premigration.test.ts"
+ ],
+ "build": true,
+ "mutants": [
+  {
+   "id": "m01",
+   "file": "src/server/satellites/registry.ts",
+   "find": "      this.requireOn();\n      const row = this.liveRow(tx, id);",
+   "replace": "      const row = this.liveRow(tx, id);",
+   "why": "CS-02: switch re-read inside the setFolders transaction"
+  },
+  {
+   "id": "m02",
+   "file": "src/server/satellites/registry.ts",
+   "find": "      this.requireOn();\n      const live = tx.prepare",
+   "replace": "      const live = tx.prepare",
+   "why": "CS-02: switch re-read inside the add transaction"
+  },
+  {
+   "id": "m03",
+   "file": "src/server/satellites/registry.ts",
+   "find": "      this.requireOn();\n      this.liveRow(tx, id);\n      const clash",
+   "replace": "      this.liveRow(tx, id);\n      const clash",
+   "why": "CS-02: switch re-read inside the rename transaction"
+  },
+  {
+   "id": "m04",
+   "file": "src/server/satellites/registry.ts",
+   "find": "      this.requireOn();\n      const satellite = fromRow(this.liveRow(tx, id));",
+   "replace": "      const satellite = fromRow(this.liveRow(tx, id));",
+   "why": "CS-02: switch re-read inside the recordSetup transaction"
+  },
+  {
+   "id": "m05",
+   "file": "src/server/satellites/registry.ts",
+   "find": "catch { on = false; }",
+   "replace": "catch { on = true; }",
+   "why": "fail closed: a throwing switch is off"
+  },
+  {
+   "id": "m06",
+   "file": "src/server/satellites/registry.ts",
+   "find": "const row = this.liveRow(tx, id);\n      if (row.alias",
+   "replace": "const row = SatelliteRegistry.rowOf(tx, id)!;\n      if (row.alias",
+   "why": "CS-02: setFolders re-checks the satellite is still live in the transaction"
+  },
+  {
+   "id": "m07",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (!row || row.state === \"gone\")",
+   "replace": "if (!row)",
+   "why": "a removed satellite is not live"
+  },
+  {
+   "id": "m08",
+   "file": "src/contract/satellites.ts",
+   "find": "export const SATELLITE_KEY = /^[A-Za-z0-9_-]{1,64}$/;",
+   "replace": "export const SATELLITE_KEY = /^[A-Za-z0-9._-]{1,64}$/;",
+   "why": "L-006: names/ids/labels reject . and .."
+  },
+  {
+   "id": "m09",
+   "file": "src/contract/satellites.ts",
+   "find": "/^(?!-)[A-Za-z0-9._-]{1,255}$/",
+   "replace": "/^[A-Za-z0-9._-]{1,255}$/",
+   "why": "SSH alias may not start with - (option injection)"
+  },
+  {
+   "id": "m10",
+   "file": "src/core/settings.ts",
+   "find": "Object.hasOwn(raw, \"experimentalSatellites\") && ",
+   "replace": "",
+   "why": "CS-01: the switch is an own key, not inherited"
+  },
+  {
+   "id": "m11",
+   "file": "src/core/settings.ts",
+   "find": "raw.experimentalSatellites === true;",
+   "replace": "!!raw.experimentalSatellites;",
+   "why": "the switch is on only for literal true"
+  },
+  {
+   "id": "m12",
+   "file": "src/server/satellites/registry.ts",
+   "find": "  if (path === \"/\") return \"is the whole disk\";\n",
+   "replace": "",
+   "why": "the whole disk is never an allowed folder"
+  },
+  {
+   "id": "m13",
+   "file": "src/server/satellites/registry.ts",
+   "find": "  if (posix.normalize(path) !== path) return \"is not normalized\";\n",
+   "replace": "",
+   "why": "stored paths are normalized"
+  },
+  {
+   "id": "m14",
+   "file": "src/server/satellites/registry.ts",
+   "find": "  if (!posix.isAbsolute(path)) return \"is not an absolute path\";\n",
+   "replace": "",
+   "why": "stored paths are absolute"
+  },
+  {
+   "id": "m15",
+   "file": "src/server/satellites/registry.ts",
+   "find": "tx.prepare(\"UPDATE satellites SET state = 'gone', removedAt = ? WHERE id = ?\").run(this.host.now(), id);\n      return fromRow(SatelliteRegistry.rowOf(tx, id)!);",
+   "replace": "const kept = fromRow(SatelliteRegistry.rowOf(tx, id)!);\n      tx.prepare(\"DELETE FROM satellites WHERE id = ?\").run(id);\n      return { ...kept, state: \"gone\" as const };",
+   "why": "remove keeps a gone tombstone so pending tasks resolve"
+  },
+  {
+   "id": "m16",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (folders === null || !STATES.has(storedState) || !fieldsOk)",
+   "replace": "if (!STATES.has(storedState) || !fieldsOk)",
+   "why": "corrupt folders JSON is marked corrupt"
+  },
+  {
+   "id": "m17",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (folders === null || !STATES.has(storedState) || !fieldsOk)",
+   "replace": "if (folders === null || !fieldsOk)",
+   "why": "an unknown stored state is corrupt"
+  },
+  {
+   "id": "m18",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (folders === null || !STATES.has(storedState) || !fieldsOk)",
+   "replace": "if (folders === null || !STATES.has(storedState))",
+   "why": "a damaged id/alias/name is corrupt"
+  },
+  {
+   "id": "m19",
+   "file": "src/protocol/scopes.ts",
+   "find": "  \"experimentalSatellites\",\n",
+   "replace": "",
+   "why": "the switch needs the machine scope"
+  },
+  {
+   "id": "m20",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (labels.has(label)) return",
+   "replace": "if (false) return",
+   "why": "labels unique per satellite"
+  },
+  {
+   "id": "m21",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (ids.has(folder.id)) return",
+   "replace": "if (false) return",
+   "why": "folder ids unique per satellite"
+  },
+  {
+   "id": "m22",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (paths.has(folder.path)) throw",
+   "replace": "if (false) throw",
+   "why": "two labels may not name the same real folder"
+  },
+  {
+   "id": "m23",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (!SSH_ALIAS.test(before.alias) || !SATELLITE_NAME.test(before.name)) throw",
+   "replace": "if (false) throw",
+   "why": "a damaged alias is never used as an ssh argument"
+  },
+  {
+   "id": "m24",
+   "file": "src/server/satellites/registry.ts",
+   "find": "const bad = checkRealPath(real);",
+   "replace": "const bad = checkRealPath(folder.path);",
+   "why": "the satellite's answer is what is checked and stored"
+  },
+  {
+   "id": "m25",
+   "file": "src/server/satellites/registry.ts",
+   "find": "return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);",
+   "replace": "return a === b;",
+   "why": "protected folder: contains / inside"
+  },
+  {
+   "id": "m26",
+   "file": "src/server/satellites/registry.ts",
+   "find": "return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);",
+   "replace": "return a === b || a.startsWith(b) || b.startsWith(a);",
+   "why": "protected folder: path-segment boundary (.sshx is fine)"
+  },
+  {
+   "id": "m27",
+   "file": "src/server/satellites/registry.ts",
+   "find": "answer.length === 0 || ",
+   "replace": "",
+   "why": "an empty protected list fails closed"
+  },
+  {
+   "id": "m28",
+   "file": "src/server/satellites/registry.ts",
+   "find": "    } catch (error) {\n      if (error instanceof SatelliteRegistryError) throw error;\n      throw new SatelliteRegistryError(\"unavailable\", `${satellite.name}'s Botling",
+   "replace": "    } catch (error) {\n      return [];\n      throw new SatelliteRegistryError(\"unavailable\", `${satellite.name}'s Botling",
+   "why": "a failed protected lookup fails closed"
+  },
+  {
+   "id": "m29",
+   "file": "src/server/botlingd-engine.ts",
+   "find": "return this.options.serverRun?.(cmd) ?? this.inner.run(cmd);",
+   "replace": "return this.inner.run(cmd);",
+   "why": "botlingd answers satellites.* before the core"
+  },
+  {
+   "id": "m30",
+   "file": "src/server/satellites/registry.ts",
+   "find": "    try { if (this.host.switchOn() !== true) return []; } catch { return []; }\n",
+   "replace": "",
+   "why": "active() offers nothing while the switch is off"
+  },
+  {
+   "id": "m31",
+   "file": "src/server/satellites/registry.ts",
+   "find": "  async remove(id: string): Promise<Satellite> {\n    return",
+   "replace": "  async remove(id: string): Promise<Satellite> {\n    this.requireOn();\n    return",
+   "why": "remove stays accepted with the switch off"
+  },
+  {
+   "id": "m32",
+   "file": "src/protocol/scopes.ts",
+   "find": "  \"satellites.add\": admin,",
+   "replace": "  \"satellites.add\": manage,",
+   "why": "admin commands: local window only"
+  },
+  {
+   "id": "m33",
+   "file": "src/protocol/scopes.ts",
+   "find": "  \"satellites.list\": admin,",
+   "replace": "  \"satellites.list\": read,",
+   "why": "the list is local window only"
+  },
+  {
+   "id": "m34",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (live.some((row) => row.alias === alias)) throw",
+   "replace": "if (false) throw",
+   "why": "one live satellite per alias"
+  },
+  {
+   "id": "m35",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (live.some((row) => text(row.name).toLowerCase() === name.toLowerCase())) throw",
+   "replace": "if (false) throw",
+   "why": "names unique per primary"
+  },
+  {
+   "id": "m36",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (clash) throw new SatelliteRegistryError(\"conflict\", `Another",
+   "replace": "if (false) throw new SatelliteRegistryError(\"conflict\", `Another",
+   "why": "rename keeps names unique"
+  },
+  {
+   "id": "m37",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (live.length >= MAX_SATELLITES) throw",
+   "replace": "if (false) throw",
+   "why": "at most 63 satellites"
+  },
+  {
+   "id": "m38",
+   "file": "src/server/satellites/registry.ts",
+   "find": "if (satellite.corrupt) throw",
+   "replace": "if (false) throw",
+   "why": "a corrupt row is never marked ready"
+  },
+  {
+   "id": "m39",
+   "file": "src/server/store/connection.ts",
+   "find": "  \"satellites\",\n",
+   "replace": "",
+   "why": "the satellites table is flushed (durable)"
+  },
+  {
+   "id": "m40",
+   "file": "src/server/satellites/registry.ts",
+   "find": "      this.requireOn();\n      this.liveRow(tx, id);\n      const clash",
+   "replace": "      this.requireOn();\n      const clash",
+   "why": "rename refuses a removed satellite"
+  },
+  {
+   "id": "g01",
+   "file": "src/server/slots/grant-check.ts",
+   "find": "  if (cmd.type.startsWith(\"satellites.\")) return { ok: false, detail: \"Satellites are set up only by the user in this machine's window.\" };\n",
+   "replace": "",
+   "why": "review R04 (manager decision): no plugin sends a satellites command"
+  },
+  {
+   "id": "g02",
+   "file": "src/contract/commands.ts",
+   "find": ".exclude([...PEER_COMMAND_TYPES, ...SATELLITE_COMMAND_TYPES]);",
+   "replace": ".exclude([...PEER_COMMAND_TYPES]);",
+   "why": "review R04: no plugin is granted a satellites command (CommandTypeEnum)"
+  },
+  {
+   "id": "g03",
+   "file": "src/server/satellites/registry.ts",
+   "find": " || /[\\u0000-\\u001f\\u007f]/.test(checked.data.path)) {",
+   "replace": ") {",
+   "why": "review R04: a requested path with a control character never reaches the satellite"
+  }
+ ]
+}
