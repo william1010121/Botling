@@ -10,14 +10,17 @@ import { Command, CommandTypeEnum, ContractError, SATELLITE_COMMAND_TYPES } from
 import { commandScope } from "../../src/protocol/scopes";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
 import { COMMAND_ROUTES } from "../../src/server/intents";
-import { satelliteCommands, type SatelliteSetupOutcome, type SatelliteSetupRunner } from "../../src/server/satellites";
+import { satelliteCommands, type SatelliteSetupOutcome, type SatelliteSetupRunner, type SshSupervisor } from "../../src/server/satellites";
+import type { PeerLink } from "../../src/server/satellites/link";
 import { SetupError } from "../../src/server/satellites/setup";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 
 const dirs: string[] = [];
 const stores: ServerStore[] = [];
 const readers: Db[] = [];
+const closers: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
   for (const reader of readers.splice(0)) reader.close();
   for (const store of stores.splice(0)) await store.close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -61,8 +64,11 @@ async function setup(options: { runner?: SatelliteSetupRunner | null; aliases?: 
     try { await commands.run(cmd); } catch (error) { if (error instanceof ContractError) return `${error.code}: ${error.message}`; throw error; }
     return "applied";
   };
+  closers.push(() => commands.supervisors.close());
+  // A stored row damaged on disk (an alias ssh.ts would refuse): the registry reads it as `corrupt`.
+  const damage = (id: string) => store.submit((tx) => { tx.prepare("UPDATE satellites SET alias = '-oProxyCommand=x' WHERE id = ?").run(id); });
   return {
-    commands, calls, settings, add, refusal,
+    commands, calls, settings, add, refusal, damage,
     gate: () => gate, reached: () => reached.promise,
     reset: () => { gate = deferred(); reached = deferred(); },
   };
@@ -163,6 +169,17 @@ describe("satellites.setup runs (R19)", () => {
     expect(t.commands.setupRuns.views()).toEqual([]);
   });
 
+  it("fails closed for a damaged stored record (記錄損壞): refused before the runner, no run kept", async () => {
+    const t = await setup();
+    const id = await t.add("buildbox");
+    await t.damage(id);
+    expect(t.commands.registry.resolve(id)).toMatchObject({ corrupt: true });
+    expect(await t.refusal({ type: "satellites.setup", satelliteId: id })).toMatch(/^conflict: .*damaged/);
+    expect(t.calls).toEqual([]);
+    expect(t.commands.setupRuns.views()).toEqual([]);
+    expect(t.commands.setupRuns.handoffRefusal(id)).toBeNull();
+  });
+
   it("a linger stop keeps its command verbatim; outside text in errors is one clean line (L-004)", async () => {
     const t = await setup();
     const id = await t.add("buildbox");
@@ -189,6 +206,55 @@ describe("satellites.aliases, satellites.retry, statuses (R19)", () => {
   it("aliases: only names ssh.ts would take", async () => {
     const t = await setup({ aliases: () => ["buildbox", "-oProxyCommand=sh", "gpu.lan", "a b", "*"] });
     expect(await t.commands.run({ type: "satellites.aliases" })).toEqual({ aliases: ["buildbox", "gpu.lan"] });
+  });
+
+  it("aliases: the ssh config is not read while the switch is off (CS-12)", async () => {
+    let read = 0;
+    const t = await setup({ aliases: () => { read += 1; return ["buildbox"]; } });
+    t.settings(false);
+    expect(await t.refusal({ type: "satellites.aliases" })).toMatch(/^forbidden: /);
+    expect(read).toBe(0);
+  });
+
+  it("retry fails closed: the switch off or a damaged record retries nothing (CS-12)", async () => {
+    const t = await setup();
+    const id = await t.add("buildbox");
+    const retried: string[] = [];
+    t.commands.supervisors.ensure(id, () => ({ retry: async () => { retried.push("ssh"); }, stop: async () => true, wake: async () => undefined } as unknown as SshSupervisor));
+    t.settings(false);
+    expect(await t.refusal({ type: "satellites.retry", satelliteId: id })).toMatch(/^forbidden: /);
+    t.settings(true);
+    await t.damage(id);
+    expect(await t.refusal({ type: "satellites.retry", satelliteId: id })).toMatch(/^conflict: .*damaged/);
+    expect(retried).toEqual([]);
+  });
+
+  it("retry: a satellite removed during the SSH retry's await is stopped again and its link not retried (CS-02)", async () => {
+    const t = await setup();
+    const id = await t.add("buildbox");
+    const events: string[] = [];
+    const sshRetry = deferred<void>();
+    const sshReached = deferred<void>();
+    t.commands.supervisors.ensure(id, () => ({
+      retry: async () => { events.push("ssh.retry"); sshReached.resolve(); await sshRetry.promise; },
+      stop: async () => { events.push("ssh.stop"); return true; },
+      wake: async () => undefined,
+    } as unknown as SshSupervisor));
+    t.commands.links.ensure(id, () => ({
+      watch: () => () => undefined, start: () => undefined, nudge: () => undefined,
+      retry: async () => { events.push("link.retry"); },
+      stop: async () => { events.push("link.stop"); },
+      status: () => ({ satelliteId: id, state: { kind: "off" }, linkedAt: null, bundle: null, offers: { engines: [] } }),
+    } as unknown as PeerLink));
+    const pending = t.refusal({ type: "satellites.retry", satelliteId: id });
+    await sshReached.promise;
+    await t.commands.run({ type: "satellites.remove", satelliteId: id });
+    events.push("removed");
+    sshRetry.resolve();
+    expect(await pending).toMatch(/^not_found: /);
+    // What the late retry started is stopped after it; the link is never retried.
+    expect(events.slice(events.indexOf("removed"))).toEqual(["removed", "ssh.stop"]);
+    expect(events).not.toContain("link.retry");
   });
 
   it("retry: refused for a satellite that is not there; nothing to retry yet answers false", async () => {
