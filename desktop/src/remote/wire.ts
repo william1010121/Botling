@@ -1,0 +1,86 @@
+// Remote v1 (docs/remote-v1.md): what a paired device and a host agent say inside the relay's `d` strings. JSON, one
+// message per `d`. The relay never reads them. The host answers only the operations listed in `REMOTE_OPS`: a fixed
+// whitelist, separate from botlingd's session dispatch (no `cmd`, `req`, `shell.*`, `content.*` or `admin` reaches a device).
+import { z } from "zod";
+
+/** Largest serialized UTF-8 `d` the host sends (well under the relay's 2 MiB frame limit, leaving room for the envelope). */
+export const MAX_D_BYTES = 192 * 1024;
+/** Longest text of one chat line a device gets; a longer line is cut and marked `cut`. */
+export const MAX_LINE_CHARS = 16_000;
+/** Longest message a device may send. */
+export const MAX_SEND_CHARS = 8_000;
+
+const Id = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
+/** A device's idempotency key for one action (one per tap, kept while it waits for a receipt). */
+const Key = z.string().min(8).max(80).regex(/^[A-Za-z0-9_-]+$/);
+
+export const REMOTE_OPS = ["host.info", "bots.list", "chat.read", "chat.send", "chat.choose", "chat.answer", "receipt"] as const;
+export type RemoteOp = (typeof REMOTE_OPS)[number];
+
+export const OpArgs = {
+  "host.info": z.strictObject({}),
+  "bots.list": z.strictObject({}),
+  "chat.read": z.strictObject({ botId: Id, limit: z.number().int().min(1).max(80).optional() }),
+  "chat.send": z.strictObject({ botId: Id, text: z.string().min(1).max(MAX_SEND_CHARS), key: Key }),
+  /** One button of an ordinary (non-approval) choice, once. */
+  "chat.choose": z.strictObject({ botId: Id, messageId: Id, index: z.number().int().min(0).max(19), key: Key }),
+  /** A question group where every question takes one option: one index per question, once. */
+  "chat.answer": z.strictObject({ botId: Id, messageId: Id, picks: z.array(z.number().int().min(0).max(11)).min(1).max(5), key: Key }),
+  "receipt": z.strictObject({ key: Key }),
+} satisfies Record<RemoteOp, z.ZodType>;
+
+/** Device → host. */
+export const DeviceMessage = z.discriminatedUnion("t", [
+  z.strictObject({ t: z.literal("pair"), v: z.literal(1), name: z.string().min(1).max(60) }),
+  z.strictObject({ t: z.literal("ack") }),
+  z.strictObject({ t: z.literal("call"), id: z.string().min(1).max(40), op: z.string().max(40), args: z.unknown() }),
+]);
+export type DeviceMessage = z.infer<typeof DeviceMessage>;
+
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "too_large" | "busy" | "internal";
+export interface RemoteError { code: RemoteErrorCode; message: string }
+
+/** Host → device. */
+export type HostMessage =
+  /** The device's token; the device answers `ack`, then gets `ready` (the pairing is stored only on the ack). */
+  | { t: "paired"; token: string; hostId: string; hostName: string }
+  | { t: "pair.refused"; reason: string }
+  | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number }
+  | { t: "res"; id: string; ok: true; result: unknown }
+  | { t: "res"; id: string; ok: false; error: RemoteError }
+  /** Something a device may read changed (no content): `bots` null means the bot list itself. */
+  | { t: "changed"; rev: number; bots: string[] | null }
+  | { t: "revoked" };
+
+// ------------------------------------------------------------------------------------------------
+// Views a device gets (narrow copies of the contract views: no paths, no commands, no approvals' tools).
+
+export interface RemoteWorker { id: string; title: string; status: "running" | "completed" | "failed" | "stopped"; startedAt: number; endedAt: number | null; waiting: string | null }
+export interface RemoteBot {
+  id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
+  phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
+  /** Tool approvals waiting on it (answered only on the computer). */
+  approvals: number;
+  /** Its first "In progress" line, when it has one. */
+  doing: string | null;
+  workers: RemoteWorker[];
+}
+export interface RemoteWaiting { botId: string; messageId: string | null; text: string; at: string | null; answerable: boolean }
+export interface RemoteChoice { label: string; detail: string | null; recommended: boolean }
+export interface RemoteQuestion { question: string; options: RemoteChoice[] }
+export interface RemoteLine {
+  id: string; role: "user" | "bot" | "notice" | "error"; text: string; time: string; state: string | null; cut: boolean;
+  /** An ordinary choice (no tool approval): its buttons, and what was picked. */
+  choices?: RemoteChoice[]; chosen?: number | null;
+  /** A question group, every question single-choice. */
+  questions?: RemoteQuestion[]; picked?: number[] | null;
+  /** The bot asked something the device may answer now (once). */
+  answerable?: boolean;
+  /** It asks for an approval or something the device may not answer: shown, answered on the computer. */
+  elsewhere?: true;
+}
+export interface RemoteChat { botId: string; lines: RemoteLine[]; more: boolean; /** The turn under way (started, not just queued): its id, its reply line, its last few steps. */
+  running: { turnId: string; replyId: string; steps: string[] } | null }
+
+export interface HostInfo { hostId: string; hostName: string; daemon: "live" | "connecting" | "offline"; rev: number }
+export interface ActionReceipt { key: string; state: "done" | "pending" | "failed" | "unknown"; messageId?: string; error?: RemoteError }

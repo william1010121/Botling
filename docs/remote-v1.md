@@ -1,0 +1,197 @@
+# Remote v1: a phone or second computer on the user's own relay
+
+Status: first version, **off by default**, verified only locally (loopback relay, temporary folders, test botlingd).
+A separate review is required before any real deployment (public relay, real host, real data).
+
+## What it is
+
+A responsive web page (phone 390×844 and desktop 1280) that operates the bots of one or more running `botlingd`
+hosts through a relay the user runs themselves:
+
+```
+phone / 2nd computer ──wss──▶ user's relay ◀──wss── host agent ──unix socket──▶ botlingd (unchanged)
+   (page from the relay)      (relay/src)          (desktop/src/remote)          (botlingd.sock, token 0600)
+```
+
+- **Host agent** (`desktop/src/remote/agent-main.ts`, built to `out/remote/agent.cjs`): runs beside `botlingd`, joins
+  its local socket as an ordinary local front end with device id `remote-v1`, and connects **out** to the relay. It
+  opens no port.
+- **Relay** (`relay/src`, built to `out/relay/main.cjs`): forwards opaque frames between a host and its paired
+  devices, and serves the page's four static files. It knows no bots and no commands.
+- **Page** (`desktop/web-remote`, built to `out/web-remote/`): Waiting (home), Chat and Progress tabs; a host list to
+  switch hosts; on wide screens the host and bot list sits left of the chat and shows the source host and connection
+  state.
+
+### New boundary vs the old scope
+
+`docs/remote-server-ssh.md` ("Out of scope", "Phase 2") excluded any relay or hosted service and left a phone page
+for a later phase. The user has since chosen **a self-owned relay** for this phase. What changes and what does not:
+
+| | `remote-server-ssh.md` (SSH-managed remote) | Remote v1 |
+|---|---|---|
+| Who connects | the desktop app, over SSH | a paired phone/browser, over the user's relay |
+| What it reaches | the full front-end protocol | 7 whitelisted ops (below), nothing else |
+| Relay | none | user-run `relay/src`, room allowlist, no default address |
+| botlingd | unchanged | unchanged (the agent is just another local front end) |
+| Old `wss://relay.driseam.com/ws` (`docs/mobile-relay.md`) | not used | **not used, never a default**; the agent needs an explicit `--relay` |
+
+No change to bot tool permissions, prompt rules or settings files. No restart of v5, no old E2EE stack.
+
+## Security model
+
+### What a device can do
+
+The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the general session dispatch:
+
+| op | does | notes |
+|---|---|---|
+| `host.info` | host id/name, device expiry | |
+| `bots.list` | bots in the device's scope: name, state, progress, workers, waiting | no folders, no paths |
+| `chat.read` | the last ≤ 80 lines of one bot | trimmed to fit one frame (≤ 192 KiB serialized) |
+| `chat.send` | send text (≤ 8000 chars) | journaled by `(device, key)` |
+| `chat.choose` | pick one ordinary choice | not approvals, not action choices; once per line |
+| `chat.answer` | answer a single-choice question group | multi-select → "answer elsewhere"; once per line |
+| `receipt` | result of an earlier action by its key | `done` / `pending` / `failed` / `unknown` |
+
+Anything else (`turn.stop`, `component.approve`, `shell.*`, `shell.done`, install, settings, plugins, raw RPC, files)
+is refused before parsing. Approvals and sensitive cards show as "answer on the computer". No stop or approve rights
+are added.
+
+The agent never presents itself as `desktop`, so it never gets `shell.attach`, and the global `localOnly` default in
+`server/slots/basis.ts` is not relaxed; botlingd's own checks apply to everything it forwards.
+
+### Pairing, scope and revocation
+
+- `agent pair [--bots id,id] [--project <folder>]` prints a one-time link `https://<relay>/#pair=<…>` valid 5 minutes.
+  The secret is in the URL fragment (never sent to the relay as a path or query); the relay sees only its SHA-256 on
+  the allow list. Use spends the offer.
+- The device gets its own random token (stored hashed on the host, 30-day expiry), scoped to listed bots or one
+  project folder. Scope is checked per call, per bot.
+- `agent revoke <device>` takes effect at once: the device record is re-read (file stamp) and re-checked **right
+  before** every dispatch, at the relay's allow list (peer closed 4403), and a revoked token stays out after host or
+  relay reconnects.
+- Per host: each host has its own room, device store and journal. Two hosts with the same bot id are fully isolated
+  (tested in `desktop/test/unit/remote-hosts.test.ts`). A token is valid only in its own host's room.
+- Two agents with the same room key: the newer one has the room; the older one is closed with 4401 and stops serving
+  (it logs why) instead of taking the room back, until it is started again.
+- Host agent bounds: at most 4 calls per device at the gateway at once (more are answered `busy` and never reach it;
+  the page keeps an action answered `busy` unconfirmed and checks its receipt); at most 1 MiB queued for one device (over
+  it the device is kicked and its frames dropped) and 8 MiB / 4 000 frames of devices' frames in all (over it the device
+  with the most waiting is kicked). Room frames (allow list, kicks, `revoked` notices, pings) are never charged to a
+  device and never get a device kicked: a kick or ping already waiting is not queued again, a newer allow list replaces
+  one still waiting, and past their own bound (1 000 frames / 2 MiB) the agent drops the relay connection and connects
+  again (every device joins again) instead of closing devices one by one. A revocation goes ahead of everything queued
+  and drops the device's waiting frames. The agent pings the relay every 20 s and reconnects (jittered backoff) when the
+  relay is silent for 60 s or no `ready` comes; the page pings every 20 s, gives up after 45 s of silence or 15 s without
+  the host's `ready`, and probes its connection when it comes back to the foreground.
+
+### Threat model and limits of v1
+
+- **The relay sees everything in clear.** TLS (`wss://`) ends at the relay (or at its TLS proxy), and there is no
+  end-to-end layer in v1, so whoever runs the relay or the proxy, or can read its memory, sees: the room key a host
+  opens its room with (which is the room's credential), every device's **raw access token** at `join` (the relay
+  keeps only its hash, but receives it in clear), the pairing flow (`paired` carries the new token in clear inside
+  `d`), and all content: chats, messages, choices, bot names. A copied token works until it is revoked or expires.
+  This is acceptable only because the relay is the user's own; it must not be a shared or third-party relay, and its
+  logs must not record frames. E2E is a candidate for a later version.
+- **Behind a TLS proxy.** The relay listens on loopback by default; to expose it, put a TLS proxy in front and list
+  the proxy's address with `--trust-proxy <ip>[,<ip>]` (`RELAY_TRUST_PROXY`; literal IP addresses only, anything else
+  is refused at start). Only a connection from a listed proxy has its `X-Forwarded-For` read, and then only the
+  right-most entry that is not a listed proxy (entries to its left are whatever the client wrote); every other
+  connection is limited by its own address. Without `--trust-proxy` the header is never read, so behind a proxy all
+  clients would share one address's limits. The proxy must: be the only way to reach the relay port (firewall the
+  port, or keep the relay on loopback with the proxy on the same machine); append (not pass through) the client address
+  in `X-Forwarded-For`; keep WebSocket connections open for at least the relay's idle time (70 s); not buffer or log
+  frame bodies.
+- **Connection limits.** Per client address: connects per minute (60) and refused joins per minute (10; a join
+  refused because the host is offline does not count, so a device waiting for its host does not lock itself out).
+  Per connection: 20 messages/s, burst 60; frames up to 2 MiB; text frames only (a binary frame closes with 1003,
+  oversize 1009, bad UTF-8 1007). A connection silent for 70 s (no frame, no pong to the pings sent after 25 s;
+  `--idle-seconds`, `--ping-seconds`, idle at least twice ping) is dropped, so a half-open socket does not hold a room or a device slot; one that does not read while more than 8 MiB
+  wait for it is dropped (backpressure).
+- Rooms not listed in the relay's config are refused (`room_not_listed`, 4403), so a relay cannot be used by
+  strangers' hosts. With no rooms configured the relay serves nobody.
+- The page runs under `default-src 'none'; script-src 'self'; …; frame-ancestors 'none'`; it has no third-party code.
+- State files (`host.json`, `devices.json`, `journal.json`) are 0600 in a 0700 folder, written by tmp + rename.
+
+## Delivery and resend rules
+
+- Every action carries a random per-action key made by the tab. The host journals `deviceId:key`; a repeat (same
+  tab retry or a second tab with the same pending action) returns the stored result, and concurrent duplicates share
+  one in-flight promise. Same text sent twice with two keys gives two messages.
+- Decisions (`choose`/`answer`) are locked per line: the second different decision gets `already_answered`.
+- **Offline only keeps drafts.** Nothing is queued for later sending.
+- An action sent but unanswered when the connection dropped is marked **unconfirmed**, not failed. After reconnect
+  the page asks `receipt` by the original key (again on each reconnect, or by the item's check button): `done` clears
+  it, `pending` keeps it unconfirmed, `unknown` means it never arrived and `failed` that it was refused (a message's
+  text goes back to the draft; a decision is just dropped and the line shows its current state). **Nothing is
+  resent automatically, decisions least of all.**
+- On the host, an action is journaled (with its print, a hash of what it does) before it goes into botlingd's durable
+  outbox, and its outbox slot is journaled the moment the outbox holds it, before botlingd can answer. A late outcome
+  is `pending` by slot and settles from the outbox later. A restarted agent ties its pending entries to the outbox again
+  before it reconnects (`RemoteGateway.reconcile`): by slot (also a slot botlingd moved), else by print, taking only an
+  item written after the entry began and never one another entry names; an outcome the outbox kept is applied once;
+  an entry that never reached the outbox is failed (nothing went out); one whose item is gone, or whose only match is
+  older (a clock that went back), stays `pending` (unknown) and no longer holds its line. Nothing is resent and no
+  line is unlocked by a timeout. An outbox item whose outcome the journal has is released.
+  Known limit: if the wall clock goes back between an entry's journaling and its outbox write and the agent stops in
+  between, that entry ends up unknown rather than tied to its item (never wrongly "not sent").
+- In the page, `unknown` never means "not sent": the action stays unconfirmed under its key; the user may check again,
+  send a message again under the same key, or stop tracking it. Two tabs settle an action once under a Web Locks lock;
+  in a browser without Web Locks both tabs may show the outcome, but a failed message's words go back once and nothing
+  is ever sent again by itself.
+- Replies: `chat.send`'s done result gives `replyId` = botlingd's `applied.result.messageId` (the AI reply line);
+  turns are told apart by `running.turnId`, not by `MessageView.queued`.
+- Reads after reconnect are a fresh `chat.read`/`bots.list` (catch-up only reads).
+
+## Old relay compatibility (`a3b968bbb^:relay/src/relay.ts`)
+
+Kept: the wire v1 frames `desk{v,key}`, `allow{tokens:[{h,exp}]}`, `to`, `kick`, `open`/`from`/`close` for the host;
+`join{v,room,token}` and `d` for devices; close codes; the token bucket limiter (`relay/src/limits.ts`, ported).
+
+This comparison is read from the old relay's source only: v1 was never run against an old relay, and no page for an
+old relay is made.
+
+Differences (an old relay cannot serve v1 unchanged; a v1 relay is needed):
+
+| | old | v1 |
+|---|---|---|
+| rooms | any | only `--rooms` / `RELAY_ROOMS` listed (43-char room ids) |
+| payload `d` | E2E ciphertext | plaintext JSON inside TLS (user's own relay) |
+| per-peer rate | host pacer 45/s, burst 150 | relay 20/s, burst 60; host agent paces at 15/s, burst 40, FIFO, leaving room for control frames |
+| frame size | 4 MiB | relay 2 MiB; host answers ≤ 192 KiB measured as the whole serialized UTF-8 frame, chat pages trimmed to fit |
+| WebSocket | `ws` package | `relay/src/ws-server.ts` (text only, masked client frames; 1003 binary, 1009 oversize, 1007 bad UTF-8; pings, idle drop, backpressure drop) |
+| client address | socket address | socket address, or `X-Forwarded-For` only from `--trust-proxy` addresses |
+| allow after reconnect | sent once | re-sent on every host `ready` |
+| static page | separate | the relay serves exactly `index.html`, `app.js`, `remote.css`, `manifest.webmanifest` |
+
+## Use (local only until reviewed)
+
+```sh
+# relay, loopback only
+node out/relay/main.cjs --host 127.0.0.1 --port 8787 --static out/web-remote --rooms <room id>
+# host agent, beside a running botlingd
+node out/remote/agent.cjs init  --server-data <botlingd data> --name "Studio Mac" --relay ws://127.0.0.1:8787/ws
+node out/remote/agent.cjs room  --server-data <botlingd data>        # the room id for --rooms
+node out/remote/agent.cjs pair  --server-data <botlingd data> [--bots a,b] [--project <folder>]
+node out/remote/agent.cjs run   --server-data <botlingd data>
+node out/remote/agent.cjs devices | revoke <device id>
+```
+
+`init` accepts only `wss://` or `ws://` to loopback. Nothing starts the agent or the relay automatically; no
+setting enables them.
+
+## Tests
+
+| file | covers |
+|---|---|
+| `desktop/test/unit/remote-relay.test.ts` | forward, revoke, unlisted room refused, revoked token not revived after host reconnect, near-limit vs oversize frame, static files + CSP, config (`--trust-proxy` literal IPs); token only in its own room, hello first and one join, late/duplicate frames to a gone device, half-open dropped and room freed (raw socket), binary → 1003, backpressure (stalled stream), per-client limits behind a listed proxy and header ignored otherwise, `desk_offline` free of failed-join credit |
+| `desktop/test/unit/remote-gateway.test.ts` | whitelist (incl. `shell.done`, `turn.stop`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut |
+| `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
+| `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): bots list, a real message and reply, a choice taken once, revoke; the agent's hello is device `remote-v1`; a bot asked from the device to read the window's browser gets "no window is attached" and botlingd sends the agent no `shell.*`/`content.*` frame; forbidden ops, and other ops riding in a read's or action's arguments, are refused with nothing sent; the agent's commands are only the three reads and three actions; an action in flight across an agent restart applied once; an item the journal has done but never released is released on restart before any dial, its receipt done, the same key sending nothing again |
+| `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): unknown receipts stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter |
+
+## Not in v1 / next
+
+E2E encryption between page and host; multi-select answers; push notifications; the page in the desktop app's
+settings; deployment guide. Each needs its own review. Deployment needs a security review first.

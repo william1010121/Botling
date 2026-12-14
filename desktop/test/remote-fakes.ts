@@ -1,0 +1,109 @@
+// A scripted botlingd for remote v1's gateway tests (the real one is in remote-daemon.test.ts): bots, waiting items and
+// chats held in memory; actions recorded; outcomes given at once, or held back to test `pending` receipts; an outbox
+// as stored at start (`restored`) for the restart cases; reads that can be made to wait.
+import type { BotView, MessageView, WaitingView } from "../src/contract";
+import { actionPrint, type RemoteAction } from "../src/remote/action";
+import type { DaemonChat, DaemonFinal, DaemonOutcome, DaemonPort, OutboxRecord } from "../src/remote/gateway";
+
+export function fakeBot(id: string, name: string, over: Partial<BotView> = {}): BotView {
+  return {
+    id, name, role: "bot", avatar: "🤖", folder: `/work/${name}`, phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0,
+    problem: null, heads: ["claude"], job: null, subagentRows: [], ...over,
+  } as BotView;
+}
+
+export function line(id: string, text: string, over: Partial<MessageView> = {}): MessageView {
+  return { id, role: "bot", text, time: "2026-12-14T00:00:00.000Z", state: "done", ...over } as MessageView;
+}
+
+/** A promise with its resolve outside. */
+export function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+
+export class FakeDaemon implements DaemonPort {
+  bots_: BotView[] = [];
+  waiting_: WaitingView = { items: [], doing: {} };
+  chats = new Map<string, MessageView[]>();
+  actions: Array<{ op: string; botId: string; args: unknown }> = [];
+  /** Hold outcomes back (the action is `pending` until `deliver`). */
+  hold = false;
+  live: "live" | "connecting" | "offline" = "live";
+  /** Reads wait for this before answering (a slow botlingd). */
+  readGate: Promise<void> | null = null;
+  /** Reads waiting at `readGate` now (tests wait on it instead of a fixed delay). */
+  gatedReads = 0;
+  /** The outbox as stored when the agent started. */
+  stored: OutboxRecord[] = [];
+  /** Slots the gateway released. */
+  released: string[] = [];
+  /** Throw from `act` before the outbox holds the action (its write failed). */
+  failWrite = false;
+  private slot = 0;
+  private readonly outcomeListeners = new Set<(slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
+  private readonly changeListeners = new Set<(bots: string[] | null) => void>();
+  private readonly held: string[] = [];
+
+  state() { return this.live; }
+  private async atGate(): Promise<void> {
+    if (!this.readGate) return;
+    this.gatedReads++;
+    try { await this.readGate; } finally { this.gatedReads--; }
+  }
+  async bots() { await this.atGate(); return this.bots_; }
+  async waiting() { return this.waiting_; }
+  async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
+
+  act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
+    if (this.failWrite) return Promise.reject(new Error("outbox write failed"));
+    const { op, botId, ...args } = action;
+    this.actions.push({ op, botId, args });
+    const slot = `slot-${++this.slot}`;
+    stored(slot);
+    if (this.hold) { this.held.push(slot); return Promise.resolve({ state: "pending", slot }); }
+    this.apply(action, slot);
+    return Promise.resolve({ state: "done", ...(op === "chat.send" ? { replyId: `reply-${slot}` } : {}) });
+  }
+
+  private apply(action: RemoteAction, slot: string): void {
+    if (action.op === "chat.send") { this.chats.set(action.botId, [...(this.chats.get(action.botId) ?? []), line(`u-${slot}`, action.text, { role: "user" })]); return; }
+    const found = this.chats.get(action.botId)?.find((message) => message.id === action.messageId);
+    if (!found) return;
+    if (action.op === "chat.choose") found.chosen = action.index;
+    else found.picks = action.picks.map((options) => ({ options, other: null, skipped: false }));
+  }
+
+  /** Slots the outbox holds now (`holds`). */
+  holding = new Set<string>();
+
+  restored(): OutboxRecord[] { return this.stored; }
+  release(slot: string): void { this.released.push(slot); }
+  holds(slot: string): boolean { return this.holding.has(slot); }
+
+  /** botlingd answers the held actions (done). */
+  deliver(): void {
+    for (const slot of this.held.splice(0)) for (const listener of this.outcomeListeners) listener(slot, { state: "done" }, null, null, Date.now());
+  }
+
+  /** An outcome for any slot (also one moved from another), with its command's print and when the outbox wrote it. */
+  outcome(slot: string, outcome: DaemonFinal, movedFrom: string | null = null, print: string | null = null, createdAt: number | null = Date.now()): void {
+    for (const listener of this.outcomeListeners) listener(slot, outcome, movedFrom, print, createdAt);
+  }
+
+  changed(bots: string[] | null): void { for (const listener of this.changeListeners) listener(bots); }
+
+  onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void) { this.outcomeListeners.add(listener); return () => this.outcomeListeners.delete(listener); }
+  onChange(listener: (bots: string[] | null) => void) { this.changeListeners.add(listener); return () => this.changeListeners.delete(listener); }
+}
+
+/**
+ * An outbox record as `DaemonLink.restored` gives it, written now (after the journal entries a test began before it),
+ * or at `createdAt` (an item older than those entries).
+ */
+let order = 0;
+export function record(slot: string, action: RemoteAction, outcome: DaemonFinal | null = null, movedFrom: string | null = null, createdAt?: number): OutboxRecord {
+  order++;
+  return { slot, movedFrom, print: actionPrint(action), outcome, createdAt: createdAt ?? Date.now() + order, n: order };
+}
