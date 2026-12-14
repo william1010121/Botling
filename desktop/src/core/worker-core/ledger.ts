@@ -79,7 +79,7 @@ export const MAX_PROCESSES = 8;
 const STATUSES = new Set<WorkerStatus>(["new", "running", "done", "failed", "stopped", "interrupted"]);
 const REPORT_STATES = new Set<ReportState>(["none", "pending", "dispatching", "delivered", "acknowledged", "unresolved", "routed"]);
 const RUN_STATUSES = new Set<RunStatus>(["done", "failed", "stopped", "interrupted"]);
-const ADAPTERS = new Set<WorkerAdapterKind>(["claude-process", "codex-thread", "agy-acp", "component-editor"]);
+const ADAPTERS = new Set<WorkerAdapterKind>(["claude-process", "codex-thread", "agy-acp", "component-editor", "satellite-peer"]);
 const ENGINES = new Set<Engine>(["claude", "codex", "agy"]);
 
 const str = (v: unknown): v is string => typeof v === "string";

@@ -305,7 +305,7 @@ export interface ReplayProjection {
   host: HostFacts;
 }
 
-const HOST_KINDS: Record<WorkerAdapterKind, AgentHostKind> = { "claude-process": "claude-process", "codex-thread": "codex-thread", "agy-acp": "agy-acp", "component-editor": "codex-thread" };
+const HOST_KINDS: Record<WorkerAdapterKind, AgentHostKind> = { "claude-process": "claude-process", "codex-thread": "codex-thread", "agy-acp": "agy-acp", "component-editor": "codex-thread", "satellite-peer": "claude-process" };
 
 function projection(kind: WorkerAdapterKind, engine: string): ReplayProjection & { item(item: HeadItem): void; projected(record: WorkerLedgerRecord): void } {
   const book = new SubagentBook();
