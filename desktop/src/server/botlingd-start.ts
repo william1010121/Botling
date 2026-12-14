@@ -220,8 +220,9 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one (or at start when the experimental
-  // switch is on, R15: `welcome.servers` and the `server:` rows); every other command goes to the core.
-  // A load that fails (the import, or the registry it opens) is tried again by the next command, not kept (review R04).
+  // switch is on or an earlier run left `server:` rows, R15: `welcome.servers` and the `server:` rows); every other
+  // command goes to the core. A load that fails (the import, or the registry it opens) is tried again by the next
+  // command, not kept (review R04).
   let satellitesLoaded: import("./satellites").SatelliteCommands | null = null;
   let satellitesClosed = false;
   const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => {
