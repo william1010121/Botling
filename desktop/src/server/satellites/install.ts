@@ -69,7 +69,9 @@ export class InstallError extends Error {
 
 export const MIN_GLIBC: readonly [number, number] = [2, 28];
 /** Tools every remote step uses; a satellite without one is refused in the platform check (the probe names the same list). */
-export const REQUIRED_TOOLS = ["flock", "tar", "xz", "sha256sum", "mktemp", "readlink", "mv"] as const;
+// `mv` counts only as GNU mv (the probe checks for --no-target-directory: the switch below uses `mv -T`, which BusyBox
+// lacks); `base64` decodes every remote script (setup.ts posixShell) and `grep` reads the login shell's PATH (R08).
+export const REQUIRED_TOOLS = ["flock", "tar", "xz", "sha256sum", "mktemp", "readlink", "mv", "base64", "grep"] as const;
 const BUNDLE_VERSION = /^([0-9A-Za-z.-]{1,64})\+([0-9a-f]{64})$/;
 const APP_DIR = /^app-[0-9a-f]{64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -139,7 +141,7 @@ export function parsePlatform(text: string): SatellitePlatform {
   }
   const has = new Set(values.get("has") ?? []);
   const missing = REQUIRED_TOOLS.filter((tool) => !has.has(tool));
-  if (missing.length) throw new InstallError("platform", `This host lacks ${missing.join(", ")}, which setup needs.`);
+  if (missing.length) throw new InstallError("platform", `This host lacks ${missing.map((tool) => (tool === "mv" ? "mv (GNU, with -T)" : tool)).join(", ")}, which setup needs.`);
   const home = one("home");
   if (!home.startsWith("/") || home.split("/").includes("..") || home.length > 1024) throw new InstallError("platform", "This host's $HOME is not an absolute path.");
   return { target, glibc: `${major}.${minor}`, home: home.replace(/\/+$/, "") || "/" };
@@ -151,7 +153,8 @@ export async function checkPlatform(host: InstallHost): Promise<SatellitePlatfor
 printf 'glibc=%s\\n' "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
 printf 'ldd=%s\\n' "$(ldd --version 2>&1 | head -n 1)"
 printf 'home=%s\\n' "$HOME"
-for tool in flock tar xz sha256sum mktemp readlink mv; do command -v "$tool" >/dev/null 2>&1 && printf 'has=%s\\n' "$tool"; done
+for tool in flock tar xz sha256sum mktemp readlink base64 grep; do command -v "$tool" >/dev/null 2>&1 && printf 'has=%s\\n' "$tool"; done
+for tool in mv; do "$tool" --help 2>&1 | grep -q -e --no-target-directory && printf 'has=%s\\n' "$tool"; done
 exit 0`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 16 << 10 });
   if (result.code !== 0) fail(host, "The platform check", result);
   return parsePlatform(result.stdout.toString("utf8"));
