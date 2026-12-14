@@ -25,7 +25,10 @@ function Mark({ state }: { state: RailWorkerState }) {
 }
 
 const keyOf = (worker: OverviewWorker) => `${worker.ownerId}/${worker.row.id}`;
-const timeOf = (worker: OverviewWorker, now: number, lang: string | null) => formatDuration((worker.state === "running" ? now : worker.row.endedAt ?? worker.row.startedAt) - worker.row.startedAt, { style: "rounded", lang });
+const timeOf = (worker: OverviewWorker, now: number, lang: string | null) => {
+  const end = worker.state === "running" ? now : worker.row.endedAt ?? worker.row.startedAt;
+  return formatDuration(end - worker.row.startedAt, { style: "rounded", lang });
+};
 
 function Engine({ head }: { head: SubagentRowView["head"] }) {
   if (!head || !Object.hasOwn(ENGINE_ICONS, head)) return null;
@@ -163,7 +166,13 @@ function Pane({ worker, load, now, lang, w, onChat, onDismiss }: {
         <button type="button" className="rail-wk-settle wkov-d-open" title={w.openChat} aria-label={w.openChat} onClick={onChat}><Icon name="arrowUpRight" size={13} /></button>
       </header>
       <div className="wkov-d-body" ref={box} tabIndex={0} role="log" aria-live="off" aria-label={worker.row.title || "Worker"} onScroll={onScroll}>
-        {hidden > 0 && <button type="button" className="wkov-earlier" onClick={() => { heightBefore.current = box.current?.scrollHeight ?? null; setAnchor(all[Math.max(0, hidden - PANE_STEPS)]?.id ?? null); setShown(steps.length + PANE_STEPS); }}>{w.earlier(hidden)}</button>}
+        {hidden > 0 && (
+          <button type="button" className="wkov-earlier" onClick={() => {
+            heightBefore.current = box.current?.scrollHeight ?? null;
+            setAnchor(all[Math.max(0, hidden - PANE_STEPS)]?.id ?? null);
+            setShown(steps.length + PANE_STEPS);
+          }}>{w.earlier(hidden)}</button>
+        )}
         {hidden === 0 && (
           <section className="wkov-task" aria-label={w.task}>
             <Icon name="bubble" size={12} className="wkov-task-icon" />
@@ -223,7 +232,11 @@ export function WorkerOverview({ bot, bots, job: initialJob, now, lang, load, on
           </h2>
           <label className="storage-sort" title={w.columns}>
               <Icon name="grid" size={12} />
-              <select aria-label={w.columns} value={cols} onChange={(event) => { const n = Number(event.target.value); setCols(n); try { localStorage.setItem(COLS_KEY, String(n)); } catch { /* kept until reload */ } }}>
+              <select aria-label={w.columns} value={cols} onChange={(event) => {
+                const n = Number(event.target.value);
+                setCols(n);
+                try { localStorage.setItem(COLS_KEY, String(n)); } catch { /* kept until reload */ }
+              }}>
                 {[2, 3, 4].map((n) => <option key={n} value={n}>{w.perRow(n)}</option>)}
               </select>
             </label>
@@ -237,7 +250,10 @@ export function WorkerOverview({ bot, bots, job: initialJob, now, lang, load, on
           <div className="wkov-scroll">
             {everyone.length === 0 && <p className="storage-empty">{w.emptyHint(bot.name)}</p>}
             <div className="wkov-wall" data-cols={cols}>
-              {wallWorkers.map((worker) => <Pane key={keyOf(worker)} worker={worker} load={load} now={now} lang={lang} w={w} onDismiss={() => setDismissed((current) => new Set(current).add(keyOf(worker)))} onChat={() => onOpen(worker.ownerId, worker.row)} />)}
+              {wallWorkers.map((worker) => (
+                <Pane key={keyOf(worker)} worker={worker} load={load} now={now} lang={lang} w={w}
+                  onDismiss={() => setDismissed((current) => new Set(current).add(keyOf(worker)))} onChat={() => onOpen(worker.ownerId, worker.row)} />
+              ))}
             </div>
             <Finished workers={behind} now={now} lang={lang} w={w} open={finishedOpen} onToggle={() => setFinishedOpen(!finishedOpen)} onPick={(worker) => onOpen(worker.ownerId, worker.row)} />
           </div>

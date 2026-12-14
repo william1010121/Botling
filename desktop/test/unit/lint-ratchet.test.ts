@@ -69,9 +69,13 @@ describe("lint ratchet", () => {
   it("a file over the line cap may not grow, and a focused test fails whatever the baseline says", async () => {
     const size = await rule("file-size");
     const big = (n: number) => [file("desktop/src/big.ts", `${"const a = 1;\n".repeat(n)}`)];
-    const baseline: Baseline = { version: 1, rules: { "file-size": { "lines|desktop/src/big.ts": 850 } } };
+    // A file over the cap is ratcheted on lines and on UTF-8 bytes (13 bytes per line here).
+    const baseline: Baseline = { version: 1, rules: { "file-size": { "lines|desktop/src/big.ts": 850, "bytes|desktop/src/big.ts": 850 * 13 } } };
     expect(compare([size], runRules([size], big(850), noContext), baseline).regressions).toEqual([]);
-    expect(compare([size], runRules([size], big(851), noContext), baseline).regressions).toMatchObject([{ now: 851, was: 850 }]);
+    expect(compare([size], runRules([size], big(851), noContext), baseline).regressions).toMatchObject([
+      { key: "lines|desktop/src/big.ts", now: 851, was: 850 },
+      { key: "bytes|desktop/src/big.ts", now: 851 * 13, was: 850 * 13 },
+    ]);
     expect(compare([size], runRules([size], big(700), noContext), baseline).regressions).toEqual([]);
 
     const hygiene = await rule("test-hygiene");
