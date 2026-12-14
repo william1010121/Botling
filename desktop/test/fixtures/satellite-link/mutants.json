@@ -43,8 +43,8 @@
   {
    "id": "m06-decide-hash",
    "file": "src/server/satellites/link.ts",
-   "find": "if (cursor.hash !== null && before !== cursor.hash) return { kind: \"mismatch\" };",
-   "replace": "if (false) return { kind: \"mismatch\" };",
+   "find": "if (cursor.hash !== null && before !== cursor.hash) return { kind: \"mismatch\", why: \"hash mismatch\" };",
+   "replace": "if (false) return { kind: \"mismatch\", why: \"hash mismatch\" };",
    "why": "a stream whose hashes do not chain is not written"
   },
   {
@@ -211,7 +211,7 @@
   {
    "id": "m30-stop-during-await",
    "file": "src/server/satellites/link.ts",
-   "find": "    if (!this.wanted) return { kind: \"retry\", error: \"stopped\" };\n    const dial",
+   "find": "    if (!run.on) return { kind: \"retry\", error: \"stopped\" };\n    const dial",
    "replace": "    const dial",
    "why": "CS-02: stop() during the connector's or the load's await opens no session"
   },
@@ -221,6 +221,34 @@
    "find": "    if (now - session.lastSent >= (this.options.pingAfterMs ?? PING_AFTER_MS)) this.sendOn(session, { t: \"ping\", at: now });\n",
    "replace": "",
    "why": "a quiet session is pinged (the satellite ends one it does not hear from)"
+  },
+  {
+   "id": "m32-review-other-logid",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (batch.logId !== cursor.logId) return { kind: \"mismatch\", why: \"another logId without a reset that retires ours\" };",
+   "replace": "if (batch.logId !== cursor.logId) return { kind: \"drop\", why: \"another logId without a reset\" };",
+   "why": "review: a batch of another logId with no reset that retires ours stops the link (diverged), never a silent live link"
+  },
+  {
+   "id": "m33-review-retry-running",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (this.run?.on) {\n      this.nudge();\n      return;\n    }\n",
+   "replace": "",
+   "why": "review: retry() on a running (waiting) link only cuts the wait short; it never waits for a loop that does not end"
+  },
+  {
+   "id": "m34-review-stop-awaits-own-loop",
+   "file": "src/server/satellites/link.ts",
+   "find": "    await ending;\n    await this.writes;",
+   "replace": "    await this.idle();\n    await this.writes;",
+   "why": "review: stop() waits for its own loop, not one a start() during the stop began"
+  },
+  {
+   "id": "m35-review-unsolicited-res-part",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (!pending) return; // parts of nothing we wait for are never buffered\n",
+   "replace": "",
+   "why": "review: a res.part of a request not asked (yet) is not buffered"
   }
  ]
 }

@@ -13,7 +13,10 @@
 //   the write's await (CS-02). Batches are written one at a time in order. A crash before the write sends no ack, so
 //   the satellite sends the entries again; each is written once (the cursor moves with the write, CS-11).
 // - A `reset` that names our logId as retired: retired logIds and a cleared cursor are stored, the owner is told to
-//   reconcile by keys, and the stream is read again from `null`. A batch of a retired logId is never applied.
+//   reconcile by keys, and the stream is read again from `null`. A batch of a retired logId is never applied. A batch of
+//   another logId with no such reset before it stops the link (`diverged`), never a live link that skips entries.
+// - start()/stop()/retry(): each start() is its own run; stop() ends that run and waits for its loop only; retry() on a
+//   running link cuts a backoff wait short (it never waits for a loop that does not end).
 // - Fail closed: what a satellite offers comes only from a welcome this primary reads, with a `workerStart` version
 //   it speaks; anything else offers nothing (`offersOf`). A welcome the codec refuses (a capability this build does not
 //   know), a protocol range without ours, a peer hello refused (`bye{role}`: the far side is a primary or serves another
@@ -138,6 +141,9 @@ export interface PeerLinkOptions {
 
 type Ended = { kind: "stop"; reason: PeerLinkStopReason; message: string } | { kind: "retry"; error: string };
 
+/** One start(): on until stop() or a stop state. Each loop checks its own run, so a later start() never revives it. */
+type Run = { on: boolean };
+
 interface Pending {
   readonly session: LinkSession;
   readonly type: string;
@@ -168,7 +174,7 @@ type BatchDecision =
   | { kind: "apply"; entries: Entry[] }
   | { kind: "drop"; why: string }
   | { kind: "gap" }
-  | { kind: "mismatch" };
+  | { kind: "mismatch"; why: string };
 
 /**
  * Where a batch stands against the cursor. Unlike the window's StreamCursors there is no snap on a peer link (`snap` is
@@ -178,11 +184,13 @@ type BatchDecision =
 export function decideBatch(batch: MessageOf<"batch">, cursor: PeerCursor | null, retired: readonly RetiredPeerLog[]): BatchDecision {
   if (retired.some((old) => old.logId === batch.logId)) return { kind: "drop", why: "a retired logId" };
   if (cursor === null) return { kind: "apply", entries: batch.entries };
-  if (batch.logId !== cursor.logId) return { kind: "drop", why: "another logId without a reset" };
+  // Another incarnation without a reset we took: its entries never continue ours, and dropping them would leave a live
+  // link that reads nothing and acks nothing (the satellite's unacked entries pile up). A stop the user sees instead.
+  if (batch.logId !== cursor.logId) return { kind: "mismatch", why: "another logId without a reset that retires ours" };
   if (batch.to <= cursor.seq) return { kind: "drop", why: "already applied" };
   if (batch.from > cursor.seq + 1) return { kind: "gap" };
   const before = batch.from === cursor.seq + 1 ? batch.prevHash : batch.entries[cursor.seq - batch.from]!.hash;
-  if (cursor.hash !== null && before !== cursor.hash) return { kind: "mismatch" };
+  if (cursor.hash !== null && before !== cursor.hash) return { kind: "mismatch", why: "hash mismatch" };
   return { kind: "apply", entries: batch.entries.filter((entry) => entry.seq > cursor.seq) };
 }
 
@@ -193,7 +201,7 @@ export class PeerLink {
   private readonly stream: string;
   private readonly kind: SessionKind;
   private current: PeerLinkState = { kind: "off" };
-  private wanted = false;
+  private run: Run | undefined;
   private looping: Promise<void> | undefined;
   private sleeping: AbortController | undefined;
   private session: LinkSession | null = null;
@@ -232,11 +240,19 @@ export class PeerLink {
 
   private log(line: string): void { this.options.log?.(`peer link ${this.satelliteId}: ${line}`); }
 
-  /** Keeps a session up from now on. No-op while running or stopped (a stop state waits for retry()). */
+  /**
+   * Keeps a session up from now on. No-op while running or stopped (a stop state waits for retry()). After a stop() that
+   * has not finished yet, the new loop begins once the old one has ended (one session at a time, CS-15).
+   */
   start(): void {
-    if (this.current.kind === "stopped") return;
-    this.wanted = true;
-    this.looping ??= this.loop().finally(() => { this.looping = undefined; });
+    if (this.current.kind === "stopped" || this.run?.on) return;
+    const run: Run = { on: true };
+    this.run = run;
+    const loop: Promise<void> = (this.looping ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.loop(run))
+      .finally(() => { if (this.looping === loop) this.looping = undefined; });
+    this.looping = loop;
   }
 
   /** Resolves once no connect loop is running. */
@@ -248,8 +264,12 @@ export class PeerLink {
   /** A waiting link tries now (the SSH master came up). The backoff of a link that keeps failing is unchanged. */
   nudge(): void { this.sleeping?.abort(); }
 
-  /** The user's action on a stop state: clears it and connects. */
+  /** The user's action on a stop state: clears it and connects. On a running link it only cuts a backoff wait short. */
   async retry(): Promise<void> {
+    if (this.run?.on) {
+      this.nudge();
+      return;
+    }
     await this.idle();
     if (this.current.kind === "stopped") this.set({ kind: "off" });
     this.backoff.reset();
@@ -258,34 +278,39 @@ export class PeerLink {
 
   /** Ends the session (bye closing) and every retry. */
   async stop(): Promise<void> {
-    this.wanted = false;
+    if (this.run) this.run.on = false;
+    this.run = undefined;
+    const ending = this.looping;
     this.sleeping?.abort();
     const session = this.session;
     if (session) {
       this.sendOn(session, { t: "bye", reason: "closing" });
       session.end({ kind: "retry", error: "closed by the primary" });
     }
-    await this.idle();
+    await ending;
     await this.writes;
-    if (this.current.kind !== "stopped") this.set({ kind: "off" });
+    // A start() while we stopped owns the state from here on.
+    if (!this.run && this.current.kind !== "stopped") this.set({ kind: "off" });
   }
 
-  private async loop(): Promise<void> {
-    while (this.wanted) {
+  private async loop(run: Run): Promise<void> {
+    while (run.on) {
       await this.writes; // the next session reads the cursor the last write stored
+      if (!run.on) break;
       this.set({ kind: "connecting" });
       const started = this.clock.now();
-      const ended = await this.connectOnce();
-      if (!this.wanted) break;
+      const ended = await this.connectOnce(run);
+      if (!run.on) break;
       if (ended.kind === "stop") {
-        this.wanted = false;
+        run.on = false;
+        if (this.run === run) this.run = undefined;
         this.set({ kind: "stopped", reason: ended.reason, message: ended.message });
         break;
       }
       if (this.linkedAt !== null && this.linkedAt >= started && this.clock.now() - this.linkedAt >= STABLE_MS) this.backoff.reset();
       const now = this.clock.now();
       const delay = await this.backoff.next(now);
-      if (!this.wanted) break;
+      if (!run.on) break;
       this.set({ kind: "waiting", until: now + delay, error: ended.error });
       const sleeping = (this.sleeping = new AbortController());
       await this.clock.sleep(delay, sleeping.signal);
@@ -294,7 +319,7 @@ export class PeerLink {
   }
 
   /** One session, from the connector to its end. */
-  private async connectOnce(): Promise<Ended> {
+  private async connectOnce(run: Run): Promise<Ended> {
     let path: string;
     let token: string;
     try {
@@ -310,7 +335,7 @@ export class PeerLink {
       return { kind: "retry", error: clean(messageOf(error)) };
     }
     // CS-02: stop() may have come during the connector's or the load's await; no session after it.
-    if (!this.wanted) return { kind: "retry", error: "stopped" };
+    if (!run.on) return { kind: "retry", error: "stopped" };
     const dial = (this.options.dial ?? ((socketPath: string) => unixDial({ path: socketPath })))(path);
     return new Promise<Ended>((resolve) => {
       const now = this.clock.now();
@@ -322,6 +347,7 @@ export class PeerLink {
         end: (ended) => {
           if (!session.open) return;
           session.open = false;
+          token = ""; // a session that never opened drops it too (L-015)
           cancelTick?.();
           if (this.session === session) this.session = null;
           this.failPending(session, new PeerLinkError("lost", "The link to the satellite closed before it answered; the request's effect there is unknown."));
@@ -449,7 +475,7 @@ export class PeerLink {
         this.sendOn(session, { t: "sub", stream: this.stream, cursor: session.cursor === null ? null : { logId: session.cursor.logId, seq: session.cursor.seq } });
         return;
       case "mismatch":
-        session.end({ kind: "stop", reason: "diverged", message: "The satellite's peer stream does not continue the entries this primary stored (hash mismatch)." });
+        session.end({ kind: "stop", reason: "diverged", message: `The satellite's peer stream does not continue the entries this primary stored (${decision.why}).` });
         return;
       default: break;
     }
