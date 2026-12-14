@@ -4,8 +4,8 @@
 // Guards (each with a test in test/unit/satellite-setup-runs.test.ts):
 // - Single flight (L-007, CS-11): the run is recorded before the first await, so a second `satellites.setup` for the
 //   same satellite, a double press or a retried slot, is refused while the first runs; the runner is called once.
-// - Fail closed: no runner (no bundle or SSH transport in this build), the switch off, an unknown or removed satellite
-//   or a damaged record: refused before anything runs.
+// - Fail closed: no runner (no bundle or SSH transport in this build), the switch off, an unknown or removed satellite,
+//   a damaged record, or a preflight reason (R-ship: this build's bundle is missing): refused before anything runs.
 // - Handoffs (cross-machine CS-02): while a run is `running`, `handoffRefusal(id)` answers a reason, so the primary
 //   refuses a new handoff to that satellite (R12/R13 ask it right before they send, after their own awaits).
 // - Record (CS-02): only a `ready` outcome is recorded (registry.recordSetup re-checks the switch and that the satellite
@@ -33,6 +33,11 @@ export interface SatelliteSetupRunsHost {
   readonly runner?: SatelliteSetupRunner;
   /** The bundle a run installs, for the progress row. */
   bundleVersion?(): string | null;
+  /**
+   * R-ship: why no run can start now (this build's bundle is missing or unreadable), one line; null: it can. Asked on
+   * every start after the runner check; a throw refuses too (fail closed).
+   */
+  preflight?(): string | null;
   now(): number;
   log?(line: string): void;
   /** Told after a run recorded a satellite as set up (R15: its `server:` row changes). */
@@ -74,6 +79,8 @@ export class SatelliteSetupRuns {
     if (this.inProgress(satelliteId)) throw new SatelliteRegistryError("conflict", `${satellite.name}'s setup is already running.`);
     const runner = this.host.runner;
     if (!runner) throw new SatelliteRegistryError("unavailable", NO_RUNNER);
+    const refused = this.preflight();
+    if (refused !== null) throw new SatelliteRegistryError("unavailable", peerCleanLine(refused, MESSAGE_MAX));
     // Recorded before the first await: a second start sees it (single flight).
     const run: SatelliteSetupRunView = { satelliteId, phase: "running", step: null, startedAt: this.host.now(), endedAt: null, bundle: this.bundleVersion() };
     this.runs.set(satelliteId, run);
@@ -105,6 +112,11 @@ export class SatelliteSetupRuns {
   /** Forgets a removed satellite's finished run. A running one stays (it ends `failed`: recordSetup refuses a gone satellite). */
   forget(satelliteId: string): void {
     if (!this.inProgress(satelliteId)) this.runs.delete(satelliteId);
+  }
+
+  private preflight(): string | null {
+    if (!this.host.preflight) return null;
+    try { return this.host.preflight(); } catch { return "This build's satellite bundle could not be checked."; }
   }
 
   private bundleVersion(): string | null {
