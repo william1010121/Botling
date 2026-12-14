@@ -14,11 +14,11 @@
 // by that primary (behind its switch, R04/R08) writes `satellite.json`. The satellite's own settings.json has no say;
 // the file's presence is the satellite's switch, and removing it (or `peer.token`) closes every peer link at the next
 // hello or request.
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "../../core/durable/atomic";
-import { PeerFolders } from "../../contract/peer";
+import { PeerFolder, PeerFolders } from "../../contract/peer";
 import { ServerId } from "../../protocol/ids";
 import { writeToken } from "../session/paths";
 
@@ -29,13 +29,31 @@ const CONFIG_MAX_BYTES = 1024 * 1024;
 /** `writeToken` writes 64 hex digits; a little room for a newline. */
 const TOKEN_MAX_BYTES = 256;
 
+/** A decimal `dev` or `ino` (bigint `stat`: an inode number may be above 2^53). */
+const StatNumber = z.string().regex(/^(?:0|[1-9][0-9]{0,19})$/);
+/** The identity of an allowed folder's root as setup checked it: its `dev` and `ino`. */
+export const FolderRoot = z.strictObject({ dev: StatNumber, ino: StatNumber });
+export type FolderRoot = z.infer<typeof FolderRoot>;
+/**
+ * One allowed folder as `satellite.json` holds it: what the primary is told (`PeerFolder`) and the root's identity
+ * (`root`, R17). `root` is optional so a `satellite.json` written before R17 still loads, but `peer.content.read`
+ * refuses a folder without it (fail closed); setup fills it with `folderRoot(path)` (R08). It is never sent: the
+ * welcome carries `PeerFolder` only.
+ */
+export const SatelliteFolder = z.strictObject({ ...PeerFolder.shape, root: FolderRoot.optional() });
+export type SatelliteFolder = z.infer<typeof SatelliteFolder>;
+
 /** The satellite's configuration, as setup writes it. */
 export const SatelliteConfig = z.strictObject({
   version: z.literal(1),
   /** The serverId of the one primary this satellite serves: a peer `hello`'s `deviceId` must equal it. */
   primary: ServerId,
   /** The allowed folders this satellite enforces (sent to the primary as `welcome.peer.folders`). */
-  folders: PeerFolders,
+  // `PeerFolders` (each id once, the list within `PEER_FOLDERS_BYTES`) holds for the list without `root`, which is
+  // what the welcome sends; `root` stays in satellite.json.
+  folders: z.array(SatelliteFolder).max(64)
+    .refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" })
+    .refine((folders) => PeerFolders.safeParse(folders.map(({ id, label, path }) => ({ id, label, path }))).success, { message: "the folder list (without root) is not a welcome's folder list" }),
 });
 export type SatelliteConfig = z.infer<typeof SatelliteConfig>;
 
@@ -156,6 +174,22 @@ export function setUpSatellite(dataDir: string, config: unknown): SatelliteConfi
   writeFileAtomic(satelliteConfigPath(dataDir), `${JSON.stringify(parsed.data, null, 2)}\n`, () => undefined);
   writeToken(peerTokenPath(dataDir));
   return parsed.data;
+}
+
+/**
+ * The root identity setup records for an allowed folder (`SatelliteFolder.root`): `path` must be its own real path
+ * (`realpathSync.native`) and a directory; null otherwise (setup refuses the folder). Read at setup, compared by
+ * `peer.content.read` with the root descriptor it opens (`fstat`), so a folder replaced later is refused.
+ */
+export function folderRoot(path: string): FolderRoot | null {
+  try {
+    // As bytes: a real path with a name that is not UTF-8 decodes to U+FFFD and could equal a different `path`.
+    if (!realpathSync.native(path, { encoding: "buffer" }).equals(Buffer.from(path, "utf8"))) return null;
+    const stat = lstatSync(path, { bigint: true });
+    return stat.isDirectory() ? { dev: String(stat.dev), ino: String(stat.ino) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The installed bundle's `version` (`<package version>+<sha256>`, written by the installer next to `server/`), or null. */

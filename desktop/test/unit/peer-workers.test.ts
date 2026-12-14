@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ContractError, type PeerStartResult } from "../../src/contract";
 import type { ClaudeWorkerHead } from "../../src/core/agent/claude-workers";
 import type { HeadConfig, HeadHandlers } from "../../src/core/agent/head";
-import type { SatelliteConfig } from "../../src/server/peer/config";
+import { folderRoot, type SatelliteConfig } from "../../src/server/peer/config";
 import { PEER_HANDLERS, PeerDispatcher, type PeerCommandOf } from "../../src/server/peer/dispatch";
 import { Satellite } from "../../src/server/peer/satellite";
 import { claudeSatelliteCores, SatelliteWorkers, SATELLITE_WORKER_TOOLS } from "../../src/server/peer/workers";
@@ -238,6 +238,17 @@ describe("R10: the allowed folder, checked where the worker starts (CS-02, L-001
     expect((await refusal(start(world))).message).toContain("own data");
     expect(world.heads).toHaveLength(0);
     expect(rowCount(world)).toBe(0);
+  });
+
+  it("the root setup recorded (R17 `root`): another folder's identity is refused, the folder's own is admitted", async () => {
+    const world = await setUp();
+    world.config = { version: 1, primary: PRIMARY, folders: [{ id: "work", label: "work", path: world.work, root: folderRoot(world.outside)! }] };
+    expect((await refusal(start(world))).message).toContain("setup recorded");
+    expect(world.heads).toHaveLength(0);
+    expect(rowCount(world)).toBe(0);
+    world.config = { version: 1, primary: PRIMARY, folders: [{ id: "work", label: "work", path: world.work, root: folderRoot(world.work)! }] };
+    expect((await start(world)).created).toBe(true);
+    expect(world.heads).toHaveLength(1);
   });
 
   it("a folder swapped for another while the start awaits its transaction is refused at the start; the key is forgotten", async () => {

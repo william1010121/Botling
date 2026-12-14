@@ -30,7 +30,7 @@
    "id": "m04-no-config",
    "file": "src/server/peer/workers.ts",
    "find": "if (!config) throw refuse(\"this satellite has no valid satellite.json; it starts no worker\");",
-   "replace": "if (!config) return { id, path: \"/\", dev: 0, ino: 0 };",
+   "replace": "if (!config) return { id, path: \"/\", dev: \"0\", ino: \"0\" };",
    "why": "no satellite.json refuses (fail closed)"
   },
   {
@@ -151,6 +151,13 @@
    "find": "attached.attachWorkers(workers);",
    "replace": "void attached; void workers;",
    "why": "R10 review: botlingd attaches the satellite's workers once server.db is open (else no worker command is offered)"
+  },
+  {
+   "id": "m23-recorded-root",
+   "file": "src/server/peer/workers.ts",
+   "find": "if (folder.root && (folder.root.dev !== dev || folder.root.ino !== ino)) throw refuse(",
+   "replace": "if (false) throw refuse(",
+   "why": "R10 review after R17: the folder is the one setup recorded (root dev:ino) when satellite.json has it"
   }
  ]
 }

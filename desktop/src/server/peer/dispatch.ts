@@ -20,6 +20,7 @@ import {
 import { commandScope } from "../../protocol/scopes";
 import { peerCleanLine } from "./clean-line";
 import type { SatelliteConfig } from "./config";
+import { contentReadHandler } from "./content";
 import { PEER_WORKER_HANDLERS } from "./workers";
 
 export { peerCleanLine } from "./clean-line";
@@ -48,10 +49,11 @@ export type PeerHandlerTable = { readonly [T in PeerCommandType]?: (host: PeerHo
 
 /**
  * The peer handlers, one entry per command type (R10, R11, R14, R17 each add theirs). A command without one is refused
- * as not offered. R10: `peer.worker.start`, `peer.worker.status` (workers.ts).
+ * as not offered. R10: `peer.worker.start`, `peer.worker.status` (workers.ts); R17: `peer.content.read` (content.ts).
  */
 export const PEER_HANDLERS: PeerHandlerTable = {
   ...PEER_WORKER_HANDLERS,
+  "peer.content.read": (host) => contentReadHandler(host),
 };
 
 /** The answer each command's handler must give; a handler answer that does not match is not sent (`internal`). */
