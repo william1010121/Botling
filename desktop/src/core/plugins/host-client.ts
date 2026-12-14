@@ -101,8 +101,6 @@ export class PluginHostClient {
    * last `update`, so what it runs is decided again (it may call `update`, which then starts the host itself).
    */
   beforeRestart: (() => void) | null = null;
-  /** A one-shot report host rechecks its closed profile when the new child asks to load. */
-  beforeLoad: (() => void) | null = null;
 
   private specs: HostSpec[] = [];
   /** The plugins the host's last load ran (not the ones that failed). */
@@ -510,8 +508,6 @@ export class PluginHostClient {
     if (attempt === 1) this.loadExhausted = false;
     let result: unknown;
     const asked = this.specs;
-    try { this.beforeLoad?.(); }
-    catch { this.update([]); return; }
     const load = ++this.loads;
     const loadStarted = Date.now();
     try {

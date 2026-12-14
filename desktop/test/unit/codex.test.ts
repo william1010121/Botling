@@ -83,13 +83,13 @@ describe("Codex head: one coordinator thread", () => {
   });
 
   it("gives the app-server the plugins' skill folders before the first thread, and starts it whatever the answer", () => {
-    const session = new CodexSession(config({ skillRoots: ["/data/plugin-guides/botling.report/skills"] }));
+    const session = new CodexSession(config({ skillRoots: ["/data/plugin-guides/botling.note/skills"] }));
     session.start();
     session.send("hi");
     const [init] = recordings.helloAndApproval!;
     const first = new Out(session.receive(init!));
     expect(first.methods).toEqual(["initialized", "skills/extraRoots/set"]);
-    expect(first.params("skills/extraRoots/set")).toEqual({ extraRoots: ["/data/plugin-guides/botling.report/skills"] });
+    expect(first.params("skills/extraRoots/set")).toEqual({ extraRoots: ["/data/plugin-guides/botling.note/skills"] });
     const id = first.writes.find((w) => w.method === "skills/extraRoots/set").id;
     expect(new Out(session.receive(JSON.stringify({ id, result: {} }))).methods).toEqual(["thread/start"]);
     // An older Codex that does not know the method: the thread still starts (without the skills).

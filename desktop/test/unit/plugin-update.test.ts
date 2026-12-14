@@ -168,7 +168,7 @@ describe("former shipped names from the official catalog", () => {
 
   it.each([
     { name: "botling.dev" },
-    { name: "botling.report", override: "https://raw.githubusercontent.com/other/botling-plugins/main/index.json" },
+    { name: "botling.usage", override: "https://raw.githubusercontent.com/other/botling-plugins/main/index.json" },
   ])("refuses an unapproved name or source (%o)", async options => {
     const t = setup(SAME, SAME, options);
     // The alternate catalog can serve exactly the same valid package.
@@ -193,7 +193,7 @@ describe("former shipped names from the official catalog", () => {
   });
 
   it("keeps a shipped copy even when the catalog version is newer", async () => {
-    const name = "botling.report";
+    const name = "botling.usage";
     const t = setup(SAME, SAME, { name, builtIn: true });
     await t.offer();
     await t.store.install(name, { direct: true });
@@ -213,7 +213,7 @@ describe("former shipped names from the official catalog", () => {
   });
 
   it("preserves an edited external release when Update is pressed", async () => {
-    const name = "botling.report";
+    const name = "botling.usage";
     const t = setup(SAME, SAME, { name });
     await t.installV1();
     appendFileSync(join(t.library, "dist/web.js"), "// local edit");
@@ -225,7 +225,7 @@ describe("former shipped names from the official catalog", () => {
   });
 
   it.each(["disabled", "development", "staging"])("rechecks %s changes while approval is pending", async change => {
-    const name = "botling.report";
+    const name = "botling.usage";
     const t = setup(SAME, SAME, { name });
     await t.store.refresh();
     await t.store.install(name);

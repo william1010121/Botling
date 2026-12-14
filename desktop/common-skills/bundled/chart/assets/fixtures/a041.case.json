@@ -6,7 +6,7 @@
     "marks": 25
   },
   "texts": [],
-  "source": "desktop/builtin-plugins/botling.report/skills/report/kit/plotly-examples/scatter.json",
+  "source": "plotly-examples/scatter.json of the former report kit (removed 2026-12-15)",
   "note": "原生 kit JSON，原樣雙路 replay",
   "routes": [
     "report",

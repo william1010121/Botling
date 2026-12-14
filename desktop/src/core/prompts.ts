@@ -25,7 +25,7 @@ export type { AppLanguage, BotPrompts, CommandTool, HeadsSettings, MaintainerFac
 export {
   AGY_BREVITY_RULE, ARTIFACT_PAGE, CHOICES_NOT_MEMORY_RULE, CLAUDE_WORKERS_RULE, CODEX_MAIN_NO_FILES_LINE, FILE_LINK_RULE,
   HAND_WRITTEN_PAGE, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, NATIVE_SUBAGENT_LINE, ON_REQUEST_SUBAGENT_LINE, ON_REQUEST_WORKERS_RULE,
-  QUESTION_GROUP_RULE, RELAY_PREFIX, REMOVE_BOT_RULE, RESTATE_RULE, RESULT_PAGE_SENTENCE,
+  QUESTION_GROUP_RULE, RELAY_PREFIX, REMOVE_BOT_RULE, RESTATE_RULE,
   SITE_TOOLS_RULE, SUB_BOT_RELAY_PREFIX, WHITEBOARD_PICTURE_LINE, claudeWorkersRule, codexLocalReportRule, fillSection,
   headsRule, instructionsFileLine, languageRule, localPage, noteRule, onRequestWorkersRule,
   pluginSubBotLine, profilePaths, reportOnlyRule, resultsRule, routinesRule, shellQuote,

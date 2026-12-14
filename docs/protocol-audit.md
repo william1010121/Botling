@@ -82,13 +82,13 @@ front end needs it), **delete candidate**, **needs a test first** (behavior exis
 |---|---:|---|---:|---|---|
 | `protocol/` | 1,343 (15 files) | 64 (everything: `fe-link` 8, `main-v3` 8, `server/*` ~40, `core/plugins` 2, `renderer/shell` 1) | 85 | yes / yes / yes | **keep** (the wire contract; `scopes.ts` see row P-3) |
 | `fe-link/` | 2,124 (11) | 7 (`main-v3` 5, `renderer/shell` 1, `server/admin-client.ts` 1) | 28 | yes (the window's link) / yes / a browser client would reuse it (`sha256.ts`, `storage.ts` are written "so the phone page can use them") | **keep** |
-| `server/slots/` | 864 (8) | 9 (`intents` 4, `session`, `replica`, `plugin-admin`, `report-approval`, `botlingd-config`) | 17 | yes (receipt per command) / yes / yes | **keep** |
+| `server/slots/` | 864 (8) | 8 (`intents` 4, `session`, `replica`, `plugin-admin`, `botlingd-config`; `report-approval` was removed with the report plugin on 2026-12-15) | 17 | yes (receipt per command) / yes / yes | **keep** |
 | `server/log/` | 1,339 (7) | 14 (`botlingd*` 3, `effects` 2, `intents` 3, `session` 2, `restore`, `store`, `content`, `replica`) | 29 | yes / yes / yes | **keep** (the chat truth, see card A2) |
 | `server/effects/` | 1,243 (10) | 8 (`botlingd-engine`, `botlingd-start`, `intents` 5, `session`) | 15 | yes (turn outbox, crash recovery) / yes / yes | **keep** |
 | `server/live/` | 602 (6) | 14 (`fe-link` 2, `botlingd*` 4, `effects` 3, `session` 3, `exports`, `intents`) | 11 | yes (streamed reply) / yes / yes | **keep**; `receiver.ts` (57) is the pure client-side rule set used by `fe-link/link.ts` and by tests |
 | `server/session/` | 1,008 (9) | 6 (`botlingd*` 4, `main.ts`, `service/`) | 8 | yes / yes (one `Session` per connection) / **no**: a browser needs a different transport (HTTP/WebSocket) | **keep**; `live-gate.ts` (170) caps live frames at 10/s per connection: useful on a slow link |
 | `server/intents/` | 913 (7) | 7 (`botlingd*` 3, `plugin-admin`, `session` 3) | 16 | yes / yes / yes | **keep**; the 60 legacy rows are the debt (§6) |
-| `server/replica/` | 1,036 (4) | 10 (`botlingd*` 4, `content`, `intents`, `slots`, `plugin-admin`, `plugin-capability`, `report-approval`) | 16 | yes (only for `plugin:` and `audit:` rows of the *own* server table) / yes / yes | **keep**, but name is stale (§4, row P-5): no replication left |
+| `server/replica/` | 1,036 (4) | 9 (`botlingd*` 4, `content`, `intents`, `slots`, `plugin-admin`, `plugin-capability`; `report-approval` removed 2026-12-15) | 16 | yes (only for `plugin:` and `audit:` rows of the *own* server table) / yes / yes | **keep**, but name is stale (§4, row P-5): no replication left |
 
 ### Concept by concept
 

@@ -29,11 +29,6 @@ const TRACES = new Set([
 ]);
 const HORIZONTAL_CATEGORY_TRACES = new Set(["bar", "box", "violin", "histogram", "funnel", "waterfall"]);
 
-/** Figure errors leave Chromium usable. A rejected renderer promise means the host failed. */
-export type PlotlyRenderResult = string | { figureError: string };
-
-export const MAX_FIGURE_BYTES = 2 * 1024 * 1024;
-
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

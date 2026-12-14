@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Worker, WorkerOptions } from "node:worker_threads";
 import { afterEach, expect, it, vi } from "vitest";
@@ -33,9 +33,7 @@ afterEach(async () => {
 
 function fakeRenderer() {
   fixtureDir = tempDir("chat-diagram-worker");
-  const report = join(fixtureDir, "botling.report");
-  mkdirSync(report);
-  writeFileSync(join(report, "build-report.cjs"), `
+  writeFileSync(join(fixtureDir, "chat-diagram.cjs"), `
     const { parentPort, workerData } = require("node:worker_threads");
     if (workerData === "hold") parentPort.on("message", () => {});
     else parentPort.postMessage(workerData === "valid" ? ${JSON.stringify(picture)} : { invalid: true });
@@ -128,7 +126,7 @@ it("caps concurrent workers at two and terminates pending workers at five second
 
 it("the shipped worker explicitly posts null on a render failure", async () => {
   const { Worker } = await import("node:worker_threads");
-  const worker = new Worker(join(desktop, "out/builtin-plugins/botling.report/build-report.cjs"), { workerData: "{}" });
+  const worker = new Worker(join(desktop, "out/chat-visual/chat-diagram.cjs"), { workerData: "{}" });
   const received = await new Promise<unknown>((resolve, reject) => {
     worker.once("message", resolve);
     worker.once("error", reject);

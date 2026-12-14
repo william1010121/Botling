@@ -232,13 +232,13 @@ describe("M6 Codex execution worker", () => {
   });
 
   it("B4 (L-023 & M19): v2.worker.exec.slot filters reply.output by engines and requires and uses neutral <artifacts folder>", () => {
-    const universalReport: SlotEntry & { plugin: string } = {
-      plugin: "botling.report",
-      id: "botling.report.page",
+    const universalPage: SlotEntry & { plugin: string } = {
+      plugin: "acme.pages",
+      id: "acme.pages.page",
       slot: "reply.output",
       roles: ["manager", "bot"],
-      line: "Build reports with {{command}} spec.json {{artifacts:out.html}} via {{docs}}.",
-      tool: { command: "build-report", docs: "/guides/report.md" },
+      line: "Build pages with {{command}} page.json {{artifacts:out.html}} via {{docs}}.",
+      tool: { command: "make-page", docs: "/guides/pages.md" },
     };
     const claudeOnlySlot: SlotEntry & { plugin: string } = {
       plugin: "test.claude",
@@ -256,15 +256,15 @@ describe("M6 Codex execution worker", () => {
       requires: ["components"],
       line: "COMPONENTS_ONLY_REPLY_SLOT",
     };
-    const slots = withPluginSlots([universalReport, claudeOnlySlot, componentsOnlySlot]);
+    const slots = withPluginSlots([universalPage, claudeOnlySlot, componentsOnlySlot]);
 
     const codexA = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/a", slots }));
     const codexB = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/b", slots }));
     const agyA = composeAgyWorker(workerCtx({ engine: "agy", folder: "/proj/a", slots }));
 
     // Universal slot appears in both with neutral <artifacts folder>, preserving T0 static prefix.
-    expect(codexA.text).toContain("Build reports with build-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
-    expect(agyA.text).toContain("Build reports with build-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
+    expect(codexA.text).toContain("Build pages with make-page page.json '<artifacts folder>/out.html' via '/guides/pages.md'.");
+    expect(agyA.text).toContain("Build pages with make-page page.json '<artifacts folder>/out.html' via '/guides/pages.md'.");
     expect(beforeBotSection(codexA.text)).toBe(beforeBotSection(codexB.text));
     expect(beforeBotSection(codexA.text)).not.toContain("/proj/a");
     expect(codexA.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);

@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
-import { desktop } from "../../../test/helpers";
+import { desktop } from "../helpers";
 
 type MathApi = { typesetHtml(html: string): string; mathCss(body: string): string };
 
-/** The math module as the plugin build bundles it (build.json cssAsText + base64 woff2), loaded from a temp CommonJS file. */
+/** The math module as build.mjs bundles the chat diagram worker (cssAsText + base64 woff2), loaded from a temp CommonJS file. */
 async function loadMath(): Promise<MathApi> {
-  const temp = mkdtempSync(join(tmpdir(), "report-math-"));
+  const temp = mkdtempSync(join(tmpdir(), "chat-visual-math-"));
   try {
     const outfile = join(temp, "math.cjs");
-    const source = join(desktop, "builtin-plugins/botling.report/src/lib/math.ts");
+    const source = join(desktop, "src/chat-visual/lib/math.ts");
     await build({
       stdin: { contents: `export { typesetHtml, mathCss } from ${JSON.stringify(source)};`, resolveDir: temp, loader: "ts" },
       outfile, bundle: true, platform: "node", format: "cjs", logLevel: "silent",
@@ -26,7 +26,7 @@ async function loadMath(): Promise<MathApi> {
   }
 }
 
-describe("botling.report: LaTeX math in a built page", () => {
+describe("chat-visual math: LaTeX typeset as KaTeX HTML with embedded fonts", () => {
   let api: MathApi;
   beforeAll(async () => { api = await loadMath(); });
 

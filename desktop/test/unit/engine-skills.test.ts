@@ -8,54 +8,54 @@ import { tempDir } from "../helpers";
 import { claudePluginName, claudeSkillFolders, placedSkillRoot } from "../../src/core/plugins/engine-skills";
 import { writeAgySkills } from "../../src/core/agent/agy-acp-skills";
 
-const DOCS = "skills/report/guide.md";
-const report = (root: string, text: string) => {
-  const folder = join(root, "botling.report");
-  mkdirSync(join(folder, "skills", "report"), { recursive: true });
-  writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "botling.report", version: "1.0.0", ccb: { contributes: { skills: "skills", agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs: DOCS }] } } }));
-  writeFileSync(join(folder, "build-report.cjs"), "");
-  writeFileSync(join(folder, "skills", "report", "SKILL.md"), `---\nname: report\ndescription: ${text}\n---\n`);
+const DOCS = "skills/pages/guide.md";
+const pagesPlugin = (root: string, text: string) => {
+  const folder = join(root, "acme.pages");
+  mkdirSync(join(folder, "skills", "pages"), { recursive: true });
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "acme.pages", version: "1.0.0", ccb: { contributes: { skills: "skills", agentCommands: [{ id: "acme.pages.make", script: "make-page.cjs", flag: "--make-page", docs: DOCS }] } } }));
+  writeFileSync(join(folder, "make-page.cjs"), "");
+  writeFileSync(join(folder, "skills", "pages", "SKILL.md"), `---\nname: pages\ndescription: ${text}\n---\n`);
   writeFileSync(join(folder, DOCS), text);
   return folder;
 };
 
 describe("placedSkillRoot", () => {
   it("names the skill folder through the guide link, which follows an override and comes back", () => {
-    const shipped = report(tempDir("skills-shipped"), "shipped"), overrides = tempDir("skills-overrides"), guides = join(tempDir("skills-data"), "plugin-guides");
-    const command = { plugin: "botling.report", folder: shipped, flag: "--build-report" };
+    const shipped = pagesPlugin(tempDir("skills-shipped"), "shipped"), overrides = tempDir("skills-overrides"), guides = join(tempDir("skills-data"), "plugin-guides");
+    const command = { plugin: "acme.pages", folder: shipped, flag: "--make-page" };
     const placed = placedSkillRoot(join(shipped, "skills"), command, guides);
-    expect(placed).toBe(join(guides, "botling.report", "skills"));
-    expect(readFileSync(join(placed, "report", "SKILL.md"), "utf8")).toContain("shipped");
+    expect(placed).toBe(join(guides, "acme.pages", "skills"));
+    expect(readFileSync(join(placed, "pages", "SKILL.md"), "utf8")).toContain("shipped");
     // A rebuilt override: the same path, its files.
-    const target = report(overrides, "rebuilt");
+    const target = pagesPlugin(overrides, "rebuilt");
     expect(placedSkillRoot(join(shipped, "skills"), command, guides, target)).toBe(placed);
-    expect(readFileSync(join(placed, "report", "SKILL.md"), "utf8")).toContain("rebuilt");
-    expect(readFileSync(join(guides, "botling.report", DOCS), "utf8")).toBe("rebuilt");
+    expect(readFileSync(join(placed, "pages", "SKILL.md"), "utf8")).toContain("rebuilt");
+    expect(readFileSync(join(guides, "acme.pages", DOCS), "utf8")).toBe("rebuilt");
   });
 
   it("leaves a folder as it is without a command, or outside the command's plugin", () => {
     const guides = join(tempDir("skills-data-2"), "plugin-guides");
     expect(placedSkillRoot("/lib/other/skills", undefined, guides)).toBe("/lib/other/skills");
-    expect(placedSkillRoot("/lib/other/skills", { plugin: "botling.report", folder: "/lib/botling.report", flag: "--build-report" }, guides)).toBe("/lib/other/skills");
+    expect(placedSkillRoot("/lib/other/skills", { plugin: "acme.pages", folder: "/lib/acme.pages", flag: "--make-page" }, guides)).toBe("/lib/other/skills");
     expect(existsSync(guides)).toBe(false);
   });
 });
 
 describe("claudeSkillFolders", () => {
   it("makes a Claude plugin folder whose skills link to the plugin's own, and keeps it as it is next time", () => {
-    const shipped = report(tempDir("skills-claude"), "shipped"), base = join(tempDir("skills-claude-data"), "plugin-skills", "claude");
-    const [folder, ...rest] = claudeSkillFolders([{ plugin: "botling.report", root: join(shipped, "skills") }], base);
+    const shipped = pagesPlugin(tempDir("skills-claude"), "shipped"), base = join(tempDir("skills-claude-data"), "plugin-skills", "claude");
+    const [folder, ...rest] = claudeSkillFolders([{ plugin: "acme.pages", root: join(shipped, "skills") }], base);
     expect(rest).toEqual([]);
-    expect(folder).toBe(join(base, "botling.report"));
-    expect(JSON.parse(readFileSync(join(folder!, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "botling-report" });
+    expect(folder).toBe(join(base, "acme.pages"));
+    expect(JSON.parse(readFileSync(join(folder!, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "acme-pages" });
     expect(readlinkSync(join(folder!, "skills"))).toBe(join(shipped, "skills"));
-    expect(readFileSync(join(folder!, "skills", "report", "SKILL.md"), "utf8")).toContain("shipped");
+    expect(readFileSync(join(folder!, "skills", "pages", "SKILL.md"), "utf8")).toContain("shipped");
     const written = statSync(join(folder!, ".claude-plugin", "plugin.json")).mtimeMs;
-    expect(claudeSkillFolders([{ plugin: "botling.report", root: join(shipped, "skills") }], base)).toEqual([folder]);
+    expect(claudeSkillFolders([{ plugin: "acme.pages", root: join(shipped, "skills") }], base)).toEqual([folder]);
     expect(statSync(join(folder!, ".claude-plugin", "plugin.json")).mtimeMs).toBe(written);
     // Another root: the link is pointed there.
-    const other = report(tempDir("skills-claude-2"), "other");
-    claudeSkillFolders([{ plugin: "botling.report", root: join(other, "skills") }], base);
+    const other = pagesPlugin(tempDir("skills-claude-2"), "other");
+    claudeSkillFolders([{ plugin: "acme.pages", root: join(other, "skills") }], base);
     expect(readlinkSync(join(folder!, "skills"))).toBe(join(other, "skills"));
   });
 
@@ -66,7 +66,7 @@ describe("claudeSkillFolders", () => {
     // Something that is not a link where `skills` goes: left out.
     mkdirSync(join(base, "c", "skills"), { recursive: true });
     expect(claudeSkillFolders([{ plugin: "c", root: "/x/three" }], base)).toEqual([]);
-    expect(claudePluginName("Botling.Report")).toBe("botling-report");
+    expect(claudePluginName("Acme.Pages")).toBe("acme-pages");
   });
 });
 
@@ -77,7 +77,7 @@ describe("writeAgySkills", () => {
     const legacy = join(home, "config", "skills.json");
     writeFileSync(legacy, "{\"entries\":[]}\n");
 
-    const shipped = report(tempDir("agy-skills-shipped"), "shipped");
+    const shipped = pagesPlugin(tempDir("agy-skills-shipped"), "shipped");
     const externalSkill = join(tempDir("agy-skills-ext"), "ego-browser");
     mkdirSync(join(externalSkill, "references"), { recursive: true });
     mkdirSync(join(externalSkill, "scripts"), { recursive: true });
@@ -94,15 +94,15 @@ describe("writeAgySkills", () => {
 
     const skillsDir = join(home, "config", "skills");
     expect(existsSync(legacy)).toBe(false);
-    expect(readFileSync(join(skillsDir, "report", "SKILL.md"), "utf8")).toContain("shipped");
-    expect(readFileSync(join(skillsDir, "report", "guide.md"), "utf8")).toBe("shipped");
+    expect(readFileSync(join(skillsDir, "pages", "SKILL.md"), "utf8")).toContain("shipped");
+    expect(readFileSync(join(skillsDir, "pages", "guide.md"), "utf8")).toBe("shipped");
     expect(readFileSync(join(skillsDir, "ego-browser", "SKILL.md"), "utf8")).toContain("ego-browser");
     expect(readFileSync(join(skillsDir, "ego-browser", "references", "guide.md"), "utf8")).toBe("guide");
     expect(readFileSync(join(skillsDir, "ego-browser", "scripts", "run.sh"), "utf8")).toContain("echo ok");
 
     // ACP 1.4.3 make_safe_view_file checks realpath containment inside <GEMINI_HOME>/config/skills; symlinks escaping home would fail.
     const realRoot = realpathSync.native(skillsDir);
-    for (const rel of ["report", "ego-browser", join("ego-browser", "SKILL.md"), join("ego-browser", "references", "guide.md")]) {
+    for (const rel of ["pages", "ego-browser", join("ego-browser", "SKILL.md"), join("ego-browser", "references", "guide.md")]) {
       const target = join(skillsDir, rel);
       expect(lstatSync(target).isSymbolicLink()).toBe(false);
       expect(realpathSync.native(target).startsWith(realRoot + sep)).toBe(true);
@@ -115,7 +115,7 @@ describe("writeAgySkills", () => {
 
     // Re-running with a smaller root set drops removed skills rather than leaving stale copies behind.
     writeAgySkills(home, [join(shipped, "skills")]);
-    expect(existsSync(join(skillsDir, "report", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(skillsDir, "pages", "SKILL.md"))).toBe(true);
     expect(existsSync(join(skillsDir, "ego-browser"))).toBe(false);
 
     // Clearing all roots removes <home>/config/skills completely.

@@ -7,13 +7,13 @@ import { createHash } from "node:crypto";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
-import { REPORT_SLOT } from "../report-section";
+import { COMMAND_SLOT } from "../command-slot";
 import { pick as pickFrom, seeded } from "./prng";
 
 export const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 const FOLDER = "/p/repo";
 const TREE = "/w/repo-fix";
-const TOOL = { command: "'/Apps/Botling 3' --build-report", docs: "/x/guide.md" };
+const TOOL = { command: "'/Apps/Botling 3' --acme-pages", docs: "/x/guide.md" };
 const ENGINES: Engine[] = ["claude", "codex", "agy"];
 
 type Role = "main" | "manager" | "bot";
@@ -39,7 +39,7 @@ const HEADS: (HeadsSettings | null)[] = [
 
 type PluginEntry = SlotEntry & { plugin: string };
 const ALL_ROLES = ["main", "manager", "bot"] as const;
-const REPORT_NO_TOOL: PluginEntry = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles };
+const REPORT_NO_TOOL: PluginEntry = { plugin: "acme.pages", id: COMMAND_SLOT.id, slot: COMMAND_SLOT.slot, line: COMMAND_SLOT.line, roles: COMMAND_SLOT.roles };
 const REPORT: PluginEntry = { ...REPORT_NO_TOOL, tool: TOOL };
 const PIN: PluginEntry = { plugin: "botling.pin-area", id: "botling.pin-area.cards", slot: "actions.tags", line: "Pin cards: <pin>JSON</pin> at the end of a reply; load the pin-area skill (botling.pin-area) for the format.", roles: ALL_ROLES };
 const SHOW_ALL: PluginEntry = { plugin: "acme", id: "acme.show", slot: "actions.tags", line: "Acme: <acme>JSON</acme> after the show line.", roles: ALL_ROLES };
@@ -57,7 +57,7 @@ const SECTION_SETS: { name: string; sections: readonly SlotEntry[] }[] = [
   { name: "report", sections: withPluginSlots([REPORT]) },
   { name: "report+pin", sections: withPluginSlots([REPORT, PIN]) },
   { name: "odd", sections: withPluginSlots([SHOW_ALL, RESULTS_PLAIN, RESULTS_TOOL, PIN, STATE_EXTRA, ...FILTERED]) },
-  // The report entry without a resolved command: its line is not told (no `tool`), the results rule keeps its page sentences.
+  // The command entry without a resolved command: its line is not told (no `tool`).
   { name: "report-no-tool", sections: withPluginSlots([REPORT_NO_TOOL]) },
 ];
 

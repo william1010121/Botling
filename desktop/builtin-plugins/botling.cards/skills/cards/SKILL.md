@@ -5,7 +5,7 @@ description: "Show custom chat cards, interactive components, or live Board dash
 
 # Custom chat cards, interactive components & Board dashboards
 
-Use `<show>`, `<component>`, or `<suggest-component>` ONLY when the user explicitly asks for a custom chat card, an interactive component, or a live Board dashboard — never on your own for ordinary text replies. For a multi-section report page, load the report skill (`botling.report`) instead (also only when asked or agreed).
+Use `<show>`, `<component>`, or `<suggest-component>` ONLY when the user explicitly asks for a custom chat card, an interactive component, or a live Board dashboard — never on your own for ordinary text replies. A multi-section result page is a hand-written single HTML file under the results rule instead (also only when asked or agreed).
 
 1. **List available components first.** Call `app_component_usage` with `{"name": "*"}` (or omit `name` on Claude) to get a 1-line summary of your own components (`own`) and shared library components (`shared`), each marked `(command)` or `(JSON)`. Do not guess component names from memory.
 2. **Inspect full usage before showing.** Before filling JSON or passing options, call `app_component_usage` with `{"name": "<component>"}` to read its complete `about.md` (data format, optional fields, `Command:`, `Refresh:`, `Sizes:`, `Icon:`, and examples).

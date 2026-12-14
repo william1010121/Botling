@@ -84,13 +84,6 @@
     "skipped": []
   },
   {
-    "name": "botling.report",
-    "builtIn": true,
-    "enabled": true,
-    "folder": "<builtins>/botling.report",
-    "skipped": []
-  },
-  {
     "name": "botling.routines",
     "builtIn": true,
     "enabled": true,

@@ -1,5 +1,5 @@
 // The routing rules approved 2026-11-04 reach every engine: discuss in chat when asked, restate a doubtful question
-// first, text still being discussed stays short in chat (every page is a ReportSpec v2 report), a page
+// first, text still being discussed stays short in chat, a page
 // opens by answering the question, and a worker's follow-ups go to that same worker with the user's own words.
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../../src/core/agent/agy-capabilities", async (original) => ({ ...await original<any>(), agyWorkerRuntimeEnabled: () => true }));
@@ -9,10 +9,10 @@ const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder
 const ENGINES = ["claude", "codex", "agy"] as const;
 
 describe("routing rules", () => {
-  it("keeps text under discussion short in chat and routes report pages through the report skill and build command with no .md file", () => {
+  it("keeps text under discussion short in chat and a result page answers first, with no report plugin and no .md file", () => {
     const rule = reportOnlyRule("/tmp/p/.bot/artifacts");
     expect(rule).toContain("stays short in chat.");
-    expect(rule).toContain("is one report built with the report skill and build command (free-form HTML inside Botling's shell)");
+    expect(rule).not.toContain("report skill");
     expect(rule).not.toContain("ReportSpec");
     expect(rule).toContain('opens with one sentence that answers the user\'s question ("You asked X; the answer is Y"); if it cannot, do not publish it');
     expect(rule).not.toContain("<english-file-name>.md");

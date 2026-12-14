@@ -2,12 +2,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { renderChatDiagram, renderChatDiagramRequest } from "../../builtin-plugins/botling.report/src/chat-diagram";
-import { renderDiagram } from "../../builtin-plugins/botling.report/src/diagram";
+import { renderChatDiagram, renderChatDiagramRequest } from "../../src/chat-visual/chat-diagram";
+import { renderDiagram } from "../../src/chat-visual/diagram";
 import { MAX_DIAGRAM_BYTES, MAX_DIAGRAM_SVG_BYTES } from "../../src/contract/chat-diagram";
 
 const { handwriting } = vi.hoisted(() => ({ handwriting: vi.fn<(svg: string) => string>(() => "") }));
-vi.mock("../../builtin-plugins/botling.report/src/lib/handwriting", () => ({ handwritingCss: handwriting }));
+vi.mock("../../src/chat-visual/lib/handwriting", () => ({ handwritingCss: handwriting }));
 afterEach(() => { handwriting.mockReset().mockReturnValue(""); });
 
 const nodes = [{ id: "a", label: "A", at: [0, 0] }, { id: "b", label: "B", at: [1, 0] }];
@@ -21,8 +21,8 @@ it("refuses an oversized source even when its diagram is valid", () => {
 
 it("refuses a schema-valid grid whose SVG drawing area exceeds the pixel cap", () => {
   const large = { ...small, gridGap: [140, 140], nodes: [nodes[0], { ...nodes[1], at: [24, 24] }] };
-  const report = renderDiagram(large);
-  const dimensions = /viewBox="0 0 (\d+) (\d+)"/.exec(report.svg);
+  const drawn = renderDiagram(large);
+  const dimensions = /viewBox="0 0 (\d+) (\d+)"/.exec(drawn.svg);
   expect(Number(dimensions?.[1]) * Number(dimensions?.[2])).toBeGreaterThan(16_000_000);
   expect(() => renderChatDiagram(JSON.stringify(large))).toThrow("dimensions exceed");
 });
@@ -41,11 +41,11 @@ it("refuses an oversized SVG after attaching generated styles", () => {
   expect(() => renderChatDiagram(source)).toThrow("output exceeds");
 });
 
-it("renders the stored Mermaid fence through the report worker with embedded offline lettering", async () => {
+it("renders the stored Mermaid fence through the chat diagram worker with embedded offline lettering", async () => {
   const fixture = readFileSync(join(__dirname, "../../../Web/test/fixtures/eeg-flowchart.md"), "utf8");
   const source = fixture.trimEnd().split("\n").slice(1, -1).join("\n");
-  const { handwritingCss } = await vi.importActual<typeof import("../../builtin-plugins/botling.report/src/lib/handwriting")>(
-    "../../builtin-plugins/botling.report/src/lib/handwriting",
+  const { handwritingCss } = await vi.importActual<typeof import("../../src/chat-visual/lib/handwriting")>(
+    "../../src/chat-visual/lib/handwriting",
   );
   handwriting.mockImplementationOnce(handwritingCss);
   const { svg } = await renderChatDiagramRequest(source);

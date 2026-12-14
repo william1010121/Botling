@@ -34,7 +34,7 @@ function fixture() {
   mkdirSync(join(repo, "Web/kit/generated"), { recursive: true });
   mkdirSync(join(repo, "desktop/assets/avatars-static"), { recursive: true });
   // rendererStamp() reads these folders and throws on a missing one (watcher: no build, and no retry), as the real tree has them (5e5d43c76, 7ca0259b3).
-  for (const dir of ["desktop/builtin-plugins/botling.report/src/lib", "desktop/builtin-plugins/botling.report/assets", "desktop/builtin-plugins/botling.cards/history"]) mkdirSync(join(repo, dir), { recursive: true });
+  for (const dir of ["desktop/assets/chat-visual", "desktop/builtin-plugins/botling.cards/history"]) mkdirSync(join(repo, dir), { recursive: true });
   symlinkSync(resolve("node_modules"), join(root, "node_modules"), "dir");
   return { repo, root, outdir, put, read: (file: string) => readFileSync(join(outdir, file), "utf8") };
 }

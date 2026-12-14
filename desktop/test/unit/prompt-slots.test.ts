@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { SLOT_CAPS } from "../../src/core/prompt-arch/schema";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type SlotEntry } from "../../src/core/prompts";
 import { oneLine } from "../../src/core/plugins/contributions";
-import { REPORT_SLOT } from "../report-section";
+import { COMMAND_SLOT } from "../command-slot";
 
 type Role = "main" | "manager" | "bot";
 type Engine = "claude" | "codex" | "agy";
@@ -152,9 +152,9 @@ describe("which lines a text is told", () => {
   });
 });
 
-describe("flags.reportCommand: the report line is emitted in <reply> only when resolved and eligible", () => {
-  const report = (extra: Partial<Entry> = {}): Entry => ({ plugin: "botling.report", id: REPORT_SLOT.id, slot: "reply.output", line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: REPORT_TOOL, ...extra });
-  const REPORT_MARK = "A report page is written as free-form HTML in Botling's shell";
+describe("a plugin command line is emitted in <reply> only when resolved and eligible", () => {
+  const report = (extra: Partial<Entry> = {}): Entry => ({ plugin: "acme.pages", id: COMMAND_SLOT.id, slot: "reply.output", line: COMMAND_SLOT.line, roles: COMMAND_SLOT.roles, tool: REPORT_TOOL, ...extra });
+  const REPORT_MARK = "An Acme page is drawn with the pages skill (acme.pages)";
 
   it("with a resolved report command the report slot line appears in <reply> for every role and engine", () => {
     for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["main", "manager", "bot"] as const) {
@@ -171,7 +171,7 @@ describe("flags.reportCommand: the report line is emitted in <reply> only when r
   it("a report line that is left out (over its cap, past the slot's total, on another engine, needing components on Antigravity) is not emitted", () => {
     const filler = (id: string, length: number) => entry(id, "reply.output", { plugin: "aaa", id: `aaa.${id}`, line: `F${"x".repeat(length - 1)}` });
     const left: [string, Entry[], Engine][] = [
-      ["over the entry cap", [report({ line: `R${"x".repeat(REPORT_SLOT.line.length + 400)}` })], "claude"],
+      ["over the entry cap", [report({ line: `R${"x".repeat(COMMAND_SLOT.line.length + 400)}` })], "claude"],
       ["past the slot's total", [filler("one", 400), filler("two", 400), report()], "claude"],
       ["another engine", [report({ engines: ["codex"] })], "claude"],
       ["needs components on Antigravity", [report({ requires: ["components"] })], "agy"],

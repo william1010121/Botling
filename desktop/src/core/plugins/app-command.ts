@@ -1,6 +1,6 @@
-// The app handles flags declared by shipped plugins before the registry starts. A pushed copy can
-// replace that same command and guide only after the registry's built-in override checks pass.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+// Agent commands declared by shipped plugins: the folder and guide of the shipped command, or of a pushed copy that
+// replaces that same command only after the registry's built-in override checks pass. The library cannot supply flags.
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { insidePlugin } from "./contributions";
 import type { PushedCopies } from "./overrides";
@@ -31,36 +31,12 @@ function regularPluginFile(folder: string, file: string): boolean {
   } catch { return false; }
 }
 
-/**
- * Whether the plugin folder `folder` declares agent command `id` under `flag` and holds its script as a regular file. Fails closed
- * (an unreadable or odd package.json, a script outside the folder or missing: false). Pass a verified copy, not the library folder.
- */
-export function shipsCommand(folder: string, id: string, flag: string): boolean {
-  try {
-    const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { ccb?: { contributes?: { agentCommands?: unknown } } };
-    const commands = manifest.ccb?.contributes?.agentCommands;
-    return Array.isArray(commands) && commands.some((command: { id?: unknown; flag?: unknown; script?: unknown } | null) =>
-      !!command && command.id === id && command.flag === flag && typeof command.script === "string" && insidePlugin(command.script) && isRegularFile(join(folder, command.script)));
-  } catch { return false; }
-}
-
 function activeCommand(shipped: Found, flag: string, overrides?: PushedCopies | null): Found {
   const pushed = overrides?.find(shipped.name, shipped.folder);
   const command = pushed && commandIn(pushed.folder, flag);
   if (command && command.id === shipped.id &&
       (!shipped.docs || (command.docs && regularPluginFile(command.folder, relative(command.folder, command.docs))))) return command;
   return shipped;
-}
-
-/** Resolves an existing shipped flag to an app command; the library cannot supply flags. */
-export function appCommandScript(builtIns: string, flag: string, overrides?: PushedCopies | null): string | null {
-  let folders: string[];
-  try { folders = readdirSync(builtIns).filter((entry) => !entry.startsWith(".")).sort(); } catch { return null; }
-  for (const name of folders) {
-    const shipped = commandIn(join(builtIns, name), flag);
-    if (shipped?.name === name) return activeCommand(shipped, flag, overrides).script;
-  }
-  return null;
 }
 
 /** The folder of the shipped or validated pushed command. */

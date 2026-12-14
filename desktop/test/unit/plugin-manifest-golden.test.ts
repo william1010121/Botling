@@ -128,7 +128,7 @@ const richBotling = () => ({
       hooks: ["beforeSend", "toolCall"], routines: [{ id: "zz-p.r", cron: "* * * * *", command: "zz-p.go" }], replyTags: [{ tag: "deploy-status" }],
       promptSlots: [{ id: "zz-p.p1", slot: "reply.output", line: "a line", roles: ["main", "bot"], engines: ["claude", "codex"], requires: ["components"], skill: "zz-p:s1", command: "zz-p.go" }],
       promptSections: [{ id: "zz-p.ps", text: "old text\nmore", after: "show", roles: ["manager"], command: "zz-p.go" }],
-      agentCommands: [{ id: "zz-p.ac", script: "./s.sh", flag: "--build-report", docs: "d.md" }], skills: "skills", agents: "agents", mcp: ".mcp.json", components: "comps",
+      agentCommands: [{ id: "zz-p.ac", script: "./s.sh", flag: "--make-page", docs: "d.md" }], skills: "skills", agents: "agents", mcp: ".mcp.json", components: "comps",
     },
   },
 });
