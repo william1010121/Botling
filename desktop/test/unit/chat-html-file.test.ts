@@ -365,6 +365,7 @@ it.each([
   await expect(tools.render({ file })).resolves.toMatchObject({ warnings: [exact] });
 });
 
+// The escape writes the closing tag in lower case.
 it("keeps a closing style tag in the kit inside the inlined style (k9)", () => {
   const root = join(folder(), "common-skills", "bundled");
   mkdirSync(join(root, "chart", "assets"), { recursive: true });
@@ -374,7 +375,7 @@ it("keeps a closing style tag in the kit inside the inlined style (k9)", () => {
   const { window } = new JSDOM(document);
   try {
     expect(window.document.querySelector("#breakout")).toBeNull();
-    expect([...window.document.querySelectorAll("style")].some(style => style.textContent!.includes(".a{}<\\/STYLE><p id=breakout>"))).toBe(true);
+    expect([...window.document.querySelectorAll("style")].some(style => style.textContent!.includes(".a{}<\\/style><p id=breakout>"))).toBe(true);
   } finally { window.close(); }
 });
 

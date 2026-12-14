@@ -256,8 +256,8 @@ it("shoots every tab of the kit gallery once, opening the outer tab that holds t
 
 it("takes every tab of independent groups once and splits the cap of 12 between groups", async () => {
   const { capture, warnings } = cardRuntime(`
-    <input type="radio" name="constructor" id="a" checked><label for="a">A</label>
-    <input type="radio" name="constructor" id="b"><label for="b">B</label>
+    <input type="radio" name="constructor" id="ra" checked><label for="ra">A</label>
+    <input type="radio" name="constructor" id="rb"><label for="rb">B</label>
     <div role="tablist">${Array.from({ length: 12 }, (_, i) => `<button type="button" role="tab">${i + 1}</button>`).join("")}</div>`);
   Object.defineProperty(Element.prototype, "checkVisibility", { configurable: true, value: () => true });
   const clicked = new Set<string>();
