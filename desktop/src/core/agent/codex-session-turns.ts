@@ -663,7 +663,8 @@ export class CodexSessionTurns {
       this.nextTask = null;
       out.push(...this.take());
       const effective = editor ? null : effort ?? defaultEffort ?? null;
-      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { ...this.core.choiceReceipt("codex", { model: model ?? (configured ? defaultModel : null), effort: effort ?? (configured ? defaultEffort : null) }), effort: effective, model: model ?? defaultModel ?? null }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
+      // The receipt the core gave this worker when it made it (the one its row's pick came from) names what it runs on, when the bot has defaults.
+      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effective, model: model ?? defaultModel ?? null, ...this.core.receiptOf(task) }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
     } else if (tool === "app_send_message" && typeof args.task_id === "string" && typeof args.message === "string" && args.message && this.core.get(args.task_id)) {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {

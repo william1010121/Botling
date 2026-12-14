@@ -162,6 +162,8 @@ export class WorkerCore implements WorkerHost {
   readonly workerHostKind: WorkerAdapterKind;
   readonly steersRunning: boolean;
   private records = new Map<string, WorkerLedgerRecord>();
+  /** The receipt each worker this process handed off got (`receiptOf`); a forgotten record takes its receipt along. */
+  private readonly receipts = new WeakMap<WorkerLedgerRecord, Partial<ChoiceReceipt>>();
   /** The run life-cycle half (lives.ts): it owns `lives`, `queued` and `activeReports`; these are read-only views of them. */
   private runs: WorkerLives;
   private get lives() { return this.runs.lives; }
@@ -497,20 +499,43 @@ export class WorkerCore implements WorkerHost {
     return choice?.effort !== undefined && choice.engine === engine && choice.model === id;
   }
 
-  /** What a handoff to `engine` that names no model or effort runs with: the app's worker route, else the bot's preset. */
+  /** What a handoff to `engine` that names no model or effort runs with: the app's worker route, else the bot's preset (its model as the provider's id). */
   workerDefault(engine: Engine): WorkerChoice | null {
     const preset = this.options.workerPreset?.(engine);
-    return preset ? workerDefaultFor(this.options.adapters[0]!.engine, this.options.workerRoute?.(), engine, preset) : null;
+    if (!preset) return null;
+    const choice = workerDefaultFor(this.options.adapters[0]!.engine, this.options.workerRoute?.(), engine, preset);
+    return { ...choice, model: this.modelId(engine, choice.model) };
   }
 
-  /** The receipt for a worker whose handoff resolved to `given` (an adapter's engineData model and effort); {} without defaults. */
+  /** A model as `engine`'s adapter names it (a short or display name such as "luna" as its id); as given when it has no resolver or does not know it. */
+  private modelId(engine: Engine, model: string | null): string | null {
+    const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
+    if (!model || !adapter?.resolveModel) return model;
+    try {
+      const resolved = adapter.resolveModel({}, model, id => this.isAdvertisedModel(engine, id));
+      return "model" in resolved ? resolved.model : model;
+    } catch { return model; }
+  }
+
+  /**
+   * The receipt for a worker whose handoff resolved to `given` (an adapter's engineData model and effort); {} without a
+   * preset. What `given` leaves out the adapter fills from the bot's own preset when it launches, not from the route:
+   * route() has already put the route's model and effort in `given` where they apply.
+   */
   choiceReceipt(engine: Engine, given: Readonly<Record<string, unknown>>): ChoiceReceipt | Record<string, never> {
-    const preset = this.workerDefault(engine);
-    if (!preset) return {};
+    const preset = this.options.workerPreset?.(engine);
+    const fallback = this.workerDefault(engine);
+    if (!preset || !fallback) return {};
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
-    const used = { model: text(given.model) ?? preset.model, effort: text(given.effort) ?? preset.effort };
-    const pick = workerPick(used, preset);
+    const used = { model: this.modelId(engine, text(given.model) ?? preset.model), effort: text(given.effort) ?? preset.effort };
+    const pick = workerPick(used, fallback);
     return { ...used, usesDefault: !pick, ...(pick ? { default: pick.default } : {}) };
+  }
+
+  /** The receipt `handoff` gave the worker `taskId` (the same one its row's pick came from); {} when it gave none. */
+  receiptOf(taskId: string): Partial<ChoiceReceipt> {
+    const record = this.records.get(taskId);
+    return (record && this.receipts.get(record)) ?? {};
   }
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
@@ -581,6 +606,7 @@ export class WorkerCore implements WorkerHost {
     if (group) r.group = group;
     if (by) r.startedBy = by;
     this.records.set(r.id, r);
+    if (receipt.usesDefault !== undefined) this.receipts.set(r, receipt);
     // Room is made among the others: the worker being made is never the one forgotten (with none forgettable it is
     // kept as one more; the ledger keeps it too, as a running record).
     this.trim(r.id);

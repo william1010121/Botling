@@ -1,16 +1,25 @@
 // A bot's worker defaults (its ⚙ worker model and effort, else its head's, under the app's worker route): what app_handoff
 // runs with when the bot omits model and effort, the receipt that says whether the worker runs on them, the pick a
 // row keeps when it does not, and the icon and tooltip the worker list draws for that pick.
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { HeadItem } from "../../src/core/agent/codex";
+import { CodexSession, type CodexOutput, type HeadItem } from "../../src/core/agent/codex";
+import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
+import { claudeWorkerEffort } from "../../src/core/agent/claude-worker-launch";
+import { Bot } from "../../src/core/bot";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { launchSettings, readSettings } from "../../src/core/settings";
+import { mainProfile } from "../../src/core/store/workspace";
 import { SubagentRowView } from "../../src/contract";
 import { botWorkerPreset, workerDefaultFor, workerPick } from "../../src/contract/worker-default-model";
 import { PickMark, pickTitle } from "../../src/renderer/worker-pick";
 import {
-  WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerCoreOptions, type WorkerLedgerRecord, type WorkerStore,
+  WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
+import { tempDir } from "../helpers";
 
 describe("the bot's worker preset", () => {
   const settings = { model: "opus", subagentModel: null, subagentEffort: null, efforts: { claude: "high", codex: "max", agy: "medium" },
@@ -50,7 +59,7 @@ class MemoryStore implements WorkerStore {
 
 /** A Claude adapter whose prepare keeps the handoff's model and effort the way the real adapters do (engineData). */
 class ChoiceAdapter implements WorkerAdapter {
-  readonly kind = "claude-process" as const;
+  constructor(readonly kind: WorkerAdapterKind = "claude-process") {}
   readonly engine = "claude" as const;
   readonly steersRunning = true;
   prepare(request: Parameters<NonNullable<WorkerAdapter["prepare"]>>[0]) {
@@ -62,6 +71,15 @@ class ChoiceAdapter implements WorkerAdapter {
   answer() {}
   recover() { return { state: "clean" as const }; }
   async close() {}
+}
+
+/** A Claude adapter that knows a short name for a model, as the Codex and agy adapters do ("luna" for its full id). */
+class ResolvingAdapter extends ChoiceAdapter {
+  resolveModel(args: { effort?: unknown }, raw: string) { return { model: raw.trim() === "luna" ? "claude-luna-1" : raw.trim(), effort: args.effort }; }
+  override prepare(request: Parameters<NonNullable<WorkerAdapter["prepare"]>>[0]) {
+    const { engineData } = super.prepare(request);
+    return { engineData: { ...engineData, model: request.model ? this.resolveModel({}, request.model).model : null } };
+  }
 }
 
 const port: CoordinatorPort = { ack: "none", deliver: () => "taken" };
@@ -115,6 +133,135 @@ describe("the handoff receipt and the row's pick", () => {
     const route = core.route({ instructions: "do it", model: "sonnet" });
     expect(await core.handoff(route.kind, route.args)).toEqual({ accepted: true, task_id: expect.any(String), run: 1 });
     expect(core.choiceReceipt("claude", { model: "sonnet" })).toEqual({});
+  });
+});
+
+describe("the receipt names what the worker launches with", () => {
+  it("a model of its own under a route with an effort: the adapter's own effort, not the route's (F1)", async () => {
+    // The route's effort goes with the route's model only (route()); a worker on another model launches at the bot's preset effort.
+    const workerRoute = () => ({ engine: "claude" as const, model: "haiku", effort: "low" });
+    const { core } = setup({ workerRoute });
+    const route = core.route({ instructions: "do it", model: "sonnet" });
+    expect(await core.handoff(route.kind, route.args))
+      .toMatchObject({ model: "sonnet", effort: "high", usesDefault: false, default: { model: "haiku", effort: "low" } });
+
+    // The real Claude adapter: the receipt's effort is the --effort its launch takes.
+    const options = { cwd: () => "/tmp", home: "/tmp/nohome", pluginDirs: () => [], subagentModel: () => null, subagentEffort: () => null, base: () => ({ model: "opus", effort: "high" }) };
+    const adapter = new ClaudeWorkerAdapter(options as never, (() => { throw new Error("no spawn"); }) as never);
+    const real = new WorkerCore({ store: new MemoryStore(), port, sink: { item: (_item: HeadItem) => undefined }, adapters: [adapter], ownerSessionId: () => "c",
+      log: () => undefined, now: () => 1, processStartTime: () => "s", workerRoute, workerPreset: () => ({ model: "opus", effort: "high" }) });
+    const routed = real.route({ instructions: "x", model: "sonnet" });
+    const prepared = adapter.prepare({ instructions: "x", name: "x", type: null, model: "sonnet", engine: "claude", args: routed.args });
+    const receipt = real.choiceReceipt("claude", prepared.engineData ?? {});
+    const launched = claudeWorkerEffort(options as never, { engineData: prepared.engineData } as never, { effort: "high" } as never);
+    expect(receipt.effort).toBe(launched);
+    expect(launched).toBe("high");
+  });
+
+  it("the component editor is not the bot's choice: no receipt fields, no pick, nothing kept for receiptOf", async () => {
+    const { core, store } = setup({ adapters: [new ChoiceAdapter(), new ChoiceAdapter("component-editor")] });
+    const result = await core.handoff("component-editor", { instructions: "edit it", model: "sonnet" });
+    expect(result).toEqual({ accepted: true, task_id: expect.any(String), run: 1 });
+    expect(store.records[0]!.engineData.pick).toBeUndefined();
+    expect(core.receiptOf(result.task_id)).toEqual({});
+  });
+
+  it("receiptOf gives back the receipt the handoff returned", async () => {
+    const { core } = setup();
+    const route = core.route({ instructions: "do it", model: "sonnet" });
+    const result = await core.handoff(route.kind, route.args);
+    expect(result.usesDefault).toBe(false);
+    expect(core.receiptOf(result.task_id)).toEqual({ model: result.model, effort: result.effort, usesDefault: result.usesDefault, default: result.default });
+  });
+
+  it("a short name as the default and the full id in the handoff are the same model", async () => {
+    const { core, store } = setup({ adapters: [new ResolvingAdapter()], workerPreset: () => ({ model: "luna", effort: "high" }) });
+    expect(core.workerDefault("claude")).toEqual({ model: "claude-luna-1", effort: "high" });
+    const full = core.route({ instructions: "do it", model: "claude-luna-1" });
+    expect(await core.handoff(full.kind, full.args)).toMatchObject({ model: "claude-luna-1", effort: "high", usesDefault: true });
+    const none = core.route({ instructions: "do it" });
+    expect(await core.handoff(none.kind, none.args)).toMatchObject({ model: "claude-luna-1", usesDefault: true });
+    expect(store.records.map(record => record.engineData.pick)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a Codex coordinator's own workers (F3)", () => {
+  it("its reply carries the receipt the core kept: usesDefault agrees with the ledger's pick", () => {
+    let core!: WorkerCore;
+    const s = new CodexSession({ cwd: "/tmp/bot", instructions: "c", workerInstructions: "w", resumeThread: null, model: "gpt-6-luna", workerModel: null, effort: "high",
+      restoredWorkers: [], ownerSession: "owner", workerModels: () => [{ slug: "gpt-6-luna", displayName: "Luna", listed: true }, { slug: "gpt-6", displayName: null, listed: true }],
+      workerCore: options => core = new WorkerCore({ ...options, workerPreset: () => ({ model: "luna", effort: "high" }) }) });
+    s.start();
+    s.receive(JSON.stringify({ id: 1, result: {} }));
+    s.receive(JSON.stringify({ id: 2, result: { thread: { id: "coord" } } }));
+    let id = 500;
+    const handoff = (args: Record<string, unknown>) => {
+      const call = ++id;
+      const out: CodexOutput[] = s.receive(JSON.stringify({ method: "item/tool/call", id: call, params: { threadId: "coord", turnId: "t1", callId: `call-${call}`, tool: "app_handoff", arguments: { instructions: "Job", name: "Job", ...args } } }));
+      const write = out.find(o => o.kind === "write" && (o.value as { id?: unknown }).id === call && (o.value as { result?: unknown }).result) as { value: { result: { contentItems: { text: string }[] } } } | undefined;
+      const reply = JSON.parse(write!.value.result.contentItems[0]!.text) as Record<string, unknown>;
+      return { reply, pick: core.get(reply.task_id as string)?.engineData.pick };
+    };
+    const plain = handoff({});
+    expect(plain.reply).toMatchObject({ status: "accepted", model: "gpt-6-luna", effort: "high", usesDefault: true });
+    expect(plain.pick).toBeUndefined();
+    const named = handoff({ model: "Luna" });
+    expect(named.reply).toMatchObject({ model: "gpt-6-luna", usesDefault: true });
+    expect(named.pick).toBeUndefined();
+    const low = handoff({ effort: "low" });
+    expect(low.reply).toMatchObject({ model: "gpt-6-luna", effort: "low", usesDefault: false, default: { model: "gpt-6-luna", effort: "high" } });
+    expect(low.pick).toEqual({ model: "gpt-6-luna", effort: "low", default: { model: "gpt-6-luna", effort: "high" } });
+  });
+});
+
+describe("a bot's own wiring", () => {
+  function openBot() {
+    const dir = tempDir("worker-default"), profile = mainProfile(dir);
+    mkdirSync(profile.storeDir, { recursive: true });
+    const settings = join(dir, "settings.json");
+    const bot = new Bot({ launch: () => launchSettings(readSettings(settings)), profile, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+      prompts: () => ({ system: "", codexWorkerSystem: "", headsRule: "", wake: "", tidy: "", handoff: "", resume: "" }),
+      headConfig() { throw Error("unexpected spawn"); },
+      engineModels: async () => ({ status: "ready", source: "test runtime", message: "Catalog", models: [{ id: "opus", name: "Opus", isDefault: false, efforts: null }] }),
+      emit() {}, log() {}, approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10 });
+    bot.configure({ subagentModel: "sonnet", subagentEffort: "medium" });
+    return bot;
+  }
+
+  it("its worker core gives receipts on its ⚙ worker choice, and app_list_models says that default", async () => {
+    const bot = openBot();
+    const core = bot.workers.workerCore({ store: new MemoryStore(), port, sink: { item: (_item: HeadItem) => undefined }, adapters: [new ChoiceAdapter()],
+      ownerSessionId: () => "coord", log: () => undefined }, {});
+    try {
+      const plain = core.route({ instructions: "do it" });
+      expect(await core.handoff(plain.kind, plain.args)).toMatchObject({ model: "sonnet", effort: "medium", usesDefault: true });
+      const picked = core.route({ instructions: "do it", model: "opus" });
+      expect(await core.handoff(picked.kind, picked.args))
+        .toMatchObject({ model: "opus", effort: "medium", usesDefault: false, default: { model: "sonnet", effort: "medium" } });
+      expect(await bot.botTool("app_list_models", { engine: "claude" })).toMatchObject({ engine: "claude", workerDefault: { model: "sonnet", effort: "medium" } });
+    } finally {
+      await core.close();
+      await bot.shutdown({ tidy: false });
+    }
+  });
+
+  it("a row shows its ledger's pick, and a malformed one is left off (the row view stays valid)", async () => {
+    const bot = openBot();
+    try {
+      const good = { model: "opus", effort: "medium", default: { model: "sonnet", effort: "medium" } };
+      for (const id of ["w-good", "w-bad"]) bot.subagents.started({ id, description: id, type: null, prompt: "x", background: true });
+      const view = (pick: unknown) => ({ engineData: { pick } }) as unknown as WorkerLedgerRecord;
+      bot.workers.workerViews.set("w-good", view(good));
+      bot.workers.workerViews.set("w-bad", view({ model: 5, effort: "medium", default: { model: "sonnet" } }));
+      const rows = bot.subagentRowBook.subagentRows();
+      expect(rows.find(row => row.id === "w-good")?.pick).toEqual(good);
+      const bad = rows.find(row => row.id === "w-bad");
+      expect(bad).toBeDefined();
+      expect(bad!.pick).toBeUndefined();
+      for (const row of rows) expect(SubagentRowView.safeParse(row).success).toBe(true);
+    } finally {
+      await bot.shutdown({ tidy: false });
+    }
   });
 });
 

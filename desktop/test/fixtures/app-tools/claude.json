@@ -1,7 +1,7 @@
 [
  {
   "name": "app_handoff",
-  "description": "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. The receipt names the model and effort used and whether they are the defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+  "description": "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort offered by that provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
   "inputSchema": {
    "type": "object",
    "properties": {
