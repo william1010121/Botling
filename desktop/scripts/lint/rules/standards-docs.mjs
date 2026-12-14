@@ -5,7 +5,9 @@
 //  3. standards-summary.md stays at most SUMMARY_MAX_BYTES (about 2k tokens at 3.9 bytes per token): it is pasted
 //     into every handoff;
 //  4. LESSONS.md holds no evidence line (`  - YYYY-MM-DD | …`): evidence goes in lessons-evidence.md;
-//  5. every `## L-NNN · …` heading in LESSONS.md has the same heading in lessons-evidence.md (the archive keeps up).
+//  5. every `## L-NNN · …` heading in LESSONS.md has the same heading in lessons-evidence.md (the archive keeps up);
+//  6. each lesson's `- Evidence: N line(s) on D day(s), last YYYY-MM-DD` line in LESSONS.md matches a recount of its
+//     archive lines (the retro recounts by hand; this catches a wrong count).
 // It runs in `npm run lint`, and on its own without the dependency install (for the nightly retro):
 //   node desktop/scripts/lint/rules/standards-docs.mjs      prints the findings; exit 1 when there is one
 import { readFileSync } from "node:fs";
@@ -51,6 +53,33 @@ export function checkStandardsDocs({ standards, summary, lessons, evidence }) {
   for (const m of lessons.matchAll(/^## L-\d+ · .*$/gm)) {
     if (!archived.has(m[0])) out.push({ key: `lessons-archive-heading|${m[0].slice(3, 8)}`, file: DOCS.lessons, line: lineOf(lessons, m.index), message: `no "${m[0]}" heading in ${DOCS.evidence} (the same heading, word for word)` });
   }
+  const counts = new Map();
+  for (const sec of sections(evidence)) {
+    const dates = [...sec.body.matchAll(/^\s+- (\d{4}-\d\d-\d\d) \|/gm)].map((m) => m[1]);
+    const last = dates.reduce((a, d) => (d > a ? d : a), "");
+    counts.set(sec.heading, dates.length ? `${dates.length} line(s) on ${new Set(dates).size} day(s), last ${last}` : null);
+  }
+  for (const sec of sections(lessons)) {
+    if (!counts.has(sec.heading)) continue; // reported above as a missing archive heading
+    const want = counts.get(sec.heading);
+    const m = /^- Evidence: (\d+ line\(s\) on \d+ day\(s\), last \d{4}-\d\d-\d\d)\b/m.exec(sec.body);
+    if (!want && !m) continue;
+    if (!m || m[1] !== want) {
+      out.push({ key: `lessons-count|${sec.heading.slice(3, 8)}`, file: DOCS.lessons, line: sec.line, message: `${sec.heading.slice(3, 8)}: "- Evidence: ${m ? m[1] : "(no count line)"}" but the archive has ${want ?? "no evidence line"}; set it to "- Evidence: ${want} ([archive](lessons-evidence.md))"` });
+    }
+  }
+  return out;
+}
+
+/** `## L-NNN · …` sections of a document: `{ heading, line, body }` (the body ends at the next `## ` heading). */
+function sections(text) {
+  const out = [];
+  const heads = [...text.matchAll(/^## .*$/gm)];
+  heads.forEach((m, i) => {
+    if (!/^## L-\d+ · /.test(m[0])) return;
+    const end = i + 1 < heads.length ? heads[i + 1].index : text.length;
+    out.push({ heading: m[0], line: lineOf(text, m.index), body: text.slice(m.index + m[0].length, end) });
+  });
   return out;
 }
 

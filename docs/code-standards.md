@@ -1,7 +1,7 @@
 # Code standards
 
 Handoffs paste [`standards-summary.md`](standards-summary.md) (every hard rule in one line and the short checklist,
-about 1.2k tokens), not this file. Read the full text here only for the rules whose tags match your card's area.
+about 1.3k tokens), not this file. Read the full text here only for the rules whose tags match your card's area.
 This file has four parts:
 
 1. **Hard rules.** Breaking one is FIX FIRST in review, with no exceptions. Each says how it is held: a script, or a
@@ -42,7 +42,7 @@ Check: The reviewer lists each `await` in the changed code that follows such a c
 ## CS-03 · A boundary diff merges only with a mutation log from `desktop/scripts/mutation/run.mjs` whose baseline passed and in which every mutant was killed   (from L-010, promoted 2026-11-18; scoped 2026-11-26; CS-09 merged in and held by a script 2026-12-15)
 Scope: a diff that modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol** code. General UI, CSS, copy/prompts, layout, docs and non-security plugin changes are exempt (targeted unit and behavior tests suffice). `npm run lint:premerge` names the boundary files it sees; a reviewer who judges a hit not to be a boundary passes `--waive mutation=<reason>`, and the reason is in the review.
 Why: as a written rule it held nothing. Mutation batches found real unprotected guards at boundaries, but after promotion the same finding came back on 19 of 27 days (70 evidence lines, one per survivor), and the review's FIX FIRST verdicts filled with "add a test" rounds. A batch was also judged against a failing baseline or a stale `out/` (the former CS-09, L-017). The harness now enforces the baseline and the rebuild, and the merge waits for a clean log.
-Check: the reviewer writes the mutants for the guards the diff adds and runs `run.mjs` on the test host in the review's one connection; the fix round re-runs the survivors with `--only-survivors`. An equivalent mutant is taken out of the batch file and named in the review with the reason. Before the merge, `cd desktop && npm run lint:premerge -- --gate --mutation-log <result dir or log> …` must show CS-03 `ok` (baseline passed; 0 survived, 0 invalid, 0 not evaluated after the last re-run). Survivors are recorded in the log and the review only, never as LESSONS evidence. Implementers write the tests and do not run the batch.
+Check: the reviewer writes the mutants for the guards the diff adds and runs `run.mjs` on the test host in the review's one connection; the fix round re-runs the survivors with `--only-survivors`. An equivalent mutant is taken out of the batch file and named in the review with the reason. Before the merge, `cd desktop && npm run lint:premerge -- --gate --mutation-log <result dir or log> …` must show CS-03 `ok` (baseline passed; 0 survived, 0 invalid, 0 not evaluated after the last re-run; each log's commit, which `run.mjs` records, is in the branch, and no branch commit after the last run changed a boundary file). Survivors are recorded in the log and the review only, never as LESSONS evidence. Implementers write the tests and do not run the batch.
 
 ## CS-04 · Before merging, run the related tests on the merged result (main merged into the branch); a cause that breaks one test is fixed in every test it breaks, in the same commit   (from L-011, promoted 2026-11-18; rewritten 2026-12-15 with L-038 folded in; held by a script 2026-12-15)
 Why: branches green alone broke together, and expectations that live in other tests (a moved file a test reads, a re-recorded golden, a plugin or declaration list, a minted id format, a count) were first found by the final confirmation on main: 45 evidence lines on 25 days, bad merges every week (9, 5, 5, 11, 2), and the written rule did not lower them. L-038 (a new plugin declaration missing from the request table test and two DOM goldens, 2026-12-12 and 2026-12-15) is the same mistake.
@@ -176,7 +176,7 @@ Before you say "done" (mistakes found in reviews since 2026-11-15; answer each i
 ```
 
 Hand-offs paste `docs/standards-summary.md` word for word (it replaces pasting this checklist, every hard rule and
-the tag-matched lesson rules, about 6k tokens, with about 1.2k). A worker reads the full text of a hard rule above,
+the tag-matched lesson rules, about 6k tokens, with about 1.3k). A worker reads the full text of a hard rule above,
 and the lessons in `LESSONS.md`, only for the tags that match its card (`fs`, `wire`, `ui`, `grant`, `import`,
 `test`, `merge`, `secret`, `build`, `web`, `components`).
 

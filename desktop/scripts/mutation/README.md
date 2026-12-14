@@ -45,6 +45,7 @@ Run it from inside the checkout (`desktop/` or the repo root). It finds the git 
 | `not-evaluated` | could not be judged: test/build command missing (exit 126/127) or timed out, interrupted, or the batch stopped. Never count it as killed or survived; re-run it with `--only <ids>` |
 
 Output (default `$TMPDIR/botling-mutation/<timestamp>`, or `--out`): `result.json`, `summary.md`, `survivors.json`, `logs/<id>.log`.
+`result.json` and `summary.md` record the commit the batch ran on (`commit`); `lint:premerge` refuses a result without one, from a commit outside the branch, or older than a branch change to a boundary file.
 `survivors.json` has the input format, so `--only-survivors <result dir>` re-runs exactly the survivors (after the fix round, CS-03).
 
 Exit codes: `0` all killed · `1` a survivor, invalid or not-evaluated mutant · `2` refused (bad input, dirty tree, failing baseline, tree not restored) · `130` interrupted.

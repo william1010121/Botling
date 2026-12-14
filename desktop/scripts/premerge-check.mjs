@@ -97,6 +97,9 @@ export function codeOf(text) {
     .replace(/\/\*.*?\*\//g, "");
 }
 
+/** An import or export-from line, or a bare list of names (the inside of a multi-line import): it names, never guards. */
+const namesOnly = (code) => /^(import\b|export\s+(\*|\{[^}]*\})\s+from\b|\}\s*from\b)/.test(code) || /^[\w$\s,{}]+,?$/.test(code);
+
 /** Boundary hits of one changed file: `[{ kind, why }]` (empty when exempt or not code). */
 export function boundaryHits(file) {
   if (isExempt(file.path) || !isCode(file.path)) return [];
@@ -106,7 +109,7 @@ export function boundaryHits(file) {
     if (ui && rule.kind !== "authorization" && rule.kind !== "security") continue;
     if (rule.path.test(file.path)) { hits.push({ kind: rule.kind, why: `path ${file.path}` }); continue; }
     if (ui) continue;
-    const line = file.lines.find((l) => rule.line.test(codeOf(l.text)));
+    const line = file.lines.find((l) => { const code = codeOf(l.text); return !namesOnly(code) && rule.line.test(code); });
     if (line) hits.push({ kind: rule.kind, why: `${file.path}:${line.line} ${line.text.trim().slice(0, 80)}` });
   }
   return hits;
@@ -129,22 +132,26 @@ export function authorityAwaits(file) {
 
 /**
  * Read a mutation result (run.mjs `result.json` / `summary.md`, or a log with its `<id>: <status>` and `mutation:` lines).
- * Returns `{ baseline, statuses: Map<id, status>, counts }`; `baseline` is "passed" or the reason it is not.
+ * Returns `{ baseline, statuses: Map<id, status>, counts, commit }`; `baseline` is "passed" or the reason it is not;
+ * `commit` is the commit the batch ran on (run.mjs records it since 2026-12-15), or null.
  */
 export function parseMutationLog(text, name = "") {
   const statuses = new Map();
   let baseline = "unknown";
   let counts = null;
+  let commit = null;
   if (/\.json$/.test(name) || text.trimStart().startsWith("{")) {
     const data = JSON.parse(text);
     baseline = String(data.baseline ?? "unknown");
     for (const r of data.results ?? []) if (typeof r?.id === "string") statuses.set(r.id, String(r.status));
     counts = data.counts ?? null;
-    return { baseline, statuses, counts };
+    commit = typeof data.commit === "string" && /^[0-9a-f]{7,40}$/.test(data.commit) ? data.commit : null;
+    return { baseline, statuses, counts, commit };
   }
   for (const raw of text.split("\n")) {
     const line = raw.replace(/^\[[^\]]*\]\s*/, "").trim();
     let m;
+    if ((m = /^- commit: ([0-9a-f]{7,40})$/.exec(line)) || (m = /^baseline passed;.*; commit ([0-9a-f]{7,40})$/.exec(line))) commit = m[1];
     if ((m = /^- baseline: (.+)$/.exec(line))) baseline = m[1].trim();
     else if ((m = /^mutation: (\d+) killed, (\d+) survived, (\d+) invalid, (\d+) not evaluated; baseline (.+)$/.exec(line))) {
       counts = { killed: +m[1], survived: +m[2], invalid: +m[3], notEvaluated: +m[4] };
@@ -153,7 +160,7 @@ export function parseMutationLog(text, name = "") {
     else if ((m = /^\| ([^|\s][^|]*?) \| (killed|survived|invalid|not-evaluated)(?: \(build\))? \|/.exec(line))) statuses.set(m[1], m[2]);
     else if ((m = /^([\w.-]+): (killed|survived|invalid|not-evaluated)\b/.exec(line))) statuses.set(m[1], m[2]);
   }
-  return { baseline, statuses, counts };
+  return { baseline, statuses, counts, commit };
 }
 
 /** Combine mutation results in the order given (a later `--only-survivors` re-run overrides earlier statuses). */
@@ -226,6 +233,27 @@ function checkRemoteLog(git, path, { head, baseSha, kind }) {
   return { ok: problems.length === 0, problems, sha };
 }
 
+/**
+ * Bind mutation results to the code they judged: each ran on a commit in `head`'s history, and no branch commit after
+ * the last run changed a boundary file (a commit brought in from `base` does not count; merges are skipped).
+ */
+function bindMutation(git, results, { head, baseSha, paths }) {
+  const problems = [];
+  let lastSha = null;
+  results.forEach((r, i) => {
+    if (!r.commit) { problems.push(`log ${i + 1}: no commit recorded (run.mjs writes one since 2026-12-15; re-run the batch)`); return; }
+    const sha = tryGit(git, "rev-parse", "--verify", "--quiet", `${r.commit}^{commit}`);
+    if (!sha) problems.push(`log ${i + 1}: its commit ${r.commit} is not in this repository`);
+    else if (tryGit(git, "merge-base", "--is-ancestor", sha, head) === null) problems.push(`log ${i + 1}: ${sha.slice(0, 9)} is not in ${head.slice(0, 9)}'s history`);
+    else if (i === results.length - 1) lastSha = sha;
+  });
+  if (lastSha && paths.length) {
+    const after = git("log", "--no-merges", "--format=%h", `${lastSha}..${head}`, `^${baseSha}`, "--", ...paths).split("\n").filter(Boolean);
+    if (after.length) problems.push(`boundary code changed after the last mutation run on ${lastSha.slice(0, 9)} (${after.slice(0, 3).join(", ")}): re-run the batch on the new code`);
+  }
+  return problems;
+}
+
 // ---- the check ----
 
 /**
@@ -273,8 +301,9 @@ export function premergeCheck({ root, base = "main", head = "HEAD", tested, type
     const items = boundary.flatMap((f) => f.hits.map((h) => ({ kind: h.kind, why: h.why }))).slice(0, 12);
     if (mutationLogs.length) {
       const results = mutationLogs.map((p) => { const { name, text } = readEvidence(p); return parseMutationLog(text, name); });
-      const r = judgeMutation(results);
-      add("mutation", "CS-03", r.ok ? "ok" : "fail", r.ok ? `${r.mutants || "all"} mutant(s) killed, baseline passed (${kinds.join(", ")})` : r.problems.join("; "), items);
+      const judged = judgeMutation(results);
+      const problems = [...judged.problems, ...bindMutation(git, results, { head: headSha, baseSha, paths: boundary.map((f) => f.path) })];
+      add("mutation", "CS-03", problems.length ? "fail" : "ok", problems.length ? problems.join("; ") : `${judged.mutants || "all"} mutant(s) killed, baseline passed (${kinds.join(", ")})`, items);
     } else add("mutation", "CS-03", "needed", `boundary (${kinds.join(", ")}) in ${boundary.length} file(s): run scripts/mutation/run.mjs on the test host; pass the result with --mutation-log`, items);
   }
 

@@ -175,6 +175,7 @@ function markdown(report) {
     `# Mutation run ${report.startedAt}`,
     "",
     `- baseline: ${report.baseline}`,
+    `- commit: ${report.commit}`,
     `- tests: ${report.tests.join(", ")}`,
     `- build after each mutant: ${report.build ? "yes" : "no"}`,
     `- ${counts.total} mutants: ${counts.killed} killed (${counts.killedByTests} by tests, ${counts.killedByBuild} by build failure), ` +
@@ -261,6 +262,8 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
     return 2;
   }
 
+  // The commit the batch judges (the tree is clean, so HEAD is exactly what runs); `lint:premerge` binds the result to it.
+  const commit = git(root, ["rev-parse", "HEAD"]).out;
   const startedAt = new Date().toISOString();
   const out = resolve(options.out ?? join(tmpdir(), "botling-mutation", startedAt.replace(/[:.]/g, "-")));
   mkdirSync(join(out, "logs"), { recursive: true });
@@ -275,7 +278,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
   let exitCode = 0;
 
   const write = () => {
-    const report = { startedAt, root, workdir, tests: batch.tests, build: batch.build, baseline, counts: summarize(results), results };
+    const report = { startedAt, commit, root, workdir, tests: batch.tests, build: batch.build, baseline, counts: summarize(results), results };
     writeFileSync(join(out, "result.json"), `${JSON.stringify(report, null, 2)}\n`);
     writeFileSync(join(out, "summary.md"), markdown(report));
     const survivors = results.filter((result) => result.status === "survived").map((result) => batch.mutants.find((mutant) => mutant.id === result.id));
@@ -294,7 +297,7 @@ export async function main(argv, log = (line) => process.stdout.write(`${line}\n
     if (interrupted) throw new BatchStop(130);
     if (base.code !== 0) { baseline = `FAILED (${base.error ?? `exit ${base.code}`}), see logs/baseline.log; the batch is void, nothing was judged`; throw new BatchStop(2); }
     baseline = "passed";
-    log(`baseline passed; ${checked.length} mutants`);
+    log(`baseline passed; ${checked.length} mutants; commit ${commit}`);
 
     // (3) per mutant
     for (const entry of checked) {

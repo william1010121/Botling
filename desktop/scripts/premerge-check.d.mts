@@ -4,7 +4,7 @@ export interface DiffLine { sign: "+" | "-"; line: number; text: string }
 export interface DiffFile { path: string; status: "A" | "M" | "D" | "R"; lines: DiffLine[] }
 export interface BoundaryHit { kind: string; why: string }
 export interface CodeLine { path: string; line: number; text: string }
-export interface MutationResult { baseline: string; statuses: Map<string, string>; counts: { killed: number; survived: number; invalid: number; notEvaluated: number } | null }
+export interface MutationResult { baseline: string; statuses: Map<string, string>; counts: { killed: number; survived: number; invalid: number; notEvaluated: number } | null; commit: string | null }
 export interface RemoteLog { sha: string | null; passed: boolean; ranTests: boolean; typecheckPassed: boolean }
 export type CheckStatus = "ok" | "needed" | "fail" | "n/a" | "waived" | "advice";
 export interface Check { id: "merged" | "tested" | "typecheck" | "mutation" | "awaits"; rule: string; status: CheckStatus; detail: string; items?: Array<BoundaryHit | CodeLine> }

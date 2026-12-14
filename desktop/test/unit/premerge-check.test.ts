@@ -111,6 +111,7 @@ describe("premerge-check: CS-03 boundary diffs and their mutation log", () => {
     expect(boundaryHits(file("desktop/src/core/grants.ts", "const x = 1;")).map((h) => h.kind)).toContain("authorization");
     expect(boundaryHits(file("desktop/src/core/x.ts", "  fd = openSync(p, O_NOFOLLOW);")).map((h) => h.kind)).toEqual(["file-write/path"]);
     expect(boundaryHits(file("desktop/src/core/x.ts", "  // the grant is checked again here", "  const s = \"no permission\";"))).toEqual([]);
+    expect(boundaryHits(file("desktop/src/core/x.ts", "import { lstatSync, openSync } from \"node:fs\";", "  closeSync, constants, fstatSync,", "} from \"node:fs\";"))).toEqual([]);
     expect(boundaryHits(file("desktop/src/renderer/Panel.tsx", "writeFileSync(p, s);"))).toEqual([]);
     expect(boundaryHits(file("desktop/test/unit/grants.test.ts", "revoke(grant);"))).toEqual([]);
     expect(boundaryHits(file("desktop/src/core/prompt-arch/brief.ts", "revoke(grant);"))).toEqual([]);
@@ -119,25 +120,47 @@ describe("premerge-check: CS-03 boundary diffs and their mutation log", () => {
 
   it("needs a mutation log on a boundary diff; survivors, a failed baseline or no log fail; a re-run of the survivors that kills them passes", () => {
     const { repo } = repoWithBranch({ "desktop/src/core/grants.ts": GRANT });
-    merge(repo);
+    const sha = merge(repo);
     const needed = check(premergeCheck({ root: repo }), "mutation");
     expect(needed.status).toBe("needed");
     expect(needed.detail).toMatch(/authorization/);
 
     const logs = temp();
     const first = join(logs, "summary.md");
-    writeFileSync(first, "# Mutation run x\n\n- baseline: passed\n- 2 mutants: 1 killed (1 by tests, 0 by build failure), 1 survived, 0 invalid, 0 not evaluated\n\n| id | status | file | note |\n|---|---|---|---|\n| m1 | killed | src/core/grants.ts | no throw |\n| m2 | survived | src/core/grants.ts | always true |\n");
+    writeFileSync(first, `# Mutation run x\n\n- baseline: passed\n- commit: ${sha}\n- 2 mutants: 1 killed (1 by tests, 0 by build failure), 1 survived, 0 invalid, 0 not evaluated\n\n| id | status | file | note |\n|---|---|---|---|\n| m1 | killed | src/core/grants.ts | no throw |\n| m2 | survived | src/core/grants.ts | always true |\n`);
     const failing = check(premergeCheck({ root: repo, mutationLogs: [first] }), "mutation");
     expect(failing.status).toBe("fail");
     expect(failing.detail).toMatch(/m2 \(survived\)/);
 
     const rerun = join(logs, "rerun.log");
-    writeFileSync(rerun, "baseline passed; 1 mutants\nm2: killed (tests)\nmutation: 1 killed, 0 survived, 0 invalid, 0 not evaluated; baseline passed\n");
+    writeFileSync(rerun, `baseline passed; 1 mutants; commit ${sha}\nm2: killed (tests)\nmutation: 1 killed, 0 survived, 0 invalid, 0 not evaluated; baseline passed\n`);
     expect(check(premergeCheck({ root: repo, mutationLogs: [first, rerun] }), "mutation").status).toBe("ok");
 
     const voided = join(logs, "void.json");
-    writeFileSync(voided, JSON.stringify({ baseline: "FAILED (exit 1)", counts: { killed: 0, survived: 0, invalid: 0, notEvaluated: 2 }, results: [{ id: "m1", status: "not-evaluated" }, { id: "m2", status: "not-evaluated" }] }));
+    writeFileSync(voided, JSON.stringify({ baseline: "FAILED (exit 1)", commit: sha, counts: { killed: 0, survived: 0, invalid: 0, notEvaluated: 2 }, results: [{ id: "m1", status: "not-evaluated" }, { id: "m2", status: "not-evaluated" }] }));
     expect(check(premergeCheck({ root: repo, mutationLogs: [voided] }), "mutation").detail).toMatch(/baseline FAILED/);
+  });
+
+  it("binds a mutation log to its commit: none recorded, not in the history, or boundary code changed after it fails; a merge of main or other code after it does not", () => {
+    const { repo } = repoWithBranch({ "desktop/src/core/grants.ts": GRANT });
+    const logs = temp();
+    const clean = (sha: string) => { const path = join(logs, `r-${sha.slice(0, 8)}-${++logCount}.json`); writeFileSync(path, JSON.stringify({ baseline: "passed", commit: sha, results: [{ id: "m1", status: "killed" }] })); return path; };
+    const ran = git(repo, "rev-parse", "HEAD");
+    merge(repo);
+    expect(check(premergeCheck({ root: repo, mutationLogs: [clean(ran)] }), "mutation").status).toBe("ok");
+
+    const unbound = join(logs, "unbound.json");
+    writeFileSync(unbound, JSON.stringify({ baseline: "passed", results: [{ id: "m1", status: "killed" }] }));
+    expect(check(premergeCheck({ root: repo, mutationLogs: [unbound] }), "mutation").detail).toMatch(/no commit recorded/);
+    expect(check(premergeCheck({ root: repo, mutationLogs: [clean("0123456789abcdef0123456789abcdef01234567")] }), "mutation").detail).toMatch(/not in this repository/);
+
+    commit(repo, { "desktop/src/core/notes.ts": "const n = 1;\n" }, "non-boundary work after the run");
+    expect(check(premergeCheck({ root: repo, mutationLogs: [clean(ran)] }), "mutation").status).toBe("ok");
+    const fixed = commit(repo, { "desktop/src/core/grants.ts": GRANT.replace("revoked", "gone") }, "the guard changes after the run");
+    const stale = check(premergeCheck({ root: repo, mutationLogs: [clean(ran)] }), "mutation");
+    expect(stale.status).toBe("fail");
+    expect(stale.detail).toMatch(/boundary code changed after the last mutation run/);
+    expect(check(premergeCheck({ root: repo, mutationLogs: [clean(ran), clean(fixed)] }), "mutation").status).toBe("ok");
   });
 
   it("reads all three output forms of run.mjs alike", () => {

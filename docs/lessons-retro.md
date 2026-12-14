@@ -1,8 +1,9 @@
 # Nightly lessons retro
 
 The procedure one worker follows each night to record the day's mistakes, propose a hard rule when a lesson has
-earned it, and re-evaluate the rules that are due. It takes about 15 minutes. Any engine may run it (a Codex peer
-runs it in this project); use the engine's strongest model setting, because a promoted rule binds every later worker.
+earned it, and re-evaluate the rules that are due. It takes about 15 minutes. Any engine and model may run it (the
+nightly routine hands it to one app-managed worker). It needs no judgment beyond matching findings to lessons: every
+count is checked by a script, and a promotion or retirement lands only after a second worker checks it (§5, §6).
 
 **File layout (since 2026-12-15).** Do not follow an older prompt or memory that puts evidence in `LESSONS.md`:
 
@@ -15,7 +16,7 @@ runs it in this project); use the engine's strongest model setting, because a pr
 
 The retro writes only these four files. It never changes code, `AGENTS.md` or the review files, and never commits
 to main. `node desktop/scripts/lint/rules/standards-docs.mjs` (no dependency install needed) fails when an evidence
-line lands in `LESSONS.md`, a lesson heading is missing from the archive, the summary misses or keeps a wrong rule
+line lands in `LESSONS.md`, a lesson heading is missing from the archive, a lesson's `Evidence:` count is wrong, the summary misses or keeps a wrong rule
 line, or the summary grows past 8,000 bytes. Run it before each commit.
 
 ## 1. Set up
@@ -31,7 +32,8 @@ line, or the summary grows past 8,000 bytes. Run it before each commit.
 
 ## 2. Read
 
-Everything in the window, from the main checkout (its `.bot/` folder is not tracked by git):
+Everything in the window, from the main checkout (its `.bot/` folder is not tracked by git; the main checkout is the
+first path `git worktree list` prints):
 
 1. Commits on main and every other branch:
    `git log --all --since='<Last run>' --format='%h %ad %s' --date=iso-local`, then the full message of anything
@@ -73,12 +75,13 @@ For each finding:
    `lessons-evidence.md`) instead.
 3. **Recount** every lesson you touched from its archive lines: in `LESSONS.md` set
    `- Evidence: N line(s) on D day(s), last YYYY-MM-DD ([archive](lessons-evidence.md))` and, for an `open` lesson,
-   `- Status: open · days D of 3 (date, date, …)`. A status change with a reason gets one line under the lesson's
+   `- Status: open · days D of 3 (date, date, …)`. The `standards-docs` check in step 6 recounts every lesson and
+   prints the line to write when a count is wrong. A status change with a reason gets one line under the lesson's
    heading in the archive (`- Status D: <what changed and why>`).
 4. Verify every hash you wrote: `git cat-file -e <hash>^{commit}` must succeed. Verify every file you named exists.
    No secrets, IP addresses, host names, emails or home paths in the files.
 5. **Run notes:** add one bullet at the top of "Runs" in `lessons-evidence.md` (window, refs read, what was recorded,
-   what was not verified). Set the cursor in `LESSONS.md` to one line:
+   what was not verified; after §6, add each re-evaluation verdict as `CS-nn <verdict> <ratio>` in commit 3). Set the cursor in `LESSONS.md` to one line:
    `Last run: <TZ=Asia/Taipei date +%Y-%m-%dT%H:%M%z> · main <hash> · details under "Runs" in lessons-evidence.md`.
 6. `node desktop/scripts/lint/rules/standards-docs.mjs` prints 0 findings.
 
@@ -100,7 +103,8 @@ A candidate with neither stays `open`; the report says "needs a check". Then:
 1. Add `## CS-nn · <rule>   (from L-NNN, proposed D)` to "Hard rules" in `code-standards.md` with `Why:` (citing the
    evidence dates) and `Check:`. `nn` is the next number never used: tombstones (`## CS-nn · → …`) count as used. Keep
    the rule as narrow as the evidence: a hard rule is FIX FIRST for everyone.
-2. Add its row to "Hard rules and the checks that hold them": `Held by`, `Re-evaluate` = D + 14 days, the tag.
+2. Add its row to "Hard rules and the checks that hold them": `Held by`, `Re-evaluate` = D + 14 days
+   (`date -j -v+14d -f %F D +%F` on the Mac, `date -d 'D + 14 days' +%F` on Linux), the tag.
 3. Add `- **CS-nn** [tags] <one line>` to `standards-summary.md`. The summary must stay ≤ 8,000 bytes; shorten another
    line if it would not.
 4. Set the lesson's status to `proposed → CS-nn`.
@@ -130,7 +134,7 @@ evidence lines before and after, with a 95% interval. A rule held by the pre-mer
 | Verdict | Then |
 |---|---|
 | `effect` (interval below 1) | keep; `Re-evaluate` = D + 28 days |
-| `inconclusive` | keep; `Re-evaluate` = D + 14 days. At the third inconclusive result in a row a `[review]` rule counts as `no effect` |
+| `inconclusive` | keep; `Re-evaluate` = D + 14 days. At the third inconclusive result in a row a `[review]` rule counts as `no effect` (earlier verdicts: search "Runs" in `lessons-evidence.md` for the rule id) |
 | `no effect` (ratio ≥ 1 with a line after the split) | **propose retirement** (below) |
 | `too early` | leave the date |
 

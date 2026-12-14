@@ -36,6 +36,12 @@ describe("standards-docs lint rule", () => {
     expect(keys({ lessons: `${lessons}  - 2026-12-16 | rework | y | fix \`def5678\`\n## L-002 · New\n` })).toEqual(["lessons-evidence-inline", "lessons-archive-heading|L-002"]);
   });
 
+  it("fails when a lesson's Evidence count line does not match a recount of its archive lines", () => {
+    expect(keys({ lessons: lessons.replace("1 line(s) on 1 day(s)", "2 line(s) on 1 day(s)") })).toEqual(["lessons-count|L-001"]);
+    expect(keys({ evidence: `${evidence}  - 2026-11-20 | rework | z | fix \`fed4321\`\n` })).toEqual(["lessons-count|L-001"]);
+    expect(keys({ lessons: lessons.replace(/- Evidence: .*\n/, "") })).toEqual(["lessons-count|L-001"]);
+  });
+
   it("holds on the repository's own documents", () => {
     expect(rule.run([], {}).violations).toEqual([]);
   });
