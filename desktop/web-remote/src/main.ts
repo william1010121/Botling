@@ -21,4 +21,6 @@ const app = new RemoteApp(document.getElementById("app")!, {
   },
 });
 for (const event of ["online", "focus", "pageshow"]) addEventListener(event, () => app.resume());
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") app.resume(); });
+addEventListener("pagehide", () => app.pause());
+// In front: caught up at once and every 30 s per host; hidden: no catch-up reads (notices still read what they name).
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") app.resume(); else app.pause(); });

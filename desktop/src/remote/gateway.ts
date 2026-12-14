@@ -68,6 +68,8 @@ export interface DaemonPort {
   onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void;
   /** Called when something may have changed: bot ids, or null for the bot list. */
   onChange(listener: (bots: string[] | null) => void): () => void;
+  /** Keeps change notices coming for a bot (bounded: the newest few followed). Only for a bot a device was checked for. */
+  follow(botId: string): void;
 }
 
 export type CallResult = { ok: true; result: unknown } | { ok: false; error: RemoteError };
@@ -221,6 +223,15 @@ export class RemoteGateway {
     }
   }
 
+  /** Follows a bot for change notices if this device may see it now (a failed check follows nothing). */
+  private async followVisible(device: DeviceRecord, botId: string): Promise<void> {
+    try {
+      if ((await this.visibleBots(device)).some((bot) => bot.id === botId) && this.options.devices.current(device.id)) this.options.daemon.follow(botId);
+    } catch (error) {
+      this.options.log?.(`remote: following ${botId.slice(0, 80)} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   private async visibleBots(device: DeviceRecord): Promise<BotView[]> {
     return (await this.options.daemon.bots()).filter((bot) => !bot.ephemeral && inScope(device, bot));
   }
@@ -257,7 +268,14 @@ export class RemoteGateway {
     const key = args.key as string;
     const k = `${device.id}:${key}`;
     const seen = this.options.journal.get(k);
-    if (seen) return { ok: true, result: this.options.journal.receipt(k, key) };
+    if (seen) {
+      const answer = this.options.journal.receipt(k, key);
+      // The same key again while its outcome is not known (the page sent it again): the bot it went to (the journal's,
+      // not this call's arguments) is followed again as for the first send, if the device may still see it. A refused
+      // or settled key follows nothing.
+      if (answer.state === "pending") await this.followVisible(device, seen.botId);
+      return { ok: true, result: answer };
+    }
     const running = this.inflight.get(k);
     if (running) return running;
     const work = this.runAction(device, op, args, k, key);
@@ -299,6 +317,8 @@ export class RemoteGateway {
       await this.options.beforeDispatch?.();
       // The last moment: the device may have been revoked while the checks above awaited.
       if (!this.options.devices.current(device.id)) return refuse(fail("revoked", "This device is no longer paired with this host."));
+      // Every check passed: the reply and the line's new state come as change notices even if no device read this chat.
+      daemon.follow(botId);
       const action: RemoteAction = op === "chat.send" ? { op, botId, text: args.text as string }
         : op === "chat.choose" ? { op, botId, messageId: messageId!, index: args.index as number }
           : { op, botId, messageId: messageId!, picks: (args.picks as number[]).map((pick) => [pick]) };

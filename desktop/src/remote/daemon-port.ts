@@ -6,6 +6,10 @@
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. It reads the outbox
 // as stored before it connects (`restored`), names each slot the moment the outbox holds it (`act`'s `stored`), and
 // drops a slot's item only when the gateway says the journal has its outcome (`release`).
+// Change notices come from the bot streams it follows (`follow`): a bot whose chat a device read or that an action went
+// to (the gateway asks once its checks pass), the newest 8 for all devices together, nothing more. botlingd has no
+// summary stream of every bot's changes (`srv:` holds this server's own rows, not chats), so a bot outside those 8 gets
+// no notice; the page reads its bot lists again on its own (web-remote/src/app.ts, docs/remote-v1.md).
 import type { BotView, ChatSnapshot, Command, WaitingView } from "../contract";
 import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
 import { slotKey, type Target } from "../protocol";
@@ -118,8 +122,11 @@ export class DaemonLink implements DaemonPort {
     return this.link.request(cmd);
   }
 
-  /** Follows a bot's stream (its cursor is the basis of an answer; its entries are change notices), newest few only. */
-  private follow(botId: string): void {
+  /**
+   * Follows a bot's stream (its cursor is the basis of an answer; its entries are change notices), newest few only: the
+   * oldest is let go past `FOLLOW_LIMIT`. One already followed is only moved up (no new subscription, no snapshot).
+   */
+  follow(botId: string): void {
     const at = this.followed.indexOf(botId);
     if (at >= 0) this.followed.splice(at, 1);
     this.followed.push(botId);

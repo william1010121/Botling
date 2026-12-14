@@ -15,6 +15,13 @@
 // dropped. Waiting questions of every host are on the Waiting tab; a tap opens the right host's chat at the question; an
 // approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
 //
+// Catching up without notices: the host agent sends change notices only for the few bots it follows (8 for all devices
+// together; a bot never opened or pushed out by others gets none), so while the page is visible each live host's bot
+// list (waiting questions, progress) and, for the host shown, the open chat are read again `syncMs` (30 s) after that
+// host's last list read; a notice's read counts, so a host with notices is not read twice. One timer per host, none
+// while the page is hidden, the host not live, or removed; coming back to the front reads each live host at once (one
+// read however many events fire), and a reconnect catches up by its own `null` notice.
+//
 // Sending: offline, nothing is sent and the words stay as a draft. Every action carries a fresh random key; one that was
 // out when the connection dropped is shown "unconfirmed" and checked by its receipt once the host is back; the page never
 // sends an action again by itself (decisions included). A receipt the host does not know (`unknown`) is never taken as
@@ -48,6 +55,10 @@ export interface AppDeps {
   listGapMs?: number;
   /** Least time between two background reads of one chat (ms; default 1 000). */
   readGapMs?: number;
+  /** A live host's bot list (and the open chat) is read again this long after its last list read (ms; default 30 000). */
+  syncMs?: number;
+  /** Whether the page is in front (default: `document.visibilityState` is not "hidden"). */
+  visible?: () => boolean;
   /** The visual viewport to follow (default `window.visualViewport`; null: none) and the frame scheduler. */
   viewport?: ViewportLike | null;
   frame?: (run: () => void) => void;
@@ -64,6 +75,8 @@ interface ReadState { running: boolean; again: boolean; urgent: boolean; at: num
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
+/** How long after a live host's last bot list read it is read again without a notice (ms). */
+const SYNC_MS = 30_000;
 
 interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean }
 type Tab = "waiting" | "chat" | "progress";
@@ -166,6 +179,8 @@ export class RemoteApp {
   /** Reads in progress: bot lists per host, chats per host/bot (one each, plus at most one more asked meanwhile). */
   private readonly lists = new Map<string, { running: boolean; again: boolean; at: number }>();
   private readonly reads = new Map<string, ReadState>();
+  /** Per host: the catch-up read without notices (armed only while the page is visible and the host live). */
+  private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The open chat's composer (null: no chat open). */
   private composer: Composer | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
@@ -241,18 +256,69 @@ export class RemoteApp {
 
   private addHost(pairing: Pairing): void {
     this.hosts.get(pairing.hostId)?.conn.stop();
+    this.disarmSync(pairing.hostId);
     const host: HostState = { pairing, state: "connecting", bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection };
     host.conn = this.deps.connect(pairing, {
       url: this.deps.url,
-      onState: (state) => { host.state = state; if (state === "revoked") this.say(`${pairing.hostName}: ${T.revoked}`, null); this.render(); },
+      onState: (state) => {
+        host.state = state;
+        if (state === "revoked") this.say(`${pairing.hostName}: ${T.revoked}`, null);
+        if (state === "live") this.armSync(host);
+        else if (this.hosts.get(pairing.hostId) === host) this.disarmSync(pairing.hostId);
+        this.render();
+      },
       onChanged: (bots) => this.onChanged(host, bots),
     });
     this.hosts.set(pairing.hostId, host);
     host.conn.start();
   }
 
-  /** The page came back to the front or the network returned. */
-  resume(): void { for (const host of this.hosts.values()) host.conn.resume(); }
+  /**
+   * The page came back to the front or the network returned: each connection is checked, and each live host read at
+   * once (bot list, and the open chat of the host shown). Several events at once read once: a read still out is not
+   * asked again.
+   */
+  resume(): void {
+    for (const host of this.hosts.values()) {
+      host.conn.resume();
+      this.syncHost(host);
+    }
+  }
+
+  /** The page went to the background: no catch-up reads until it is back (`resume`). */
+  pause(): void {
+    for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
+  }
+
+  private visible(): boolean {
+    return this.deps.visible ? this.deps.visible() : typeof document === "undefined" || document.visibilityState !== "hidden";
+  }
+
+  /** Reads a live host's bot list now, and its open chat if it is the host shown; nothing asked twice while out. */
+  private syncHost(host: HostState): void {
+    const hostId = host.pairing.hostId;
+    if (this.hosts.get(hostId) !== host || host.state !== "live" || !this.visible()) return;
+    if (!this.lists.get(hostId)?.running) void this.loadHost(host);
+    if (this.current === host && this.botId && !this.reads.get(`${hostId}/${this.botId}`)?.running) void this.readChat();
+  }
+
+  /** (Re)starts a host's catch-up timer: `syncMs` from now, only while the page is visible and the host live. */
+  private armSync(host: HostState): void {
+    const hostId = host.pairing.hostId;
+    if (this.hosts.get(hostId) !== host) return;
+    this.disarmSync(hostId);
+    if (host.state !== "live" || !this.visible()) return;
+    this.syncTimers.set(hostId, setTimeout(() => {
+      this.syncTimers.delete(hostId);
+      this.syncHost(host);
+    }, this.deps.syncMs ?? SYNC_MS));
+  }
+
+  private disarmSync(hostId: string): void {
+    const timer = this.syncTimers.get(hostId);
+    if (timer) clearTimeout(timer);
+    this.syncTimers.delete(hostId);
+  }
 
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
 
@@ -289,6 +355,8 @@ export class RemoteApp {
       } while (state.again && this.hosts.get(hostId) === host);
     } finally {
       state.running = false;
+      // The next catch-up is `syncMs` after this read (a notice's read counts as one).
+      this.armSync(host);
     }
   }
 
@@ -656,6 +724,7 @@ export class RemoteApp {
 
   removeHost(hostId: string): void {
     this.hosts.get(hostId)?.conn.stop();
+    this.disarmSync(hostId);
     this.hosts.delete(hostId);
     this.lists.delete(hostId);
     this.deps.store.removePairing(hostId);
