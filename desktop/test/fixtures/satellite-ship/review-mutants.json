@@ -54,6 +54,13 @@
       "find": "const config = { version: 1, primary: host.primary,",
       "replace": "const config = { version: 1, primary: \"srv-00000000-0000-0000-0000-000000000000\",",
       "why": "the satellite is configured for this server"
+    },
+    {
+      "id": "r8-download-what-to-do",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "      if (error instanceof InstallError && error.kind === \"download\") {",
+      "replace": "      if (false) {",
+      "why": "an offline satellite's download error says what to do (no nodeTarball hook yet)"
     }
   ]
 }
