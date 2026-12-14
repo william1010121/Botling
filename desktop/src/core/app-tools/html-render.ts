@@ -144,7 +144,8 @@ addEventListener('DOMContentLoaded', () => {
 }, { once: true });
 `;
 
-export function renderDocument(input: Source, workspace?: HtmlWorkspace): string {
+export function renderDocument(source: string | Source, workspace?: HtmlWorkspace): string {
+  const input = typeof source === "string" ? { html: source } : source;
   const local = input.file === undefined ? undefined : htmlFile(input.file, workspace);
   const html = local?.html ?? input.html ?? "";
   if (!html.trim() || Buffer.byteLength(JSON.stringify(html)) - 2 > HTML_INPUT_LIMIT) {

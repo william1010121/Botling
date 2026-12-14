@@ -4,7 +4,7 @@ import { constants, linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeF
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HtmlRenderRef, offlineDocument } from "../../src/contract/html-render";
-import { attachHtmlRender, readHtmlRender } from "../../src/core/app-tools/html-render";
+import { attachHtmlRender, readHtmlRender, renderDocument } from "../../src/core/app-tools/html-render";
 import { previewChatHtml } from "../../src/core/app-tools/html-preview";
 import { captureHtmlPreview } from "../../src/core/app-tools/html-preview-browser";
 import type { Bot } from "../../src/core/bot";
@@ -64,7 +64,7 @@ it("previews an absolute HTML file from the calling bot's folder", async () => {
   const file = join(root, "chart.html");
   writeFileSync(file, "<p>From disk</p>");
   await coordinator(root).preview({ file });
-  expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toContain("<p>From disk</p>");
+  expect(vi.mocked(captureHtmlPreview).mock.lastCall?.[0]).toBe(renderDocument("<p>From disk</p>"));
 });
 
 it("embeds relative styles, scripts and images identically for preview and durable offline chat", async () => {
