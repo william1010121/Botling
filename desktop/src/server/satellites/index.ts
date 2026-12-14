@@ -39,18 +39,16 @@ export interface SatelliteWiring {
   /** The ssh config's `Host` aliases (default: ~/.ssh/config through listHostAliases). */
   aliases?: () => string[];
   /**
-   * R18: the link a preview read is relayed over; absent until wired: every read is refused. (Named `readLinks` at the
-   * R13 merge: R-wire's `links` below is the SatelliteLinks object; botlingd wires neither to the relay yet.)
+   * The link R18's relay reads for a satellite. Default (review R-wire): the same SatelliteLinks the reconcile fills
+   * (`links.get`), so the relay and the supervisors share one link per satellite; tests give their own.
    */
-  readLinks?: (satelliteId: string) => ReadLink | undefined;
+  links?: (satelliteId: string) => ReadLink | undefined;
   /**
    * R15: this server's own table stream (`srv:<self>`) and the feed to tell when `server:` rows were written. Absent:
    * no rows are kept (entries for `welcome` still are).
    */
   ownTable?: { stream: string; rowsWritten(): void };
   log?: (line: string) => void;
-  /** The peer links (R09); R18's content relay reads the same ones. Default: a new SatelliteLinks. */
-  links?: SatelliteLinks;
   /**
    * R-wire: makes a satellite's link over its supervisor (R09 `PeerLink` with `sshPeerConnector`). Absent: no link is
    * made (botlingd has no `peer:` entry sink, R12's ledger, nor the satellite's socket and token paths yet).
@@ -157,7 +155,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   const log = wiring.log ?? (() => undefined);
   const clock: SupervisorClock = wiring.supervisor?.clock ?? systemClock;
   const supervisors = new SatelliteSupervisors({ clock, log });
-  const links = wiring.links ?? new SatelliteLinks(log);
+  const links = new SatelliteLinks(log);
   const ownTable = wiring.ownTable;
   const servers = new SatelliteServers({
     registry, links, submit: (command) => wiring.store.submit((tx) => command(tx)), reader: wiring.reader,
@@ -193,7 +191,32 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
    * for), `all` once the master is confirmed gone or the retries ran out (what close() waits for). While an entry is
    * here no new supervisor is made for that satellite.
    */
-  const stopping = new Map<string, { first: Promise<void>; all: Promise<boolean> }>();
+  const stopping = new Map<string, { first: Promise<void>; all: Promise<boolean>; supervisor: SshSupervisor | undefined }>();
+  /**
+   * CS-15 within one run (review R-wire): a master whose group a stop could not confirm gone, by alias (the control
+   * socket is per alias). It outlives the stop's retries: a later supervisor on that alias (the switch on again, the
+   * satellite added again) stops it first and starts no master until that is confirmed (`guarded`), and close() tries
+   * it once more.
+   */
+  const unconfirmed = new Map<string, SshSupervisor>();
+  /** The transport a supervisor gets: `released()` first ends this run's unconfirmed master on the alias, then asks the socket. */
+  const guarded = (inner: SupervisedTransport): SupervisedTransport => ({
+    get alias() { return inner.alias; },
+    get masterState() { return inner.masterState; },
+    resolve: () => inner.resolve(),
+    startMaster: (env) => inner.startMaster(env),
+    check: () => inner.check(),
+    stop: (graceMs) => inner.stop(graceMs),
+    released: async () => {
+      const old = unconfirmed.get(inner.alias);
+      if (old) {
+        if (!(await old.stop().catch(() => false))) return false;
+        if (unconfirmed.get(inner.alias) === old) unconfirmed.delete(inner.alias);
+        log(`satellites: the old ssh master for ${inner.alias} is gone; a new one may start`);
+      }
+      return inner.released ? inner.released() : true;
+    },
+  });
   /**
    * Ends a satellite's link and supervisor. A master whose group is not confirmed gone is stopped again, STOP_RETRIES
    * times at most with a doubling wait, each logged (review R05: nobody retried before), in the background.
@@ -208,9 +231,11 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       try {
         await links.remove(satelliteId).catch((error: unknown) => log(`satellites: link ${satelliteId}: ${peerCleanLine(messageOf(error))}`));
         const gone = await supervisors.remove(satelliteId);
+        if (!gone && supervisor) unconfirmed.set(supervisor.transport.alias, supervisor);
         firstDone();
         if (gone || !supervisor) return true;
         const tried = await stopAgain(satelliteId, supervisor);
+        if (tried > 0 && unconfirmed.get(supervisor.transport.alias) === supervisor) unconfirmed.delete(supervisor.transport.alias);
         stopping.delete(satelliteId); // before the outcome is logged or seen
         if (tried > 0) log(`satellites: ${satelliteId}: the old ssh master is gone (try ${tried})`);
         else log(`satellites: ${satelliteId}: the old ssh master was still not confirmed gone after its tries; a new one waits until it is`);
@@ -220,7 +245,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
         firstDone();
       }
     })().catch(() => false);
-    const entry = { first, all };
+    const entry = { first, all, supervisor };
     stopping.set(satelliteId, entry);
     return entry;
   };
@@ -248,7 +273,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       if (closed || !allowedFor(satellite.id)() || stopping.has(satellite.id)) continue;
       const id = satellite.id;
       const supervisor = supervisors.ensure(id, () => new SshSupervisor({
-        transport: (hooks) => makeTransport(satellite.alias, hooks),
+        transport: (hooks) => guarded(makeTransport(satellite.alias, hooks)),
         log, allowed: allowedFor(id),
         onState: (state) => { if (state.kind === "live") links.nudge(id); },
         ...(wiring.supervisor ?? {}),
@@ -270,6 +295,9 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     watchStop = clock.every(wiring.reconcileMs ?? RECONCILE_MS, () => { void reconcile(); });
   };
   const close = async (): Promise<boolean> => {
+    // Read before any await (review R-wire): a stop that ends while the links close still counts, and a master still
+    // being retried makes its own last try (it is not tried a second time below).
+    const entries = [...stopping.values()];
     if (!closed) {
       closed = true;
       closing.abort();
@@ -279,8 +307,20 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     }
     await reconciling;
     await links.close().catch((error: unknown) => log(`satellites: links: ${peerCleanLine(messageOf(error))}`));
-    const [all, retried] = await Promise.all([supervisors.close(), Promise.all([...stopping.values()].map((entry) => entry.all))]);
-    const gone = all && retried.every(Boolean);
+    for (const entry of stopping.values()) if (!entries.includes(entry)) entries.push(entry);
+    // Masters whose stop retries already ran out get one more try here.
+    const retrying = new Set(entries.map((entry) => entry.supervisor));
+    const left = [...unconfirmed].filter(([, supervisor]) => !retrying.has(supervisor));
+    const [all, retried, leftGone] = await Promise.all([
+      supervisors.close(),
+      Promise.all(entries.map((entry) => entry.all)),
+      Promise.all(left.map(async ([alias, supervisor]) => {
+        const ok = await supervisor.stop().catch(() => false);
+        if (ok && unconfirmed.get(alias) === supervisor) unconfirmed.delete(alias);
+        return ok;
+      })),
+    ]);
+    const gone = all && retried.every(Boolean) && leftGone.every(Boolean);
     if (!gone) log("satellites: stop: an ssh master's processes were not confirmed gone; the next start checks its control socket first");
     return gone;
   };
@@ -291,8 +331,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     link: linkView(links.get(satelliteId)?.status()),
   });
   const relay = new SatelliteContentRelay({
-    // Still `wiring.readLinks`; the `links` above (R15, R-wire) are not given to the relay yet.
-    link: (id) => wiring.readLinks?.(id),
+    // Review R-wire: the reconcile's own links (one per satellite) unless the wiring gives a reader (tests).
+    link: (id) => (wiring.links ? wiring.links(id) : links.get(id)),
     // Set up, not corrupt, and the experimental switch on (`active`, read on every check).
     ready: (id) => registry.active().some((satellite) => satellite.id === id),
   });
@@ -341,7 +381,10 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
           if (satellite.corrupt) throw new SatelliteRegistryError("conflict", `${satellite.name || cmd.satelliteId}'s stored record is damaged; set its folders again first.`);
         };
         retryable();
-        if (watchStop && !supervisors.get(cmd.satelliteId)) { await reconcile(); retryable(); } // none yet (switch just turned on): make it now; CS-02 recheck after the await
+        if (watchStop && !supervisors.get(cmd.satelliteId)) {
+          await reconcile(); // none yet (switch just turned on): make it now
+          retryable(); // CS-02: read again after the reconcile's await
+        }
         const supervisor = supervisors.get(cmd.satelliteId);
         const link = links.get(cmd.satelliteId);
         // CS-02: removed or turned off during the supervisor's await: what that retry started is stopped again, and
