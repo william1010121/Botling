@@ -1,0 +1,242 @@
+{
+ "tests": [
+  "test/unit/satellite-content-relay.test.ts",
+  "test/unit/main-v3-satellite-content.test.ts",
+  "test/unit/satellite-link.test.ts",
+  "test/unit/plugin-commands-rescope.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "m01-session-local-only",
+   "file": "src/server/session/session.ts",
+   "find": "if (LOCAL_REQS.has(cmd.type) && !this.kind.local) return",
+   "replace": "if (false) return",
+   "why": "a non-window session may not ask satellites.content.* (local socket only)"
+  },
+  {
+   "id": "m02-local-reqs-cancel",
+   "file": "src/server/session/session-core.ts",
+   "find": "new Set<CommandType>([\"satellites.content.read\", \"satellites.content.cancel\"])",
+   "replace": "new Set<CommandType>([\"satellites.content.read\"])",
+   "why": "cancel is local-window only too"
+  },
+  {
+   "id": "m03-scope-admin",
+   "file": "src/protocol/scopes.ts",
+   "find": "\"satellites.content.read\": admin,",
+   "replace": "\"satellites.content.read\": read,",
+   "why": "scope admin: never a device scope"
+  },
+  {
+   "id": "m04-relay-satellite-id",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!SatelliteKey.safeParse(cmd.satelliteId).success) return",
+   "replace": "if (false) return",
+   "why": "outside satellite id as path part (CS-12)"
+  },
+  {
+   "id": "m05-relay-folder-id",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!PeerFolderId.safeParse(cmd.folder).success) return",
+   "replace": "if (false) return",
+   "why": "folder id as path part"
+  },
+  {
+   "id": "m06-relay-path",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!PeerRelativePath.safeParse(cmd.path).success) return",
+   "replace": "if (false) return",
+   "why": "relative path rule (no .., absolute, empty, NUL)"
+  },
+  {
+   "id": "m07-relay-read-id",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!SatelliteReadId.safeParse(cmd.read).success) return",
+   "replace": "if (false) return",
+   "why": "read id as path part"
+  },
+  {
+   "id": "m08-relay-offset",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!Number.isSafeInteger(cmd.offset) || cmd.offset < 0) return",
+   "replace": "if (false) return",
+   "why": "offset >= 0"
+  },
+  {
+   "id": "m09-relay-length",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!Number.isSafeInteger(cmd.length) || cmd.length < 1 || cmd.length > PEER_READ_MAX_BYTES) return",
+   "replace": "if (false) return",
+   "why": "length 1..256 KiB"
+  },
+  {
+   "id": "m10-relay-ready",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!this.options.ready(cmd.satelliteId)) return",
+   "replace": "if (false) return",
+   "why": "only a set-up satellite with the switch on"
+  },
+  {
+   "id": "m11-relay-live",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!link || link.state.kind !== \"live\") return",
+   "replace": "if (!link) return",
+   "why": "a link that is not live is a fast refusal"
+  },
+  {
+   "id": "m12-relay-content-read-offer",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!offers.contentRead) return",
+   "replace": "if (false) return",
+   "why": "the satellite must offer contentRead"
+  },
+  {
+   "id": "m13-relay-folder-offered",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (!offers.folders.some((folder) => folder.id === cmd.folder)) return",
+   "replace": "if (false) return",
+   "why": "only a folder the satellite offers"
+  },
+  {
+   "id": "m14-relay-recheck-dequeue",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "      if (why) throw why;\n      const link",
+   "replace": "      void why;\n      const link",
+   "why": "CS-02: re-made when a read leaves the queue"
+  },
+  {
+   "id": "m15-relay-in-flight-max",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "while (lane.running.size < this.inFlightMax && lane.waiting.length > 0)",
+   "replace": "while (lane.running.size < this.inFlightMax + 1 && lane.waiting.length > 0)",
+   "why": "at most 4 in flight per satellite"
+  },
+  {
+   "id": "m16-relay-queue-bound",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (lane.running.size >= this.inFlightMax && lane.waiting.length >= this.queueMax) {",
+   "replace": "if (false) {",
+   "why": "bounded waiting queue"
+  },
+  {
+   "id": "m17-cancel-no-abort",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "        lane.running.delete(job);\n        job.controller.abort();",
+   "replace": "        lane.running.delete(job);",
+   "why": "cancel tells the link to forget the in-flight read"
+  },
+  {
+   "id": "m18-cancel-keeps-slot",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "        lane.running.delete(job);\n        job.controller.abort();",
+   "replace": "        job.controller.abort();",
+   "why": "cancel frees the slot at once"
+  },
+  {
+   "id": "m19-cancel-waiting",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "        if (job.read !== read) continue;\n        lane.waiting.splice(i, 1);",
+   "replace": "        if (job.read !== read || true) continue;\n        lane.waiting.splice(i, 1);",
+   "why": "cancel drops the preview's waiting reads"
+  },
+  {
+   "id": "m20-answer-more-bytes",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (bytes > length || (bytes > 0 && offset + bytes > answer.size)) throw",
+   "replace": "if ((bytes > 0 && offset + bytes > answer.size)) throw",
+   "why": "no more bytes than asked"
+  },
+  {
+   "id": "m21-answer-past-size",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "if (bytes > length || (bytes > 0 && offset + bytes > answer.size)) throw",
+   "replace": "if (bytes > length) throw",
+   "why": "no bytes past the reported size"
+  },
+  {
+   "id": "m22-answer-code-map",
+   "file": "src/server/satellites/content-relay.ts",
+   "find": "error.kind === \"answer\" && error.code && ANSWER_CODES.has(error.code)",
+   "replace": "error.kind === \"answer\" && error.code",
+   "why": "only bad_request/forbidden/not_found pass through; the rest is conflict"
+  },
+  {
+   "id": "m23-link-abort-listener",
+   "file": "src/server/satellites/link.ts",
+   "find": "      signal?.addEventListener(\"abort\", onAbort, { once: true });\n",
+   "replace": "",
+   "why": "an abort after sending forgets the request"
+  },
+  {
+   "id": "m24-link-pre-aborted",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (signal?.aborted) return Promise.reject(new PeerLinkError(\"cancelled\", `\"${cmd.type}\" was cancelled.`));\n",
+   "replace": "",
+   "why": "an already aborted request is not sent"
+  },
+  {
+   "id": "m25-url-slash-in-escape",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "decoded.includes(\"/\") || ",
+   "replace": "",
+   "why": "one URL segment is one name"
+  },
+  {
+   "id": "m26-url-satellite-id",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "if (!SatelliteKey.safeParse(satelliteId).success || ",
+   "replace": "if (",
+   "why": "satellite id as path part in the URL"
+  },
+  {
+   "id": "m27-pane-scope",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "    if (scope !== \"app\") return new Response(\"Not found\", { status: 404 });\n    if (url.host === \"s\") {",
+   "replace": "    if (url.host === \"s\") {",
+   "why": "the browser pane's session never serves satellite files"
+  },
+  {
+   "id": "m28-size-changed",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "if (page.size !== size) throw",
+   "replace": "if (false) throw",
+   "why": "a size change between pages ends the body with an error"
+  },
+  {
+   "id": "m29-stream-cancel",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "        cancel: () => cancel(),",
+   "replace": "        cancel: () => undefined,",
+   "why": "dropping the body cancels the preview's reads"
+  },
+  {
+   "id": "m30-request-abort",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "    request.signal?.addEventListener(\"abort\", cancel, { once: true });\n",
+   "replace": "",
+   "why": "aborting the request cancels the preview's reads"
+  },
+  {
+   "id": "m31-csp-sandbox",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "export const SATELLITE_FILE_CSP = `sandbox; ${CHAT_MEDIA_CSP}`;",
+   "replace": "export const SATELLITE_FILE_CSP = CHAT_MEDIA_CSP;",
+   "why": "satellite bytes are sandboxed"
+  },
+  {
+   "id": "m32-pdf-only-no-csp",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "if (type === \"application/pdf\") headers.delete(\"Content-Security-Policy\");",
+   "replace": "headers.delete(\"Content-Security-Policy\");",
+   "why": "only a PDF goes without page policy"
+  },
+  {
+   "id": "m33-empty-page",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "if (bytes.length === 0) throw",
+   "replace": "if (false) throw",
+   "why": "an empty page before the end ends the body (no endless reads)"
+  }
+ ]
+}

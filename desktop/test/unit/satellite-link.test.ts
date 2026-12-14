@@ -18,6 +18,7 @@ import { admitHello } from "../../src/server/peer/satellite";
 import {
   NO_OFFERS, offersOf, PeerLink, PeerLinkError, SatelliteLinks, sshPeerConnector, type PeerEntrySink, type PeerLinkOptions, type PeerTransport,
 } from "../../src/server/satellites/link";
+import { SatelliteContentRelay } from "../../src/server/satellites/content-relay";
 import { PeerCursorError, PeerCursorStore } from "../../src/server/satellites/peer-cursors";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { whenEmitted } from "../helpers/wait-d";
@@ -575,5 +576,95 @@ describe("R09: the SSH connector and the links of a primary", () => {
     expect(links.get(SAT_ID)).toBeUndefined();
     expect(r.link.state).toEqual({ kind: "off" });
     expect(canonicalJson(links.statuses())).toBe("[]");
+  });
+});
+
+describe("R18: preview reads over the real peer link (relay: 4 in flight, cancel, head-of-line)", () => {
+  const readOf = (read: string, offset: number) =>
+    ({ type: "satellites.content.read", satelliteId: SAT_ID, folder: "work", path: "docs/big.pdf", offset, length: PEER_READ_MAX_BYTES, read }) as const;
+  const contentReqs = (r: Rig) => r.sat.frames("req").filter((req) => req.cmd.type === "peer.content.read");
+
+  it("while 4 large reads are held and more wait, the peer stream and other requests still flow; a large answer's parts interleave with a batch; cancel frees the slots at once", async () => {
+    const r = await rig();
+    r.sat.onReq = (req, conn) => {
+      if (req.cmd.type === "peer.worker.status") conn.send({ t: "res", req: req.req, ok: true, result: { items: [{ key: "a".repeat(64), state: "unknown" }] } });
+      // peer.content.read: held until the test answers it
+    };
+    r.link.start();
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    const relay = new SatelliteContentRelay({ link: (id) => (id === SAT_ID ? r.link : undefined), ready: () => true });
+    const reads = Array.from({ length: 6 }, (_, i) => relay.read(readOf("pv1", i * PEER_READ_MAX_BYTES)).catch((error: Error) => error));
+    await r.sat.until(() => contentReqs(r).length === 4, "4 reads on the link");
+    expect(relay.inFlight(SAT_ID)).toBe(4);
+    expect(relay.waiting(SAT_ID)).toBe(2);
+    // Head-of-line: another request is answered and stream entries are applied while every read slot is held.
+    await expect(r.link.request({ type: "peer.worker.status", keys: ["a".repeat(64)] } as Command, PeerStatusResult)).resolves.toMatchObject({ items: [{ state: "unknown" }] });
+    r.sat.log.add(2);
+    r.sat.conns[0]!.send(r.sat.log.batch(1));
+    await r.sat.until(() => r.sat.frames("ack").length >= 1, "the batch acked while reads are held");
+    expect(seqs(r.applied())).toEqual([`${LOG_A}#1x1`, `${LOG_A}#2x1`]);
+    // The first read's answer (the largest: many res.parts) with a batch frame between its parts.
+    const bytes = Buffer.alloc(PEER_READ_MAX_BYTES, 0x25);
+    const first = contentReqs(r)[0]!;
+    const frames = encodeResFrames({ t: "res", req: first.req, ok: true, result: { data: bytes.toString("base64"), size: 8 * PEER_READ_MAX_BYTES } }, "server", PEER);
+    if (!frames.ok) throw new Error(frames.detail);
+    expect(frames.texts.length).toBeGreaterThan(1);
+    r.sat.log.add(1);
+    const socket = r.sat.conns[0]!.socket;
+    socket.write(packFrame(frames.texts[0]!));
+    r.sat.conns[0]!.send(r.sat.log.batch(3));
+    for (const text of frames.texts.slice(1)) socket.write(packFrame(text));
+    const answered = await reads[0];
+    expect(Buffer.from((answered as PeerReadResult).data, "base64").equals(bytes)).toBe(true);
+    await r.sat.until(() => r.applied().length === 3, "the batch between the parts applied");
+    // The next waiting read went out in the freed slot.
+    await r.sat.until(() => contentReqs(r).length === 5, "the fifth read on the link");
+    // Cancel: the in-flight ones are forgotten by the link now, the waiting one never goes out.
+    expect(relay.cancel("pv1")).toBe(5);
+    expect(relay.inFlight(SAT_ID)).toBe(0);
+    expect(r.link.pendingCount()).toBe(0);
+    for (const error of await Promise.all(reads.slice(1))) expect(error).toMatchObject({ code: "cancelled" });
+    // A late answer to a cancelled read is dropped unbuffered; the link stays up and the next preview reads at once.
+    const late = contentReqs(r)[1]!;
+    r.sat.conns[0]!.send({ t: "res", req: late.req, ok: true, result: { data: "", size: 0 } });
+    const next = relay.read(readOf("pv2", 0));
+    await r.sat.until(() => contentReqs(r).length === 6, "the next preview's read on the link");
+    const nextReq = contentReqs(r)[5]!;
+    r.sat.conns[0]!.send({ t: "res", req: nextReq.req, ok: true, result: { data: Buffer.from("%PDF").toString("base64"), size: 4 } });
+    await expect(next).resolves.toEqual({ data: Buffer.from("%PDF").toString("base64"), size: 4 });
+    expect(r.link.state.kind).toBe("live");
+    expect(r.sat.conns.length).toBe(1);
+  });
+
+  it("a request whose signal is already aborted is refused unsent; an abort after sending forgets it", async () => {
+    const r = await rig();
+    r.link.start();
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    const aborted = new AbortController();
+    aborted.abort();
+    const read = { type: "peer.content.read", folder: "work", path: "a.pdf", offset: 0, length: 1 } as Command;
+    await expect(r.link.request(read, PeerReadResult, { signal: aborted.signal })).rejects.toMatchObject({ kind: "cancelled" });
+    expect(contentReqs(r)).toEqual([]);
+    const later = new AbortController();
+    const asked = r.link.request(read, PeerReadResult, { signal: later.signal });
+    await r.sat.until(() => contentReqs(r).length === 1, "the read sent");
+    later.abort();
+    await expect(asked).rejects.toMatchObject({ kind: "cancelled" });
+    expect(r.link.pendingCount()).toBe(0);
+  });
+
+  it("a link that drops fails its in-flight reads (lost → conflict) and refuses new ones at once", async () => {
+    const r = await rig();
+    r.link.start();
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    const relay = new SatelliteContentRelay({ link: () => r.link, ready: () => true });
+    const held = relay.read(readOf("pv1", 0)).catch((error: Error) => error);
+    await r.sat.until(() => contentReqs(r).length === 1, "the read on the link");
+    r.sat.onHello = () => undefined; // the next session never opens
+    r.sat.conns[0]!.socket.destroy();
+    await expect(held).resolves.toMatchObject({ code: "conflict", message: expect.stringMatching(/closed before it answered/) });
+    await r.sat.until(() => r.link.state.kind !== "live", "the link not live");
+    await expect(relay.read(readOf("pv1", 0))).rejects.toMatchObject({ code: "conflict", message: /not linked/ });
+    expect(relay.inFlight(SAT_ID)).toBe(0);
   });
 });

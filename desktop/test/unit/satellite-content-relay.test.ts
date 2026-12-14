@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { z } from "zod";
 import { ContractError, PEER_READ_MAX_BYTES, type Command } from "../../src/contract";
 import { decodeFrame, FrameSplitter, packFrame, type Message, type SessionKind } from "../../src/protocol";
 import { peerRefusal } from "../../src/protocol/roles";
@@ -32,10 +33,11 @@ interface Asked { cmd: Command; signal?: AbortSignal; answer(value: unknown): vo
 
 /** A satellite's link that holds every request until the test answers it. */
 class FakeLink extends EventEmitter implements ReadLink {
+  state: { kind: string } = { kind: "live" };
   offersNow: PeerOffers = OFFERS;
   readonly asked: Asked[] = [];
   offers(): PeerOffers { return this.offersNow; }
-  request<T>(cmd: Command, result: { safeParse(value: unknown): { success: boolean; data?: T } }, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+  request<T>(cmd: Command, result: z.ZodType<T>, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       opts.signal?.addEventListener("abort", () => reject(new PeerLinkError("cancelled", "cancelled")), { once: true });
       this.asked.push({
@@ -85,6 +87,10 @@ describe("R18: the relay checks every part of a content id and the satellite's o
     await expect(relayOf(new FakeLink(), () => false).relay.read(readCmd())).rejects.toMatchObject({ code: "not_found" });
     const unlinked = new SatelliteContentRelay({ link: () => undefined, ready: () => true });
     await expect(unlinked.read(readCmd())).rejects.toMatchObject({ code: "conflict", message: /not linked/ });
+    const waiting = new FakeLink();
+    waiting.state = { kind: "waiting" };
+    await expect(relayOf(waiting).relay.read(readCmd())).rejects.toMatchObject({ code: "conflict", message: /not linked/ });
+    expect(waiting.asked).toEqual([]);
     const { relay, link } = relayOf();
     link.offersNow = { ...OFFERS, contentRead: false };
     await expect(relay.read(readCmd())).rejects.toMatchObject({ code: "forbidden" });
@@ -196,8 +202,18 @@ describe("R18: at most 4 reads in flight per satellite; cancel frees the slots",
     link.asked[0]!.answer(page(Buffer.from("a"), 1));
     await expect(queued).rejects.toMatchObject({ code: "not_found" });
     expect(link.asked.map((asked) => (asked.cmd as { offset: number }).offset)).not.toContain(99);
-    for (const asked of link.asked.slice(1)) asked.answer(page(Buffer.from("a"), 1));
-    await Promise.all(first);
+    // The link drops while a read waits: refused unasked when it leaves the queue.
+    link.offersNow = OFFERS;
+    const filler = relay.read(readCmd()); // the 4th slot again
+    expect(relay.inFlight("sat1")).toBe(4);
+    const queuedAgain = relay.read(readCmd({ offset: 98 }));
+    expect(relay.waiting("sat1")).toBe(1);
+    link.state = { kind: "waiting" };
+    link.asked[1]!.answer(page(Buffer.from("a"), 1));
+    await expect(queuedAgain).rejects.toMatchObject({ code: "conflict", message: /not linked/ });
+    expect(link.asked.map((asked) => (asked.cmd as { offset: number }).offset)).not.toContain(98);
+    for (const asked of link.asked.slice(2)) asked.answer(page(Buffer.from("a"), 1));
+    await Promise.all([...first, filler]);
   });
 
   it("the waiting queue is bounded: beyond it a read is refused, never kept", async () => {

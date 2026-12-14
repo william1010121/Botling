@@ -6,7 +6,7 @@
 // - A content id is only (satellite id, folder id, relative path): every part is checked here again (CS-12), the
 //   satellite id and the folder id as path parts (/^[A-Za-z0-9_-]{1,64}$/), the path by R17's rule. No absolute path
 //   and no `..` can be named; the satellite checks the path again where it reads (R17, CS-17).
-// - Only a satellite that is set up (`ready` in the registry) and whose live link offers `contentRead` and that folder
+// - Only a satellite that is set up (`ready` in the registry) and whose link is `live` and offers `contentRead` and that folder
 //   id is asked; this is checked when the read is asked and again when it leaves the queue (CS-02).
 // - At most `SATELLITE_READS_IN_FLIGHT` (4) reads per satellite are in flight on its link; more wait in a bounded queue
 //   (`QUEUE_MAX`; beyond it a read is refused, never kept). Other peer requests and the `peer:` stream never wait for
@@ -31,6 +31,8 @@ export type ContentReadCommand = Extract<Command, { type: "satellites.content.re
 
 /** What the relay needs of a satellite's peer link (`PeerLink`). */
 export interface ReadLink {
+  /** The link's state; only `live` is asked (anything else is a fast refusal; in-flight reads end `lost`). */
+  readonly state: { readonly kind: string };
   offers(): PeerOffers;
   request<T>(cmd: Command, result: z.ZodType<T>, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<T>;
 }
@@ -84,7 +86,7 @@ export class SatelliteContentRelay {
     if (!Number.isSafeInteger(cmd.length) || cmd.length < 1 || cmd.length > PEER_READ_MAX_BYTES) return refused("bad_request", `a length of 1 to ${PEER_READ_MAX_BYTES} bytes`);
     if (!this.options.ready(cmd.satelliteId)) return refused("not_found", "no such satellite set up");
     const link = this.options.link(cmd.satelliteId);
-    if (!link) return refused("conflict", "the satellite is not linked");
+    if (!link || link.state.kind !== "live") return refused("conflict", "the satellite is not linked");
     const offers = link.offers();
     if (!offers.contentRead) return refused("forbidden", "the satellite does not offer file reads");
     if (!offers.folders.some((folder) => folder.id === cmd.folder)) return refused("not_found", "no such allowed folder on that satellite");
