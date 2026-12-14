@@ -22,6 +22,7 @@ import { Satellite } from "../../src/server/peer/satellite";
 import { claudeSatelliteCores } from "../../src/server/peer/satellite-claude";
 import { SatelliteWorkers, SATELLITE_WORKER_TOOLS } from "../../src/server/peer/workers";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
+import { fake } from "../helpers/typed-fakes";
 
 const PRIMARY = "srv-primary";
 const KEY = "ab".repeat(32);
@@ -94,8 +95,11 @@ async function setUp(): Promise<World> {
   for (const dir of [dataDir, work, outside]) mkdirSync(dir, { recursive: true });
   const store = await openServerStore(dataDir, { compaction: false });
   stores.push(store);
-  const world = { root, dataDir, work, outside, heads: [], store, engines: [{ engine: "claude" as const, found: true, signedIn: true }] } as unknown as World;
-  world.config = folderConfig(world);
+  // `workers` reads the world it belongs to, so it is made right after; the empty fake is never used.
+  const world: World = {
+    root, dataDir, work, outside, heads: [], store, engines: [{ engine: "claude", found: true, signedIn: true }],
+    config: folderConfig({ work }), workers: fake<SatelliteWorkers>({}),
+  };
   world.workers = workersOf(world);
   return world;
 }
