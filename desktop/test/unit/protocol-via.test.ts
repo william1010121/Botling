@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalJson, CmdBody, decodeFrame, decodeWireFrame, encodeFrame, GRANT_REFUSAL_DETAIL, ProtocolEntryEvent, Outcome, REFUSE_REASON_TEXT, RefuseReason, type Via,
 } from "../../src/protocol";
+import { serverName } from "../../src/server/botlingd-config";
 import { cmdHash, SlotEngine, type SlotReply } from "../../src/server/slots";
 import { pendingLine } from "../../src/main-v3/renderer-adapter";
 import type { PendingView } from "../../src/fe-link";
@@ -90,7 +91,8 @@ describe("N1: via on the cmd envelope", () => {
     const body = { ...react(1), via } as CmdBody;
     const status = await engine.receive(body, { scope: "local", reply: (m) => replies.push(m) });
     // M5-15: no plugin row, so the owner says the plugin is not installed here (a machine without a name row uses its server id).
-    const detail = "plugin notes-helper is not installed on This Mac";
+    const detail = `plugin notes-helper is not installed on ${serverName()}`;
+    expect(serverName()).not.toBe("This Mac"); // R15: a Linux owner never says "This Mac"
     expect(status.status === "result" && status.message.outcome).toEqual({ kind: "refused", reason: "grant", detail });
     expect(applied).toEqual([]);
     const refusal = entries(db).find((entry) => entry.kind === "cmd.refused");

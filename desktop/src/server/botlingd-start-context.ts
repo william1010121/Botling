@@ -4,6 +4,7 @@
 // phase reads once a later phase has made it: each slot throws `LateSlotUnsetError` when read before it is set.
 import type { Core } from "../core/server";
 import type { DataDirLock } from "../core/store/data-dir-lock";
+import type { WelcomeServer } from "../protocol/messages";
 import type { BotlingdOptions } from "./botlingd-config";
 import type { BotlingdEngine } from "./botlingd-engine";
 import type { DbBotStores } from "./botstore";
@@ -109,6 +110,10 @@ export interface RuntimeStage {
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
+  /** R15: this primary's satellites for `welcome.servers` (empty while the switch is off or not loaded yet). */
+  satelliteServers: () => readonly WelcomeServer[];
+  /** This server's name for `welcome.servers` (settings.json `serverName`, else the host name), chosen at start. */
+  serverName: string;
 }
 
 /** `startSessions`: the Unix socket session server and the plugin admin. */

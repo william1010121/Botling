@@ -9,7 +9,8 @@ export function systemdUnitPath(home: string): string {
 }
 
 export function quoteSystemdArg(arg: string): string {
-  const escapedPercent = arg.replace(/%/g, "%%");
+  // `%` is a specifier and `$NAME` / `${NAME}` is expanded in ExecStart (systemd.service "Command lines"): both doubled.
+  const escapedPercent = arg.replace(/%/g, "%%").replace(/\$/g, () => "$$");
   if (escapedPercent.length > 0 && !/[\s"'\\]/.test(escapedPercent)) return escapedPercent;
   return `"${escapedPercent.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
