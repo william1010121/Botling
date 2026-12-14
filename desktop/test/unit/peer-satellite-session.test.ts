@@ -101,6 +101,8 @@ function open(satellite: Satellite | null, hello: object): { socket: FakeSocket;
     shell: { attach() {}, detach() {}, answer() {} },
     // A local origin has slots to continue; a peer session must not be given them (its welcome names no other stream).
     nextFor: () => ({ "bot:b1": 2 }), ensureBotStream: async () => false, log: () => undefined,
+    // R15: a primary's satellite list; a peer session's welcome must not carry it (this server only).
+    satelliteServers: () => [{ id: "s00000000000000a1", name: "other", state: "live", since: 1 }],
     satellite,
   } as unknown as SessionHost;
   const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
@@ -152,6 +154,7 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
       capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false },
     } satisfies PeerWelcome);
     expect(welcome.next).toEqual({});
+    expect(welcome.servers.map((server) => server.id)).toEqual(["satellite-1"]);
     expect(byeOf(socket, PEER)).toBeUndefined();
     expect(session.isOpen).toBe(true);
     session.close();

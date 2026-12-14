@@ -310,12 +310,32 @@ locally, not a per-handoff approval.
 ### `welcome.servers` with several entries
 
 The primary's `welcome` to the window lists itself and each satellite:
-`{ id, name, state, since }` with `state` from the existing `ServerState` (`live`, `stale` = linked before but not now,
-`gone` = removed or failing setup). `welcome` is sent once per attach, so a state change after it reaches the window as a
-row of the primary's `srv:` table stream, not a new `welcome`. Today nothing in the window reads `welcome.servers`;
-the display is new (Settings → Satellites and the worker host badge). The window never dials them. `SERVER_NAME = "This Mac"`
-(`desktop/src/server/botlingd-config.ts`) becomes the machine's host name or the name the user gave, on the primary and
-on satellites alike. Tests that assume one entry are found and fixed under CS-04. The array cap stays 64.
+`{ id, name, state, since }` with `state` from the existing `ServerState` (R15, `desktop/src/server/satellites/servers.ts`):
+
+| state | when | `since` |
+|---|---|---|
+| `live` | the satellite's peer link is welcomed now | when that session was welcomed |
+| `stale` | linked before but not now, or never yet: no link made, connecting, waiting to retry | the last welcome, null if never |
+| `gone` | removed from the registry; a corrupt registry row; a link stopped for good (not a satellite, token refused, incompatible, diverged, store), i.e. failing setup | removedAt for a removal, else null |
+
+`welcome` is sent once per attach, so a state change after it reaches the window as a `server:<id>` row of the
+primary's `srv:` table stream (`ServerRow` in `protocol/table-rows.ts`), not a new `welcome`. A row is always the whole
+entry (an omitted row means "unchanged", CS-19); a `gone` row for a stopped link also says why in `stopped` (`diverged`:
+the remedy is a retry), which the strict `welcome` entries leave out. Rows are written when a link's status changes,
+after a `satellites.*` registry command, and on a 5 s poll (the switch is a setting without a change event); a
+removed satellite stays as a `gone` row and is no longer in a new `welcome`. With the experimental switch off there are
+no satellite entries at all: `welcome` lists this machine only and every `server:` row is deleted (a tombstone). A
+peer session's `welcome` lists the satellite itself only. A primary with the switch on loads the satellite module at
+start; switched on later, the list appears with the first `satellites.*` command (Settings → Satellites sends one).
+Display data only: nothing reads authority from an entry or a row. Today nothing in the window reads
+`welcome.servers`; the display is new (Settings → Satellites, R19, and the worker host badge, R16), and a window reads
+the `server:` rows over the `welcome` entries by id (a tombstone removes one). The window never dials them.
+
+`SERVER_NAME = "This Mac"` is gone (`desktop/src/server/botlingd-config.ts` `serverName()`): a server names itself by
+the name the user gave (settings.json `serverName`, no UI yet) or else its host name (a trailing `.local` dropped), on
+the primary and on satellites alike, chosen once per start; outside text is one clean line (control characters
+escaped, at most 200 UTF-16 units). The primary shows a satellite by its registry name. Tests that assumed one entry
+or "This Mac" were found and fixed under CS-04. The array cap stays 64 (this machine and at most 63 satellites).
 
 ### Capabilities in the peer `welcome`
 

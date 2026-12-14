@@ -184,6 +184,16 @@ export class SatelliteRegistry {
     return this.host.reader().prepare("SELECT * FROM satellites WHERE state <> 'gone' ORDER BY addedAt, id").all().map(fromRow);
   }
 
+  /** Every satellite row, removed ones (`gone`) and corrupt ones included, read on `db` (a write transaction) or the reader. */
+  all(db: Db = this.host.reader()): Satellite[] {
+    return db.prepare("SELECT * FROM satellites ORDER BY addedAt, id").all().map(fromRow);
+  }
+
+  /** The experimental switch as it is now; a failing read is off (fail closed). */
+  switchOn(): boolean {
+    try { return this.host.switchOn() === true; } catch { return false; }
+  }
+
   /** Set-up satellites that can take work now: none while the switch is off; corrupt rows never. */
   active(): Satellite[] {
     try { if (this.host.switchOn() !== true) return []; } catch { return []; }
