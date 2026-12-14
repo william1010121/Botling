@@ -795,7 +795,7 @@ Three kinds of mistakes, one category per evidence line:
 - Rule: a change that adds a default, an auto-detect or a retention rule lists the fields and markers it reads and shows, with a test built from real or recorded existing data, what it does for a record that predates it (a saved legacy value, a folder with no end marker). A rule that would act on none of the existing records, or on a wrong one, is a finding.
 - Why: the Antigravity runtime auto-detect worked only when the saved path was empty, so users with a saved legacy path stayed on the old version; the ACP worker folder clean-up required an "ended" marker that none of the 704 existing folders had, so it would have removed none, and the review found it only by looking at the real folders.
 - Tags: test
-- Status: open · days 3 (2026-11-24, 2026-12-14, 2026-12-15)
+- Status: proposed → CS-21 (days 3: 2026-11-24, 2026-12-14, 2026-12-15)
 - Evidence:
   - 2026-11-24 | thin-check | (no review file; commit message of `062444c94`) `agyRuntimeChoice` in `3026cc80c` auto-detected the user-level agy binary only when `agyAcpPath` was empty, leaving users with a saved managed 1.4.3 path on 1.4.3 and Settings copy naming only 1.4.3 | fix `062444c94`
   - 2026-12-14 | rework | (no review file; `.bot/archive/2026-12.md` lines 22587, 22589, 22609) ACP worker WAL and folder clean-up review (FIX FIRST): the 704 existing worker folders had no "ended" marker, so the 14-day rule would have cleaned none; the re-review's calculation on the real data found only 4 of 704 older than 14 days (archive line 22609) | fixes `dfe5ab380`, `d7d49779c`, merge `0b453fc61`

@@ -95,6 +95,10 @@ Check: For a change of this kind the reviewer reads the note for the list of wha
 Why: The updater's first fix did not reopen the old app after a failed install and dropped two forced-close steps (2026-12-10); the worker report digest rewrite lost the check that refuses to write when a bot's chat file cannot be read, and deleted program notes had to be put back (2026-12-12); the restart queue rewrite deleted the note that lists the restart flag writers (2026-12-14); the rewritten default worker tool description lost the sentence that limits a bot to its engine's models (2026-12-15).
 Check: For a change of this kind the reviewer diffs the removed lines of the old flow, lists each guard, clean-up step and invariant note in them, and finds either the line that now holds it or a sentence in the note that drops it on purpose. A test fails when a moved guard is taken out (CS-03 applies where it is a boundary guard).
 
+## CS-21 · A new default, auto-detection or clean-up rule is run against records and text that predate it and look like its marker (a saved legacy value, a folder with no end marker, a price before a formula), not only against blank or fresh input   (from L-036, proposed 2026-12-15)
+Why: The Antigravity runtime auto-detect acted only when the saved path was empty, so users with a saved legacy path stayed on the old version (2026-11-24); the worker folder clean-up needed an "ended" marker that none of the 704 existing folders had, so it would have removed none (2026-12-14); typesetting `$…$` in cards turned ordinary text with prices into one KaTeX error (2026-12-15).
+Check: For a change of this kind the reviewer reads the note's list of the fields, markers and delimiters the rule reads, and finds a test built from real or recorded existing data, or from existing text that only looks like the marker, with the result the rule gives for it. A rule that acts on none of the existing records, or on a wrong one, is FIX FIRST.
+
 Format of a rule:
 
 ```markdown
@@ -191,8 +195,7 @@ What each rule enforces (`desktop/scripts/lint/rules/`):
 | Wiring rules: `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files`, `bot-set-accessor` | Each guards wiring that tests used to read as source text (T2a/T2b): a precise text match on comment-stripped source, keyed by check name, failing at once (no baseline); see `desktop/scripts/lint/README.md` for each check. |
 | `migrations` | The migration ledger `docs/migrations.md` / `scripts/lint/migrations.json`: an old form's count only goes down, a closed form stays gone, one unfinished migration per concept, owners named. |
 | `lint:report` | Not a baseline rule: `npm run lint:report -- <file>` (`scripts/lint/check-report.mjs`) checks a worker report or progress file for the four fields (Reuse, Adds / Removes, Exit, Docs), S1–S10 answers, a card id on every temporary item and before → after numbers in Exit. Exits 1, one line per problem. |
-| `doc-claims` | Every list item or table row between `<!-- rules -->` and `| CS-20 a rewritten flow keeps or names every guard, clean-up step and invariant note it replaces | reviewer diffs the removed lines and finds each one's new home | [review] |
-<!-- /rules -->` in `docs/engine-contract.md`, `docs/plugin-tiers.md` and this file carries `[check: <rule id or test file>]`, `[review]` or `[aspiration]`; a `[check: …]` must name a rule in `rules/` or a tracked test file; a backticked repo path must exist. `node scripts/lint/rules/doc-claims.mjs` prints "rules with a check / all rules". |
+| `doc-claims` | Every list item or table row between `<!-- rules -->` and `<!-- /rules -->` in `docs/engine-contract.md`, `docs/plugin-tiers.md` and this file carries `[check: <rule id or test file>]`, `[review]` or `[aspiration]`; a `[check: …]` must name a rule in `rules/` or a tracked test file; a backticked repo path must exist. `node scripts/lint/rules/doc-claims.mjs` prints "rules with a check / all rules". |
 
 Baseline rule: **baseline numbers only go down.** After your work lowers a count, run `npm run lint:update` and commit
 `baseline.json` with it; `--update` refuses to raise any number. A raise (`--allow-increase <rule>`) needs the
@@ -313,6 +316,8 @@ never fails, so it is not counted as a check.
 | CS-17 read a file another party can change through one checked descriptor | reviewer checks the read against the CS-17 criteria and the refusal tests for an escaping symlink, a folder and a FIFO | [review] |
 | CS-18 a prompt names an ability only to recipients that have it, or conditionally | reviewer lists the recipients and reads the sentence or the absence test | [review] |
 | CS-19 a speed shortcut names what it leaves out and a test changes that state | reviewer reads the note's list and the test for each item | [review] |
+| CS-20 a rewritten flow keeps or names every guard, clean-up step and invariant note it replaces | reviewer diffs the removed lines and finds each one's new home | [review] |
+| CS-21 a new default, auto-detect or clean-up rule is run on records and text that predate it | reviewer reads the note's marker list and the test built from existing data | [review] |
 <!-- /rules -->
 
 ### Structure rules and the checks that hold them
