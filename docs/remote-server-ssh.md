@@ -530,6 +530,17 @@ Display data only: nothing reads authority from an entry or a row. Today nothing
 `welcome.servers`; the display is new (Settings → Satellites, R19, and the worker host badge, R16), and a window reads
 the `server:` rows over the `welcome` entries by id (a tombstone removes one). The window never dials them.
 
+**Worker host badge (R16).** A satellite worker's row, receipt and own view carry `satellite: { place, state }`
+(`worker-core/satellite.ts` `satelliteHostOf`), with `state` read from the primary's own satellites source
+(`SatelliteWorkersBridge.state`: registry plus link), not from the `server:` rows above. `offline` is shown only on a
+run under way; `gone` on any run of a removed satellite. A link change or a removal draws the affected rows again
+(`SatelliteLinks.onChange` / `removed` → `SatelliteRouting.stateChanged` → `bot/satellite-badges.ts`), and the view and
+receipt of runs under way; an offline view adds one status line and clears nothing (CS-14). **CS-19 shortcuts:** an
+ended run's receipt further up the chat is not redrawn on the change and shows `gone` at its next redraw; a satellite's
+registry state changing without a link change (setup run again, record damaged) is picked up at the next redraw. The
+mirrored transcript is the local worker transcript (same events, same components); an entry the satellite sends again
+(a stream rotate) is applied once per run by R12's in-memory `seq` + body-hash set, which a primary restart empties.
+
 `SERVER_NAME = "This Mac"` is gone (`desktop/src/server/botlingd-config.ts` `serverName()`): a server names itself by
 the name the user gave (settings.json `serverName`, no UI yet) or else its host name (a trailing `.local` dropped), on
 the primary and on satellites alike, chosen once per start; outside text is one clean line (control characters
