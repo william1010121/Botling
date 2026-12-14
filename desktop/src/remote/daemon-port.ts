@@ -1,0 +1,205 @@
+// Remote v1 (docs/remote-v1.md): the host agent's link to the running botlingd, over botlingd's own local socket and
+// token (0600, same user), through the front-end link (src/fe-link) as any local front end does. Its hello names device
+// `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
+// carry their own slot origin. It sends only what the gateway asks: three reads (`chat.snapshot` for the bot list,
+// `waiting.list`, `chat.open`) as `req`, and three actions (`chat.send`, `chat.choose`, `chat.answer`) as slots in
+// its durable outbox, so an action is delivered once even across a dropped socket or an agent restart.
+import type { BotView, ChatSnapshot, Command, WaitingView } from "../contract";
+import { FeLink, systemClock, type Dial, type FeLinkEvent, type FeStorage, type OutboxItem } from "../fe-link";
+import { slotKey, type Target } from "../protocol";
+import type { DaemonChat, DaemonOutcome, DaemonPort } from "./gateway";
+
+declare const __BOTLING_BUILD_VERSION__: string;
+const FE_VERSION = typeof __BOTLING_BUILD_VERSION__ === "string" ? __BOTLING_BUILD_VERSION__ : (require("../../package.json") as { version: string }).version;
+
+export const REMOTE_DEVICE_ID = "remote-v1";
+/** How long an action waits for botlingd's outcome before the device is told `pending` (it asks for a receipt later). */
+const OUTCOME_WAIT_MS = 15_000;
+/** Bot streams followed at once for change notices and card bases. */
+const FOLLOW_LIMIT = 8;
+/** Change notices are coalesced to at most one per this many ms. */
+const NOTICE_MS = 500;
+
+export interface DaemonLinkOptions {
+  storage: FeStorage;
+  dial: Dial;
+  token: () => string | undefined;
+  log?: (text: string) => void;
+  outcomeWaitMs?: number;
+}
+
+type Final = Exclude<DaemonOutcome, { state: "pending" }>;
+
+export class DaemonLink implements DaemonPort {
+  private readonly outcomeListeners = new Set<(slot: string, outcome: Final) => void>();
+  private readonly changeListeners = new Set<(bots: string[] | null) => void>();
+  private readonly waiters = new Map<string, (outcome: Final) => void>();
+  private readonly followed: string[] = [];
+  private componentsStamp: string | undefined;
+  private pendingBots = new Set<string>();
+  private pendingList = false;
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  private srv: string | null = null;
+
+  private constructor(private readonly link: FeLink, private readonly options: DaemonLinkOptions) {
+    link.on((event) => this.onEvent(event));
+  }
+
+  static async open(options: DaemonLinkOptions): Promise<DaemonLink> {
+    const link = await FeLink.open({
+      storage: options.storage, dial: options.dial, deviceId: REMOTE_DEVICE_ID, feVersion: FE_VERSION, clock: systemClock,
+      reconnectFastMs: 1_000, reconnectFastWindowMs: 60_000,
+      get token() { return options.token(); },
+    });
+    const daemon = new DaemonLink(link, options);
+    link.start();
+    return daemon;
+  }
+
+  async close(): Promise<void> {
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
+    await this.link.close();
+  }
+
+  state(): "live" | "connecting" | "offline" {
+    const status = this.link.status;
+    if (status.attached) return "live";
+    return status.offline ? "offline" : "connecting";
+  }
+
+  onOutcome(listener: (slot: string, outcome: Final) => void): () => void {
+    this.outcomeListeners.add(listener);
+    return () => this.outcomeListeners.delete(listener);
+  }
+
+  onChange(listener: (bots: string[] | null) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  async bots(): Promise<BotView[]> {
+    const answer = await this.read({ type: "chat.snapshot", ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as { bots: BotView[]; componentsStamp?: string };
+    if (answer.componentsStamp) this.componentsStamp = answer.componentsStamp;
+    return answer.bots;
+  }
+
+  async waiting(): Promise<WaitingView> {
+    return await this.read({ type: "waiting.list" }) as WaitingView;
+  }
+
+  async chat(botId: string): Promise<DaemonChat> {
+    this.follow(botId);
+    const chat = await this.read({ type: "chat.open", botId }) as ChatSnapshot;
+    return { messages: chat.messages, running: chat.running, live: chat.live, ...(chat.history ? { history: chat.history } : {}) };
+  }
+
+  send(botId: string, text: string): Promise<DaemonOutcome> {
+    return this.submit(botId, { type: "chat.send", botId, text });
+  }
+
+  choose(botId: string, messageId: string, index: number): Promise<DaemonOutcome> {
+    return this.submit(botId, { type: "chat.choose", botId, messageId, index });
+  }
+
+  answer(botId: string, messageId: string, picks: number[]): Promise<DaemonOutcome> {
+    return this.submit(botId, { type: "chat.answer", botId, messageId, text: "", picks: picks.map((pick) => ({ options: [pick] })) });
+  }
+
+  private async read(cmd: Command): Promise<unknown> {
+    if (!this.link.status.attached) throw new Error("botlingd is not connected");
+    return this.link.request(cmd);
+  }
+
+  /** Follows a bot's stream (its cursor is the basis of an answer; its entries are change notices), newest few only. */
+  private follow(botId: string): void {
+    const at = this.followed.indexOf(botId);
+    if (at >= 0) this.followed.splice(at, 1);
+    this.followed.push(botId);
+    this.link.subscribe(`bot:${botId}` as never);
+    while (this.followed.length > FOLLOW_LIMIT) this.link.unsubscribe(`bot:${this.followed.shift()!}` as never);
+  }
+
+  private async submit(botId: string, cmd: Command): Promise<DaemonOutcome> {
+    if (!this.link.status.attached) return { state: "failed", error: { code: "unavailable", message: "The Botling server is not connected; nothing was sent." } };
+    const target = `bot:${botId}` as Target;
+    let basis: { logId: string; seq: number } | undefined;
+    if (cmd.type !== "chat.send") {
+      this.follow(botId);
+      basis = await this.cursorOf(target);
+      if (!basis) return { state: "failed", error: { code: "unavailable", message: "The chat is not loaded yet; nothing was sent." } };
+    }
+    const item = await this.link.submit(target, cmd, basis as never);
+    const key = slotKey(item.slot);
+    if (item.outcome) return finalOf(item);
+    return new Promise<DaemonOutcome>((resolve) => {
+      const timer = setTimeout(() => { this.waiters.delete(key); resolve({ state: "pending", slot: key }); }, this.options.outcomeWaitMs ?? OUTCOME_WAIT_MS);
+      timer.unref?.();
+      this.waiters.set(key, (outcome) => { clearTimeout(timer); resolve(outcome); });
+    });
+  }
+
+  private async cursorOf(target: Target): Promise<{ logId: string; seq: number } | undefined> {
+    for (let i = 0; i < 50; i++) {
+      const cursor = this.link.cursor(target as never);
+      if (cursor) return { logId: cursor.logId, seq: cursor.seq };
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return undefined;
+  }
+
+  private onEvent(event: FeLinkEvent): void {
+    if (event.type === "outcome") {
+      if (!event.item.outcome) return;
+      const key = slotKey(event.item.slot);
+      const outcome = finalOf(event.item);
+      const waiter = this.waiters.get(key);
+      if (waiter) { this.waiters.delete(key); waiter(outcome); }
+      for (const listener of this.outcomeListeners) listener(key, outcome);
+      if (event.item.outcome) void this.link.dismiss(event.item.slot).catch(() => undefined);
+      return;
+    }
+    if (event.type === "state") {
+      const server = this.link.server;
+      if (server && server !== this.srv) {
+        this.srv = server;
+        this.link.subscribe(`srv:${server}` as never);
+      }
+      this.notice(null);
+      return;
+    }
+    const stream = event.type === "entries" ? event.stream : event.type === "snap" ? event.snap.stream : event.type === "reset" ? event.reset.stream
+      : event.type === "live" ? event.stream : null;
+    if (!stream) return;
+    if (stream.startsWith("bot:")) this.notice([stream.slice(4)]);
+    else if (stream.startsWith("srv:")) this.notice(null);
+  }
+
+  private notice(bots: string[] | null): void {
+    if (bots === null) this.pendingList = true;
+    else for (const bot of bots) this.pendingBots.add(bot);
+    if (this.noticeTimer) return;
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = null;
+      const list = this.pendingList;
+      const changed = [...this.pendingBots];
+      this.pendingList = false;
+      this.pendingBots = new Set();
+      for (const listener of this.changeListeners) {
+        if (list) listener(null);
+        if (changed.length) listener(changed);
+      }
+    }, NOTICE_MS);
+    this.noticeTimer.unref?.();
+  }
+}
+
+function finalOf(item: OutboxItem): Final {
+  const outcome = item.outcome!;
+  if (outcome.kind === "applied") {
+    const result = outcome.result as { messageId?: unknown } | undefined;
+    // chat.send's result names the reply line (server/intents/handlers.ts); the user's own line carries the slot.
+    return { state: "done", ...(item.cmd.type === "chat.send" && typeof result?.messageId === "string" ? { replyId: result.messageId } : {}) };
+  }
+  if (outcome.kind === "refused") return { state: "failed", error: { code: "forbidden", message: (outcome.detail ?? `Refused (${outcome.reason}).`).slice(0, 400) } };
+  return { state: "failed", error: { code: "unavailable", message: `Not done (${outcome.kind}).` } };
+}
