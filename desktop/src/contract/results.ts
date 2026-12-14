@@ -12,6 +12,8 @@ import type { BotSettingsView, ImportView, RunView, UpdateView, UsageView } from
 import { Command, PluginStoreView, PluginsView } from "./commands";
 import type { SkillsView } from "./skills";
 import type { ExternalMcpView } from "./external-mcp";
+import type { PeerApproveResult, PeerCancelResult, PeerReadResult, PeerSendResult, PeerStartResult, PeerStatusResult } from "./peer";
+import type { SatelliteView } from "./satellites";
 import type { CommandType, WebPluginSpecView } from "./commands";
 
 /** Commands the renderer may send. */
@@ -226,6 +228,11 @@ export interface Results {
   "skills.apply": SkillsView;
   "externalMcp.view": ExternalMcpView;
   "externalMcp.setBot": ExternalMcpView;
+  "satellites.list": { satellites: SatelliteView[] };
+  "satellites.add": { satellite: SatelliteView };
+  "satellites.rename": { satellite: SatelliteView };
+  "satellites.setFolders": { satellite: SatelliteView };
+  "satellites.remove": { satellite: SatelliteView };
   "bot.configure": BotSettingsView;
   "bot.restart": { restart: "next-message" | "asleep" };
   "engineDefaults.applyAll": { applied: number; failed: { botId: string; name: string; reason: string }[] };
@@ -240,6 +247,12 @@ export interface Results {
   "files.data": { files: PendingFileView[] };
   "files.remove": { files: PendingFileView[] };
   "attachment.file": { path: string; type: string };
+  "peer.worker.start": PeerStartResult;
+  "peer.worker.send": PeerSendResult;
+  "peer.worker.cancel": PeerCancelResult;
+  "peer.worker.status": PeerStatusResult;
+  "peer.worker.approve": PeerApproveResult;
+  "peer.content.read": PeerReadResult;
 }
 export type ResultOf<T extends CommandType> = Results[T];
 

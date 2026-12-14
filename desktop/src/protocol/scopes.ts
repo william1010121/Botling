@@ -8,6 +8,10 @@
 //   dialogs, Finder, local paths and files, installs, updates, machine-security settings) exist only for the desktop
 //   window on its own server, over the local socket. They are never accepted from a remote session, whatever its scope.
 // - `server` (M5-01, the call-in commands): only a valid server origin may send it, never a device or the local window.
+// - `peer` (design P): what a primary asks a satellite. Only a peer session may send it (roles.ts `peerRefusal`), a peer
+//   session sends nothing else, and no plugin may be granted one (`CommandTypeEnum` leaves them out).
+// - `satellites.*` (design P, R04) are `admin`, and no plugin may be granted or send one either (`CommandTypeEnum` leaves
+//   them out; `grantAllows` refuses them): only the user in this window adds satellites and their allowed folders.
 //
 // `Record<CommandType, …>` makes a new contract command a type error here until it is classified (as M1's
 // COMMAND_ROUTES). The owner enforces the scope; the accepting server checks too (§11.7).
@@ -18,7 +22,7 @@ import { z } from "zod";
 import type { Command, CommandType, SettingsChange } from "../contract";
 
 /** The scope a command needs: a device scope, or one only the local desktop window has. */
-export const CommandScope = z.enum(["read", "reply", "approve", "manage", "admin", "machine", "server"]);
+export const CommandScope = z.enum(["read", "reply", "approve", "manage", "admin", "machine", "server", "peer"]);
 export type CommandScope = z.infer<typeof CommandScope>;
 
 const read: CommandScope = "read";
@@ -27,6 +31,7 @@ const approve: CommandScope = "approve";
 const manage: CommandScope = "manage";
 const admin: CommandScope = "admin";
 const machine: CommandScope = "machine";
+const peer: CommandScope = "peer";
 
 /**
  * The scope of every contract command. `settings.set` is `manage` here; a machine-security key raises it to `machine`
@@ -136,6 +141,12 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "skills.apply": admin,
   "externalMcp.view": admin,
   "externalMcp.setBot": admin,
+  // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
+  "satellites.list": admin,
+  "satellites.add": admin,
+  "satellites.rename": admin,
+  "satellites.setFolders": admin,
+  "satellites.remove": admin,
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).
@@ -177,6 +188,14 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "updates.open": machine,
   "updates.restart": machine,
   "updates.stage": machine,
+
+  // A primary's asks of a satellite, on a peer link only (design P).
+  "peer.worker.start": peer,
+  "peer.worker.send": peer,
+  "peer.worker.cancel": peer,
+  "peer.worker.status": peer,
+  "peer.worker.approve": peer,
+  "peer.content.read": peer,
 };
 
 /**
@@ -185,6 +204,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
  */
 export const MACHINE_SETTINGS: ReadonlySet<SettingsChange["key"]> = new Set<SettingsChange["key"]>([
   "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject", "resultPublishing",
+  // Lets bots hand work to the user's other machines (design P): only this machine's own window turns it on.
+  "experimentalSatellites",
 ]);
 
 /** The scope this command needs (a machine-security `settings.set` needs `machine`). */

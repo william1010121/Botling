@@ -136,13 +136,23 @@ plus, by kind:
   control socket taken, disables multiplexing and connects on its own (a new TCP connection per exec, the T3 #11287
   failure below); with `ControlMaster=no` and a dead master, ssh falls back to a direct connection, which
   `ProxyCommand=false` turns into an immediate failure (the mux client runs before any proxy command)
-  **(unverified: R03 checks both against the real OpenSSH on a spike host)**.
+  (verified by R03 on OpenSSH 10.0p2: with the master killed an exec exits non-zero, and sshd logs one login and one TCP
+  connection in all, the master's; `ProxyCommand=false` on the command line also disables a `ProxyJump` from the config).
 - `ClearAllForwardings=yes` drops any `LocalForward`, `RemoteForward` or `DynamicForward` the user's config has for that
   host, so the master never opens a path from the satellite back to the Mac; the app never uses `-R`. The app's own
-  `-O forward` requests go through the control socket after start-up and are not affected **(unverified: R03 checks)**.
+  `-O forward` requests go through the control socket after start-up and are not affected (verified by R03).
+  **Exception (R03):** `ClearAllForwardings=yes` also clears a `-L` given on the same command line, so
+  `-O forward` / `-O cancel` run with `-F /dev/null` (no user or system config is read, so none of its forwardings can
+  ride along to the master) and without `ClearAllForwardings`; every other fixed option stays. The master, each exec,
+  `-O check|exit` and `-G` keep `ClearAllForwardings=yes`.
   `StreamLocalBindMask=0177` makes the forwarded socket 0600 (the default, spike finding 8, now explicit);
   `StreamLocalBindUnlink=yes` lets a relink replace a socket file a killed master left behind. `UpdateHostKeys=no`: the
   app never writes the user's `known_hosts`.
+- ssh expands `%` tokens, `${VAR}` and a leading `~` in `-S` and in a forward's local socket path, so a data folder
+  holding `%` or `$` (or a relative one) is refused before any ssh starts.
+- "Confirmed gone" (CS-15) is both halves: the old master's process group has exited **and** nothing answers `-O check`
+  on the control socket. A master that left its group (`ForkAfterAuthentication yes` in the user's config daemonizes it)
+  is told `-O exit` until it stops answering; until then the transport refuses a new master.
 
 - The host list and every resolved option come from the user's `~/.ssh/config` through `ssh -G <alias>` (handles
   `Include`, `Match`, `ProxyJump`, `IdentityAgent`). The app's own lister only enumerates `Host` aliases.
@@ -196,7 +206,8 @@ protocol boundary (CS-03 mutation batch at review).
   refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
   path) and name only its own `peer:` stream in `want` / `cursors`. **The primary refuses every `as: "peer"` hello**, so
   the peer link is one-way: the primary is always the client.
-- `RoleRule` gains a `peer` column (`desktop/src/protocol/roles.ts`) and `SessionKind` a `peer` flag; the socket session
+- `RoleRule` gains a `peer` column (`desktop/src/protocol/roles.ts`) and `SessionKind` a `peer` field (`{ primary }`, the
+  peer's `deviceId`, so the frame codec itself refuses every stream but `peer:<primary>`, `roles.ts` `peerRefusal`); the socket session
   (`desktop/src/server/session/session.ts`, today a constant `{ local: true }`) sets it after the peer `hello`, and a peer
   session is not `local` for `localOnly` rows. A peer may send `hello`, `ping`, `bye`, `req`, and `sub` / `unsub` / `ack`
   for `peer:<its deviceId>` only. A satellite sends a peer only `welcome`, `batch`, `reset`, `res`, `res.part`, `ping`,
@@ -228,7 +239,12 @@ Named `peer.content.read`, not `content.read`: the plugin API already has a `con
 (`desktop/src/core/plugins/requests.ts`), and one `peer.` prefix keeps the peer allowlist one rule. Pruning uses the
 stream's own `ack` (below); there is no separate ack request. `app_handoff` fields that change how a worker runs and
 that `start` does not carry (`isolated_git`, `role`, `subagent_type`, `artifact`) are refused together with `host` in
-phase 1, never dropped silently; `group` stays on the primary.
+phase 1, never dropped silently; `group` stays on the primary. `peer.worker.start` and `peer.worker.send` are capped at
+252 KiB of JSON-escaped UTF-8 (`PEER_COMMAND_BYTES`, `desktop/src/contract/peer.ts`) so each fits one frame; a `host`
+handoff whose `instructions` (or a follow-up whose message) do not fit is refused on the primary, never cut. The answers
+are `PeerStartResult`, `PeerSendResult`, `PeerCancelResult`, `PeerStatusResult` (`items`, one per key asked; `ended`
+carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `PeerReadResult` (`{ data, size }`) in the
+same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
 descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path

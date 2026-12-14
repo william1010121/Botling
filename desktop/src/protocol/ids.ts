@@ -26,7 +26,10 @@ export type OriginEpoch = z.infer<typeof OriginEpoch>;
 /** Who issues a command: a device id, the local desktop front end, or a server id (§2). */
 export const Origin = Id;
 
-/** A stream: `bot:<botId>` (a log stream, §8.1) or `srv:<serverId>` (a table stream, §8.2). */
+/**
+ * A stream: `bot:<botId>` (a log stream, §8.1), `srv:<serverId>` (a table stream, §8.2) or `peer:<primary serverId>` (a
+ * satellite's worker events for one primary, a log stream read only on a peer session; peer.ts, roles.ts).
+ */
 export const StreamId = z.string().max(STREAM_ID_MAX_LENGTH).regex(STREAM_ID_PATTERN);
 export type StreamId = z.infer<typeof StreamId>;
 /** A command's target names the stream whose owner applies it (§11.1). */

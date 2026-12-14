@@ -54,6 +54,24 @@ it("refuses attempts by an installed plugin to control a workflow", () => {
   expect(grantAllows({ ...row(), author: "builtin" }, via(), command, NAME).ok).toBe(false);
 });
 
+it("review R04: no plugin sends a satellites command, installed, built-in or with the type in its manifest and record", () => {
+  const commands = [
+    { type: "satellites.add", alias: "buildbox" },
+    { type: "satellites.setFolders", satelliteId: "s1", folders: [{ label: "home", path: "/home/u" }] },
+    { type: "satellites.rename", satelliteId: "s1", name: "box" },
+    { type: "satellites.remove", satelliteId: "s1" },
+    { type: "satellites.list" },
+  ] as Command[];
+  const types = commands.map((command) => command.type);
+  const declared = row({ requests: types, grants: { [H1]: grant("write", types) } });
+  for (const command of commands) {
+    expect(grantAllows(declared, via(), command, NAME).ok, command.type).toBe(false);
+    expect(grantAllows({ ...row(), author: "builtin" }, via(), command, NAME).ok, command.type).toBe(false);
+  }
+  // The same installed plugin still sends an ordinary admin act (the trust model is otherwise unchanged).
+  expect(grantAllows(declared, via(), fakeCommand({ type: "externalMcp.view" }), NAME).ok).toBe(true);
+});
+
 describe("2026-11-16 trust model: grantAllows (pure)", () => {
   it("an uninstalled plugin is refused: no row, or a row with no approval record (a bot or a copied folder put it there)", () => {
     expect(grantAllows(null, via(), send(), NAME)).toEqual({ ok: false, detail: `plugin my.plugin is not installed on ${NAME}` });

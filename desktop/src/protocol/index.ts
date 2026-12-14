@@ -12,3 +12,4 @@ export * from "./scopes";
 export * from "./interrupted";
 export * from "./table-rows";
 export * from "./messages-m3";
+export * from "./peer";

@@ -245,6 +245,8 @@ export const SettingsView = z.strictObject({
   /** Developer mode (1.x's `developerMode`): the project that is Botling's own source gets what you flag as "not right". Phase 5a. */
   developerMode: z.boolean(),
   developerProject: BotId.nullable(),
+  /** The experimental SSH satellites (docs/remote-server-ssh.md, design P): present and true only when turned on; off by default. */
+  experimentalSatellites: z.boolean().optional(),
   /** Phase 5b (2.0 only): main looks at GitHub Releases for a newer Botling 2 (once a day; off by default). */
   updateCheck: z.boolean(),
   /** Keyboard shortcuts the user rebound (id to binding, see shortcuts.ts); an id left out has its default. */
@@ -290,6 +292,7 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("rightPanelCollapsed"), value: z.boolean() }),
   z.strictObject({ key: z.literal("developerMode"), value: z.boolean() }),
   z.strictObject({ key: z.literal("developerProject"), value: BotId.nullable() }),
+  z.strictObject({ key: z.literal("experimentalSatellites"), value: z.boolean() }),
   z.strictObject({ key: z.literal("railCollapsed"), value: z.boolean() }),
   z.strictObject({ key: z.literal("pinnedBots"), value: z.array(BotId).max(200) }),
   z.strictObject({ key: z.literal("idleBots"), value: z.array(BotId).max(200) }),

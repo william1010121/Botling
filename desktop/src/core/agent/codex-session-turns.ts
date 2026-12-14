@@ -662,9 +662,8 @@ export class CodexSessionTurns {
       void this.core.handoff(editor ? "component-editor" : "codex-thread", { instructions, name, ...(configured ? { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } } : {}), ...(typeof args.group === "string" ? { group: args.group } : {}), ...(isolatedGit ? { isolatedGit } : {}), ...(effort ? { effort } : {}), ...(model ? { model } : {}) }).catch(() => undefined);
       this.nextTask = null;
       out.push(...this.take());
-      const effective = editor ? null : effort ?? defaultEffort ?? null;
       // The receipt the core gave this worker when it made it (the one its row's pick came from) names what it runs on, when the bot has defaults.
-      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effective, model: model ?? defaultModel ?? null, ...this.core.receiptOf(task) }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
+      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effort ?? defaultEffort ?? null, model: model ?? defaultModel ?? null, ...this.core.receiptOf(task) }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
     } else if (tool === "app_send_message" && typeof args.task_id === "string" && typeof args.message === "string" && args.message && this.core.get(args.task_id)) {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {

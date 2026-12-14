@@ -8,6 +8,8 @@ import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 import { WORKFLOW_COMMANDS } from "./workflow";
+import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
+import { SATELLITE_COMMANDS, SATELLITE_COMMAND_TYPES } from "./satellites";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -205,6 +207,9 @@ const BASE_COMMANDS = [
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */
   ...WORKFLOW_COMMANDS,
+  /** What a primary asks a satellite on a peer link (scope `peer`, design P). */
+  ...PEER_COMMANDS,
+  ...SATELLITE_COMMANDS,
   z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
@@ -513,8 +518,12 @@ const BASE_COMMANDS = [
 ] as const;
 type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
-/** Every contract command name; used to bound `plugin.grant.requests` (§11.7). */
-export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]);
+/**
+ * Every contract command name a plugin may be granted; bounds `plugin.grant.requests` (§11.7). The `peer` commands are
+ * left out: only a peer link asks them, never a plugin. The `satellites` commands too: only the user in this machine's
+ * window adds a satellite or its allowed folders (design P), whatever a plugin's install or grant says.
+ */
+export const CommandTypeEnum = z.enum([...BASE_COMMAND_TYPES, "plugin.grant"]).exclude([...PEER_COMMAND_TYPES, ...SATELLITE_COMMAND_TYPES]);
 
 export const Command = z.discriminatedUnion("type", [
   ...BASE_COMMANDS,

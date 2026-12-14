@@ -107,8 +107,30 @@ describe("M5-13a: plugin:<name> row schema", () => {
       })).success, `grant ${type}`).toBe(false);
     }
 
-    // The set a plugin may request (CommandTypeEnum, which the row schema uses) is exactly every command not in scope server.
-    expect([...CommandTypeEnum.options].sort()).toEqual(Object.entries(COMMAND_SCOPES).filter(([, scope]) => scope !== "server").map(([type]) => type).sort());
+    // A satellite's peer commands (design P) are never a plugin's request either.
+    for (const type of ["peer.worker.start", "peer.content.read"]) {
+      expect(PluginRow.safeParse(sampleRow({
+        manifest: { ...(base.manifest as Record<string, unknown>), requests: ["chat.send", type] },
+      })).success, `manifest ${type}`).toBe(false);
+      expect(PluginRow.safeParse(sampleRow({
+        grants: { [hash]: { ...baseGrant, requests: [type] } },
+      })).success, `grant ${type}`).toBe(false);
+    }
+
+    // Nor the satellite registry's commands (review R04): only the user in this machine's window sets up satellites.
+    for (const type of ["satellites.add", "satellites.setFolders"]) {
+      expect(PluginRow.safeParse(sampleRow({
+        manifest: { ...(base.manifest as Record<string, unknown>), requests: ["chat.send", type] },
+      })).success, `manifest ${type}`).toBe(false);
+      expect(PluginRow.safeParse(sampleRow({
+        grants: { [hash]: { ...baseGrant, requests: [type] } },
+      })).success, `grant ${type}`).toBe(false);
+    }
+
+    // The set a plugin may request (CommandTypeEnum, which the row schema uses) is exactly every command not in scope
+    // server or peer, and not a satellites command (review R04).
+    expect([...CommandTypeEnum.options].sort()).toEqual(Object.entries(COMMAND_SCOPES)
+      .filter(([type, scope]) => scope !== "server" && scope !== "peer" && !type.startsWith("satellites.")).map(([type]) => type).sort());
 
     // Invalid codeHash (root or grant key) and negative/float `at` are refused.
     expect(PluginRow.safeParse(sampleRow({ codeHash: "bad hash!" })).success).toBe(false);
