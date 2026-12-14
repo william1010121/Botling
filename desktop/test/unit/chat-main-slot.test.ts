@@ -365,3 +365,24 @@ describe("the call sites", () => {
     expect(frame).not.toMatch(/kind: "component"/);
   });
 });
+
+it("opens resource dispatch from the worker count without changing preferences or fetching fifteen histories", async () => {
+  const rows = Array.from({ length: 15 }, (_, index) => ({
+    id: "wk" + index, title: "Worker " + index, head: "claude" as const, status: "running" as const,
+    startedAt: 12, endedAt: null, settled: false, unsettledAt: null, prompt: "Inspect the index",
+  }));
+  const page = await draw({ bots: [{ ...siteBotLike(SITE), subagentRows: rows }], shown: SITE });
+  const click = async (selector: string) => act(async () => { page.host.querySelector<HTMLButtonElement>(selector)!.click(); });
+  await click(".rail-dispatch");
+  const requests = () => page.requests.filter(request => request.type === "subagent.view");
+  expect(pressed(page)).toBe("botling/dispatch");
+  expect(page.host.querySelectorAll(".dispatch-row")).toHaveLength(15);
+  expect(requests()).toHaveLength(0);
+  await click(".dispatch-row");
+  expect(requests()).toHaveLength(1);
+  expect(page.host.querySelector(".dispatch-detail")).toBeTruthy();
+  await click(".dispatch-close");
+  expect(page.host.querySelector(".dispatch-tab")).toBeNull();
+  expect(pressed(page)).toBe("chat");
+  expect(asks(page)).toEqual([]);
+});
