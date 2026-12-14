@@ -135,6 +135,12 @@ function scripted(opts: { random?: () => number; aliasInConfig?: boolean; agent?
   return { clock, log, supervisor, transport };
 }
 
+/**
+ * Most waits a 10-minute zero-backoff loop may take (about 4 a minute: 3 failed connects, then the budget wait). Without
+ * a brake the simulated clock never moves; the cap fails the test fast instead of spinning until the runner's timeout.
+ */
+const STEP_CAP = 200;
+
 /** The most connects in any CONNECT_WINDOW_MS window. */
 const busiestWindow = (starts: number[]) => Math.max(0, ...starts.map((t) => starts.filter((u) => u >= t && u < t + CONNECT_WINDOW_MS).length));
 
@@ -179,7 +185,8 @@ describe("backoff (full jitter, effect Schedule) and the connection budget", () 
       const end = clock.now() + 10 * 60_000;
       let sleeping = log.until(asleep, "sleep");
       supervisor.start();
-      while (clock.now() < end) {
+      for (let steps = 0; clock.now() < end; steps++) {
+        if (steps > STEP_CAP) throw new Error("the simulated clock does not move: nothing brakes the connects");
         await sleeping;
         sleeping = log.until(asleep, "sleep");
         clock.fireNext();
@@ -360,7 +367,7 @@ describe("the checks before a new master are made again after their awaits (CS-0
   });
 
   it("review R05: stop() and at once start(): stop() resolves, the old loop ends, one new loop connects", async () => {
-    const { log, supervisor, transport } = scripted();
+    const { clock, log, supervisor, transport } = scripted({ random: () => 0.999999 });
     supervisors.push(supervisor);
     transport.master = () => undefined;
     let live = log.until((s) => s.kind === "live");
@@ -376,6 +383,11 @@ describe("the checks before a new master are made again after their awaits (CS-0
     expect(transport.starts).toHaveLength(2);
     expect(log.seen.slice(mark).map((s) => s.kind)).toEqual(["connecting", "live"]); // stop() did not write "off" over the new run
     expect(supervisor.state.kind).toBe("live");
+    // The old loop ended without taking a backoff step: the new loop's first failure waits the first step (2 s).
+    const sleeping = log.until(asleep);
+    transport.die();
+    const waiting = await sleeping;
+    expect(waiting.kind === "waiting" && Math.round((waiting.until - clock.now()) / 1000)).toBe(2);
   });
 
   it("review R05: retry() while the loop runs only cuts a wait short; 10 presses in a row never pass the budget", async () => {
@@ -649,7 +661,8 @@ describe("fake ssh: R03's transport under the supervisor", () => {
     const end = clock.now() + 10 * 60_000;
     let sleeping = log.until(asleep);
     supervisor.start();
-    while (clock.now() < end) {
+    for (let steps = 0; clock.now() < end; steps++) {
+      if (steps > STEP_CAP) throw new Error("the simulated clock does not move: nothing brakes the connects");
       await sleeping;
       sleeping = log.until(asleep);
       clock.fireNext();
