@@ -21,7 +21,7 @@
 // What is not here: backoff, the connection budget, stop states and the SSH_AUTH_SOCK choice (R05 passes `env`).
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { shellQuote } from "../../core/shot-command";
 import { endTree, processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter } from "../../core/process/tree";
 
@@ -141,8 +141,15 @@ export function controlFolder(dataDir: string): string {
   return dir;
 }
 
-/** Short, stable, per-alias socket names: 16 hex digits of sha256(alias), so a long alias never lengthens the path. */
+/**
+ * Short, stable, per-alias socket names: 16 hex digits of sha256(alias), so a long alias never lengthens the path.
+ * ssh expands `%` tokens and `${VAR}` in a ControlPath (`-S`) and in a forward's local socket path, and `~` at the start:
+ * a data folder with those would make ssh bind somewhere other than the path we check, so it is refused.
+ */
 export function socketPaths(dataDir: string, alias: string): { control: string; forward: string } {
+  if (!isAbsolute(dataDir) || /[%$]/.test(dataDir)) {
+    throw new SshError("path", `The data folder cannot hold an ssh control socket (it must be absolute, without "%" or "$"): ${oneLine(dataDir)}`);
+  }
   const id = createHash("sha256").update(checkAlias(alias)).digest("hex").slice(0, 16);
   const dir = join(dataDir, "ssh");
   const control = join(dir, `${id}.cm`);
@@ -357,9 +364,10 @@ export class SshTransport {
   private retire(master: ManagedProcess, graceMs = STOP_GRACE_MS): Promise<boolean> {
     this.retiring ??= (async () => {
       const gone = await endTree({ terminate: (grace) => master.terminate({ graceMs: grace }), gone: () => master.gone?.() }, graceMs);
+      const released = gone && (await this.socketReleased(graceMs));
       this.retiring = undefined;
-      if (!gone) {
-        this.log("master group not confirmed gone");
+      if (!released) {
+        this.log(gone ? "control socket still answers after the master's group exited" : "master group not confirmed gone");
         return false; // stays "retiring": the next stop() tries again, startMaster() stays refused
       }
       if (this.master === master) {
@@ -371,6 +379,26 @@ export class SshTransport {
       return true;
     })();
     return this.retiring;
+  }
+
+  /**
+   * The second half of "confirmed gone" (docs/remote-server-ssh.md, CS-15): nothing answers `-O check` on our control
+   * socket. A master that left its process group (ForkAfterAuthentication in the user's config daemonizes it) still
+   * would, holding its TCP connection: it is told `-O exit` and asked again until `graceMs` runs out. A check that cannot
+   * run counts as an answer (fail closed). No socket file, no spawn.
+   */
+  private async socketReleased(graceMs: number): Promise<boolean> {
+    const { control } = socketPaths(this.dataDir, this.alias);
+    const answers = async () => socketThere(control) && (await this.check().catch(() => true));
+    if (!(await answers())) return true;
+    this.log("a master outside its process group still answers; asking it to exit");
+    const deadline = Date.now() + Math.max(graceMs, 1_000);
+    do {
+      await this.control("exit").catch(() => undefined);
+      if (!(await answers())) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+    return false;
   }
 
   /**

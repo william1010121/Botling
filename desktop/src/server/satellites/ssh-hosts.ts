@@ -71,7 +71,8 @@ export function listHostAliases(configPath = join(homedir(), ".ssh", "config"), 
       if (key === "include") for (const arg of args) for (const file of includePaths(arg, sshDir, home)) walk(file, depth + 1);
       else if (key === "host") {
         for (const alias of args) {
-          if (/[*?!]/.test(alias) || alias.startsWith("-") || !ALIAS_PATTERN.test(alias) || seen.has(alias)) continue;
+          // ALIAS_PATTERN has no "*", "?" or "!", so wildcard patterns and negations fail it too.
+          if (alias.startsWith("-") || !ALIAS_PATTERN.test(alias) || seen.has(alias)) continue;
           seen.add(alias);
           aliases.push(alias);
         }
