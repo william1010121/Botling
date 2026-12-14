@@ -1,0 +1,22 @@
+{
+  "tests": [
+    "test/unit/satellite-ssh.test.ts"
+  ],
+  "build": false,
+  "mutants": [
+    {
+      "id": "s1",
+      "file": "src/server/satellites/ssh.ts",
+      "find": "    if (this.master || this.state !== \"none\") return false;\n    return this.socketReleased(graceMs);",
+      "replace": "    return this.socketReleased(graceMs);",
+      "why": "review: released() never tells the transport's own master to exit"
+    },
+    {
+      "id": "s2",
+      "file": "src/server/satellites/ssh.ts",
+      "find": "    if (this.master || this.state !== \"none\") return false;\n    return this.socketReleased(graceMs);",
+      "replace": "    if (this.master || this.state !== \"none\") return false;\n    return true;",
+      "why": "review: released() asks an earlier run's master to exit (CS-15 across a restart)"
+    }
+  ]
+}
