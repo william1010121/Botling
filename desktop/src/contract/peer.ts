@@ -37,7 +37,7 @@ export const PeerRun = z.number().int().min(1).max(1_000_000);
 export const PeerApprovalId = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/);
 /** A display text: one clean line, no control characters or line separators. */
 const OneLine = (max: number) => z.string().min(1).max(max).regex(/^[^\p{Cc}\u2028\u2029]+$/u, "one line without control characters");
-/** Worker text (instructions, a message): any text; the whole command's bytes are capped by `PEER_COMMAND_BYTES`. */
+/** Worker text (instructions, a message), free text; the whole command's bytes are capped by `PEER_COMMAND_BYTES`. */
 const WorkerText = z.string().min(1).max(PEER_COMMAND_BYTES);
 
 /**
