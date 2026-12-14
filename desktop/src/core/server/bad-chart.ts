@@ -2,10 +2,10 @@
 // ③ The bot whose reply drew the chart is asked, in its own chat, to redraw it: only it has the data and the context.
 // ④ A copy goes to the 「圖表」 sub bot of the Botling project (the developer project) for its case library: the chart's
 // HTML as it was, where it is stored, whose chat it came from and the user's words. No such sub bot: a visible note says
-// the copy was not filed. The request is the user's own line (it quotes the reply), so it adds no prompt rule.
-import { rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+// the copy was not filed (developer mode off: no copy and no note, it is a developer tool). The request is the user's own
+// line (it quotes the reply), so it adds no prompt rule.
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
 import { readHtmlRender } from "../app-tools/html-render";
 import { writeIncoming } from "../attachments";
@@ -16,6 +16,14 @@ import type { Core } from "../server";
 export const CHART_BOT_NAME = "圖表";
 /** The user's words: one line, at most this many characters (CS-L004: text from a user reaches a prompt as one clean line). */
 const WORDS_LIMIT = 500;
+
+/**
+ * Text that reaches a prompt (L-004): one line, control characters as spaces, and `@` as `＠`, so a chart title (the bot
+ * wrote it) or the box's words never call another bot into the chat (`sendWith` reads `@Name` as the user naming it).
+ */
+export function cleanLine(text: string, limit: number): string {
+  return oneLine(text.replace(/[\u0000-\u0009\u000e-\u001f\u007f-\u0084\u0086-\u009f]/g, " "), limit).replaceAll("@", "＠");
+}
 
 export type BadChartHost = Readonly<Pick<Core, "bot" | "bots" | "profiles" | "removed" | "developerProject" | "sendWith" | "language" | "options">>;
 type BadChartCommand = Extract<Command, { type: "chat.badChart" }>;
@@ -56,10 +64,8 @@ function caseText(zh: boolean, c: { title: string; renderId: string; botName: st
   ].join("\n");
 }
 
-/** The 「圖表」 sub bot of the developer project, if there is one (and it is not the chat itself). */
-function chartBot(host: BadChartHost) {
-  const project = host.developerProject();
-  if (!project) return null;
+/** The 「圖表」 sub bot of the developer project, if there is one. */
+function chartBot(host: BadChartHost, project: { id: string }) {
   const profile = host.profiles.find((candidate) => candidate.parent === project.id && !host.removed.has(candidate.id)
     && candidate.name.trim().toLowerCase() === CHART_BOT_NAME.toLowerCase());
   return profile ? host.bots.get(profile.id) ?? null : null;
@@ -79,13 +85,15 @@ export async function reportBadChart(host: BadChartHost, cmd: BadChartCommand): 
   if (!line || !ref) throw new ContractError("not_found", "That chart is not in that reply.");
   const zh = host.language() === "zh-Hant";
   const say = words(zh);
-  const said = oneLine(cmd.text.trim(), WORDS_LIMIT);
-  const title = oneLine(ref.title, 120);
+  const said = cleanLine(cmd.text.trim(), WORDS_LIMIT);
+  const title = cleanLine(ref.title, 120);
   // With two heads in one chat, the head that drew the chart is the one asked.
   const head = bot.members.length > 1 && bot.members.some((member) => member.engine === line.engine) ? line.engine as "claude" | "codex" | "agy" : undefined;
   const sent = await host.sendWith(bot, say.ask(title, renders.length > 1 ? say.place(index + 1) : "", said), { replyTo: line.id, files: [], ...(head ? { to: head } : {}) });
-  // Looked up after the send (CS-02): the sub bot may have been closed meanwhile.
-  const target = chartBot(host);
+  // Looked up after the send (CS-02): developer mode may have been turned off, the sub bot closed meanwhile.
+  const project = host.developerProject();
+  if (!project) return { sent: !sent.stoppedBy, copied: false };
+  const target = chartBot(host, project);
   if (!target) {
     bot.appNotice(say.noChartBot);
     return { sent: !sent.stoppedBy, copied: false };
@@ -93,18 +101,25 @@ export async function reportBadChart(host: BadChartHost, cmd: BadChartCommand): 
   // The chart bot's own chart: its chat already has the request.
   if (target.id === bot.id) return { sent: !sent.stoppedBy, copied: false };
   const html = readHtmlRender(bot.store.directory, line.id, ref.id);
-  const folder = join(host.options.dataDir, "incoming", `chart-${randomUUID()}`);
-  const file = html ? writeIncoming(folder, `chart-${ref.id.slice(0, 12)}.html`, html) : null;
+  // A folder of its own (mkdtemp: new, 0700, never one that was there), removed whatever happens; relay copies the file.
+  let folder: string | null = null;
   try {
+    let file: string | null = null;
+    if (html) {
+      const incoming = join(host.options.dataDir, "incoming");
+      mkdirSync(incoming, { recursive: true });
+      folder = mkdtempSync(join(incoming, "chart-"));
+      file = writeIncoming(folder, `chart-${ref.id.slice(0, 12)}.html`, html);
+    }
     target.relay(caseText(zh, {
-      title, renderId: ref.id, botName: oneLine(bot.profile.name, 80), messageId: line.id, said, attached: file !== null,
+      title, renderId: ref.id, botName: cleanLine(bot.profile.name, 80), messageId: line.id, said, attached: file !== null,
       stored: join(bot.store.directory, `html-render-${ref.id}.json`),
     }), { files: file ? [file] : [] });
   } catch (error) {
     bot.appNotice(say.copyFailed(error instanceof Error ? error.message : String(error)));
     return { sent: !sent.stoppedBy, copied: false };
   } finally {
-    if (file) rmSync(dirname(file), { recursive: true, force: true });
+    if (folder) rmSync(folder, { recursive: true, force: true });
   }
   bot.appNotice(say.copied, undefined, undefined, { sourceID: target.id });
   return { sent: !sent.stoppedBy, copied: true };
