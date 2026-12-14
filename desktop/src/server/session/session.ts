@@ -120,7 +120,12 @@ export class Session extends SessionCore implements ShellWindow {
     if (!grant.tokenCurrent()) { this.bye("token", "peer.token changed (setup ran again); dial again with the new token"); return; }
     if (message.t === "unsub") { this.peerReader?.unsub(); return; }
     if (message.t === "ack") { void this.peerReader?.ack(message.cursor); return; }
-    this.peerReader ??= stream.attach(grant.primary, (frame) => this.send(frame, message.stream));
+    // Every batch or reset pushed later (new entries, after an await) checks the token again first (CS-02, CS-12): a
+    // session whose peer.token was replaced since gets `bye{token}`, never another entry.
+    this.peerReader ??= stream.attach(grant.primary, (frame) => {
+      if (!grant.tokenCurrent()) { this.bye("token", "peer.token changed (setup ran again); dial again with the new token"); return false; }
+      return this.send(frame, message.stream);
+    });
     void this.peerReader.subscribe(message.cursor);
   }
 

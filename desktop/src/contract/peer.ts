@@ -146,7 +146,7 @@ export type PeerReadResult = z.infer<typeof PeerReadResult>;
 export const PEER_ENTRY_BYTES = 192 * 1024;
 const PeerRunRef = { key: PeerKey, worker: PeerWorkerId, run: PeerRun };
 /** One normalized worker event (core/worker-core/events.ts `WorkerEvent`) as an object with its own `type`. */
-export const PeerWorkerEvent = z.record(z.string(), z.unknown()).refine((event) => typeof event.type === "string" && event.type.length > 0 && event.type.length <= 64, { message: "a worker event with its type" });
+export const PeerWorkerEvent = z.looseObject({ type: z.string().min(1).max(64) });
 /** `peer.event`: one worker event of a run (text deltas joined, see workers.ts; `process` is never sent). */
 export const PeerEventBody = z.strictObject({ ...PeerRunRef, event: PeerWorkerEvent });
 /** `peer.report`: the run ended; its outcome and the worker's report text. */
