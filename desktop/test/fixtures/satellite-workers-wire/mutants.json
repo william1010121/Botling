@@ -28,7 +28,7 @@
   {
    "id": "w04-follow-before-bind",
    "file": "src/core/worker-core/satellite.ts",
-   "find": "bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); }",
+   "find": "bind: (core) => { adapter.onClosed = source.follow(adapter, core); adapter.bind(core); }",
    "replace": "bind: (core) => { adapter.bind(core); }",
    "why": "the adapter follows the routing (entries reach it); the close hook stops following"
   },
@@ -140,7 +140,7 @@
   {
    "id": "x05-connector-transport",
    "file": "src/server/satellites/workers-source.ts",
-   "find": "      if (!(transport instanceof SshTransport)) throw new PeerLinkError(\"offline\", \"This satellite's transport cannot forward its socket.\");",
+   "find": "      if (!transport) throw new PeerLinkError(\"offline\", \"This satellite's transport cannot forward its socket.\");",
    "replace": "",
    "why": "review: a transport that cannot forward refuses offline"
   },
@@ -192,6 +192,27 @@
    "find": "    readSecret: (path) => t.readSecret(path),\n",
    "replace": "",
    "why": "review: a wrapper passes every link method on (one dropped: the link refuses)"
+  },
+  {
+   "id": "x13-ledger-before-open",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!(this.routing as GatedRouting).opened) return null;\n",
+   "replace": "",
+   "why": "ledgerRows is unknown (null) until every bot's core is bound"
+  },
+  {
+   "id": "x14-ledger-satellite-id",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "satelliteRefOf(r)?.id === satelliteId && ",
+   "replace": "",
+   "why": "ledgerRows counts only runs on that satellite"
+  },
+  {
+   "id": "x15-ledger-open-states",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "LEDGER_OPEN.has(r.status)",
+   "replace": "true",
+   "why": "a finished run does not hold the upgrade restart"
   }
  ]
 }

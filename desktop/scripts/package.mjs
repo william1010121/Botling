@@ -20,6 +20,8 @@ import { RELEASE_MAJORS, isReleaseVersion } from "./release-check.mjs";
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const DEFAULT_SIGN_TEAM_ID = "FR6FXUQLQH";
+/** out/<this> holds the satellite bundle; the same name as Resources/<this> (src/server/satellites/bundle-source.ts). */
+export const SATELLITE_FOLDER = "satellite";
 const DEVELOPER_ID_APPLICATION_PREFIX = "Developer ID Application: ";
 const APPLE_CERTIFICATE_PREFIX_RE = /^(?:Developer ID (?:Application|Installer)|3rd Party Mac Developer (?:Application|Installer)):/;
 const IDENTITY_LINE_RE = /^\s*\d+\)\s+[0-9A-Fa-f]{40}\s+"([^"\r\n]+)"\s*$/;
@@ -138,6 +140,10 @@ export async function runPackage(args = process.argv.slice(2)) {
 
   const built = spawnSync(process.execPath, [join(desktop, "build.mjs")], { cwd: desktop, stdio: "inherit" });
   if (built.status !== 0) process.exit(built.status ?? 1);
+  // The satellite bundle beside app.asar (electron-builder.config.cjs extraResources `satellite`), packed from the
+  // out/ just built; a package without it would refuse every satellite setup, so a failed pack stops the package.
+  const packed = spawnSync(process.execPath, [join(desktop, "scripts", "pack-satellite.mjs"), join(desktop, "out", SATELLITE_FOLDER)], { cwd: desktop, stdio: "inherit" });
+  if (packed.status !== 0) process.exit(packed.status ?? 1);
 
   const { build, Platform } = await import("electron-builder");
   const platforms = [];

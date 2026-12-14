@@ -71,7 +71,7 @@ export interface SatelliteWorkersHost {
  */
 export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled"> {
   /** The adapter takes the satellites' `peer:` entries, relinks and removals from now on; the answer stops that. */
-  follow(adapter: SatelliteWorkerAdapter): () => void;
+  follow(adapter: SatelliteWorkerAdapter, core: Pick<SatelliteCoreHost, "all">): () => void;
 }
 
 /** One bot's host: the shared source plus that bot's own parts (bot/workers.ts `satelliteAdapter`). */
@@ -113,7 +113,7 @@ export function satelliteAdapterFor(
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
   }));
-  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter); adapter.bind(core); } };
+  return { adapters: [adapter], bind: (core) => { adapter.onClosed = source.follow(adapter, core); adapter.bind(core); } };
 }
 
 /**

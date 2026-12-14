@@ -410,3 +410,20 @@ describe("review: the link over satelliteCommands' guarded transport", () => {
     expect(inner.calls).toEqual(["forward /r/botlingd.sock", "cancelForward /r/botlingd.sock", "readSecret /r/peer.token", "exec"]);
   });
 });
+
+describe("review: ledgerRows for R-ship's upgrade restart (workersRunningSeam)", () => {
+  it("unknown before open(); counts the bots' open runs on that satellite only; a finished run no longer counts", async () => {
+    const t = wired({ open: false });
+    expect(t.bridge.ledgerRows(SAT)).toBeNull();
+    t.bridge.open();
+    expect(t.bridge.ledgerRows(SAT)).toBe(0);
+    t.parts.auto = (cmd) => (cmd.type === "peer.worker.start" ? { worker: "w1", created: true } : undefined);
+    const { task_id } = await headHandoff(t.core, { instructions: "x", host: "box/repo" });
+    await vi.waitFor(() => expect(t.store.get(task_id).engineData.satellite).toMatchObject({ created: true }));
+    expect(t.bridge.ledgerRows(SAT)).toBe(1);
+    expect(t.bridge.ledgerRows("sat-other")).toBe(0);
+    t.bridge.routing.apply(null as never, SAT, [entry("peer.report", { key: keyOf(task_id), worker: "w1", run: 1, outcome: "done", text: "ok" })]);
+    await vi.waitFor(() => expect(t.store.get(task_id)).toMatchObject({ status: "done" }));
+    expect(t.bridge.ledgerRows(SAT)).toBe(0);
+  });
+});
