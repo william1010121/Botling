@@ -252,3 +252,21 @@ it("uses the persisted height before loading and keeps a long reply open", async
   expect(bubble.querySelector(".collapsed")).toBeNull();
   expect(bubble.querySelectorAll(".markdown")).toHaveLength(2);
 });
+
+it("releases the tallest tab reservation and follows short, tall and short tab reports", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  setHtmlRenderCard(HTML_RENDER_COMPONENT, info, async () => "PCFkb2N0eXBlIGh0bWw+");
+  const create = () => htmlRenderCard("bot", "tabs", { ...ref, height: 520 });
+  const card = create();
+  document.body.append(card);
+  await Promise.resolve();
+  expect(card.style.minHeight).toBe("520px");
+  const frame = size(card, 120);
+  await vi.advanceTimersByTimeAsync(250);
+  for (const height of [120, 520, 120]) {
+    size(card, height);
+    expect(card.style.minHeight).toBe("");
+    expect(frame.style.height).toBe(`${height}px`);
+    expect(create().style.minHeight).toBe(`${height}px`);
+  }
+});

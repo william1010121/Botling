@@ -160,7 +160,10 @@ type Params = { id?: string; submission?: Submission; reply?: Reply; requestId?:
 
 type Storage = { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> };
 
-async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage) {
+/** The values one storage key was given, in order (the fold and the last place share the plugin's storage). */
+const sets = (set: { mock: { calls: unknown[][] } }, key: string) => set.mock.calls.filter(([name]) => name === key).map(([, value]) => value);
+
+async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage, botId = "project") {
   vi.useFakeTimers();
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const bundle = join(desktop, "out", "builtin-plugins", "botling.tickets", "dist", "web.js");
@@ -170,7 +173,7 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   const call = vi.fn(async (method: string, params: Params) => respond(method, params) ?? (method === "list" ? [...rows] : null));
   let dispose = () => {};
   activate({
-    context: { botId: "project" }, host: { call }, ...(storage ? { storage } : {}),
+    context: { botId }, host: { call }, ...(storage ? { storage } : {}),
     panels: { register: (_id: string, mount: (root: HTMLElement) => () => void) => { dispose = mount(root); } },
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -194,7 +197,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
     first.click("收合問題樹");
     await vi.advanceTimersByTimeAsync(0);
     expect(first.find("nav").hidden).toBe(true);
-    expect(storage.set).toHaveBeenLastCalledWith("railCollapsed", true);
+    expect(sets(storage.set, "railCollapsed")).toEqual([true]);
     first.find(".last-reply").click();
     await vi.advanceTimersByTimeAsync(2500);
     expect(first.find(".meta .id").textContent).toBe("T-02");
@@ -210,14 +213,15 @@ it("remembers the folded question tree in the frame's shell storage across ticke
     second.click("展開問題樹");
     await vi.advanceTimersByTimeAsync(0);
     expect(second.find("nav").hidden).toBe(false);
-    expect(storage.set).toHaveBeenLastCalledWith("railCollapsed", false);
+    expect(sets(storage.set, "railCollapsed")).toEqual([true, false]);
   } finally { second.dispose(); }
   document.body.replaceChildren();
 
   // A click made before the storage answers wins over the stored value; a storage that fails leaves the tree open.
   kept.set("railCollapsed", true);
   let answer = (_value: unknown) => {};
-  const slow = { get: vi.fn(() => new Promise<unknown>(resolve => { answer = resolve; })), set: vi.fn(async () => {}) };
+  const slow = { get: vi.fn((key: string) => key === "railCollapsed" ? new Promise<unknown>(resolve => { answer = resolve; }) : Promise.resolve()),
+    set: vi.fn(async (_key: string, _value: unknown) => {}) };
   const third = await mountPanel(rows, undefined, slow);
   try {
     await vi.advanceTimersByTimeAsync(100);
@@ -226,7 +230,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
     answer(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(third.find("nav").hidden).toBe(false);
-    expect(slow.set).toHaveBeenLastCalledWith("railCollapsed", false);
+    expect(sets(slow.set, "railCollapsed")).toEqual([true, false]);
   } finally { third.dispose(); }
   document.body.replaceChildren();
   const broken = { get: vi.fn(async () => { throw new Error("storage unavailable"); }), set: vi.fn(async () => { throw new Error("full"); }) };
@@ -243,7 +247,8 @@ it("waits briefly for the stored fold before the first draw and still folds on a
   const rows = [row("T-01"), row("T-02")];
   const slowStorage = () => {
     let answer = (_value: unknown) => {};
-    return { answer: (value: unknown) => answer(value), get: vi.fn(() => new Promise<unknown>(resolve => { answer = resolve; })), set: vi.fn(async () => {}) };
+    return { answer: (value: unknown) => answer(value), set: vi.fn(async (_key: string, _value: unknown) => {}),
+      get: vi.fn((key: string) => key === "railCollapsed" ? new Promise<unknown>(resolve => { answer = resolve; }) : Promise.resolve()) };
   };
   // The list arrives first: the tree is not painted open while the storage has not answered yet.
   const early = slowStorage();
@@ -268,7 +273,7 @@ it("waits briefly for the stored fold before the first draw and still folds on a
     late.answer(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(second.find("nav").hidden).toBe(true);
-    expect(late.set).not.toHaveBeenCalled();
+    expect(sets(late.set, "railCollapsed")).toEqual([]);
   } finally { second.dispose(); }
 });
 
@@ -296,9 +301,215 @@ it("keeps the folded tree when the view is switched in a narrow window and the w
     expect(find("nav").hidden).toBe(false);
     await resize(1200);
     expect(find("nav").hidden).toBe(true);
-    expect(storage.set.mock.calls).toEqual([["railCollapsed", true]]);
+    expect(sets(storage.set, "railCollapsed")).toEqual([true]);
     expect(kept.get("railCollapsed")).toBe(true);
   } finally { dispose(); }
+});
+
+type Panel = Awaited<ReturnType<typeof mountPanel>>;
+const scrollTo = (node: HTMLElement, top: number) => { node.scrollTop = top; node.dispatchEvent(new Event("scroll")); };
+
+/** Chromium's scrolling: an element inside `[hidden]` (display:none) has no scroll offset and drops one written to it. */
+function chromiumScroll() {
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+  const offsets = new WeakMap<Element, number>();
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get(this: Element) { return this.closest("[hidden]") ? 0 : offsets.get(this) ?? 0; },
+    set(this: Element, top: number) { if (!this.closest("[hidden]")) offsets.set(this, top); },
+  });
+  return () => Object.defineProperty(Element.prototype, "scrollTop", native);
+}
+
+it("brings back the last ticket, its reading mode and scroll per project, and falls back when it is gone", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01"), row("T-02", { state: "已解", reportPath: ".bot/tickets/T-02/report.html" }), row("T-03")];
+  const report = (method: string) => method === "report" ? "<h1>Report</h1>" : null;
+  const first = await mountPanel(rows, report, storage);
+  try {
+    expect(first.find(".meta .id").textContent).toBe("T-01");
+    first.click("顯示已解工單");
+    first.item("T-02", ".ticket-row");
+    await vi.advanceTimersByTimeAsync(0);
+    scrollTo(first.find(".user-bubble"), 30);
+    first.click("展開閱讀報告");
+    await vi.advanceTimersByTimeAsync(0);
+    // Scrolling writes once it settles, not on every scroll event.
+    const before = sets(storage.set, "lastTicket:project").length;
+    for (const top of [40, 80, 120]) scrollTo(first.find("#messages"), top);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sets(storage.set, "lastTicket:project").slice(before)).toEqual([{ id: "T-02", focus: false, reading: true, top: 120, quote: 30 }]);
+  } finally { first.dispose(); }
+  document.body.replaceChildren();
+
+  // Another tab, chat or an app restart: the same project opens on that ticket, in reading mode, at that scroll.
+  const restoreScrolling = chromiumScroll();
+  const second = await mountPanel(rows, report, storage);
+  try {
+    expect(storage.get).toHaveBeenCalledWith("lastTicket:project");
+    expect(second.find(".meta .id").textContent).toBe("T-02");
+    expect(second.find("nav").hidden).toBe(true);
+    expect(second.root.querySelector('[aria-label="回到工單"]')).not.toBeNull();
+    expect(second.root.querySelector("iframe")?.srcdoc).toContain("Report");
+    expect(second.find("#messages").scrollTop).toBe(120);
+    // The question is hidden while reading, so its offset is written again when reading mode ends.
+    expect(second.find(".user-bubble").scrollTop).toBe(0);
+    second.click("回到工單");
+    expect(second.find(".list").textContent).toContain("T-02");
+    expect(second.find(".user-bubble").scrollTop).toBe(30);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(storage.set).toHaveBeenLastCalledWith("lastTicket:project", { id: "T-02", focus: false, reading: false, top: 120, quote: 30 });
+  } finally { second.dispose(); restoreScrolling(); }
+  document.body.replaceChildren();
+
+  // Each project keeps its own place.
+  const other = await mountPanel(rows, report, storage, "other");
+  try {
+    expect(storage.get).toHaveBeenCalledWith("lastTicket:other");
+    expect(other.find(".meta .id").textContent).toBe("T-01");
+    expect(other.find("#messages").scrollTop).toBe(0);
+  } finally { other.dispose(); }
+  document.body.replaceChildren();
+
+  // A ticket that no longer exists, or a value that is not a place, opens today's default without an error.
+  for (const stale of [{ id: "T-09", focus: false, reading: true, top: 50, quote: 0 }, { id: "constructor" }, "__proto__", [1], null]) {
+    kept.set("lastTicket:project", stale);
+    const gone = await mountPanel(rows, report, storage);
+    try {
+      expect(gone.find(".meta .id").textContent).toBe("T-01");
+      expect(gone.find("nav").hidden).toBe(false);
+      expect(gone.find("#notice").textContent).toBe("");
+    } finally { gone.dispose(); }
+    document.body.replaceChildren();
+  }
+});
+
+it("brings back the board or the narrow list when no ticket was open", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01"), row("T-02")];
+  const first = await mountPanel(rows, undefined, storage);
+  try {
+    first.click("切換檢視 · 問題樹");
+    first.item("未解聚焦");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(kept.get("lastTicket:project")).toEqual({ id: null, focus: true, reading: false, top: 0, quote: 0 });
+  } finally { first.dispose(); }
+  document.body.replaceChildren();
+  const board = await mountPanel(rows, undefined, storage);
+  try {
+    expect(board.find(".lanes").hidden).toBe(false);
+    expect(board.root.querySelector(".meta")).toBeNull();
+  } finally { board.dispose(); }
+  document.body.replaceChildren();
+
+  // Narrow: the list was last, so a new mount shows the list; a ticket that was open comes back instead of the list.
+  kept.set("lastTicket:project", { id: null, focus: false, reading: false, top: 0, quote: 0 });
+  vi.stubGlobal("innerWidth", 390);
+  const narrow = await mountPanel(rows, undefined, storage);
+  try {
+    expect(narrow.find("main").hidden).toBe(true);
+    expect(narrow.find("nav").hidden).toBe(false);
+  } finally { narrow.dispose(); }
+  document.body.replaceChildren();
+  kept.set("lastTicket:project", { id: "T-02", focus: false, reading: false, top: 0, quote: 0 });
+  const opened = await mountPanel(rows, undefined, storage);
+  try {
+    expect(opened.find("main").hidden).toBe(false);
+    expect(opened.find(".meta .id").textContent).toBe("T-02");
+    opened.click("返回工單列表");
+    expect(opened.find("main").hidden).toBe(true);
+  } finally { opened.dispose(); }
+});
+
+it("does not overwrite the stored place before it is read, follows a late answer, and lets an early pick win", async () => {
+  const rows = [row("T-01"), row("T-02"), row("T-03")];
+  const slowStorage = () => {
+    let answer = (_value: unknown) => {};
+    return { answer: (value: unknown) => answer(value), set: vi.fn(async (_key: string, _value: unknown) => {}),
+      get: vi.fn((key: string) => key === "lastTicket:project" ? new Promise<unknown>(resolve => { answer = resolve; }) : Promise.resolve()) };
+  };
+  const place = { id: "T-02", focus: false, reading: false, top: 0, quote: 0 };
+  const late = slowStorage();
+  const first = await mountPanel(rows, undefined, late);
+  try {
+    await vi.advanceTimersByTimeAsync(400);
+    expect(first.find(".meta .id").textContent).toBe("T-01");
+    expect(sets(late.set, "lastTicket:project")).toEqual([]);
+    late.answer(place);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.find(".meta .id").textContent).toBe("T-02");
+  } finally { first.dispose(); }
+  document.body.replaceChildren();
+
+  const early = slowStorage();
+  const second = await mountPanel(rows, undefined, early);
+  try {
+    await vi.advanceTimersByTimeAsync(100);
+    second.item("T-03", ".ticket-row");
+    early.answer(place);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(second.find(".meta .id").textContent).toBe("T-03");
+    expect(sets(early.set, "lastTicket:project")).toEqual([{ ...place, id: "T-03" }]);
+  } finally { second.dispose(); }
+  document.body.replaceChildren();
+
+  // Anything else the user does on the default ticket before a late answer wins too: a draft, a press, a key, a wheel.
+  const press = (panel: Panel, label: string) => {
+    panel.find('button[aria-label="' + label + '"]').dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    panel.click(label);
+  };
+  const acts: [string, (panel: Panel) => void][] = [
+    ["draft", panel => panel.type("draft")],
+    ["fold", panel => press(panel, "收合問題樹")],
+    ["key", panel => panel.input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))],
+    ["wheel", panel => panel.find("#messages").dispatchEvent(new Event("wheel"))],
+  ];
+  for (const [name, act] of acts) {
+    const slow = slowStorage();
+    const panel = await mountPanel(rows, undefined, slow);
+    try {
+      await vi.advanceTimersByTimeAsync(400);
+      act(panel);
+      slow.answer(place);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(panel.find(".meta .id").textContent, name).toBe("T-01");
+      if (name === "draft") expect(panel.input.value).toBe("draft");
+      if (name === "fold") expect(panel.find("nav").hidden).toBe(true);
+      expect(sets(slow.set, "lastTicket:project"), name).toEqual([{ ...place, id: "T-01" }]);
+    } finally { panel.dispose(); }
+    document.body.replaceChildren();
+  }
+});
+
+it("writes the ticket and reading mode at once and a waiting scroll when the page is hidden, without the panel's dispose", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01"), row("T-02", { reportPath: ".bot/tickets/T-02/report.html" })];
+  const report = (method: string) => method === "report" ? "<h1>Report</h1>" : null;
+  const first = await mountPanel(rows, report, storage);
+  // Switching to the chat removes the frame and its dispose never runs: nothing may wait for it.
+  let second: Panel | undefined;
+  try {
+    first.item("T-02", ".ticket-row");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: false, top: 0, quote: 0 });
+    first.click("展開閱讀報告");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: true, top: 0, quote: 0 });
+    scrollTo(first.find("#messages"), 70);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toMatchObject({ top: 0 });
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kept.get("lastTicket:project")).toEqual({ id: "T-02", focus: false, reading: true, top: 70, quote: 0 });
+    document.body.replaceChildren();
+    second = await mountPanel(rows, report, storage);
+    expect(second.find(".meta .id").textContent).toBe("T-02");
+    expect(second.root.querySelector('[aria-label="回到工單"]')).not.toBeNull();
+    expect(second.find("#messages").scrollTop).toBe(70);
+  } finally { first.dispose(); second?.dispose(); }
 });
 
 it("shows even exact engine names as worker text when assignments lack an engine field", async () => {

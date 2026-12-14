@@ -149,7 +149,8 @@ const htmlLayout = [
 ].join(" ");
 const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
 const htmlPreviewForm: ToolForm = {
-  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. " +
+  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. " +
+    "Returns the tallest 728px contentHeight, each state's height and console diagnostics. " +
     "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlSource + htmlLayout,
   params: ["html", "file"],
 };
@@ -161,7 +162,7 @@ const htmlRenderForm: ToolForm = {
 };
 
 const listModelsForm: ToolForm = {
-  description: "Query the selected engine's current runtime model catalog for this account. Choose by display name, then pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort this bot's workers on that engine run with when app_handoff omits them (the user's setting). Keep that default unless the task clearly needs another model or the user asked; then choose by display name and pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"],
 };
 
@@ -182,11 +183,11 @@ const APP_TOOLS: readonly AppToolDef[] = [
     schemas: { limit: { type: "integer", minimum: 1, maximum: APP_READ_PAGE_LIMIT, description: "File only. Maximum Unicode characters to return (default 4096)." } },
   } } },
   { name: "app_handoff", forms: {
-    claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Use a model and effort offered by that provider. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+    claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort offered by that provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
       params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
-    agy: { description: "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Use a model and effort of the selected provider. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
+    agy: { description: "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort of the selected provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
       params: ["instructions", "name", "group", "engine", "model", "effort"], required: ["instructions"] },
-    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Optional model and effort belong to the selected provider. Codex accepts model slugs and short names.",
+    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. A receipt with usesDefault names the model and effort used and whether they are those defaults. Model and effort belong to the selected provider. Codex accepts model slugs and short names.",
       params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model"], required: ["instructions"] },
   } },
   { name: "app_send_message", forms: {
@@ -368,6 +369,11 @@ const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
   codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
+
+/** Check the coordinator inventory without building the tool schemas on every chat update. */
+export function supportsHtmlReplies(provider: AppToolProvider): boolean {
+  return HTML_VISUAL_TOOLS.every(name => PROVIDER_TOOLS[provider].includes(name));
+}
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */
 export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...BROWSER_TOOL_NAMES, ...NOTE_READ_TOOL_NAMES];

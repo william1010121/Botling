@@ -56,6 +56,7 @@ export interface QuestionPickView {
 }
 
 export interface MessageView {
+  graphicMode?: boolean;
   workflow?: WorkflowCardView;
   sourceAuthor?: string | null;
   sourceEngine?: string | null;
@@ -341,11 +342,12 @@ export interface SubagentHeaderView {
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
 export interface ChatState {
-  /** This chat offers the Workflow coordinator model picker and the /workflow command. */
+  graphicMode?: boolean;
+  /** Why graphic mode cannot be turned on now (it can still be turned off unless read-only). */
+  graphicModeBlocked?: "readOnly" | "planning" | "unsupported";
+  /** This chat offers the /workflow command. */
   workflowEnabled?: boolean;
-  workflowForkContext?: Record<"claude" | "codex" | "agy", boolean>;
   workflowDefaultEngine?: "claude" | "codex" | "agy";
-  workflowEfforts?: Record<"claude" | "codex" | "agy", readonly string[]>;
   workflowDock?: WorkflowDockItem[];
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;

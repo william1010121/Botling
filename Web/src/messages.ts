@@ -1,3 +1,4 @@
+import { el, icon } from "./inline-card";
 import { post } from "./bridge";
 import { t } from "./i18n";
 import { acceptPictures, type Picture } from "./pictures";
@@ -209,6 +210,12 @@ function addByline(row: HTMLElement, message: MessageView): void {
     face.title = message.sourceAuthor ?? "";
     marks.push(face);
   }
+  if (message.graphicMode) {
+    const mark = el("span", "graphic-mark");
+    mark.title = t("graphic.reply");
+    mark.innerHTML = icon("chart", 13);
+    line.querySelector(".note-name")?.after(mark);
+  }
   line.prepend(...marks);
   if (!own) return;
   const note = row.querySelector<HTMLElement>(":scope > .speaker-column, :scope > .bot-column, :scope > .reaction-message-column");
@@ -287,9 +294,18 @@ function drawRole(row: HTMLElement, message: MessageView, components: Record<str
       }
       break;
     }
-    case "divider":
-      row.innerHTML = `<span class="line"></span><span class="label">${escapeHTML(message.text)}</span><span class="line"></span>`;
+    case "divider": {
+      const mode = message.graphicMode;
+      const label = el("span", "label");
+      if (mode === undefined) label.textContent = message.text;
+      else {
+        label.classList.add("graphic-divider", mode ? "on" : "off");
+        label.innerHTML = icon("chart", 13);
+        label.append(t(mode ? "graphic.enabled" : "graphic.disabled"));
+      }
+      row.append(el("span", "line"), label, el("span", "line"));
       break;
+    }
     case "error":
       row.innerHTML = `<div class="error-text">${escapeHTML(message.text)}</div>`;
       break;

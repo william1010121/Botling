@@ -274,6 +274,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       steps: steps?.length ? steps.map(step) : null,
       // Stopped or cut off: its words so far stay, and it says so.
       interrupted: message.role === "bot" && (message.interrupted || message.state === "stopped" || message.state === "failed") ? true : null,
+      ...(message.graphicMode !== undefined ? { graphicMode: message.graphicMode } : {}),
       sourceAuthor: message.role === "bot" ? guest?.name ?? bot.name : null,
       sourceEngine: message.role === "bot" ? message.engine ?? "claude" : null,
       // With two heads: which head said a reply ("garden · Codex"), and who your line was for (`headLabel`).
@@ -303,6 +304,8 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
   const appSlash = [...appSlashCommands(bot, lang), { name: "chart", about: lang === "zh-Hant" ? "選擇圖種或繪製圖表" : "Choose or draw a chart" }];
   const state: ChatState = {
     botID: bot.id,
+    graphicMode: bot.graphicMode,
+    ...(bot.graphicModeBlocked ? { graphicModeBlocked: bot.graphicModeBlocked } : {}),
     botName: bot.name,
     messages,
     ...(chat.history?.hasMore ? { history: chat.history } : {}),

@@ -234,20 +234,8 @@ read -r _
 });
 
 describe("workflow.start", () => {
-  it.each(["claude", "codex"] as const)("advertises the parent's fork engine only with an available session (%s)", async engine => {
-    const { core, id, folder, writeTranscript } = await setup(false, false, engine);
-    try {
-      const parent = core.bot(id);
-      parent.ensureHead();
-      expect(parent.views.view().workflowForkEngine).toBeUndefined();
-      parent.headRun.sessionStarted();
-      expect(parent.views.view().workflowForkEngine).toBeUndefined();
-      writeTranscript(folder, parent.session.sessionId);
-      expect(parent.views.view().workflowForkEngine).toBe(engine === "claude" ? engine : undefined);
-    } finally { await core.shutdown(); }
-  });
-
-  it.each(["manager", "main"] as const)("publishes a session init only when the fork engine changes (%s)", async role => {
+  // The composer's coordinator picker is gone, so no view carries the fork engine and a session init updates nothing.
+  it.each(["manager", "main"] as const)("saves a session init without publishing a bot update (%s)", async role => {
     const { core, id, writeTranscript, events } = await setup();
     try {
       const bot = role === "manager" ? core.bot(id) : core.mainBot()!;
@@ -260,8 +248,8 @@ describe("workflow.start", () => {
       events.length = 0;
       bot.headEvents.onItem(head, { kind: "init", sessionId });
       expect(bot.store.loadHead()).toMatchObject({ started: true, sessionId });
-      expect(updates()).toHaveLength(role === "manager" ? 1 : 0);
-      if (role === "manager") expect(updates()[0]).toMatchObject({ bot: { workflowForkEngine: "claude" } });
+      expect(updates()).toHaveLength(0);
+      expect(bot.views.view()).not.toHaveProperty("workflowForkEngine");
 
       const renamed = randomUUID();
       writeTranscript(bot.profile.folder, renamed);

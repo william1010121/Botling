@@ -20,6 +20,7 @@ import { windowPicture } from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
 import { allowInlineVisualNavigation, allowShellChatNavigation, CHAT_CSP, CHAT_FILES, preloadFiles, rendererFiles, rendererResponse } from "./renderer-loading";
+import { registerDispatchResources } from "./dispatch-resources";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, updateChannel, Updater } from "./updates";
@@ -423,6 +424,11 @@ ipcMain.on(BROWSER_CHANNEL, (event, raw: unknown) => {
   browserFor(event.sender)?.receive(message);
 });
 installShellStorageIpc(ipcMain, dataDir, fromAppFrame);
+if (!shotMode) registerDispatchResources(ipcMain, fromAppFrame, () => {
+  const win = mainWindow;
+  return win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !win.webContents.isOffscreen()
+    ? win.webContents : null;
+});
 
 /**
  * Component pages by token: what the chat page built for a component frame (its template, the

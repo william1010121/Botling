@@ -3,9 +3,6 @@
 // Follows the bridge convention from M7-S41 (`core/bot/context.ts`).
 import { join } from "node:path";
 import { ContractError, type BotView, type ChatSnapshot, type Event, type HeadsView, type MessageView, type ResultOf, type RoutineView, type SubagentRowView } from "../../contract";
-import { capabilitiesOf } from "../agent/capabilities";
-import { claudeEnvironment } from "../agent/runner";
-import { hasClaudeTranscript } from "../claude-files";
 import { backgroundTaskOutput } from "../background-work";
 import type { BackgroundTask } from "../background-tasks";
 import type { Bot } from "../bot";
@@ -119,9 +116,8 @@ export class BotViews {
     const tab = this.options.tabReference?.();
     const phases = this.members.map(bot => bot.phase);
     const phase = phases.includes("switching") ? "switching" : phases.includes("tidying") ? "tidying" : phases.includes("awake") ? "awake" : "asleep";
-    const forkEngine = this.workflowForkEngine();
     return {
-      ...(forkEngine ? { workflowForkEngine: forkEngine } : {}),
+      ...this.graphicModeView(),
       id: this.id,
       ...(tab ? { tab } : {}),
       name: this.profile.name.slice(0, 200),
@@ -157,13 +153,16 @@ export class BotViews {
     };
   }
 
-  private workflowForkEngine(): Engine | undefined {
-    const parent = this.owner;
-    if (this.profile.role !== "manager" || this.profile.parent || this.profile.plugin || parent.shuttingDown ||
-      !capabilitiesOf(parent.engine).forkContext || !parent.session.started) return;
-    const config = parent.head?.nativeConfig;
-    const cwd = parent.options.worktree?.()?.cwd ?? parent.profile.folder;
-    if (hasClaudeTranscript(cwd, parent.session.sessionId, claudeEnvironment(config?.env))) return parent.engine;
+  /**
+   * Graphic mode as the composer shows it: the saved state while some head can render HTML, or while it is on (so it
+   * can be turned off), with the reason no head can render now. A read-only chat changes nothing, so it shows none.
+   */
+  private graphicModeView(): Pick<BotView, "graphicMode" | "graphicModeBlocked"> {
+    const on = this.owner.settings.graphicMode;
+    const reasons = this.members.map(bot => bot.headRun.htmlBlocked);
+    if (reasons.includes(null)) return { graphicMode: on };
+    const blocked = reasons.includes("readOnly") ? "readOnly" : reasons.includes("planning") ? "planning" : "unsupported";
+    return blocked === "readOnly" || !on ? { graphicModeBlocked: blocked } : { graphicMode: on, graphicModeBlocked: blocked };
   }
 
   /** The head turn's token speed: the member whose head last finished a request. */

@@ -105,21 +105,20 @@
 .session-full:hover { text-decoration: underline; }
 
 
-/* The coordinator model picker shares the composer's model popover. */
-.workflow-model {
+.graphic-mode {
   height: var(--control-h); flex-shrink: 0; border: 1px solid var(--border);
-  border-radius: var(--control-radius); padding-inline: 6px; background: transparent; color: var(--muted);
-  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  border-radius: var(--control-radius); padding-inline: 7px; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
 }
-.workflow-model[hidden] { display: none; }
-.workflow-model:hover, .workflow-model[aria-expanded="true"] { color: var(--link); background: var(--chip); }
-.workflow-model > svg { width: 14px; height: 14px; }
-.workflow-model > svg:last-child { width: 10px; transform: rotate(180deg); }
-.workflow-model-picker { display: grid; gap: 7px; }
-.workflow-model-field { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 8px; }
-.workflow-model-field[hidden] { display: none; }
-.workflow-model-field select {
-  min-width: 0; font: inherit; color: var(--text); background: var(--chip);
-  border: 1px solid var(--border); border-radius: var(--control-radius); padding: 3px 5px;
-}
-.workflow-model-picker .model-footer:empty { display: none; }
+.graphic-mode[aria-pressed="false"]:hover:enabled { color: var(--text); background: var(--chip); }
+.graphic-mode:disabled { opacity: .5; cursor: default; }
+.graphic-mode[aria-pressed="true"] { color: var(--link); background: var(--accent-bg); border-color: var(--accent-line); }
+.graphic-switch { width: 18px; height: 11px; border-radius: 6px; border: 1.5px solid currentColor; position: relative; opacity: .8; }
+.graphic-switch::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); left: 1.5px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.graphic-mode[aria-pressed="true"] .graphic-switch { background: var(--blue); border-color: var(--blue); opacity: 1; }
+.graphic-mode[aria-pressed="true"] .graphic-switch::after { left: auto; right: 1.5px; background: white; }
+.graphic-pill { margin-left: 5px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 9px; font-size: 10px; white-space: nowrap; }
+.graphic-mark, .graphic-divider { display: inline-flex; align-items: center; gap: 4px; }
+.graphic-mark, .row.divider .graphic-divider.on { color: var(--link); }
+.graphic-divider.off { position: relative; }
+.graphic-divider.off::before { content: ""; position: absolute; width: 15px; height: 1px; background: currentColor; transform: rotate(45deg); }

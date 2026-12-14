@@ -232,6 +232,7 @@ export interface Turn {
   workflowFinish?: Promise<void>;
   /** The bundled catalog opened by this user turn, scoped to its provider request. */
   chart?: ChartTurn;
+  graphicMode?: boolean;
   reply: ReplyText;
   steps: StepRecord[];
   /** The reply's chat line, once it has something to show. */

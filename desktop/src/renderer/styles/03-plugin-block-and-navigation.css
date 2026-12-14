@@ -113,6 +113,7 @@ button.wk-owner:hover { background: var(--hover); }
 .wk-e.claude { color: var(--claude); background: color-mix(in srgb, var(--claude) 16%, transparent); }
 .wk-e.codex { color: var(--codex); background: color-mix(in srgb, var(--codex) 16%, transparent); }
 .wk-e.agy { color: #3FB8A8; background: color-mix(in srgb, #3FB8A8 16%, transparent); }
+.wk-pick { display: inline-flex; align-items: center; color: var(--muted); flex-shrink: 0; }
 
 .wk-ro { font-size: 9.5px; color: var(--muted); border: 1px dashed var(--strong-line); border-radius: 4px; padding: 0 4px; line-height: 14px; white-space: nowrap; }
 .wk-fc { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

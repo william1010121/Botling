@@ -1,7 +1,7 @@
 [
  {
   "name": "app_handoff",
-  "description": "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Use a model and effort offered by that provider. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+  "description": "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort offered by that provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -148,7 +148,7 @@
  },
  {
   "name": "app_list_models",
-  "description": "Query the selected engine's current runtime model catalog for this account. Choose by display name, then pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  "description": "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort this bot's workers on that engine run with when app_handoff omits them (the user's setting). Keep that default unless the task clearly needs another model or the user asked; then choose by display name and pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -669,7 +669,7 @@
  },
  {
   "name": "html_preview",
-  "description": "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. If the result names an offloaded PNG file URI, open its absolute path with native read_file. Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. The chat frame is as wide as the reply's text column (about 360px on phones, up to about 1000px on the board); html_preview previews at 728px. Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding. Do not cap the width or center the outer element. Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 13–16px. Use theme vars --fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
+  "description": "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Captures every tab once at 728px (up to 12 states) and checks each at 360px. Returns the tallest 728px contentHeight, each state's height and console diagnostics. If the result names an offloaded PNG file URI, open its absolute path with native read_file. Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. The chat frame is as wide as the reply's text column (about 360px on phones, up to about 1000px on the board); html_preview previews at 728px. Leave html/body and the outer element transparent with no outer card, border, banner title, or side padding. Do not cap the width or center the outer element. Use fluid widths and fixed pixel plot heights. Let content set the page height. Avoid vh and height:100%. Avoid scaling a fixed viewBox to width. Keep labels readable at 13–16px. Use theme vars --fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
   "inputSchema": {
    "type": "object",
    "properties": {

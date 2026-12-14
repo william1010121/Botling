@@ -2,7 +2,8 @@ import { RoutedWorkerTools } from "./routed-tools";
 import { isTabTool } from "../app-tools/tab-tools";
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
-import { defaultWorkerModel } from "../../contract/worker-default-model";
+import { workerDefaultFor } from "../../contract/worker-default-model";
+import { alternateWorkerDefaults, workerPreset, type WorkerPresetSource } from "./worker-preset";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
@@ -10,7 +11,6 @@ import { ClaudeHead } from "../agent/head";
 import { capabilitiesOf } from "../agent/capabilities";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp-head";
-import { codexWorkerConfig } from "../agent/codex-types";
 import { CodexHead, CodexThreads, type HeadItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
@@ -257,14 +257,8 @@ export class BotWorkers {
     const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
-      alternateWorkerDefaults: engine => {
-        const choices = this.owner.choices();
-        // route() compares the worker choice with the awake head's model.
-        const { workerModel: model, headModel } = this.workerModels(engine, choices);
-        const effort = engine === "claude" ? choices.subagentEffort
-          : engine === "agy" ? choices.agyWorkerEffort : codexWorkerConfig(choices.codexWorkers).workerEffort;
-        return { model, effort, headModel };
-      },
+      alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
+      workerPreset: engine => workerPreset(engine, this.presets),
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
       note: (note, text) => this.host.workerNote(note, text),
@@ -351,13 +345,9 @@ export class BotWorkers {
     };
   }
 
-  private workerModels(engine: Engine, choices: ReturnType<Bot["choices"]>) {
-    return defaultWorkerModel(engine, undefined, {
-      ...choices,
-      codexModel: engine === "codex" ? this.ctx.heads.codexModel : null,
-      agyModel: engine === "agy" ? this.owner.settingsView().agyModel : null,
-    });
-  }
+  private readonly presets: WorkerPresetSource = {
+    choices: () => this.owner.choices(), codexModel: () => this.ctx.heads.codexModel, agyModel: () => this.owner.settingsView().agyModel ?? null,
+  };
 
   private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: HeadItem) => void) {
     if (engine === "claude") return new ClaudeWorkerAdapter(this.claudeOptions(), (c,h) => new ClaudeHead(c,h));
@@ -399,14 +389,7 @@ export class BotWorkers {
       };
     }, {
       item,
-      defaults: () => {
-        const choices = this.owner.choices();
-        const { model } = this.workerModels(engine, choices);
-        if (engine === "agy") return { model, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
-        const { workerEffort } = codexWorkerConfig(choices.codexWorkers);
-        const headEffort = choices.efforts.codex;
-        return { model, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
-      },
+      defaults: () => workerPreset(engine, this.presets),
     });
   }
 
@@ -417,7 +400,8 @@ export class BotWorkers {
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
     if (isTabTool(name)) return this.routedTools.tab(name, args, caller);
-    if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller);
+    const route = () => this.options.launch?.().workerRoutes?.[this.engine];
+    if (name === LIST_MODELS_TOOL) return this.routedTools.models(args, caller, to => workerDefaultFor(this.engine, route(), to, workerPreset(to, this.presets)));
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller, readOnly: !!this.owner.profile.workflow });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);

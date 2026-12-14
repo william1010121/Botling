@@ -80,7 +80,13 @@ export class CoreAgents {
   agentPort(profile: BotProfile): AgentPort {
     const id = profile.id;
     return {
-      observed: (host, rec, worker) => { this.agents.observe(host, rec, worker); },
+      observed: (host, rec, worker) => {
+        const record = this.agents.observe(host, rec, worker);
+        // The registry can be unchanged while a runtime report confirms an earlier request.
+        // The host hides moved rows. Compare the receiving bot's actual rows after observe
+        // (including any synchronous agentChanged below), so one change emits at most once.
+        if (isDetached(record)) this.host.bots.get(record.owner.botId)?.subagentRowBook.rowsChanged();
+      },
       // Its report (if any) comes as the host's `workerReport` and goes to the owner (`report`).
       ended: (host, rec, worker) => { this.agents.observe(host, rec, worker); },
       report: (host, r) => this.agentReported(host, r),
@@ -122,6 +128,8 @@ export class CoreAgents {
         title: (row?.title || record.summary.description).slice(0, 400),
         status: rowStatus(record.state),
         head: row?.head ?? record.host.engine,
+        ...(row?.workerEngine ? { workerEngine: row.workerEngine } : {}),
+        ...(row?.workerModel ? { workerModel: row.workerModel } : {}),
         startedAt: row?.startedAt ?? record.createdAt,
         endedAt: record.state === "running" ? null : row?.endedAt ?? record.endedAt,
         unsettledAt: record.ownerView.unsettledAt,
@@ -140,9 +148,14 @@ export class CoreAgents {
     if (!detached && !(previous && isDetached(previous))) return;
     const ownerChanged = !!previous && previous.owner.botId !== record.owner.botId;
     const rowChanged = !previous || ownerChanged || previous.state !== record.state || previous.summary.description !== record.summary.description
+      || previous.model !== record.model || previous.engine !== record.engine
       || previous.endedAt !== record.endedAt || previous.ownerView.settledAt !== record.ownerView.settledAt || previous.ownerView.unsettledAt !== record.ownerView.unsettledAt;
     if (rowChanged) {
-      this.host.bots.get(record.owner.botId)?.refresh();
+      const owner = this.host.bots.get(record.owner.botId);
+      // Keep the detached owner's row fingerprint in sync with the notification, including
+      // the initial move. Returning to the host still refreshes the ordinary bot view.
+      if (detached && owner?.subagentRowBook) owner.subagentRowBook.rowsChanged(ownerChanged);
+      else owner?.refresh();
       if (ownerChanged) { this.host.bots.get(previous!.owner.botId)?.refresh(); this.host.bots.get(record.host.botId)?.refresh(); }
     }
     if (detached && this.host.activated) this.writeAgentStatus(record, !previous || previous.state !== record.state || ownerChanged);

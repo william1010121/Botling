@@ -24,7 +24,8 @@ const source = join(desktop, "common-skills", "bundled", "chart");
 const built = join(desktop, "out", "common-skills", "bundled", "chart");
 const index = readFileSync(join(source, "SKILL.md"), "utf8");
 const catalogue = readFileSync(join(source, "references", "index.md"), "utf8");
-const kit = readFileSync(join(source, "assets", "chart.css"), "utf8");
+const kit = readFileSync(join(source, "assets", "kit.css"), "utf8");
+const gallery = readFileSync(join(source, "assets", "kit-gallery.html"), "utf8");
 const lessons = readFileSync(join(source, "LESSONS.md"), "utf8");
 const recipe = readFileSync(join(source, "references", "a102.md"), "utf8");
 const figure = readFileSync(join(source, "assets", "fixtures", "a102.json"), "utf8");
@@ -190,12 +191,15 @@ it.each(["direct", "workers", "planner"] as const)("uses only the scoped existin
     variant: { isError: false, content: [{ text: atlas }] },
   });
   const htmlSamples = h.readings().filter(row => row.type === "html-sample");
-  expect(htmlSamples).toHaveLength(2 * htmlIds.length + 3);
+  expect(htmlSamples).toHaveLength(2 * htmlIds.length + 4);
   expect(htmlSamples.find(row => row.kind === "catalogue:index")?.result).toMatchObject({
     isError: false, content: [{ text: catalogue }],
   });
   expect(htmlSamples.find(row => row.kind === "kit:css")?.result).toMatchObject({
     isError: false, content: [{ text: kit }],
+  });
+  expect(htmlSamples.find(row => row.kind === "kit:gallery")?.result).toMatchObject({
+    isError: false, content: [{ text: gallery }],
   });
   expect(htmlSamples.find(row => row.kind === "lessons:chart")?.result).toMatchObject({
     isError: false, content: [{ text: lessons }],
