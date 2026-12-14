@@ -293,7 +293,10 @@ describe("remote v1 delivery: receipts in flight and across restarts", () => {
     // No stale item is taken for the moved entry: it stays pending (unknown), never done.
     expect(journal.get(`${device.id}:moved-k-0001`)).toMatchObject({ state: "pending", slot: "e1-7", orphan: true });
     expect(receipt(await gateway.call(device.id, "receipt", { key: "moved-k-0001" }))).toEqual({ key: "moved-k-0001", state: "pending" });
-    expect(receipt(await gateway.call(device.id, "receipt", { key: "unsent-k-001" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    // Only an item written "before" it has its print (a clock that went back, or a dropped entry's): unknown, never
+    // "not sent" (its words would go back to the draft and could be sent twice).
+    expect(journal.get(`${device.id}:unsent-k-001`)).toMatchObject({ state: "pending", orphan: true });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "unsent-k-001" }))).toEqual({ key: "unsent-k-001", state: "pending" });
     // At run time a stale item's outcome (written before the entry began) is not given to it either.
     daemon.outcome("e3-6", { state: "done", replyId: "r-late" }, "e2-6", actionPrint(send), 1_000);
     expect(journal.get(`${device.id}:moved-k-0001`)).toMatchObject({ state: "pending" });

@@ -37,7 +37,7 @@ export const DeviceMessage = z.discriminatedUnion("t", [
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
-export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "too_large" | "internal";
+export type RemoteErrorCode = "bad_request" | "forbidden" | "not_found" | "revoked" | "unavailable" | "already_answered" | "not_answerable" | "too_large" | "busy" | "internal";
 export interface RemoteError { code: RemoteErrorCode; message: string }
 
 /** Host → device. */

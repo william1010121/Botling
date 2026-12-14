@@ -117,11 +117,13 @@ export class Relay {
     }
     if (msg.t === "join") {
       if (!this.failedJoins.allows(conn.ip)) return this.close(conn, CLOSE.limited, "too many refused joins");
-      const refuse = (code: number, reason: string) => { this.failedJoins.take(conn.ip); this.send(conn, { t: "error", code: reason }); this.close(conn, code, reason); };
+      // A refused join costs one of the address's failed joins, except "host offline" (no credential was checked: a
+      // device retrying while its host restarts must not lock itself out).
+      const refuse = (code: number, reason: string, counts = true) => { if (counts) this.failedJoins.take(conn.ip); this.send(conn, { t: "error", code: reason }); this.close(conn, code, reason); };
       if (typeof msg.room !== "string" || msg.room.length !== 43 || !B64U.test(msg.room)
         || typeof msg.token !== "string" || msg.token.length < 16 || msg.token.length > 200) return refuse(CLOSE.bad, "bad_join");
       const room = this.rooms.get(msg.room);
-      if (!room) return refuse(CLOSE.offline, "desk_offline");
+      if (!room) return refuse(CLOSE.offline, "desk_offline", false);
       const h = hashToken(msg.token);
       const exp = room.allow.get(h);
       if (exp === undefined || (exp !== 0 && exp <= this.now())) return refuse(CLOSE.denied, "denied");

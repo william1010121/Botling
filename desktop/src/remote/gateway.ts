@@ -122,7 +122,8 @@ export class RemoteGateway {
    * - it has a slot the outbox lost track of: an item moved more than once (`movedFrom` set) with its print, oldest first;
    * - it never got a slot (the agent stopped between its two writes): the oldest unclaimed item with its print that has
    *   no outcome and never moved (nothing could have answered it while the agent was down);
-   * - none: without a slot it never reached the outbox (failed, nothing went out); with one, an orphan (pending, unknown).
+   * - none: without a slot it never reached the outbox (failed, nothing went out), unless an older unclaimed waiting item
+   *   has its print (the clock went back?): then, as with a slot, an orphan (pending, unknown).
    * A print match only takes an item written after the entry began (`begin` comes before the outbox write; `createdAt`
    * stays across moves), so an item left from an action the journal has since dropped is never taken for a new one.
    * Nothing is marked done here unless the outbox itself kept that slot's outcome. Last, every item the outbox kept an
@@ -154,7 +155,15 @@ export class RemoteGateway {
         : entry.slot ? records.find((candidate) => fits(candidate) && candidate.movedFrom !== null)
           : records.find((candidate) => fits(candidate) && candidate.movedFrom === null && candidate.outcome === null);
       if (record) apply(entry, record);
-      else if (!entry.slot) journal.settle(entry.k, { state: "failed", error: { code: "unavailable", message: "Not sent: the host agent stopped before it was stored." } });
+      else if (!entry.slot && entry.print && records.some((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null)) {
+        // An unclaimed waiting item with its print, only written "before" the entry began: the clock went back, or it is
+        // left from an action the journal dropped. Which one is not known, so never "not sent" (its words would go back
+        // to the draft and be sent twice): unknown (pending), and the line is not held.
+        if (!entry.orphan) {
+          journal.update(entry.k, { orphan: true });
+          this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} has no slot and only an older outbox item matches it; its outcome is unknown`);
+        }
+      } else if (!entry.slot) journal.settle(entry.k, { state: "failed", error: { code: "unavailable", message: "Not sent: the host agent stopped before it was stored." } });
       else if (!entry.orphan) {
         journal.update(entry.k, { orphan: true });
         this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} on slot ${entry.slot} is no longer in the outbox; its outcome is unknown`);

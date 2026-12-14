@@ -2,21 +2,27 @@
 // web-remote/src/client.ts): both hosts have a bot with the same id, and a device paired with both reads, sends and is
 // notified per host, never across. Pairing codes are single use; revoking on one host ends that host's session at once
 // (the other keeps working) and the token stays refused after that host reconnects. An action out when the connection
-// dropped comes back `unconfirmed` and is answered by its receipt, not sent again.
+// dropped comes back `unconfirmed` and is answered by its receipt, not sent again. Robustness: a second agent with the
+// same room key does not fight the first for the room (4401: the displaced one stops); a device over its share of calls
+// is answered `busy`; a revocation still holds after the relay restarts on the same port; the agent and the page give up
+// on a relay that went silent (half-open) or never said ready, and a page coming back probes its connection.
 import { mkdtempSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
 import { startRelay, type RelayServer } from "../../../relay/src/server";
+import { acceptWebSocket, type WsConnection } from "../../../relay/src/ws-server";
 import { DeviceStore, initHost, roomOfKey, type HostConfig } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
-import { HostLink } from "../../src/remote/host-link";
+import { HostLink, MAX_CALLS_PER_PEER, type HostLinkOptions } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
 import type { ActionReceipt, RemoteChat } from "../../src/remote/wire";
 import { HostConnection, pair, type ConnState, type PairLink } from "../../web-remote/src/client";
 import { until } from "../helpers";
-import { FakeDaemon, fakeBot, line } from "../remote-fakes";
+import { FakeDaemon, fakeBot, gate, line } from "../remote-fakes";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
@@ -28,7 +34,7 @@ function makeHost(name: string): { config: HostConfig; dir: string } {
   return { config: initHost(dir, { hostName: name, relay: "ws://127.0.0.1:1/ws" }), dir };
 }
 
-async function runHost(made: { config: HostConfig; dir: string }, url: string, chatText: string): Promise<TestHost> {
+async function runHost(made: { config: HostConfig; dir: string }, url: string, chatText: string, extra: Partial<HostLinkOptions> = {}): Promise<TestHost> {
   const config = { ...made.config, relay: url };
   const devices = new DeviceStore(made.dir);
   const daemon = new FakeDaemon();
@@ -37,8 +43,8 @@ async function runHost(made: { config: HostConfig; dir: string }, url: string, c
   const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(made.dir), daemon });
   const host: TestHost = {
     config, devices, daemon, dir: made.dir,
-    link: new HostLink({ config, devices, gateway, backoffMinMs: 100, backoffMaxMs: 200 }),
-    async restart() { host.link.stop(); host.link = new HostLink({ config, devices, gateway, backoffMinMs: 100, backoffMaxMs: 200 }); host.link.start(); await host.link.whenReady(); },
+    link: new HostLink({ config, devices, gateway, backoffMinMs: 100, backoffMaxMs: 200, ...extra }),
+    async restart() { host.link.stop(); host.link = new HostLink({ config, devices, gateway, backoffMinMs: 100, backoffMaxMs: 200, ...extra }); host.link.start(); await host.link.whenReady(); },
   };
   host.link.start();
   cleanups.push(() => host.link.stop());
@@ -51,6 +57,25 @@ async function linkFor(host: TestHost): Promise<PairLink> {
   host.link.syncAllow();
   await new Promise((resolve) => setTimeout(resolve, 100));
   return { v: 1, relayRoom: roomOfKey(host.config.roomKey), hostId: host.config.hostId, hostName: host.config.hostName, secret };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A relay that answers hellos as `answer` says and otherwise stays silent (a half-open or stuck relay). */
+async function stuckRelay(answer: (msg: { t?: string }, conn: WsConnection) => void): Promise<{ url: string; hellos: Array<{ t?: string }> }> {
+  const sockets = new Set<Socket>();
+  const server: Server = createServer();
+  const hellos: Array<{ t?: string }> = [];
+  server.on("upgrade", (req, socket, head) => {
+    sockets.add(socket as Socket);
+    acceptWebSocket(req, socket, head, { maxMessage: 1 << 20, pingMs: 600_000, idleMs: 600_000, maxBuffered: 1 << 20 }, (conn) => ({
+      message: (text) => { const msg = JSON.parse(text) as { t?: string }; if (msg.t === "desk" || msg.t === "join") hellos.push(msg); answer(msg, conn); },
+      closed: () => undefined,
+    }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  cleanups.push(() => new Promise<void>((done) => { for (const socket of sockets) socket.destroy(); server.close(() => done()); }));
+  return { url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`, hellos };
 }
 
 describe("remote v1 across two hosts", () => {
@@ -139,4 +164,123 @@ describe("remote v1 across two hosts", () => {
     conn.stop();
     expect(await conn.call("chat.send", { botId: "SAME-BOT", text: "x", key: "after-stop-1" })).toMatchObject({ ok: false, error: { code: "offline" } });
   }, 60_000);
+
+  it("lets a second agent with the same room key keep the room: the displaced one stops instead of taking it back", async () => {
+    const made = makeHost("twin");
+    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    cleanups.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const logs: string[] = [];
+    const first = await runHost(made, url, "first", { log: (text) => logs.push(text) });
+    const second = await runHost(made, url, "second");
+    await until(() => first.link.displaced, { timeout: 5_000, what: "first displaced" });
+    // Several backoff steps later: no fight (the first never came back to throw the second out).
+    await sleep(800);
+    expect([first.link.connected, second.link.connected, second.link.displaced]).toEqual([false, true, false]);
+    expect(relay.relay.stats()).toMatchObject({ connections: 1, rooms: 1 });
+    expect(logs.filter((text) => text.includes("took the relay room"))).toHaveLength(1);
+  }, 30_000);
+
+  it("answers a device's calls over its share busy at once, and a revocation ends the calls still out", async () => {
+    const made = makeHost("busy");
+    const relay = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms: [roomOfKey(made.config.roomKey)] });
+    cleanups.push(() => relay.close());
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const host = await runHost(made, url, "slow");
+    const pairing = await pair(url, await linkFor(host), "phone");
+    const conn = new HostConnection(pairing, { url, backoffMs: [100] });
+    cleanups.push(() => conn.stop());
+    conn.start();
+    await until(() => conn.connState === "live", { timeout: 10_000, what: "live" });
+    const slow = gate();
+    host.daemon.readGate = slow.wait;
+    const calls = Array.from({ length: MAX_CALLS_PER_PEER + 1 }, () => conn.call("chat.read", { botId: "SAME-BOT" }));
+    expect(await calls[MAX_CALLS_PER_PEER]).toMatchObject({ ok: false, error: { code: "busy" } });
+    // Revoked while four calls wait at the gateway: the device is told and closed first; nothing it asked comes after.
+    new DeviceStore(host.dir).revoke(pairing.deviceId);
+    await until(() => conn.connState === "revoked", { timeout: 10_000, what: "revoked" });
+    for (const call of calls.slice(0, MAX_CALLS_PER_PEER)) expect(await call).toMatchObject({ ok: false, error: { code: "revoked" } });
+    slow.open();
+    await sleep(100);
+    expect(host.daemon.actions).toEqual([]);
+  }, 30_000);
+
+  it("keeps a revoked device out after the relay restarts on the same port; others come back", async () => {
+    const made = makeHost("restart");
+    const rooms = [roomOfKey(made.config.roomKey)];
+    const first = await startRelay({ ...DEFAULT_CONFIG, port: 0, rooms });
+    const port = first.port;
+    const url = `ws://127.0.0.1:${port}/ws`;
+    const host = await runHost(made, url, "chat");
+    const keep = await pair(url, await linkFor(host), "kept");
+    const gone = await pair(url, await linkFor(host), "gone");
+    new DeviceStore(host.dir).revoke(gone.deviceId);
+    host.link.syncAllow();
+    await first.close();
+    // Nothing of the old relay survives (allow lists are in memory only); the agent sends its list again on `ready`.
+    const second = await startRelay({ ...DEFAULT_CONFIG, port, rooms });
+    cleanups.push(() => second.close());
+    await until(() => host.link.connected && second.relay.stats().rooms === 1, { timeout: 10_000, what: "agent back on the new relay" });
+    const revoked = new HostConnection(gone, { url, backoffMs: [50, 50, 50, 50] });
+    const kept = new HostConnection(keep, { url, backoffMs: [100] });
+    cleanups.push(() => revoked.stop(), () => kept.stop());
+    revoked.start(); kept.start();
+    await until(() => revoked.connState === "revoked" && kept.connState === "live", { timeout: 10_000, what: "revoked stays out, kept is back" });
+    expect(await kept.call("bots.list")).toMatchObject({ ok: true });
+  }, 30_000);
+
+  it("the agent gives up on a relay that went silent or never said ready, and connects again", async () => {
+    const made = makeHost("silent");
+    const silent = await stuckRelay((msg, conn) => { if (msg.t === "desk") conn.send(JSON.stringify({ t: "ready", room: "r" })); });
+    const logs: string[] = [];
+    await runHost(made, silent.url, "x", { pingMs: 100, idleMs: 400, checkMs: 50, log: (text) => logs.push(text) });
+    await until(() => silent.hellos.length >= 2, { timeout: 5_000, what: "a second hello after the relay went silent" });
+    expect(logs.some((text) => text.includes("relay silent"))).toBe(true);
+    const never = await stuckRelay(() => undefined);
+    const config = { ...makeHost("never").config, relay: never.url };
+    const devices = new DeviceStore(mkdtempSync(join(tmpdir(), "remote-never-")));
+    const gateway = new RemoteGateway({ hostId: config.hostId, hostName: config.hostName, devices, journal: new Journal(null), daemon: new FakeDaemon() });
+    const lonely: string[] = [];
+    const link = new HostLink({ config, devices, gateway, backoffMinMs: 50, backoffMaxMs: 100, idleMs: 300, checkMs: 50, log: (text) => lonely.push(text) });
+    cleanups.push(() => link.stop());
+    link.start();
+    await until(() => never.hellos.length >= 2, { timeout: 5_000, what: "a second hello after no ready" });
+    expect(lonely.some((text) => text.includes("no ready"))).toBe(true);
+  }, 30_000);
+
+  it("the page gives up on a silent relay (an action out becomes unconfirmed), on one that never says ready, and probes when it comes back", async () => {
+    const pairing = { hostId: "H", hostName: "h", room: "r".repeat(43), token: "t".repeat(43), deviceId: "d", expiresAt: 0 };
+    const ready = (msg: { t?: string }, conn: WsConnection) => {
+      if (msg.t !== "join") return;
+      conn.send(JSON.stringify({ t: "joined", peer: "p" }));
+      conn.send(JSON.stringify({ t: "d", d: JSON.stringify({ t: "ready", hostId: "H", hostName: "h", deviceId: "d", expiresAt: 0 }) }));
+    };
+    const silent = await stuckRelay(ready);
+    const states: ConnState[] = [];
+    const idle = new HostConnection(pairing, { url: silent.url, backoffMs: [100], onState: (state) => states.push(state), liveness: { pingMs: 100, idleMs: 500, tickMs: 50 } });
+    cleanups.push(() => idle.stop());
+    idle.start();
+    await until(() => idle.connState === "live", { timeout: 5_000, what: "live" });
+    const out = await idle.call("chat.send", { botId: "B", text: "into the void", key: "void-key-0001" });
+    expect(out).toMatchObject({ ok: false, error: { code: "unconfirmed" } });
+    await until(() => silent.hellos.length >= 2, { timeout: 5_000, what: "joined again" });
+    expect(states.slice(0, 2)).toEqual(["live", "connecting"]);
+
+    const never = await stuckRelay((msg, conn) => { if (msg.t === "join") conn.send(JSON.stringify({ t: "joined", peer: "p" })); });
+    const waiting = new HostConnection(pairing, { url: never.url, backoffMs: [100], liveness: { readyMs: 300, tickMs: 50 } });
+    cleanups.push(() => waiting.stop());
+    waiting.start();
+    await until(() => never.hellos.length >= 2, { timeout: 5_000, what: "joined again after no ready" });
+    expect(waiting.connState).not.toBe("live");
+
+    const probe = await stuckRelay(ready);
+    const back = new HostConnection(pairing, { url: probe.url, backoffMs: [100], liveness: { pingMs: 60_000, idleMs: 60_000, probeMs: 300, tickMs: 50 } });
+    cleanups.push(() => back.stop());
+    back.start();
+    await until(() => back.connState === "live", { timeout: 5_000, what: "live" });
+    await sleep(400);
+    expect(probe.hellos).toHaveLength(1); // nothing to give up on while nobody asks
+    back.resume(); // the page came back: the relay does not answer the probe
+    await until(() => probe.hellos.length >= 2, { timeout: 5_000, what: "joined again after the probe" });
+  }, 30_000);
 });

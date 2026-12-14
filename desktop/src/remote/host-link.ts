@@ -5,7 +5,14 @@
 // kicked; the gateway also refuses it on every call, so a relay that ignored the list could not help it.
 //
 // Outbound frames go out in order through a pacer (15/s, burst 40) under the relay's per-connection limit (20/s, burst
-// 60), leaving room for control frames; each `d` is checked against MAX_D_BYTES before it is sent.
+// 60), leaving room for control frames; each `d` is checked against MAX_D_BYTES before it is sent. Bounds: a device has
+// at most MAX_CALLS_PER_PEER calls at the gateway (more are answered `busy`, never queued) and at most PEER_QUEUE_BYTES
+// waiting to go out (more: its queued frames are dropped and it is kicked); the whole queue is bounded too. A revocation
+// jumps the queue: the device's waiting frames are dropped and `revoked` and its kick go first.
+//
+// Liveness: a `ping` every PING_MS; a relay silent for IDLE_MS (or no `ready` within IDLE_MS of connecting) is taken as
+// gone (a half-open socket) and the link reconnects with a jittered backoff. Closed with 4401 (another agent with this
+// room key took the room) it stops instead of taking it back, so two agents never take turns throwing each other out.
 import { randomBytes } from "node:crypto";
 import type { DeviceStore, HostConfig } from "./devices";
 import type { RemoteGateway } from "./gateway";
@@ -15,6 +22,14 @@ const PAIR_ACK_MS = 15_000;
 const CHECK_MS = 2_000;
 const PACE_PER_SECOND = 15;
 const PACE_BURST = 40;
+export const MAX_CALLS_PER_PEER = 4;
+const PEER_QUEUE_BYTES = 1024 * 1024;
+const QUEUE_BYTES = 8 * 1024 * 1024;
+const QUEUE_FRAMES = 4_000;
+const REPLACED = 4401;
+
+/** A frame waiting to go out: to one device (`peer`), or for the room (allow list, kick, ping). */
+interface Queued { text: string; peer: string | null; bytes: number; urgent: boolean }
 
 type Peer =
   | { kind: "device"; deviceId: string }
@@ -28,6 +43,10 @@ export interface HostLinkOptions {
   /** Reconnect backoff bounds (ms). */
   backoffMinMs?: number;
   backoffMaxMs?: number;
+  /** Liveness (ms): a ping this often; the relay is gone after this long without a frame; checks this often. */
+  pingMs?: number;
+  idleMs?: number;
+  checkMs?: number;
 }
 
 export class HostLink {
@@ -37,7 +56,13 @@ export class HostLink {
   private stopped = false;
   private backoff: number;
   private allowSent = "";
-  private readonly queue: string[] = [];
+  private queue: Queued[] = [];
+  private queuedBytes = 0;
+  private readonly peerBytes = new Map<string, number>();
+  private readonly calls = new Map<string, number>();
+  private heardAt = 0;
+  private pingedAt = 0;
+  private replaced = false;
   private tokens = PACE_BURST;
   private refilledAt = Date.now();
   private paceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -48,12 +73,12 @@ export class HostLink {
 
   constructor(private readonly options: HostLinkOptions) {
     this.backoff = options.backoffMinMs ?? 1_000;
-    this.checkTimer = setInterval(() => this.check(), CHECK_MS);
+    this.checkTimer = setInterval(() => this.check(), options.checkMs ?? CHECK_MS);
     this.checkTimer.unref?.();
     this.stopChanges = options.gateway.onChange((rev, bots) => { void this.notify(rev, bots); });
   }
 
-  start(): void { if (!this.socket && !this.stopped) this.connect(); }
+  start(): void { if (!this.socket && !this.stopped) { this.replaced = false; this.connect(); } }
 
   /** Resolves once the relay said `ready` for the room (tests). */
   whenReady(): Promise<void> {
@@ -62,6 +87,9 @@ export class HostLink {
   }
 
   get connected(): boolean { return this.ready; }
+
+  /** Another agent with this room key took the room (4401): this one stopped serving until it is started again. */
+  get displaced(): boolean { return this.replaced; }
 
   /** Sends the allow list now if it changed (the 2 s check does this too; tests and a local `pair` call it at once). */
   syncAllow(): void { this.options.devices.reload(); this.sendAllow(false); }
@@ -81,8 +109,9 @@ export class HostLink {
   private connect(): void {
     const socket = new WebSocket(this.options.config.relay);
     this.socket = socket;
+    this.heardAt = this.pingedAt = Date.now();
     socket.addEventListener("open", () => socket.send(JSON.stringify({ t: "desk", v: 1, key: this.options.config.roomKey })));
-    socket.addEventListener("message", (event) => this.onRelay(String(event.data)));
+    socket.addEventListener("message", (event) => { if (this.socket === socket) this.heardAt = Date.now(); this.onRelay(String(event.data)); });
     socket.addEventListener("close", (event) => this.onClose(socket, event.code, event.reason));
     socket.addEventListener("error", () => undefined);
   }
@@ -92,14 +121,42 @@ export class HostLink {
     this.socket = null;
     this.ready = false;
     this.allowSent = "";
-    this.queue.length = 0;
+    this.queue = [];
+    this.queuedBytes = 0;
+    this.peerBytes.clear();
     for (const peer of this.peers.values()) if (peer.kind === "pairing" && peer.pending) clearTimeout(peer.pending.timer);
     this.peers.clear();
     if (this.stopped) return;
-    this.options.log?.(`remote: relay connection closed (${code}${reason ? ` ${reason}` : ""}); retrying in ${Math.round(this.backoff / 1000)} s`);
-    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; this.connect(); }, this.backoff);
+    if (code === REPLACED) {
+      this.replaced = true;
+      this.options.log?.("remote: another host agent with this room key took the relay room; this one stops serving remote devices until it is started again");
+      return;
+    }
+    // Jittered (half to all of the step) so many agents and pages do not come back in step after a relay restart.
+    const delay = Math.round(this.backoff * (0.5 + Math.random() * 0.5));
+    this.options.log?.(`remote: relay connection closed (${code}${reason ? ` ${reason}` : ""}); retrying in ${Math.max(1, Math.round(delay / 1000))} s`);
+    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; this.connect(); }, delay);
     this.reconnectTimer.unref?.();
     this.backoff = Math.min(this.backoff * 2, this.options.backoffMaxMs ?? 30_000);
+  }
+
+  /** The relay went silent (a half-open socket, or no `ready`): give up on this socket now and reconnect. */
+  private lost(reason: string): void {
+    const socket = this.socket;
+    if (!socket) return;
+    this.onClose(socket, 1006, reason);
+    try { socket.close(); } catch { /* already closing */ }
+  }
+
+  /** Ping when quiet; a relay silent for too long (or a room never ready) is gone. */
+  private liveness(): void {
+    if (!this.socket) return;
+    const now = Date.now();
+    if (now - this.heardAt >= (this.options.idleMs ?? 60_000)) { this.lost(this.ready ? "relay silent" : "no ready from the relay"); return; }
+    if (this.ready && now - this.pingedAt >= (this.options.pingMs ?? 20_000)) {
+      this.pingedAt = now;
+      this.enqueue(JSON.stringify({ t: "ping" }), null, true);
+    }
   }
 
   private onRelay(text: string): void {
@@ -116,6 +173,7 @@ export class HostLink {
       case "open": if (msg.peer && msg.h) this.onOpen(msg.peer, msg.h); return;
       case "from": if (msg.peer && typeof msg.d === "string") void this.onFrom(msg.peer, msg.d); return;
       case "close": if (msg.peer) this.forget(msg.peer); return;
+      case "pong": return;
     }
   }
 
@@ -130,10 +188,21 @@ export class HostLink {
     this.kick(peer);
   }
 
+  /** The device is gone (or being kicked): its state and every frame still waiting for it go. */
   private forget(peer: string): void {
     const known = this.peers.get(peer);
     if (known?.kind === "pairing" && known.pending) clearTimeout(known.pending.timer);
     this.peers.delete(peer);
+    this.calls.delete(peer);
+    this.purge(peer);
+  }
+
+  /** A revoked device: nothing more goes to it but `revoked` and its kick, ahead of everything else. */
+  private revoke(peer: string): void {
+    this.forget(peer);
+    const d = JSON.stringify({ t: "revoked" } satisfies HostMessage);
+    this.enqueue(JSON.stringify({ t: "to", peer, d }), null, true);
+    this.enqueue(JSON.stringify({ t: "kick", peer }), null, true);
   }
 
   private async onFrom(peer: string, d: string): Promise<void> {
@@ -148,8 +217,21 @@ export class HostLink {
     if (known.kind === "pairing") return this.pairing(peer, known, parsed);
     if (parsed.t !== "call") return;
     const device = this.options.devices.current(known.deviceId);
-    if (!device) { this.toPeer(peer, { t: "revoked" }); this.kick(peer); return; }
-    const result = await this.options.gateway.call(device.id, parsed.op, parsed.args);
+    if (!device) { this.revoke(peer); return; }
+    // A device's calls at the gateway are bounded; one over is answered at once and never reaches the gateway (for an
+    // action: nothing was done; the page keeps it unconfirmed and asks its receipt).
+    const running = this.calls.get(peer) ?? 0;
+    if (running >= MAX_CALLS_PER_PEER) {
+      this.toPeer(peer, { t: "res", id: parsed.id, ok: false, error: { code: "busy", message: "Too many requests at once; try again." } });
+      return;
+    }
+    this.calls.set(peer, running + 1);
+    let result: Awaited<ReturnType<RemoteGateway["call"]>>;
+    try {
+      result = await this.options.gateway.call(device.id, parsed.op, parsed.args);
+    } finally {
+      if (this.peers.get(peer) === known) this.calls.set(peer, Math.max(0, (this.calls.get(peer) ?? 1) - 1));
+    }
     if (this.peers.get(peer) !== known) return;
     const answer: HostMessage = result.ok ? { t: "res", id: parsed.id, ok: true, result: result.result } : { t: "res", id: parsed.id, ok: false, error: result.error };
     if (!this.toPeer(peer, answer)) this.toPeer(peer, { t: "res", id: parsed.id, ok: false, error: { code: "too_large", message: "The answer is too large to send." } });
@@ -181,23 +263,27 @@ export class HostLink {
     this.kick(peer);
   }
 
-  /** Every 2 s: devices.json changed (a revoke or pairing from the CLI) → new allow list; revoked peers are told and closed. */
+  /**
+   * Every 2 s: liveness; devices.json changed (a revoke or pairing from the CLI) → new allow list, ahead of other frames;
+   * revoked peers are told and closed first.
+   */
   private check(): void {
+    this.liveness();
     if (!this.ready) return;
     this.options.devices.reload();
-    for (const [peer, known] of this.peers) {
-      if (known.kind === "device" && !this.options.devices.current(known.deviceId)) { this.toPeer(peer, { t: "revoked" }); this.kick(peer); }
+    for (const [peer, known] of [...this.peers]) {
+      if (known.kind === "device" && !this.options.devices.current(known.deviceId)) this.revoke(peer);
     }
-    this.sendAllow(false);
+    this.sendAllow(false, true);
   }
 
-  private sendAllow(force: boolean): void {
+  private sendAllow(force: boolean, urgent = false): void {
     if (!this.ready) return;
     const tokens = this.options.devices.allowList();
     const text = JSON.stringify({ t: "allow", tokens });
     if (!force && text === this.allowSent) return;
     this.allowSent = text;
-    this.enqueue(text);
+    this.enqueue(text, null, urgent);
   }
 
   private async notify(rev: number, bots: string[] | null): Promise<void> {
@@ -215,21 +301,55 @@ export class HostLink {
 
   private kick(peer: string): void {
     this.forget(peer);
-    this.enqueue(JSON.stringify({ t: "kick", peer }));
+    this.enqueue(JSON.stringify({ t: "kick", peer }), null);
   }
 
   /** False when the message is too large to send. */
   private toPeer(peer: string, message: HostMessage): boolean {
     const d = JSON.stringify(message);
     if (Buffer.byteLength(d) > MAX_D_BYTES) return false;
-    this.enqueue(JSON.stringify({ t: "to", peer, d }));
+    this.enqueue(JSON.stringify({ t: "to", peer, d }), peer);
     return true;
   }
 
-  /** In order (a `revoked` before its kick, a `ready` before the allow list that closes the pairing connection). */
-  private enqueue(text: string): void {
+  /** Drops every frame still waiting for this device. */
+  private purge(peer: string): void {
+    if (!this.peerBytes.has(peer)) return;
+    this.queue = this.queue.filter((item) => {
+      if (item.peer !== peer) return true;
+      this.queuedBytes -= item.bytes;
+      return false;
+    });
+    this.peerBytes.delete(peer);
+  }
+
+  /**
+   * In order (a `ready` before the allow list that closes the pairing connection); `urgent` frames (revocations, the
+   * allow list from a check, pings) go ahead of the rest, in their own order. A device over its share of the queue is
+   * kicked (its frames dropped); a queue over its bound drops the device with the most waiting.
+   */
+  private enqueue(text: string, peer: string | null, urgent = false): void {
     if (!this.socket || !this.ready) return;
-    this.queue.push(text);
+    const bytes = Buffer.byteLength(text);
+    if (peer !== null) {
+      const mine = (this.peerBytes.get(peer) ?? 0) + bytes;
+      if (mine > PEER_QUEUE_BYTES) {
+        this.options.log?.(`remote: a device is not keeping up (over ${PEER_QUEUE_BYTES} bytes waiting); closing it`);
+        this.kick(peer);
+        return;
+      }
+      this.peerBytes.set(peer, mine);
+    }
+    const item: Queued = { text, peer, bytes, urgent };
+    if (urgent) {
+      const at = this.queue.findIndex((queued) => !queued.urgent);
+      this.queue.splice(at < 0 ? this.queue.length : at, 0, item);
+    } else this.queue.push(item);
+    this.queuedBytes += bytes;
+    while ((this.queuedBytes > QUEUE_BYTES || this.queue.length > QUEUE_FRAMES) && this.peerBytes.size) {
+      const [worst] = [...this.peerBytes].sort((a, b) => b[1] - a[1])[0]!;
+      this.kick(worst);
+    }
     this.pace();
   }
 
@@ -240,7 +360,13 @@ export class HostLink {
     this.refilledAt = now;
     while (this.queue.length && this.tokens >= 1 && this.socket) {
       this.tokens -= 1;
-      this.socket.send(this.queue.shift()!);
+      const item = this.queue.shift()!;
+      this.queuedBytes -= item.bytes;
+      if (item.peer !== null) {
+        const left = (this.peerBytes.get(item.peer) ?? item.bytes) - item.bytes;
+        if (left > 0) this.peerBytes.set(item.peer, left); else this.peerBytes.delete(item.peer);
+      }
+      this.socket.send(item.text);
     }
     if (this.queue.length) {
       this.paceTimer = setTimeout(() => { this.paceTimer = null; this.pace(); }, Math.ceil(1000 / PACE_PER_SECOND));

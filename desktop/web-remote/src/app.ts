@@ -287,7 +287,9 @@ export class RemoteApp {
       else if (receipt.state === "failed") { if (await store.settle(key, (item) => this.restore(item))) this.notice = `${T.failed}: ${errorText(receipt.error)}`; }
       else if (receipt.state === "unknown") await store.markUnknown(key);
       // pending: kept, its receipt is checked later.
-    } else if (result.error.code === "unconfirmed" || result.error.code === "timeout") {
+    } else if (result.error.code === "unconfirmed" || result.error.code === "timeout" || result.error.code === "busy") {
+      // `busy`: the host turned the call away before its gateway, but the same key may be out from another tab: kept
+      // unconfirmed and checked by receipt, never taken as "not sent".
       this.notice = T.unconfirmed;
     } else {
       // A definite refusal, or not sent at all (offline before sending): nothing happened; a message's words go back.

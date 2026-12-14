@@ -19,13 +19,19 @@ const PAGE_FILES: Record<string, string> = {
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-export function clientAddress(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
-    const forwarded = req.headers["x-forwarded-for"];
-    const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return req.socket.remoteAddress ?? "unknown";
+const bare = (address: string): string => address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+
+/**
+ * The address a connection's limits are counted under: its own, unless it comes from a listed proxy; then the right-most
+ * `X-Forwarded-For` entry that is not a listed proxy (entries to its left are whatever the client wrote, never trusted).
+ */
+export function clientAddress(req: Pick<IncomingMessage, "headers" | "socket">, trustedProxies: string[]): string {
+  const own = bare(req.socket.remoteAddress ?? "unknown");
+  if (!trustedProxies.length || !trustedProxies.map(bare).includes(own)) return own;
+  const header = req.headers["x-forwarded-for"];
+  const hops = (Array.isArray(header) ? header.join(",") : header ?? "").split(",").map((part) => bare(part.trim())).filter(Boolean);
+  for (let i = hops.length - 1; i >= 0; i--) if (!trustedProxies.map(bare).includes(hops[i]!)) return hops[i]!;
+  return own;
 }
 
 /** Browsers say where a page came from; a client without Origin (a host agent) is allowed. */
@@ -59,10 +65,11 @@ export function startRelay(config: RelayConfig): Promise<RelayServer> {
     const refuse = (status: number, text: string) => { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\n\r\n`); };
     if ((req.url ?? "") !== "/ws") return refuse(404, "Not Found");
     if (!originAllowed(req, config.allowedOrigins)) return refuse(403, "Forbidden");
-    const admitted = relay.admit(clientAddress(req, config.trustProxy));
+    const ip = clientAddress(req, config.trustedProxies);
+    const admitted = relay.admit(ip);
     if (admitted !== "ok") return refuse(admitted === "full" ? 503 : 429, admitted === "full" ? "Service Unavailable" : "Too Many Requests");
-    const ip = clientAddress(req, config.trustProxy);
-    if (!acceptWebSocket(req, socket, head, config.maxFrameBytes, (conn) => relay.attach(conn, ip))) refuse(400, "Bad Request");
+    const limits = { maxMessage: config.maxFrameBytes, pingMs: config.pingSeconds * 1000, idleMs: config.idleTimeoutSeconds * 1000, maxBuffered: config.maxBufferedBytes };
+    if (!acceptWebSocket(req, socket, head, limits, (conn) => relay.attach(conn, ip))) refuse(400, "Bad Request");
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);

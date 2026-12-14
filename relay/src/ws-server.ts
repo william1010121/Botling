@@ -1,6 +1,9 @@
 // A small RFC 6455 WebSocket server for the relay (text frames only, no extensions), so the relay needs no package:
-// browsers and Node 22+ (global WebSocket) are the clients. Frames from a client must be masked; a binary frame, a
-// message over `maxMessage` bytes, bad UTF-8 or a protocol error closes the connection.
+// browsers and Node 22+ (global WebSocket) are the clients. Frames from a client must be masked; a binary frame (1003),
+// a message over `maxMessage` bytes (1009), bad UTF-8 (1007) or a protocol error (1002) closes the connection.
+// Liveness: a ping goes out after `pingMs` without a frame from the client (browsers and Node answer pings on their own),
+// and a connection silent for `idleMs` is dropped, so half-open sockets do not hold rooms or peers. Backpressure: a client
+// that does not read, with more than `maxBuffered` bytes waiting, is dropped rather than buffered without bound.
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -17,13 +20,15 @@ export interface WsHandlers {
   closed(): void;
 }
 
+export interface WsLimits { maxMessage: number; pingMs: number; idleMs: number; maxBuffered: number }
+
 /** Writes the 101 answer and starts reading frames; false (and nothing written) when the request is not a WebSocket upgrade. */
-export function acceptWebSocket(req: IncomingMessage, socket: Duplex, head: Buffer, maxMessage: number, attach: (conn: WsConnection) => WsHandlers): boolean {
+export function acceptWebSocket(req: Pick<IncomingMessage, "headers">, socket: Duplex, head: Buffer, limits: WsLimits, attach: (conn: WsConnection) => WsHandlers): boolean {
   const key = req.headers["sec-websocket-key"];
   if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket" || req.headers["sec-websocket-version"] !== "13" || typeof key !== "string" || !KEY.test(key)) return false;
   const accept = createHash("sha1").update(key + GUID).digest("base64");
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  new WsSession(socket, maxMessage, attach, head);
+  new WsSession(socket, limits, attach, head);
   return true;
 }
 
@@ -34,18 +39,42 @@ class WsSession implements WsConnection {
   private state: "open" | "closing" | "closed" = "open";
   private readonly handlers: WsHandlers;
   private readonly decoder = new TextDecoder("utf-8", { fatal: true });
+  private readonly maxMessage: number;
+  private heardAt = Date.now();
+  private readonly beat: ReturnType<typeof setInterval>;
 
-  constructor(private readonly socket: Duplex, private readonly maxMessage: number, attach: (conn: WsConnection) => WsHandlers, head: Buffer) {
+  constructor(private readonly socket: Duplex, private readonly limits: WsLimits, attach: (conn: WsConnection) => WsHandlers, head: Buffer) {
+    this.maxMessage = limits.maxMessage;
     this.handlers = attach(this);
-    socket.on("data", (chunk: Buffer) => this.onData(chunk));
+    socket.on("data", (chunk: Buffer) => { this.heardAt = Date.now(); this.onData(chunk); });
     socket.on("close", () => this.finish());
     socket.on("error", () => { this.finish(); socket.destroy(); });
+    this.beat = setInterval(() => this.heartbeat(), Math.max(50, Math.min(limits.pingMs, limits.idleMs) / 2));
+    this.beat.unref?.();
     if (head.length) this.onData(head);
+  }
+
+  private heartbeat(): void {
+    if (this.state !== "open") return;
+    const silent = Date.now() - this.heardAt;
+    if (silent >= this.limits.idleMs) { this.drop(); return; }
+    if (silent >= this.limits.pingMs) this.write(frame(0x9, Buffer.alloc(0)));
+  }
+
+  /** Ends the connection without a closing handshake (the peer is gone or not reading). */
+  private drop(): void {
+    this.socket.destroy();
+    this.finish();
+  }
+
+  private write(data: Buffer): void {
+    if (this.socket.writableLength + data.length > this.limits.maxBuffered) { this.drop(); return; }
+    this.socket.write(data);
   }
 
   send(text: string): void {
     if (this.state !== "open") return;
-    this.socket.write(frame(0x1, Buffer.from(text, "utf8")));
+    this.write(frame(0x1, Buffer.from(text, "utf8")));
   }
 
   close(code: number, reason: string): void {
@@ -64,6 +93,7 @@ class WsSession implements WsConnection {
   private finish(): void {
     if (this.state === "closed") return;
     this.state = "closed";
+    clearInterval(this.beat);
     this.buffer = Buffer.alloc(0);
     this.fragments = [];
     this.handlers.closed();
@@ -108,7 +138,7 @@ class WsSession implements WsConnection {
     if (opcode >= 0x8) {
       if (!fin || payload.length > 125) return this.close(1002, "bad control frame");
       if (opcode === 0x8) { this.close(1000, "bye"); return; }
-      if (opcode === 0x9) { this.socket.write(frame(0xa, payload)); return; }
+      if (opcode === 0x9) { this.write(frame(0xa, payload)); return; }
       if (opcode === 0xa) return;
       return this.close(1002, "unknown opcode");
     }

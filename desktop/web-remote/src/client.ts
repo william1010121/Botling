@@ -4,6 +4,12 @@
 // Reads are asked again after a reconnect (they change nothing). Actions are never sent again by this code: one that
 // was out when the connection dropped resolves `unconfirmed`, and the page asks the host for its receipt by the same key.
 // An action asked while the host is not connected is not sent at all (`offline`): the page keeps the words as a draft.
+//
+// Liveness (a phone's socket can be half-open after sleep or a network change, with no close event): a connection must
+// be live (the host's `ready`) within `readyMs` of connecting; live, it pings the relay every `pingMs` and is given up
+// after `idleMs` without a frame; when the page comes back (`resume`) a live connection is probed and given up if no
+// answer comes within `probeMs`. Giving up is the same as a close: actions out become `unconfirmed`, reads are asked
+// again, and it reconnects after a jittered backoff.
 
 export interface Pairing { hostId: string; hostName: string; room: string; token: string; deviceId: string; expiresAt: number }
 export interface PairLink { v: 1; relayRoom: string; hostId: string; hostName: string; secret: string }
@@ -14,6 +20,7 @@ export type CallResult<T = unknown> = { ok: true; result: T } | { ok: false; err
 const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer"]);
 const BACKOFF_MS = [1_000, 3_000, 10_000, 30_000];
 const CALL_TIMEOUT_MS = 30_000;
+const LIVENESS = { readyMs: 15_000, pingMs: 20_000, idleMs: 45_000, probeMs: 5_000, tickMs: 1_000 };
 
 export function parsePairLink(fragment: string): PairLink | null {
   const match = /(?:^#?|&)pair=([A-Za-z0-9_-]+)/.exec(fragment);
@@ -81,6 +88,8 @@ export interface HostConnectionOptions {
   /** Something changed on the host (null: the bot list); after a reconnect it is called with null too (catch up by reading). */
   onChanged?: (bots: string[] | null) => void;
   backoffMs?: number[];
+  /** Liveness timings (ms), for tests. */
+  liveness?: Partial<typeof LIVENESS>;
 }
 
 export class HostConnection {
@@ -93,8 +102,18 @@ export class HostConnection {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly outstanding = new Map<string, Outstanding>();
   private readonly prefix = actionKey().slice(0, 8);
+  private readonly timing: typeof LIVENESS;
+  private beat: ReturnType<typeof setInterval> | null = null;
+  private openedAt = 0;
+  private heardAt = 0;
+  private pingedAt = 0;
+  private joined = false;
+  /** When a resume probe went out (0: none waiting). */
+  private probeAt = 0;
 
-  constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {}
+  constructor(readonly pairing: Pairing, private readonly options: HostConnectionOptions) {
+    this.timing = { ...LIVENESS, ...options.liveness };
+  }
 
   get connState(): ConnState { return this.state; }
 
@@ -104,6 +123,7 @@ export class HostConnection {
     this.stopped = true;
     if (this.state !== "revoked") this.setState("offline");
     if (this.timer) clearTimeout(this.timer);
+    this.stopBeat();
     this.ws?.close(1000, "page closed");
     this.ws = null;
     this.dropOutstanding("offline", "Closed.");
@@ -116,11 +136,48 @@ export class HostConnection {
     }
   }
 
-  /** Connect again now (the page came back, the network changed). */
+  /**
+   * The page came back or the network changed: connect now, or, live, check the connection is still there (a socket
+   * can look open after a phone slept) and give it up if the relay does not answer.
+   */
   resume(): void {
-    if (this.stopped || this.state === "revoked" || this.state === "live") return;
+    if (this.stopped || this.state === "revoked") return;
+    if (this.state === "live" && this.ws) {
+      if (!this.probeAt) { this.probeAt = Date.now(); this.ping(); }
+      return;
+    }
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     if (!this.ws) this.connect();
+  }
+
+  private ping(): void {
+    this.pingedAt = Date.now();
+    try { this.ws?.send(JSON.stringify({ t: "ping" })); } catch { /* the close comes */ }
+  }
+
+  private stopBeat(): void {
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
+  }
+
+  /** Runs every `tickMs` while a socket is open or opening. */
+  private tick(): void {
+    if (!this.ws) return;
+    const now = Date.now();
+    if (this.state !== "live") {
+      if (now - this.openedAt >= this.timing.readyMs) this.lost();
+      return;
+    }
+    if (now - this.heardAt >= this.timing.idleMs || (this.probeAt && now - this.probeAt >= this.timing.probeMs)) { this.lost(); return; }
+    if (this.joined && now - this.pingedAt >= this.timing.pingMs) this.ping();
+  }
+
+  /** Gives up on this socket (it went silent): handled as a close, then it is closed for good. */
+  private lost(): void {
+    const ws = this.ws;
+    if (!ws) return;
+    this.onClose(ws);
+    try { ws.close(); } catch { /* already closing */ }
   }
 
   call<T = unknown>(op: string, args: unknown = {}): Promise<CallResult<T>> {
@@ -158,6 +215,11 @@ export class HostConnection {
   private connect(): void {
     const ws = new WebSocket(this.options.url);
     this.ws = ws;
+    this.openedAt = this.heardAt = this.pingedAt = Date.now();
+    this.joined = false;
+    this.probeAt = 0;
+    this.stopBeat();
+    this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
     ws.addEventListener("message", (event) => this.onMessage(ws, String(event.data)));
     ws.addEventListener("close", () => this.onClose(ws));
@@ -166,10 +228,18 @@ export class HostConnection {
 
   private onMessage(ws: WebSocket, text: string): void {
     if (ws !== this.ws) return;
-    const msg = JSON.parse(text) as { t: string; d?: string; code?: string };
-    if (msg.t === "error") { if (msg.code === "denied") this.denied++; return; }
-    if (msg.t !== "d" || !msg.d) return;
-    const inner = JSON.parse(msg.d) as { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null };
+    this.heardAt = Date.now();
+    this.probeAt = 0;
+    let msg: { t: string; d?: string; code?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null };
+    try {
+      msg = JSON.parse(text) as typeof msg;
+      if (msg.t === "joined") { this.joined = true; return; }
+      if (msg.t === "pong") return;
+      if (msg.t === "error") { if (msg.code === "denied") this.denied++; return; }
+      if (msg.t !== "d" || !msg.d) return;
+      inner = JSON.parse(msg.d) as typeof inner;
+    } catch { return; }
     if (inner.t === "ready") {
       this.attempt = 0;
       this.denied = 0;
@@ -192,6 +262,7 @@ export class HostConnection {
   private revoke(): void {
     this.setState("revoked");
     this.stopped = true;
+    this.stopBeat();
     this.ws?.close(1000, "revoked");
     this.ws = null;
     this.dropOutstanding("revoked", "This device is no longer paired with this host.");
@@ -200,6 +271,7 @@ export class HostConnection {
   private onClose(ws: WebSocket): void {
     if (ws !== this.ws) return;
     this.ws = null;
+    this.stopBeat();
     for (const [id, call] of this.outstanding) {
       if (!call.sent) continue;
       if (ACTIONS.has(call.op)) this.settle(id, call, { ok: false, error: { code: "unconfirmed", message: "The connection dropped; checking its receipt." } });
@@ -210,7 +282,8 @@ export class HostConnection {
     if (this.denied >= 3) { this.revoke(); return; }
     this.setState(this.attempt === 0 ? "connecting" : "offline");
     const delays = this.options.backoffMs ?? BACKOFF_MS;
-    const delay = delays[Math.min(this.attempt, delays.length - 1)]!;
+    // Jittered (half to all of the step), so pages do not all come back at once after a relay restart.
+    const delay = Math.round(delays[Math.min(this.attempt, delays.length - 1)]! * (0.5 + Math.random() * 0.5));
     this.attempt++;
     this.timer = setTimeout(() => { this.timer = null; this.connect(); }, delay);
   }
