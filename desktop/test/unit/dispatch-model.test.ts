@@ -35,3 +35,13 @@ it("does not infer evidence from prose, status or the owning head", () => {
   expect(processCounts(bots)).toEqual({ active: 0, idle: 1 });
   expect(buildDispatch(bots).tasks[0]!.status).toBe("failed");
 });
+
+it("uses owner and group ID before plan text and separates plans without an ID", () => {
+  const { projects, tasks } = buildDispatch([owner("p", [
+    row("1", { prompt: "Plan: One" }), row("2", { prompt: "Plan: Two" }),
+    row("3", { group: { id: "g:other", title: "Core" }, prompt: "Plan: One" }),
+    row("4", { group: undefined, prompt: "Plan: One" }), row("5", { group: undefined, prompt: "Plan: Two" }),
+  ])]);
+  expect(projects[0].children.map(group => group.count)).toEqual([2, 1, 1, 1]);
+  expect(filterTasks(tasks, { path: projects[0].children[0].key }).map(task => task.row.id)).toEqual(["1", "2"]);
+});

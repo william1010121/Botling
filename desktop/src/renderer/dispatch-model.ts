@@ -81,7 +81,9 @@ export function buildDispatch(bots: BotView[]) {
       const preview = row.prompt.length >= SUBAGENT_ROW_PROMPT_CHARS ? row.prompt.slice(0, row.prompt.lastIndexOf("\n") + 1) : row.prompt;
       const fields = reportedFields(preview);
       const name = row.group?.title || fields.plan || "";
-      const group = branch(root, "group", JSON.stringify(["group", owner.id, row.group?.id, fields.plan]),
+      // One job can have many prompts. Plan text is a fallback only for rows without a job ID.
+      const groupKey = row.group?.id?.trim() ? ["group", owner.id, "id", row.group.id] : ["group", owner.id, "plan", fields.plan];
+      const group = branch(root, "group", JSON.stringify(groupKey),
         owner !== project ? [owner.name, name].filter(Boolean).join(" · ") : name);
       const module = branch(group, "module", JSON.stringify([group.key, fields.module]), fields.module ?? "");
       const title = fields.task || row.prompt.trim().split("\n")[0]?.trim() || row.title;

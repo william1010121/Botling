@@ -91,7 +91,11 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const fail = useCallback((failure: unknown) => setError(failureText(failure)), []);
   // A card's command waiting for your OK (from the chat page or a plugin's right panel): this page's own sheet asks.
   const approval = useApprovalSheet(client, view.settings?.effectiveLanguage ?? null, fail);
-  const { selectBot, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setSubBotsOpen, ...dialogs });
+  const { selectBot: selectBotBase, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setSubBotsOpen, ...dialogs });
+  const selectBot = useCallback((id: string, fullChat = false) => {
+    dispatch.close();
+    selectBotBase(id, fullChat);
+  }, [dispatch.close, selectBotBase]);
   const { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent } = useSubagentActions({ client, store, fail, setError, ...dialogs });
   const { shownWorker, askOwner } = useShownWorker({ store, bot: dispatch.current ? null : bot, chat, watching, subagent: view.subagent, viewedWorkers, setViewedWorkers,
     seeWorker, setWorkersMenu, workersMenuPending,
@@ -142,7 +146,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const workerBar = bot && shownWorker && view.subagent ? <WorkerBar key={shownWorker.id} client={client} bot={bot} worker={shownWorker} subagent={view.subagent} onAsk={askOwner}
     fail={fail} /> : null;
   const nativePage = dispatch.current
-    ? <DispatchTab key={dispatch.current.root} view={view} client={client} memory={dispatch.current.memory} close={dispatch.close} />
+    ? <DispatchTab view={view} client={client} root={dispatch.current.root} memory={dispatch.current.memory} open={dispatch.open} close={dispatch.close} />
     : storageOn && bot ? <StoragePage client={client} bot={bot} lang={view.settings?.effectiveLanguage} onError={fail} /> : null;
   const errorBar = error && error !== bot?.problem ? <div className="banner bottom" role="alert">{error}</div> : null;
   const botCardButton = (bare: boolean) => panel ? (
@@ -166,11 +170,11 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       client, view, web, now, collapsed: railCollapsed, pinned, idle, bot, watching,
       chatBotId: store.selected ?? null, switchTrace: store.railTrace,
       query, setQuery, search, makingBot: dialogs.makingBot, setMakingBot: dialogs.setMakingBot, creating: dialogs.creating, viewedWorkers, settingsOpen: settings.settingsOpen,
-      onOpenSettings: openSettings, onCreateBot: createBot, onSelectBot: id => { dispatch.close(); selectBot(id); }, onDispatch: web ? undefined : dispatch.open,
+      onOpenSettings: openSettings, onCreateBot: createBot, onSelectBot: selectBot, onDispatch: web ? undefined : dispatch.open,
       onAddProject: addProject, onToggleRail: toggleRail, onTogglePin: togglePin, onSetIdle: setIdle,
       onMenu: (candidate, x, y) => dialogs.setMenu({ bot: candidate, x, y }), onOpenSubagent: (id, row) => { dispatch.close(); openSubagent(id, row); }, onSettleSubagent: settleSubagent,
-      onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) void store.select(maintainer.id); },
-      onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) void store.select(main.id); },
+      onAsked: () => { const maintainer = store.getView().bots.find(isMaintainer); if (maintainer) { dispatch.close(); void store.select(maintainer.id); } },
+      onShowMain: () => { const main = view.bots.find((one) => one.role === "main"); if (main) { dispatch.close(); void store.select(main.id); } },
     }} />
   );
   // The Settings sheet's "Open" on a bot: its own settings panel (the bot on screen: here; another: after its chat is shown).

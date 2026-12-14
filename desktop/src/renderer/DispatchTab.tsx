@@ -82,23 +82,37 @@ function Queue({ tasks, scope, view, zh }: { tasks: DispatchTask[]; scope: BotVi
   }
   const missing = zh ? "未回報" : "Unreported";
   return <footer>
+    {view.coreSwap === "updating" && <strong className="dispatch-warn">{zh ? "先前快照" : "Previous snapshot"}</strong>}
     <span><b>{zh ? "審查隊列" : "Review queue"}</b> {review.join(" · ") || missing}</span>
     <span><b>{zh ? "整合隊列" : "Integration queue"}</b> {integration.join(" · ") || missing}</span>
   </footer>;
 }
 
-export function DispatchTab({ client, view, memory, close }: {
-  client: Client; view: WorkspaceView; memory: DispatchMemory; close: () => void;
+export function DispatchTab({ client, view, root, memory, open, close }: {
+  client: Client; view: WorkspaceView; root?: string; memory: DispatchMemory; close: () => void;
+  open: (root?: string, node?: Branch) => void;
 }) {
   const zh = view.settings?.effectiveLanguage === "zh-Hant";
   const missing = zh ? "未回報" : "Unreported";
   const name = zh ? "資源調度" : "Resource dispatch";
+  const stale = view.coreSwap === "updating";
   const model = useMemo(() => buildDispatch(view.bots), [view.bots]);
   const [filter, setFilter] = useState(memory.filter);
   const [folded, setFolded] = useState(memory.folded);
   const [expanded, setExpanded] = useState(memory.expanded);
   const [drawer, setDrawer] = useState(false);
   const [treeSearch, setTreeSearch] = useState(memory.treeSearch ?? "");
+  // Restore before committing the new scope so the old detail cannot load in it.
+  // Keep the summary mounted across switches: it owns the sampling clocks.
+  const [previous, setPrevious] = useState(memory);
+  if (previous !== memory) {
+    setPrevious(memory);
+    setFilter(memory.filter);
+    setFolded(memory.folded);
+    setExpanded(memory.expanded);
+    setTreeSearch(memory.treeSearch ?? "");
+    setDrawer(false);
+  }
   const tree = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -108,11 +122,11 @@ export function DispatchTab({ client, view, memory, close }: {
   useLayoutEffect(() => {
     Object.assign(memory, { filter, folded, expanded, treeSearch });
   }, [memory, filter, folded, expanded, treeSearch]);
-  const path = filter.path && model.nodes.has(filter.path) ? filter.path : undefined;
-  const project = path ? model.tasks.find(t => t.path.includes(path))?.project ?? view.bots.find(bot => bot.id === path) : undefined;
-  const scope = project ? view.bots.filter(bot => bot.id === project.id || bot.parent === project.id) : view.bots;
-  const scoped = project ? model.tasks.filter(t => t.project.id === project.id) : model.tasks;
-  const rows = filterTasks(model.tasks, { ...filter, path });
+  const scope = root === undefined ? view.bots : view.bots.filter(bot => bot.id === root || bot.parent === root);
+  const scoped = root === undefined ? model.tasks : model.tasks.filter(t => t.project.id === root);
+  const selected = filter.path;
+  const path = selected && scoped.some(task => task.path.includes(selected)) ? selected : root;
+  const rows = filterTasks(scoped, { ...filter, path });
   const matches = useMemo(() => {
     if (!treeSearch.trim()) return null;
     const counts = new Map<string, number>();
@@ -123,9 +137,14 @@ export function DispatchTab({ client, view, memory, close }: {
   }, [model, treeSearch]);
   function change(patch: TaskFilter) {
     setFilter(before => ({ ...before, ...patch }));
+    memory.scroll = 0;
     if (list.current) list.current.scrollTop = 0;
   }
-  function select(node?: Branch) {
+  function select(projectId?: string, node?: Branch) {
+    if (projectId !== root) {
+      open(projectId, node);
+      return;
+    }
     change({ path: node?.key, ...(node?.kind === "task" ? { engine: "", status: "", search: "" } : {}) });
     if (node?.kind === "task") setExpanded(node.key);
     setDrawer(false);
@@ -133,7 +152,7 @@ export function DispatchTab({ client, view, memory, close }: {
   function label(node: Branch) {
     return node.label || (node.kind === "module" ? (zh ? "模組未回報" : "Module unreported") : (zh ? "未分組" : "Ungrouped"));
   }
-  function renderNode(node: Branch, depth: number): React.ReactNode {
+  function renderNode(node: Branch, depth: number, projectId: string): React.ReactNode {
     if (matches && !matches.has(node.key)) return null;
     const open = !folded.has(node.key);
     const title = label(node);
@@ -146,9 +165,9 @@ export function DispatchTab({ client, view, memory, close }: {
             setFolded(next);
           }}><Icon name="chevronLeft" size={11} /></button> : <Icon name={node.kind === "task" ? "doc" : "grid"} size={12} />}
         <button type="button" className="dispatch-label" title={title} aria-current={node.key === path ? "true" : undefined}
-          onClick={() => select(node)}><span>{title}</span>{node.kind !== "task" && <small>{matches?.get(node.key) ?? node.count}</small>}</button>
+          onClick={() => select(projectId, node)}><span>{title}</span>{node.kind !== "task" && <small>{matches?.get(node.key) ?? node.count}</small>}</button>
       </div>
-      {open && node.children.map(child => renderNode(child, depth + 1))}
+      {open && node.children.map(child => renderNode(child, depth + 1, projectId))}
     </Fragment>;
   }
   const treeTitle = zh ? "專案與任務" : "Projects and tasks";
@@ -157,6 +176,7 @@ export function DispatchTab({ client, view, memory, close }: {
   const status = zh ? "所有狀態" : "All states";
   const engine = zh ? "所有引擎" : "All engines";
   const back = zh ? "返回原分頁" : "Return to previous tab";
+  const projectName = root === undefined ? all : model.nodes.get(root)?.label || missing;
   const activeNode = path ? model.nodes.get(path) : undefined;
   return <section className="main-tab dispatch-tab" aria-label={name}
     onKeyDown={event => { if (event.key === "Escape" && drawer) { setDrawer(false); event.stopPropagation(); } }}>
@@ -164,17 +184,19 @@ export function DispatchTab({ client, view, memory, close }: {
       <button className="dispatch-drawer" type="button" aria-label={treeTitle} title={treeTitle}
         aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Icon name="sidebarLeft" /></button>
       <Icon name="chip" /><strong>{name}</strong>
-      <span>{activeNode ? label(activeNode) : all}</span>
+      {stale && <small role="status" className="dispatch-warn">{zh ? "核心更新中，任務為先前快照" : "Core updating · previous task snapshot"}</small>}
+      <span>{activeNode ? label(activeNode) : projectName}</span>
       <button type="button" className="dispatch-close" title={back} aria-label={back} onClick={close}><Icon name="xmark" /></button>
     </header>
-    <DispatchSummary client={client} bots={view.bots} tasks={model.tasks} project={project} zh={zh} limit={view.settings?.claudeWorkerLimit} />
+    <DispatchSummary client={client} bots={view.bots} tasks={scoped} projectName={projectName} scope={scope} stale={stale}
+      zh={zh} limit={view.settings?.claudeWorkerLimit} />
     <div className="dispatch-workspace" data-drawer={drawer}>
       {drawer && <button type="button" className="dispatch-scrim" aria-label={zh ? "關閉側欄" : "Close sidebar"} onClick={() => setDrawer(false)} />}
       <nav aria-label={treeTitle} ref={tree} onScroll={event => { memory.treeScroll = event.currentTarget.scrollTop; }}>
         <input className="dispatch-quick" type="search" value={treeSearch} onChange={event => setTreeSearch(event.target.value)}
           aria-label={treeTitle} placeholder={zh ? "快篩任務樹" : "Filter tree"} />
         <button type="button" className="dispatch-all" aria-pressed={!path} onClick={() => select()}>{all} <small>{model.tasks.length}</small></button>
-        {model.projects.map(node => renderNode(node, 0))}
+        {model.projects.map(node => node.count > 0 || node.key === root ? renderNode(node, 0, node.key) : null)}
       </nav>
       <section className="dispatch-list">
         <div className="dispatch-filters">
@@ -206,7 +228,7 @@ export function DispatchTab({ client, view, memory, close }: {
                 <span title={[owner.name, row.title, row.workerEngine && engineNames[row.workerEngine], row.workerModel || missing].filter(Boolean).join(" · ")}>
                   {row.workerEngine && <EngineMark engine={row.workerEngine} size={12} />} {row.title}<small>{owner.name}</small>
                 </span>
-                <span data-state={task.status}>{states[task.status][zh ? 1 : 0]}<small>{clock(row.endedAt ?? row.startedAt)}</small></span>
+                <span data-state={stale ? "snapshot" : task.status}>{stale && (zh ? "上次：" : "Last: ")}{states[task.status][zh ? 1 : 0]}<small>{clock(row.endedAt ?? row.startedAt)}</small></span>
                 <span data-label={zh ? "最近進度" : "Latest"} title={progress}>{progress}</span>
                 <span data-label={zh ? "下一步" : "Next"} title={fields.next}>{fields.next || missing}</span>
               </button>

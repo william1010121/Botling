@@ -28,6 +28,7 @@ export const NOTE_TAB = "botling.note/botling.note.tab";
 
 export interface PageOptions {
   bots?: BotView[];
+  coreSwap?: WorkspaceView["coreSwap"];
   /** The bot whose chat is shown. */
   shown?: string;
   plugins?: PluginsView | null;
@@ -57,7 +58,7 @@ export async function drawPage(options: PageOptions = {}): Promise<Page> {
   const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
   const defaults = backingStore.getView();
   let held: Required<PageOptions> = { bots: [siteBot], shown: SITE, plugins: fixtureView(), mainTabs: {}, whiteboard: "0", failing: [], web: undefined, ...options } as Required<PageOptions>;
-  const viewOf = (): WorkspaceView => ({ ...defaults, ready: true, bots: held.bots, settings: settingsView({ mainTabs: held.mainTabs }), plugins: held.plugins,
+  const viewOf = (): WorkspaceView => ({ ...defaults, ready: true, coreSwap: held.coreSwap, bots: held.bots, settings: settingsView({ mainTabs: held.mainTabs }), plugins: held.plugins,
     chat: { botId: held.shown, messages: [], running: null, live: [] } });
   let current = viewOf();
   const listeners = new Set<() => void>();

@@ -68,22 +68,24 @@ function useReadings(client: Client) {
 type Props = {
   client: Client;
   bots: BotView[];
-  project?: BotView;
+  projectName: string;
+  scope: BotView[];
+  stale: boolean;
   tasks: DispatchTask[];
   limit?: number;
   zh: boolean;
 };
 
-export function DispatchSummary({ client, bots, project, tasks, limit, zh }: Props) {
+export function DispatchSummary({ client, bots, projectName, scope, stale, tasks, limit, zh }: Props) {
   const { sample, quota } = useReadings(client);
   const missing = zh ? "未回報" : "Unreported";
   const gb = (bytes?: number | null) => bytes == null ? missing : (bytes / 2 ** 30).toFixed(1) + " GiB";
   const pressure = sample?.pressure;
   const pressureText = pressure && (zh ? { normal: "正常", warning: "警告", critical: "嚴重" }[pressure] : pressure);
-  const scope = project ? bots.filter(bot => bot.id === project.id || bot.parent === project.id) : bots;
+  const previous = stale ? (zh ? "上次：" : "Last: ") : "";
   const counts = processCounts(scope);
   const machine = processCounts(bots);
-  const rows = tasks.filter(t => (!project || project.id === t.project.id) && t.row.status === "running");
+  const rows = tasks.filter(t => t.row.status === "running");
   const unknown = rows.filter(t => !t.row.workerEngine).length;
   const waiting = rows.filter(t => t.status === "waiting").length;
   const retries = scope.filter(bot => bot.codexRetry?.reason === "rateLimited");
@@ -117,7 +119,7 @@ export function DispatchSummary({ client, bots, project, tasks, limit, zh }: Pro
     <section>
       <strong>{zh ? "全機" : "This Mac"}</strong>
       <small>{sample && clock(sample.sampledAt)}</small>
-      <div><span>{zh ? "Bot 執行中 / 閒置" : "Active / idle bots"} <b>{machine.active} / {machine.idle}</b></span></div>
+      <div><span>{zh ? "Bot 執行中 / 閒置" : "Active / idle bots"} <b>{previous}{machine.active} / {machine.idle}</b></span></div>
       <div><span>CPU <b>{sample?.cpu == null ? missing : sample.cpu + "%"}</b></span>
         <span>{zh ? "記憶體壓力" : "Memory pressure"} <b data-pressure={pressure}>{pressureText || missing}</b></span>
         <span>Swap <b>{gb(sample?.swapUsed)}{sample?.swapTotal != null && " / " + gb(sample.swapTotal)}</b></span></div>
@@ -125,15 +127,15 @@ export function DispatchSummary({ client, bots, project, tasks, limit, zh }: Pro
         <span>My-SSD {zh ? "可用" : "free"} <b>{gb(sample?.external)}</b></span></div>
     </section>
     <section>
-      <strong>{project?.name ?? (zh ? "全部專案" : "All projects")}</strong>
-      <div><span>{zh ? "Bot 執行中 / 閒置" : "Active / idle bots"} <b>{counts.active} / {counts.idle}</b></span>
-        <span>{zh ? "Worker 執行中 / 等待" : "Running / waiting workers"} <b>{rows.length - waiting} / {waiting}</b></span></div>
+      <strong>{projectName}</strong>
+      <div><span>{zh ? "Bot 執行中 / 閒置" : "Active / idle bots"} <b>{previous}{counts.active} / {counts.idle}</b></span>
+        <span>{zh ? "Worker 執行中 / 等待" : "Running / waiting workers"} <b>{previous}{rows.length - waiting} / {waiting}</b></span></div>
       <div><span title="Claude"><EngineMark engine="claude" size={12} /> {zh ? "每 Bot 上限" : "Limit per bot"} <b>{limit ?? missing}</b></span>
         <span>{zh ? "其他引擎上限" : "Other engine limits"} <b>{missing}</b></span>
-        {retries.map(bot => <span key={bot.id} className="dispatch-warn">{bot.name} · Codex 429
+        {retries.map(bot => <span key={bot.id} className="dispatch-warn">{previous}{bot.name} · Codex 429
           {bot.codexRetry?.retryAt ? " → " + clock(bot.codexRetry.retryAt) : ""}</span>)}</div>
     </section>
-    <div className="dispatch-quotas"><small>{zh ? "進行中 · 帳戶用量" : "Active workers · account usage"}</small>{engines}
+    <div className="dispatch-quotas"><small>{previous}{zh ? "進行中 · 帳戶用量" : "Active workers · account usage"}</small>{engines}
       {unknown > 0 && <span>{zh ? "引擎未回報" : "Unknown engine"} {unknown}</span>}</div>
   </div>;
 }
