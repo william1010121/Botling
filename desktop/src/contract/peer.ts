@@ -151,9 +151,19 @@ export const PeerCapabilities = z.strictObject({
   approvals: z.boolean(),
 });
 export type PeerCapabilities = z.infer<typeof PeerCapabilities>;
+/**
+ * The most JSON-escaped UTF-8 bytes of a satellite's folder list (CS-10): 64 folders of 4 KiB paths (control characters
+ * escaped six-fold) would be far over a frame, and a `welcome` that does not fit is never sent. 192 KiB leaves the rest
+ * of the `welcome` (server entry, bundle, capabilities: under 2 KiB) 64 KiB of room under `FRAME_LIMIT`.
+ */
+export const PEER_FOLDERS_BYTES = 192 * 1024;
+/** A satellite's allowed folders: each id once, the whole list within `PEER_FOLDERS_BYTES` (satellite.json and `welcome.peer`). */
+export const PeerFolders = z.array(PeerFolder).max(64)
+  .refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" })
+  .refine((folders) => jsonBytes(folders) <= PEER_FOLDERS_BYTES, { message: `the folder list is over ${PEER_FOLDERS_BYTES} bytes of JSON` });
 export const PeerWelcome = z.strictObject({
   bundle: PeerBundle,
-  folders: z.array(PeerFolder).max(64).refine((folders) => new Set(folders.map((folder) => folder.id)).size === folders.length, { message: "each folder id once" }),
+  folders: PeerFolders,
   capabilities: PeerCapabilities,
 });
 export type PeerWelcome = z.infer<typeof PeerWelcome>;

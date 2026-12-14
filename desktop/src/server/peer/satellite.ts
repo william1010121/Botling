@@ -85,18 +85,29 @@ export interface SatelliteOptions {
   log(line: string): void;
   /** Tests give their own; the real one is `PEER_HANDLERS`. */
   handlers?: PeerHandlerTable;
-  /** The satellite's workers (R10, workers.ts); absent: no worker is started and no engine is declared. */
+  /** The satellite's workers (R10, workers.ts); absent (and none attached): no worker is started, no engine declared. */
   workers?: SatelliteWorkers;
 }
 
 /** A `botlingd` in satellite mode: its hello gate, its peer `welcome` and its request dispatcher. */
 export class Satellite implements SatelliteGate {
   readonly dispatcher: PeerDispatcher;
+  private workers: SatelliteWorkers | null;
 
   constructor(private readonly options: SatelliteOptions) {
+    this.workers = options.workers ?? null;
     this.dispatcher = new PeerDispatcher({
-      dataDir: options.dataDir, config: () => this.config(), log: options.log, workers: () => options.workers ?? null,
+      dataDir: options.dataDir, config: () => this.config(), log: options.log, workers: () => this.workers,
     }, options.handlers ?? PEER_HANDLERS);
+  }
+
+  /**
+   * The workers, once server.db is open (botlingd.ts builds the `Satellite` before the store; R10). Until then a worker
+   * command is refused and no engine is declared. Attached once.
+   */
+  attachWorkers(workers: SatelliteWorkers): void {
+    if (this.workers) throw new Error("the satellite's workers are attached once");
+    this.workers = workers;
   }
 
   config(): SatelliteConfig | null {
@@ -113,12 +124,15 @@ export class Satellite implements SatelliteGate {
   /** What this satellite declares: only what has a handler; the engines its worker start (R10) runs, found here. */
   capabilities(): PeerCapabilities {
     return {
-      engines: this.dispatcher.offers("peer.worker.start") ? this.options.workers?.engines() ?? [] : [],
+      engines: this.dispatcher.offers("peer.worker.start") ? this.workers?.engines() ?? [] : [],
       contentRead: this.dispatcher.offers("peer.content.read"),
       workerStart: 1,
       approvals: this.dispatcher.offers("peer.worker.approve"),
     };
   }
+
+  /** The Core options of satellite mode (`satelliteCoreOptions`): no routine clock, no quiet-run reminders. */
+  coreOptions(): { routineTickMs?: number; watchMs?: number } { return satelliteCoreOptions(true); }
 
   welcome(config: SatelliteConfig): PeerWelcome | null {
     const bundle = PeerBundle.safeParse(readBundleVersion(this.options.outDir));
