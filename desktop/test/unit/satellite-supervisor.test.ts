@@ -374,6 +374,9 @@ describe("the checks before a new master are made again after their awaits (CS-0
     supervisor.start();
     supervisor.start(); // a second start() while running is the same run
     await live;
+    // "live" is told before the loop gets to `await attempt.gone`; once every microtask has run (setImmediate comes only
+    // after them, no timer) the old loop is parked there, so stop() below reaches the check after it (mutant s31).
+    await new Promise<void>((resolve) => setImmediate(resolve));
     live = log.until((s) => s.kind === "live");
     const mark = log.seen.length;
     const off = supervisor.stop();
@@ -383,7 +386,8 @@ describe("the checks before a new master are made again after their awaits (CS-0
     expect(transport.starts).toHaveLength(2);
     expect(log.seen.slice(mark).map((s) => s.kind)).toEqual(["connecting", "live"]); // stop() did not write "off" over the new run
     expect(supervisor.state.kind).toBe("live");
-    // The old loop ended without taking a backoff step: the new loop's first failure waits the first step (2 s).
+    // The old loop ended at the check right after `await attempt.gone`, without taking a backoff step: the new loop's
+    // first failure waits the first step (about 2 s; a step taken by the old loop would make it about 4 s).
     const sleeping = log.until(asleep);
     transport.die();
     const waiting = await sleeping;
