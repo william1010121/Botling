@@ -23,5 +23,5 @@ export { ExternalMcpHash, ExternalMcpName, ExternalMcpServerView, ExternalMcpSou
 export { CLAUDE_MODEL_ALIASES, CLAUDE_MODEL_HINT, claudeModelOrNull, isClaudeModel } from "./claude-model";
 export * from "./commands";
 export * from "./peer";
-export { SATELLITE_COMMAND_TYPES, SATELLITE_KEY, SatelliteFolderRequest, SatelliteKey, SatelliteState, SatelliteView, SshAlias, SSH_ALIAS } from "./satellites";
+export { SATELLITE_COMMAND_TYPES, SATELLITE_KEY, SATELLITE_READS_IN_FLIGHT, SatelliteReadId, SatelliteFolderRequest, SatelliteKey, SatelliteState, SatelliteView, SshAlias, SSH_ALIAS } from "./satellites";
 export * from "./results";

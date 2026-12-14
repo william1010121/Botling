@@ -14,6 +14,11 @@ export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.read", "chat.shown", "doctor.run", "worker.cwd", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
   "plugins.secret",
 ]);
+/**
+ * Reqs only this machine's own window may ask, on the local socket (R18: a satellite folder's preview bytes). Every
+ * other session is refused them in `reqRefusal`, whatever its scope.
+ */
+export const LOCAL_REQS: ReadonlySet<CommandType> = new Set<CommandType>(["satellites.content.read", "satellites.content.cancel"]);
 export function servedAsReq(type: CommandType): boolean {
   const kind = routeOf(type).kind;
   return kind === "read" || REQ_ALSO.has(type);

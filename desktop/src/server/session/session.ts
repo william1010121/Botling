@@ -25,9 +25,9 @@ import { routeOf } from "../intents";
 import type { PeerGrant } from "../peer/dispatch";
 import { admitHello } from "../peer/satellite";
 import type { ShellWindow } from "../shell-bridge";
-import { errorText, MAX_BUFFERED, servedAsReq, SessionCore, type SessionHost, type SessionOptions, type ShellRefusal } from "./session-core";
+import { errorText, LOCAL_REQS, MAX_BUFFERED, servedAsReq, SessionCore, type SessionHost, type SessionOptions, type ShellRefusal } from "./session-core";
 
-export { REQ_ALSO, servedAsReq, type ContentHandler, type SessionHost, type SessionOptions } from "./session-core";
+export { LOCAL_REQS, REQ_ALSO, servedAsReq, type ContentHandler, type SessionHost, type SessionOptions } from "./session-core";
 
 /** Every session starts local; an admitted peer hello turns it into a peer session (never local). */
 const LOCAL_KIND: SessionKind = { local: true };
@@ -131,6 +131,7 @@ export class Session extends SessionCore implements ShellWindow {
     const peerCommand = routeOf(cmd.type).kind === "peer";
     if (this.kind.peer) return peerCommand ? null : { code: "forbidden", message: `a peer link may not ask "${cmd.type}"` };
     if (peerCommand) return { code: "forbidden", message: `"${cmd.type}" is asked only on a satellite's peer link` };
+    if (LOCAL_REQS.has(cmd.type) && !this.kind.local) return { code: "forbidden", message: `"${cmd.type}" is asked only by this machine's own window` };
     return servedAsReq(cmd.type) ? null : { code: "bad_request", message: `${cmd.type} changes state: send it as a cmd, not a req.` };
   }
 

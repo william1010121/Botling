@@ -422,7 +422,7 @@ describe("the experimental switch (settings.json experimentalSatellites)", () =>
     expect(COMMAND_ROUTES["satellites.wake"]).toMatchObject({ kind: "legacy", replay: "reserveSlot", risk: "none" });
     expect(COMMAND_ROUTES["satellites.list"].kind).toBe("read");
     // Review R04 (manager decision): no plugin may be granted a satellite command, as no plugin may a peer command.
-    expect(SATELLITE_COMMAND_TYPES.length).toBe(6); // R05 added satellites.wake
+    expect(SATELLITE_COMMAND_TYPES.length).toBe(8); // R05 added satellites.wake, R18 satellites.content.read / .cancel
     for (const type of SATELLITE_COMMAND_TYPES) expect(CommandTypeEnum.safeParse(type).success, type).toBe(false);
     const grant = { type: "plugin.grant", plugin: "botling.note", codeHash: "sha256:abc", tier: "write", reads: [], requests: ["chat.send"] };
     expect(Command.safeParse(grant).success).toBe(true);
