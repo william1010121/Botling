@@ -226,6 +226,20 @@ describe("cancel: recorded first, rechecked before any send (CS-02)", () => {
     expect(host.of("peer.worker.start")).toEqual([]);
   });
 
+  it("reconcile calls while one is under way (repeated resets) make at most one more status pass", async () => {
+    const { core, host, satellite } = setup();
+    host.states.set(SAT, "offline");
+    await headHandoff(core, { instructions: "x", host: PLACE });
+    host.states.set(SAT, "live");
+    const first = satellite.reconcile(SAT);
+    for (let i = 0; i < 20; i += 1) void satellite.reconcile(SAT);
+    await vi.waitFor(() => expect(host.of("peer.worker.status")).toHaveLength(1));
+    host.auto = (cmd) => (cmd.type === "peer.worker.status" ? { items: cmd.keys.map((key: string) => ({ key, worker: "w1", run: 1, state: "running" })) } : undefined);
+    host.of("peer.worker.status")[0]!.resolve({ items: [] });
+    await first;
+    expect(host.of("peer.worker.status")).toHaveLength(2);
+  });
+
   it("a cancel while the start is under way: the satellite hears the cancel by key once the start is answered", async () => {
     const { core, host } = setup();
     const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
@@ -320,6 +334,24 @@ describe("restart and reconcile (CS-11, CS-13)", () => {
     satellite.apply(SAT, [entry("peer.interrupted", { ...runRef(keyOf(task_id)), reason: "restart" })]);
     await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
     expect(port.delivered[0]!.text).toMatch(/interrupted: the satellite's botlingd restarted/);
+  });
+
+  it.each([
+    ["removed", (host: FakeHost) => { host.states.delete(SAT); }, /gone: this worker's satellite was removed/],
+    ["in setup", (host: FakeHost) => { host.setup = "Setup of box is in progress."; }, /Setup of box is in progress/],
+    ["switched off", (host: FakeHost) => { host.on = false; }, /turned off/],
+  ] as const)("a follow-up when the satellite is %s: rechecked where it is sent, nothing sent, the run ends with a report", async (_what, change, text) => {
+    const { core, host, satellite, port } = setup();
+    host.auto = () => ({ worker: "w1", created: true });
+    const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(core.get(task_id)?.engineData.satellite).toMatchObject({ created: true }));
+    satellite.apply(SAT, [entry("peer.report", { ...runRef(keyOf(task_id)), outcome: "done", text: "first" })]);
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    change(host);
+    await core.message({ task_id, message: "more" });
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(2));
+    expect(port.delivered[1]!.text).toMatch(text);
+    expect(host.of("peer.worker.send")).toEqual([]);
   });
 
   it("a satellite removed mid-run ends the task gone, with a report", async () => {

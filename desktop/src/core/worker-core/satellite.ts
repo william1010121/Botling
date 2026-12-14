@@ -128,6 +128,9 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   private readonly reattaching = new Set<string>();
   /** Stopped runs whose satellite may not have heard the cancel yet: sent again on the next link. */
   private readonly cancelOwed = new Map<string, string>();
+  /** The reconcile pass under way per satellite, and whether another was asked meanwhile. */
+  private readonly reconciling = new Map<string, Promise<void>>();
+  private readonly reconcileAgain = new Set<string>();
   /** Each followed task's place name (kept on its ledger row with the worker id). */
   private readonly places = new Map<string, string>();
 
@@ -194,8 +197,6 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
 
   /** The checks that let a send go ahead, made right before it (CS-02). False: nothing is sent now. */
   private mayGo(att: Attached): boolean {
-    // A cancel removed the run from `runs` before anything else (stop): it is never sent from here on.
-    if (this.runs.get(att.key) !== att) return false;
     const state = this.host.state(att.satelliteId);
     if (state === "gone") { this.end(att, { how: "error", finalText: null, error: GONE, detail: "gone" }); return false; }
     if (!this.host.enabled()) { this.end(att, { how: "error", finalText: null, error: "Workers on other machines were turned off before this run was sent.", detail: "switch" }); return false; }
@@ -336,8 +337,22 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     }
   }
 
-  /** A session was welcomed (or the stream reset): the satellite's runs are checked by key (R09 `reconcile`). */
+  /**
+   * A session was welcomed (or the stream reset): the satellite's runs are checked by key (R09 `reconcile`). Coalesced
+   * per satellite: while one pass is under way, any number of further calls (a satellite sending resets over and over)
+   * make at most one more pass after it, so the status requests are bounded by the round trips.
+   */
   reconcile(satelliteId: string): Promise<void> {
+    const running = this.reconciling.get(satelliteId);
+    if (running) { this.reconcileAgain.add(satelliteId); return running; }
+    const pass = (async () => {
+      do { this.reconcileAgain.delete(satelliteId); await this.reconcileOnce(satelliteId); } while (this.reconcileAgain.has(satelliteId));
+    })().finally(() => this.reconciling.delete(satelliteId));
+    this.reconciling.set(satelliteId, pass);
+    return pass;
+  }
+
+  private reconcileOnce(satelliteId: string): Promise<void> {
     const keys = [...this.runs.values()].filter((att) => att.satelliteId === satelliteId).map((att) => att.key);
     const owed = [...this.cancelOwed].filter(([, id]) => id === satelliteId).map(([key]) => key);
     for (const key of owed) void this.sendCancel(satelliteId, key);
@@ -355,6 +370,7 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
         return;
       }
       for (const item of answer.items) {
+        // Read again after the await: a run cancelled meanwhile left `runs` (stop) and is never sent (CS-02).
         const att = this.runs.get(item.key);
         if (!att || att.satelliteId !== satelliteId) continue;
         if (item.state !== "unknown") { this.named(att, item.worker); att.phase = "started"; continue; }
