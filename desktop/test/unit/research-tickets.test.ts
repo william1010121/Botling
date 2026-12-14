@@ -238,7 +238,7 @@ it("keeps room for every open reply's answer and refuses, in Traditional Chinese
     catch (error) { refusal = (error as Error).message; break; }
   }
   expect(stored).toBeGreaterThan(20);
-  expect(refusal).toMatch(/512 KiB 上限.*改開子工單/);
+  expect(refusal).toMatch(/512 KiB 上限.*請把回覆寫短一點。$/);
   expect(Buffer.byteLength(readFileSync(join(folder, ".bot", "tickets.json"), "utf8"))).toBeLessThanOrEqual(512 * 1024);
   // The largest legal answer still fits on every stored reply: 600 CJK characters and 20 section ids of 64 characters.
   const id = (n: number) => "s" + String(n).padStart(63, "0");

@@ -280,7 +280,7 @@ export function createReply(folder: string, input: Reply) {
     // Every reply not yet done, this one included, keeps the room for its answer.
     const unanswered = book.tickets.flatMap(row => row.reviews ?? []).filter(review => review.stage !== "done").length;
     if (Buffer.byteLength(JSON.stringify(book, null, 2) + "\n") + unanswered * answerRoom > storeLimit) {
-      throw new Error("這個專案的研究工單資料已近 512 KiB 上限，存不下這則回覆。請精簡回覆，或改開子工單追問。");
+      throw new Error("這個專案的研究工單資料已近 512 KiB 上限，存不下這則回覆。請把回覆寫短一點。");
     }
     return ticket;
   });
