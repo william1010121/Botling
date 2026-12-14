@@ -498,11 +498,13 @@ describe.runIf(remoteUsable)("setup, upgrade and remove (real sh through the fak
   });
 
   it("health: a botlingd that answers for the data folder but is not the unit's MainPID (started some other way) is not the service", async () => {
+    const bundle = makeBundle("one");
     process.env.R08_STRAY_PID = "555";
-    await expect(setUpSatelliteHost(recorder().host, options(makeBundle("one"), { health: { ...fast, timeoutMs: 0 } })))
+    await expect(setUpSatelliteHost(recorder().host, options(bundle, { health: { ...fast, timeoutMs: 0 } })))
       .rejects.toThrow(expect.objectContaining({ kind: "health" }));
     delete process.env.R08_STRAY_PID;
-    await expect(setUpSatelliteHost(recorder().host, options(makeBundle("one")))).resolves.toMatchObject({ outcome: "ready", pid: pidNow() });
+    // The same bundle again (nothing pending): the unit's own process answers.
+    await expect(setUpSatelliteHost(recorder().host, options(bundle))).resolves.toMatchObject({ outcome: "ready", restarted: false, pid: pidNow() });
   });
 
   it("remove: stops and disables the unit, leaves no unit and no token; keeps sign-ins, user folders and server.db", async () => {

@@ -408,10 +408,11 @@ systemctl --user reset-failed "$name" >/dev/null 2>&1 || true
 [ -d "$root" ] && [ ! -L "$root" ] && cd -- "$root" || exit 72
 exec 9>>install.lock || exit 72
 if [ "$wait" = 0 ]; then flock -n 9; else flock -w "$wait" 9; fi || { echo 'install lock busy' >&2; exit 75; }
-# Only names the installer makes: app-<64 hex>, node-v<x.y.z>, .stage-<mktemp>, .current-<pid> (review R08).
+# Only names the installer makes: app-<64 hex>, node-v<x.y.z>, .stage-<mktemp>, .current-<pid> (review R08). Hex is
+# spelled out: a range like a-f may take in other letters in some locales.
 ours() {
   case $1 in
-    app-*) h=\${1#app-}; [ \${#h} -eq 64 ] || return 1; case $h in *[!0-9a-f]*) return 1;; esac;;
+    app-*) h=\${1#app-}; [ \${#h} -eq 64 ] || return 1; case $h in *[!0123456789abcdef]*) return 1;; esac;;
     node-v*) v=\${1#node-v}; case $v in ""|*[!0-9.]*) return 1;; esac;;
     .stage-*) v=\${1#.stage-}; case $v in ""|*[!A-Za-z0-9]*) return 1;; esac;;
     .current-*) v=\${1#.current-}; case $v in ""|*[!0-9]*) return 1;; esac;;
