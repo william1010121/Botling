@@ -142,6 +142,7 @@ export class CoreAgents {
     if (!detached && !(previous && isDetached(previous))) return;
     const ownerChanged = !!previous && previous.owner.botId !== record.owner.botId;
     const rowChanged = !previous || ownerChanged || previous.state !== record.state || previous.summary.description !== record.summary.description
+      || previous.model !== record.model || previous.engine !== record.engine
       || previous.endedAt !== record.endedAt || previous.ownerView.settledAt !== record.ownerView.settledAt || previous.ownerView.unsettledAt !== record.ownerView.unsettledAt;
     if (rowChanged) {
       this.host.bots.get(record.owner.botId)?.refresh();

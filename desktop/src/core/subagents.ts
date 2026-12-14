@@ -314,6 +314,7 @@ export class SubagentBook {
       if(item.agentID)existing.agentID=item.agentID;
       if(item.id!==existing.id)existing.providerCallIDs=[...new Set([...(existing.providerCallIDs??[]),item.id])].slice(-20);
       if (existing.status !== "running" || advanced) {
+        this.reportedModels.delete(existing);
         this.sink?.(existing.id, { k: "run", run: {
           execution: existing.execution, prompt: existing.prompt, status: item.previousRunEnd?.status ?? existing.status,
           startedAt: existing.runStartedAt ?? existing.startedAt, endedAt: item.previousRunEnd ? now : existing.endedAt, result: item.previousRunEnd?.result ?? existing.result,
@@ -359,11 +360,18 @@ export class SubagentBook {
     return true;
   }
 
+  // The stored model can be merely an Agent input. Keep proof from a runtime event for
+  // this run only. An older index alone cannot attest which model actually ran.
+  private readonly reportedModels = new WeakMap<SubagentRecord, { engine: SubagentRuntime["engine"]; model: string }>();
+
   /** Presentation metadata changes no status or task ownership. */
   runtime(id: string, runtime: SubagentRuntime, model?: string): boolean {
     const child = this.resolve(id);
     if (!child) return false;
-    const changed = JSON.stringify(child.runtime) !== JSON.stringify(runtime) || (!!model && child.model !== model);
+    const evidence = this.reportedModels.get(child);
+    const changed = JSON.stringify(child.runtime) !== JSON.stringify(runtime) || (!!model && (child.model !== model || evidence?.model !== model));
+    if (model && runtime.engine) this.reportedModels.set(child, { engine: runtime.engine, model });
+    else if (evidence?.engine !== runtime.engine) this.reportedModels.delete(child);
     child.runtime = runtime;
     if (model) child.model = model;
     return changed;
@@ -476,7 +484,8 @@ export class SubagentBook {
     if (!runtime || typeof runtime !== "object" || !Object.hasOwn(runtime, "engine") || !("engine" in runtime)) return {};
     const engine = runtime.engine;
     if (engine !== "claude" && engine !== "codex" && engine !== "agy") return {};
-    const model = typeof record.model === "string" ? record.model.trim() : "";
+    const evidence = this.reportedModels.get(record);
+    const model = evidence?.engine === engine && evidence.model === record.model ? evidence.model.trim() : "";
     return { workerEngine: engine, ...(model && model.length <= 200 ? { workerModel: model } : {}) };
   }
 

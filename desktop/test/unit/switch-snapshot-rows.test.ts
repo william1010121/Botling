@@ -61,3 +61,34 @@ it("projects worker runtime independently of the owning head without hydrating s
   record.runtime = { engine: "constructor" };
   expect(read()).not.toHaveProperty("workerEngine");
 });
+
+it("refreshes only the receiving bot when the detached runtime changes without a state transition", () => {
+  const refreshed: string[] = [];
+  const bots = new Map(["host", "owner"].map(id => [id, { refresh: () => refreshed.push(id) }]));
+  const agents = new CoreAgents({ activated: false, bots } as unknown as ConstructorParameters<typeof CoreAgents>[0]);
+  const base = { owner: { botId: "owner" }, host: { botId: "host" }, summary: { description: "task" },
+    ownerView: { settledAt: null, unsettledAt: null }, state: "running", engine: "claude", model: "a" } as unknown as Parameters<CoreAgents["agentChanged"]>[0];
+  agents.agentChanged({ ...base, model: "b" }, base);
+  expect(refreshed.splice(0)).toEqual(["owner"]);
+  agents.agentChanged({ ...base, engine: "codex" }, base);
+  expect(refreshed.splice(0)).toEqual(["owner"]);
+  agents.agentChanged({ ...base }, base);
+  expect(refreshed).toEqual([]);
+});
+
+it("does not upgrade a requested model when only the engine reports in", () => {
+  const book = new SubagentBook();
+  book.toolUse({ id: "w", parent: null, title: "Delegate", detail: "", tool: "Agent", input: { model: "requested" } });
+  const read = () => SubagentRowView.parse(book.rows("claude")[0]);
+  book.runtime("w", { engine: "codex" });
+  expect(read().workerEngine).toBe("codex");
+  expect(read().workerModel).toBeUndefined();
+  expect(book.runtime("w", { engine: "codex" }, "requested")).toBe(true);
+  expect(read().workerModel).toBe("requested");
+  book.runtime("w", { engine: "codex", reasoningEffort: "high" });
+  expect(read().workerModel).toBe("requested");
+  const restored = new SubagentBook(structuredClone(book.list));
+  expect(restored.rows("claude")[0]!.workerModel).toBeUndefined();
+  book.runtime("w", { engine: "agy" });
+  expect(read().workerModel).toBeUndefined();
+});
