@@ -11,14 +11,26 @@
 // - `botling-content://file/<token>/<name>`: a PDF the user handed to the browser pane (dropped, or a chat link they
 //   clicked). The pane's tab loads this instead of `file:` (browser-pdf-v3.ts); main serves the file it granted.
 //
+// - `botling-content://s/<satellite>/<folder>/<path…>` (design P, card R18): a file in a satellite's allowed folder,
+//   for a preview in this window. Main asks the primary `satellites.content.read` (≤ 256 KiB a time; the primary relays
+//   it as `peer.content.read`) and serves `Range` from those reads. The id names only (satellite id, folder id,
+//   relative path), each checked here and again on the primary and the satellite. Every read reports the file's size;
+//   a read whose size differs from the first one's ends the response with an error, never with other bytes (named
+//   shortcut, CS-19: a rewrite that keeps the size is not seen). A response the reader drops (or a request it aborts)
+//   cancels that preview's reads on the primary (`satellites.content.cancel`), freeing their slots.
+//
 // A reference serves the bytes of its hash or nothing (§9A.3): the stat signature from the server is re-checked when the
 // file opens, and for a `pin: path` file every 1 MiB chunk streamed is checked against its chunk hash (or, before the
 // hash is ready, the signature after each read). A mismatch ends the response with an error, never with other bytes.
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import { attachmentLine, attachmentTarget } from "../contract/attachment-url";
+import type { Command } from "../contract";
+import { PEER_READ_MAX_BYTES, PeerFolderId, PeerReadResult, PeerRelativePath } from "../contract/peer";
+import { PREVIEW_TYPES } from "../contract/preview-policy";
+import { SatelliteKey } from "../contract/satellites";
 import type { MessageOf, StreamId } from "../protocol";
-import { goneResponse, previewResponse, serveContentFile } from "../server/content/serve-file";
+import { goneResponse, previewResponse, rangedResponse, serveContentFile } from "../server/content/serve-file";
 
 export const CONTENT_SCHEME = "botling-content";
 /** Electron scheme privileges of `botling-content:` (`stream` lets `<video>` seek through a custom protocol). */
@@ -28,12 +40,48 @@ export const CHAT_MEDIA_CSP = "default-src 'none'; style-src 'unsafe-inline'; im
 /** How long main waits for the server's answer before the request fails (the player retries). */
 export const ANSWER_TIMEOUT_MS = 10_000;
 
+/** How long main waits for one satellite read (the primary gives the satellite 30 s, `READ_TIMEOUT_MS`). */
+export const SATELLITE_READ_TIMEOUT_MS = 35_000;
+/** A satellite file's type by its extension: the preview types and PDF (previews of a satellite folder, R18). */
+const SATELLITE_TYPES: Readonly<Record<string, string>> = { ...PREVIEW_TYPES, pdf: "application/pdf" };
+/** The page policy of a satellite file: nothing it names loads or runs (`sandbox`), its own media only. */
+export const SATELLITE_FILE_CSP = `sandbox; ${CHAT_MEDIA_CSP}`;
+
 export type ContentAnswer = MessageOf<"content.found"> | MessageOf<"content.file"> | MessageOf<"content.gone">;
 
-/** What main needs of the server link (src/fe-link FeLink `content`). */
+/** What main needs of the server link (src/fe-link FeLink `content`, `request`). */
 export interface ContentLink {
   content(message: Omit<MessageOf<"content.find">, "req"> | Omit<MessageOf<"content.open">, "req">): Promise<ContentAnswer>;
   attachedServerId(): string | null;
+  /** A `req` to the server (FeLink `request`): satellite reads (R18). Absent: satellite files are offline. */
+  request?(cmd: Command): Promise<unknown>;
+}
+
+/** A file in a satellite's allowed folder, as a content id names it. */
+export interface SatelliteFileId { satelliteId: string; folder: string; path: string }
+
+/** `botling-content://s/<satellite>/<folder>/<path…>` → its parts, each checked; null when malformed or not allowed. */
+export function parseSatelliteUrl(url: URL): SatelliteFileId | null {
+  if (url.protocol !== `${CONTENT_SCHEME}:` || url.host !== "s" || url.search || url.hash) return null;
+  const raw = url.pathname.split("/").slice(1);
+  if (raw.length < 3) return null;
+  const parts: string[] = [];
+  for (const part of raw) {
+    let decoded: string;
+    try { decoded = decodeURIComponent(part); } catch { return null; }
+    // One URL segment is one name: a "/" or NUL hidden in an escape, ".", ".." or an empty part is refused.
+    if (!decoded || decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\0")) return null;
+    parts.push(decoded);
+  }
+  const [satelliteId, folder, ...rest] = parts;
+  const path = rest.join("/");
+  if (!SatelliteKey.safeParse(satelliteId).success || !PeerFolderId.safeParse(folder).success || !PeerRelativePath.safeParse(path).success) return null;
+  return { satelliteId: satelliteId!, folder: folder!, path };
+}
+
+/** The URL of a file in a satellite's allowed folder (R16/R19 previews). */
+export function satelliteContentUrl(id: SatelliteFileId): string {
+  return `${CONTENT_SCHEME}://s/${encodeURIComponent(id.satelliteId)}/${encodeURIComponent(id.folder)}/${id.path.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /** The PDFs the user handed to the browser pane, each under an unguessable token (`botling-content://file/…`). */
@@ -85,6 +133,8 @@ export interface ContentProtocolOptions {
   grants?: FileGrants;
   audit?: (text: string) => void;
   timeoutMs?: number;
+  /** How long one satellite read may take (`SATELLITE_READ_TIMEOUT_MS`). */
+  satelliteTimeoutMs?: number;
 }
 
 /** Serves the renderer's chat media and `botling-content:` URLs from the server's references. */
@@ -162,11 +212,92 @@ export class ContentProtocol {
       }
     }
     if (scope !== "app") return new Response("Not found", { status: 404 });
+    if (url.host === "s") {
+      const file = parseSatelliteUrl(url);
+      if (!file) return new Response("Not found", { status: 404 });
+      const link = this.options.link();
+      if (!link?.request) return goneResponse("offline");
+      return this.serveSatellite(link as ContentLink & Required<Pick<ContentLink, "request">>, file, request);
+    }
     const parsed = parseContentUrl(url);
     const link = this.options.link();
     if (!parsed) return new Response("Not found", { status: 404 });
     if (!link) return goneResponse("offline");
     return this.serveFound(link, { owner: parsed.owner, id: parsed.id, type: "application/octet-stream", state: "ready", entry: parsed.entry }, request, null, parsed.variant);
+  }
+
+  /** One satellite read through the primary, its answer checked; rejects with the server's error (`wire.code`). */
+  private async satelliteRead(link: Required<Pick<ContentLink, "request">>, cmd: Command): Promise<PeerReadResult> {
+    const ms = this.options.satelliteTimeoutMs ?? SATELLITE_READ_TIMEOUT_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the Botling server did not answer")), ms); });
+    const answer = await Promise.race([link.request(cmd), timeout]).finally(() => clearTimeout(timer));
+    const parsed = PeerReadResult.safeParse(answer);
+    if (!parsed.success) throw new Error("the Botling server's read answer is not one this window reads");
+    return parsed.data;
+  }
+
+  /**
+   * A satellite file by `Range`: a first read (at the range's start when it names one) gives the size; the body is read
+   * 256 KiB a time, each page's size checked against the first's. Dropping the body or aborting the request cancels
+   * this preview's reads on the primary.
+   */
+  private async serveSatellite(link: ContentLink & Required<Pick<ContentLink, "request">>, file: SatelliteFileId, request: Request): Promise<Response> {
+    const read = randomBytes(16).toString("hex");
+    let cancelled = false;
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      link.request({ type: "satellites.content.cancel", read } as Command).catch(() => undefined);
+    };
+    const ask = (offset: number, length: number) => this.satelliteRead(link, { type: "satellites.content.read", ...file, offset, length, read } as Command);
+    const probe = /^bytes=(\d+)-/.exec(request.headers.get("range") ?? "");
+    const probeAt = probe && Number.isSafeInteger(Number(probe[1])) ? Number(probe[1]) : 0;
+    // Listened before the first read (R18 review): a request aborted while that read waits cancels it on the primary too.
+    request.signal?.addEventListener("abort", cancel, { once: true });
+    let first: PeerReadResult;
+    try {
+      if (request.signal?.aborted) throw new Error("the request was aborted");
+      first = await ask(probeAt, PEER_READ_MAX_BYTES);
+    } catch (error) {
+      cancel();
+      const code = (error as { wire?: { code?: unknown } })?.wire?.code;
+      this.options.audit?.(`content: satellite read failed (${typeof code === "string" ? code : "no answer"})`);
+      return code === "not_found" || code === "forbidden" || code === "bad_request" ? new Response("Not found", { status: 404 }) : goneResponse("offline");
+    }
+    const size = first.size;
+    const ext = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase();
+    const type = Object.hasOwn(SATELLITE_TYPES, ext) ? SATELLITE_TYPES[ext]! : "application/octet-stream";
+    const headers = new Headers({ "Content-Type": type, "Content-Security-Policy": SATELLITE_FILE_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Accept-Ranges": "bytes" });
+    // Chromium's PDF viewer is a top-level document of its own: no page policy on the PDF response (as `file/` grants).
+    if (type === "application/pdf") headers.delete("Content-Security-Policy");
+    let streamed = false;
+    const response = rangedResponse(request, size, headers, (start, end) => {
+      streamed = true;
+      let next = start;
+      let kept: PeerReadResult | null = probeAt === start ? first : null;
+      return new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          try {
+            const page = kept ?? await ask(next, Math.min(PEER_READ_MAX_BYTES, end - next + 1));
+            kept = null;
+            if (page.size !== size) throw new Error("the file changed on the satellite while it was read");
+            const bytes = Buffer.from(page.data, "base64");
+            if (bytes.length === 0) throw new Error("the file on the satellite ended early");
+            const take = bytes.subarray(0, Math.min(bytes.length, end - next + 1));
+            next += take.length;
+            controller.enqueue(new Uint8Array(take));
+            if (next > end) { cancelled = true; controller.close(); }
+          } catch (error) {
+            cancel();
+            controller.error(error);
+          }
+        },
+        cancel: () => cancel(),
+      }, { highWaterMark: 0 });
+    });
+    if (!streamed) cancelled = true; // nothing more is read (HEAD, an empty file, 416)
+    return response;
   }
 }
 

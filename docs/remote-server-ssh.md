@@ -151,6 +151,21 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    folder is refused, so a wrong data folder cannot reach the user's files **(R08 review)**. In `ExecStart` a `$` is
    written `$$` (systemd expands `$NAME` there), and a control character in the data folder or Node path is refused.
 
+**(R19 decisions: Settings → Satellites)** The page shows only while `experimentalSatellites` is on (a switch on Settings →
+Developer). It starts setup with `satellites.setup { satelliteId }` (admin, plugin-locked like every `satellites.*`): a
+run in botlingd's memory (`src/server/satellites/setup-runs.ts`) that answers at once; progress (steps platform, linger,
+install, config, service, health, from `setUpSatelliteHost`'s `onStep`) is read from `satellites.list`'s `runs`, next to
+`statuses` (the SSH supervisor and the peer link). One run per satellite: a second `satellites.setup` while one runs is
+refused (double press, retried slot), and the window takes the action before sending (L-007). **While a run is running,
+`setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
+right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
+satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
+command verbatim for the user to copy (the app never runs sudo). The runner (this build's bundle over the app's SSH
+master) is not wired in botlingd yet, so `satellites.setup` refuses with "not in this build yet" until it is.
+`satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
+user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
+page says so in one plain line.
+
 Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
 bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
 P does not need it moved (the peer link chooses features by capability flags, and the window only ever talks to the
@@ -303,6 +318,32 @@ regular file with one link (a hard link is refused, as `app_read` does), and the
 carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
 does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
 Code: `desktop/src/server/peer/content.ts`.
+
+**The relay to the window (R18).** The window never dials a satellite. A preview of a satellite file is the content id
+`botling-content://s/<satellite id>/<folder id>/<relative path>` (`satelliteContentUrl`, `parseSatelliteUrl` in
+`desktop/src/main-v3/content-protocol.ts`): the satellite id and the folder id as path parts
+(`/^[A-Za-z0-9_-]{1,64}$/`), the path by the rule above, one URL segment per name (a `/` or NUL hidden in an escape is
+refused). Only the app's own session serves it (the browser pane's session answers 404). Main asks the primary
+`satellites.content.read` (`satelliteId`, `folder`, `path`, `offset`, `length` ≤ 256 KiB, `read` = a random id per
+response) as a `req`; scope `admin`, and the session refuses it from any session that is not the local window
+(`LOCAL_REQS`, `desktop/src/server/session/session-core.ts`) and on a satellite. The primary's relay
+(`desktop/src/server/satellites/content-relay.ts`) checks every part again, that the satellite is set up with the switch on
+(`registry.active()`), that its link is `live` and offers `contentRead` and that folder id, then asks
+`peer.content.read`; a protected name (`protectedPath`, as on the satellite) is refused before it is asked. At most 4 reads per satellite are in flight (`SATELLITE_READS_IN_FLIGHT`); more wait in a queue
+of 64 (beyond it: refused); a read leaving the queue is checked again (CS-02). Each read is one `req` whose answer comes
+as `res.part`s, so the `peer:` stream and other answers go between them on the link. An answer with more bytes than
+asked or bytes past its size is refused. Main serves `Range` from these reads (`rangedResponse`): the first read (at the
+range's start) gives the size; the body is read 256 KiB a time and a page whose `size` differs from the first ends the
+body with an error, as does a page with no bytes before the end (a rewrite that keeps the size is not seen, CS-19).
+Dropping the body or aborting the request (also while the first read waits; a request already aborted asks nothing) sends `satellites.content.cancel` (`read`): the preview's waiting reads are
+dropped and its in-flight ones are forgotten by the link at once (`request(…, { signal })`, late parts dropped
+unbuffered), so their slots are free. The satellite has no read cancel: a cancelled read it already started still
+finishes there and its answer is dropped on the primary, so after a cancel the satellite can briefly have more than 4
+reads running. That stays bounded: each read is at most 256 KiB, and the satellite runs at most 16 reads at once
+(`PEER_READS_RUNNING_MAX`, `desktop/src/server/peer/content.ts`) and refuses one more (`conflict`) until one ends, so a
+preview opened and cancelled in a loop cannot pile reads up there. A satellite file's response has the page policy `sandbox` plus the chat-media policy (a PDF none, for
+Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into botlingd yet (R12/R15): until then
+`satelliteCommands` has no `links` and every read is refused (`conflict`, not linked).
 
 ### Idempotent start keys (T3 #17051)
 

@@ -76,6 +76,10 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "peer.content.read": "peer",
       // R04: the satellite registry, the local window only.
       "satellites.list": "admin", "satellites.add": "admin", "satellites.rename": "admin", "satellites.setFolders": "admin", "satellites.remove": "admin", "satellites.wake": "admin",
+      // R19: Settings → Satellites (alias picker, setup run, retry on a stop state), the local window only.
+      "satellites.aliases": "admin", "satellites.setup": "admin", "satellites.retry": "admin",
+      // R18: a preview's bytes from a satellite folder.
+      "satellites.content.read": "admin", "satellites.content.cancel": "admin",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();

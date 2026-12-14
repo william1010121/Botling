@@ -17,6 +17,8 @@ export const SETTINGS_GROUPS: { title: string; pages: (SettingsPage & { id: Core
   ] },
   { title: "Connect", pages: [
     { id: "setup", title: "Engine setup", terms: "doctor command-line tools claude codex antigravity install version login sign in check health acp runtime path verify" },
+    // R19: shown only while the experimental switch is on (Settings.tsx leaves it out otherwise).
+    { id: "satellites", title: "Satellites", terms: "satellites ssh remote linux machine server botlingd host alias setup linger handoff 衛星機 遠端" },
     { id: "plugins", title: "Plugins", terms: "plugins extensions settings secrets commands panels" },
   ] },
   { title: "Advanced", pages: [

@@ -64,6 +64,10 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
     { type: "satellites.remove", satelliteId: "s1" },
     { type: "satellites.list" },
     { type: "satellites.wake" }, // R05: the window's wake hint is the window's alone too
+    // R19: Settings → Satellites' own commands are plugin-locked the same way.
+    { type: "satellites.setup", satelliteId: "s1" },
+    { type: "satellites.retry", satelliteId: "s1" },
+    { type: "satellites.aliases" },
   ] as Command[];
   const types = commands.map((command) => command.type);
   const declared = row({ requests: types, grants: { [H1]: grant("write", types) } });
