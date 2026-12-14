@@ -98,7 +98,7 @@
   },
   {
    "id": "m14-inventory-passed",
-   "file": "src/server/peer/workers.ts",
+   "file": "src/server/peer/satellite-claude.ts",
    "find": "        workerTools: options.workerTools,\n",
    "replace": "",
    "why": "the satellite inventory reaches the adapter"
@@ -112,7 +112,7 @@
   },
   {
    "id": "m16-bypass",
-   "file": "src/server/peer/workers.ts",
+   "file": "src/server/peer/satellite-claude.ts",
    "find": "bypassPermissions: options.bypassPermissions }),",
    "replace": "bypassPermissions: false }),",
    "why": "the bot's permission setting from start"

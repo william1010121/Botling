@@ -26,9 +26,10 @@ import { verifyChain } from "../../src/server/log/chain";
 import { peerTokenPath, setUpSatellite, type SatelliteConfig } from "../../src/server/peer/config";
 import type { PeerCommandOf } from "../../src/server/peer/dispatch";
 import { Satellite } from "../../src/server/peer/satellite";
+import { LEFT_OUT } from "../../src/server/peer/entry-body";
 import { PeerStream, readPeerStream, type PeerStreamHost } from "../../src/server/peer/stream";
 import { SatelliteWorkers } from "../../src/server/peer/workers";
-import { Session, type SessionHost } from "../../src/server/session/session";
+import { Session } from "../../src/server/session/session";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 
 const PRIMARY = "srv-11111111-2222-3333-4444-555555555555";
@@ -50,6 +51,9 @@ afterEach(async () => {
 class FakeEngine {
   readonly runs: Array<{ worker: string; run: number; words: string; handle: RunHandle }> = [];
   stops = 0;
+  /** The old run's process group is still alive: `recover` is blocked until the test lets it go (CS-15). */
+  held = false;
+  recovers = 0;
   /** app_notify_owner as the adapter's tool call reaches it (the last adapter made). */
   notify: (id: string, args: Record<string, unknown>) => unknown = () => { throw new Error("no adapter yet"); };
   adapter(notify?: (id: string, args: Record<string, unknown>) => unknown): WorkerAdapter {
@@ -59,7 +63,7 @@ class FakeEngine {
       start: (_record, words, handle) => { this.runs.push({ worker: handle.workerId, run: handle.run, words, handle }); },
       stop: () => { this.stops += 1; return { cleaned: true }; },
       answer: () => undefined,
-      recover: () => ({ state: "clean" }),
+      recover: () => { this.recovers += 1; return this.held ? { state: "blocked", reason: "the old process group is still alive" } : { state: "clean" }; },
       close: async () => undefined,
     };
   }
@@ -74,15 +78,24 @@ interface World {
   engine: FakeEngine;
   clock: { now: number };
   streamOptions: Partial<PeerStreamHost>;
+  /** What every SatelliteWorkers of this world logged. */
+  logs: string[];
+  /** Runs once, after the `after`-th next store write of a SatelliteWorkers resolved (a state change during an await). */
+  hook?: { after: number; run: () => Promise<void> };
   workers: SatelliteWorkers;
 }
 
-function workersOf(world: Omit<World, "workers">, engine = world.engine): SatelliteWorkers {
-  const submit = <T>(command: (tx: Db) => T): Promise<T> => world.store.submit((tx: Db) => command(tx));
+function workersOf(world: World, engine = world.engine): SatelliteWorkers {
+  const submit = async <T>(command: (tx: Db) => T): Promise<T> => {
+    const value = await world.store.submit((tx: Db) => command(tx));
+    const hook = world.hook;
+    if (hook && --hook.after === 0) { world.hook = undefined; await hook.run(); }
+    return value;
+  };
   const stream = new PeerStream({ submit, log: () => undefined, now: () => world.clock.now, ...world.streamOptions });
   const workers = new SatelliteWorkers({
     dataDir: world.dataDir, submit, engines: () => [{ engine: "claude", found: true, signedIn: true }],
-    cores: { adapter: (_engine, options) => engine.adapter(options.notify) }, guarded: () => [world.dataDir], log: () => undefined, now: () => world.clock.now, stream,
+    cores: { adapter: (_engine, options) => engine.adapter(options.notify) }, guarded: () => [world.dataDir], log: (line) => world.logs.push(line), now: () => world.clock.now, stream,
   });
   sats.push(workers);
   return workers;
@@ -96,8 +109,9 @@ async function setUp(streamOptions: Partial<PeerStreamHost> = {}): Promise<World
   for (const dir of [dataDir, work]) mkdirSync(dir, { recursive: true });
   const store = await openServerStore(dataDir, { compaction: false });
   stores.push(store);
-  const base = { dataDir, work, store, config: { version: 1, primary: PRIMARY, folders: [{ id: "work", label: "work", path: work }] } as SatelliteConfig, engine: new FakeEngine(), clock: { now: 1_000_000 }, streamOptions };
-  const world = { ...base, workers: workersOf(base) };
+  const base = { dataDir, work, store, config: { version: 1, primary: PRIMARY, folders: [{ id: "work", label: "work", path: work }] } as SatelliteConfig, engine: new FakeEngine(), clock: { now: 1_000_000 }, streamOptions, logs: [] as string[] };
+  const world = { ...base } as World;
+  world.workers = workersOf(world);
   await world.workers.open(() => world.config);
   return world;
 }
@@ -197,6 +211,21 @@ describe("R11: a run's events and its end on the peer: stream", () => {
   });
 });
 
+describe("R11: an entry that cannot be written as it is", () => {
+  it("goes in its smallest form (run named, text left out) and never takes the other writes of its transaction with it", async () => {
+    const world = await setUp();
+    const { worker } = await start(world);
+    // Very many short strings: cutting the longest ones never brings it under one entry.
+    world.engine.last().emit({ type: "toolUse", id: "t1", tool: "Bash", title: "x", detail: "", input: { list: Array.from({ length: 60_000 }, () => "abcd") } });
+    world.engine.last().emit({ type: "textBreak" });
+    await until(() => entries(world).length === 2, "both events", world);
+    const [first, second] = entries(world);
+    expect(first!.body).toEqual({ key: KEY, worker, run: 1, event: { type: "toolUse", leftOut: LEFT_OUT } });
+    expect(second!.body).toEqual({ key: KEY, worker, run: 1, event: { type: "textBreak" } });
+    expect(world.logs.some((line) => line.includes("written in its smallest form"))).toBe(true);
+  });
+});
+
 describe("R11: kill -9 of botlingd mid-run, then a start", () => {
   it("writes exactly one peer.interrupted, starts no engine process, and the entry waits unacked (also after a second start)", async () => {
     const world = await setUp();
@@ -217,12 +246,36 @@ describe("R11: kill -9 of botlingd mid-run, then a start", () => {
     const row = read(world, (db) => readPeerStream(db, PRIMARY))!;
     expect(row.acked).toBe(0);
     expect(row.head).toBe(entries(world).length);
-    // The old instance's run ending late settles nothing a second time.
+    // The old instance's run ending late writes nothing more: neither its end event nor a second last entry (the run
+    // is settled; the data-dir lock keeps this from happening outside a test, the fence holds it anyway).
+    const before = entries(world).length;
     world.engine.last().emit(end());
-    // The old core's end event and its report are written in one batch (no adapter cleanup): once the end event is
-    // there, the report was tried too.
-    await until(() => entries(world).some((entry) => entry.kind === "peer.event" && (entry.body.event as { type: string }).type === "end"), "the old run's end", world);
-    expect(entries(world).filter((entry) => entry.kind === "peer.interrupted" || entry.kind === "peer.report")).toHaveLength(1);
+    await until(() => world.logs.filter((line) => line.includes("settled already")).length === 2, "the old run's end and report left out", world);
+    expect(entries(world)).toHaveLength(before);
+    expect(entries(world)[before - 1]!.kind).toBe("peer.interrupted");
+  });
+});
+
+describe("R11: a follow-up after a restart waits for the old process group (CS-15)", () => {
+  it("while the old run's group is alive a send answers busy and starts nothing; once it is gone the same key runs", async () => {
+    const world = await setUp();
+    const { worker } = await start(world);
+    world.engine.last().emit({ type: "toolUse", id: "t1", tool: "Bash", title: "x", detail: "", input: {} });
+    await until(() => entries(world).length === 1, "the event before the crash", world);
+    // kill -9: the old `claude` group lives on (held); a new botlingd opens the same data folder.
+    const engine = new FakeEngine();
+    engine.held = true;
+    const second = workersOf(world, engine);
+    await second.open(() => world.config);
+    const followUp = { type: "peer.worker.send" as const, key: KEY2, worker, run: 2, message: "Go on." };
+    expect(await second.send(followUp, PRIMARY)).toEqual({ state: "busy" });
+    expect(engine.recovers).toBeGreaterThan(0);
+    expect(engine.runs).toEqual([]);
+    expect((await second.status({ type: "peer.worker.status", keys: [KEY2] })).items[0]).toEqual({ key: KEY2, state: "unknown" });
+    // The old group's exit is confirmed: the same key now starts the run.
+    engine.held = false;
+    expect(await second.send(followUp, PRIMARY)).toEqual({ state: "accepted" });
+    expect(engine.runs.map((run) => [run.worker, run.run])).toEqual([[worker, 2]]);
   });
 });
 
@@ -270,6 +323,30 @@ describe("R11: send and cancel by key (CS-11)", () => {
     await until(() => entries(world).filter((entry) => entry.kind === "peer.report").length === 2, "run 2 ended", world);
     expect(entries(world).filter((entry) => entry.kind === "peer.report").map((entry) => [entry.body.key, entry.body.run])).toEqual([[KEY, 1], [KEY2, 2]]);
     expect((await world.workers.status({ type: "peer.worker.status", keys: [KEY2] })).items[0]).toEqual({ key: KEY2, worker, run: 2, state: "ended", outcome: "done" });
+  });
+
+  it("a worker that starts a run during the send's await is found at work after it (CS-02): busy, no key kept", async () => {
+    const world = await setUp();
+    const { worker } = await start(world);
+    world.engine.last().emit(end());
+    await until(() => entries(world).some((entry) => entry.kind === "peer.report"), "run 1 ended", world);
+    // The send's second write (its run row) resolves; meanwhile the worker starts a run of its own.
+    const owners = Reflect.get(world.workers, "owners") as Map<string, { cores: Map<string, { message(args: object): Promise<unknown> }> }>;
+    const core = [...[...owners.values()][0]!.cores.values()][0]!;
+    world.hook = { after: 2, run: async () => { await core.message({ task_id: worker, message: "meanwhile" }); } };
+    expect(await send(world, worker)).toEqual({ state: "busy" });
+    expect(world.hook).toBeUndefined();
+    expect(world.engine.runs.map((run) => run.words.includes("meanwhile"))).toEqual([false, true]);
+    expect((await world.workers.status({ type: "peer.worker.status", keys: [KEY2] })).items[0]).toEqual({ key: KEY2, state: "unknown" });
+  });
+
+  it("a start key with no run row (admitted before v22, so before a restart) is interrupted, never unknown", async () => {
+    const world = await setUp();
+    const old = "0b1d2c3e-4f50-4a61-8b72-93a4b5c6d7e8";
+    await world.store.submit((tx: Db) => {
+      tx.prepare("INSERT INTO peer_workers (key, worker, owner, folder, task, run, bypass, admittedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(KEY3, old, "bot-1", "work", "task-1", 4, 0, 1);
+    });
+    expect((await world.workers.status({ type: "peer.worker.status", keys: [KEY3] })).items[0]).toEqual({ key: KEY3, worker: old, run: 4, state: "interrupted" });
   });
 
   it("a send to a worker at work answers busy and keeps no key (the same key may run later)", async () => {
@@ -379,6 +456,52 @@ describe("R11: the reader's contract with the primary's link (R09)", () => {
     next.close();
   });
 
+  it("an ack of a logId retired while it waited is not stored (checked again in its transaction, CS-02)", async () => {
+    const world = await withEntries(3);
+    const old = read(world, (db) => readPeerStream(db, PRIMARY))!.logId;
+    const sent: Message[] = [];
+    const reader = world.workers.stream.attach(PRIMARY, (message) => { sent.push(message); return true; });
+    await reader.subscribe(null);
+    expect(batches(sent).map((batch) => batch.to)).toEqual([3]);
+    // Another session of the primary retires the logId (a cursor past the head); this reader still holds the old one.
+    const other = world.workers.stream.attach(PRIMARY, () => true);
+    await other.subscribe({ logId: old, seq: 9 });
+    await reader.ack({ logId: old, seq: 3 });
+    const row = read(world, (db) => readPeerStream(db, PRIMARY))!;
+    expect(row.logId).not.toBe(old);
+    expect(row.acked).toBe(0);
+    expect(entries(world).map((entry) => entry.seq)).toEqual([1, 2, 3]);
+    reader.close();
+    other.close();
+  });
+
+  it("entries pruned under a reader (another session acked past it) retire the logId for real: the reset never names the current one", async () => {
+    const world = await setUp({ capBytes: 1, pageEntries: 2 });
+    await start(world);
+    for (let index = 0; index < 5; index++) world.engine.last().emit({ type: "toolUse", id: `t${index}`, tool: "Bash", title: "x", detail: "", input: {} });
+    await until(() => entries(world).length === 5, "the events", world);
+    const old = read(world, (db) => readPeerStream(db, PRIMARY))!.logId;
+    const sent: Message[] = [];
+    const stale = world.workers.stream.attach(PRIMARY, (message) => { sent.push(message); return true; });
+    await stale.subscribe(null);
+    expect(batches(sent).map((batch) => batch.to)).toEqual([2]);
+    const fresh = world.workers.stream.attach(PRIMARY, () => true);
+    await fresh.subscribe(null);
+    await fresh.ack({ logId: old, seq: 2 });
+    await fresh.ack({ logId: old, seq: 4 });
+    expect(read(world, (db) => readPeerStream(db, PRIMARY))!.tail).toBe(4);
+    sent.length = 0;
+    await stale.ack({ logId: old, seq: 2 });
+    const reset = sent.find((message): message is MessageOf<"reset"> => message.t === "reset")!;
+    const now = read(world, (db) => readPeerStream(db, PRIMARY))!;
+    expect(reset.logId).toBe(now.logId);
+    expect(now.logId).not.toBe(old);
+    expect(reset.retired.map((entry) => entry.logId)).toContain(old);
+    expect(reset.retired.map((entry) => entry.logId)).not.toContain(now.logId);
+    stale.close();
+    fresh.close();
+  });
+
   it("a cursor of a logId this satellite does not have → reset naming it retired, nothing else until sub(null)", async () => {
     const world = await withEntries(2);
     const sent: Message[] = [];
@@ -454,8 +577,8 @@ describe("R11: a peer session reads its own peer: stream", () => {
       hub: { attach: () => ({ close() {}, sub: async () => ({ ok: false, reason: "unknown stream" }), ack() {}, history: () => null }), reader: () => null },
       live: { subscribe: () => ({ close() {}, resync() {} }) }, shell: { attach() {}, detach() {}, answer() {} },
       nextFor: () => ({}), ensureBotStream: async () => false, log: () => undefined, satellite,
-    } as unknown as SessionHost;
-    const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
+    };
+    const session = new Session(socket as never, host as never, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
     const token = readFileSync(peerTokenPath(world.dataDir), "utf8").trim();
     socket.feed({ t: "hello", deviceId: PRIMARY, feVersion: "4.0.0", protocol: 1, originEpoch: "0123456789abcdef0123456789abcdef", cursors: {}, outbox: [], want: [peerStreamId(PRIMARY)], token, as: "peer" });
     await whenFrame(socket, PEER, (frame) => frame.t === "welcome");
@@ -486,15 +609,29 @@ describe("R11: a peer session reads its own peer: stream", () => {
   });
 
   it("a sub after peer.token changed (setup ran again) is refused with bye{token}, nothing sent", async () => {
+    // No entry yet: the refusal is the sub's own check, not a push's (below).
     const world = await setUp();
-    await start(world);
-    world.engine.last().emit({ type: "toolUse", id: "t1", tool: "Bash", title: "x", detail: "", input: {} });
-    await until(() => entries(world).length === 1, "the event", world);
     const { socket } = await peerSession(world);
     writeFileSync(peerTokenPath(world.dataDir), `${"z".repeat(64)}\n`);
     socket.feed({ t: "sub", stream: peerStreamId(PRIMARY), cursor: null });
     const bye = await whenFrame(socket, PEER, (frame) => frame.t === "bye") as MessageOf<"bye">;
     expect(bye.reason).toBe("token");
     expect(socket.frames(PEER).some((frame) => frame.t === "batch")).toBe(false);
+  });
+
+  it("an entry pushed after peer.token changed is not sent: bye{token} (the token is checked again at every push)", async () => {
+    const world = await setUp();
+    await start(world);
+    world.engine.last().emit({ type: "toolUse", id: "t1", tool: "Bash", title: "x", detail: "", input: {} });
+    await until(() => entries(world).length === 1, "the event", world);
+    const { socket } = await peerSession(world);
+    socket.feed({ t: "sub", stream: peerStreamId(PRIMARY), cursor: null });
+    await whenFrame(socket, PEER, (frame) => frame.t === "batch");
+    writeFileSync(peerTokenPath(world.dataDir), `${"z".repeat(64)}\n`);
+    world.engine.last().emit({ type: "toolUse", id: "t2", tool: "Bash", title: "y", detail: "", input: {} });
+    const bye = await whenFrame(socket, PEER, (frame) => frame.t === "bye") as MessageOf<"bye">;
+    expect(bye.reason).toBe("token");
+    expect(entries(world)).toHaveLength(2);
+    expect(socket.frames(PEER).filter((frame) => frame.t === "batch")).toHaveLength(1);
   });
 });

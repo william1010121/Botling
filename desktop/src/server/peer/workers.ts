@@ -33,23 +33,24 @@
 // no `app_browser_*` (the browser is on the Mac), no Note tools (the Note is on the primary), no tab tools, no
 // `app_handoff` (no worker has one). Its prompt names no tool it lacks (CS-18, test/unit/peer-workers.test.ts).
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { isClaudeModel } from "../../contract/claude-model";
 import {
-  ContractError, PEER_ENTRY_BYTES, PEER_STATUS_MAX, type PeerCancelResult, type PeerCapabilities, type PeerSendResult, type PeerStartResult, type PeerStatusResult,
+  ContractError, PEER_STATUS_MAX, type PeerCancelResult, type PeerCapabilities, type PeerSendResult, type PeerStartResult, type PeerStatusResult,
 } from "../../contract";
-import { claudeEffort, ClaudeWorkerAdapter, CLAUDE_WORKER_TOOLS, type ClaudeAdapterOptions, type ClaudeWorkerHead } from "../../core/agent/claude-workers";
-import { ClaudeHead, type AppToolSpec, type HeadConfig, type HeadHandlers } from "../../core/agent/head";
-import { resolveExecutable } from "../../core/process/executable";
+import { claudeEffort, CLAUDE_WORKER_TOOLS } from "../../core/agent/claude-workers";
+import type { AppToolSpec } from "../../core/agent/head";
+import { stateFile } from "../../core/state-file";
 import { WorkerCore, WorkerLedger, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerNote } from "../../core/worker-core";
 import type { Db } from "../store";
 import type { SatelliteConfig } from "./config";
 import { peerCleanLine } from "./clean-line";
 import type { PeerCommandOf, PeerHandlerTable } from "./dispatch";
-import { PeerStream, type PeerEntryItem } from "./stream";
+import { BODY_BYTES, cutText, fitBody, minimalBody } from "./entry-body";
+import { PeerStream, PeerStreamError, type PeerEntryItem } from "./stream";
 
 type StartCommand = PeerCommandOf<"peer.worker.start">;
 type StatusCommand = PeerCommandOf<"peer.worker.status">;
@@ -60,6 +61,9 @@ type EngineRow = PeerCapabilities["engines"][number];
 /** The app tools a satellite worker gets: `app_notify_owner` only (see the file comment). */
 export const SATELLITE_WORKER_TOOL_NAMES: readonly string[] = ["app_notify_owner"];
 export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS.filter((tool) => SATELLITE_WORKER_TOOL_NAMES.includes(tool.name));
+
+/** Joined text deltas go out as one `textDelta` entry at the next other event, or once they reach this many characters. */
+const DELTA_FLUSH_CHARS = 32 * 1024;
 
 /** The engines a satellite has a worker adapter for in phase 1. */
 const ADAPTED_ENGINES = new Set<string>(["claude"]);
@@ -156,7 +160,11 @@ interface RunRow extends RunRef { owner: string; coreRun: number | null; kind: "
 function runRow(tx: Db, key: string): RunRow | null {
   const row = tx.prepare("SELECT key, worker, owner, primaryId, run, coreRun, kind, state, outcome FROM peer_runs WHERE key = ?").get(key);
   if (!row) return null;
-  return { ...(row as unknown as RunRow), run: Number(row.run), coreRun: row.coreRun === null ? null : Number(row.coreRun) };
+  return {
+    key: String(row.key), worker: String(row.worker), owner: String(row.owner), primaryId: String(row.primaryId), run: Number(row.run),
+    coreRun: row.coreRun === null ? null : Number(row.coreRun), kind: row.kind === "send" ? "send" : "start",
+    state: String(row.state) as RunRow["state"], outcome: row.outcome === null ? null : String(row.outcome),
+  };
 }
 
 function insertRun(tx: Db, ref: RunRef, owner: string, kind: "start" | "send", now: number): void {
@@ -170,52 +178,6 @@ const CoreFile = z.strictObject({
   folder: z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), path: z.string().min(1).max(4_096), dev: z.string().regex(/^\d{1,40}$/), ino: z.string().regex(/^\d{1,40}$/) }),
 });
 type CoreFile = z.infer<typeof CoreFile>;
-
-// ---------------------------------------------------------------------------------------------
-// What goes on the `peer:` stream: worker events, cut to fit one entry
-
-/** Room for an entry's own fields around its body (stream, logId, seq, hlc, kind, hash, key, worker, run). */
-const ENTRY_HEADER_BYTES = 2 * 1024;
-const BODY_BYTES = PEER_ENTRY_BYTES - ENTRY_HEADER_BYTES;
-/** Joined text deltas go out as one `textDelta` entry at the next other event, or once they reach this many characters. */
-const DELTA_FLUSH_CHARS = 32 * 1024;
-const CUT_MARK = "\n…[cut on the satellite: the text was longer than one peer entry]";
-
-const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
-
-/** `text` cut so its JSON text is at most `budget` bytes (the cut is marked). */
-export function cutText(text: string, budget: number): string {
-  if (jsonBytes(text) <= budget) return text;
-  let keep = Math.max(0, Math.floor(text.length * (budget / jsonBytes(text))) - CUT_MARK.length - 8);
-  let cut = `${text.slice(0, keep)}${CUT_MARK}`;
-  while (jsonBytes(cut) > budget && keep > 0) {
-    keep = Math.floor(keep * 0.9);
-    cut = `${text.slice(0, keep)}${CUT_MARK}`;
-  }
-  return cut;
-}
-
-/** A JSON copy of `value` whose longest strings are cut until it fits `budget` bytes. */
-export function fitBody<T>(value: T, budget = BODY_BYTES): T {
-  let copy = JSON.parse(JSON.stringify(value)) as T;
-  for (let round = 0; round < 32 && jsonBytes(copy) > budget; round++) {
-    let longest: { holder: Record<string, unknown> | unknown[]; key: string | number; length: number } | null = null;
-    const visit = (holder: Record<string, unknown> | unknown[]): void => {
-      for (const [key, item] of Object.entries(holder)) {
-        if (typeof item === "string") { if (!longest || item.length > longest.length) longest = { holder, key: Array.isArray(holder) ? Number(key) : key, length: item.length }; }
-        else if (item && typeof item === "object") visit(item as Record<string, unknown>);
-      }
-    };
-    visit(copy as unknown as Record<string, unknown>);
-    if (!longest) break;
-    const found = longest as { holder: Record<string, unknown>; key: string; length: number };
-    const text = found.holder[found.key] as string;
-    const over = jsonBytes(copy) - budget;
-    found.holder[found.key] = cutText(text, Math.max(64, jsonBytes(text) - over - 64));
-  }
-  if (jsonBytes(copy) > budget) copy = { type: (value as { type?: unknown }).type ?? "unknown", cut: true } as unknown as T;
-  return copy;
-}
 
 /** The outcome a run's report status is on the wire; `interrupted` goes as `peer.interrupted` instead. */
 function outcomeOf(status: string): "done" | "failed" | "cancelled" | "interrupted" {
@@ -376,10 +338,12 @@ export class SatelliteWorkers {
       let cores: string[] = [];
       try { cores = readdirSync(join(root, ownerDir)); } catch { continue; }
       for (const coreDir of cores) {
-        let file: CoreFile;
-        try {
-          file = CoreFile.parse(JSON.parse(readFileSync(join(root, ownerDir, coreDir, "core.json"), "utf8")));
-        } catch { continue; }
+        // Read through the checked state-file reader (no symlinked folder under the data folder, a size cap); a
+        // missing or damaged core.json opens nothing.
+        const file = stateFile<CoreFile | null>({
+          path: join(root, ownerDir, coreDir, "core.json"), dataDir: this.host.dataDir, schema: CoreFile, fallback: () => null, onCorrupt: "fallback", maxBytes: 16 * 1024,
+        }).read();
+        if (!file) continue;
         try {
           this.coreOf(this.owner(file.botId, file.name), file);
         } catch (error) {
@@ -565,7 +529,13 @@ export class SatelliteWorkers {
     this.flushDelta(`${note.id}:${note.run}`, ref);
     this.write({
       primaryId: ref.primaryId,
-      item: { kind: "peer.note", body: fitBody({ key: ref.key, worker: ref.worker, run: ref.run, kind: note.kind, name: note.name.slice(0, 200), message: note.message, files: note.files.slice(0, 100).map((file) => file.slice(0, 4_096)) }) },
+      item: {
+        kind: "peer.note",
+        body: fitBody({
+          key: ref.key, worker: ref.worker, run: ref.run, kind: note.kind, name: note.name.slice(0, 200), message: note.message,
+          files: note.files.slice(0, 100).map((file) => file.slice(0, 4_096)),
+        }),
+      },
     });
     return true;
   }
@@ -587,9 +557,23 @@ export class SatelliteWorkers {
             if (write.settle) {
               // The run is settled once: a run already settled (interrupted at a start) gets no second last entry.
               const changed = tx.prepare("UPDATE peer_runs SET state = ?, outcome = ? WHERE key = ? AND state = 'running'").run(write.settle.state, write.settle.outcome, write.settle.key).changes;
-              if (Number(changed) !== 1) continue;
+              if (Number(changed) !== 1) { this.leftOut(write, "the end"); continue; }
+            } else {
+              // Nothing follows a run's last entry: an event or note of a run settled already (an earlier botlingd's
+              // run, interrupted at this one's start) is not written (left out on purpose, CS-19: the primary was
+              // told the run is over; the satellite's worker ledger keeps what the run did).
+              const run = tx.prepare("SELECT state FROM peer_runs WHERE key = ?").get(String(write.item.body.key));
+              if (!run || run.state !== "running") { this.leftOut(write, `a ${write.item.kind}`); continue; }
             }
-            this.stream.append(tx, write.primaryId, [write.item]);
+            try {
+              this.stream.append(tx, write.primaryId, [write.item]);
+            } catch (error) {
+              // An entry that cannot be written as it is (malformed, or still too large once cut) goes in its smallest
+              // form, so it never takes the other writes of this transaction (a run's settling) down with it.
+              if (!(error instanceof PeerStreamError)) throw error;
+              this.host.log(`peer workers: ${peerCleanLine(error.message, 300)}; written in its smallest form`);
+              this.stream.append(tx, write.primaryId, [{ kind: write.item.kind, body: minimalBody(write.item) }]);
+            }
             touched.add(write.primaryId);
           }
           return [...touched];
@@ -600,6 +584,10 @@ export class SatelliteWorkers {
       }
     }
     this.flushing = null;
+  }
+
+  private leftOut(write: StreamWrite, what: string): void {
+    this.host.log(`peer workers: ${what} of run ${String(write.item.body.key).slice(0, 12)}… was not written: that run is settled already`);
   }
 
   /** Every queued stream write is committed (tests; botlingd's stop). */
@@ -682,7 +670,11 @@ export class SatelliteWorkers {
       this.nextRun.delete(cmd.worker);
       await this.host.submit((tx) => { tx.prepare("DELETE FROM peer_runs WHERE key = ? AND coreRun IS NULL").run(cmd.key); });
       this.host.log(`peer worker ${cmd.worker}: follow-up refused: ${peerCleanLine(error instanceof Error ? error.message : String(error), 300)}`);
-      return { state: "ended" };
+      // A worker that can run later is `busy` (nothing stored: the primary may send the same key again): at work, or
+      // its old run's processes not confirmed gone yet (`recover` blocked, CS-15), or still cleaning up. Else `ended`.
+      const after = this.find(admitted.owner, cmd.worker)?.record;
+      const later = !!after && (after.status === "running" || after.recovery === "required" || after.cleanup === "pending" || after.cleanup === "failed");
+      return { state: later ? "busy" : "ended" };
     }
     return { state: "accepted" };
   }
@@ -757,31 +749,6 @@ export class SatelliteWorkers {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The real adapter: `claude` in the checked folder
-
-/** The tools a satellite Claude worker may use without asking (its permission setting decides the rest). */
-const SATELLITE_ALLOWED_TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
-
-/** The Claude adapter of a satellite: the `claude` CLI at `command`, no browser, no tab tools, no plugins. */
-export function claudeSatelliteCores(command: () => string, head: (config: HeadConfig, handlers: HeadHandlers) => ClaudeWorkerHead): SatelliteCoreFactory {
-  return {
-    adapter(engine, options) {
-      if (engine !== "claude") throw new ContractError("bad_request", `this satellite runs no ${engine} workers`);
-      const adapterOptions: ClaudeAdapterOptions = {
-        base: () => ({ command: command(), cwd: options.cwd(), sessionId: "", resume: false, allowedTools: SATELLITE_ALLOWED_TOOLS, bypassPermissions: options.bypassPermissions }),
-        cwd: options.cwd,
-        coordinatorName: options.coordinatorName,
-        subagentModel: () => null,
-        workerTools: options.workerTools,
-      };
-      const adapter = new ClaudeWorkerAdapter(adapterOptions, head);
-      adapter.notify = (id, args) => ({ ...(options.notify(id, args) as object), message: "Sent to your owner. Keep working; an answer, if any, joins this run as a message." });
-      return adapter;
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------------------------
 // The dispatcher entries (dispatch.ts `PEER_HANDLERS`)
 
 function workersOf(host: { workers?(): SatelliteWorkers | null }): SatelliteWorkers {
@@ -797,33 +764,3 @@ export const PEER_WORKER_HANDLERS: Pick<PeerHandlerTable, "peer.worker.start" | 
   "peer.worker.send": (host) => (cmd, context) => workersOf(host).send(cmd, context.primary),
   "peer.worker.cancel": (host) => (cmd) => workersOf(host).cancel(cmd),
 };
-
-// ---------------------------------------------------------------------------------------------
-// botlingd's wiring (botlingd-start.ts `startSessions`, satellite mode only)
-
-/**
- * The engines found in the service's environment: `claude` as `BOTLING_CLAUDE_PATH` or on `PATH`. Whether it is signed
- * in is not asked of the CLI here (that would run it at every welcome): `signedIn` is `found`, and a run that is not
- * signed in fails on its own and is reported as failed.
- */
-export function localEngines(env: Record<string, string | undefined>): () => EngineRow[] {
-  return () => {
-    const command = env.BOTLING_CLAUDE_PATH?.trim() || "claude";
-    const path = resolveExecutable(command, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")));
-    let found = false;
-    try { found = path.includes("/") && statSync(path).isFile(); } catch { found = false; }
-    return [{ engine: "claude", found, signedIn: found }];
-  };
-}
-
-/** The satellite's workers over botlingd's store: real `claude` workers in the allowed folders. */
-export function satelliteWorkers(options: { dataDir: string; submit<T>(command: (tx: Db) => T): Promise<T>; env: Record<string, string | undefined>; log(line: string): void }): SatelliteWorkers {
-  const env = options.env;
-  return new SatelliteWorkers({
-    dataDir: options.dataDir,
-    submit: options.submit,
-    engines: localEngines(env),
-    cores: claudeSatelliteCores(() => env.BOTLING_CLAUDE_PATH?.trim() || "claude", (config, handlers) => new ClaudeHead(config, handlers)),
-    log: options.log,
-  });
-}

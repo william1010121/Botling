@@ -134,7 +134,7 @@ export class Botlingd {
       // R10: the satellite's workers (`claude` in the allowed folders, keyed in server.db `peer_workers`), loaded lazily
       // (startup-imports) once the store is open; stopped with the core, before the store closes.
       const attached = satellite;
-      const { satelliteWorkers } = yield* fromPromise(() => import("./peer/workers"));
+      const { satelliteWorkers } = yield* fromPromise(() => import("./peer/satellite-claude"));
       const workers = yield* lifetime.acquire("core", fromPromise(async () =>
         satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env, log })
       ), "satellite workers", (own) => own.close());

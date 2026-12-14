@@ -317,6 +317,22 @@ Code: `desktop/src/server/peer/content.ts`.
   `recover` confirmed the old run's processes are gone, CS-15). One entry is at most 192 KiB of JSON (`PEER_ENTRY_BYTES`);
   a longer text is cut with a marked note (the satellite's worker ledger keeps the whole report). The size cap is
   64 MiB per stream; refusals while unacked entries fill it are `conflict` errors.
+  - An entry that still does not fit once cut (very many short strings) is written in its smallest form: its run, the
+    fields its kind needs, and `leftOut` / a `LEFT_OUT` text instead of its content (`desktop/src/server/peer/entry-body.ts`),
+    so it never takes the other entries of its transaction (a run's settling) down with it.
+  - Every batch or `reset` pushed to a peer session checks its `peer.token` again first: a session whose token was
+    replaced (setup ran again) gets `bye{token}`, never another entry.
+  - A run's last entry is its last: an event or note of a run already settled is not written (one `peer_runs` lookup
+    per entry; only an earlier `botlingd`'s run, interrupted at this one's start, can have one: the data-dir lock keeps
+    two `botlingd`s off one data folder, so this is defence in depth).
+  - A run still under way at a graceful stop is written `peer.interrupted` at the next start (`open`), not at the stop:
+    entries reach the primary only through a running `botlingd` anyway. A satellite that never comes back leaves the
+    primary's link down ("satellite offline", R09/R12); the primary ends such a run itself (user cancel, satellite
+    removed), never by waiting on this stream.
+  - A follow-up `send` to a worker whose old run's processes are not confirmed gone (`recover` blocked, CS-15) answers
+    `busy` and stores nothing, like a worker at work: no new engine process starts until the old group is gone.
+  - Phase 1 writes the stream in one durable `server.db` transaction per event-loop turn of entries (no batching
+    window); a chatty worker costs one fsync per turn (CS-19: what is left out is a write-coalescing delay).
 - **How the satellite answers a `sub` (R11):** no cursor → batches from the oldest entry it keeps of the current
   `logId`; a cursor of the current `logId` within what is kept → from `cursor.seq + 1`; a cursor of another `logId` →
   `reset` whose `retired` names it (`keptSeq` 0 when this satellite never had it); a cursor of the current `logId` past
@@ -325,7 +341,9 @@ Code: `desktop/src/server/peer/content.ts`.
   dropped, and they count as unacked again). After a `reset` nothing more is sent until the primary subscribes again.
   An `ack` counts only up to what that session was sent, and is checked again in the transaction that stores it.
   `peer.worker.cancel` of a key the satellite does not know yet is kept (`peer_cancels`): the start that comes later is
-  refused (`cancelled`). `peer.worker.send` to a worker at work answers `busy` and stores nothing.
+  refused (`cancelled`). A cancel names the worker (any run's key): whatever run it is at is stopped, so a late
+  replay of an earlier run's cancel stops a later run too; the primary (R12) sends no `send` to a worker while a
+  cancel of it is unanswered. `peer.worker.send` to a worker at work answers `busy` and stores nothing.
   So no send reaches a process already running: every accepted send starts a new engine process, and the folder is
   checked again at that spawn (`recheckFolder`: still allowed, same real path and dev:ino). A folder taken out of
   `satellite.json` while a run is under way does not stop that run; `peer.worker.cancel` does.
