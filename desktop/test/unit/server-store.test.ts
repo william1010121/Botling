@@ -112,7 +112,7 @@ describe("schema and migrations (v1 §7.3)", () => {
       expect(tables).toEqual([
         "bots", "cancels", "cards", "content", "content_aliases", "content_names", "content_refs", "effects", "entries",
         "fulltext", "legacy_reservations", "lists", "message_payloads", "messages", "meta", "myorigins", "receipts", "retired", "rows",
-        "satellites", "slot_results", "slots", "streams",
+        "satellite_peer_cursors", "satellites", "slot_results", "slots", "streams",
       ]);
       expect(schemaVersion(reader)).toBe(LATEST_SCHEMA_VERSION);
     } finally {
