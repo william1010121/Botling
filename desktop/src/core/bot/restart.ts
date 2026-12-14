@@ -174,7 +174,11 @@ export class BotRestart {
 
   /**
    * This head starts again in the same session before its next message, for `reason` (`restart(_:)`). Asleep: the next wake has it.
-   * Plugin notifications are coalesced separately so they cannot replace the reason a user message is waiting.
+   * The first of the transitions (M7-S58): the nine restart flags change only in `request`, `consumed`, `dropPluginsOnly`, `release`,
+   * `switchedInPlace`, `ended` and `requestPluginReload`. `restartPending` and `restartForPluginsOnly` have five writers each
+   * (`Bot.restartFor`, `reloadPlugins`, `deliver`, `ensureHead`, `switchInPlace`), and `restarting` has two (`deliver`, `onExit`).
+   * `request` and `requestPluginReload` can set `pluginsAfterSwitch`. `request`, `consumed`, `dropPluginsOnly`, `release` and
+   * `switchedInPlace` can clear it.
    */
   request(reason: { told: string; shown: string } | null, modelSettings = false, folder = false) {
     this.pluginsAfterSwitch = !!this.head?.running && modelSettings && !folder && (this.restartForPluginsOnly || this.pluginsAfterSwitch);
