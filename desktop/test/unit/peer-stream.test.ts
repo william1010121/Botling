@@ -203,7 +203,9 @@ describe("R11: kill -9 of botlingd mid-run, then a start", () => {
     expect(row.head).toBe(entries(world).length);
     // The old instance's run ending late settles nothing a second time.
     world.engine.last().emit(end());
-    await until(() => true, "settle", world);
+    // The old core's end event and its report are written in one batch (no adapter cleanup): once the end event is
+    // there, the report was tried too.
+    await until(() => entries(world).some((entry) => entry.kind === "peer.event" && (entry.body.event as { type: string }).type === "end"), "the old run's end", world);
     expect(entries(world).filter((entry) => entry.kind === "peer.interrupted" || entry.kind === "peer.report")).toHaveLength(1);
   });
 });

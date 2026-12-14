@@ -687,7 +687,12 @@ export class SatelliteWorkers {
       if (busy) { await busy.catch(() => undefined); return { noted: true }; }
       const found = this.find(target.owner, target.worker);
       if (!found || found.record.status !== "running") return { noted: true };
-      const stopping = found.core.cancel(target.worker).finally(() => this.cancelling.delete(target.worker));
+      // The core makes no report for a run it stopped (lives.ts `stop`): the run's `peer.report` (cancelled) is
+      // written here, settling the run once like any other end.
+      const stopping = found.core.cancel(target.worker).then(() => {
+        const after = this.find(target.owner, target.worker);
+        if (after && after.record.status === "stopped") this.ended(target.worker, after.record.run, "stopped", after.record.report.text ?? "");
+      }).finally(() => this.cancelling.delete(target.worker));
       this.cancelling.set(target.worker, stopping);
       await stopping.catch((error: unknown) => this.host.log(`peer worker ${target.worker}: cancel: ${peerCleanLine(error instanceof Error ? error.message : String(error), 300)}`));
       return { noted: true };

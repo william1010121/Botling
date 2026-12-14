@@ -21,7 +21,7 @@ export const peerStreamMigration: Migration = {
     db.exec(`
       CREATE TABLE peer_runs (
         key TEXT PRIMARY KEY, worker TEXT NOT NULL, owner TEXT NOT NULL, primaryId TEXT NOT NULL, run INTEGER NOT NULL,
-        coreRun INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, admittedAt INTEGER NOT NULL,
+        coreRun INTEGER, kind TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, admittedAt INTEGER NOT NULL,
         UNIQUE (worker, coreRun)
       ) WITHOUT ROWID;
       CREATE INDEX peer_runs_state ON peer_runs (state);
