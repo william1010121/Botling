@@ -63,6 +63,7 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
     { type: "satellites.rename", satelliteId: "s1", name: "box" },
     { type: "satellites.remove", satelliteId: "s1" },
     { type: "satellites.list" },
+    { type: "satellites.wake" }, // R05: the window's wake hint is the window's alone too
   ] as Command[];
   const types = commands.map((command) => command.type);
   const declared = row({ requests: types, grants: { [H1]: grant("write", types) } });
