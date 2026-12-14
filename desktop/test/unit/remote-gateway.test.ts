@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DeviceStore, sha256hex, type DeviceScope } from "../../src/remote/devices";
-import { RemoteGateway } from "../../src/remote/gateway";
+import { RemoteGateway, type CallResult } from "../../src/remote/gateway";
 import { Journal } from "../../src/remote/journal";
 import { MAX_D_BYTES, MAX_LINE_CHARS, type ActionReceipt, type RemoteChat } from "../../src/remote/wire";
 import { FakeDaemon, fakeBot, line } from "../remote-fakes";
@@ -32,6 +32,13 @@ function setup(scope: DeviceScope = { bots: "*", project: null }) {
 
 const receipt = (result: { ok: boolean; result?: unknown }) => result.result as ActionReceipt;
 
+/** The result of a call that must succeed (fails the test with the error otherwise). */
+function resultOf(answer: CallResult): unknown {
+  expect(answer).toMatchObject({ ok: true });
+  if (!answer.ok) throw new Error(`call failed: ${answer.error.code} ${answer.error.message}`);
+  return answer.result;
+}
+
 describe("remote v1 gateway", () => {
   it("answers only the whitelisted operations", async () => {
     const { gateway, device, daemon } = setup();
@@ -45,7 +52,7 @@ describe("remote v1 gateway", () => {
   it("shows approvals and multi-choice questions as answered elsewhere and refuses them", async () => {
     const { gateway, device, daemon } = setup();
     const read = await gateway.call(device.id, "chat.read", { botId: "B1" });
-    const lines = (read.result as RemoteChat).lines;
+    const lines = (resultOf(read) as RemoteChat).lines;
     expect(lines.find((l) => l.id === "q1")).toMatchObject({ answerable: true, choices: [{ label: "Fast" }, { label: "Slow" }] });
     expect(lines.find((l) => l.id === "a1")).toMatchObject({ elsewhere: true });
     expect(lines.find((l) => l.id === "a1")!.choices).toBeUndefined();
@@ -90,11 +97,11 @@ describe("remote v1 gateway", () => {
 
   it("isolates bots by the device's scope (ids, project folder)", async () => {
     const byId = setup({ bots: ["B1"], project: null });
-    expect(((await byId.gateway.call(byId.device.id, "bots.list", {})).result as { bots: Array<{ id: string }> }).bots.map((b) => b.id)).toEqual(["B1"]);
+    expect((resultOf(await byId.gateway.call(byId.device.id, "bots.list", {})) as { bots: Array<{ id: string }> }).bots.map((b) => b.id)).toEqual(["B1"]);
     expect(await byId.gateway.call(byId.device.id, "chat.read", { botId: "B2" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await byId.gateway.call(byId.device.id, "chat.send", { botId: "B2", text: "x", key: "scope-key-01" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     const byProject = setup({ bots: "*", project: "/other" });
-    expect(((await byProject.gateway.call(byProject.device.id, "bots.list", {})).result as { bots: Array<{ id: string }> }).bots.map((b) => b.id)).toEqual(["B2"]);
+    expect((resultOf(await byProject.gateway.call(byProject.device.id, "bots.list", {})) as { bots: Array<{ id: string }> }).bots.map((b) => b.id)).toEqual(["B2"]);
     expect(byId.daemon.actions).toEqual([]);
   });
 
@@ -117,7 +124,7 @@ describe("remote v1 gateway", () => {
     const { gateway, device, daemon } = setup();
     daemon.chats.set("B1", Array.from({ length: 60 }, (_, i) => line(`l${i}`, "字".repeat(i === 59 ? MAX_LINE_CHARS + 500 : 6_000))));
     const read = await gateway.call(device.id, "chat.read", { botId: "B1", limit: 60 });
-    const chat = read.result as RemoteChat;
+    const chat = resultOf(read) as RemoteChat;
     expect(Buffer.byteLength(JSON.stringify({ t: "res", id: "x", ok: true, result: chat }))).toBeLessThanOrEqual(MAX_D_BYTES);
     expect(chat.more).toBe(true);
     expect(chat.lines.at(-1)).toMatchObject({ id: "l59", cut: true });
