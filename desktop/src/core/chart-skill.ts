@@ -16,7 +16,8 @@ const htmlSamples = ["a103", "a104", "a105", "a106"];
 const catalogue = ["references", "index.md"];
 const files = new Map<string, string[]>([
   ["catalogue:index", catalogue],
-  ["kit:css", ["assets", "chart.css"]],
+  ["kit:css", ["assets", "kit.css"]],
+  ["kit:gallery", ["assets", "kit-gallery.html"]],
   ["lessons:chart", ["LESSONS.md"]],
 ]);
 for (const id of ids) {
@@ -110,7 +111,7 @@ function readBundledFile(path: string): string {
 export function chartMcpNote(tool: string, key: string, prefix: string): string {
   return appNote([
     `To read chart skill files, use the Botling MCP tool ${tool} with ${key} set to "${prefix}recipe:<ID>" for a recipe or "${prefix}fixture:<ID>" for its HTML or JSON example.`,
-    `Other readable selectors: the recipe catalogue "${prefix}catalogue:index", the optional CSS kit "${prefix}kit:css", and the chart lessons "${prefix}lessons:chart".`,
+    `Other readable selectors: the recipe catalogue "${prefix}catalogue:index", the optional graphic kit toolbox "${prefix}kit:css" with its example page "${prefix}kit:gallery", and the chart lessons "${prefix}lessons:chart".`,
     'If the recipe points to a different <ID>-<variant>.json, append ":<variant>" to the fixture selector.',
     'If it links to matrix-geometry.md, append ":geometry" to the recipe selector.',
   ].join(" "));
