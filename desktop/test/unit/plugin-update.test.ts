@@ -152,7 +152,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 const SAME: Spec = { permissions: ["files", "bots"], host: true };
 
 describe("former shipped names from the official catalog", () => {
-  it.each(["cards", "catchup", "whiteboard", "usage", "deps", "chat-extras", "pin-area", "report"])("installs botling.%s on approval and updates as external", async suffix => {
+  it.each(["cards", "catchup", "whiteboard", "usage", "deps", "chat-extras", "pin-area"])("installs botling.%s on approval and updates as external", async suffix => {
     const name = `botling.${suffix}`;
     const t = setup(SAME, SAME, { name });
     await t.store.refresh();
@@ -168,6 +168,8 @@ describe("former shipped names from the official catalog", () => {
 
   it.each([
     { name: "botling.dev" },
+    // removed from Botling (catalog.ts retiredNames): the official catalog cannot bring it back
+    { name: "botling.report" },
     { name: "botling.usage", override: "https://raw.githubusercontent.com/other/botling-plugins/main/index.json" },
   ])("refuses an unapproved name or source (%o)", async options => {
     const t = setup(SAME, SAME, options);

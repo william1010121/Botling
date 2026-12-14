@@ -325,8 +325,8 @@ describe("shared chat diagrams", () => {
 
   afterEach(() => blocks.setDiagramRenderer(undefined));
 
-  it("loads the shipped report bundle as a worker and preserves generated style, math and grid regions", async () => {
-    const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
+  it("loads the shipped chat-visual worker and preserves generated style, math and grid regions", async () => {
+    const render = createChatDiagramRenderer(join(desktop, "out/chat-visual"));
     const value = JSON.stringify(flow);
     const diagram = await render(value);
     expect(new DOMParser().parseFromString(diagram!.svg, "image/svg+xml").querySelector("parsererror")).toBeNull();
@@ -351,7 +351,7 @@ describe("shared chat diagrams", () => {
     expect(Buffer.byteLength(largest)).toBe(MAX_DIAGRAM_BYTES);
     expect(await render(largest)).not.toBeNull();
     expect(await render(largest + " ")).toBeNull();
-    expect(await createChatDiagramRenderer(join(desktop, "missing-report-worker"))(value)).toBeNull();
+    expect(await createChatDiagramRenderer(join(desktop, "missing-chat-visual"))(value)).toBeNull();
   });
 
   it("accepts replies only down the wire and limits the IPC to the registered shell root", () => {
