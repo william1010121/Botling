@@ -43,6 +43,13 @@ export interface AppToolOptions {
   workflow?: boolean;
   workflowPlanning?: boolean;
   projectWorkflow?: boolean;
+  /**
+   * R13 (design P phase 1): this head may start workers on other machines now (worker-core/satellite.ts
+   * `satelliteHandoffOn`: a Claude head, the experimental switch on). Adds app_handoff's `host` and app_list_models'
+   * `places` sentence. Fixed text: which satellites or folders exist never changes a tool (no prompt or Codex
+   * inventory change when one is added, removed or renamed).
+   */
+  satellites?: boolean;
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
@@ -77,6 +84,9 @@ const PARAMS = {
     required: ["implementationAuthorized", "repo", "worktree", "branch", "baseCommit", "files"],
     additionalProperties: false,
   }),
+  // R13: every sentence is a guard (CS-20): where it runs, what it cannot see, where the chat and report stay, no
+  // further handoff, only listed places. Only rendered with `satellites` (CS-18).
+  host: (options) => ({ type: "string", maxLength: 200, description: hostDescription(options.provider ?? "claude") }),
   task_id: () => text,
   message: () => text,
   run: () => run,
@@ -131,6 +141,8 @@ type ParamName = keyof typeof PARAMS;
 /** One provider's form of a tool: its description, its parameters in order, and the required ones (absent: no `required` key). */
 interface ToolForm {
   description: string; params: readonly ParamName[]; required?: readonly ParamName[];
+  /** R13: appended to the description only with `AppToolOptions.satellites`. */
+  satellites?: string;
   /** Parameters whose schema differs for this tool from the shared one (app_notify_owner's `kind`). */
   schemas?: Partial<Record<ParamName, JsonSchema>>;
 }
@@ -161,9 +173,26 @@ const htmlRenderForm: ToolForm = {
   params: ["requestId", "html", "file", "title", "height"], required: ["requestId", "title"],
 };
 
+/** R13: app_handoff's `host` (shown only with `AppToolOptions.satellites`), the part every form shares. */
+export const HOST_DESCRIPTION = "Optional: start this worker on another machine instead of here. " +
+  "Give exactly one place app_list_models lists under places now, as \"<machine>/<folder>\"; any other value is refused and nothing starts. " +
+  "The worker runs in that folder on that machine and cannot see this machine's files. " +
+  "This chat stays here: its report comes back to you here, like a local worker's. " +
+  "It cannot start workers of its own.";
+/** Review R13 (CS-18): each form names only its own parameters a host refuses (R12 NOT_WITH_HOST). */
+const HOST_NOT_WITH: Record<AppToolProvider, string> = {
+  claude: " Not with subagent_type or artifact.", codex: " Not with isolated_git or role.", agy: "",
+};
+/** R13: app_handoff's `host` description in one provider's form. */
+export const hostDescription = (provider: AppToolProvider): string =>
+  `${HOST_DESCRIPTION}${HOST_NOT_WITH[provider]} Omit host to run the worker here.`;
+/** R13: the sentence app_list_models' description gains with `AppToolOptions.satellites`. */
+export const PLACES_DESCRIPTION = "Its result also lists places: the folders on other machines app_handoff's host may name now " +
+  "(place, the folder's path there, and the engines it runs); only those are accepted.";
+
 const listModelsForm: ToolForm = {
   description: "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort this bot's workers on that engine run with when app_handoff omits them (the user's setting). Keep that default unless the task clearly needs another model or the user asked; then choose by display name and pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
-  params: ["engine"], required: ["engine"],
+  params: ["engine"], required: ["engine"], satellites: PLACES_DESCRIPTION,
 };
 
 const workflowFinishForm: ToolForm = {
@@ -184,11 +213,11 @@ const APP_TOOLS: readonly AppToolDef[] = [
   } } },
   { name: "app_handoff", forms: {
     claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort offered by that provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
-      params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
+      params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact", "host"], required: ["instructions"] },
     agy: { description: "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort of the selected provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
-      params: ["instructions", "name", "group", "engine", "model", "effort"], required: ["instructions"] },
+      params: ["instructions", "name", "group", "engine", "model", "effort", "host"], required: ["instructions"] },
     codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. A receipt with usesDefault names the model and effort used and whether they are those defaults. Model and effort belong to the selected provider. Codex accepts model slugs and short names.",
-      params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model"], required: ["instructions"] },
+      params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model", "host"], required: ["instructions"] },
   } },
   { name: "app_send_message", forms: {
     claude: { description: "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message.",
@@ -381,8 +410,11 @@ export const WORKER_APP_TOOLS: readonly AppToolName[] = ["app_notify_owner", ...
 const render = (provider: AppToolProvider, names: readonly AppToolName[], options: AppToolOptions): McpTool[] => names.map((name) => {
   const form = APP_TOOLS.find((tool) => tool.name === name)!.forms[provider];
   if (!form) throw new Error(`${provider} has no form of ${name}`);
-  const properties = Object.fromEntries(form.params.map((param) => [param, form.schemas?.[param] ?? PARAMS[param]({ ...options, provider })]));
-  return { name, description: form.description, inputSchema: { type: "object", properties, ...(form.required ? { required: [...form.required] } : {}), additionalProperties: false } };
+  // R13: `host` (and the places sentence) only for a head that may name one now (CS-18); off, the tool is as before.
+  const params = options.satellites ? form.params : form.params.filter((param) => param !== "host");
+  const properties = Object.fromEntries(params.map((param) => [param, form.schemas?.[param] ?? PARAMS[param]({ ...options, provider })]));
+  const description = options.satellites && form.satellites ? `${form.description} ${form.satellites}` : form.description;
+  return { name, description, inputSchema: { type: "object", properties, ...(form.required ? { required: [...form.required] } : {}), additionalProperties: false } };
 });
 
 const projectWorkflowTools: Record<ProjectWorkflowTool, McpTool> = {

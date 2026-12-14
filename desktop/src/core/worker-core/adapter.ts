@@ -18,6 +18,19 @@ export const HEAD_HANDOFF = Symbol("head handoff");
 export function namesHost(args: Readonly<Record<string, unknown>>): boolean {
   return Object.hasOwn(args, "host") && args.host !== undefined && args.host !== null && args.host !== "";
 }
+/**
+ * R13: a satellite worker's receipt names its place (`<machine>/<folder>`), as its `<app_task_result host="…">` will.
+ * Review R13: the place is the model's own words (R12 keeps `host` trimmed, and `place()` trims each part), so the receipt
+ * names it as `<machine>/<folder>` again: each part trimmed, one clean line (control characters to spaces), at most 200.
+ */
+export function receiptHost(kind: string, engineData: Readonly<Record<string, unknown>>): { host?: string } {
+  const placed = kind === "satellite-peer" ? (engineData.satellite as { place?: unknown } | undefined)?.place : undefined;
+  if (typeof placed !== "string") return {};
+  const at = placed.indexOf("/");
+  const named = at > 0 ? `${placed.slice(0, at).trim()}/${placed.slice(at + 1).trim()}` : placed.trim();
+  const host = named.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, 200);
+  return host ? { host } : {};
+}
 export type AdvertisedModel = (id: string) => boolean;
 type ModelIdentity = { model: string } | { error: string };
 
