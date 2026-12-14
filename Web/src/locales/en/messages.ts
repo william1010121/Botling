@@ -94,6 +94,7 @@ export const messages = {
   "command.everySeconds": "every {n}s",
   "command.everyMinutes": "every {n} min",
   "command.ran": "Ran {when}",
+  "command.updating": "Updating…",
   "command.running": "Running…",
   "command.runAgainLabel": "Run the command again",
   "command.runAgain": "Run again",
