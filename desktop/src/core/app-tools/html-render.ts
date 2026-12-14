@@ -8,22 +8,26 @@ import { defaultTreeAdapter, parse, serialize, serializeOuter } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 import {
-  CHAT_HTML_DOCUMENT_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN, HTML_TITLE_LIMIT, HtmlRenderRef,
-  offlineDocument, offlinePolicy,
+  CHAT_HTML_DOCUMENT_LIMIT, HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_RENDER_ID, HTML_RENDERS_PER_LINE, HTML_REQUEST_ID, HTML_RESERVED_HEIGHT_MAX, HTML_RESERVED_HEIGHT_MIN,
+  HTML_TITLE_LIMIT, HtmlRenderRef, offlineDocument, offlinePolicy,
 } from "../../contract/html-render";
+import { htmlFile, type HtmlWorkspace } from "./html-file";
 import { stateFile } from "../state-file";
 
 const inlineHtml = z.string().min(1).max(HTML_INPUT_LIMIT);
-export const HtmlPreviewArgs = z.strictObject({ html: inlineHtml });
+const sources = { html: inlineHtml.optional(), file: z.string().min(1).max(HTML_FILE_PATH_LIMIT).optional() };
+type Source = { html?: string; file?: string };
+const oneSource = ({ html, file }: Source) => (html === undefined) !== (file === undefined);
+export const HtmlPreviewArgs = z.strictObject(sources).refine(oneSource);
 
 const StoredDocument = z.strictObject({ messageId: z.string(), html: z.string() }).nullable();
 export const HtmlRenderArgs = z.strictObject({
   requestId: z.string().regex(HTML_REQUEST_ID),
-  html: inlineHtml,
+  ...sources,
   title: z.string().trim().min(1).max(HTML_TITLE_LIMIT),
   height: z.number().int()
     .transform(height => Math.max(HTML_RESERVED_HEIGHT_MIN, Math.min(HTML_RESERVED_HEIGHT_MAX, height))).optional(),
-});
+}).refine(oneSource);
 
 // The generated policy and bootstrap run ahead of author markup.
 export const HTML_RENDER_CSP = [
@@ -31,7 +35,7 @@ export const HTML_RENDER_CSP = [
   "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data:",
 ].join("; ");
 const removed = new Set(["base", "meta", "link", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
-function sanitize(parent: DefaultTreeAdapterTypes.ParentNode) {
+function sanitize(parent: DefaultTreeAdapterTypes.ParentNode, local?: ReturnType<typeof htmlFile>) {
   parent.childNodes = parent.childNodes.filter(node => {
     if (!("tagName" in node)) return true;
     if (node.tagName === "meta") {
@@ -41,10 +45,11 @@ function sanitize(parent: DefaultTreeAdapterTypes.ParentNode) {
         throw new Error("The HTML declares a CSP that is not offline.");
       }
     }
+    local?.inline(node);
     if (removed.has(node.tagName.toLowerCase())) return false;
     node.attrs = node.attrs.filter(({ name }) => !["ping", "download", "target", "autofocus"].includes(name));
-    sanitize(node);
-    if ("content" in node) sanitize((node as DefaultTreeAdapterTypes.Template).content);
+    sanitize(node, local);
+    if ("content" in node) sanitize((node as DefaultTreeAdapterTypes.Template).content, local);
     return true;
   });
 }
@@ -139,14 +144,21 @@ addEventListener('DOMContentLoaded', () => {
 }, { once: true });
 `;
 
-export function renderDocument(html: string): string {
+export function renderDocument(input: Source, workspace?: HtmlWorkspace): string {
+  const local = input.file === undefined ? undefined : htmlFile(input.file, workspace);
+  const html = local?.html ?? input.html ?? "";
   if (!html.trim() || Buffer.byteLength(JSON.stringify(html)) - 2 > HTML_INPUT_LIMIT) {
     throw new Error("Supply self-contained HTML or SVG within 48 KiB of JSON-escaped UTF-8.");
   }
   const document = parse(html, { scriptingEnabled: true });
-  sanitize(document);
+  sanitize(document, local);
   const root = document.childNodes.find(defaultTreeAdapter.isElementNode)!;
   const [head, body] = root.childNodes.filter(defaultTreeAdapter.isElementNode);
+  // Inline classic scripts lose defer. Run them after the rest of the DOM in their original order.
+  if (body && local) for (const script of local.deferred) {
+    defaultTreeAdapter.detachNode(script);
+    defaultTreeAdapter.appendChild(body, script);
+  }
   const markup = '<!doctype html><html><head><meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
     + `<meta http-equiv="Content-Security-Policy" content="${HTML_RENDER_CSP}">\n`
@@ -167,14 +179,15 @@ function renderFile(directory: string, id: string) {
   });
 }
 
-export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown): HtmlRenderRef {
+export function attachHtmlRender(directory: string, messageId: string, refs: readonly HtmlRenderRef[], input: unknown, workspace?: HtmlWorkspace): HtmlRenderRef {
   const args = HtmlRenderArgs.safeParse(input);
-  if (!args.success) throw new Error("html_render requires a valid requestId, title, and inline HTML. Height, if supplied, must be an integer in CSS pixels.");
-  const { requestId, title, html, height } = args.data;
+  if (!args.success) throw new Error("html_render requires a valid requestId, title, and exactly one of html (inline HTML) or file (absolute local path). " +
+    "Height, if supplied, must be an integer in CSS pixels.");
+  const { requestId, title, height } = args.data;
   const id = createHash("sha256").update(JSON.stringify([messageId, requestId])).digest("hex");
   const previous = refs.find(ref => ref.id === id);
   if (!previous && refs.length >= HTML_RENDERS_PER_LINE) throw new Error("This reply already has eight HTML attachments.");
-  const document = renderDocument(html);
+  const document = renderDocument(args.data, workspace);
   const file = renderFile(directory, id);
   if (previous) {
     if (previous.title !== title || previous.height !== height || file.read()?.html !== document) throw new Error("Reuse requestId only for the same HTML attachment.");

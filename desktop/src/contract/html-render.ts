@@ -21,6 +21,7 @@ const CHAT_HTML_BASE64_LIMIT = 4 * Math.ceil(CHAT_HTML_DOCUMENT_LIMIT / 3);
 export const HTML_MAX_HEIGHT = 4096;
 export const HTML_RENDERS_PER_LINE = 8;
 export const HTML_INPUT_LIMIT = 48 * 1024;
+export const HTML_FILE_PATH_LIMIT = 4096;
 export const HTML_TITLE_LIMIT = 120;
 export const HTML_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const HTML_RENDER_ID = /^[a-f0-9]{64}$/;

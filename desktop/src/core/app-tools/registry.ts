@@ -12,7 +12,7 @@
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 import {
-  HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
+  HTML_FILE_PATH_LIMIT, HTML_INPUT_LIMIT, HTML_PREVIEW_TOOL, HTML_RENDER_TOOL, HTML_PREVIEW_WIDTH, HTML_COLUMN_WIDEST, HTML_REQUEST_ID,
   HTML_TITLE_LIMIT, HTML_VISUAL_TOOLS, type HtmlVisualTool,
 } from "../../contract/html-render";
 import { z } from "zod";
@@ -53,6 +53,7 @@ const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
   requestId: () => ({ ...text, pattern: HTML_REQUEST_ID.source }),
+  file: () => ({ ...text, minLength: 1, maxLength: HTML_FILE_PATH_LIMIT, description: "Absolute local .html, .htm or .svg path in your working folder or artifacts." }),
   html: () => ({ ...text, minLength: 1, maxLength: HTML_INPUT_LIMIT }),
   title: () => ({ ...text, minLength: 1, maxLength: HTML_TITLE_LIMIT }),
   height: () => ({ type: "integer", description: "Reserve this many CSS pixels. Use contentHeight from html_preview. Clamped to 80–2000." }),
@@ -146,16 +147,17 @@ const htmlLayout = [
   "Use theme vars " +
     "--fg, --fg-2, --fg-3, --surface, --border, --grid, --axis, --popover, --c1…--c8, --pos, --neg, --warn, --r, --font, --mono.",
 ].join(" ");
+const htmlSource = "Supply exactly one of html (inline) or file (absolute local path). Relative CSS, JS and images under the file’s folder are embedded offline. ";
 const htmlPreviewForm: ToolForm = {
-  description: "Preview self-contained offline HTML before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. " +
-    "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlLayout,
-  params: ["html"], required: ["html"],
+  description: "Preview offline HTML or SVG before html_render. Inspect the PNG and fix warnings. Returns contentHeight and console diagnostics. " +
+    "If the result names an offloaded PNG file URI, open its absolute path with native read_file. " + htmlSource + htmlLayout,
+  params: ["html", "file"],
 };
 const htmlRenderForm: ToolForm = {
-  description: 'Attach self-contained offline HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
+  description: 'Attach an offline snapshot of HTML or SVG to the current reply. Call html_preview first and inspect the result. ' +
     'Place it with a standalone <render id="ID"/> line. Unreferenced charts appear above the reply. ' +
-    'Reuse requestId only to retry the same attachment.',
-  params: ["requestId", "html", "title", "height"], required: ["requestId", "html", "title"],
+    htmlSource + 'Reuse requestId only to retry the same attachment.',
+  params: ["requestId", "html", "file", "title", "height"], required: ["requestId", "title"],
 };
 
 const listModelsForm: ToolForm = {

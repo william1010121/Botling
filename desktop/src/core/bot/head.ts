@@ -80,11 +80,14 @@ export class BotHead {
       if (!turn || !live()) {
         throw new Error("HTML attachments require the current coordinator reply.");
       }
+      const workspace = args.file === undefined ? undefined : {
+        project: this.profile.folder, artifacts: this.ctx.paths.artifacts, worktree: this.owner.options.worktree?.()?.cwd,
+      };
       if (name === HTML_PREVIEW_TOOL) {
-        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live);
+        return previewChatHtml(args, this.options.htmlPreviewTheme?.() ?? "dark", live, workspace);
       }
       const refs = turn.record?.htmlRenders ?? [];
-      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args);
+      const ref = attachHtmlRender(this.owner.store.directory, turn.messageId, refs, args, workspace);
       if (!refs.includes(ref)) {
         if (turn.record) {
           turn.record.htmlRenders = [...refs, ref];
