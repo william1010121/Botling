@@ -17,18 +17,18 @@ description: Select and produce Botling charts for chat or reports, including st
 
 ## 圖文套件
 
-圖文說明在 HTML 開頭寫 `<link rel="stylesheet" href="botling-kit.css">`，工具會內嵌 [kit.css](assets/kit.css)，之後只寫內容。各零件的標記見[範例頁](assets/kit-gallery.html)；[chart.css](assets/chart.css) 的零件都已收在其中。
+版面和樣式依內容自由設計，可自寫 CSS；套件是可選工具箱。HTML 開頭寫 `<link rel="stylesheet" href="botling-kit.css">` 會內嵌 [kit.css](assets/kit.css)（淺深色主題變數、純 CSS 標籤頁、下列零件），可用、可改、可略過。標記見[範例頁](assets/kit-gallery.html)，含 [chart.css](assets/chart.css) 的零件。
 
 - `bt-h` 段首標題（`<small>` 放副標）；`bt-lead` 結論句；`bt-quote` 引言
-- `bt-card` 卡片，加 `bt-rec` 為建議；`bt-grid`（`bt-grid-3`）2～3 欄，窄欄疊成一欄
+- `bt-card` 卡片，加 `bt-rec` 為建議；`bt-grid`（`bt-grid-3`）2～3 欄，窄欄變一欄
 - `bt-n` 編號圓圈（`--series` 換色）；`bt-flow` 流程框與箭頭，窄欄改直排
 - `bt-steps` 自動編號步驟，`<li><div>…</div><span class="bt-time">…</span></li>`；`bt-dur` 工期條（`--from`、`--len`）
 - `bt-kpis`／`bt-kpi`、`bt-legend`、`bt-comparison-row` 數字卡與比較列
 - `bt-matrix` 對照表，格子加 `bt-yes`／`bt-no`／`bt-part`（✓✗△），寬表包 `bt-scroll`
 - `bt-tag` 狀態、`bt-chip` 關鍵字；`bt-good`／`bt-bad` 優缺點清單；`bt-note` 提示框；`bt-code` 程式碼
-- 色調類 `bt-pos`／`bt-neg`／`bt-warn`／`bt-acc` 可加在 tag、chip、note、card 上
+- 色調類 `bt-pos`／`bt-neg`／`bt-warn`／`bt-acc` 可加在 tag、chip、note、card
 
-標籤頁 `bt-tabs` 只用在幾個方案比較、先看結論再看細節、多台主機或多個 worker 的狀態；只有一兩段，或要全部看完才能決定時，不用標籤頁。結構固定（radio 全在 tablist 前，每組 `name` 不同，最多 10 頁）：
+標籤頁 `bt-tabs` 適合比較方案、先結論後細節、多台主機或 worker 狀態；結構固定（radio 全在 tablist 前，每組 `name` 不同，最多 10 頁）：
 
 ```html
 <div class="bt-tabs" data-bt-tabs>
