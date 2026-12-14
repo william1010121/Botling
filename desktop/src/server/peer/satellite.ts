@@ -22,6 +22,7 @@ import type { MessageOf, SessionKind } from "../../protocol";
 import { sameToken } from "../session/paths";
 import { readBundleVersion, readPeerToken, readSatelliteConfig, type SatelliteConfig } from "./config";
 import { PEER_HANDLERS, PeerDispatcher, type PeerGrant, type PeerHandlerTable } from "./dispatch";
+import type { SatelliteWorkers } from "./workers";
 
 /** The `deviceId` the desktop window says hello with (session.ts `opened`). */
 const WINDOW_DEVICE = "desktop";
@@ -84,6 +85,8 @@ export interface SatelliteOptions {
   log(line: string): void;
   /** Tests give their own; the real one is `PEER_HANDLERS`. */
   handlers?: PeerHandlerTable;
+  /** The satellite's workers (R10, workers.ts); absent: no worker is started and no engine is declared. */
+  workers?: SatelliteWorkers;
 }
 
 /** A `botlingd` in satellite mode: its hello gate, its peer `welcome` and its request dispatcher. */
@@ -91,7 +94,9 @@ export class Satellite implements SatelliteGate {
   readonly dispatcher: PeerDispatcher;
 
   constructor(private readonly options: SatelliteOptions) {
-    this.dispatcher = new PeerDispatcher({ dataDir: options.dataDir, config: () => this.config(), log: options.log }, options.handlers ?? PEER_HANDLERS);
+    this.dispatcher = new PeerDispatcher({
+      dataDir: options.dataDir, config: () => this.config(), log: options.log, workers: () => options.workers ?? null,
+    }, options.handlers ?? PEER_HANDLERS);
   }
 
   config(): SatelliteConfig | null {
@@ -105,10 +110,10 @@ export class Satellite implements SatelliteGate {
 
   peerToken(): string | null { return readPeerToken(this.options.dataDir); }
 
-  /** What this satellite declares: only what has a handler; no engine until worker start (R10) checks them. */
+  /** What this satellite declares: only what has a handler; the engines its worker start (R10) runs, found here. */
   capabilities(): PeerCapabilities {
     return {
-      engines: [],
+      engines: this.dispatcher.offers("peer.worker.start") ? this.options.workers?.engines() ?? [] : [],
       contentRead: this.dispatcher.offers("peer.content.read"),
       workerStart: 1,
       approvals: this.dispatcher.offers("peer.worker.approve"),

@@ -25,7 +25,7 @@ import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
-import type { HeadConfig, HeadHandlers } from "./head";
+import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -57,6 +57,8 @@ export interface ClaudeWorkerHead {
 export interface ClaudeWorkersOptions {
   reportBatch?(core: WorkerCore, report: ReportRef, text: string): boolean;
   tabTools?(): TabMcpTool[];
+  /** The app tools these workers get (`appMcp`); absent: `CLAUDE_WORKER_TOOLS`. A satellite's workers get fewer (R10, peer/workers.ts). */
+  workerTools?(): AppToolSpec[];
   /** claude-workers.json: imported once into the member's ledger; the journal itself when no core is injected. */
   file: string;
   /** The member's core (Bot: its worker ledger and projections). Absent: a core of its own over `file`. */
@@ -108,7 +110,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName" | "tabTools" | "workerTools">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its

@@ -33,6 +33,7 @@ import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
 import { Satellite, satelliteCoreOptions } from "./peer/satellite";
+import { satelliteWorkers } from "./peer/workers";
 import { seedCommonSkills } from "./seed-common-skills";
 import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
@@ -341,7 +342,11 @@ export function startSessions(s: ContentInput): SessionStage {
       subscribe: (stream, cursor, sink) => feeds.subscribe(stream, cursor, sink),
     },
     // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
-    satellite: satellite ? new Satellite({ dataDir: paths.dataDir, outDir: options.outDir, log }) : null,
+    // R10: its workers start `claude` in the allowed folders (peer/workers.ts), keyed in server.db `peer_workers`.
+    satellite: satellite ? new Satellite({
+      dataDir: paths.dataDir, outDir: options.outDir, log,
+      workers: satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env: s.env, log }),
+    }) : null,
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();
