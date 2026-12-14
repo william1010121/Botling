@@ -484,3 +484,6 @@ function toWorkerEvent(event: Record<string, unknown>): WorkerEvent | null {
     default: return null;
   }
 }
+
+/** R12-wire: what bot/workers.ts takes from here (one name on its import line). */
+export const Satellites = { adapterFor: satelliteAdapterFor, live: liveRecord } as const;
