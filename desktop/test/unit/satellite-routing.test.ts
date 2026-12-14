@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HeadItem } from "../../src/core/agent/codex";
 import {
   HEAD_HANDOFF, WorkerCore,
-  type CoordinatorPort, type HandoffArgs, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
+  type CoordinatorPort, type HandoffArgs, type WorkerNote, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
 } from "../../src/core/worker-core";
 import { peerRunKey, SatelliteWorkerAdapter, type SatelliteState, type SatelliteWorkersHost } from "../../src/core/worker-core/satellite";
 import { SatelliteRouting } from "../../src/server/satellites/routing";
@@ -76,17 +76,18 @@ function setup(over: { host?: FakeHost; store?: MemoryStore; satellites?: boolea
   const store = over.store ?? new MemoryStore();
   const port = new FakePort();
   const items: HeadItem[] = [];
+  const notes: { note: WorkerNote; text: string }[] = [];
   const satellite = new SatelliteWorkerAdapter("claude", host);
   const local = new LocalAdapter();
   const core = new WorkerCore({
     store, port, sink: { item: (item) => items.push(item) }, adapters: over.satellites === false ? [local] : [local, satellite],
-    ownerSessionId: () => "coord", log: () => undefined, now: () => 1000,
+    ownerSessionId: () => "coord", log: () => undefined, now: () => 1000, note: (note, text) => { notes.push({ note, text }); return true; },
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
   });
   satellite.bind(core);
   const routing = new SatelliteRouting();
   routing.add(satellite);
-  return { host, store, port, items, satellite, local, core, routing };
+  return { host, store, port, items, notes, satellite, local, core, routing };
 }
 
 /** The head's own app_handoff (claude-workers.ts `tool`): route, then handoff, marked as the head's. */
@@ -134,6 +135,46 @@ describe("start: the key on the ledger before the start is sent (CS-11)", () => 
     satellite.apply(SAT, [entry("peer.report", { ...runRef(key), outcome: "done", text: "real" })]);
     await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
     expect(port.delivered[0]!.text).toContain("real");
+  });
+});
+
+describe("review R12: satellite paths and unreadable answers", () => {
+  it("a peer.note's files are satellite paths: named in the text with the place, never handed on as local files", async () => {
+    const { core, host, satellite, notes } = setup();
+    host.auto = () => ({ worker: "w1", created: true });
+    const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(core.get(task_id)?.engineData.satellite).toMatchObject({ created: true }));
+    const files = Array.from({ length: 25 }, (_, i) => `/home/u/repo/f${i}.txt`);
+    files[0] = "/home/u/repo/a\nb.txt";
+    satellite.apply(SAT, [entry("peer.note", { ...runRef(keyOf(task_id)), kind: "report", name: "w", message: "Half done.", files })]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.note.files).toEqual([]);
+    expect(notes[0]!.note.message).toMatch(/^Files on box\/repo \(paths on that machine, not this one\): \/home\/u\/repo\/a b\.txt, /);
+    expect(notes[0]!.note.message).toContain("/home/u/repo/f19.txt (and 5 more)\nHalf done.");
+    expect(notes[0]!.note.message).not.toContain("f20.txt");
+  });
+
+  it("an answer the primary cannot read after the satellite acted: the run ends and the satellite is told to cancel by key", async () => {
+    const { core, host, port } = setup();
+    const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(host.of("peer.worker.start")).toHaveLength(1));
+    host.auto = () => ({ noted: true });
+    host.of("peer.worker.start")[0]!.reject(Object.assign(new Error("The satellite's answer is not one this primary reads."), { kind: "invalid" }));
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    expect(port.delivered[0]!.text).toMatch(/refused this run/);
+    await vi.waitFor(() => expect(host.of("peer.worker.cancel")).toHaveLength(1));
+    expect(host.of("peer.worker.cancel")[0]!.cmd.key).toBe(keyOf(task_id));
+  });
+
+  it("a refusal (the satellite did not act) ends the run with no cancel sent", async () => {
+    const { core, host, port } = setup();
+    const { task_id } = await headHandoff(core, { instructions: "x", host: PLACE });
+    await vi.waitFor(() => expect(host.of("peer.worker.start")).toHaveLength(1));
+    host.of("peer.worker.start")[0]!.reject(Object.assign(new Error("no"), { kind: "answer", code: "E_FOLDER" }));
+    await vi.waitFor(() => expect(port.delivered).toHaveLength(1));
+    expect(port.delivered[0]!.text).toMatch(/refused this run \(E_FOLDER\): no/);
+    expect(core.get(task_id)?.status).toBe("failed");
+    expect(host.of("peer.worker.cancel")).toEqual([]);
   });
 });
 

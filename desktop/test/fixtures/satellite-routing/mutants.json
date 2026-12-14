@@ -143,6 +143,41 @@
    "find": "if (running) { this.reconcileAgain.add(satelliteId); return running; }",
    "replace": "",
    "why": "repeated resets make at most one more status pass"
+  },
+  {
+   "id": "r01-note-files-not-local",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "message: `${named}${body.data.message}`, files: [] }",
+   "replace": "message: body.data.message, files: body.data.files }",
+   "why": "review R12: a satellite note's files are satellite paths, never handed on as local files (named in the text instead, CS-14)"
+  },
+  {
+   "id": "r02-note-files-capped",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "body.data.files.slice(0, NOTE_FILES_SHOWN)",
+   "replace": "body.data.files",
+   "why": "review R12: at most 20 satellite paths named, the rest counted"
+  },
+  {
+   "id": "r03-note-paths-one-line",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": ".map((file) => oneLine(file, 1_000))",
+   "replace": "",
+   "why": "review R12: outside text (a satellite path) is one clean line"
+  },
+  {
+   "id": "r04-invalid-answer-cancels",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "    if (kind === \"invalid\") void this.sendCancel(att.satelliteId, att.key);\n",
+   "replace": "",
+   "why": "review R12: an unreadable answer after the satellite acted ends the run here and cancels it there by key (no unfollowed remote worker)"
+  },
+  {
+   "id": "r05-refusal-no-cancel",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "if (kind === \"invalid\") void",
+   "replace": "if (kind !== \"offline\") void",
+   "why": "review R12: a refusal (the satellite did not act) sends no cancel"
   }
  ]
 }
