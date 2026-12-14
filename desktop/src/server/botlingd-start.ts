@@ -31,6 +31,7 @@ import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
+import { Satellite, satelliteCoreOptions } from "./peer/satellite";
 import { seedCommonSkills } from "./seed-common-skills";
 import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
@@ -115,7 +116,7 @@ export async function openIdentity(s: StoreStage): Promise<IdentityStage> {
 
 /** The log hub, live channel, bots' stores and exports, shell bridge, and Core on them (plugins through the Node plugin host). */
 export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput, lifetime: DaemonLifetime) {
-  const { options, env, paths, log, later, store, serverId, ids } = s;
+  const { options, env, paths, log, later, store, serverId, ids, satellite } = s;
   const marks = new PhaseMarks(log, "startCore");
   if (env.BOTLING_CHAT_REBUILD_SHADOW === "1") {
     const clock = new PhaseClock(log, START_PHASE_LOG_MS);
@@ -177,6 +178,8 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
       node: pluginNode, sealer: shell.sealer(), boundSecrets: true, app: shell.appBridge(),
       ...(options.packaged && process.resourcesPath ? { resourcesDir: process.resourcesPath } : {}),
     }),
+    // Satellite mode: no routine clock and no quiet-run reminders, so no head starts by itself (design P).
+    ...satelliteCoreOptions(satellite !== null),
     deferTurn,
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
@@ -303,7 +306,7 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
 
 /** Local Unix socket session host and plugin admin / local content reader. */
 export function startSessions(s: ContentInput): SessionStage {
-  const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds } = s;
+  const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds, satellite } = s;
   const startedAt = Date.now();
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
   later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
@@ -329,6 +332,8 @@ export function startSessions(s: ContentInput): SessionStage {
       isOwnTable: (stream) => stream === feeds.ownStream,
       subscribe: (stream, cursor, sink) => feeds.subscribe(stream, cursor, sink),
     },
+    // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
+    satellite: satellite ? new Satellite({ dataDir: paths.dataDir, outDir: options.outDir, log }) : null,
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();

@@ -20,6 +20,7 @@ import { LiveChannel } from "./live";
 import { LogHub, lostTailRewind } from "./log";
 import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { serverNotes } from "./notes";
+import { readSatelliteConfig } from "./peer/config";
 import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS } from "./phase-clock";
 import { TableFeeds } from "./replica";
 import { botlingdPaths, refuse2xData, SessionServer, writeToken, type BotlingdPaths } from "./session";
@@ -102,6 +103,9 @@ export class Botlingd {
       if (!claim.ok) return yield* Effect.fail(new DataDirInUseError(paths.dataDir, claim.holder.pid));
       return lock;
     }), "lock", (lock) => lock.release());
+    // Satellite mode is decided once, here: a `satellite.json` that is there but broken stops the start (never a primary).
+    const satellite = yield* Effect.try({ try: () => readSatelliteConfig(paths.dataDir), catch: (error) => error });
+    if (satellite) log(`satellite mode: serves primary ${satellite.primary}, ${satellite.folders.length} allowed folder(s)`);
     const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
     yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
@@ -120,7 +124,7 @@ export class Botlingd {
       })), "store", (store) => store.close()),
     );
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
-    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store };
+    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
     const withIdentity = { ...base, ...identity };
     const withCore = { ...withIdentity, ...(yield* clock.measure("start", "core", startCore(withIdentity, lifetime))) };

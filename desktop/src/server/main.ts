@@ -13,7 +13,9 @@
 //                             puts a backup back with the server stopped; refused (exit 75) while running unless --stop
 //   botlingd plugins [grant <name> --tier read|request|write]
 //                             lists plugins or grants a tier over the local admin socket
-import { existsSync } from "node:fs";
+//   botlingd satellite setup  (design P, run by the primary's installer over SSH) reads the satellite configuration
+//                             as JSON on stdin, writes satellite.json and a new peer.token (0600); prints no token
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, readLockHolder } from "../core/store/data-dir-lock";
 import type { AdminClient } from "./admin-client";
@@ -206,6 +208,29 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       } catch (error) {
         if (error instanceof PathsError) fail(error.message, 2);
         if (error instanceof ServiceError) fail(error.message, error.exitCode);
+        throw error;
+      }
+      return;
+    }
+    case "satellite": {
+      if (rest[0] !== "setup") fail("usage: botlingd satellite setup < satellite.json", 2);
+      const { setUpSatellite, SatelliteConfigError } = await import("./peer/config");
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of process.stdin) {
+        bytes += (chunk as Buffer).length;
+        if (bytes > 1024 * 1024) fail("the satellite configuration is over 1 MiB", 2);
+        chunks.push(chunk as Buffer);
+      }
+      let config: unknown;
+      try { config = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { fail("the satellite configuration on stdin is not JSON", 2); }
+      try {
+        mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
+        chmodSync(paths.dataDir, 0o700);
+        const written = setUpSatellite(paths.dataDir, config);
+        out(`satellite set up: serves ${written.primary}, ${written.folders.length} allowed folder(s); a new peer.token is in ${paths.dataDir}`);
+      } catch (error) {
+        if (error instanceof SatelliteConfigError) fail(error.message, 2);
         throw error;
       }
       return;

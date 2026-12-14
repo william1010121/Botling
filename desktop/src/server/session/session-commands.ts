@@ -3,6 +3,7 @@
 import { ContractError, type Command } from "../../contract";
 import { queueKey, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot } from "../../protocol";
 import { routeOf } from "../intents";
+import type { PeerGrant } from "../peer/dispatch";
 import { cancelAnswer } from "../slots";
 import type { SessionHost } from "./session-types";
 
@@ -24,6 +25,8 @@ export interface SessionLink {
   cmdScope(body: CmdBody): { scope: Scope } | { reason: MessageOf<"bye">["reason"]; detail: string };
   reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null;
   cancelRefusal(message: MessageOf<"cancel">): boolean;
+  /** A peer session's standing (design P); null on every other session. */
+  peerGrant(): PeerGrant | null;
 }
 
 export class SessionCommands {
@@ -121,6 +124,7 @@ export class SessionCommands {
       return;
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
+    if (routeOf(cmd.type).kind === "peer") { await this.peerReq(message.req, cmd); return; }
     const timing = { started: performance.now(), traceId: "switchTrace" in cmd ? cmd.switchTrace : undefined };
     try {
       const result = await this.host.engine.run(cmd);
@@ -129,6 +133,24 @@ export class SessionCommands {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };
       this.sendRes({ t: "res", req: message.req, ok: false, error: wire }, cmd.type, timing);
     }
+  }
+
+  /**
+   * A `peer` command (design P): answered by the satellite's dispatcher, only on a peer session of a satellite. Checked
+   * again here although the codec and `reqRefusal` refused it elsewhere (CS-12): a primary or a non-peer session never
+   * reaches a handler.
+   */
+  private async peerReq(req: string, cmd: Command): Promise<void> {
+    const grant = this.session.peerGrant();
+    const satellite = this.host.satellite;
+    if (!this.kind.peer || !grant || !satellite) {
+      this.send({ t: "res", req, ok: false, error: { code: "forbidden", message: `"${cmd.type}" is answered only by a satellite, on its primary's peer link` } }, cmd.type);
+      return;
+    }
+    const timing = { started: performance.now() };
+    const answer = await satellite.dispatcher.dispatch(cmd, grant);
+    if (this.state === "closed") return;
+    this.sendRes(answer.ok ? { t: "res", req, ok: true, result: answer.result ?? null } : { t: "res", req, ok: false, error: answer.error }, cmd.type, timing);
   }
 
   private async slotResult(req: string, raw: unknown): Promise<void> {

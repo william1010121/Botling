@@ -14,6 +14,7 @@ import type { fixedIds } from "./fixed-ids";
 import type { CoreEngine, IntentRuntime } from "./intents";
 import type { LiveChannel } from "./live";
 import type { LogHub } from "./log";
+import type { SatelliteConfig } from "./peer/config";
 import type { PluginAdmin } from "./plugin-admin";
 import type { TableFeeds } from "./replica";
 import type { PluginHashCache } from "./replica/plugin-rows";
@@ -74,6 +75,8 @@ export interface StoreStage<D = StartDaemon> {
   later: Later<D>;
   lock: DataDirLock;
   store: ServerStore;
+  /** Satellite mode (design P): `satellite.json` as read at start, or null on a primary. */
+  satellite: SatelliteConfig | null;
 }
 
 /** `openIdentity`: the server id and the fixed bot ids. */

@@ -4,7 +4,12 @@
 //
 //   hello (first frame; local token, constant-time compare)  → the core's welcome; the desktop window ("desktop")
 //                                                              answers the core's app ops (shell bridge)
-//   cmd                                                      → scope `local` (the desktop window on its own server)
+//   hello { as: "peer" } (satellite mode only, `peer.token`)  → a peer session (design P, peer/satellite.ts
+//                                                              `admitHello`): role `peer`, its own `peer:` stream,
+//                                                              `peer` commands as `req` (peer/dispatch.ts); a
+//                                                              primary refuses it
+//   cmd                                                      → scope `local` (the desktop window on its own server);
+//                                                              a satellite takes none
 //   req                                                      → reads and selected live local commands (servedAsReq)
 //   content.find / content.open / shell.done                 → served here only (local-only rows of the role table)
 //
@@ -14,15 +19,18 @@
 //
 // This file stays the only place in botlingd that writes frames to a socket (test/unit/server-session-frames.test.ts).
 import type { Socket } from "node:net";
-import type { Command } from "../../contract";
-import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type MessageOf, type Scope } from "../../protocol";
+import type { Command, PeerWelcome } from "../../contract";
+import { decodeFrame, FrameSplitter, packFrame, type CmdBody, type MessageOf, type Scope, type SessionKind } from "../../protocol";
+import { routeOf } from "../intents";
+import type { PeerGrant } from "../peer/dispatch";
+import { admitHello } from "../peer/satellite";
 import type { ShellWindow } from "../shell-bridge";
-import { sameToken } from "./paths";
 import { errorText, MAX_BUFFERED, servedAsReq, SessionCore, type SessionHost, type SessionOptions, type ShellRefusal } from "./session-core";
 
 export { REQ_ALSO, servedAsReq, type ContentHandler, type SessionHost, type SessionOptions } from "./session-core";
 
-const SESSION_KIND = { local: true } as const;
+/** Every session starts local; an admitted peer hello turns it into a peer session (never local). */
+const LOCAL_KIND: SessionKind = { local: true };
 /**
  * N1 (D67): after a `bye`, how long the socket may take to write what is still queued in front of the `bye` (log
  * frames of a catch-up: up to MAX_BUFFERED) before it is destroyed. The front end counts `bye{unsettled}` endings only
@@ -31,7 +39,9 @@ const SESSION_KIND = { local: true } as const;
 const BYE_FLUSH_MS = 5_000;
 
 export class Session extends SessionCore implements ShellWindow {
-  protected readonly kind = SESSION_KIND;
+  protected kind: SessionKind = LOCAL_KIND;
+  /** Set with `kind.peer` by an admitted peer hello: the `welcome.peer` and the standing each request is checked by. */
+  private peer: { welcome: PeerWelcome; grant: PeerGrant } | null = null;
   private readonly splitter = new FrameSplitter();
   /** endTransport began: the socket is writing what is queued, then ends (destroyTransport leaves it alone). */
   private ending = false;
@@ -91,9 +101,16 @@ export class Session extends SessionCore implements ShellWindow {
   protected closing(): void { this.host.shell.detach(this); }
 
   protected checkHello(hello: MessageOf<"hello">): ShellRefusal | null {
-    if (!sameToken(hello.token, this.host.token())) return { reason: "token", detail: "the local token does not match (read botlingd.token again)" };
+    const admitted = admitHello(hello, this.host.token(), this.host.satellite ?? null);
+    if (!admitted.ok) return admitted.refusal;
+    this.kind = admitted.kind;
+    this.peer = admitted.peer ?? null;
     return null;
   }
+
+  protected welcomePeer(): PeerWelcome | undefined { return this.peer?.welcome; }
+
+  protected peerGrant(): PeerGrant | null { return this.kind.peer ? this.peer?.grant ?? null : null; }
 
   // The desktop window answers the core's app ops (browser, screenshot, install, quit).
   protected opened(hello: MessageOf<"hello">): void { if (hello.deviceId === "desktop") this.host.shell.attach(this); }
@@ -103,11 +120,19 @@ export class Session extends SessionCore implements ShellWindow {
    * The desktop window identifies itself as `desktop` and the admin CLI as `botlingd-cli`.
    */
   protected cmdScope(body: CmdBody): { scope: Scope } | ShellRefusal {
+    // A satellite runs workers for its primary only: no bot, chat, setting or satellite is changed through it (no heads,
+    // no chaining). A peer session's `cmd` never gets here (the codec refuses it), checked again all the same.
+    if (this.host.satellite || this.kind.peer) return { reason: "role", detail: "this botlingd is a satellite: it takes no commands (it runs workers for its primary)" };
     if (this.deviceId === null || body.slot.origin !== this.deviceId) return { reason: "role", detail: "a local client's commands name its own hello deviceId as their origin" };
     return { scope: "local" };
   }
 
-  protected reqRefusal(cmd: Command): { code: "bad_request"; message: string } | null {
+  protected reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null {
+    const peerCommand = routeOf(cmd.type).kind === "peer";
+    if (this.kind.peer) return peerCommand ? null : { code: "forbidden", message: `a peer link may not ask "${cmd.type}"` };
+    if (peerCommand) return { code: "forbidden", message: `"${cmd.type}" is asked only on a satellite's peer link` };
+    // No chaining: a satellite has no satellites of its own, so it answers none of the satellite registry's requests.
+    if (this.host.satellite && cmd.type.startsWith("satellites.")) return { code: "forbidden", message: "this botlingd is a satellite: it has no satellites of its own" };
     return servedAsReq(cmd.type) ? null : { code: "bad_request", message: `${cmd.type} changes state: send it as a cmd, not a req.` };
   }
 
@@ -118,7 +143,7 @@ export class Session extends SessionCore implements ShellWindow {
     if (!split.ok) { this.bye("too-large", split.detail); return; }
     for (const frame of split.frames) {
       if ((this.state as string) === "closed") return;
-      const decoded = decodeFrame(frame, "fe", SESSION_KIND);
+      const decoded = decodeFrame(frame, "fe", this.kind);
       if (!decoded.ok) { this.send(decoded.bye); this.endTransport(); this.close(); return; }
       try {
         this.onMessage(decoded.message);
