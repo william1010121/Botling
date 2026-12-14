@@ -49,7 +49,8 @@ export type PeerHandlerTable = { readonly [T in PeerCommandType]?: (host: PeerHo
 
 /**
  * The peer handlers, one entry per command type (R10, R11, R14, R17 each add theirs). A command without one is refused
- * as not offered. R10: `peer.worker.start`, `peer.worker.status` (workers.ts); R17: `peer.content.read` (content.ts).
+ * as not offered. R10: `peer.worker.start`, `peer.worker.status`; R11: `peer.worker.send`, `peer.worker.cancel`
+ * (workers.ts); R17: `peer.content.read` (content.ts).
  */
 export const PEER_HANDLERS: PeerHandlerTable = {
   ...PEER_WORKER_HANDLERS,

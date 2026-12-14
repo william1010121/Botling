@@ -4,6 +4,7 @@
 // switch (`experimentalSatellites`, views-settings.ts) is off, add / rename / set folders are refused; list and remove
 // still work, so a satellite can always be taken away.
 import { z } from "zod";
+import { PEER_READ_MAX_BYTES, PeerFolderId, PeerRelativePath } from "./peer";
 
 /**
  * A satellite's name, a folder's id or label, a satellite id: one plain word ("." and ".." fail, L-006). A name and a
@@ -29,6 +30,14 @@ export type SatelliteFolderRequest = z.infer<typeof SatelliteFolderRequest>;
 
 export const SatelliteState = z.enum(["setup", "ready", "gone"]);
 export type SatelliteState = z.infer<typeof SatelliteState>;
+
+/**
+ * One preview read of a satellite folder (R18): the window chooses it per preview and names it again to cancel that
+ * preview's reads. A path part, like every outside id.
+ */
+export const SatelliteReadId = z.string().regex(SATELLITE_KEY);
+/** The most reads the primary has in flight to one satellite; more wait their turn (R18). */
+export const SATELLITE_READS_IN_FLIGHT = 4;
 
 export const SatelliteView = z.strictObject({
   id: SatelliteKey,
@@ -103,6 +112,22 @@ export const SATELLITE_COMMANDS = [
   z.strictObject({ type: z.literal("satellites.setup"), satelliteId: SatelliteKey }),
   /** The user's action on a stop state: the satellite's SSH supervisor and peer link try again. */
   z.strictObject({ type: z.literal("satellites.retry"), satelliteId: SatelliteKey }),
+  /**
+   * Bytes of one file in a satellite's allowed folder, for a preview in this window (R18): relayed as
+   * `peer.content.read`. A content id is only (satellite, folder id, relative path): no absolute path, no `..`.
+   * The local window only (scope `admin`; the session refuses it from any other, `LOCAL_REQS`).
+   */
+  z.strictObject({
+    type: z.literal("satellites.content.read"),
+    satelliteId: SatelliteKey,
+    folder: PeerFolderId,
+    path: PeerRelativePath,
+    offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    length: z.number().int().min(1).max(PEER_READ_MAX_BYTES),
+    read: SatelliteReadId,
+  }),
+  /** Ends a preview's reads: the waiting ones are dropped and the in-flight ones free their slots now (R18). */
+  z.strictObject({ type: z.literal("satellites.content.cancel"), read: SatelliteReadId }),
 ] as const;
 
 type SatelliteCommandType = (typeof SATELLITE_COMMANDS)[number]["shape"]["type"]["value"];

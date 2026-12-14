@@ -8,6 +8,7 @@ import { Layout } from "../../core/store/workspace";
 import type { Db, ServerStore } from "../store";
 import { SatelliteRegistry, SatelliteRegistryError, SSH_ALIAS, type Satellite, type SatelliteErrorCode } from "./registry";
 import { peerCleanLine } from "../peer/clean-line";
+import { SatelliteContentRelay, type ReadLink } from "./content-relay";
 import { SatelliteLinks, type PeerLinkStatus } from "./link";
 import { SatelliteServers } from "./servers";
 import { SatelliteSetupRuns, type SatelliteSetupRunner } from "./setup-runs";
@@ -15,6 +16,7 @@ import { listHostAliases } from "./ssh-hosts";
 import { SatelliteSupervisors, type SupervisorState } from "./supervisor";
 
 export * from "./registry";
+export { QUEUE_MAX, READ_TIMEOUT_MS, SatelliteContentRelay, type ContentReadCommand, type ReadLink } from "./content-relay";
 export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 export { SatelliteServers, satelliteEntry, satelliteRow, SERVER_ROW_PREFIX } from "./servers";
 export { SatelliteSetupRuns, type SatelliteSetupOutcome, type SatelliteSetupRunner } from "./setup-runs";
@@ -33,6 +35,8 @@ export interface SatelliteWiring {
   bundleVersion?: () => string | null;
   /** The ssh config's `Host` aliases (default: ~/.ssh/config through listHostAliases). */
   aliases?: () => string[];
+  /** A satellite's live peer link (R09 `SatelliteLinks.get`); absent until links are wired: every read is refused. */
+  links?: (satelliteId: string) => ReadLink | undefined;
   /**
    * R15: this server's own table stream (`srv:<self>`) and the feed to tell when `server:` rows were written. Absent:
    * no rows are kept (entries for `welcome` still are).
@@ -97,6 +101,8 @@ export interface SatelliteCommands {
   readonly supervisors: SatelliteSupervisors;
   /** Setup runs (R19); `handoffRefusal(id)` is what R12/R13 ask before a handoff to a satellite. */
   readonly setupRuns: SatelliteSetupRuns;
+  /** Preview reads relayed to the satellites (R18). */
+  readonly relay: SatelliteContentRelay;
   /** One peer link per satellite (R09); empty until a link is made for one. */
   readonly links: SatelliteLinks;
   /** R15: the satellites as `welcome.servers` entries and `server:` rows of the own table. */
@@ -132,6 +138,12 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     satelliteId,
     ssh: sshView(supervisors.get(satelliteId)?.state),
     link: linkView(links.get(satelliteId)?.status()),
+  });
+  const relay = new SatelliteContentRelay({
+    // Still `wiring.links` (R-wire passes `links.get` here); R15's `links` above is not given to the relay yet.
+    link: (id) => wiring.links?.(id),
+    // Set up, not corrupt, and the experimental switch on (`active`, read on every check).
+    ready: (id) => registry.active().some((satellite) => satellite.id === id),
   });
   const answer = async (cmd: Command): Promise<unknown> => {
     switch (cmd.type) {
@@ -182,6 +194,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
         try { retryable(); } catch (error) { await link?.stop(); await supervisor?.stop(); throw error; }
         return { retried: supervisor !== undefined || link !== undefined };
       }
+      case "satellites.content.read": return relay.read(cmd);
+      case "satellites.content.cancel": return { cancelled: relay.cancel(cmd.read) };
       default: throw new ContractError("not_found", `${cmd.type} is not a satellite command.`);
     }
   };
@@ -189,6 +203,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     registry,
     supervisors,
     setupRuns,
+    relay,
     links,
     servers,
     close: () => servers.close(),
