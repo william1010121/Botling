@@ -209,6 +209,16 @@ describe("M6 Codex execution worker", () => {
       if (cap !== undefined) expect(chars, `codex worker <${sec}>`).toBeLessThanOrEqual(cap);
     }
 
+    // The worktree variant (an app-attached worktree adds worktreeWorkerLine to <bot>) holds the same budgets.
+    const tree = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha", workingFolder: "/proj/alpha-worktrees/fix-parser" }));
+    expect(tree.text).toContain("Working folder: /proj/alpha-worktrees/fix-parser (a git worktree the app attached to this chat, of project /proj/alpha.");
+    expect(tree.text.length).toBeGreaterThan(a.text.length);
+    expect(tree.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);
+    for (const [sec, chars] of Object.entries(sectionSizes(tree))) {
+      const cap = V2_WORKER_SECTION_BUDGETS[sec as SectionId];
+      if (cap !== undefined) expect(chars, `codex worktree worker <${sec}>`).toBeLessThanOrEqual(cap);
+    }
+
     // B1: data-is-not-instructions + full incident-hardened research/design-only authorization boundaries.
     const invBody = sectionsA.find((s) => s.name === "invariants")!.body;
     const workBody = sectionsA.find((s) => s.name === "work")!.body;
