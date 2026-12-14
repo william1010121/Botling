@@ -18,6 +18,7 @@ import { BotExports } from "./exports";
 import { IntentRuntime } from "./intents";
 import { LiveChannel } from "./live";
 import { LogHub, lostTailRewind } from "./log";
+import type { Satellite } from "./peer/satellite";
 import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { serverNotes } from "./notes";
 import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS } from "./phase-clock";
@@ -102,6 +103,16 @@ export class Botlingd {
       if (!claim.ok) return yield* Effect.fail(new DataDirInUseError(paths.dataDir, claim.holder.pid));
       return lock;
     }), "lock", (lock) => lock.release());
+    // Satellite mode is decided once, here: a `satellite.json` that is there but broken stops the start (never a primary).
+    // Both peer modules load only here, lazily (startup-imports); a primary builds no `Satellite`.
+    const { readSatelliteConfig } = yield* fromPromise(() => import("./peer/config"));
+    const satelliteConfig = yield* Effect.try({ try: () => readSatelliteConfig(paths.dataDir), catch: (error) => error });
+    let satellite: Satellite | null = null;
+    if (satelliteConfig) {
+      log(`satellite mode: serves primary ${satelliteConfig.primary}, ${satelliteConfig.folders.length} allowed folder(s)`);
+      const { Satellite: SatelliteMode } = yield* fromPromise(() => import("./peer/satellite"));
+      satellite = new SatelliteMode({ dataDir: paths.dataDir, outDir: options.outDir, log });
+    }
     const { observeLoopTiming } = yield* fromPromise(() => import("./loop-timing"));
     yield* lifetime.acquire("loopTiming", fromPromise(async () => observeLoopTiming(log)), "loop timing", (stop) => stop());
     const later = makeLater<Botlingd>();
@@ -120,7 +131,7 @@ export class Botlingd {
       })), "store", (store) => store.close()),
     );
     // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
-    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store };
+    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store, satellite };
     const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
     const withIdentity = { ...base, ...identity };
     const withCore = { ...withIdentity, ...(yield* clock.measure("start", "core", startCore(withIdentity, lifetime))) };

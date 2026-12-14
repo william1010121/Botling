@@ -13,7 +13,9 @@
 //                             puts a backup back with the server stopped; refused (exit 75) while running unless --stop
 //   botlingd plugins [grant <name> --tier read|request|write]
 //                             lists plugins or grants a tier over the local admin socket
-import { existsSync } from "node:fs";
+//   botlingd satellite setup  (design P, run by the primary's installer over SSH) reads the satellite configuration
+//                             as JSON on stdin, writes satellite.json and a new peer.token (0600); prints no token
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, readLockHolder } from "../core/store/data-dir-lock";
 import type { AdminClient } from "./admin-client";
@@ -170,6 +172,8 @@ async function adminSession(paths: BotlingdPaths): Promise<AdminClient> {
 
 export async function main(argv: string[], options: ServerCliOptions = {}): Promise<void> {
   const [command = "start", ...rest] = argv;
+  // The satellite installer's try-run (satellites/install.ts): load the bundle, print the version, touch no data folder.
+  if (command === "--version" || command === "version") { out(BOTLINGD_VERSION); return; }
   let paths!: BotlingdPaths;
   if (command !== "service") {
     try { paths = botlingdPaths(process.env); } catch (error) { fail((error as Error).message, 2); return; }
@@ -206,6 +210,21 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       } catch (error) {
         if (error instanceof PathsError) fail(error.message, 2);
         if (error instanceof ServiceError) fail(error.message, error.exitCode);
+        throw error;
+      }
+      return;
+    }
+    case "satellite": {
+      if (rest[0] !== "setup") fail("usage: botlingd satellite setup < satellite.json", 2);
+      const { readSetupInput, setUpSatellite, SatelliteConfigError } = await import("./peer/config");
+      try {
+        const config = await readSetupInput(process.stdin);
+        mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
+        chmodSync(paths.dataDir, 0o700);
+        const written = setUpSatellite(paths.dataDir, config);
+        out(`satellite set up: serves ${written.primary}, ${written.folders.length} allowed folder(s); a new peer.token is in ${paths.dataDir}`);
+      } catch (error) {
+        if (error instanceof SatelliteConfigError) fail(error.message, 2);
         throw error;
       }
       return;

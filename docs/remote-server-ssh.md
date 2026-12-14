@@ -78,22 +78,34 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
 All steps run over the app's own SSH master **(design; steps 2–6 measured in the spike with a transient unit)**:
 
 1. **Platform check:** `uname -sm` and `getconf GNU_LIBC_VERSION` (glibc ≥ 2.28 for Node 24); refuse musl and other
-   systems with a clear message.
+   systems with a clear message. The tools later steps need are required here too: `flock` (util-linux), `tar`, `xz`,
+   `sha256sum`, `mktemp`, `readlink` and `mv`; a host without one is refused before anything is written. GNU `mv -T` is
+   required but not probed: a `mv` without `-T` (BusyBox) fails the install at the final move, `current` untouched
+   **(R07 decision)**.
 2. **Node:** if `~/.botling/node-<pinned>/` is missing, download the pinned tarball on the satellite (`curl` or `wget`) or,
    when it cannot reach nodejs.org, download on the Mac and upload (about 31–35 MB). Verify against the SHA-256 **the app
    carries**, never against a `SHASUMS256.txt` fetched from the same site. The dev script that bumps the pin verifies
-   `SHASUMS256.txt.asc` with `gpgv` and `nodejs/release-keys`.
+   `SHASUMS256.txt.asc` with `gpgv` and `nodejs/release-keys`. R07 (`desktop/src/server/satellites/install.ts`) does the
+   satellite side and the upload; the Mac-side download is the caller's `nodeTarball(target, file)` hook (left to
+   R08/R19): its bytes are hash-checked on the Mac before sending and again on the satellite; without the hook an
+   offline satellite stops setup with the download error **(R07 decision)**.
 3. **Bundle:** read `~/.botling/current/version`. If it differs from the app's `<package version>+<bundle sha256>`, send the
    satellite bundle (`out/{server,host,core,common-skills,builtin-plugins}` without `.map` files and without
    `botling.terminal`; 6.7 MB **(measured)**) over stdin of one exec on the master, verify with `sha256sum -c`, unpack into
-   `~/.botling/app-<hash>/` under a no-clobber lock file, run `--version` from the new folder, then swap the `current`
+   `~/.botling/app-<hash>/` under the install lock, run `--version` from the new folder, then swap the `current`
    symlink with one `rename(2)` done by the pinned Node. A failed or cut upload leaves `current` untouched. The previous
-   folder is deleted only after the new service reports healthy.
+   folder is deleted only after the new service reports healthy, and never while `current` resolves to it (same folder
+   by `test -ef`, whatever the link text). The install lock is `flock(1)` on `~/.botling/install.lock` held by the one
+   exec that changes anything (not a no-clobber lock file: the kernel releases it when that exec dies, so a killed run
+   leaves no stale lock); the installed version is compared again under it. A `~/.botling` that is a symlink is refused
+   (fail closed); it is created 0700 **(R07 decisions)**.
 4. **Satellite config:** write the satellite mode flag, its display name, the primary's `serverId` (the one primary this
    satellite serves), and its allowed-folder list (absolute real paths) into the satellite's config; mint `peer.token`
    (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
    allowed folder that is, contains, or lies inside the satellite's data folder (`~/.botling`, the `botlingd` data
    folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
+   The list is at most 64 folders and `PEER_FOLDERS_BYTES` (192 KiB) of JSON (`desktop/src/contract/peer.ts`
+   `PeerFolders`), so the peer `welcome` that carries it always fits one frame; setup refuses a longer list.
 5. **Service:** `botlingd service install` writes the **systemd user unit** (`desktop/src/server/service/systemd.ts`,
    `Restart=on-failure`). The unit's environment is `PATH` read once from `"$SHELL" -lc 'printf %s "$PATH"'` (quoted by
    `quoteSystemdEnv`) and nothing else from the SSH session; no `SSH_AUTH_SOCK`, no `DISPLAY`, no session variables
@@ -205,7 +217,8 @@ protocol boundary (CS-03 mutation batch at review).
 ### Satellite mode and the `peer` role
 
 - A satellite `botlingd` runs in **satellite mode** (a flag in its config, written at setup). In satellite mode it has no
-  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining).
+  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining):
+  it takes no `cmd` at all, and refuses every `satellites.*` `req` (`satellites.list` included) from a local session.
 - `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare) **and** a `deviceId`
   equal to the primary `serverId` in its config (one primary per satellite); a `peer.token` hello without `as: "peer"` is
   refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
@@ -252,10 +265,15 @@ carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `Pe
 same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
-descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
-(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
-`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
-`desktop/src/server/content/serve-file.ts` where it fits (S1).
+descriptor opened `O_NOFOLLOW | O_NONBLOCK` through the root's descriptor (`/proc/self/fd/<root fd>/<path>`), `fstat` a
+regular file with one link (a hard link is refused, as `app_read` does), and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux; no `/proc` refuses every read) inside the folder's root, compared as bytes
+(CS-17). The root is opened `O_DIRECTORY | O_NOFOLLOW` and must have the dev:ino setup recorded in `satellite.json`
+(`folders[].root`, filled by `folderRoot(path)`; a folder without it is refused) and still its recorded real path. Names
+`app_read` protects (`protectedPath`, `desktop/src/core/app-tools/read.ts`) are refused, asked or reached. The answer
+carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
+does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
+Code: `desktop/src/server/peer/content.ts`.
 
 ### Idempotent start keys (T3 #17051)
 
