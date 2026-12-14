@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { CommandTypeEnum } from "../contract";
 import { canonicalJson } from "./entries";
-import { EntryHash, Id, LogId, Seq, ServerId } from "./ids";
+import { EntryHash, Id, LogId, Seq, ServerId, ServerState } from "./ids";
 
 /** The most an `audit:` or `plugin:` row's canonical JSON may be. */
 export const TABLE_ROW_CHARS = 32 * 1024;
@@ -82,10 +82,30 @@ export const PluginRow = z.strictObject({
 }).refine(fitsIn(TABLE_ROW_CHARS), { message: "a plugin row is too large" });
 export type PluginRow = z.infer<typeof PluginRow>;
 
+/**
+ * `server:<id>` — one satellite of this primary as `welcome.servers` lists it (design P, card R15): written when its
+ * state, name or `since` changes after a window attached, so the change reaches it without a new `welcome`. Every field
+ * is always there (a row is the whole entry, never a partial update, CS-19). Display data only: nothing reads authority
+ * from it. The name is one clean line (no control characters).
+ */
+export const ServerRow = z.strictObject({
+  id: ServerId,
+  name: z.string().min(1).max(200).refine((name) => !/[\p{Cc}\u2028\u2029]/u.test(name), { message: "a server name is one line" }),
+  state: ServerState,
+  since: z.number().int().nonnegative().nullable(),
+  /**
+   * Only on a `gone` satellite whose link stopped for good: why (the remedy differs: `diverged` is a retry, `token` a new
+   * setup). Not in `welcome.servers` (its entries are strict); a window reads it from the row.
+   */
+  stopped: z.enum(["not-satellite", "token", "incompatible", "diverged", "store"]).optional(),
+});
+export type ServerRow = z.infer<typeof ServerRow>;
+
 /** The body schema a row key takes; null for a kind this version does not know (kept as it is, N4). */
 export function rowBodySchema(key: string): z.ZodType | null {
   if (key.startsWith("audit:")) return AuditRow;
   if (key.startsWith("plugin:")) return PluginRow;
+  if (key.startsWith("server:")) return ServerRow;
   return null;
 }
 

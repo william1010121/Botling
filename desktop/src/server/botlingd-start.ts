@@ -14,7 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
-import { lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
+import { chooseServerName, lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
@@ -33,7 +33,7 @@ import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
 import { seedCommonSkills } from "./seed-common-skills";
-import { SessionServer, type SessionHost } from "./session";
+import { errorText, SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
 import { createUtilityHostLauncher } from "./utility-process";
 
@@ -219,13 +219,26 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
 export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: RuntimeInput, lifetime: DaemonLifetime) {
   const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
-  // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one; every other command goes to the core.
-  // A load that fails (the import, or the registry it opens) is tried again by the next command, not kept (review R04).
-  const satellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => satelliteCommands({ dataDir: paths.dataDir, store, reader: () => hub.reader() })));
+  // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one (or at start when the experimental
+  // switch is on or an earlier run left `server:` rows, R15: `welcome.servers` and the `server:` rows); every other
+  // command goes to the core. A load that fails (the import, or the registry it opens) is tried again by the next
+  // command, not kept (review R04).
+  let satellitesLoaded: import("./satellites").SatelliteCommands | null = null;
+  let satellitesClosed = false;
+  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => {
+    const own = satelliteCommands({
+      dataDir: paths.dataDir, store, reader: () => hub.reader(), log,
+      ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
+    });
+    satellitesLoaded = own;
+    if (satellitesClosed) own.close();
+    return own;
+  }));
   const serverRun = (cmd: Command): Promise<unknown> | undefined => {
     if (!cmd.type.startsWith("satellites.")) return undefined;
-    return satellites().then((own) => own.run(cmd));
+    return loadSatellites().then((own) => own.run(cmd));
   };
+  yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; satellitesLoaded?.close(); });
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, serverRun });
   const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
     store, dataDir: paths.dataDir, serverId, onCommitted: (streams: StreamId[]) => hub.committed(streams), audit: (text) => log(`content: ${text}`),
@@ -255,7 +268,20 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   const report = yield* fromPromise(() => runtime.start());
   marks.lap("runtime.start (recovery, core activation)");
   log(`recovery: ${JSON.stringify(report)}`);
-  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins };
+  // R15: settings.json once (core/settings is loaded with the core already; the import stays lazy for startup-imports):
+  // the name this server gives itself, and whether a primary lists its satellites from the first attach (or deletes the
+  // `server:` rows an earlier run left, CS-19).
+  const settings = yield* fromPromise(async () => {
+    const [{ readSettings, satellitesSwitchOn }, { Layout }] = await Promise.all([import("../core/settings"), import("../core/store/workspace")]);
+    const raw = readSettings(Layout.settings(paths.dataDir));
+    return { raw, satellitesOn: satellitesSwitchOn(raw) };
+  });
+  const serverName = chooseServerName(settings.raw);
+  if (satellitesAtStart({ satellite: s.satellite !== null, switchOn: settings.satellitesOn, reader: hub.reader(), ownStream: feeds.ownStream })) {
+    void loadSatellites().catch((error: unknown) => log(`satellites: ${errorText(error)}`));
+  }
+  const satelliteServers = () => satellitesLoaded?.servers.entries() ?? [];
+  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins, satelliteServers, serverName };
   return stage;
 });
 
@@ -318,7 +344,8 @@ export function startSessions(s: ContentInput): SessionStage {
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
   later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
   const sessionHost: SessionHost = {
-    serverId, serverName: SERVER_NAME, startedAt, minFeVersion: MIN_FE_VERSION,
+    serverId, serverName: s.serverName, startedAt, minFeVersion: MIN_FE_VERSION,
+    satelliteServers: s.satelliteServers,
     token: () => later.daemon.isSet ? later.daemon.get().token : "",
     hub, live, runtime, engine, content, shell,
     nextFor: (origin, originEpoch) => {
