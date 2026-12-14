@@ -327,7 +327,7 @@ export class RemoteGateway {
 function remoteBot(bot: BotView, doing: string | null): RemoteBot {
   return {
     id: bot.id, name: bot.name.slice(0, 200), role: bot.role, avatar: bot.avatar.slice(0, 40), parent: bot.parent ?? null,
-    phase: bot.phase, working: bot.working, unread: bot.unread, problem: bot.problem ? bot.problem.slice(0, 400) : null,
+    phase: bot.phase, working: bot.working, unread: bot.unread, approvals: bot.approvals, problem: bot.problem ? bot.problem.slice(0, 400) : null,
     job: bot.job ? bot.job.slice(0, 400) : null, doing: doing ? doing.slice(0, 400) : null,
     workers: bot.subagentRows.slice(0, 30).map((row) => ({
       id: row.id.slice(0, 200), title: row.title.slice(0, 200), status: row.status, startedAt: row.startedAt, endedAt: row.endedAt,

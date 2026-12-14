@@ -18,6 +18,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 .host-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conn-label, .crumb { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side { display: none; }
+.slot { display: contents; }
 .main { grid-area: main; overflow: auto; padding: 10px 12px 16px; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .tabs { grid-area: tabs; display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); background: var(--ground); }
 .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; color: var(--faint); position: relative; font-size: 11px; }
@@ -43,14 +44,26 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 .hosts, .bots, .pick { display: flex; flex-direction: column; gap: 2px; }
 .host, .bot { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: var(--radius); min-width: 0; }
+.host { gap: 2px; padding: 0 2px 0 10px; }
+.host-pick { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 100%; }
+.host-remove { width: 28px; height: 28px; border-radius: 8px; color: var(--faint); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.host-remove .icon { width: 14px; height: 14px; }
 .host.on, .bot.on { background: var(--raised); }
-.host span:not(.dot):not(.badge), .bot-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-label, .bot-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.waiting-host { display: flex; flex-direction: column; gap: 6px; }
+.waiting-host-head { display: flex; align-items: center; gap: 8px; padding: 2px; font-size: 13px; color: var(--muted); }
 .waiting-item { display: flex; gap: 10px; padding: 10px; border-radius: 12px; background: var(--bubble); align-items: flex-start; }
+.waiting-item.approval { color: var(--muted); }
+.waiting-item.approval .icon { margin: 4px; }
+.waiting-where { font-size: 12px; color: var(--muted); }
 .waiting-body { display: flex; flex-direction: column; min-width: 0; }
 .waiting-bot { font-size: 12px; color: var(--muted); }
 .waiting-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 
+.chat-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.back { width: var(--control-h); height: var(--control-h); border-radius: var(--radius); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.pane-chat.no-bot .chat-head, .pane-chat.no-bot .lines, .pane-chat.no-bot .composer { display: none; }
 .lines { display: flex; flex-direction: column; gap: 10px; flex: 1; }
 .line { max-width: 88%; padding: 8px 12px; border-radius: 16px; background: var(--bubble); white-space: pre-wrap; word-break: break-word; transition: background 0.4s; }
 .line.user { align-self: flex-end; background: #24324A; }
@@ -94,8 +107,10 @@ button:disabled { cursor: default; opacity: 0.55; }
   .side .bots { display: none; }
   .side .hosts { flex-direction: row; overflow-x: auto; padding: 6px 8px; gap: 6px; }
   .side .host { height: var(--control-h); flex: none; }
-  .side .host span:not(.dot):not(.badge) { max-width: 40vw; }
+  .side .host-label { max-width: 40vw; }
   .tab-label { font-size: 11px; }
+  /* 16 px or more: iOS does not zoom the page when a field takes the focus. */
+  .composer-input, .pair-name { font-size: 16px; }
 }
 
 /* A second computer: hosts and bots on the left, the chat on the right; the tabs stay for Waiting and Progress. */
@@ -103,8 +118,9 @@ button:disabled { cursor: default; opacity: 0.55; }
   .app { grid-template-columns: 300px 1fr; grid-template-rows: auto 1fr auto; grid-template-areas: "top top" "side main" "side tabs"; }
   .side { display: flex; flex-direction: column; gap: 12px; grid-area: side; border-right: 1px solid var(--line); padding: 10px 8px; overflow: auto; }
   .main { padding: 14px 24px 18px; }
-  .main > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+  .main > *, .main > .slot > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
   .tabs { border-top: 1px solid var(--line); }
   .tab { flex-direction: row; justify-content: center; gap: 6px; font-size: 13px; }
-  .pick { display: none; }
+  .pick .bots { display: none; }
+  .back { display: none; }
 }

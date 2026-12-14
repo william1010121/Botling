@@ -59,6 +59,8 @@ export interface RemoteWorker { id: string; title: string; status: "running" | "
 export interface RemoteBot {
   id: string; name: string; role: "main" | "manager" | "bot"; avatar: string; parent: string | null;
   phase: string; working: boolean; unread: number; problem: string | null; job: string | null;
+  /** Tool approvals waiting on it (answered only on the computer). */
+  approvals: number;
   /** Its first "In progress" line, when it has one. */
   doing: string | null;
   workers: RemoteWorker[];
