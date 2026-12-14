@@ -18,8 +18,8 @@ import type { ZodType } from "zod";
 import type { Command } from "../../contract";
 import type { Entry } from "../../protocol";
 import {
-  SATELLITE_ADAPTER, satelliteRefOf,
-  type SatelliteCoreHost, type SatellitePlace, type SatelliteState, type SatelliteWorkerAdapter, type SatelliteWorkersSource,
+  PLACES_MAX, SATELLITE_ADAPTER, satelliteRefOf,
+  type SatelliteCoreHost, type SatellitePlace, type SatellitePlaceView, type SatelliteState, type SatelliteWorkerAdapter, type SatelliteWorkersSource,
 } from "../../core/worker-core/satellite";
 import type { Db } from "../store";
 import { peerCleanLine } from "../peer/clean-line";
@@ -165,6 +165,32 @@ export class SatelliteWorkersBridge implements SatelliteWorkersSource {
     const folders = status.offers.folders.filter((folder) => folder.label === label);
     if (folders.length !== 1) return { error: `${shown} is not a folder ${peerCleanLine(name, 200)} offers.` };
     return { satelliteId: satellite.id, folder: folders[0]!.id, engines: [...status.offers.engines] };
+  }
+
+  /**
+   * R13 (`app_list_models` `places`): each folder the live links offer now, named as `place()` takes it, and listed only
+   * when `place()` accepts that very name for that very folder, so the list and the refusal agree (a duplicate machine
+   * name or folder label, or a name that is not one clean line, is left out: `place()` could not pick it). At most
+   * PLACES_MAX; the path is one clean line of at most 300 characters (shown, never used to route).
+   */
+  places(): SatellitePlaceView[] {
+    const parts = this.parts;
+    if (!parts) return [];
+    const out: SatellitePlaceView[] = [];
+    for (const satellite of parts.registry.list()) {
+      if (satellite.state !== "ready" || satellite.corrupt) continue;
+      const status = parts.links.get(satellite.id)?.status();
+      if (!status || status.state.kind !== "live") continue;
+      for (const folder of status.offers.folders) {
+        const place = `${satellite.name}/${folder.label}`;
+        if (place !== peerCleanLine(place, 200) || place !== place.trim()) continue;
+        const found = this.place(place);
+        if ("error" in found || found.satelliteId !== satellite.id || found.folder !== folder.id) continue;
+        out.push({ place, path: peerCleanLine(folder.path, 300), engines: [...found.engines] });
+        if (out.length >= PLACES_MAX) return out;
+      }
+    }
+    return out;
   }
 
   setupRefusal(satelliteId: string): string | undefined {
