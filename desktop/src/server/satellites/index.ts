@@ -18,12 +18,15 @@ import type { InstallHost } from "./install";
 import { listHostAliases } from "./ssh-hosts";
 import { SshTransport } from "./ssh";
 import { SatelliteSupervisors, SshSupervisor, systemClock, type SupervisedTransport, type SupervisorClock, type SupervisorOptions, type SupervisorState } from "./supervisor";
+import { linkMethodsOf } from "./workers-source";
 
 export * from "./registry";
 export { QUEUE_MAX, READ_TIMEOUT_MS, SatelliteContentRelay, type ContentReadCommand, type ReadLink } from "./content-relay";
 export { SatelliteSupervisors, SshSupervisor } from "./supervisor";
 export { SatelliteServers, satelliteEntry, satelliteRow, SERVER_ROW_PREFIX } from "./servers";
 export { SatelliteSetupRuns, type SatelliteSetupOutcome, type SatelliteSetupRunner } from "./setup-runs";
+export { satellitePeerLink } from "./workers-source";
+export { PeerCursorStore } from "./peer-cursors";
 export { satelliteBundleDir, bundleVersionAt, SATELLITE_BUNDLE_FOLDER } from "./bundle-source";
 export { satelliteSetupRunner, workersRunningSeam, SetupRunError } from "./setup-runner";
 
@@ -71,6 +74,8 @@ export interface SatelliteWiring {
    * made (botlingd has no `peer:` entry sink, R12's ledger, nor the satellite's socket and token paths yet).
    */
   peerLink?: (satellite: Satellite, supervisor: SshSupervisor) => PeerLink;
+  /** R12-wire: told after a satellite was removed from the registry (its workers' runs end `gone`, with a report). */
+  removed?: (satelliteId: string) => void;
   /** The SSH transport of one satellite (default R03's SshTransport on `dataDir`). */
   transport?: (alias: string, hooks: { onMasterGone: () => void }) => SupervisedTransport;
   /** Supervisor knobs for tests (clock, agent, backoff random, alias lookup). */
@@ -254,6 +259,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       }
       return inner.released ? inner.released() : true;
     },
+    // R12-wire (review): the link's forward, token read and $HOME probe go over the same master (workers-source.ts).
+    ...linkMethodsOf(inner),
   });
   /**
    * Ends a satellite's link and supervisor. A master whose group is not confirmed gone is stopped again, STOP_RETRIES
@@ -394,6 +401,8 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       case "satellites.setFolders": return { satellite: satelliteView(await registry.setFolders(cmd.satelliteId, cmd.folders)) };
       case "satellites.remove": {
         const satellite = satelliteView(await registry.remove(cmd.satelliteId));
+        // R12-wire: its runs end `gone` now (the registry already says so), before the link's stop is awaited.
+        try { wiring.removed?.(cmd.satelliteId); } catch (error) { log(`satellites: ${cmd.satelliteId}: removed: ${peerCleanLine(messageOf(error))}`); }
         // Its link, master and retries end with it; a master not confirmed gone is stopped again in the background.
         await stopSatellite(cmd.satelliteId).first;
         setupRuns.forget(cmd.satelliteId);

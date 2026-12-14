@@ -463,7 +463,7 @@ function Developer({ settings, change, bots }: { settings: SettingsView; change:
       : "Off for everyone who only uses Botling. Turn it on to let one project's manager work on the app itself."}>
       <Toggle label="Developer mode" checked={settings.developerMode} onChange={(value) => change({ key: "developerMode", value })} />
       <Toggle label="SSH satellites (experimental)" checked={settings.experimentalSatellites === true} onChange={(value) => change({ key: "experimentalSatellites", value })}
-        hint="Run workers on your Linux machines over SSH. Adds Settings → Satellites." />
+        hint="Run workers on your Linux machines over SSH. Adds Settings → Satellites. Bots take workers there after the next app start." />
       <Row label="Botling's source" hint={projects.length ? undefined : "Add the project that holds Botling's source first."}>
         <select aria-label="Botling's source" value={settings.developerProject ?? ""} disabled={!settings.developerMode || !projects.length}
           onChange={(event) => change({ key: "developerProject", value: event.target.value || null })}>

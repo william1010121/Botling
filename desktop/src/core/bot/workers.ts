@@ -29,7 +29,6 @@ import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import type { BotPrompts } from "../prompts";
 import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
-import type { RestartEntry } from "../restart-continuation";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
@@ -37,7 +36,7 @@ import type { SubagentBook, SubagentRecord } from "../subagents";
 import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { registerWorkflowWorkers, workflowWorkerPolicy } from "./workflow";
-import { resumableRun, resumeRefusal, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
+import { resumableRun, resumeRefusal, Satellites, WorkerCore, WorkerLedger, workerNoteLine, workerState, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { ledgerAtStart, projectWorker } from "../worker-projection";
 import { deliverWorkerReport } from "./worker-report";
 import { BotContext } from "./context";
@@ -254,7 +253,8 @@ export class BotWorkers {
     const coordinator = options.adapters[0]!.engine;
     const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
-    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
+    const satellite = Satellites.adapterFor(coordinator, this.ctx);
+    const core = new WorkerCore({ ...options, adapters: [...options.adapters, ...extra, ...satellite.adapters], workflow: workflowWorkerPolicy(this.owner.profile, this.options.agents),
       advertisedModel: (engine, id) => this.routedTools.advertised(engine, id),
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => alternateWorkerDefaults(engine, this.presets),
@@ -279,6 +279,7 @@ export class BotWorkers {
     });
     registerWorkflowWorkers(this.owner.profile, coordinator, core);
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
+    satellite.bind(core);
     queueMicrotask(() => core.projectAll());
     return core;
   };
@@ -885,11 +886,5 @@ export class BotWorkers {
     if (this.backgroundWorkRunning) parts.push("background tasks");
     if (this.outage) parts.push("the network to come back");
     return parts.join(", ") || "its work";
-  }
-
-  /** Its workers this restart interrupted, as its ledger says (an entry from before the ledger names them itself). */
-  restartedWorkers(entry: RestartEntry): WorkerLedgerRecord[] {
-    if (entry.restartedAt === undefined) return [];
-    return [...this.workerViews.values()].filter((r) => r.status === "interrupted" && r.interruptedBy === "restart" && (r.endedAt ?? 0) >= entry.restartedAt!);
   }
 }

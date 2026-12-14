@@ -100,6 +100,8 @@ export interface CoreStage {
   shell: ShellBridge;
   core: Core;
   pendingBotWrites: Map<string, { botId: string; at: number }>;
+  /** R12-wire: the satellites' side of `host` (null: the switch was off at start, or this is a satellite). */
+  satelliteWorkers: import("./satellites/workers-source").SatelliteWorkersBridge | null;
 }
 
 /** `startRuntime`: the engine over the core, content, feeds and the intent runtime. */

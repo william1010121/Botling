@@ -11,7 +11,11 @@ export type AckPolicy = "none" | "checkpoint";
 
 export interface ReportRef { id: string; run: number }
 
-export interface WorkerReport extends ReportRef { engine: Engine; status: RunStatus; text: string }
+export interface WorkerReport extends ReportRef {
+  engine: Engine; status: RunStatus; text: string;
+  /** R12-wire: the place (`<machine>/<folder>`) a worker on another machine ran in; absent for local workers. */
+  host?: string;
+}
 
 /** A report's text is cut to this many characters. */
 export const REPORT_LIMIT = 200_000;
@@ -30,8 +34,9 @@ export const REPORT_TAIL: Record<AckPolicy, string> = {
 const cut = (text: string) => text.slice(0, REPORT_LIMIT);
 
 /** The report a coordinator reads when a worker's run ends (the tags every engine's report uses). `status` is a wire word. */
-export function workerReportText(w: { id: string; run: number; engine: Engine; status: string; report: string }, tail: string): string {
-  return `<app_task_result task_id="${w.id}" run="${w.run}" engine="${w.engine}" status="${w.status}">\n${cut(w.report).replaceAll("<", "&lt;")}\n</app_task_result>\n${tail}`;
+export function workerReportText(w: { id: string; run: number; engine: Engine; status: string; report: string; host?: string }, tail: string): string {
+  const host = w.host ? ` host="${attr(w.host)}"` : "";
+  return `<app_task_result task_id="${w.id}" run="${w.run}" engine="${w.engine}" status="${w.status}"${host}>\n${cut(w.report).replaceAll("<", "&lt;")}\n</app_task_result>\n${tail}`;
 }
 
 /** A run report of a worker another bot owns: the host's `workerReport` item, for the app to route. */
@@ -41,7 +46,7 @@ export function ownedWorkerReport(w: { id: string; run: number; engine: Engine; 
 
 /** The <app_task_result> message (Claude and Antigravity coordinators). */
 export function reportTag(r: WorkerReport, ack: AckPolicy): string {
-  return workerReportText({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(r.status), report: r.text }, REPORT_TAIL[ack]);
+  return workerReportText({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(r.status), report: r.text, ...(r.host ? { host: r.host } : {}) }, REPORT_TAIL[ack]);
 }
 
 /** The JSON tool output (Codex coordinator's `app_task_result`), from the same WorkerReport. */
