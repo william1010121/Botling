@@ -44,6 +44,8 @@ export const DURABLE_TABLES: readonly string[] = [
   "satellites",
   // A satellite's `key → worker` table (R10): a start the primary was answered for is never forgotten (CS-11).
   "peer_workers",
+  // The cursor in each satellite's peer: stream (R09): the stream's ack is sent only after it is on disk.
+  "satellite_peer_cursors",
   // R11: a satellite's run keys, cancels and its `peer:` stream: a run settled or an entry the primary has not acked
   // yet is never lost on a power cut (an unacked entry is never dropped).
   "peer_runs", "peer_cancels", "peer_streams", "peer_entries",

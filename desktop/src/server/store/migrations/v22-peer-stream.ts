@@ -2,8 +2,7 @@ import type { Migration } from "../schema";
 
 /**
  * The satellite's worker life cycle (docs/remote-server-ssh.md "The `peer:` stream", card R11; src/server/peer/stream.ts
- * and workers.ts). Empty on a primary. Version 22: R09 has v21 (the primary's peer cursors); the coordinator renumbers
- * at merge if needed.
+ * and workers.ts). Empty on a primary. Version 22, after R09's v21 (the primary's peer cursors).
  *
  * - `peer_runs`: one row per run key (a `peer.worker.start` key and every `peer.worker.send` key), written in the
  *   transaction that admits the run. `state` moves `running` → `ended` (with `outcome`) or `interrupted` once, in the

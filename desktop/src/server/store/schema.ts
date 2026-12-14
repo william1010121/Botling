@@ -6,6 +6,7 @@ import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-table
 import { legacyReservationsMigration } from "./migrations/v17-legacy-reservations";
 import { satellitesMigration } from "./migrations/v19-satellites";
 import { peerWorkersMigration } from "./migrations/v20-peer-workers";
+import { satellitePeerCursorsMigration } from "./migrations/v21-satellite-peer-cursors";
 import { peerStreamMigration } from "./migrations/v22-peer-stream";
 import type { Db } from "./sqlite";
 
@@ -393,6 +394,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   satellitesMigration,
   peerWorkersMigration,
+  satellitePeerCursorsMigration,
   peerStreamMigration,
 ];
 
