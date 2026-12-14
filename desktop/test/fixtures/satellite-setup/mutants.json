@@ -146,11 +146,11 @@
    "why": "the session's socket/data overrides do not reach the satellite CLI"
   },
   {
-   "id": "m21-config-size-bytes",
+   "id": "m21-config-shape-first",
    "file": "src/server/satellites/setup.ts",
-   "find": "Buffer.byteLength(json) > CONFIG_MAX_BYTES",
-   "replace": "json.length > CONFIG_MAX_BYTES",
-   "why": "config size in UTF-8 bytes"
+   "find": "  if (!shaped.success) {\n",
+   "replace": "  if (false) {\n",
+   "why": "review R08: the configuration (PeerFolders within PEER_FOLDERS_BYTES of UTF-8, strict keys) is checked before anything is sent; replaces the 1 MiB byte cap the schema now bounds"
   },
   {
    "id": "m22-folder-guard",
@@ -207,6 +207,48 @@
    "find": "\"$tool\" --help 2>&1 | grep -q -e --no-target-directory && printf",
    "replace": "printf",
    "why": "GNU mv -T probed"
+  },
+  {
+   "id": "m30-health-unit-mainpid",
+   "file": "src/server/satellites/setup.ts",
+   "find": " && (await unitMainPid(host)) === status.pid",
+   "replace": "",
+   "why": "review R08: a botlingd not run by the unit (another MainPID) does not satisfy health"
+  },
+  {
+   "id": "m32-remove-own-names",
+   "file": "src/server/satellites/setup.ts",
+   "find": "  ours \"$f\" || continue\n",
+   "replace": "",
+   "why": "review R08: remove deletes only the installer's exact names, never look-alike user entries"
+  },
+  {
+   "id": "m33-remove-app-hex64",
+   "file": "src/server/satellites/setup.ts",
+   "find": "[ \\${#h} -eq 64 ] || return 1; ",
+   "replace": "",
+   "why": "review R08: app-<exactly 64 hex>"
+  },
+  {
+   "id": "m34-remove-not-home",
+   "file": "src/server/satellites/setup.ts",
+   "find": "if (root === \"/\" || root === platform.home) throw",
+   "replace": "if (root === \"/\") throw",
+   "why": "review R08: the home folder is never taken for the data folder"
+  },
+  {
+   "id": "m35-execstart-dollar",
+   "file": "src/server/service/systemd.ts",
+   "find": ".replace(/\\$/g, () => \"$$\")",
+   "replace": "",
+   "why": "review R08: $NAME in ExecStart is expanded by systemd; doubled"
+  },
+  {
+   "id": "m36-unit-path-control",
+   "file": "src/server/service/index.ts",
+   "find": "if (/[\\u0000-\\u001f\\u007f]/.test(root) || /[\\u0000-\\u001f\\u007f]/.test(options.nodeBin)) throw",
+   "replace": "if (false) throw",
+   "why": "review R08: a line break in the data folder or Node path cannot start a unit directive"
   }
  ]
 }

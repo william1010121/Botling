@@ -627,10 +627,10 @@ describe("R06 review: no chaining, the largest welcome, setup's stdin", () => {
   it("CS-10: the largest folder list satellite.json takes is welcomed in one frame; one byte more is refused by setup", async () => {
     const folders = setUp();
     const largest = foldersOf(folders.dataDir, PEER_FOLDERS_BYTES);
-    // R08: setup checks each folder on this machine (an existing real path outside the data folder), which these padded
-    // paths are not; setUp() made peer.token with a real folder, and the largest list is written as satellite.json
-    // directly (the file a setup would write, read by the satellite at start).
-    writeFileSync(satelliteConfigPath(folders.dataDir), `${JSON.stringify({ version: 1, primary: PRIMARY, folders: largest }, null, 2)}\n`);
+    // Written as setup would (R08's setup also needs each folder to exist outside the data folder, which these
+    // control-character paths cannot); the satellite reads it at each hello.
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: largest }).success).toBe(true);
+    writeFileSync(satelliteConfigPath(folders.dataDir), JSON.stringify({ version: 1, primary: PRIMARY, folders: largest }), { mode: 0o600 });
     const { socket, session } = open(satelliteOf(folders), peerHello(peerToken(folders.dataDir)));
     await socket.until(() => welcomeOf(socket, PEER) !== undefined, "the largest peer welcome");
     expect(welcomeOf(socket, PEER)!.peer!.folders).toEqual(largest);

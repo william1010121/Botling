@@ -13,6 +13,21 @@ import type { CompactionOptions, Db } from "./store";
 
 export { BOTLINGD_VERSION } from "./botlingd-setup";
 
+/**
+ * A value loaded on first use and kept (one load at a time, callers share it). A load that fails is not kept: the next
+ * call loads again, so one failed dynamic `import()` does not refuse every later command for the daemon's whole life.
+ */
+export function lazyLoad<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    if (pending) return pending;
+    const loading = load();
+    pending = loading;
+    loading.catch(() => { if (pending === loading) pending = undefined; });
+    return loading;
+  };
+}
+
 /** `welcome.servers` caps a name at 200 UTF-16 units (protocol/messages.ts `WelcomeServer`). */
 export const SERVER_NAME_MAX = 200;
 /** The settings.json key of the name the user gave this machine (no UI sets it yet; absent: the host name). */
@@ -67,6 +82,7 @@ export function chooseServerName(settings: Readonly<Record<string, unknown>>): s
 export function serverName(): string {
   return chosenName ?? hostServerName();
 }
+
 /**
  * R15 (CS-19): whether a primary loads the satellite module at start: the experimental switch is on, or `server:` rows
  * an earlier run wrote (with the switch on) are still in its own table. Left alone with the switch off, those rows would

@@ -88,6 +88,12 @@ class ScriptTransport implements SupervisedTransport {
   checkAnswer = true;
   stopConfirms = true;
   resolveGate: Promise<void> | undefined;
+  /** Holds startMaster after its spawn, as a master that has not answered `-O check` yet. */
+  startGate: Promise<void> | undefined;
+  /** Told when startMaster has spawned (before startGate). */
+  onSpawn: () => void = () => undefined;
+  /** stop() throws (a transport fault); the supervisor must count it as "not confirmed gone". */
+  stopThrows = false;
   config = new Map<string, string[]>();
   master: () => void = () => { throw new SshError("exit", "ssh to buildbox failed: ssh: connect to host buildbox port 22: Connection refused"); };
   constructor(readonly clock: TestClock, readonly hooks: { onMasterGone: () => void }) {}
@@ -96,12 +102,15 @@ class ScriptTransport implements SupervisedTransport {
     if (this.masterState !== "none") throw new SshError("busy", "busy");
     this.starts.push(this.clock.now());
     this.envs.push(env);
+    this.onSpawn();
+    await this.startGate;
     this.master();
     this.masterState = "live";
   }
   async check() { this.checks++; return this.checkAnswer; }
   async stop() {
     this.stops++;
+    if (this.stopThrows) throw new Error("transport fault");
     if (this.masterState === "none") return true;
     if (!this.stopConfirms) { this.masterState = "retiring"; return false; }
     this.masterState = "none";
@@ -125,6 +134,12 @@ function scripted(opts: { random?: () => number; aliasInConfig?: boolean; agent?
   });
   return { clock, log, supervisor, transport };
 }
+
+/**
+ * Most waits a 10-minute zero-backoff loop may take (about 4 a minute: 3 failed connects, then the budget wait). Without
+ * a brake the simulated clock never moves; the cap fails the test fast instead of spinning until the runner's timeout.
+ */
+const STEP_CAP = 200;
 
 /** The most connects in any CONNECT_WINDOW_MS window. */
 const busiestWindow = (starts: number[]) => Math.max(0, ...starts.map((t) => starts.filter((u) => u >= t && u < t + CONNECT_WINDOW_MS).length));
@@ -170,7 +185,8 @@ describe("backoff (full jitter, effect Schedule) and the connection budget", () 
       const end = clock.now() + 10 * 60_000;
       let sleeping = log.until(asleep, "sleep");
       supervisor.start();
-      while (clock.now() < end) {
+      for (let steps = 0; clock.now() < end; steps++) {
+        if (steps > STEP_CAP) throw new Error("the simulated clock does not move: nothing brakes the connects");
         await sleeping;
         sleeping = log.until(asleep, "sleep");
         clock.fireNext();
@@ -262,6 +278,27 @@ describe("stop states: no retry until the user acts", () => {
     expect(stopReasonOf(new SshError("timeout", "ssh to x did not come up within 30 s."), "env", true)).toBeUndefined();
     expect(stopReasonOf(new SshError("exit", "ssh: Could not resolve hostname box.lan: Temporary failure in name resolution"), "env", true)).toBeUndefined();
     expect(stopReasonOf(new SshError("alias", "Not a usable ssh host alias"), "env", true)).toBe("unknown-alias");
+    // Review R05: R03's transport refusals are retried (within the backoff and budget), never a stop state.
+    expect(stopReasonOf(new SshError("busy", "The ssh master for buildbox is retiring."), "env", true)).toBeUndefined();
+    expect(stopReasonOf(new SshError("busy", "The ssh master for buildbox is still exiting."), "none", false)).toBeUndefined();
+    expect(stopReasonOf(new SshError("exit", "The ssh master for buildbox was stopped while it started."), "env", true)).toBeUndefined();
+  });
+
+  it("review R05: a config that forks the master away (ForkAfterAuthentication) stops before any connection", async () => {
+    const { clock, log, supervisor, transport } = scripted();
+    supervisors.push(supervisor);
+    transport.master = () => undefined;
+    transport.config = new Map([["forkafterauthentication", ["yes"]]]);
+    const stopped = log.until((s) => s.kind === "stopped");
+    supervisor.start();
+    expect(await stopped).toMatchObject({ kind: "stopped", reason: "fork", message: expect.stringMatching(/ForkAfterAuthentication/) });
+    expect(transport.starts).toEqual([]);
+    expect(clock.sleepers).toBe(0);
+    transport.config = new Map([["forkafterauthentication", ["no"]]]);
+    const live = log.until((s) => s.kind === "live");
+    await supervisor.retry();
+    await live;
+    expect(transport.starts).toHaveLength(1);
   });
 
   it.each([
@@ -311,6 +348,74 @@ describe("the checks before a new master are made again after their awaits (CS-0
     await off; // stop() returns once the connect loop has ended
     expect(transport.starts).toEqual([]);
     expect(supervisor.state.kind).toBe("off");
+  });
+
+  it("review R05: stop() while startMaster is still starting: the master that comes up is stopped, nothing stays live", async () => {
+    const { log, supervisor, transport } = scripted();
+    transport.master = () => undefined;
+    let open!: () => void;
+    transport.startGate = new Promise((r) => { open = r; });
+    const spawned = new Promise<void>((r) => { transport.onSpawn = r; });
+    supervisor.start();
+    await spawned;
+    const off = supervisor.stop();
+    open();
+    expect(await off).toBe(true);
+    expect(transport.masterState).toBe("none");
+    expect(supervisor.state.kind).toBe("off");
+    expect(log.seen.map((s) => s.kind)).not.toContain("live");
+  });
+
+  it("review R05: stop() and at once start(): stop() resolves, the old loop ends, one new loop connects", async () => {
+    const { clock, log, supervisor, transport } = scripted({ random: () => 0.999999 });
+    supervisors.push(supervisor);
+    transport.master = () => undefined;
+    let live = log.until((s) => s.kind === "live");
+    supervisor.start();
+    supervisor.start(); // a second start() while running is the same run
+    await live;
+    // "live" is told before the loop gets to `await attempt.gone`; once every microtask has run (setImmediate comes only
+    // after them, no timer) the old loop is parked there, so stop() below reaches the check after it (mutant s31).
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    live = log.until((s) => s.kind === "live");
+    const mark = log.seen.length;
+    const off = supervisor.stop();
+    supervisor.start();
+    expect(await off).toBe(true);
+    await live;
+    expect(transport.starts).toHaveLength(2);
+    expect(log.seen.slice(mark).map((s) => s.kind)).toEqual(["connecting", "live"]); // stop() did not write "off" over the new run
+    expect(supervisor.state.kind).toBe("live");
+    // The old loop ended at the check right after `await attempt.gone`, without taking a backoff step: the new loop's
+    // first failure waits the first step (about 2 s; a step taken by the old loop would make it about 4 s).
+    const sleeping = log.until(asleep);
+    transport.die();
+    const waiting = await sleeping;
+    expect(waiting.kind === "waiting" && Math.round((waiting.until - clock.now()) / 1000)).toBe(2);
+  });
+
+  it("review R05: retry() while the loop runs only cuts a wait short; 10 presses in a row never pass the budget", async () => {
+    const { clock, log, supervisor, transport } = scripted({ random: () => 0.999999 });
+    supervisors.push(supervisor);
+    let sleeping = log.until(asleep);
+    supervisor.start();
+    await sleeping;
+    const t0 = clock.now();
+    for (let i = 0; i < 10; i++) {
+      sleeping = log.until(asleep, `wait after press ${i}`);
+      await supervisor.retry(); // returns at once: it never waits for the running loop to end
+      await sleeping;
+    }
+    expect(clock.now()).toBe(t0); // every try came from a press, none from a timer
+    expect(transport.starts).toHaveLength(CONNECT_BUDGET);
+    expect(log.seen.some((s) => s.kind === "waiting" && s.why === "budget")).toBe(true);
+    transport.master = () => undefined;
+    const live = log.until((s) => s.kind === "live");
+    clock.jump(CONNECT_WINDOW_MS);
+    await live;
+    await supervisor.retry(); // a press while live does nothing
+    expect(transport.starts).toHaveLength(CONNECT_BUDGET + 1);
+    expect(supervisor.state.kind).toBe("live");
   });
 
   it("an old master whose group is not confirmed gone blocks the new one; it starts once the group is gone", async () => {
@@ -395,6 +500,29 @@ describe("wake", () => {
     await sleeping;
     expect(transport.stops).toBe(1);
     expect(transport.masterState).toBe("none");
+    const again = log.until((s) => s.kind === "live");
+    clock.fireNext();
+    await again;
+    expect(transport.starts).toHaveLength(2);
+    await all.close();
+  });
+
+  it("review R05: a transport stop() that throws after a failed check counts as not gone: back to the loop, no stuck wake", async () => {
+    const { clock, all, log, supervisor, transport } = fleet();
+    const live = log.until((s) => s.kind === "live");
+    supervisor.start();
+    await live;
+    transport.checkAnswer = false;
+    transport.stopThrows = true;
+    const sleeping = log.until(asleep);
+    clock.jump(10 * 60_000); // the clock tick's wake
+    await sleeping;
+    expect(transport.starts).toHaveLength(1);
+    const blocked = log.until((s) => s.kind === "waiting" && /did not exit/.test(s.error ?? ""));
+    clock.fireNext();
+    await blocked; // CS-15: still no second master while stop() cannot confirm the first one gone
+    expect(transport.starts).toHaveLength(1);
+    transport.stopThrows = false;
     const again = log.until((s) => s.kind === "live");
     clock.fireNext();
     await again;
@@ -537,7 +665,8 @@ describe("fake ssh: R03's transport under the supervisor", () => {
     const end = clock.now() + 10 * 60_000;
     let sleeping = log.until(asleep);
     supervisor.start();
-    while (clock.now() < end) {
+    for (let steps = 0; clock.now() < end; steps++) {
+      if (steps > STEP_CAP) throw new Error("the simulated clock does not move: nothing brakes the connects");
       await sleeping;
       sleeping = log.until(asleep);
       clock.fireNext();
@@ -579,6 +708,24 @@ describe("fake ssh: R03's transport under the supervisor", () => {
     supervisor.start();
     await live;
     expect(lines(envLog)).toEqual(["-"]);
+  });
+
+  it("review R05 (R03 finding 5): stop() while the master's first -O check runs: startMaster fails, the master never counts as live", async () => {
+    const t = new SshTransport({ alias: "buildbox", dataDir, ssh });
+    const check = t.check.bind(t);
+    let stopping: Promise<boolean> | undefined;
+    const states: string[] = [];
+    t.check = async () => {
+      const ok = await check();
+      if (!stopping && t.masterState === "starting") stopping = t.stop(); // the owner stops it while the check was out
+      states.push(t.masterState);
+      return ok;
+    };
+    await expect(t.startMaster(process.env)).rejects.toThrow(/stopped while it started|failed/);
+    expect(await stopping).toBe(true);
+    expect(t.masterState).toBe("none");
+    expect(states).not.toContain("live");
+    expect(masters()).toHaveLength(1);
   });
 
   it("a wake with a live master runs -O check and opens no new connection", async () => {
