@@ -1,0 +1,121 @@
+{
+ "tests": [
+  "test/unit/satellite-mirror.test.ts",
+  "test/unit/satellite-workers-wire.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "r16-01-dedupe-skip",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "      if (seen && att.seen.has(seen)) continue;",
+   "replace": "      if (false) continue;",
+   "why": "an entry re-sent (rotate) is applied once per run"
+  },
+  {
+   "id": "r16-02-dedupe-mark",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "      if (seen) att.seen.add(seen);",
+   "replace": "      ;",
+   "why": "an applied entry is remembered, so its resend is skipped"
+  },
+  {
+   "id": "r16-03-dedupe-seq-only",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "`${entry.seq}:${createHash(\"sha256\").update(JSON.stringify(entry.body)).digest(\"hex\")}`",
+   "replace": "`${entry.seq}`",
+   "why": "a new entry at an old seq (another body) is still taken: never dropped"
+  },
+  {
+   "id": "r16-04-dedupe-no-seq",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "const seen = Number.isSafeInteger(entry.seq) ?",
+   "replace": "const seen = true ?",
+   "why": "an entry with no seq is never taken as seen"
+  },
+  {
+   "id": "r16-05-host-offline-running-only",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "now === \"offline\" && record.status === \"running\" ? \"offline\"",
+   "replace": "now === \"offline\" ? \"offline\"",
+   "why": "offline only on a run under way"
+  },
+  {
+   "id": "r16-06-host-gone",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "state: now === \"gone\" ? \"gone\" :",
+   "replace": "state:",
+   "why": "gone on any run of a removed satellite"
+  },
+  {
+   "id": "r16-07-host-local",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "  if (record?.adapter !== SATELLITE_ADAPTER) return undefined;",
+   "replace": "  if (!record) return undefined;",
+   "why": "a local worker has no badge"
+  },
+  {
+   "id": "r16-08-state-gone",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!satellite || satellite.state === \"gone\") return \"gone\";",
+   "replace": "    if (!satellite) return \"gone\";",
+   "why": "a removed (gone) satellite reads gone"
+  },
+  {
+   "id": "r16-09-state-live",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "?.status().state.kind === \"live\" ? \"live\" : \"offline\";",
+   "replace": "?.status().state.kind !== \"stopped\" ? \"live\" : \"offline\";",
+   "why": "live only on a live link"
+  },
+  {
+   "id": "r16-10-redraw-satellite-only",
+   "file": "src/core/bot/satellite-badges.ts",
+   "find": "      if (Satellites.refOf(record)?.id !== satelliteId) continue;",
+   "replace": "",
+   "why": "only that satellite's workers are drawn again"
+  },
+  {
+   "id": "r16-11-redraw-once-per-change",
+   "file": "src/core/bot/satellite-badges.ts",
+   "find": "      if (!badge || this.shown.get(record.id) === badge.state) continue;",
+   "replace": "      if (!badge) continue;",
+   "why": "drawn again once per real change"
+  },
+  {
+   "id": "r16-12-redraw-running",
+   "file": "src/core/bot/satellite-badges.ts",
+   "find": "const subagent = record.status === \"running\" ? this.host.subagent(record.id) : undefined;",
+   "replace": "const subagent = this.host.subagent(record.id);",
+   "why": "ended runs only through the rows (CS-19 named)"
+  },
+  {
+   "id": "r16-13-rows-pushed",
+   "file": "src/core/bot/satellite-badges.ts",
+   "find": "    if (any) this.host.rowsChanged();",
+   "replace": "",
+   "why": "rows pushed after a change"
+  },
+  {
+   "id": "r16-14-gone-tells",
+   "file": "src/server/satellites/routing.ts",
+   "find": "    this.stateChanged(satelliteId);\n",
+   "replace": "",
+   "why": "a removal draws its rows again"
+  },
+  {
+   "id": "r16-15-link-change-tells",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    this.unwatch = parts.links.onChange?.((satelliteId) => this.routing.stateChanged(satelliteId)) ?? null;",
+   "replace": "    this.unwatch = null;",
+   "why": "a link change reaches the followers"
+  },
+  {
+   "id": "r16-16-adapter-passes-on",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "      adapter.onState = (satelliteId) => bot.subagents?.satelliteChanged?.(satelliteId);",
+   "replace": "      adapter.onState = null;",
+   "why": "a bot's adapter passes the change on to its badges"
+  }
+ ]
+}

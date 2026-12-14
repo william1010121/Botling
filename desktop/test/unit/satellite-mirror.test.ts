@@ -128,7 +128,7 @@ describe("R16: the mirrored transcript is a local worker's transcript (no second
 });
 
 describe("R16: an entry re-sent after a reset is not shown twice", () => {
-  it("the same seq and hlc again (rotate keeps both) is skipped: events and notes appear once", async () => {
+  it("the same seq and body again (a rotate re-sends both; R12's per-run seen set) is skipped: events and notes appear once", async () => {
     const { satellite, items, notes, task_id, key } = await satelliteRun();
     const batch = [
       at(1, "peer.event", { ...runRef(key), event: { type: "toolUse", id: "t1", tool: "Bash", title: "ls", detail: "ls" } }),
@@ -141,7 +141,7 @@ describe("R16: an entry re-sent after a reset is not shown twice", () => {
     expect(notes).toEqual(["Half done."]);
   });
 
-  it("a new entry at an old seq (the satellite's data went back: another hlc) is taken", async () => {
+  it("a new entry at an old seq (the satellite's data went back: another body) is taken", async () => {
     const { satellite, items, task_id, key } = await satelliteRun();
     const tool = (id: string) => ({ ...runRef(key), event: { type: "toolUse", id, tool: "Bash", title: id, detail: id } });
     satellite.apply(SAT, [at(1, "peer.event", tool("t1"))]);
@@ -149,7 +149,7 @@ describe("R16: an entry re-sent after a reset is not shown twice", () => {
     expect(items.filter((item) => item.kind === "toolUse" && "parent" in item && item.parent === task_id).map((item) => (item as { title: string }).title)).toEqual(["t1", "t2"]);
   });
 
-  it("an entry with no place in a stream (no seq / hlc) is never taken as seen", async () => {
+  it("an entry with no place in a stream (no seq) is never taken as seen", async () => {
     const { satellite, notes, key } = await satelliteRun();
     const note = { kind: "peer.note", body: { ...runRef(key), kind: "report", name: "w", message: "again", files: [] } };
     satellite.apply(SAT, [note]);
