@@ -16,11 +16,14 @@
 // approval is marked for the computer. On a phone the page follows the visual viewport (the soft keyboard).
 //
 // Catching up without notices: the host agent sends change notices only for the few bots it follows (8 for all devices
-// together; a bot never opened or pushed out by others gets none), so while the page is visible each live host's bot
-// list (waiting questions, progress) and, for the host shown, the open chat are read again `syncMs` (30 s) after that
-// host's last list read; a notice's read counts, so a host with notices is not read twice. One timer per host, none
-// while the page is hidden, the host not live, or removed; coming back to the front reads each live host at once (one
-// read however many events fire), and a reconnect catches up by its own `null` notice.
+// together; a bot never opened or pushed out by others gets none), so while the page is visible two kinds of deadline
+// run, each on its own: per live host, its bot list (waiting questions, progress) is read again `syncMs` (30 s) after
+// that host's last successful list read (a notice's read counts); and the open chat is read again `syncMs` after its
+// own last successful read, whatever the list or other bots' notices do (another bot's notices never put it off). A
+// failed read is tried again after 5 s, 10 s, 20 s, … up to `syncMs` (no busy loop). A deadline never asks a read that
+// is still out, and an answer for a chat or host no longer shown sets no deadline. None while the page is hidden, the
+// host not live, the chat left or the host removed; coming back to the front reads each live host and the open chat at
+// once (one read however many events fire), and a reconnect catches up by its own `null` notice.
 //
 // Sending: offline, nothing is sent and the words stay as a draft. Every action carries a fresh random key; one that was
 // out when the connection dropped is shown "unconfirmed" and checked by its receipt once the host is back; the page never
@@ -55,7 +58,10 @@ export interface AppDeps {
   listGapMs?: number;
   /** Least time between two background reads of one chat (ms; default 1 000). */
   readGapMs?: number;
-  /** A live host's bot list (and the open chat) is read again this long after its last list read (ms; default 30 000). */
+  /**
+   * A live host's bot list is read again this long after its last successful list read, and the open chat this long
+   * after its own last successful read (ms; default 30 000). Failed reads are tried again sooner (from 5 s, doubling).
+   */
   syncMs?: number;
   /** Whether the page is in front (default: `document.visibilityState` is not "hidden"). */
   visible?: () => boolean;
@@ -75,8 +81,10 @@ interface ReadState { running: boolean; again: boolean; urgent: boolean; at: num
 const COMPOSER_MAX = 160;
 /** Within this of the bottom (px), the chat follows new lines and the keyboard. */
 const NEAR_BOTTOM = 48;
-/** How long after a live host's last bot list read it is read again without a notice (ms). */
+/** How long after a live host's last bot list read (or the open chat's last read) it is read again without a notice (ms). */
 const SYNC_MS = 30_000;
+/** After a failed catch-up read: tried again this long after, doubling each time, never more than the sync time (ms). */
+const SYNC_RETRY_MS = 5_000;
 
 interface HostState { pairing: Pairing; conn: HostConnection; state: ConnState; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean }
 type Tab = "waiting" | "chat" | "progress";
@@ -177,10 +185,12 @@ export class RemoteApp {
   /** Lines (host/bot/message) with a decision on its way from this tab. */
   private readonly deciding = new Set<string>();
   /** Reads in progress: bot lists per host, chats per host/bot (one each, plus at most one more asked meanwhile). */
-  private readonly lists = new Map<string, { running: boolean; again: boolean; at: number }>();
+  private readonly lists = new Map<string, { running: boolean; again: boolean; at: number; fails: number }>();
   private readonly reads = new Map<string, ReadState>();
-  /** Per host: the catch-up read without notices (armed only while the page is visible and the host live). */
+  /** Per host: the bot list's catch-up read without notices (armed only while the page is visible and the host live). */
   private readonly syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The open chat's own catch-up: its host/bot, the timer, and failed reads in a row (for the backoff). */
+  private chatSync: { key: string; timer: ReturnType<typeof setTimeout>; fails: number } | null = null;
   /** The open chat's composer (null: no chat open). */
   private composer: Composer | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
@@ -264,7 +274,7 @@ export class RemoteApp {
         host.state = state;
         if (state === "revoked") this.say(`${pairing.hostName}: ${T.revoked}`, null);
         if (state === "live") this.armSync(host);
-        else if (this.hosts.get(pairing.hostId) === host) this.disarmSync(pairing.hostId);
+        else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
       onChanged: (bots) => this.onChanged(host, bots),
@@ -281,28 +291,38 @@ export class RemoteApp {
   resume(): void {
     for (const host of this.hosts.values()) {
       host.conn.resume();
-      this.syncHost(host);
+      this.syncHost(host, true);
     }
   }
 
   /** The page went to the background: no catch-up reads until it is back (`resume`). */
   pause(): void {
     for (const hostId of [...this.syncTimers.keys()]) this.disarmSync(hostId);
+    this.disarmChat();
   }
 
   private visible(): boolean {
     return this.deps.visible ? this.deps.visible() : typeof document === "undefined" || document.visibilityState !== "hidden";
   }
 
-  /** Reads a live host's bot list now, and its open chat if it is the host shown; nothing asked twice while out. */
-  private syncHost(host: HostState): void {
+  /**
+   * Reads a live host's bot list now (and, `chatToo`, its open chat if it is the host shown); a read still out is not
+   * asked again.
+   */
+  private syncHost(host: HostState, chatToo: boolean): void {
     const hostId = host.pairing.hostId;
     if (this.hosts.get(hostId) !== host || host.state !== "live" || !this.visible()) return;
     if (!this.lists.get(hostId)?.running) void this.loadHost(host);
-    if (this.current === host && this.botId && !this.reads.get(`${hostId}/${this.botId}`)?.running) void this.readChat();
+    if (chatToo && this.current === host && this.botId && !this.reads.get(`${hostId}/${this.botId}`)?.running) void this.readChat();
   }
 
-  /** (Re)starts a host's catch-up timer: `syncMs` from now, only while the page is visible and the host live. */
+  /** How long until the next catch-up: the sync time after a success, a doubling retry (up to it) after failures. */
+  private syncDelay(fails: number): number {
+    const full = this.deps.syncMs ?? SYNC_MS;
+    return fails > 0 ? Math.min(full, SYNC_RETRY_MS * 2 ** Math.min(fails - 1, 10)) : full;
+  }
+
+  /** (Re)starts a host's bot list timer from now, only while the page is visible and the host live. */
   private armSync(host: HostState): void {
     const hostId = host.pairing.hostId;
     if (this.hosts.get(hostId) !== host) return;
@@ -310,8 +330,32 @@ export class RemoteApp {
     if (host.state !== "live" || !this.visible()) return;
     this.syncTimers.set(hostId, setTimeout(() => {
       this.syncTimers.delete(hostId);
-      this.syncHost(host);
-    }, this.deps.syncMs ?? SYNC_MS));
+      this.syncHost(host, false);
+    }, this.syncDelay(this.lists.get(hostId)?.fails ?? 0)));
+  }
+
+  /**
+   * (Re)starts the open chat's own timer after a read of it (`ok`: it succeeded), only while that chat is still the one
+   * shown, its host live and the page visible. Only this chat's reads move it.
+   */
+  private armChat(host: HostState, botId: string, ok: boolean): void {
+    const key = `${host.pairing.hostId}/${botId}`;
+    const fails = ok ? 0 : (this.chatSync?.key === key ? this.chatSync.fails : 0) + 1;
+    this.disarmChat();
+    if (!this.showing(host, botId) || host.state !== "live" || !this.visible()) return;
+    const timer = setTimeout(() => {
+      if (this.chatSync?.timer !== timer) return;
+      // Kept (with its failures) until the read's answer arms it again; a read still out answers for it.
+      if (this.showing(host, botId) && host.state === "live" && this.visible() && !this.reads.get(key)?.running) void this.readChat();
+    }, this.syncDelay(fails));
+    this.chatSync = { key, timer, fails };
+  }
+
+  /** Stops the open chat's timer (any, or only if it is one of this host's chats). */
+  private disarmChat(hostId?: string): void {
+    if (!this.chatSync || (hostId !== undefined && !this.chatSync.key.startsWith(`${hostId}/`))) return;
+    clearTimeout(this.chatSync.timer);
+    this.chatSync = null;
   }
 
   private disarmSync(hostId: string): void {
@@ -335,10 +379,11 @@ export class RemoteApp {
   /** Reads a host's bot list (waiting questions, progress): one read at a time, at most one more, spaced. */
   async loadHost(host: HostState): Promise<void> {
     const hostId = host.pairing.hostId;
-    const state = this.lists.get(hostId) ?? { running: false, again: false, at: 0 };
+    const state = this.lists.get(hostId) ?? { running: false, again: false, at: 0, fails: 0 };
     this.lists.set(hostId, state);
     if (state.running) { state.again = true; return; }
     state.running = true;
+    let ok = false;
     try {
       do {
         state.again = false;
@@ -346,6 +391,7 @@ export class RemoteApp {
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         state.at = this.now();
         const list = await host.conn.call<{ bots: RemoteBot[]; waiting: RemoteWaiting[] }>("bots.list");
+        ok = list.ok;
         if (list.ok && this.hosts.get(hostId) === host) {
           host.bots = list.result.bots;
           host.waiting = list.result.waiting;
@@ -355,7 +401,9 @@ export class RemoteApp {
       } while (state.again && this.hosts.get(hostId) === host);
     } finally {
       state.running = false;
-      // The next catch-up is `syncMs` after this read (a notice's read counts as one).
+      // The next list catch-up: `syncMs` after this read if it succeeded (a notice's read counts), sooner and doubling
+      // after failures. A removed host's late answer sets nothing (`armSync` checks it is still this host).
+      state.fails = ok ? 0 : state.fails + 1;
       this.armSync(host);
     }
   }
@@ -398,10 +446,14 @@ export class RemoteApp {
         state.at = this.now();
         // Looking for a waiting question: as many lines as the host gives.
         const read: CallResult<RemoteChat> = await host.conn.call<RemoteChat>("chat.read", { botId, limit: this.focus ? 80 : 60 });
-        if (read.ok && read.result.botId === botId && this.showing(host, botId)) {
+        const fresh = read.ok && read.result.botId === botId;
+        if (fresh && this.showing(host, botId)) {
           this.chat = read.result;
           this.render();
         }
+        // This chat's own deadline moves only with its own reads, and only while it is still shown (a left chat's late
+        // answer sets nothing).
+        if (this.showing(host, botId)) this.armChat(host, botId, fresh);
       } while (state.again && this.showing(host, botId));
     } finally {
       state.running = false;
@@ -427,6 +479,7 @@ export class RemoteApp {
   /** Chats left: a background read waiting for its turn is dropped (it wakes, sees the chat is gone, and stops). */
   private leaveReads(): void {
     const open = this.hostId && this.botId ? `${this.hostId}/${this.botId}` : null;
+    if (this.chatSync && this.chatSync.key !== open) this.disarmChat();
     for (const [key, state] of this.reads) {
       if (key === open) continue;
       state.again = false;

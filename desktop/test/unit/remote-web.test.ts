@@ -8,9 +8,11 @@
 // host's never come back); composing blocks sending and says so; background reads at most once a second (fake clock);
 // unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
 // follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter. Without notices (a bot never opened, an open chat
-// the agent no longer follows): while the page is visible, each live host's bot list (and its open chat) is read again
-// every `syncMs` after its last list read, never while hidden, at once (once) when the page comes back, per host only,
-// and a removed or dropped host's timer goes with it (fake clock).
+// the agent no longer follows): while the page is visible, each live host's bot list is read again `syncMs` after its
+// last list read, and the open chat on its own deadline, `syncMs` after its own last read, however often another bot's
+// notices come and whether the list keeps failing; failed reads are tried again after a doubling, bounded wait; reads
+// never overlap; never while hidden, at once (once) when the page comes back, per host only, and a removed or dropped
+// host's timers go with it (fake clock).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
@@ -24,15 +26,34 @@ class ScriptedHost {
   sent: Sent[] = [];
   options!: HostConnectionOptions;
   auto: (op: string, args: Record<string, unknown>) => CallResult | null = () => null;
+  /** Answers from `auto` come this many ms later (on the test's clock), so a call can be out while others are asked. */
+  lag = 0;
+  /** Calls out now, per op, and the most out at once. */
+  out = new Map<string, number>();
+  most = new Map<string, number>();
   constructor(readonly pairing: Pairing) {}
   start(): void { this.options.onState?.("live"); }
   stop(): void {}
   resume(): void {}
   call<T>(op: string, args: Record<string, unknown> = {}): Promise<CallResult<T>> {
     return new Promise((resolve) => {
-      const answer = (result: CallResult) => resolve(result as CallResult<T>);
+      const n = (this.out.get(op) ?? 0) + 1;
+      this.out.set(op, n);
+      this.most.set(op, Math.max(this.most.get(op) ?? 0, n));
+      let settled = false;
+      const answer = (result: CallResult) => {
+        if (settled) return;
+        settled = true;
+        this.out.set(op, (this.out.get(op) ?? 1) - 1);
+        resolve(result as CallResult<T>);
+      };
       const now = this.auto(op, args);
-      if (now) { this.sent.push({ op, args, answer: () => undefined }); answer(now); return; }
+      if (now) {
+        this.sent.push({ op, args, answer: () => undefined });
+        if (this.lag) setTimeout(() => answer(now), this.lag);
+        else answer(now);
+        return;
+      }
       this.sent.push({ op, args, answer });
     });
   }
@@ -671,15 +692,94 @@ describe("remote v1 page: catching up without notices", () => {
       expect(root.querySelector(".tabs .badge")?.textContent).toBe("1");
       expect(app.hosts.get("H1")!.waiting.map((item) => item.text)).toEqual(["Beta asks"]);
       expect(root.querySelector("[data-line='n1']")?.textContent).toContain("News");
-      // A notice's list read counts as the catch-up: the next one is 30 s after it, not sooner.
+      // Another bot's notice reads the list (its deadline is then 30 s after that read, at 70 s); the open chat keeps its
+      // own deadline, 30 s after its last read (at 60 s): the notice does not put it off.
       await vi.advanceTimersByTimeAsync(10_000);
       host().options.onChanged?.(["B2"]);
       await vi.advanceTimersByTimeAsync(0);
       expect(counts()).toEqual([3, 2]);
-      await vi.advanceTimersByTimeAsync(29_000);
+      await vi.advanceTimersByTimeAsync(19_000);
       expect(counts()).toEqual([3, 2]);
       await vi.advanceTimersByTimeAsync(1_000);
+      expect(counts()).toEqual([3, 3]);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(counts()).toEqual([3, 3]);
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(counts()).toEqual([4, 3]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an open chat no longer followed fresh on its own deadline while another bot's notices come every 5 s, also while the list keeps failing; failures back off, bounded; reads never overlap (fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      let lines = chat.lines;
+      let listFails = false;
+      let chatFails = false;
+      const chatReads: number[] = [];
+      const { app, root, host } = mount(undefined, { syncMs: 30_000, readGapMs: 1_000, auto: () => (op) => {
+        if (op === "bots.list") return listFails ? { ok: false, error: { code: "unavailable", message: "x" } } : { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta")], waiting: [] } };
+        if (op === "chat.read") { chatReads.push(Date.now()); return chatFails ? { ok: false, error: { code: "timeout", message: "x" } } : { ok: true, result: { ...chat, lines } }; }
+        return null;
+      } });
+      host().lag = 200; // every answer takes 200 ms: a read can still be out when the next is due
+      const loading = app.loadHost(app.hosts.get("H1")!);
+      await vi.advanceTimersByTimeAsync(200);
+      await loading;
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(chatReads).toHaveLength(1);
+      const lists = () => host().ops("bots.list").length;
+      const gaps = (from: number) => chatReads.slice(from).map((at, i) => at - chatReads[from + i - 1]!);
+      // B1's reply comes, but no notice names B1 (the agent pushed it out of the 8 it follows); B2's notices come every
+      // 5 s for 120 s.
+      lines = [...chat.lines, news];
+      const start = Date.now();
+      let shownAfter: number | null = null;
+      // `count` × 5 s in 500 ms steps (when the reply shows is seen to the half second), B2's notice every 5 s.
+      const notices = async (count: number, notify: boolean) => {
+        for (let step = 0; step < count * 10; step++) {
+          if (notify && step % 10 === 0) host().options.onChanged?.(["B2"]);
+          await vi.advanceTimersByTimeAsync(500);
+          if (shownAfter === null && root.querySelector("[data-line='n1']")) shownAfter = Date.now() - start;
+        }
+      };
+      await notices(24, true);
+      expect(shownAfter).not.toBeNull();
+      expect(shownAfter!).toBeLessThanOrEqual(31_000);
+      // Read about every 30 s all along (3 more in 120 s), never put off by the notices.
+      expect(chatReads).toHaveLength(4);
+      for (const gap of gaps(1)) { expect(gap).toBeGreaterThanOrEqual(30_000); expect(gap).toBeLessThanOrEqual(31_000); }
+      const listsAfterNotices = lists();
+      expect(listsAfterNotices).toBeGreaterThanOrEqual(24);
+      expect(listsAfterNotices).toBeLessThanOrEqual(26);
+      // The list now fails every time, B2's notices still every 5 s: the chat's deadline is untouched (4 more in 120 s),
+      // and the failing list is read about once per notice, not in a loop.
+      listFails = true;
+      await notices(24, true);
+      expect(chatReads).toHaveLength(8);
+      for (const gap of gaps(4)) { expect(gap).toBeGreaterThanOrEqual(30_000); expect(gap).toBeLessThanOrEqual(31_000); }
+      expect(lists() - listsAfterNotices).toBeLessThanOrEqual(26);
+      // No notices, the list and the chat both failing for 120 s: each is tried again after a doubling wait, at most the
+      // 30 s sync time (5, 10, 20, 30, 30 s for the chat), never in a loop.
+      const listsBefore = lists();
+      const readsBefore = chatReads.length;
+      chatFails = true;
+      await notices(24, false);
+      const failing = gaps(readsBefore + 1);
+      expect(failing.length).toBeGreaterThanOrEqual(3);
+      expect(chatReads.length - readsBefore).toBeLessThanOrEqual(7);
+      for (let i = 0; i < failing.length; i++) {
+        expect(failing[i]!).toBeGreaterThanOrEqual(5_000);
+        expect(failing[i]!).toBeLessThanOrEqual(31_000);
+        if (i > 0) expect(failing[i]!).toBeGreaterThanOrEqual(failing[i - 1]!);
+      }
+      expect(lists() - listsBefore).toBeGreaterThanOrEqual(3);
+      expect(lists() - listsBefore).toBeLessThanOrEqual(5);
+      // Never two reads of the chat, nor two of the list, out at once.
+      expect(host().most.get("chat.read")).toBe(1);
+      expect(host().most.get("bots.list")).toBe(1);
     } finally {
       vi.useRealTimers();
     }
