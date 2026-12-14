@@ -135,6 +135,8 @@ export class BotRestart {
   restartReason: { told: string; shown: string } | null = null;
   /** The restart waiting is only for plugins: when they changed back, it is not needed (1.x's `pendingRestartForPluginsOnly`). */
   restartForPluginsOnly = false;
+  /** A model/effort change can be applied in place, leaving just the plugin reload. */
+  private pluginsAfterSwitch = false;
   /** A head ended for such a restart: its session carries on. */
   restarting: AgentHead | null = null;
   /** The core is being swapped: no turn begins (hot-swap.ts). */
@@ -172,11 +174,14 @@ export class BotRestart {
 
   /**
    * This head starts again in the same session before its next message, for `reason` (`restart(_:)`). Asleep: the next wake has it.
-   * The first of the transitions (M7-S58): the eight restart flags change only in `request`, `consumed`, `dropPluginsOnly`, `release`,
-   * `switchedInPlace`, `ended` and in `reloadPlugins`' last line. `restartPending` and `restartForPluginsOnly` have five writers each
-   * (`Bot.restartFor`, `reloadPlugins`, `deliver`, `ensureHead`, `switchInPlace`); `restarting` two (`deliver`, `onExit`).
+   * The first of the transitions (M7-S58): the nine restart flags change only in `request`, `consumed`, `dropPluginsOnly`, `release`,
+   * `switchedInPlace`, `ended` and `requestPluginReload`. `restartPending` and `restartForPluginsOnly` have five writers each
+   * (`Bot.restartFor`, `reloadPlugins`, `deliver`, `ensureHead`, `switchInPlace`), and `restarting` has two (`deliver`, `onExit`).
+   * `request` and `requestPluginReload` can set `pluginsAfterSwitch`. `request`, `consumed`, `dropPluginsOnly`, `release` and
+   * `switchedInPlace` can clear it.
    */
   request(reason: { told: string; shown: string } | null, modelSettings = false, folder = false) {
+    this.pluginsAfterSwitch = !!this.head?.running && modelSettings && !folder && (this.restartForPluginsOnly || this.pluginsAfterSwitch);
     this.restartForPluginsOnly = false;
     if (!this.head?.running) { this.restartPending = false; this.restartNonModel = false; this.folderPending = false; return; }
     this.restartPending = true;
@@ -185,6 +190,9 @@ export class BotRestart {
     if (modelSettings) this.settingsGeneration += 1;
     else this.restartNonModel = true;
     if (reason) this.restartReason = reason;
+    // An effort change that required a restart may just have been undone. Give the running head
+    // one chance at the revised target. Delivery still checks the actual switch result.
+    if (modelSettings && this.settingsHold) this.checkSettingsHold(true);
   }
 
   /** `deliver` ends the head for the restart that waited: nothing waits any more, `old` is the head that ends for it. The reason it was for. */
@@ -192,6 +200,7 @@ export class BotRestart {
     this.restartPending = false;
     this.folderPending = false;
     this.restartNonModel = false;
+    this.pluginsAfterSwitch = false;
     this.restartForPluginsOnly = false;
     this.restarting = old;
     const reason = this.restartReason;
@@ -206,6 +215,7 @@ export class BotRestart {
   dropPluginsOnly() {
     this.restartPending = false;
     this.restartNonModel = false;
+    this.pluginsAfterSwitch = false;
     this.restartForPluginsOnly = false;
     this.restartReason = null;
   }
@@ -214,6 +224,7 @@ export class BotRestart {
   release() {
     this.restartPending = false;
     this.restartNonModel = false;
+    this.pluginsAfterSwitch = false;
     this.modelSettingsPending = false;
     this.folderPending = false;
     this.restartForPluginsOnly = false;
@@ -223,7 +234,15 @@ export class BotRestart {
   switchedInPlace(): string {
     this.modelSettingsPending = false;
     const shown = this.restartReason?.shown ?? "new settings";
-    if (!this.restartNonModel) { this.restartPending = false; this.restartReason = null; this.restartForPluginsOnly = false; }
+    if (this.pluginsAfterSwitch) {
+      this.pluginsAfterSwitch = false;
+      this.restartForPluginsOnly = true;
+      this.restartReason = PLUGINS_RESTART;
+      if (this.hasCurrentPlugins()) this.dropPluginsOnly();
+    } else if (!this.restartNonModel) {
+      this.restartPending = false;
+      this.restartReason = null;
+    }
     return shown;
   }
 
@@ -269,21 +288,29 @@ export class BotRestart {
     return !!stamp && JSON.stringify(stamp) === JSON.stringify(this.loadedPluginStamp);
   }
 
-  /**
-   * Plugins' Claude parts changed (1.x's `reloadPlugins`). Asleep: the next wake loads them. Awake: it
-   * restarts just before its next message, so the new skills and agents are there. Many changes make one
-   * restart, and changes that come back to what its session has make none. Its other head restarts too.
-   */
+  /** Each running head reloads before its next idle turn. Its own work keeps the process alive,
+   * but a plugin change alone never puts a user message on hold. */
   reloadPlugins() {
     if (this.options.primary) return;
+    for (const bot of this.members) bot.restarts.requestPluginReload();
+  }
+
+  private requestPluginReload() {
+    if (!this.head?.running) return;
     if (this.hasCurrentPlugins()) {
       if (this.restartForPluginsOnly) this.dropPluginsOnly();
       return;
     }
-    const waiting = this.restartPending;
-    for (const peer of this.peers) peer.restartFor(PLUGINS_RESTART);
-    this.request(PLUGINS_RESTART);
-    if (!waiting && this.restartPending) this.restartForPluginsOnly = true;
+    // A folder move, manual restart or other pending restart will load the plugins too.
+    if (this.restartNonModel) return;
+    this.restartPending = true;
+    this.restartNonModel = true;
+    if (this.modelSettingsPending) {
+      this.pluginsAfterSwitch = true;
+    } else {
+      this.restartForPluginsOnly = true;
+      this.restartReason = PLUGINS_RESTART;
+    }
   }
 
   /** `turn` (your message) waits for this head's own work to finish before its model/effort restart; a card says so. */
@@ -313,22 +340,24 @@ export class BotRestart {
   }
 
   /** Lets the held message go once this head's own work is done (or nothing waits any more). True: let go. */
-  releaseSettingsHold(): boolean {
+  releaseSettingsHold(settingsChanged = false): boolean {
     const hold = this.settingsHold;
     if (!hold) return true;
     const waiting = this.queue.some((turn) => turn.open && this.waitsForRestart(turn));
-    if (waiting && (this.modelSettingsPending || this.folderPending) && this.head?.running && this.restartWorkRunning) return false;
+    if (waiting && (this.modelSettingsPending || this.folderPending) && this.head?.running && this.restartWorkRunning) {
+      if (!settingsChanged || this.folderPending || !this.host.headRun.canSwitchInPlace(this.head)) return false;
+    }
     clearInterval(hold.timer);
     this.settingsHold = null;
     const card = this.owner.records.find((record) => record.id === hold.noticeId);
     if (card) this.owner.remove(card);
-    if (waiting) this.log("its own work finished: your queued message goes now");
+    if (waiting) this.log("settings hold released: your queued message goes now");
     return true;
   }
 
   /** Something that may have ended this head's own work happened: a held message may go now. */
-  checkSettingsHold() {
-    if (!this.settingsHold || !this.releaseSettingsHold()) return;
+  checkSettingsHold(settingsChanged = false) {
+    if (!this.settingsHold || !this.releaseSettingsHold(settingsChanged)) return;
     if (!this.turn && !this.tidying && !this.switching) this.next();
   }
 

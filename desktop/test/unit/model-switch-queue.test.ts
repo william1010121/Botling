@@ -278,3 +278,45 @@ it('sends the held message once when the last Antigravity report turn fails', as
   expect(texts(b).join('\n')).not.toContain('waiting for active work');
  } finally { await acp.terminate(); }
 });
+
+it('repeated plugin changes deliver once to a busy head and reload on the next idle turn',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningTask(b,'claude','poller');
+ b.reloadPlugins();
+ b.reloadPlugins();
+ b.send('check progress');
+ expect(b.queue).toHaveLength(0);
+ await until(()=>first.sent.length===2);
+ expect(first.sent[1]).toContain('check progress');
+ expect(first.stops).toBe(0);
+ expect(texts(b).join('\n')).not.toContain('waiting for active work');
+ expect(b.restartForPluginsOnly).toBe(true);
+ first.endTurn();await until(()=>!b.turn);
+ b.endBackground('poller','completed',null);
+ b.send('next idle turn');
+ await until(()=>fixture.heads[1]?.sent.length);
+ expect(first.stops).toBe(1);
+ expect(fixture.heads[1].sent).toHaveLength(1);
+ expect(fixture.heads[1].sent[0]).toContain('next idle turn');
+ expect(texts(b).filter(t=>t==='Restarted → loading new plugins')).toHaveLength(1);
+});
+
+it('a plugin reload cannot mask an explicit effort change or duplicate the held user line',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'in-head','general-purpose');
+ runningTask(b,'claude','poller');
+ b.configure({efforts:{claude:'low'}});
+ b.reloadPlugins();
+ const sent=b.send('use low effort');
+ b.reloadPlugins();
+ b.checkSettingsHold();
+ b.checkSettingsHold();
+ expect(b.queue.map(t=>t.id)).toEqual([sent.turnId]);
+ expect(b.snapshot().messages.filter(m=>m.queued)).toMatchObject([{text:'use low effort'}]);
+ expect(first.sent).toHaveLength(1);
+ const notices=texts(b).filter(t=>t.includes('waiting for active work'));
+ expect(notices).toHaveLength(1);
+ expect(notices[0]).toContain('on Low effort');
+});
