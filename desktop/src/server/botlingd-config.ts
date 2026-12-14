@@ -80,6 +80,20 @@ export function satellitesAtStart(start: { satellite: boolean; switchOn: boolean
   return start.reader.prepare("SELECT 1 FROM rows WHERE stream = ? AND deleted = 0 AND substr(key, 1, 7) = 'server:' LIMIT 1").get(start.ownStream) !== undefined;
 }
 
+/**
+ * A value loaded on first use and kept (one load at a time, callers share it). A load that fails is not kept: the next
+ * call loads again, so one failed dynamic `import()` does not refuse every later command for the daemon's whole life.
+ */
+export function lazyLoad<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    if (pending) return pending;
+    const loading = load();
+    pending = loading;
+    loading.catch(() => { if (pending === loading) pending = undefined; });
+    return loading;
+  };
+}
 /** Fallback poll interval (ms) for catching non-manifest plugin edits when plugins.updated does not fire. */
 export const PLUGIN_POLL_MS = 60_000;
 

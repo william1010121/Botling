@@ -226,7 +226,12 @@ user's own SSH. Rules **(design)**:
 - Backoff for new masters: full jitter on 2 s, 4 s, 8 s … capped at 5 min, **and** a hard budget of at most 3 new TCP
   connections per satellite in any 60 s window, whatever the backoff says.
 - No retry at all, until the user acts or the setup changes, after: a host-key mismatch, `Permission denied`, a missing
-  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row.
+  agent with `BatchMode`, or an unknown alias. These show as a state on the satellite row. Review R05 adds one more,
+  found before any connection: `ssh -G` prints `forkafterauthentication yes` (the user's config forks the master away
+  after login, so it would never stay ours and every try would only spend the budget).
+- The user's "retry" on the row (`SshSupervisor.retry()`) clears a stop state; while the loop runs it only cuts the
+  current backoff or budget wait short. The try after it takes the budget like any other, so pressing it can never pass
+  3 connections in 60 s. R03's transport refusals (`busy`: the old master still retiring) are retried, never a stop state.
 - Sleep and wake: the primary notices wake from a clock jump (a 5 s tick that sees > 30 s pass) and from the window's
   `powerMonitor` resume when a window is open. On wake it marks every master unverified and runs `-O check` on each
   (T3 `markTunnelsUnverified`); only a failed check starts the backoff. Wake never opens new connections for live masters.

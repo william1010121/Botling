@@ -14,7 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
-import { chooseServerName, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
+import { chooseServerName, lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
@@ -221,21 +221,18 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   const marks = new PhaseMarks(log, "startRuntime");
   // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one (or at start when the experimental
   // switch is on, R15: `welcome.servers` and the `server:` rows); every other command goes to the core.
-  let satellites: Promise<import("./satellites").SatelliteCommands> | undefined;
+  // A load that fails (the import, or the registry it opens) is tried again by the next command, not kept (review R04).
   let satellitesLoaded: import("./satellites").SatelliteCommands | null = null;
   let satellitesClosed = false;
-  const loadSatellites = () => {
-    satellites ??= import("./satellites").then(({ satelliteCommands }) => {
-      const own = satelliteCommands({
-        dataDir: paths.dataDir, store, reader: () => hub.reader(), log,
-        ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
-      });
-      satellitesLoaded = own;
-      if (satellitesClosed) own.close();
-      return own;
+  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => {
+    const own = satelliteCommands({
+      dataDir: paths.dataDir, store, reader: () => hub.reader(), log,
+      ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
     });
-    return satellites;
-  };
+    satellitesLoaded = own;
+    if (satellitesClosed) own.close();
+    return own;
+  }));
   const serverRun = (cmd: Command): Promise<unknown> | undefined => {
     if (!cmd.type.startsWith("satellites.")) return undefined;
     return loadSatellites().then((own) => own.run(cmd));
