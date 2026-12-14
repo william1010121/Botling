@@ -1,9 +1,9 @@
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
-import type { Submission, Ticket } from "./store";
+import type { Review, Submission, Ticket } from "./store";
 import { chromeIconPaths } from "../../../plugin-sdk/icons";
-import { STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
+import { REVIEW_STAGES, STATES, TEXT_LIMIT, TYPES, VIEW } from "./model";
 import { menus } from "./menu";
-import { reportFrame } from "./report-frame";
+import { reportFrame, type ReportMarks } from "./report-frame";
 import css from "./style.css";
 import tokens from "tickets-theme";
 
@@ -47,6 +47,9 @@ const paths = {
   flask: "M6.5 2.5h3M7 2.5v4L3.4 12.4a1 1 0 0 0 .9 1.6h7.4a1 1 0 0 0 .9-1.6L9 6.5v-4M4.8 10h6.4",
   expand: "M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3",
   collapse: "M6 3v3H3M13 6h-3V3M10 13v-3h3M3 10h3v3",
+  bubble: "M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2v-2H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
+  history: "M2.8 8a5.2 5.2 0 1 0 1.5-3.7M2.6 2.8v2.6h2.6M8 5.3V8l1.9 1.2",
+  arrowRight: "M3 8h9.5M9 4.5L12.5 8 9 11.5",
 };
 
 function svgIcon(name: keyof typeof paths, size = 15) {
@@ -84,16 +87,18 @@ const divider = () => el("div", "hr");
 const heading = (text: string) => el("h2", "", text);
 const ident = (ticket: Ticket) => el("span", "id", ticket.id);
 
-function updated(ticket: Ticket, prefix = "") {
+function stamp(iso: string, prefix = "") {
   const time = el("time");
-  const date = new Date(ticket.updatedAt);
+  const date = new Date(iso);
   if (Number.isFinite(date.getTime())) {
-    time.dateTime = ticket.updatedAt;
+    time.dateTime = iso;
     time.title = date.toLocaleString();
     time.textContent = prefix + date.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
   return time;
 }
+
+const updated = (ticket: Ticket, prefix = "") => stamp(ticket.updatedAt, prefix);
 
 function stateLabel(state: Ticket["state"], queued = false, lane = false) {
   const node = el("span", queued ? "state queued" : "state");
@@ -207,8 +212,62 @@ function delivery(ticket: Ticket) {
   }
 }
 
+const STAGE_NAMES = ["已送出", "主 bot 收到", "回答／套用中", "完成"] as const;
+
+/** The user's latest reply while the coordinator has not started on it (no progress step written after it). */
+function waitingReply(ticket: Ticket) {
+  const review = ticket.reviews?.at(-1), last = ticket.steps.at(-1);
+  return review && (review.stage === "sent" || review.stage === "received") && !(last && last.at > review.at) ? review : undefined;
+}
+
+function replyDelivery(review: Review) {
+  if (review.stage !== "sent") return "";
+  switch (review.delivery) {
+    case "sending": return "等待主 bot 接收";
+    case "uncertain": return "傳送結果未確認，請查閱主 bot 的會話";
+    case "pending":
+    case "failed": return "主 bot 尚未收到回覆";
+    case "sent": return "";
+  }
+}
+
+/** The report sections the latest answered reply added or changed; earlier answers keep theirs in 審視紀錄. */
+function reportMarks(ticket: Ticket): ReportMarks | undefined {
+  const review = ticket.reviews?.at(-1);
+  return review?.stage === "done" && (review.added.length || review.changed.length)
+    ? { added: review.added, changed: review.changed } : undefined;
+}
+
+function sectionTitles(html: string | null | undefined) {
+  const titles = new Map<string, string>();
+  if (!html) return titles;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const section of doc.querySelectorAll("[id]")) {
+    const title = section.querySelector("h1, h2, h3, h4, summary")?.textContent?.replace(/\s+/g, " ").trim();
+    if (title && !titles.has(section.id)) titles.set(section.id, title);
+  }
+  return titles;
+}
+
+function reviewItems(ticket: Ticket) {
+  const reviews = ticket.reviews ?? [];
+  return [heading("審視紀錄 · " + ticket.id), ...reviews.map((review, index) => {
+    const item = el("div", "review-entry");
+    const line = el("span", "line");
+    line.append(el("span", "id", "#" + (index + 1)), el("span", "", STAGE_NAMES[REVIEW_STAGES.indexOf(review.stage)]), stamp(review.at));
+    item.append(line, el("span", "words", review.text));
+    if (review.answer) {
+      const answer = el("span", "words answer");
+      const label = el("b", "", "答 ");
+      answer.append(label, review.answer);
+      item.append(answer);
+    }
+    return item;
+  }).reverse()];
+}
+
 function progressText(ticket: TicketRow) {
-  return delivery(ticket) || ticket.steps.at(-1)?.note || (ticket.queued ? "已分派，等待 worker 空出名額"
+  return delivery(ticket) || (waitingReply(ticket) ? "等待主 bot 處理你的回覆" : "") || ticket.steps.at(-1)?.note || (ticket.queued ? "已分派，等待 worker 空出名額"
     : ticket.judgement ? (ticket.state === "已解" ? "已套用審視回覆" : "等待主 bot 處理審視回覆")
     : ticket.state === "已解" ? "工單已解決" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派");
 }
@@ -265,7 +324,10 @@ export function activate(ccb: Ccb) {
     let tickets: TicketRow[] = [], selected: string | null = null, topic: string | null = null;
     let narrow = innerWidth <= 840, focus = false, listing = true, collapsed = false, reading = false, showSolved = false;
     let loaded = false, busy = false, disposed = false, refreshing = false, refreshAgain = false;
-    let reportTicket: string | null = null, reportSource: string | null | undefined;
+    let reportTicket: string | null = null, reportSource: string | null | undefined, reportMarked = "";
+    let titles = { source: null as string | null | undefined, map: new Map<string, string>() };
+    // Answered replies the user folded to their first line, for this mount only.
+    const foldedReplies = new Set<string>();
     const drafts = new Map<string | null, Draft>();
     const folds = new Set<string>();
     const current = () => tickets.find(ticket => ticket.id === selected);
@@ -294,10 +356,10 @@ export function activate(ccb: Ccb) {
     empty.append(loading);
     const messages = el("div"), user = el("div", "row user"), question = el("div", "bubble user-bubble");
     const boardBox = el("section", "board"), note = el("div", "bot-column"), progress = el("div", "note-by");
-    const report = el("div"), related = el("div", "rel");
+    const report = el("div"), related = el("div", "rel"), reply = el("div", "reply");
     messages.id = "messages";
     user.append(question);
-    note.append(progress, report);
+    note.append(progress, reply, report);
     boardBox.append(note);
     messages.append(user, boardBox, related);
 
@@ -381,8 +443,8 @@ export function activate(ccb: Ccb) {
 
     function drawComposer() {
       const data = draft();
-      const mode = data.judgement ? "審視回覆" : "子工單";
-      input.placeholder = !selected ? "寫下研究問題…" : data.judgement ? "寫下你對 " + selected + " 的判斷…" : "針對 " + selected + " 提出追問…";
+      const mode = data.judgement ? "回覆" : "子工單";
+      input.placeholder = !selected ? "寫下研究問題…" : data.judgement ? "寫下你對 " + selected + " 的問題或判斷…" : "針對 " + selected + " 另開子工單追問…";
       function change(values: Partial<Draft>) {
         if (busy) return;
         drafts.set(selected, { ...draft(), ...values });
@@ -392,12 +454,12 @@ export function activate(ccb: Ccb) {
       tools.replaceChildren();
       if (selected) {
         const parent = el("span", "target", selected);
-        parent.title = "接續的母工單";
+        parent.title = data.judgement ? "回覆的工單" : "接續的母工單";
         parent.prepend(svgIcon("turnDownRight"));
         const choice = picker("mode", "接續方式", mode, () => [
           heading("接續 " + selected),
           option("子工單 · 另開追問", !data.judgement, () => change({ judgement: false })),
-          option("審視回覆 · 回應母工單", data.judgement, () => change({ judgement: true })),
+          option("回覆 · 問題或判斷，答在 " + selected, data.judgement, () => change({ judgement: true })),
         ]);
         tools.append(parent, choice);
       }
@@ -545,6 +607,7 @@ export function activate(ccb: Ccb) {
         if (reportTicket !== ticket.id) {
           reportTicket = ticket.id;
           reportSource = undefined;
+          reportMarked = "";
           report.className = "frame";
           report.replaceChildren(el("p", "no-report", "正在載入報告…"));
         }
@@ -555,6 +618,7 @@ export function activate(ccb: Ccb) {
         report.className = "no-report";
         report.replaceChildren(svgIcon("doc"), message);
       }
+      drawReply(ticket);
       const children = tickets.filter(row => row.parentId === ticket.id);
       const lastChild = children.at(-1);
       related.hidden = reading || !lastChild;
@@ -567,6 +631,79 @@ export function activate(ccb: Ccb) {
         link.title = "你 · " + (lastChild.judgement ? "審視回覆" : "子工單") + " · " + lastChild.text;
         link.append(ident(lastChild), el("span", "clip", lastChild.text));
         related.append(menu.attach(more, "replies", "查看所有審視回覆與子工單", () => followUps(ticket, children, open)), gap(), link);
+      }
+    }
+
+    /** 「你的回覆」: the latest reply on this ticket walks its stages above the report, then shows the answer. */
+    function drawReply(ticket: TicketRow) {
+      const reviews = ticket.reviews ?? [], review = reviews.at(-1);
+      const working = review?.stage === "working";
+      report.classList.toggle("dim", working && !!ticket.reportPath);
+      reply.hidden = reading || !review;
+      reply.replaceChildren();
+      if (!review || reading) return;
+      const done = review.stage === "done", folded = done && foldedReplies.has(review.requestId);
+      const strip = el("div", done ? "strip done" : "strip live"), top = el("div", "top"), you = el("span", "you"), who = el("b");
+      who.append(svgIcon("bubble", 13), "你");
+      const words = el("span", "clip", review.text);
+      words.title = review.text;
+      you.append(who, words);
+      top.append(you);
+      if (!done) top.append(stamp(review.at));
+      const count = button("", null, "hist");
+      count.append(svgIcon("history", 14), String(reviews.length), svgIcon("chevronDown", 11));
+      top.append(menu.attach(count, "reviews", "審視紀錄 · " + reviews.length + " 則回覆", () => reviewItems(ticket)));
+      if (done) {
+        top.append(icon(folded ? "chevronRight" : "chevronDown", folded ? "展開回答" : "收合回答", () => {
+          if (!foldedReplies.delete(review.requestId)) foldedReplies.add(review.requestId);
+          draw();
+        }));
+      }
+      strip.append(top);
+      if (!done) {
+        const at = REVIEW_STAGES.indexOf(review.stage), line = el("div", "flowline");
+        line.setAttribute("aria-label", "回覆進度：" + STAGE_NAMES[at]);
+        STAGE_NAMES.forEach((name, index) => {
+          if (index) line.append(el("i", "ln"));
+          line.append(el("span", index < at ? "dot done" : index === at ? "dot now" : "dot"), el("span", index === at ? "on" : "", name));
+        });
+        const problem = replyDelivery(review);
+        if (problem) {
+          line.append(el("span", "reply-note", " · " + problem));
+          if (review.delivery === "failed" || review.delivery === "pending") {
+            line.append(icon("refresh", "重新傳送回覆", () => void retry(ticket.id, review.requestId)));
+          }
+        }
+        strip.append(line);
+      } else if (!folded) {
+        const answer = el("div", "ans"), label = el("span", "lbl"), links = el("div", "links");
+        label.append(svgIcon("check", 12), "答");
+        answer.append(label, review.answer ?? "");
+        if (titles.source !== reportSource) titles = { source: reportSource, map: sectionTitles(reportSource) };
+        const chip = (iconName: keyof typeof paths, text: string, title: string, id: string) => {
+          const node = el("span", "chip", text);
+          node.prepend(svgIcon(iconName, 11));
+          node.title = title;
+          node.dataset.section = id;
+          return node;
+        };
+        for (const id of review.added) links.append(chip("plus", "新段落 · " + (titles.map.get(id) ?? id), "報告中已標出這個新段落", id));
+        for (const id of review.changed) links.append(chip("pencil", "已更新 · " + (titles.map.get(id) ?? id), "報告中已標出這個改過的段落", id));
+        if (review.to && review.to !== review.from) {
+          const change = el("span", "chip state-change");
+          change.title = ticket.id + " 狀態變化";
+          change.append(stateLabel(review.from), svgIcon("arrowRight", 11), stateLabel(review.to));
+          links.append(change);
+        }
+        if (links.childElementCount) answer.append(links);
+        strip.append(answer);
+      }
+      reply.append(strip);
+      if (working && ticket.reportPath) {
+        const update = el("div", "upd");
+        update.append(svgIcon("refresh", 12), "報告更新中", el("span", "bar2"));
+        update.lastElementChild!.append(el("i"));
+        reply.append(update);
       }
     }
 
@@ -652,9 +789,15 @@ export function activate(ccb: Ccb) {
         try {
           const html = await call("report", { id: ticket.id }) as string | null;
           if (disposed || reportTicket !== ticket.id) return;
-          if (html !== reportSource) {
-            report.replaceChildren(html ? reportFrame(html) : el("p", "no-report", "找不到已附上的報告。"));
+          // Read the marks after the await: a poll may have brought a newer answer for this ticket meanwhile.
+          const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks ?? null);
+          if (html !== reportSource || marked !== reportMarked) {
+            report.replaceChildren(html ? reportFrame(html, marks) : el("p", "no-report", "找不到已附上的報告。"));
+            const titled = !!marks && html !== reportSource;
             reportSource = html;
+            reportMarked = marked;
+            // The answer's chips name the marked sections by their titles in this report.
+            if (titled) draw();
           }
         } catch {
           if (!disposed && reportTicket === ticket.id && !report.querySelector("iframe")) {
@@ -701,15 +844,19 @@ export function activate(ccb: Ccb) {
       }, "無法儲存主題。");
     }
 
-    function retry(id: string) {
+    function retry(id: string, requestId?: string) {
       const row = current();
-      if (!row || row.id !== id || row.delivery === "uncertain" || row.delivery === "sent") return;
+      const target = requestId === undefined ? row : row?.reviews?.find(review => review.requestId === requestId);
+      if (!row || row.id !== id || !target || target.delivery === "uncertain" || target.delivery === "sent") return;
       return mutate(async () => {
-        const ticket = await call("retry", { id }) as Ticket;
+        const ticket = await call("retry", requestId === undefined ? { id } : { id, requestId }) as Ticket;
         if (disposed) return;
-        tickets = tickets.map(row => row.id === id ? { ...row, delivery: ticket.delivery } : row);
+        tickets = tickets.map(row => row.id !== id ? row
+          : requestId === undefined ? { ...row, delivery: ticket.delivery } : { ...row, reviews: ticket.reviews });
         draw();
-        status.textContent = id + " " + (delivery(ticket) || "已送出");
+        const sent = requestId === undefined ? ticket : ticket.reviews?.find(review => review.requestId === requestId);
+        if (requestId === undefined) status.textContent = id + " " + (delivery(ticket) || "已送出");
+        else status.textContent = sent ? id + " 的回覆" + (replyDelivery(sent) ? "：" + replyDelivery(sent) : "已送出") : "";
       }, "無法重新傳送。");
     }
 
@@ -717,21 +864,27 @@ export function activate(ccb: Ccb) {
       if (!input.value.trim() || (selected && !current())) return;
       return mutate(async () => {
         const parentId = selected, data = draft(), text = input.value.trim();
-        const request = data.request;
-        if (!request || request.text !== text || request.type !== data.type || request.judgement !== data.judgement) {
+        const prior = data.request;
+        if (!prior || prior.text !== text || prior.type !== data.type || prior.judgement !== data.judgement) {
           data.request = { text, type: data.type, parentId, judgement: data.judgement, requestId: crypto.randomUUID() };
         }
         drafts.set(parentId, data);
-        const ticket = await call("submit", { submission: data.request }) as Ticket;
+        const request = data.request!;
+        // A reply is answered on its own ticket: no child ticket, and the page stays where the user wrote it.
+        const answering = parentId !== null && request.judgement;
+        const ticket = await (answering
+          ? call("reply", { reply: { requestId: request.requestId, text: request.text, parentId } })
+          : call("submit", { submission: request })) as Ticket;
         if (disposed) return;
         drafts.delete(parentId);
-        if (!tickets.some(row => row.id === ticket.id)) tickets.push(ticket);
+        if (answering) tickets = tickets.map(row => row.id === ticket.id ? { ...ticket, queued: row.queued } : row);
+        else if (!tickets.some(row => row.id === ticket.id)) tickets.push(ticket);
         if (selected === parentId) {
           input.value = "";
-          if (!parentId || ticket.delivery !== "sent") choose(ticket.id);
-          else folds.delete(parentId);
+          if (!parentId) choose(ticket.id);
+          else if (!answering) folds.delete(parentId);
           reveal();
-          status.textContent = ticket.id + (ticket.delivery === "sent" ? " 已送出" : " 已儲存，" + delivery(ticket));
+          status.textContent = answering ? "" : ticket.id + (ticket.delivery === "sent" ? " 已送出" : " 已儲存，" + delivery(ticket));
         }
         draw();
       });

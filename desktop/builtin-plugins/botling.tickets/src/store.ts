@@ -5,7 +5,7 @@ import {
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
-import { STATES, TEXT_LIMIT, TYPES, topicFor } from "./model";
+import { ANSWER_LIMIT, REPLY_LIMIT, REVIEW_STAGES, SECTION_LIMIT, STATES, TEXT_LIMIT, TYPES, topicFor } from "./model";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 const textSchema = z.string().trim().min(1).max(TEXT_LIMIT)
@@ -20,6 +20,28 @@ const assignment = z.strictObject({
   worker: z.string().trim().min(1).max(100),
   taskId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
 });
+const deliverySchema = z.enum(["pending", "sending", "sent", "failed", "uncertain"]);
+/** A report section the worker gave a stable `id` (the web page marks it in the sandboxed frame by this id). */
+export const sectionId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
+const sections = z.array(sectionId).max(SECTION_LIMIT);
+const answerSchema = z.string().trim().min(1).max(ANSWER_LIMIT)
+  .refine(text => !/[\u0000-\u0009\u000b-\u001f\u007f]/.test(text));
+/** One reply the user wrote on a ticket (a question or a judgement), answered in place on that ticket. */
+const reviewSchema = z.strictObject({
+  requestId: z.uuid(),
+  text: textSchema,
+  at: stamp,
+  delivery: deliverySchema,
+  deliveryVersion: z.literal(1).optional(),
+  stage: z.enum(REVIEW_STAGES),
+  /** The ticket's state when the user replied, and when the coordinator marked the reply done. */
+  from: z.enum(STATES),
+  to: z.enum(STATES).nullable(),
+  answer: answerSchema.nullable(),
+  added: sections,
+  changed: sections,
+  updatedAt: stamp,
+});
 const stepSchema = z.strictObject({
   step: z.string().regex(/^[1-9]\d{0,3}\/[1-9]\d{0,3}$/).refine(step => {
     const [current, total] = step.split("/").map(Number);
@@ -28,6 +50,8 @@ const stepSchema = z.strictObject({
   note: z.string().trim().min(1).max(400),
   at: stamp,
 });
+
+export const replySchema = z.strictObject({ requestId: z.uuid(), text: textSchema, parentId: idSchema });
 
 export const submissionSchema = z.strictObject({
   requestId: z.uuid(),
@@ -45,8 +69,10 @@ const ticketSchema = z.strictObject({
   steps: z.array(stepSchema).max(40),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
-  delivery: z.enum(["pending", "sending", "sent", "failed", "uncertain"]),
+  delivery: deliverySchema,
   deliveryVersion: z.literal(1).optional(),
+  /** Absent on tickets written before in-place replies; never added to them until the user replies. */
+  reviews: z.array(reviewSchema).max(REPLY_LIMIT).optional(),
   createdAt: stamp,
   updatedAt: stamp,
 }).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`);
@@ -56,17 +82,24 @@ const documentSchema = z.strictObject({
   topics: z.array(z.strictObject({ name: topicName, keywords: z.array(z.string().trim().min(1).max(100)).max(50) })).max(100).optional(),
 }).refine(({ tickets }) => {
   const ids = new Set<string>();
+  // The core keys its delivery receipts by request id, so tickets and replies share one namespace.
   const requests = new Set<string>();
   for (const ticket of tickets) {
-    if (ids.has(ticket.id) || requests.has(ticket.requestId) || (ticket.parentId !== null && !ids.has(ticket.parentId))) return false;
+    if (ids.has(ticket.id) || (ticket.parentId !== null && !ids.has(ticket.parentId))) return false;
     ids.add(ticket.id);
-    requests.add(ticket.requestId);
+    for (const requestId of [ticket.requestId, ...(ticket.reviews ?? []).map(review => review.requestId)]) {
+      if (requests.has(requestId)) return false;
+      requests.add(requestId);
+    }
   }
   return true;
 });
 
 export type Ticket = z.infer<typeof ticketSchema>;
 export type Submission = z.infer<typeof submissionSchema>;
+export type Reply = z.infer<typeof replySchema>;
+export type Review = z.infer<typeof reviewSchema>;
+export type ReviewStage = Review["stage"];
 type TicketBook = z.infer<typeof documentSchema>;
 const empty = (): TicketBook => ({ version: 1, tickets: [] });
 const now = () => new Date().toISOString();
@@ -171,6 +204,7 @@ export function createTicket(folder: string, input: Submission) {
   return change(folder, (book, root) => {
     const prior = book.tickets.find(row => row.requestId === data.requestId);
     if (prior) return prior;
+    if (replyOwner(book, data.requestId)) throw new Error("Request id already used by a reply.");
     const parent = data.parentId ? findTicket(book, data.parentId) : null;
     const number = Math.max(0, ...book.tickets.map(row => Number(row.id.slice(2)))) + 1;
     const id = idSchema.parse(`T-${String(number).padStart(2, "0")}`);
@@ -185,23 +219,93 @@ export function createTicket(folder: string, input: Submission) {
   });
 }
 
-export function claimDelivery(folder: string, id: string, retry: boolean) {
+function replyOwner(book: TicketBook, requestId: string) {
+  return book.tickets.find(row => row.reviews?.some(review => review.requestId === requestId));
+}
+
+/** The ticket, or one of its replies when `requestId` names a reply: both carry their own delivery. */
+function deliveryTarget(book: TicketBook, id: string, requestId?: string) {
+  const ticket = findTicket(book, id);
+  if (requestId === undefined) return { ticket, target: ticket as { delivery: Ticket["delivery"]; deliveryVersion?: 1 } };
+  const review = ticket.reviews?.find(row => row.requestId === requestId);
+  if (!review) throw new Error("Unknown reply.");
+  return { ticket, target: review };
+}
+
+export function claimDelivery(folder: string, id: string, retry: boolean, requestId?: string) {
   return change(folder, book => {
-    const ticket = findTicket(book, id);
+    const { ticket, target } = deliveryTarget(book, id, requestId);
     // A pre-receipt build may already have dispatched these. There is no safe automatic replay.
-    if (ticket.delivery === "sending" && !ticket.deliveryVersion) ticket.delivery = "uncertain";
-    if (ticket.delivery === "sending") return { ticket, claimed: true };
-    if (ticket.delivery !== "pending" && !(retry && ticket.delivery === "failed")) return { ticket, claimed: false };
-    ticket.delivery = "sending";
-    ticket.deliveryVersion = 1;
+    if (target.delivery === "sending" && !target.deliveryVersion) target.delivery = "uncertain";
+    if (target.delivery === "sending") return { ticket, claimed: true };
+    if (target.delivery !== "pending" && !(retry && target.delivery === "failed")) return { ticket, claimed: false };
+    target.delivery = "sending";
+    target.deliveryVersion = 1;
     return { ticket, claimed: true };
   });
 }
 
-export function finishDelivery(folder: string, id: string, delivery: "sent" | "failed" | "uncertain") {
+export function finishDelivery(folder: string, id: string, delivery: "sent" | "failed" | "uncertain", requestId?: string) {
+  return change(folder, book => {
+    const { ticket, target } = deliveryTarget(book, id, requestId);
+    if (target.delivery === "sending") target.delivery = delivery;
+    return ticket;
+  });
+}
+
+/** Adds the user's reply to its ticket (no child ticket). A replayed request id returns the same ticket unchanged. */
+export function createReply(folder: string, input: Reply) {
+  const data = replySchema.parse(input);
+  return change(folder, book => {
+    const owner = replyOwner(book, data.requestId);
+    if (owner) {
+      if (owner.id !== data.parentId) throw new Error("Request id already used by another ticket's reply.");
+      return owner;
+    }
+    if (book.tickets.some(row => row.requestId === data.requestId)) throw new Error("Request id already used by a ticket.");
+    const ticket = findTicket(book, data.parentId);
+    const reviews = ticket.reviews ?? [];
+    if (reviews.length >= REPLY_LIMIT) throw new Error(`${ticket.id} 已有 ${REPLY_LIMIT} 則回覆，請改開子工單。`);
+    const at = now();
+    ticket.reviews = [...reviews, {
+      requestId: data.requestId, text: data.text, at, delivery: "pending", stage: "sent", from: ticket.state, to: null,
+      answer: null, added: [], changed: [], updatedAt: at,
+    }];
+    ticket.updatedAt = at;
+    return ticket;
+  });
+}
+
+export type ReviewUpdate = { reply?: number; answer?: string; added?: readonly string[]; changed?: readonly string[] };
+
+/**
+ * The coordinator's progress on a reply: `received`, `working`, then `done` with the short answer and the report
+ * sections it added or changed. Targets reply number `reply` (1-based), or else the oldest reply not yet done.
+ */
+export function updateReview(folder: string, id: string, stage: string, update: ReviewUpdate = {}) {
+  const next = z.enum(REVIEW_STAGES).parse(stage);
+  const done = next === "done";
+  if (!done && (update.answer !== undefined || update.added?.length || update.changed?.length)) {
+    throw new Error("--answer, --added and --changed go with done.");
+  }
+  if (done && !update.answer?.trim()) throw new Error("done needs --answer: two or three sentences that answer the reply.");
+  const answer = done ? answerSchema.parse(update.answer) : null;
+  const added = [...new Set(sections.parse(update.added ?? []))];
+  const changed = [...new Set(sections.parse(update.changed ?? []))].filter(section => !added.includes(section));
+  if (added.length + changed.length > SECTION_LIMIT) throw new Error(`At most ${SECTION_LIMIT} sections per reply.`);
+  const number = update.reply === undefined ? undefined : z.number().int().min(1).max(REPLY_LIMIT).parse(update.reply);
   return change(folder, book => {
     const ticket = findTicket(book, id);
-    if (ticket.delivery === "sending") ticket.delivery = delivery;
+    const reviews = ticket.reviews ?? [];
+    const review = number === undefined ? reviews.find(row => row.stage !== "done") : reviews[number - 1];
+    if (!review) throw new Error(number === undefined ? `${ticket.id} has no open reply.` : `${ticket.id} has no reply ${number}.`);
+    if (REVIEW_STAGES.indexOf(next) < REVIEW_STAGES.indexOf(review.stage)) {
+      throw new Error(`Reply ${reviews.indexOf(review) + 1} on ${ticket.id} is already ${review.stage}.`);
+    }
+    const at = now();
+    review.stage = next;
+    if (done) Object.assign(review, { answer, added, changed, to: ticket.state });
+    review.updatedAt = ticket.updatedAt = at;
     return ticket;
   });
 }

@@ -113,6 +113,43 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .steps .clip { line-height: 1.5; }
 .no-report { overflow: auto; font-size: 14px; color: var(--muted); padding: 8px 0 12px; display: flex; align-items: center; gap: 6px; }
 
+/* 「你的回覆」 strip above the report (design: .bot/artifacts/ticket-flow/b.html) */
+.reply { flex: none; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; min-width: 0; }
+.strip { border: 1px solid var(--border); border-radius: 12px; background: var(--bubble); padding: 7px 11px 8px; font-size: 13px; min-width: 0; }
+.strip.live { border-color: var(--accent-line); background: var(--accent-bg); }
+.strip .top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.strip .you { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; color: var(--soft-text); }
+.strip .you b { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--muted); flex: none; font-size: 12px; }
+.strip .top time { font-size: 11.5px; color: var(--faint); }
+.strip .top .icon { width: 24px; height: 24px; }
+.hist { gap: 3px; font-size: 12px; color: var(--muted); white-space: nowrap; padding: 2px 5px; font-variant-numeric: tabular-nums; }
+.flowline { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); flex-wrap: wrap; margin-top: 6px; }
+.flowline span { white-space: nowrap; }
+.flowline .on { color: var(--text); font-weight: 600; }
+.flowline .icon { width: 22px; height: 22px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--strong-line); flex: none; }
+.dot.done { background: var(--green); }
+.dot.now { background: var(--purple); box-shadow: 0 0 0 3px color-mix(in srgb,var(--purple) 25%,transparent); }
+.ln { width: 12px; height: 1px; background: var(--strong-line); flex: none; }
+.reply-note { color: var(--orange-text); }
+.ans { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ans .lbl { font-size: 12px; font-weight: 600; color: var(--green); display: inline-flex; align-items: center; gap: 3px; margin-right: 5px; white-space: nowrap; }
+.links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; white-space: normal; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--link); background: var(--accent-bg); border-radius: 7px; padding: 1px 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.strip.done .chip { background: var(--info-bg); }
+.chip.state-change { color: var(--muted); background: var(--waiting-bg); }
+.chip .state { font-size: 12px; }
+.upd { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--purple); }
+.upd .bar2 { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.upd .bar2 i { display: block; width: 45%; height: 100%; background: var(--purple); border-radius: 2px; }
+.frame.dim iframe { opacity: .55; }
+#pop .review-entry { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; max-width: 400px; border-radius: 8px; }
+#pop .review-entry + .review-entry { border-top: 1px solid var(--border); border-radius: 0; }
+#pop .review-entry .line { font-size: 12px; color: var(--muted); gap: 8px; }
+#pop .review-entry .words { overflow-wrap: anywhere; white-space: pre-wrap; }
+#pop .review-entry .answer { color: var(--soft-text); }
+#pop .review-entry .answer b { color: var(--green); font-weight: 600; }
+
 .rel { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 6px; }
 .related { font-size: 12px; color: var(--muted); gap: 6px; padding: 2px 6px; white-space: nowrap; }
 .last-reply { font-size: 13px; gap: 6px; min-width: 0; max-width: 80%; padding: 5px 10px; border-radius: 10px; background: var(--user-bubble); }

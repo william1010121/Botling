@@ -12,7 +12,9 @@ import { projectProfile } from "../../src/core/store/workspace";
 import { panelReportNavigation } from "../../src/main/card-page";
 import { CardPages } from "../../src/main/card-pages";
 import { RESEARCH_TICKETS_VIEW } from "../../src/contract/research-tickets";
-import { attachReport, claimDelivery, createTicket, listTickets, readReport, setTopic } from "../../builtin-plugins/botling.tickets/src/store";
+import {
+  attachReport, claimDelivery, createReply, createTicket, listTickets, readReport, setTopic,
+} from "../../builtin-plugins/botling.tickets/src/store";
 
 const PLUGIN = "botling.tickets";
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
@@ -70,10 +72,19 @@ it("wakes the project coordinator from the shipped tab, hands off to Codex, and 
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: submission.text }));
 
   await exec(process.execPath, [cli, "--project", folder, "state", "T-01", "待審視"]);
-  const review = { ...ticket("走 A"), parentId: "T-01", judgement: true };
-  await expect(call("submit", { submission: review })).resolves.toMatchObject({ id: "T-02", parentId: "T-01" });
+  // A reply is answered on T-01 itself: no child ticket, its own delivery, the same request deduplicated.
+  const review = { requestId: randomUUID(), text: "走 A", parentId: "T-01" };
+  const [replied, replayed] = await Promise.all([call("reply", { reply: review }), call("reply", { reply: review })]);
+  expect(replied).toMatchObject({ id: "T-01", reviews: [{ text: "走 A", stage: "sent", from: "待審視" }] });
+  expect(replayed.reviews).toHaveLength(1);
+  await expect(call("reply", { reply: { ...review, requestId: randomUUID(), parentId: "T-09" } })).rejects.toThrow(/Unknown ticket/);
+  await expect(call("reply", { reply: { ...review, requestId: submission.requestId } })).rejects.toThrow(/already used/);
   writeFileSync(gate, "");
-  await until(() => logged().some(line => line.kind === "turn" && line.text.includes("審視 T-01") && line.text.split("\n\n").includes("走 A")));
+  await until(() => logged().some(line => line.kind === "turn" && line.text.includes("〔研究工單 回覆 T-01 #1〕")
+    && line.text.split("\n\n").includes("走 A")));
+  expect(logged().filter(line => line.kind === "turn" && line.text.includes("回覆 T-01 #1"))).toHaveLength(1);
+  await until(async () => (await call("list"))[0]?.reviews?.[0]?.delivery === "sent");
+  expect((await call("list")).map((row: { id: string }) => row.id)).toEqual(["T-01"]);
   expect((await app.chat(PROJECT)).messages).not.toContainEqual(expect.objectContaining({ role: "user", text: review.text }));
   writeFileSync(judgeGate, "");
 }, 25_000);
@@ -103,6 +114,74 @@ it("serializes independent CLI writers and reloads state, progress, and a report
   await expect(command("step", "../T-01", "1/3", "Invalid path")).rejects.toThrow();
   await expect(command("step", a.id, "4/3", "Invalid step")).rejects.toThrow();
   expect(listTickets(folder)).toEqual(persisted);
+});
+
+it("walks a reply through the CLI to an answer with its report sections, and refuses out-of-order or oversized input", async () => {
+  const folder = tempDir("ticket-review-cli");
+  const created = await createTicket(folder, ticket());
+  const command = (...args: string[]) => exec(process.execPath, [cli, "--project", folder, ...args]);
+  await expect(command("review", created.id, "received")).rejects.toThrow(/no open reply/);
+  // The largest legal reply and answer: CJK text at the character limits, kept intact through the store.
+  const words = "問".repeat(4000);
+  const reply = { requestId: randomUUID(), text: words, parentId: created.id };
+  await createReply(folder, reply);
+  await expect(createReply(folder, reply)).resolves.toMatchObject({ reviews: [{ text: words }] });
+  await expect(createReply(folder, { ...reply, text: "問".repeat(4001), requestId: randomUUID() })).rejects.toThrow();
+  await expect(createReply(folder, { ...reply, requestId: created.requestId })).rejects.toThrow(/already used/);
+  await expect(createTicket(folder, { ...ticket(), requestId: reply.requestId })).rejects.toThrow(/already used/);
+
+  await command("review", created.id, "working");
+  await expect(command("review", created.id, "received")).rejects.toThrow(/already working/);
+  await expect(command("review", created.id, "working", "--answer", "early")).rejects.toThrow(/go with done/);
+  await expect(command("step", created.id, "1/2", "note", "--answer", "x")).rejects.toThrow(/go with review/);
+  await expect(command("review", created.id, "done")).rejects.toThrow(/needs --answer/);
+  await expect(command("review", created.id, "done", "--answer", "答".repeat(601))).rejects.toThrow();
+  await expect(command("review", created.id, "done", "--answer", "ok", "--added", "s1\"]{}")).rejects.toThrow();
+  const many = Array.from({ length: 21 }, (_, i) => "s" + i).join(",");
+  await expect(command("review", created.id, "done", "--answer", "ok", "--changed", many)).rejects.toThrow();
+  await expect(command("review", created.id, "done", "--answer", "ok", "--reply", "0")).rejects.toThrow(/reply number/);
+  await expect(command("review", created.id, "done", "--answer", "ok", "--reply", "2")).rejects.toThrow(/no reply 2/);
+  await expect(command("review", created.id, "finished", "--answer", "ok")).rejects.toThrow();
+  expect(listTickets(folder)[0]?.reviews?.[0]).toMatchObject({ stage: "working", answer: null, added: [], changed: [] });
+
+  await command("state", created.id, "待審視");
+  const answer = "答".repeat(600);
+  await command("review", created.id, "done", "--answer", answer, "--added", "s4", "--changed", "s1,s2", "--changed", "s2", "--changed", "s4");
+  const [persisted] = listTickets(folder);
+  expect(persisted?.reviews).toEqual([expect.objectContaining({
+    text: words, stage: "done", answer, from: "規劃中", to: "待審視", added: ["s4"], changed: ["s1", "s2"],
+  })]);
+  await expect(command("review", created.id, "working")).rejects.toThrow(/no open reply/);
+  // A done reply can be corrected by number; it never goes back to an earlier stage.
+  await command("review", created.id, "done", "--reply", "1", "--answer", "更正");
+  await expect(command("review", created.id, "received", "--reply", "1")).rejects.toThrow(/already done/);
+  expect(listTickets(folder)[0]?.reviews?.[0]).toMatchObject({ answer: "更正", added: [], changed: [] });
+});
+
+it("loads a tickets.json written before replies, keeps old judgement children, and adds reviews only where a reply lands", async () => {
+  const folder = tempDir("ticket-review-legacy");
+  mkdirSync(join(folder, ".bot", "tickets"), { recursive: true });
+  const at = "2026-12-12T00:01:00.000Z";
+  const base = { type: "不懂的問題", topic: "待歸類", steps: [], assigned: null, reportPath: null, delivery: "sent",
+    deliveryVersion: 1, createdAt: at, updatedAt: at };
+  const legacy = { version: 1, tickets: [
+    { ...base, id: "T-01", requestId: randomUUID(), text: "μ 的估計為什麼偏高？", parentId: null, judgement: false, state: "待審視" },
+    { ...base, id: "T-02", requestId: randomUUID(), text: "走 A", parentId: "T-01", judgement: true, state: "已解" },
+  ] };
+  const path = join(folder, ".bot", "tickets.json");
+  writeFileSync(path, JSON.stringify(legacy, null, 2));
+  expect(listTickets(folder)).toEqual(legacy.tickets);
+
+  await createReply(folder, { requestId: randomUUID(), text: "那現在還差哪裡？", parentId: "T-01" });
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  expect(saved.tickets[1]).toEqual(legacy.tickets[1]);
+  expect(saved.tickets[0]).toMatchObject({ ...legacy.tickets[0], updatedAt: expect.any(String) });
+  expect(saved.tickets[0].reviews).toMatchObject([{ text: "那現在還差哪裡？", stage: "sent", delivery: "pending", from: "待審視" }]);
+  expect(Object.hasOwn(saved.tickets[1], "reviews")).toBe(false);
+  await expect(claimDelivery(folder, "T-01", false, randomUUID())).rejects.toThrow(/Unknown reply/);
+  const claimed = await claimDelivery(folder, "T-01", false, saved.tickets[0].reviews[0].requestId);
+  expect(claimed.claimed).toBe(true);
+  expect(listTickets(folder)[0]).toMatchObject({ delivery: "sent", reviews: [{ delivery: "sending", deliveryVersion: 1 }] });
 });
 
 it("refuses malformed stores, symlinked ticket paths, nonregular reports, and oversized reports", async () => {
