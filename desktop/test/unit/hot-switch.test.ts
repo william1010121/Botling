@@ -116,3 +116,31 @@ it('a plugin restart still waiting is not dropped by a model switch in place',as
  await until(()=>fixture.heads[1]?.sent.length);
  expect(first.stops).toBe(1);
 });
+
+it('reverting a held effort change leaves only plugins pending and sends once while the subagent keeps running',async()=>{
+ const b=make('claude');const first=await idleFirstTurn(b);const spy=busy(b);
+ try {
+  fixture.hot.can=false;
+  b.configure({efforts:{claude:'low'}});
+  b.reloadPlugins();
+  b.send('check progress');
+  expect(b.queue).toHaveLength(1);
+  // The head can take the original settings again without restarting.
+  fixture.hot.can=true;
+  b.configure({efforts:{claude:null}});
+  b.reloadPlugins();
+  b.checkSettingsHold();
+  expect(b.queue).toHaveLength(0);
+  await until(()=>first.sent.length===2);
+  expect(first.sent[1]).toContain('check progress');
+  expect(first.stops).toBe(0);
+  expect(b.restartForPluginsOnly).toBe(true);
+  expect(texts(b).join('\n')).not.toContain('waiting for active work');
+ } finally {spy.mockRestore();}
+ first.endTurn();await settle();
+ b.send('after the subagent');
+ await until(()=>fixture.heads[1]?.sent.length);
+ expect(fixture.heads[1].sent).toHaveLength(1);
+ expect(fixture.heads[1].sent[0]).toContain('after the subagent');
+ expect(texts(b)).toContain('Restarted → loading new plugins');
+});
