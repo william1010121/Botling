@@ -278,3 +278,23 @@ export function stopOnSystemQuit(
     if (answer === "stop") stop(0);
   });
 }
+
+/**
+ * `botlingd start` (R-wire): each system resume is one `satellites.wake` (live SSH masters asked `-O check`), none once
+ * botlingd is stopping. A failed wake is one stderr line; it never throws into the resume source.
+ */
+export function wakeOnSystemResume(
+  onSystemResume: ((listener: () => void) => void) | undefined,
+  daemon: { wakeSatellites(): Promise<number> },
+  stopping: () => boolean,
+  write: (line: string) => void = (line) => process.stderr.write(line),
+): void {
+  onSystemResume?.(() => {
+    if (stopping()) return;
+    let waking: Promise<number>;
+    try { waking = daemon.wakeSatellites(); } catch (error) { waking = Promise.reject(error); }
+    void waking.catch((error: unknown) => write(`botlingd: satellites wake failed: ${oneLineOf(error)}\n`));
+  });
+}
+
+const oneLineOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, " ").slice(0, 300);

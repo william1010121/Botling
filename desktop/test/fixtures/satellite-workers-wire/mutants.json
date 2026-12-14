@@ -1,0 +1,218 @@
+{
+ "tests": [
+  "test/unit/satellite-workers-wire.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "w01-gate-before-open",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!this.opened && entries.some((entry) => entry.kind.startsWith(\"peer.\"))) {",
+   "replace": "    if (false) {",
+   "why": "CS-13: no peer.* batch is taken (and acked) before every bot's adapter is bound"
+  },
+  {
+   "id": "w02-switch-off-no-adapter",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
+   "replace": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source) return { adapters: [], bind: () => undefined };",
+   "why": "switch off when the core is made: no adapter, host refused, nothing recorded"
+  },
+  {
+   "id": "w03-claude-only",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "  if (ENGINE_CAPABILITIES[coordinator].workersRunIn !== \"own-process\" || !source || !enabled()) return { adapters: [], bind: () => undefined };",
+   "replace": "  if (!source || !enabled()) return { adapters: [], bind: () => undefined };",
+   "why": "design P phase 1: only a Claude coordinator gets satellite workers"
+  },
+  {
+   "id": "w04-follow-before-bind",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "bind: (core) => { adapter.onClosed = source.follow(adapter, core); adapter.bind(core); }",
+   "replace": "bind: (core) => { adapter.bind(core); }",
+   "why": "the adapter follows the routing (entries reach it); the close hook stops following"
+  },
+  {
+   "id": "w05-state-gone",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!satellite || satellite.state === \"gone\") return \"gone\";",
+   "replace": "    if (!satellite) return \"gone\";",
+   "why": "a removed (gone) satellite reads gone, never offline"
+  },
+  {
+   "id": "w06-not-loaded-offline",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!parts) return \"offline\";\n    const satellite = parts.registry.resolve(satelliteId);",
+   "replace": "    if (!parts) return \"gone\";\n    const satellite = parts.registry.resolve(satelliteId);",
+   "why": "satellites not loaded: offline, never gone (a run is never ended on a registry not read)"
+  },
+  {
+   "id": "w07-place-ready-only",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (satellite.state !== \"ready\") return { error: `${peerCleanLine(name, 200)} is not set up yet.` };",
+   "replace": "",
+   "why": "a satellite not set up offers no place"
+  },
+  {
+   "id": "w08-place-live-only",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!status || status.state.kind !== \"live\") return",
+   "replace": "    if (!status) return",
+   "why": "an offline link offers no place"
+  },
+  {
+   "id": "w09-place-offered-folder",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (folders.length !== 1) return { error: `${shown} is not a folder ${peerCleanLine(name, 200)} offers.` };",
+   "replace": "    if (folders.length === 0 && false) return { error: \"\" };",
+   "why": "only a folder the welcome offers by label"
+  },
+  {
+   "id": "w10-request-recheck-removed",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!satellite || satellite.state === \"gone\") throw new PeerLinkError(\"refused\", \"This satellite was removed.\");",
+   "replace": "",
+   "why": "CS-02: a request after removal is refused"
+  },
+  {
+   "id": "w11-removed-hook",
+   "file": "src/server/satellites/index.ts",
+   "find": "        try { wiring.removed?.(cmd.satelliteId); }",
+   "replace": "        try { void 0; }",
+   "why": "registry remove -> removed(id) -> runs end gone"
+  },
+  {
+   "id": "w12-host-attr",
+   "file": "src/core/worker-core/report.ts",
+   "find": "  const host = w.host ? ` host=\"${attr(w.host)}\"` : \"\";",
+   "replace": "  const host = \"\";",
+   "why": "<app_task_result> names the host of a satellite run"
+  },
+  {
+   "id": "w13-live-record-hint",
+   "file": "src/core/worker-core/satellite.ts",
+   "find": "  return record.adapter === SATELLITE_ADAPTER ? host?.core.get(record.id) ?? record : record;",
+   "replace": "  return record;",
+   "why": "restart hint reads the reattached run's live record"
+  },
+  {
+   "id": "w14-home-dotdot",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "  if (!home.startsWith(\"/\") || home.split(\"/\").includes(\"..\") ||",
+   "replace": "  if (!home.startsWith(\"/\") ||",
+   "why": "$HOME with .. refused (fixed layout paths)"
+  },
+  {
+   "id": "w15-setup-refusal",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    return this.parts?.setupRuns.handoffRefusal(satelliteId) ?? undefined;",
+   "replace": "    return undefined;",
+   "why": "R19: a handoff while the satellite's setup runs is refused"
+  },
+  {
+   "id": "x01-state-corrupt",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (satellite.corrupt || satellite.state !== \"ready\") return \"offline\";",
+   "replace": "    if (satellite.state !== \"ready\") return \"offline\";",
+   "why": "review: a corrupt registry row never reads live"
+  },
+  {
+   "id": "x02-place-corrupt",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "satellite.state !== \"gone\" && !satellite.corrupt && satellite.name === name",
+   "replace": "satellite.state !== \"gone\" && satellite.name === name",
+   "why": "review: a corrupt registry row is never offered as a place"
+  },
+  {
+   "id": "x03-reconcile-gated",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (this.opened) super.reconcile(satelliteId, why);",
+   "replace": "    super.reconcile(satelliteId, why);",
+   "why": "review: no status request before every adapter is bound (open)"
+  },
+  {
+   "id": "x04-open-reconciles-linked",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    for (const id of this.linked()) routing.reconcile(id, \"linked\");",
+   "replace": "",
+   "why": "review: open() checks the links already live by key (a relink skipped before open is not lost)"
+  },
+  {
+   "id": "x05-connector-transport",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      if (!transport) throw new PeerLinkError(\"offline\", \"This satellite's transport cannot forward its socket.\");",
+   "replace": "",
+   "why": "review: a transport that cannot forward refuses offline"
+  },
+  {
+   "id": "x06-connector-live",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      if (!live()) throw new PeerLinkError(\"offline\", \"The satellite's ssh master is not up.\");",
+   "replace": "",
+   "why": "review: no exec over a master that is not up"
+  },
+  {
+   "id": "x07-connector-exit-code",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "const home = result.code === 0 ? parseHome(",
+   "replace": "const home = true ? parseHome(",
+   "why": "review: a failed $HOME probe refuses"
+  },
+  {
+   "id": "x08-report-attr-escape",
+   "file": "src/core/worker-core/report.ts",
+   "find": "const host = w.host ? ` host=\"${attr(w.host)}\"` : \"\";",
+   "replace": "const host = w.host ? ` host=\"${w.host}\"` : \"\";",
+   "why": "review: the host attribute is escaped (outside text)"
+  },
+  {
+   "id": "x09-restart-live-record",
+   "file": "src/core/bot/restart.ts",
+   "find": "filter((r) => liveRecord(r, host).status === \"interrupted\"",
+   "replace": "filter((r) => r.status === \"interrupted\"",
+   "why": "review: the restart hint reads a reattached satellite run's live record"
+  },
+  {
+   "id": "x10-gate-throws",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "      throw new Error(\"the bots' satellite runs are not taken up yet; these entries are read again later\");",
+   "replace": "      return;",
+   "why": "CS-13: a batch before open() is refused by a throw (rolled back), never swallowed and acked"
+  },
+  {
+   "id": "x11-guarded-link-methods",
+   "file": "src/server/satellites/index.ts",
+   "find": "    ...linkMethodsOf(inner),\n",
+   "replace": "",
+   "why": "review R-ship × R12-wire: the guarded supervisor transport passes the link methods on (else every link is refused offline)"
+  },
+  {
+   "id": "x12-pass-read-secret",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    readSecret: (path) => t.readSecret(path),\n",
+   "replace": "",
+   "why": "review: a wrapper passes every link method on (one dropped: the link refuses)"
+  },
+  {
+   "id": "x13-ledger-before-open",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "    if (!(this.routing as GatedRouting).opened) return null;\n",
+   "replace": "",
+   "why": "ledgerRows is unknown (null) until every bot's core is bound"
+  },
+  {
+   "id": "x14-ledger-satellite-id",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "satelliteRefOf(r)?.id === satelliteId && ",
+   "replace": "",
+   "why": "ledgerRows counts only runs on that satellite"
+  },
+  {
+   "id": "x15-ledger-open-states",
+   "file": "src/server/satellites/workers-source.ts",
+   "find": "LEDGER_OPEN.has(r.status)",
+   "replace": "true",
+   "why": "a finished run does not hold the upgrade restart"
+  }
+ ]
+}

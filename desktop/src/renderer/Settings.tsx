@@ -1,6 +1,7 @@
 import { DoctorSection } from "./Doctor";
 import { ShellOverlay } from "./ShellOverlay";
 import { SkillsSettings } from "./SkillsSettings";
+import { SatellitesSettings } from "./SatellitesSettings";
 import { UpdateActions } from "./Updates";
 // The Settings window as a sheet over the app, in four groups (settings-pages.ts): App (General, Appearance,
 // Shortcuts), Bots (Models & workers, Permissions, Chat & reports), Connect (Engine setup, Plugins and their pages,
@@ -65,9 +66,11 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
   const core = useCoreSettings();
   const { pages: pluginPages } = usePluginSettings();
   // The dependency board is a tab of the Plugins page now (Plugins.tsx), not a page of its own in the list.
+  // R19: the Satellites page only while the experimental switch is on (settings.json `experimentalSatellites`).
+  const satellitesOn = shown?.experimentalSatellites === true;
   const groups = useMemo(() => settingsNav(pluginPages, search, core.groups)
-    .map((group) => ({ ...group, pages: group.pages.filter((entry) => !(entry.plugin === DEPS_PLUGIN && entry.view === DEPS_VIEW)) }))
-    .filter((group) => group.pages.length > 0), [search, pluginPages, core]);
+    .map((group) => ({ ...group, pages: group.pages.filter((entry) => !(entry.plugin === DEPS_PLUGIN && entry.view === DEPS_VIEW) && (entry.id !== "satellites" || satellitesOn)) }))
+    .filter((group) => group.pages.length > 0), [search, pluginPages, core, satellitesOn]);
   // Plugins that still wait for the user's Allow: counted on the Plugins entry, so they are not missed.
   const waiting = waitingForAllow(plugins?.plugins).length;
   const pages = groups.flatMap((group) => group.pages);
@@ -108,6 +111,7 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
             {shown && current?.id === "permissions" && <Permissions client={client} settings={shown} change={change} />}
             {shown && current?.id === "chat" && <ChatAndReports client={client} settings={shown} change={change} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
             {current?.id === "setup" && <EngineSetup client={client} settings={shown} change={change} />}
+            {shown && satellitesOn && current?.id === "satellites" && <SatellitesSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} />}
             {current?.id === "plugins" && <PluginsSection client={client} plugins={plugins} bots={bots} lang={settings?.effectiveLanguage ?? null}
               onShowMain={onOpenBot && bots.find((one) => one.role === "main") ? () => { onOpenBot(bots.find((one) => one.role === "main")!.id); onClose(); } : undefined} />}
             {current?.plugin && <SlotFrame key={current.id} client={client} plugin={current.plugin} view={current.view ?? current.id} title={current.title} fontSize={15} />}
@@ -458,6 +462,8 @@ function Developer({ settings, change, bots }: { settings: SettingsView; change:
       ? `${projects.find((project) => project.id === settings.developerProject)?.name ?? "That project"}'s manager may install new builds (you confirm; one that does not start is rolled back), take screenshots of this window, and gets what you flag as “not right” in any chat. Every report is also kept in feedback.md.`
       : "Off for everyone who only uses Botling. Turn it on to let one project's manager work on the app itself."}>
       <Toggle label="Developer mode" checked={settings.developerMode} onChange={(value) => change({ key: "developerMode", value })} />
+      <Toggle label="SSH satellites (experimental)" checked={settings.experimentalSatellites === true} onChange={(value) => change({ key: "experimentalSatellites", value })}
+        hint="Run workers on your Linux machines over SSH. Adds Settings → Satellites. Bots take workers there after the next app start." />
       <Row label="Botling's source" hint={projects.length ? undefined : "Add the project that holds Botling's source first."}>
         <select aria-label="Botling's source" value={settings.developerProject ?? ""} disabled={!settings.developerMode || !projects.length}
           onChange={(event) => change({ key: "developerProject", value: event.target.value || null })}>

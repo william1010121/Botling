@@ -151,6 +151,39 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    folder is refused, so a wrong data folder cannot reach the user's files **(R08 review)**. In `ExecStart` a `$` is
    written `$$` (systemd expands `$NAME` there), and a control character in the data folder or Node path is refused.
 
+**(R19 decisions: Settings → Satellites)** The page shows only while `experimentalSatellites` is on (a switch on Settings →
+Developer). It starts setup with `satellites.setup { satelliteId }` (admin, plugin-locked like every `satellites.*`): a
+run in botlingd's memory (`src/server/satellites/setup-runs.ts`) that answers at once; progress (steps platform, linger,
+install, config, service, health, from `setUpSatelliteHost`'s `onStep`) is read from `satellites.list`'s `runs`, next to
+`statuses` (the SSH supervisor and the peer link). One run per satellite: a second `satellites.setup` while one runs is
+refused (double press, retried slot), and the window takes the action before sending (L-007). **While a run is running,
+`setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
+right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
+satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
+command verbatim for the user to copy (the app never runs sudo).
+
+**(R-ship decisions)** The runner is wired in botlingd (`satelliteCommands({ setup: { bundleDir, primary } })`,
+`src/server/satellites/setup-runner.ts`): R08's `setUpSatelliteHost` over the satellite's own supervisor transport (its
+master must be live, else the run fails as `ssh`), with the configuration `{ version: 1, primary: <this serverId>,
+folders }` from the registry. Every remote step asks again that the switch is on and the satellite still there (CS-02),
+so a run outliving either fails as `stopped`. The bundle is packed by `scripts/package.mjs` right after the build into
+`out/satellite/` (`satellite.tgz` + `version`) and shipped beside app.asar as `Resources/satellite`
+(`electron-builder.config.cjs` extraResources); a checkout makes it with `npm run pack:satellite`. botlingd reads only
+`Resources/satellite` (packaged) or `<out>/satellite` (checkout) (`bundle-source.ts`): a missing or unparsable `version`
+refuses `satellites.setup` before a run starts; a tgz that does not hash to its version fails the run as `bundle` before
+anything is sent. Until R12's ledger and R10's `peer.worker.status`, the upgrade's worker count is a narrow seam
+(`workersRunningSeam`, CS-19 shortcut): 0 only when no ledger rows name the satellite (this build has no ledger) and its
+peer link is not live and was never welcomed since botlingd started; anything else keeps the old service (`waiting`).
+When R12's handoffs are wired (R12-wire), `setup.ledgerRows` must be passed (or the seam replaced by
+`peer.worker.status`): without it a satellite whose link has not been welcomed yet in this botlingd run answers 0.
+Not verified (review R-ship, 2026-12-15): that a packaged build (`dist:dir` / `dist:mac`) really has
+`Resources/satellite` (only the config and package script are tested), and a setup on a real Linux host. There is no
+`nodeTarball` hook yet: a satellite that cannot download Node itself fails as `download` with one line saying to let it
+reach https://nodejs.org and retry. The folders sent in the configuration are the registry's at run start.
+`satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
+user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
+page says so in one plain line.
+
 Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
 bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
 P does not need it moved (the peer link chooses features by capability flags, and the window only ever talks to the
@@ -304,6 +337,32 @@ carries the file's size when read; nothing detects a change between two reads of
 does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
 Code: `desktop/src/server/peer/content.ts`.
 
+**The relay to the window (R18).** The window never dials a satellite. A preview of a satellite file is the content id
+`botling-content://s/<satellite id>/<folder id>/<relative path>` (`satelliteContentUrl`, `parseSatelliteUrl` in
+`desktop/src/main-v3/content-protocol.ts`): the satellite id and the folder id as path parts
+(`/^[A-Za-z0-9_-]{1,64}$/`), the path by the rule above, one URL segment per name (a `/` or NUL hidden in an escape is
+refused). Only the app's own session serves it (the browser pane's session answers 404). Main asks the primary
+`satellites.content.read` (`satelliteId`, `folder`, `path`, `offset`, `length` ≤ 256 KiB, `read` = a random id per
+response) as a `req`; scope `admin`, and the session refuses it from any session that is not the local window
+(`LOCAL_REQS`, `desktop/src/server/session/session-core.ts`) and on a satellite. The primary's relay
+(`desktop/src/server/satellites/content-relay.ts`) checks every part again, that the satellite is set up with the switch on
+(`registry.active()`), that its link is `live` and offers `contentRead` and that folder id, then asks
+`peer.content.read`; a protected name (`protectedPath`, as on the satellite) is refused before it is asked. At most 4 reads per satellite are in flight (`SATELLITE_READS_IN_FLIGHT`); more wait in a queue
+of 64 (beyond it: refused); a read leaving the queue is checked again (CS-02). Each read is one `req` whose answer comes
+as `res.part`s, so the `peer:` stream and other answers go between them on the link. An answer with more bytes than
+asked or bytes past its size is refused. Main serves `Range` from these reads (`rangedResponse`): the first read (at the
+range's start) gives the size; the body is read 256 KiB a time and a page whose `size` differs from the first ends the
+body with an error, as does a page with no bytes before the end (a rewrite that keeps the size is not seen, CS-19).
+Dropping the body or aborting the request (also while the first read waits; a request already aborted asks nothing) sends `satellites.content.cancel` (`read`): the preview's waiting reads are
+dropped and its in-flight ones are forgotten by the link at once (`request(…, { signal })`, late parts dropped
+unbuffered), so their slots are free. The satellite has no read cancel: a cancelled read it already started still
+finishes there and its answer is dropped on the primary, so after a cancel the satellite can briefly have more than 4
+reads running. That stays bounded: each read is at most 256 KiB, and the satellite runs at most 16 reads at once
+(`PEER_READS_RUNNING_MAX`, `desktop/src/server/peer/content.ts`) and refuses one more (`conflict`) until one ends, so a
+preview opened and cancelled in a loop cannot pile reads up there. A satellite file's response has the page policy `sandbox` plus the chat-media policy (a PDF none, for
+Chromium's viewer), `nosniff`, `no-store`. `SatelliteLinks` is not wired into botlingd yet (R12/R15): until then
+`satelliteCommands` has no `links` and every read is refused (`conflict`, not linked).
+
 ### Idempotent start keys (T3 #17051)
 
 - `key = sha256(JSON.stringify([primary serverId, bot id, task_id, run]))` as 64 lower-case hex digits (a JSON array,
@@ -333,6 +392,49 @@ Code: `desktop/src/server/peer/content.ts`.
 - It carries worker events, approval requests (below), the final report and `interrupted` markers. It never carries
   `shell.*` or anything addressed to the window. Only the peer session whose `deviceId` is that primary may subscribe;
   a window session's `sub` to a `peer:` stream is refused.
+- **What the satellite writes (R11, `desktop/src/server/peer/stream.ts` and `workers.ts`):** four entry kinds, bodies in
+  `desktop/src/contract/peer.ts` and entry kinds of `desktop/src/protocol/entries.ts`, each naming the run by its `key`,
+  the satellite's `worker` id and the primary's `run`: `peer.event` (one `WorkerEvent` as `event`; text deltas joined into
+  one entry per text run; `process` events are left out, a pid of the satellite means nothing on the primary),
+  `peer.note` (an `app_notify_owner`; its `files` are paths on the satellite, the primary shows them as such and reads
+  them only through `peer.content.read`), and exactly one of `peer.report` (`outcome` `done` / `failed` / `cancelled` and the
+  report text) or `peer.interrupted` (`reason: "restart"`) per run: the satellite settles a run once, in the
+  `server.db` transaction (`peer_runs`, migration v22) that writes that entry. On `botlingd` start every run still under
+  way becomes `peer.interrupted` (its engine process was `botlingd`'s child) and nothing is run again; the worker ledgers
+  are opened again so `status` and a later `send` find the worker (a follow-up starts only after the worker core's
+  `recover` confirmed the old run's processes are gone, CS-15). One entry is at most 192 KiB of JSON (`PEER_ENTRY_BYTES`);
+  a longer text is cut with a marked note (the satellite's worker ledger keeps the whole report). The size cap is
+  64 MiB per stream; refusals while unacked entries fill it are `conflict` errors.
+  - An entry that still does not fit once cut (very many short strings) is written in its smallest form: its run, the
+    fields its kind needs, and `leftOut` / a `LEFT_OUT` text instead of its content (`desktop/src/server/peer/entry-body.ts`),
+    so it never takes the other entries of its transaction (a run's settling) down with it.
+  - Every batch or `reset` pushed to a peer session checks its `peer.token` again first: a session whose token was
+    replaced (setup ran again) gets `bye{token}`, never another entry.
+  - A run's last entry is its last: an event or note of a run already settled is not written (one `peer_runs` lookup
+    per entry; only an earlier `botlingd`'s run, interrupted at this one's start, can have one: the data-dir lock keeps
+    two `botlingd`s off one data folder, so this is defence in depth).
+  - A run still under way at a graceful stop is written `peer.interrupted` at the next start (`open`), not at the stop:
+    entries reach the primary only through a running `botlingd` anyway. A satellite that never comes back leaves the
+    primary's link down ("satellite offline", R09/R12); the primary ends such a run itself (user cancel, satellite
+    removed), never by waiting on this stream.
+  - A follow-up `send` to a worker whose old run's processes are not confirmed gone (`recover` blocked, CS-15) answers
+    `busy` and stores nothing, like a worker at work: no new engine process starts until the old group is gone.
+  - Phase 1 writes the stream in one durable `server.db` transaction per event-loop turn of entries (no batching
+    window); a chatty worker costs one fsync per turn (CS-19: what is left out is a write-coalescing delay).
+- **How the satellite answers a `sub` (R11):** no cursor → batches from the oldest entry it keeps of the current
+  `logId`; a cursor of the current `logId` within what is kept → from `cursor.seq + 1`; a cursor of another `logId` →
+  `reset` whose `retired` names it (`keptSeq` 0 when this satellite never had it); a cursor of the current `logId` past
+  the head (the satellite's data went back) or before the oldest kept entry (the primary's did) → the satellite retires
+  its `logId` (`reset`, `reason` `rewind` / `restored`; the kept entries are chained again under a new `logId`, none is
+  dropped, and they count as unacked again). After a `reset` nothing more is sent until the primary subscribes again.
+  An `ack` counts only up to what that session was sent, and is checked again in the transaction that stores it.
+  `peer.worker.cancel` of a key the satellite does not know yet is kept (`peer_cancels`): the start that comes later is
+  refused (`cancelled`). A cancel names the worker (any run's key): whatever run it is at is stopped, so a late
+  replay of an earlier run's cancel stops a later run too; the primary (R12) sends no `send` to a worker while a
+  cancel of it is unanswered. `peer.worker.send` to a worker at work answers `busy` and stores nothing.
+  So no send reaches a process already running: every accepted send starts a new engine process, and the folder is
+  checked again at that spawn (`recheckFolder`: still allowed, same real path and dev:ino). A folder taken out of
+  `satellite.json` while a run is under way does not stop that run; `peer.worker.cancel` does.
 - **Ack:** the primary sends the stream's `ack { stream, cursor }` only after it has durably written the entries up to
   that cursor into its own ledger and worker log (so a primary crash between receive and write replays them, CS-13).
 - Retention on the satellite: **an unacked entry is never dropped**, by age or by size. Acked entries are pruned after
@@ -361,6 +463,40 @@ Code: `desktop/src/server/peer/content.ts`.
     sshPeerConnector(transport, remotePaths, () => supervisor.state.kind === "live"), … }))`, and the supervisor's
     `onState` calls `links.nudge(id)` when the state becomes `live`. The connector refuses unless the master is `live`
     (an `unverified` master after a wake counts as not live) and checks again after each await.
+  - Wiring at botlingd start (R-wire, `satellites/index.ts` `reconcile`/`watch`): while `experimentalSatellites` is on,
+    every registry satellite (not `gone`, not corrupt) gets exactly one supervisor (`supervisors.ensure`) and, when
+    the wiring has a `peerLink` factory, one link (`links.ensure`, the same `SatelliteLinks` R18's relay reads). The
+    switch and the registry are read again every 5 s; switch off or a removed satellite stops its link and supervisor.
+    The supervisor's `allowed()` (switch on, satellite still there, botlingd not stopping) is asked right before each
+    spawn (CS-02). A stop not confirmed gone is retried in the background (6 tries, 1 s doubling, logged), and no new
+    supervisor is made for that satellite meanwhile. A master still not confirmed after its retries is remembered by
+    alias for the rest of the run: a later supervisor on that alias (switch on again, satellite added again) stops it
+    first through its transport's `released()` and spawns nothing until that is confirmed, and botlingd stop tries it
+    once more (review R-wire, CS-15 within one run). botlingd stop closes every link and supervisor (finalizer
+    "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
+    (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
+    `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
+    The setup runner is wired by R-ship (above).
+  - R12-wire (`server/satellites/workers-source.ts`): with the switch on **at botlingd start**, a
+    `SatelliteWorkersBridge` is made before the core; every Claude bot's worker core (head capability row
+    `workersRunIn: "own-process"`) whose switch reads on when the core is made gets a `SatelliteWorkerAdapter` that
+    follows the bridge's routing before its interrupted runs are taken up again. CS-19 shortcut: a switch turned on
+    later takes workers from the next start (said on the Developer toggle); a switch turned off is read on every check
+    (prepare, each send; unreadable settings.json: off) and R-wire stops the links. The routing refuses (throws: the
+    link's batch rolls back, the session retries and reads it again) every `peer.*` batch until `open()`, which runs
+    after `runtime.start` (every bot built, every adapter bound): no entry is acked for a key nobody follows yet
+    (CS-13). Left out (follow-up): a worker core closed and made again while botlingd runs (a workflow coordinator stopped
+    and resumed, server/workflow.ts) does not follow meanwhile, so entries for its keys are acked unread; its reattached
+    runs ask the status by key, and an `ended` answer keeps the run under way (R12's reconcile waits for the report).
+    `peerLink` dials R08's fixed layout `$HOME/.botling/botlingd.sock` and
+    `$HOME/.botling/peer.token`, `$HOME` read once per link over the master (absolute, no `..`, no control
+    characters); a satellite set up under another data folder is not reachable (custom root: not supported in phase
+    1). Registry remove → `removed(id)` → each run on it ends `gone` with a report. `<app_task_result>` carries
+    `host="<machine>/<folder>"` (the place the run was started with, one clean line, attribute-escaped). The supervisor's
+    transport is wrapped (index.ts `guarded`): the link reads it by capability (`linkTransportOf`: forward,
+    cancelForward, readSecret, exec), never `instanceof SshTransport`. R-ship's `ledgerRows` (setup-runner
+    `workersRunningSeam`) counts the bots' satellite runs not done or failed (new, running, interrupted, stopped: a
+    cancel may be unanswered); null (refused) before `open()`, on any throw, and without the bridge.
 
 ### Approvals
 

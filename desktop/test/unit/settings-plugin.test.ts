@@ -37,7 +37,7 @@ const manifest = { ...built, plugins: [shipped] };
 const NAV_SHAPE = [
   ["App", ["general", "appearance", "shortcuts"]],
   ["Bots", ["models", "permissions", "chat", "skills"]],
-  ["Connect", ["setup", "plugins", "botling.deps/botling.deps.board", "botling.git/botling.git.settings", "botling.usage/botling.usage.settings", "zed.tools/zed.tools.settings"]],
+  ["Connect", ["setup", "satellites", "plugins", "botling.deps/botling.deps.board", "botling.git/botling.git.settings", "botling.usage/botling.usage.settings", "zed.tools/zed.tools.settings"]],
   ["Advanced", ["updates", "developer"]],
 ];
 const shapeOf = (nav: { title: string; pages: { id: string }[] }[]) => nav.map((group) => [group.title, group.pages.map((page) => page.id)]);
@@ -93,9 +93,9 @@ describe("the settings plugin as the FE build ships it", () => {
   it("registers the core pages in the slot, one registration each, in today's order", async () => {
     await host().start();
     expect(pageIds()).toEqual(allPageIds);
-    expect(allPageIds).toHaveLength(11);
+    expect(allPageIds).toHaveLength(12);
     expect(coreEntries().every(({ entry }) => entry.kind === "settings-page")).toBe(true);
-    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(11);
+    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(12);
     // Nothing core in quick settings.
     expect(rendererKernel.entries(QUICK)).toEqual([]);
     expect(registeredCoreGroups().map((group) => group.title)).toEqual(SETTINGS_GROUPS.map((group) => group.title));
@@ -179,9 +179,9 @@ describe("plugins' pages in the same slot", () => {
     expect(pluginFeed.rows(QUICK)).toEqual(view.quickSettings);
     // Core pages first, then each plugin's own registration: the order of the slot is registration order.
     const owners = rendererKernel.entries(SECTION).map(({ plugin }) => plugin);
-    expect(owners.slice(0, 11)).toEqual(Array(11).fill(SETTINGS_PLUGIN));
-    expect(new Set(owners.slice(11))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(11 + view.settingsSections!.length);
+    expect(owners.slice(0, 12)).toEqual(Array(12).fill(SETTINGS_PLUGIN));
+    expect(new Set(owners.slice(12))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
+    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
   });
 
   it("are there when the plugin list comes after the settings plugin loaded", async () => {
@@ -217,7 +217,7 @@ describe("plugins' pages in the same slot", () => {
     expect(pageIds()).toEqual(allPageIds);
     expect(rows()).toEqual(view.settingsSections);
     expect(rendererKernel.entries(SECTION).map(({ plugin }) => plugin).slice(0, 11)).toEqual(Array(11).fill(SETTINGS_PLUGIN));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(11 + view.settingsSections!.length);
+    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
   });
 
   it("a name from the card: the same list through the new slot name", async () => {
@@ -339,7 +339,8 @@ describe("Settings when the settings plugin is refused", () => {
     const shell = await loadSettingsShell();
     const loaded = await mount(sheet());
     try {
-      expect(tabs(loaded.element)).toEqual(SETTINGS_GROUPS.flatMap((group) => group.pages.map((page) => page.title)));
+      // R19: the Satellites page is registered but drawn only while the experimental switch is on (off here).
+      expect(tabs(loaded.element)).toEqual(SETTINGS_GROUPS.flatMap((group) => group.pages.filter((page) => page.id !== "satellites").map((page) => page.title)));
       expect(loaded.element.querySelector(".settings-unavailable")).toBeNull();
     } finally { await loaded.unmount(); await shell.stop(); }
   });

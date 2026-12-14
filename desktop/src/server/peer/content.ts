@@ -59,8 +59,16 @@ function below(root: Buffer, real: Buffer): string | null {
 const sameRoot = (a: SatelliteFolder, b: SatelliteFolder) =>
   a.path === b.path && a.root !== undefined && b.root !== undefined && a.root.dev === b.root.dev && a.root.ino === b.root.ino;
 
+/**
+ * The most reads this satellite runs at once (R18 review). The primary frees a cancelled preview's slot at once while the
+ * read it already asked still runs here to its end, so a preview opened and cancelled in a loop is bounded here, not by
+ * the primary's 4 slots: one more read is refused (`conflict`) until one ends.
+ */
+export const PEER_READS_RUNNING_MAX = 16;
+
 /** The `peer.content.read` handler (`PEER_HANDLERS`). */
 export function contentReadHandler(host: PeerHost, options: ContentReadOptions = {}): PeerHandler<"peer.content.read"> {
+  let running = 0;
   const procFd = options.procFd ?? PROC_SELF_FD;
   /** The path the kernel holds for an open descriptor, as bytes; throws (refused) when it cannot be read. */
   const descriptorPath = async (fd: number): Promise<Buffer> => {
@@ -72,7 +80,7 @@ export function contentReadHandler(host: PeerHost, options: ContentReadOptions =
   };
   const allowedFolder = (id: string): SatelliteFolder | undefined => host.config()?.folders.find((folder) => folder.id === id);
 
-  return async (cmd) => {
+  const readOne: PeerHandler<"peer.content.read"> = async (cmd) => {
     // 1. The request, checked here as well as by the command schema.
     if (!PeerFolderId.safeParse(cmd.folder).success) throw refused("bad_request", "not a folder id");
     if (!PeerRelativePath.safeParse(cmd.path).success) throw refused("bad_request", "not a relative path inside the folder");
@@ -136,6 +144,16 @@ export function contentReadHandler(host: PeerHost, options: ContentReadOptions =
       }
     } finally {
       await root.close();
+    }
+  };
+
+  return async (cmd, context) => {
+    if (running >= PEER_READS_RUNNING_MAX) throw new ContractError("conflict", "peer.content.read refused: too many reads are running on this satellite");
+    running += 1;
+    try {
+      return await readOne(cmd, context);
+    } finally {
+      running -= 1;
     }
   };
 }

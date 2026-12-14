@@ -148,6 +148,12 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "satellites.setFolders": admin,
   "satellites.remove": admin,
   "satellites.wake": admin,
+  "satellites.aliases": admin,
+  "satellites.setup": admin,
+  "satellites.retry": admin,
+  // R18: a preview's bytes from a satellite folder; the session also refuses these reqs from any non-local session.
+  "satellites.content.read": admin,
+  "satellites.content.cancel": admin,
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).

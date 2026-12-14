@@ -2,6 +2,7 @@
 // Design: protocol-v1.md §8.1 (entries, hash chain), §9.3 (interrupted turns), §9A.2 (references), §11.3 (outcomes), §12.
 import { z } from "zod";
 import { Event as ContractEvent, BotId, MESSAGE_TEXT_LIMIT } from "../contract";
+import { PeerEventBody, PeerInterruptedBody, PeerNoteBody, PeerReportBody } from "../contract/peer";
 import { ContentId, Cursor, EntryHash, Hlc, Id, LogId, Origin, OriginEpoch, Outcome, RefuseReason, Seq, ServerId, Slot, StreamId, Target } from "./ids";
 
 /** A variant the owner made of a content (a poster, a preview, a thumbnail, PDF text; §9A.5, §9A.8), named by its own hash. */
@@ -64,6 +65,11 @@ export const ProtocolEntryEvent = z.discriminatedUnion("type", [
    * outline as JSON, read by range like any content: the text never enters the log).
    */
   z.strictObject({ type: z.literal("content.text"), id: ContentId, pages: z.number().int().nonnegative(), textId: ContentId }),
+  /** A satellite's `peer:<primary>` stream (design P, card R11; bodies in contract/peer.ts): a worker event, a run's end. */
+  z.strictObject({ type: z.literal("peer.event"), ...PeerEventBody.shape }),
+  z.strictObject({ type: z.literal("peer.report"), ...PeerReportBody.shape }),
+  z.strictObject({ type: z.literal("peer.note"), ...PeerNoteBody.shape }),
+  z.strictObject({ type: z.literal("peer.interrupted"), ...PeerInterruptedBody.shape }),
 ]);
 export type ProtocolEntryEvent = z.infer<typeof ProtocolEntryEvent>;
 

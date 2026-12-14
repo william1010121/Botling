@@ -1,0 +1,73 @@
+{
+  "tests": [
+    "test/unit/satellite-bundle-source.test.ts",
+    "test/unit/satellite-setup-runner.test.ts",
+    "test/unit/satellite-setup-runs.test.ts"
+  ],
+  "build": false,
+  "mutants": [
+    {
+      "id": "s4",
+      "file": "src/server/satellites/bundle-source.ts",
+      "find": "if (!st.isFile() || st.size > VERSION_MAX) return null;",
+      "replace": "if (!st.isFile()) return null;",
+      "why": "the version file's size cap (survived the first batch; review test added)"
+    },
+    {
+      "id": "s7",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "    if (!host.allowed(id)) throw new SetupRunError(\"stopped\", STOPPED);\n    // The whole bundle",
+      "replace": "    // The whole bundle",
+      "why": "a run refuses at once when the switch is off or the satellite gone (survived the first batch; review test added)"
+    },
+    {
+      "id": "r1-preflight-throw",
+      "file": "src/server/satellites/setup-runs.ts",
+      "find": "    try { return this.host.preflight(); } catch { return \"This build's satellite bundle could not be checked.\"; }",
+      "replace": "    try { return this.host.preflight(); } catch { return null; }",
+      "why": "a preflight that throws refuses (fail closed)"
+    },
+    {
+      "id": "r2-preflight-wired",
+      "file": "src/server/satellites/index.ts",
+      "find": "    ...(setup ? { preflight: () => bundleRefusal(setup.bundleDir) } : {}),",
+      "replace": "",
+      "why": "the wired setup refuses a start with no bundle before a run"
+    },
+    {
+      "id": "r3-seam-link-wired",
+      "file": "src/server/satellites/index.ts",
+      "find": "      link: (satelliteId) => links.get(satelliteId)?.status(),",
+      "replace": "      link: () => undefined,",
+      "why": "the wired workers seam reads the satellite's own link"
+    },
+    {
+      "id": "r4-pack-abort",
+      "file": "scripts/package.mjs",
+      "find": "  if (packed.status !== 0) process.exit(packed.status ?? 1);",
+      "replace": "",
+      "why": "a failed satellite pack stops the package"
+    },
+    {
+      "id": "r6-config-primary",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "const config = { version: 1, primary: host.primary,",
+      "replace": "const config = { version: 1, primary: \"srv-00000000-0000-0000-0000-000000000000\",",
+      "why": "the satellite is configured for this server"
+    },
+    {
+      "id": "r8-download-what-to-do",
+      "file": "src/server/satellites/setup-runner.ts",
+      "find": "      if (error instanceof InstallError && error.kind === \"download\") {",
+      "replace": "      if (false) {",
+      "why": "an offline satellite's download error says what to do (no nodeTarball hook yet)"
+    },
+    {
+      "id": "r9-guarded-exec",
+      "file": "src/server/satellites/index.ts",
+      "find": "    ...execOf(inner),\n",
+      "replace": "",
+      "why": "R-wire's guarded transport passes exec on, so the setup runner can exec over the supervisor's master"
+    }
+  ]
+}

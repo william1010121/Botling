@@ -7,6 +7,17 @@ import type { WorkerLedgerRecord } from "./ledger";
 
 /** Local route metadata, consumed when the destination resolves the actual handoff model. */
 export const ROUTE_MODEL_EFFORT = Symbol("route model effort");
+/**
+ * Set (true) only by a head's own app tool dispatch (claude-workers.ts `tool`): a symbol, so no JSON argument from a
+ * model, a worker or a plugin can carry it. `host` (a worker on another machine, R12) is refused without it: only a
+ * head may start a remote worker (no chaining).
+ */
+export const HEAD_HANDOFF = Symbol("head handoff");
+
+/** Whether app_handoff names a `host` (`""` and null are models' "none"). */
+export function namesHost(args: Readonly<Record<string, unknown>>): boolean {
+  return Object.hasOwn(args, "host") && args.host !== undefined && args.host !== null && args.host !== "";
+}
 export type AdvertisedModel = (id: string) => boolean;
 type ModelIdentity = { model: string } | { error: string };
 
@@ -39,6 +50,7 @@ export interface HandoffArgs {
   effort?: unknown;
   engine?: unknown;
   [ROUTE_MODEL_EFFORT]?: { model: string; effort: string };
+  [HEAD_HANDOFF]?: true;
   [key: string]: unknown;
 }
 
@@ -100,6 +112,37 @@ export interface WorkerAdapter {
   runtime?(record: Readonly<WorkerLedgerRecord>): { reasoningEffort: string | null; model?: string | null };
   /** What a run under way needs to go on after an explicit restart (kept in its engineData before it is interrupted). */
   restartData?(record: Readonly<WorkerLedgerRecord>): Record<string, unknown>;
+  /**
+   * Its runs go on without this app (a satellite's worker): one found interrupted at load is taken up again as the
+   * same run (`WorkerCore.reattach`), never started anew.
+   */
+  readonly reattaches?: boolean;
   /** End every process (app quitting). */
   close(): Promise<void>;
+}
+
+/**
+ * R12: a `host` names a satellite's folder, so the route goes to its own adapter (its other limits: refuseHostHandoff,
+ * prepare); a member without one refuses it. Otherwise the arguments without `host`.
+ */
+export function routeHost(adapters: readonly WorkerAdapter[], args: HandoffArgs): { route: HostRoute } | { args: HandoffArgs } {
+  if (namesHost(args)) {
+    const remote = adapters.find((candidate) => candidate.kind === "satellite-peer");
+    if (!remote) throw new Error("host is not available here: no other machine takes workers from this bot. Nothing was started.");
+    return { route: { kind: remote.kind, configured: false, alternateDefaults: undefined, args: { ...args } } };
+  }
+  if (!Object.hasOwn(args, "host")) return { args };
+  const rest = { ...args };
+  delete rest.host;
+  return { args: rest };
+}
+interface HostRoute { kind: WorkerAdapterKind; configured: boolean; alternateDefaults: undefined; args: HandoffArgs }
+
+/**
+ * R12 (design P, no chaining): only a head's own app_handoff may name a `host`, and a remote worker needs one. Checked
+ * before anything is recorded; the HEAD_HANDOFF symbol cannot come from JSON (a worker's or a plugin's arguments).
+ */
+export function refuseHostHandoff(kind: WorkerAdapterKind, args: HandoffArgs, startedBy: unknown): void {
+  if (namesHost(args) !== (kind === "satellite-peer")) throw new Error("host names another machine's folder and only goes with a worker started there. Nothing was started.");
+  if (kind === "satellite-peer" && (startedBy || args[HEAD_HANDOFF] !== true)) throw new Error("Only a head may start a worker on another machine (host). Nothing was started.");
 }

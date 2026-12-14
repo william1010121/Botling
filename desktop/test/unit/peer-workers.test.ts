@@ -19,7 +19,8 @@ import type { HeadConfig, HeadHandlers } from "../../src/core/agent/head";
 import { folderRoot, type SatelliteConfig } from "../../src/server/peer/config";
 import { PEER_HANDLERS, PeerDispatcher, type PeerCommandOf } from "../../src/server/peer/dispatch";
 import { Satellite } from "../../src/server/peer/satellite";
-import { claudeSatelliteCores, SatelliteWorkers, SATELLITE_WORKER_TOOLS } from "../../src/server/peer/workers";
+import { claudeSatelliteCores } from "../../src/server/peer/satellite-claude";
+import { SatelliteWorkers, SATELLITE_WORKER_TOOLS } from "../../src/server/peer/workers";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 
 const PRIMARY = "srv-primary";
@@ -176,6 +177,8 @@ describe("R10: one worker per start key (CS-11)", () => {
     world.store = await openServerStore(world.dataDir, { compaction: false });
     stores.push(world.store);
     world.workers = workersOf(world);
+    // botlingd opens the workers once server.db is open (R11): the run under way at the stop is settled `interrupted`.
+    await world.workers.open(() => world.config);
     const before = world.heads.length;
     expect(await start(world)).toEqual({ worker: first.worker, created: false });
     expect(world.heads).toHaveLength(before);

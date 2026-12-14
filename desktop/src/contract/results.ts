@@ -13,7 +13,7 @@ import { Command, PluginStoreView, PluginsView } from "./commands";
 import type { SkillsView } from "./skills";
 import type { ExternalMcpView } from "./external-mcp";
 import type { PeerApproveResult, PeerCancelResult, PeerReadResult, PeerSendResult, PeerStartResult, PeerStatusResult } from "./peer";
-import type { SatelliteView } from "./satellites";
+import type { SatelliteSetupRunView, SatelliteStatusView, SatelliteView } from "./satellites";
 import type { CommandType, WebPluginSpecView } from "./commands";
 
 /** Commands the renderer may send. */
@@ -228,13 +228,21 @@ export interface Results {
   "skills.apply": SkillsView;
   "externalMcp.view": ExternalMcpView;
   "externalMcp.setBot": ExternalMcpView;
-  "satellites.list": { satellites: SatelliteView[] };
+  /** `runs`: the latest setup run of each satellite since botlingd started; `statuses`: its SSH master and peer link. */
+  "satellites.list": { satellites: SatelliteView[]; runs: SatelliteSetupRunView[]; statuses: SatelliteStatusView[] };
   "satellites.add": { satellite: SatelliteView };
   "satellites.rename": { satellite: SatelliteView };
   "satellites.setFolders": { satellite: SatelliteView };
   "satellites.remove": { satellite: SatelliteView };
   /** How many satellite supervisors were told to check their master. */
   "satellites.wake": { told: number };
+  "satellites.aliases": { aliases: string[] };
+  "satellites.setup": { run: SatelliteSetupRunView };
+  "satellites.retry": { retried: boolean };
+  /** The bytes read (base64) and the file's size when read (`PeerReadResult`, R18). */
+  "satellites.content.read": { data: string; size: number };
+  /** How many of that preview's reads were dropped or ended. */
+  "satellites.content.cancel": { cancelled: number };
   "bot.configure": BotSettingsView;
   "bot.restart": { restart: "next-message" | "asleep" };
   "engineDefaults.applyAll": { applied: number; failed: { botId: string; name: string; reason: string }[] };

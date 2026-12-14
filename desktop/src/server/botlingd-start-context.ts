@@ -100,6 +100,8 @@ export interface CoreStage {
   shell: ShellBridge;
   core: Core;
   pendingBotWrites: Map<string, { botId: string; at: number }>;
+  /** R12-wire: the satellites' side of `host` (null: the switch was off at start, or this is a satellite). */
+  satelliteWorkers: import("./satellites/workers-source").SatelliteWorkersBridge | null;
 }
 
 /** `startRuntime`: the engine over the core, content, feeds and the intent runtime. */
@@ -114,6 +116,8 @@ export interface RuntimeStage {
   satelliteServers: () => readonly WelcomeServer[];
   /** This server's name for `welcome.servers` (settings.json `serverName`, else the host name), chosen at start. */
   serverName: string;
+  /** R-wire: one `satellites.wake` (the system resumed); how many supervisors were told (0 when none are loaded). */
+  wakeSatellites: () => Promise<number>;
 }
 
 /** `startSessions`: the Unix socket session server and the plugin admin. */

@@ -14,7 +14,7 @@ import { Core } from "../core/server";
 import { whiteboardApproval } from "./whiteboard-approval";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
-import { chooseServerName, lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
+import { BOTLINGD_VERSION, chooseServerName, lazyLoad, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, satellitesAtStart, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
 import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
@@ -170,6 +170,14 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     ? (utilityHost ? { command: "", launch: utilityHost.launch } : null)
     : plainHostNode(env as NodeJS.ProcessEnv);
   const pendingBotWrites = new Map<string, { botId: string; at: number }>();
+  // R12-wire: workers on satellites (`host`), only on a primary whose switch is on at start (loaded lazily; off: never
+  // loaded, so a switch turned on later takes workers from the next start). The bots' worker cores ask it while built.
+  const satelliteWorkers = satellite !== null ? null : yield* fromPromise(async () => {
+    const [{ readSettings, satellitesSwitchOn }, { Layout }] = await Promise.all([import("../core/settings"), import("../core/store/workspace")]);
+    if (!satellitesSwitchOn(readSettings(Layout.settings(paths.dataDir)))) return null;
+    const { SatelliteWorkersBridge } = await import("./satellites/workers-source");
+    return new SatelliteWorkersBridge({ serverId, log: (line) => log(`satellite workers: ${line}`) });
+  });
   marks.lap("hub, live, exports, stores, shell, utility host");
   const core = yield* lifetime.acquire("core", Effect.sync(() => new Core({
     phaseLog: log,
@@ -181,6 +189,7 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     // Satellite mode: no routine clock and no quiet-run reminders, so no head starts by itself (design P).
     ...(satellite?.coreOptions() ?? {}),
     deferTurn,
+    ...(satelliteWorkers ? { satelliteWorkers } : {}),
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
@@ -211,13 +220,13 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
   coreEngine.bind(core);
   shell.onAttach(() => { void core.reloadPluginSecrets().catch((error) => log(`plugins: ${String((error as Error)?.message ?? error)}`)); });
   marks.lap("bind");
-  const stage: CoreStage = { hub, live, exports, stores, opened, coreEngine, shell, core, pendingBotWrites };
+  const stage: CoreStage = { hub, live, exports, stores, opened, coreEngine, shell, core, pendingBotWrites, satelliteWorkers };
   return stage;
 });
 
 /** The engine over the core, the content index, own-table feeds, and the intent runtime (recovery at start). */
 export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: RuntimeInput, lifetime: DaemonLifetime) {
-  const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
+  const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine, satelliteWorkers } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   // R04: `satellites.*` are botlingd's own (server.db), loaded on the first one (or at start when the experimental
   // switch is on or an earlier run left `server:` rows, R15: `welcome.servers` and the `server:` rows); every other
@@ -225,20 +234,43 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   // command, not kept (review R04).
   let satellitesLoaded: import("./satellites").SatelliteCommands | null = null;
   let satellitesClosed = false;
-  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands }) => {
+  const loadSatellites = lazyLoad(() => import("./satellites").then(({ satelliteCommands, satelliteBundleDir, satellitePeerLink, PeerCursorStore }) => {
     const own = satelliteCommands({
       dataDir: paths.dataDir, store, reader: () => hub.reader(), log,
       ownTable: { stream: `srv:${serverId}`, rowsWritten: () => feeds.notify(feeds.ownStream) },
+      // R-ship: `satellites.setup` installs this build's bundle (Resources/satellite packaged, out/satellite in a
+      // checkout) over the satellite's own SSH master, as the satellite of this server. R12-wire: the bots' ledger rows
+      // on the satellite before an upgrade restart; without the bridge (switch off at start) they are unknown (null).
+      setup: {
+        bundleDir: satelliteBundleDir({ packaged: !!s.options.packaged, resourcesPath: process.resourcesPath, outDir: s.options.outDir }),
+        primary: serverId,
+        ledgerRows: (id: string) => satelliteWorkers?.ledgerRows(id) ?? null,
+      },
+      // R12-wire: links (made by R-wire's reconcile) carry the `peer:` entries to the bots' satellite adapters; a
+      // removed satellite's runs end `gone`. Without the bridge (switch off at start) no link is made.
+      ...(satelliteWorkers ? {
+        removed: (id: string) => satelliteWorkers.removed(id),
+        peerLink: satellitePeerLink({
+          serverId, version: BOTLINGD_VERSION, sink: satelliteWorkers.routing, log,
+          cursors: new PeerCursorStore({ submit: (command) => store.submit((tx) => command(tx)), now: () => Date.now() }),
+        }),
+      } : {}),
     });
+    satelliteWorkers?.attach(own);
     satellitesLoaded = own;
-    if (satellitesClosed) own.close();
+    if (satellitesClosed) void own.close();
+    // R-wire: supervisors (and links) follow the switch and the registry from now on; nothing spawns with the switch off.
+    else if (s.satellite === null) own.watch();
     return own;
   }));
+  satelliteWorkers?.loader(loadSatellites);
   const serverRun = (cmd: Command): Promise<unknown> | undefined => {
     if (!cmd.type.startsWith("satellites.")) return undefined;
     return loadSatellites().then((own) => own.run(cmd));
   };
-  yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; satellitesLoaded?.close(); });
+  // R-wire: every link and SSH master ends with botlingd (CS-15: the close waits for each group to be confirmed gone;
+  // one that is not is logged, and the next start's supervisors ask the control socket before any new master).
+  yield* lifetime.finalize("pluginPoll", "satellite servers", () => { satellitesClosed = true; return satellitesLoaded?.close(); });
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); }, serverRun });
   const content = yield* lifetime.acquire("content", Effect.sync(() => new ContentService({
     store, dataDir: paths.dataDir, serverId, onCommitted: (streams: StreamId[]) => hub.committed(streams), audit: (text) => log(`content: ${text}`),
@@ -268,6 +300,8 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
   const report = yield* fromPromise(() => runtime.start());
   marks.lap("runtime.start (recovery, core activation)");
   log(`recovery: ${JSON.stringify(report)}`);
+  // R12-wire: the bots are up and every satellite adapter bound (its runs taken up again): entries are taken from now on.
+  satelliteWorkers?.open();
   // R15: settings.json once (core/settings is loaded with the core already; the import stays lazy for startup-imports):
   // the name this server gives itself, and whether a primary lists its satellites from the first attach (or deletes the
   // `server:` rows an earlier run left, CS-19).
@@ -281,7 +315,14 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Run
     void loadSatellites().catch((error: unknown) => log(`satellites: ${errorText(error)}`));
   }
   const satelliteServers = () => satellitesLoaded?.servers.entries() ?? [];
-  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins, satelliteServers, serverName };
+  // R-wire: the system's resume (main-v3 `powerMonitor`) as one `satellites.wake`; nothing loaded, nothing to wake.
+  const wakeSatellites = async (): Promise<number> => {
+    const own = satellitesLoaded;
+    if (!own || satellitesClosed) return 0;
+    const result = await own.run({ type: "satellites.wake" }) as { told: number };
+    return result.told;
+  };
+  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins, satelliteServers, serverName, wakeSatellites };
   return stage;
 });
 
