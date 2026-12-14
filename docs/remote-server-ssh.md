@@ -241,7 +241,7 @@ protocol boundary (CS-03 mutation batch at review).
 
 | Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `botId` (the starting bot's id: the satellite keeps one worker owner per primary bot id, R10), `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
 | `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
 | `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
 | `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |
@@ -260,10 +260,15 @@ carries `outcome`: `done`, `failed` or `cancelled`), `PeerApproveResult` and `Pe
 same file. The command route of all six is `peer` (`desktop/src/server/intents/commands.ts`): never through a slot.
 
 `peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
-descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
-(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
-`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
-`desktop/src/server/content/serve-file.ts` where it fits (S1).
+descriptor opened `O_NOFOLLOW | O_NONBLOCK` through the root's descriptor (`/proc/self/fd/<root fd>/<path>`), `fstat` a
+regular file with one link (a hard link is refused, as `app_read` does), and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux; no `/proc` refuses every read) inside the folder's root, compared as bytes
+(CS-17). The root is opened `O_DIRECTORY | O_NOFOLLOW` and must have the dev:ino setup recorded in `satellite.json`
+(`folders[].root`, filled by `folderRoot(path)`; a folder without it is refused) and still its recorded real path. Names
+`app_read` protects (`protectedPath`, `desktop/src/core/app-tools/read.ts`) are refused, asked or reached. The answer
+carries the file's size when read; nothing detects a change between two reads of one file (the reader of several pages
+does). `desktop/src/server/content/serve-file.ts` streams HTTP responses and is not reused; only `protectedPath` is (S1).
+Code: `desktop/src/server/peer/content.ts`.
 
 ### Idempotent start keys (T3 #17051)
 
@@ -347,6 +352,22 @@ The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabiliti
 enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
 environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
 as a `host` only for what it declares, and only the folders it lists.
+
+**(R10 decisions, accepted by the coordinator 2026-12-15)** `src/server/peer/workers.ts`:
+
+- `peer.worker.start` carries a required `botId` (above): the satellite keeps one worker owner per primary bot id
+  (its own ledger under `<data>/peer-workers/<sha256(botId)>`, never the id itself as a path part); the primary (R12)
+  must send it.
+- `signedIn` is `found`: the satellite does not run the engine's CLI at every `welcome` to ask whether it is signed in;
+  a run that is not signed in fails on its own and is reported as failed.
+- Phase 1: only Claude has a satellite worker adapter. A satellite declares only `claude` in `capabilities.engines`
+  and refuses a `codex` or `agy` start (`bad_request`).
+- The folder must already exist (the satellite never creates it), and is checked again at start against
+  `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
+  the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
+  where the engine process is spawned (CS-02).
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+  `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 

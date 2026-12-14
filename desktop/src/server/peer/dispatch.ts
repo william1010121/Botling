@@ -18,7 +18,12 @@ import {
   PeerStatusResult, type Command, type WireError,
 } from "../../contract";
 import { commandScope } from "../../protocol/scopes";
+import { peerCleanLine } from "./clean-line";
 import type { SatelliteConfig } from "./config";
+import { contentReadHandler } from "./content";
+import { PEER_WORKER_HANDLERS } from "./workers";
+
+export { peerCleanLine } from "./clean-line";
 
 export type PeerCommandType = (typeof PEER_COMMAND_TYPES)[number];
 export type PeerCommandOf<T extends PeerCommandType> = Extract<Command, { type: T }>;
@@ -34,6 +39,8 @@ export interface PeerHost {
   readonly dataDir: string;
   /** `satellite.json` read now; null when it is gone or broken (the handler refuses). */
   config(): SatelliteConfig | null;
+  /** The satellite's workers (R10); absent or null: worker commands are refused. */
+  workers?(): import("./workers").SatelliteWorkers | null;
   log(line: string): void;
 }
 
@@ -41,10 +48,13 @@ export type PeerHandler<T extends PeerCommandType> = (cmd: PeerCommandOf<T>, con
 export type PeerHandlerTable = { readonly [T in PeerCommandType]?: (host: PeerHost) => PeerHandler<T> };
 
 /**
- * The peer handlers, one entry per command type (R10, R11, R14, R17 each add theirs). Empty until then: every peer
- * command is refused as not offered.
+ * The peer handlers, one entry per command type (R10, R11, R14, R17 each add theirs). A command without one is refused
+ * as not offered. R10: `peer.worker.start`, `peer.worker.status` (workers.ts); R17: `peer.content.read` (content.ts).
  */
-export const PEER_HANDLERS: PeerHandlerTable = {};
+export const PEER_HANDLERS: PeerHandlerTable = {
+  ...PEER_WORKER_HANDLERS,
+  "peer.content.read": (host) => contentReadHandler(host),
+};
 
 /** The answer each command's handler must give; a handler answer that does not match is not sent (`internal`). */
 const PEER_RESULTS: { readonly [T in PeerCommandType]: z.ZodType } = {
@@ -67,18 +77,6 @@ export type PeerAnswer = { ok: true; result: unknown } | { ok: false; error: Wir
 
 type StoredHandler = (cmd: PeerCommand, context: PeerContext) => Promise<unknown>;
 
-/** The most characters `peerCleanLine` keeps (`peer.worker.approve.reason`'s own cap). */
-const CLEAN_LINE_MAX = 2_000;
-
-/**
- * Outside text as one clean line (L-004): every control character (line breaks, ESC, NUL, …) and U+2028 / U+2029 is
- * written as its `\uXXXX` escape, and the result is cut to `max` characters (ending in "…").
- */
-export function peerCleanLine(text: string, max = CLEAN_LINE_MAX): string {
-  const escaped = text.replace(/[\p{Cc}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  const chars = Array.from(escaped);
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : escaped;
-}
 
 /** The command a handler sees: the free-text fields made one clean line (L-004). */
 function cleaned(cmd: PeerCommand): PeerCommand {

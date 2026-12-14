@@ -18,7 +18,7 @@ import { ContractError, PEER_FOLDERS_BYTES, type Command, type PeerWelcome } fro
 import { decodeFrame, FRAME_LIMIT, FrameSplitter, packFrame, peerStreamId, type Message, type MessageOf, type SessionKind } from "../../src/protocol";
 import { Botlingd } from "../../src/server/botlingd";
 import { PeerDispatcher, peerCleanLine, type PeerHandlerTable } from "../../src/server/peer/dispatch";
-import { peerTokenPath, readPeerToken, readSatelliteConfig, readSetupInput, satelliteConfigPath, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
+import { peerTokenPath, readPeerToken, readSatelliteConfig, readSetupInput, satelliteConfigPath, SatelliteConfig, SatelliteConfigError, setUpSatellite } from "../../src/server/peer/config";
 import { admitHello, Satellite, satelliteCoreOptions } from "../../src/server/peer/satellite";
 import { Session, type SessionHost } from "../../src/server/session/session";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
@@ -150,7 +150,7 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
     expect(welcome.peer).toEqual({
       bundle: BUNDLE,
       folders: [{ id: "work", label: "work", path: join(folders.dataDir, "work") }],
-      capabilities: { engines: [], contentRead: false, workerStart: 1, approvals: false },
+      capabilities: { engines: [], contentRead: true, workerStart: 1, approvals: false },
     } satisfies PeerWelcome);
     expect(welcome.next).toEqual({});
     expect(byeOf(socket, PEER)).toBeUndefined();
@@ -572,6 +572,8 @@ describe("R06: botlingd started in satellite mode (in process, real socket)", ()
     expect(clocks(daemon).watchClock).toBeNull();
     const welcome = await firstAnswer(daemon.paths.socket, peerHello(peerToken(dataDir)), PEER);
     expect(welcome).toMatchObject({ t: "welcome", peer: { bundle: BUNDLE, folders: [] } });
+    // R10 review: botlingd attaches the satellite's workers once server.db is open, so the welcome declares Claude.
+    expect((welcome as { peer: { capabilities: { engines: Array<{ engine: string }> } } }).peer.capabilities.engines.map((row) => row.engine)).toEqual(["claude"]);
     const window = await firstAnswer(daemon.paths.socket, localHello("desktop", daemon.token), LOCAL);
     expect(window).toMatchObject({ t: "bye", reason: "role" });
   });
@@ -639,6 +641,11 @@ describe("R06 review: no chaining, the largest welcome, setup's stdin", () => {
     // A satellite.json written past setup with a list over the cap is broken, not half-read (no welcome could carry it).
     writeFileSync(satelliteConfigPath(folders.dataDir), JSON.stringify({ version: 1, primary: PRIMARY, folders: foldersOf(folders.dataDir, PEER_FOLDERS_BYTES + 1) }));
     expect(() => readSatelliteConfig(folders.dataDir)).toThrow(SatelliteConfigError);
+
+    // R17: each folder's `root` stays in satellite.json and is not sent, so the cap counts the list without it.
+    const rooted = (list: typeof largest) => list.map((folder, index) => ({ ...folder, root: { dev: "1", ino: String(index + 1) } }));
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: rooted(largest) }).success).toBe(true);
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: rooted(foldersOf(folders.dataDir, PEER_FOLDERS_BYTES + 1)) }).success).toBe(false);
   });
 
   async function* chunks(parts: Array<Uint8Array | string>, pulled: { n: number }) {
