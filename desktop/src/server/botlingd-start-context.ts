@@ -113,6 +113,8 @@ export interface SessionStage {
   startedAt: number;
   pluginAdmin: PluginAdmin;
   server: SessionServer;
+  /** Satellite mode: its workers (R10/R11), opened before the socket listens and closed with the core. */
+  satelliteWorkers: import("./peer/workers").SatelliteWorkers | null;
 }
 
 /** What each phase takes: everything the phases before it made. */

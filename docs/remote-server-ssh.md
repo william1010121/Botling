@@ -291,6 +291,27 @@ descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the ope
 - It carries worker events, approval requests (below), the final report and `interrupted` markers. It never carries
   `shell.*` or anything addressed to the window. Only the peer session whose `deviceId` is that primary may subscribe;
   a window session's `sub` to a `peer:` stream is refused.
+- **What the satellite writes (R11, `desktop/src/server/peer/stream.ts` and `workers.ts`):** four entry kinds, bodies in
+  `desktop/src/contract/peer.ts` and entry kinds of `desktop/src/protocol/entries.ts`, each naming the run by its `key`,
+  the satellite's `worker` id and the primary's `run`: `peer.event` (one `WorkerEvent` as `event`; text deltas joined into
+  one entry per text run; `process` events are left out, a pid of the satellite means nothing on the primary),
+  `peer.note` (an `app_notify_owner`), and exactly one of `peer.report` (`outcome` `done` / `failed` / `cancelled` and the
+  report text) or `peer.interrupted` (`reason: "restart"`) per run: the satellite settles a run once, in the
+  `server.db` transaction (`peer_runs`, migration v22) that writes that entry. On `botlingd` start every run still under
+  way becomes `peer.interrupted` (its engine process was `botlingd`'s child) and nothing is run again; the worker ledgers
+  are opened again so `status` and a later `send` find the worker (a follow-up starts only after the worker core's
+  `recover` confirmed the old run's processes are gone, CS-15). One entry is at most 192 KiB of JSON (`PEER_ENTRY_BYTES`);
+  a longer text is cut with a marked note (the satellite's worker ledger keeps the whole report). The size cap is
+  64 MiB per stream; refusals while unacked entries fill it are `conflict` errors.
+- **How the satellite answers a `sub` (R11):** no cursor → batches from the oldest entry it keeps of the current
+  `logId`; a cursor of the current `logId` within what is kept → from `cursor.seq + 1`; a cursor of another `logId` →
+  `reset` whose `retired` names it (`keptSeq` 0 when this satellite never had it); a cursor of the current `logId` past
+  the head (the satellite's data went back) or before the oldest kept entry (the primary's did) → the satellite retires
+  its `logId` (`reset`, `reason` `rewind` / `restored`; the kept entries are chained again under a new `logId`, none is
+  dropped, and they count as unacked again). After a `reset` nothing more is sent until the primary subscribes again.
+  An `ack` counts only up to what that session was sent, and is checked again in the transaction that stores it.
+  `peer.worker.cancel` of a key the satellite does not know yet is kept (`peer_cancels`): the start that comes later is
+  refused (`cancelled`). `peer.worker.send` to a worker at work answers `busy` and stores nothing.
 - **Ack:** the primary sends the stream's `ack { stream, cursor }` only after it has durably written the entries up to
   that cursor into its own ledger and worker log (so a primary crash between receive and write replays them, CS-13).
 - Retention on the satellite: **an unacked entry is never dropped**, by age or by size. Acked entries are pruned after

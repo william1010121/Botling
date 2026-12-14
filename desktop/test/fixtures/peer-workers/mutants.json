@@ -14,7 +14,7 @@
   {
    "id": "m02-serialize-key",
    "file": "src/server/peer/workers.ts",
-   "find": "const prior = this.admitting.get(cmd.key) ?? Promise.resolve();",
+   "find": "const prior = this.admitting.get(id) ?? Promise.resolve();",
    "replace": "const prior = Promise.resolve();",
    "why": "admissions serialized per key (a start overtaking a refused first one)"
   },
@@ -56,14 +56,14 @@
   {
    "id": "m08-recheck-at-cwd",
    "file": "src/server/peer/workers.ts",
-   "find": "cwd: () => recheckFolder(config(), folder, guarded),",
+   "find": "cwd: () => recheckFolder(this.config(), folder, guarded),",
    "replace": "cwd: () => folder.path,",
    "why": "CS-02: folder checked again where the process starts"
   },
   {
    "id": "m09-forget-key",
    "file": "src/server/peer/workers.ts",
-   "find": "await this.host.submit((tx) => { tx.prepare(\"DELETE FROM peer_workers WHERE key = ? AND worker = ?\").run(cmd.key, worker); });",
+   "find": "tx.prepare(\"DELETE FROM peer_workers WHERE key = ? AND worker = ?\").run(cmd.key, worker);",
    "replace": "",
    "why": "a refused start forgets its key"
   },
@@ -119,8 +119,8 @@
   {
    "id": "m17-status-interrupted",
    "file": "src/server/peer/workers.ts",
-   "find": "if (!found) return { key, worker: row.worker, run: row.run, state: \"interrupted\" };",
-   "replace": "if (!found) return { key, state: \"unknown\" };",
+   "find": "if (!this.find(run.owner, run.worker)) return { key, worker: run.worker, run: run.run, state: \"interrupted\" };",
+   "replace": "if (!this.find(run.owner, run.worker)) return { key, state: \"unknown\" };",
    "why": "a known key never reads as unknown (the primary would resend)"
   },
   {

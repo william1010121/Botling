@@ -317,6 +317,7 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Con
 export function startSessions(s: ContentInput): SessionStage {
   const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds, satellite } = s;
   const startedAt = Date.now();
+  const workers = satellite ? satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env: s.env, log }) : null;
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
   later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
   const sessionHost: SessionHost = {
@@ -342,13 +343,11 @@ export function startSessions(s: ContentInput): SessionStage {
       subscribe: (stream, cursor, sink) => feeds.subscribe(stream, cursor, sink),
     },
     // Satellite mode: peer hellos with `peer.token` and the peer request dispatcher. A primary has none and refuses both.
-    // R10: its workers start `claude` in the allowed folders (peer/workers.ts), keyed in server.db `peer_workers`.
-    satellite: satellite ? new Satellite({
-      dataDir: paths.dataDir, outDir: options.outDir, log,
-      workers: satelliteWorkers({ dataDir: paths.dataDir, submit: (command) => store.submit((tx) => command(tx)), env: s.env, log }),
-    }) : null,
+    // R10: its workers start `claude` in the allowed folders (peer/workers.ts), keyed in server.db `peer_workers`;
+    // R11: their life cycle goes to the `peer:` stream a peer session reads (peer/stream.ts).
+    satellite: workers ? new Satellite({ dataDir: paths.dataDir, outDir: options.outDir, log, workers }) : null,
   };
   const server = new SessionServer(paths.socket, sessionHost, options.session);
   feeds.start();
-  return { startedAt, pluginAdmin, server };
+  return { startedAt, pluginAdmin, server, satelliteWorkers: workers };
 }

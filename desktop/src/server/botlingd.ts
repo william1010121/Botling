@@ -146,6 +146,13 @@ export class Botlingd {
     s: Ctx, daemon: Botlingd, lifetime: DaemonLifetime, began: number,
   ) {
     const { options, env, paths, log, store, serverId, hub, core, server } = s;
+    // Satellite mode (R11): runs found under way at the last stop become `interrupted` (one `peer:` entry each, never
+    // run again) and the worker ledgers are opened again, before any peer can ask; the workers stop with the core.
+    const workers = s.satelliteWorkers;
+    if (workers) {
+      yield* fromPromise(() => workers.open(() => { try { return readSatelliteConfig(paths.dataDir); } catch { return null; } }));
+      yield* lifetime.finalize("core", "satellite workers", () => workers.close());
+    }
     // Register before opening ingress: listen can fail after the socket binds.
     yield* lifetime.acquire("sessions", Effect.succeed(server), "sessions", (server) => server.close());
     yield* fromPromise(() => server.listen());

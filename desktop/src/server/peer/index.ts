@@ -4,3 +4,4 @@ export { PEER_TOKEN_FILE, peerTokenPath, readPeerToken, readSatelliteConfig, SAT
 export { PEER_HANDLERS, PeerDispatcher, type PeerAnswer, type PeerContext, type PeerGrant, type PeerHandler, type PeerHandlerTable, type PeerHost } from "./dispatch";
 export { admitHello, Satellite, satelliteCoreOptions, type HelloAdmission, type SatelliteGate } from "./satellite";
 export { checkFolder, claudeSatelliteCores, PEER_WORKER_HANDLERS, recheckFolder, SATELLITE_WORKER_TOOLS, SatelliteWorkers, type SatelliteWorkersHost } from "./workers";
+export { PeerStream, PeerStreamReader, PEER_ACKED_KEEP_MS, PEER_STREAM_CAP_BYTES } from "./stream";

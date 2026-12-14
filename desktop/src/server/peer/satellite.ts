@@ -22,6 +22,7 @@ import type { MessageOf, SessionKind } from "../../protocol";
 import { sameToken } from "../session/paths";
 import { readBundleVersion, readPeerToken, readSatelliteConfig, type SatelliteConfig } from "./config";
 import { PEER_HANDLERS, PeerDispatcher, type PeerGrant, type PeerHandlerTable } from "./dispatch";
+import type { PeerStream } from "./stream";
 import type { SatelliteWorkers } from "./workers";
 
 /** The `deviceId` the desktop window says hello with (session.ts `opened`). */
@@ -109,6 +110,9 @@ export class Satellite implements SatelliteGate {
   }
 
   peerToken(): string | null { return readPeerToken(this.options.dataDir); }
+
+  /** The `peer:` stream a peer session reads (R11, stream.ts); null without workers (a `sub` is then refused). */
+  get stream(): PeerStream | null { return this.options.workers?.stream ?? null; }
 
   /** What this satellite declares: only what has a handler; the engines its worker start (R10) runs, found here. */
   capabilities(): PeerCapabilities {

@@ -131,6 +131,42 @@ export const PeerReadResult = z.strictObject({
 export type PeerReadResult = z.infer<typeof PeerReadResult>;
 
 // ---------------------------------------------------------------------------------------------
+// Entries of the `peer:<primary>` stream (card R11, docs/remote-server-ssh.md "The `peer:` stream")
+//
+// Each is also an entry kind of the protocol (protocol/entries.ts `ProtocolEntryEvent`): `peer.event`, `peer.report`,
+// `peer.note`, `peer.interrupted`. Every body names the run by its `key` (the `start` or `send` key the primary
+// recorded), the satellite's worker id and the primary's run number. A run gets exactly one `peer.report` or one
+// `peer.interrupted`, never both (the satellite settles it once, in the transaction that writes that entry).
+
+/**
+ * The most JSON-escaped UTF-8 bytes of one `peer:` entry (the whole entry, header fields and hash included): well under
+ * the frame limit (256 KiB) less the batch envelope, so every entry fits one `batch`. A longer event or report text is
+ * cut to fit; the satellite worker's ledger keeps the whole report.
+ */
+export const PEER_ENTRY_BYTES = 192 * 1024;
+const PeerRunRef = { key: PeerKey, worker: PeerWorkerId, run: PeerRun };
+/** One normalized worker event (core/worker-core/events.ts `WorkerEvent`) as an object with its own `type`. */
+export const PeerWorkerEvent = z.record(z.string(), z.unknown()).refine((event) => typeof event.type === "string" && event.type.length > 0 && event.type.length <= 64, { message: "a worker event with its type" });
+/** `peer.event`: one worker event of a run (text deltas joined, see workers.ts; `process` is never sent). */
+export const PeerEventBody = z.strictObject({ ...PeerRunRef, event: PeerWorkerEvent });
+/** `peer.report`: the run ended; its outcome and the worker's report text. */
+export const PeerReportBody = z.strictObject({ ...PeerRunRef, outcome: PeerOutcome, text: z.string().max(PEER_ENTRY_BYTES) });
+/** `peer.note`: an app_notify_owner from the run under way. */
+export const PeerNoteBody = z.strictObject({
+  ...PeerRunRef, kind: z.enum(["report", "question"]), name: z.string().max(200), message: z.string().max(PEER_ENTRY_BYTES),
+  files: z.array(z.string().max(4_096)).max(100),
+});
+/**
+ * `peer.interrupted`: the satellite's `botlingd` stopped or crashed while the run was under way (`turn.interrupted`
+ * semantics, protocol/interrupted.ts): the run is over and is never run again by itself; the head decides.
+ */
+export const PeerInterruptedBody = z.strictObject({ ...PeerRunRef, reason: z.literal("restart") });
+export type PeerEventBody = z.infer<typeof PeerEventBody>;
+export type PeerReportBody = z.infer<typeof PeerReportBody>;
+export type PeerNoteBody = z.infer<typeof PeerNoteBody>;
+export type PeerInterruptedBody = z.infer<typeof PeerInterruptedBody>;
+
+// ---------------------------------------------------------------------------------------------
 // The satellite's `welcome` to a peer (`welcome.peer`)
 
 /** An installed bundle: `<package version>+<bundle sha256>`. */
