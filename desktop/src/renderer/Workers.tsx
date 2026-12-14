@@ -152,15 +152,16 @@ export function WorkersMenu({ bot, bots, onOpen, onClose }: { bot: BotView; bots
 
 /**
  * Under a worker watched in the main area: who it takes instructions from, the files it changed, and "Ask <owner>"
- * (the owner's chat, with this worker as a reference in its input box). Nothing here types to the worker.
+ * (the owner's chat, with this worker as a reference in its input box). Nothing here types to the worker; `canResume`
+ * (an interrupted run the page's header offers to resume) drops the "read only" words.
  */
-export function WorkerAskBar({ owner, ownerName, worker, files = [], onAsk, onOpenFile }: {
+export function WorkerAskBar({ owner, ownerName, worker, files = [], onAsk, onOpenFile, canResume = false }: {
   owner: BotView | null; ownerName?: string; worker: SubagentRowView; files?: string[];
-  onAsk: (ownerId: string, worker: AskWorker) => void; onOpenFile?: (path: string) => void;
+  onAsk: (ownerId: string, worker: AskWorker) => void; onOpenFile?: (path: string) => void; canResume?: boolean;
 }) {
   const ask = askState(owner, ownerName);
   return (
-    <div className="wk-askbar" role="region" aria-label="Worker, read only">
+    <div className="wk-askbar" role="region" aria-label={canResume ? "Worker" : "Worker, read only"}>
       {files.length > 0 && (
         <div className="wk-files"><span className="wk-lab">Files changed · {files.length}</span>
           {files.map((file) => onOpenFile
@@ -169,8 +170,8 @@ export function WorkerAskBar({ owner, ownerName, worker, files = [], onAsk, onOp
         </div>
       )}
       <div className="wk-lf">
-        <span className="wk-ro">read only</span>
-        <span className="wk-tm wk-hint">{ask.note}</span>
+        {!canResume && <span className="wk-ro">read only</span>}
+        {!canResume && <span className="wk-tm wk-hint">{ask.note}</span>}
         <button type="button" className="wk-ask" disabled={!ask.ok} title={owner ? `${owner.name}’s chat, with this worker as a reference` : undefined}
           onClick={() => owner && onAsk(owner.id, { id: worker.id, title: worker.title || "Worker", ...(worker.agentId ? { agentId: worker.agentId } : {}) })}>Ask {owner?.name ?? ownerName ?? "its owner"}</button>
       </div>

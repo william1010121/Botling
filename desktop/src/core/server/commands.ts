@@ -306,7 +306,7 @@ export class CoreCommands {
       }
       case "agent.targets": return this.host.agentTargets(cmd.botId, cmd.subagentId);
       case "agent.move": return this.host.moveAgent(cmd.botId, cmd.subagentId, cmd.to, { notifyAgent: cmd.notifyAgent === true });
-      case "agent.message": return this.host.agentMessageCommand(cmd.botId, cmd.subagentId, cmd.text);
+      case "agent.message": return this.host.agentMessageCommand(cmd.botId, cmd.subagentId, cmd.text, cmd.resumeRun);
       case "agent.stop": return this.host.agentStopCommand(cmd.botId, cmd.subagentId);
       case "card.redo": throw new ContractError("not_found", "There is no card for that worker.");
       case "agent.group": return this.host.groupAgents(cmd.botId, cmd.subagentIds, { kind: "newSubBot", name: cmd.name, ...(cmd.note ? { note: cmd.note } : {}) });
