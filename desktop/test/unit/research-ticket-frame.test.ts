@@ -158,7 +158,9 @@ function row(id: string, values: Partial<Ticket> = {}): Ticket {
 
 type Params = { id?: string; submission?: Submission };
 
-async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null) {
+type Storage = { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> };
+
+async function mountPanel(rows: Ticket[], respond: (method: string, params: Params) => unknown = () => null, storage?: Storage) {
   vi.useFakeTimers();
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const bundle = join(desktop, "out", "builtin-plugins", "botling.tickets", "dist", "web.js");
@@ -168,7 +170,7 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   const call = vi.fn(async (method: string, params: Params) => respond(method, params) ?? (method === "list" ? [...rows] : null));
   let dispose = () => {};
   activate({
-    context: { botId: "project" }, host: { call },
+    context: { botId: "project" }, host: { call }, ...(storage ? { storage } : {}),
     panels: { register: (_id: string, mount: (root: HTMLElement) => () => void) => { dispose = mount(root); } },
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -181,6 +183,60 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   const enter = (options: KeyboardEventInit = {}) => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, ...options }));
   return { root, call, find, click, item, input, type, enter, dispose };
 }
+
+it("remembers the folded question tree in the frame's shell storage across tickets, remounts and an early click", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const rows = [row("T-01", { parentId: null }), row("T-02", { parentId: "T-01" })];
+  const first = await mountPanel(rows, undefined, storage);
+  try {
+    expect(first.find("nav").hidden).toBe(false);
+    first.click("收合問題樹");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.find("nav").hidden).toBe(true);
+    expect(storage.set).toHaveBeenLastCalledWith("railCollapsed", true);
+    first.find(".last-reply").click();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(first.find(".meta .id").textContent).toBe("T-02");
+    expect(first.find("nav").hidden).toBe(true);
+  } finally { first.dispose(); }
+  document.body.replaceChildren();
+
+  // A new mount (another tab or chat, an app restart: the shell storage is on disk) reads the fold back.
+  const second = await mountPanel(rows, undefined, storage);
+  try {
+    expect(storage.get).toHaveBeenCalledWith("railCollapsed");
+    expect(second.find("nav").hidden).toBe(true);
+    second.click("展開問題樹");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.find("nav").hidden).toBe(false);
+    expect(storage.set).toHaveBeenLastCalledWith("railCollapsed", false);
+  } finally { second.dispose(); }
+  document.body.replaceChildren();
+
+  // A click made before the storage answers wins over the stored value; a storage that fails leaves the tree open.
+  kept.set("railCollapsed", true);
+  let answer = (_value: unknown) => {};
+  const slow = { get: vi.fn(() => new Promise<unknown>(resolve => { answer = resolve; })), set: vi.fn(async () => {}) };
+  const third = await mountPanel(rows, undefined, slow);
+  try {
+    third.click("收合問題樹");
+    third.click("展開問題樹");
+    answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(third.find("nav").hidden).toBe(false);
+    expect(slow.set).toHaveBeenLastCalledWith("railCollapsed", false);
+  } finally { third.dispose(); }
+  document.body.replaceChildren();
+  const broken = { get: vi.fn(async () => { throw new Error("storage unavailable"); }), set: vi.fn(async () => { throw new Error("full"); }) };
+  const fourth = await mountPanel(rows, undefined, broken);
+  try {
+    expect(fourth.find("nav").hidden).toBe(false);
+    fourth.click("收合問題樹");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fourth.find("nav").hidden).toBe(true);
+  } finally { fourth.dispose(); }
+});
 
 it("shows even exact engine names as worker text when assignments lack an engine field", async () => {
   const names = ["Claude", "Codex", "agy", "Antigravity"];
