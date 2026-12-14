@@ -29,7 +29,7 @@ import { openServerStore, startBackgroundPrune, type ServerStore } from "./store
 
 export {
   BOTLINGD_VERSION, DataDirInUseError, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant,
-  SERVER_NAME, storeKeyOf,
+  serverName, storeKeyOf,
 } from "./botlingd-config";
 export type { BotlingdOptions } from "./botlingd-config";
 export { outDirOf } from "./botlingd-setup";
