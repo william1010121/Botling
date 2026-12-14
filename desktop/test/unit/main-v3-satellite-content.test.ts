@@ -41,6 +41,8 @@ class Satellite extends EventEmitter implements ReadLink {
     return new Promise<T>((resolve, reject) => {
       opts.signal?.addEventListener("abort", () => reject(new PeerLinkError("cancelled", "cancelled")), { once: true });
       this.asked.push({ offset: read.offset, length: read.length, aborted: () => opts.signal?.aborted === true });
+      // A window that keeps reading without progress is a failure here, not a hang (no test may spin).
+      if (this.asked.length > 64) { reject(new PeerLinkError("answer", "too many reads", "bad_request")); return; }
       const answer = () => {
         this.onRead(this.asked.length);
         const file = this.files.get(read.path);
@@ -168,6 +170,10 @@ describe("R18: a PDF from a satellite folder loads by ranges", () => {
     expect(response.headers.get("content-security-policy")).toBe(SATELLITE_FILE_CSP);
     expect(SATELLITE_FILE_CSP).toMatch(/^sandbox; default-src 'none'/);
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    // An extension that names an Object property is not a type (CS-01).
+    r.satellite.files.set("a.constructor", bytes("odd", 10));
+    const odd = await r.protocol.handle(get(satelliteContentUrl({ satelliteId: "sat1", folder: "work", path: "a.constructor" })));
+    expect(odd.headers.get("content-type")).toBe("application/octet-stream");
   });
 
   it("the satellite's refusal is a 404 (no detail); an unknown satellite too", async () => {

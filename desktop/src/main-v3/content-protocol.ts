@@ -42,6 +42,8 @@ export const ANSWER_TIMEOUT_MS = 10_000;
 
 /** How long main waits for one satellite read (the primary gives the satellite 30 s, `READ_TIMEOUT_MS`). */
 export const SATELLITE_READ_TIMEOUT_MS = 35_000;
+/** A satellite file's type by its extension: the preview types and PDF (previews of a satellite folder, R18). */
+const SATELLITE_TYPES: Readonly<Record<string, string>> = { ...PREVIEW_TYPES, pdf: "application/pdf" };
 /** The page policy of a satellite file: nothing it names loads or runs (`sandbox`), its own media only. */
 export const SATELLITE_FILE_CSP = `sandbox; ${CHAT_MEDIA_CSP}`;
 
@@ -262,7 +264,8 @@ export class ContentProtocol {
     }
     request.signal?.addEventListener("abort", cancel, { once: true });
     const size = first.size;
-    const type = PREVIEW_TYPES[file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
+    const ext = file.path.slice(file.path.lastIndexOf(".") + 1).toLowerCase();
+    const type = Object.hasOwn(SATELLITE_TYPES, ext) ? SATELLITE_TYPES[ext]! : "application/octet-stream";
     const headers = new Headers({ "Content-Type": type, "Content-Security-Policy": SATELLITE_FILE_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Accept-Ranges": "bytes" });
     // Chromium's PDF viewer is a top-level document of its own: no page policy on the PDF response (as `file/` grants).
     if (type === "application/pdf") headers.delete("Content-Security-Policy");

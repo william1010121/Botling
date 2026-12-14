@@ -237,6 +237,13 @@
    "find": "if (bytes.length === 0) throw",
    "replace": "if (false) throw",
    "why": "an empty page before the end ends the body (no endless reads)"
+  },
+  {
+   "id": "m34-type-hasown",
+   "file": "src/main-v3/content-protocol.ts",
+   "find": "const type = Object.hasOwn(SATELLITE_TYPES, ext) ? SATELLITE_TYPES[ext]! : \"application/octet-stream\";",
+   "replace": "const type = (SATELLITE_TYPES as Record<string, string>)[ext] ?? \"application/octet-stream\";",
+   "why": "CS-01: an extension from the URL is looked up with Object.hasOwn"
   }
  ]
 }
