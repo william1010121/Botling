@@ -85,4 +85,8 @@ export const workflow: Record<keyof typeof en, Word> = {
   "card.questionsMany": "{n} 個問題",
   "card.answered": "已回答",
   "card.install": "安裝外掛",
+  "restartHold.title": "重啟正在等工作結束",
+  "restartHold.waiting": "等待中",
+  "restartHold.restartNow": "現在重啟（會停止進行中的工作）",
+  "restartHold.sendNow": "先用目前設定送出（重啟之後再做）",
 };

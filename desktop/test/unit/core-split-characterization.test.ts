@@ -116,6 +116,7 @@ const UNKNOWN = "nope-plugin";
 const NO_PLUGIN: [string, string] = ["not_found", `No plugin "${UNKNOWN}".`];
 const NO_BOT: [string, string] = ["not_found", "No such bot."];
 const GONE_AGENT: [string, string] = ["not_found", "No such agent."];
+const REQUEST = "98BDBF26-850C-4521-AEB4-CCF9073E8BD2";
 const STORE = { url: "https://raw.githubusercontent.com/william1010121/botling-plugins/main/index.json", official: true, fetchedAt: null, fromCache: false, error: null, offline: false, loading: false, appVersion: null, entries: [], updates: 0 };
 const keys = (value: object) => Object.keys(value).sort();
 const SETTINGS_KEYS = [
@@ -125,15 +126,22 @@ const SETTINGS_KEYS = [
   "subagentHourCache", "subagentModel", "tabLayouts", "titleBar", "updateCheck",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });
-const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
+const botState = { graphicMode: false, botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
   { type: "workflow.start", cmd: () => ({ type: "workflow.start", botId: MISSING_BOT, requestId: PROJECT, goal: "Compare" }), err: NO_BOT, events: [] },
   { type: "workflow.control", cmd: () => ({ type: "workflow.control", botId: MISSING_BOT, subBotId: PROJECT, action: "stop" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
-    pick: (r) => ({ keys: keys(r), bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
-    ok: { keys: ["bots", "chat", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
+    pick: (r) => ({ keys: keys(r), chatReads: r.chatReads, bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
+    ok: { keys: ["bots", "chat", "chatReads", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], chatReads: true, bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
+  // The narrow reads a bot switch uses (`chatReads` above advertises them): one bot's whole chat, and its chat without the lines.
+  { type: "chat.open", cmd: () => ({ type: "chat.open", botId: PROJECT }), events: [],
+    pick: (r) => ({ keys: keys(r), botId: r.botId, messages: r.messages.length, running: r.running }),
+    ok: { keys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], botId: "<uuid>", messages: 0, running: null } },
+  { type: "chat.meta", cmd: () => ({ type: "chat.meta", botId: PROJECT }), events: [],
+    pick: (r) => ({ keys: keys(r), running: r.running, live: r.live, runs: r.runs }),
+    ok: { keys: ["decorations", "heads", "live", "pendingFiles", "pluginData", "routines", "running", "runs"], running: null, live: [], runs: [] } },
   { type: "plugins.list", cmd: () => ({ type: "plugins.list" }), events: [],
     pick: (r) => ({ names: r.plugins.map((p: any) => p.name), broken: r.broken, host: r.host }), ok: { names: ["ccb-components", "ccb-core"], broken: [], host: { running: false, problem: null } } },
   { type: "plugins.enable", cmd: () => ({ type: "plugins.enable", name: UNKNOWN, enabled: true }), err: NO_PLUGIN, events: [] },
@@ -165,6 +173,10 @@ const rows: Row[] = [
   { type: "bots.create", cmd: () => ({ type: "bots.create", name: "Scout", job: "Look around" }), after: (v, r) => { v.bot = r?.botId; }, ok: { botId: "<uuid>", created: true },
     events: ["bot.updated", "message.added", "bot.updated", "message.added", "message.updated", "turn.started", "bot.updated", "message.added", "turn.delta", "turn.finished", "message.updated", "bot.updated"] },
   { type: "bots.remove", cmd: (v) => ({ type: "bots.remove", botId: v.bot }), ok: { removed: true }, events: ["bot.removed", "message.added", "bot.updated"] },
+  // Dedicated tab bots: a project with no tab yet lists none; binding a view no plugin offers is refused before anything is saved.
+  { type: "tabs.list", cmd: () => ({ type: "tabs.list", owner: PROJECT, requestId: REQUEST }), ok: { tabs: [] }, events: [] },
+  { type: "tabs.bind", cmd: () => ({ type: "tabs.bind", owner: PROJECT, source: { kind: "view", plugin: UNKNOWN, view: "main" }, mode: "owner", requestId: REQUEST }),
+    err: ["not_found", "That tab is unavailable for this bot."], events: [] },
   { type: "subagent.settle", cmd: () => ({ type: "subagent.settle", botId: PROJECT, subagentId: "nope", settled: true }), err: ["not_found", "No such subagent."], events: [] },
   { type: "link.authorize", cmd: () => ({ type: "link.authorize", botId: MAIN, url: "https://example.com/a" }), ok: { result: false, linked: false }, events: [] },
   { type: "results.list", cmd: () => ({ type: "results.list", botId: MAIN }), ok: { results: [] }, events: [] },
@@ -200,7 +212,7 @@ const rows: Row[] = [
   { type: "plugins.file", cmd: () => ({ type: "plugins.file", name: UNKNOWN, path: "web.js" }), err: ["not_found", "No such file."], events: [] },
   { type: "heads.set", cmd: () => ({ type: "heads.set", botId: MAIN, engines: ["claude"] }), ok: { engines: ["claude"] }, events: ["bot.updated", "heads.updated"] },
   { type: "usage.view", cmd: () => ({ type: "usage.view", localOnly: true }), pick: (r) => ({ keys: keys(r), spent: r.spent, tokens: r.tokens, byBot: r.byBot, history: r.history }), events: [],
-    ok: { keys: ["antigravity", "byBot", "claude", "codex", "day", "history", "quotaStatus", "spendingStatus", "spent", "tokens"], spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [], history: [] } },
+    ok: { keys: ["antigravity", "byBot", "claude", "codex", "day", "history", "quotaHistory", "quotaStatus", "spendingStatus", "spent", "tokens"], spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [], history: [] } },
   { type: "doctor.view", cmd: () => ({ type: "doctor.view" }), ok: { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }, events: [] },
   { type: "doctor.run", cmd: () => ({ type: "doctor.run", includeLatest: false }), pick: (r) => ({ keys: keys(r), tools: r.checks.map((c: any) => c.tool), isRunning: r.isRunning, includedLatest: r.includedLatest }), events: ["doctor.updated"],
     ok: { keys: ["checkedAt", "checks", "includedLatest", "isRunning", "needsAttention"], tools: ["claude", "codex", "antigravity"], isRunning: false, includedLatest: false } },
@@ -215,6 +227,8 @@ const rows: Row[] = [
   { type: "chat.react", cmd: (v) => ({ type: "chat.react", botId: MAIN, messageId: v.q1, emoji: "👍", present: true }), ok: { changed: true }, events: ["message.updated"] },
   { type: "chat.history", cmd: (v) => ({ type: "chat.history", botId: MAIN, before: v.q1 }), pick: (r) => ({ ...r, messages: r.messages.map((m: any) => [m.role, m.text]) }), events: [],
     ok: { messages: [["notice", 'New bot "Scout": Look around'], ["notice", 'Removed the bot "Scout". Its folder stays at <data>/bots/<uuid>.'], ["notice", "Ignore me?"]], hasMore: false, older: 0, found: false } },
+  // An inline HTML attachment is read only by its stored id and the message it belongs to: an id never saved reads as null.
+  { type: "chat.htmlRender", cmd: (v) => ({ type: "chat.htmlRender", botId: MAIN, messageId: v.q1, renderId: "0".repeat(64) }), ok: { html: null }, events: [] },
   { type: "task.output", cmd: (v) => ({ type: "task.output", botId: MAIN, messageId: v.q1, taskId: "t1" }), ok: { text: "" }, events: [] },
   { type: "subagent.view", cmd: () => ({ type: "subagent.view", botId: PROJECT, subagentId: "nope" }), err: ["not_found", "No such subagent."], events: [] },
   { type: "worker.cwd", cmd: () => ({ type: "worker.cwd", botId: PROJECT, subagentId: "nope" }), ok: { cwd: "<folder>" }, events: [] },
@@ -249,7 +263,7 @@ const rows: Row[] = [
 ];
 
 /** The commands `handle` takes before the update boot receipt commits (the first line of `handle`). */
-const BEFORE_COMMIT = ["boot.commit", "chat.snapshot", "settings.get", "plugins.list", "plugins.web", "plugins.file", "results.list", "waiting.list", "bot.settings", "usage.view", "doctor.view", "attachment.file", "card.image", "link.authorize", "chat.shown"];
+const BEFORE_COMMIT = ["boot.commit", "chat.snapshot", "chat.open", "chat.meta", "settings.get", "plugins.list", "plugins.web", "plugins.file", "results.list", "waiting.list", "bot.settings", "usage.view", "doctor.view", "attachment.file", "card.image", "link.authorize", "chat.shown"];
 /**
  * The text of the command switch. It is read from the file that holds it: `core/server.ts` today, and the file the switch is moved to
  * (`core/server/*.ts`, M7-S67) after the cut, so the move does not need this test changed. From the signature line before the
@@ -313,7 +327,7 @@ describe("Core.handle: one call per command", () => {
     }
   });
 
-  it("before the update boot receipt commits, every command but fifteen is refused the same way; boot.commit then lets them through", async () => {
+  it("before the update boot receipt commits, every command but seventeen is refused the same way; boot.commit then lets them through", async () => {
     const h = openCore();
     const refused = rows.filter((row) => !BEFORE_COMMIT.includes(row.type));
     expect(refused).toHaveLength(rows.length - BEFORE_COMMIT.length);

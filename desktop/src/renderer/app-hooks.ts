@@ -5,7 +5,7 @@ import type { Client } from "./client";
 import type { WorkspaceStore } from "./store";
 import { pinnedNumber } from "./app-shared";
 import { setShortcutLabels } from "./shortcut-labels";
-import { namedBot, mainTabsFor, STORAGE_TAB, tabKey, type MainTab } from "./main-tabs";
+import { namedBot, mainTabsFor, tabKey, type MainTab, type NativeTab } from "./main-tabs";
 import { chatMainTabs } from "./chat-slot";
 import { openReport } from "./report-opener";
 import { postToChat } from "./editor-surface";
@@ -148,8 +148,8 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
     const list = picks.current.get(botId);
     return list?.length ? list[list.length - 1]!.tab : store.getView().settings?.mainTabs?.[botId] ?? null;
   }, [store]);
-  const choose = useCallback((botId: string, next: MainTab | typeof STORAGE_TAB | null) => {
-    const tab = next === STORAGE_TAB ? STORAGE_TAB : next ? tabKey(next) : null;
+  const choose = useCallback((botId: string, next: MainTab | NativeTab | null) => {
+    const tab = typeof next === "string" ? next : next ? tabKey(next) : null;
     setVisit((current) => current.botId === botId
       ? { ...current, openingTab: null }
       : { ...current, requestedBot: botId });
@@ -178,7 +178,7 @@ export interface BuiltinRunnerInput {
   store: WorkspaceStore;
   fail: (failure: unknown) => void;
   setError: (message: string | null) => void;
-  chooseTab: (botId: string, next: MainTab | typeof STORAGE_TAB | null) => void;
+  chooseTab: (botId: string, next: MainTab | NativeTab | null) => void;
   setWhiteboardOn: (on: boolean) => void;
   selectBot: (botId: string, fullChat?: boolean) => void;
   /** Read when a chat is opened at a line: App's `quoteNow.current`, which is declared further down than the runner. */

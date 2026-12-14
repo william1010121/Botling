@@ -4,7 +4,7 @@ import { post } from "./bridge";
 import { buildNear, detailReply, keepFrames, releaseFrames } from "./components";
 import { startTaskTicks, taskOutput } from "./tasks";
 import { Composer, sendFile } from "./composer";
-import { extensions, feedback, jumpTo, messageElement, messageMenu, refreshRetryNote, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
+import { extensions, jumpTo, messageElement, refreshRetryNote, replyTools, refreshThinkNote, typingElement, updateTypingElement } from "./messages";
 import { fillSubagentBar, subagentLiveElement, subagentMessageElement } from "./subagent";
 import { showMainSpeed } from "./subagent-speed";
 import { handleMediaClicks } from "./lightbox";
@@ -235,16 +235,10 @@ class Chat {
       animateArrivals = false;
     }
 
-    // Turning developer mode on or off redraws every reply with or without its flag.
-    const flagged = !!state.feedback && !state.subagent;
-    const menu = state.subagent ? [] : state.messageMenu ?? [];
-    const previews = state.subagent ? [] : state.previewMenu ?? [];
     // Plugins' buttons beside links (chat/link): the page matches each link itself, nothing is redrawn for them.
     setLinkMenu(state.subagent ? [] : state.linkMenu ?? []);
-    if (flagged !== feedback.enabled || JSON.stringify(menu) !== JSON.stringify(messageMenu.items) || JSON.stringify(previews) !== JSON.stringify(messageMenu.previews)) {
-      feedback.enabled = flagged;
-      messageMenu.items = menu;
-      messageMenu.previews = previews;
+    // New reply tools (developer mode's flag, plugins' reply menus, a chart's ⋯) redraw every reply with them.
+    if (replyTools(state)) {
       this.clearList();
       animateArrivals = false;
     }

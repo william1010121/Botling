@@ -3,6 +3,7 @@ import { htmlRenderCard } from "./html-render-card";
 import { htmlRenderMarkers } from "./html-render-placement";
 import { inlineCard } from "./inline-card";
 import { findMessageRow } from "./message-navigation";
+import { isRestartHold, restartHoldCard } from "./restart-hold";
 import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
 import { artifactCard } from "./artifacts";
 import { historicalInlineComponent } from "./historical-inline";
@@ -68,6 +69,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
     return bubble;
   }
   const confirmation = installConfirmation(message);
+  const restartHold = isRestartHold(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));
   if (message.steps?.length) bubble.append(stepsElement(message.id, message.steps, message.earlier === true));
   const displays = (message.displays ?? (message.display ? [message.display] : []))
@@ -158,6 +160,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
   }
   if (message.choices && message.ignoredAt) {
     bubble.append(ignoredQuestion(message));
+  } else if (restartHold) {
+    // Its ways out are the card's own icon buttons (restart-hold.ts), drawn around the text below.
   } else if (message.choices) {
     // Loose: the app leaves out a nil chosen or answer (undefined), not only null.
     const answered = message.chosen != null || message.answer != null;
@@ -218,6 +222,10 @@ export function botBody(message: MessageView, components: Record<string, Compone
     open.textContent = t("steps.openSubagent");
     open.addEventListener("click", () => post({ type: "openSource", messageID: message.id }));
     bubble.append(open);
+  }
+  if (restartHold && !message.ignoredAt) {
+    const pick = message.open ? (index: number) => { const action = answerAction(message.id, { index }); if (action) post(action); } : null;
+    bubble.append(restartHoldCard(message, [...bubble.childNodes], pick));
   }
   if (confirmation) {
     bubble.append(inlineCard({

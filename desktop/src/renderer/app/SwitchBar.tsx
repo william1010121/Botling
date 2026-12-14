@@ -4,14 +4,13 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { isMaintainer, type BotView, type SubagentRowView } from "../../contract";
 import { CHAT_TAB, type TabLayout } from "../../contract/tab-layout";
 import type { WebChrome } from "../app-shared";
-import { STORAGE_TAB, tabChild, tabKey, type MainTab } from "../main-tabs";
+import { DISPATCH_TAB, STORAGE_TAB, tabChild, tabKey, type MainTab, type NativeTab } from "../main-tabs";
 import { shortcutLabel } from "../shortcut-labels";
 import { BotTabBar } from "./BotTabBar";
 import { PINNED_KEYS } from "../app-shared";
 import { SubBotNav } from "../SubBotNav";
 import { movePinned, togglePinned } from "../sub-bot-nav";
 import type { WorkspaceView } from "../store";
-import { Icon } from "../icons";
 import { WorkersBadge, WorkersMenu } from "../Workers";
 
 export interface SwitchBarProps {
@@ -36,20 +35,24 @@ export interface SwitchBarProps {
   setClosingSubBot: (bot: BotView) => void;
   tab: MainTab | null;
   boardTab: MainTab | null;
-  dispatchOn?: boolean;
+  dispatchOn: boolean;
+  /** Whether the Resource dispatch tab is offered here (the desktop shell's resources bridge). */
+  dispatchOffered: boolean;
   storageOn: boolean;
+  /** The worker overview page is in the chat's place: no tab is pressed. */
+  overviewOn?: boolean;
   tabs: MainTab[];
   tabLayout: TabLayout;
   setWhiteboardOn: (on: boolean) => void;
-  chooseTab: (botId: string, next: MainTab | typeof STORAGE_TAB | null) => void;
+  chooseTab: (botId: string, next: MainTab | NativeTab | null) => void;
 }
 
 /** The Chat / tabs switch (1.x's BoardSwitch bar): its own centered bar above the messages, with the workers badge and the Sub bots button. */
 export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMenu, setWorkersMenu, openSubagent,
   nav, subBotsOpen, setSubBotsOpen, selectBot, cameFrom, cameFlash, pinnedSubBots, setPinnedSubBots,
-  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
-  const dispatchTitle = view.settings?.effectiveLanguage === "zh-Hant" ? "資源調度" : "Resource dispatch";
-  const current = dispatchOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
+  newSubBot, setClosingSubBot, tab, boardTab, dispatchOn, dispatchOffered, overviewOn, storageOn, tabs, tabLayout, setWhiteboardOn, chooseTab }: SwitchBarProps) {
+  // Resource dispatch is a tab; the worker wall is none (nothing pressed). The two never show at once (App.tsx `covered`).
+  const current = dispatchOn ? DISPATCH_TAB : overviewOn ? "" : storageOn ? STORAGE_TAB : tab ? tabKey(tab) : CHAT_TAB;
   const history = useRef(new Map<string, string[]>());
   const recent = history.current.get(bot.id) ?? [];
   useEffect(() => {
@@ -73,7 +76,7 @@ export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMen
           onArchive={(botId) => { const target = view.bots.find((candidate) => candidate.id === botId); if (target) setClosingSubBot(target); }} />
       </div>
       <BotTabBar key={bot.id} lang={view.settings?.effectiveLanguage} tabs={tabs} layout={tabLayout} desktop={!web}
-        current={current} history={recent} boardTab={boardTab} customizable={!web && !bot.tab && !isMaintainer(bot)}
+        current={current} history={recent} boardTab={boardTab} dispatch={dispatchOffered} customizable={!web && !bot.tab && !isMaintainer(bot)}
         onChoose={(next) => { setWhiteboardOn(!!next && next === boardTab); chooseTab(bot.id, next); }}
         onEdit={async (catalog, edit) => {
           try {
@@ -81,9 +84,7 @@ export function SwitchBar({ client, fail, bot, view, web, seenFailed, workersMen
           } catch (error) { fail(error); }
         }}
         tabEngine={(candidate) => tabChild(view.bots, bot.id, candidate)?.heads[0]}
-        tabBotMenu={dispatchOn ? <button type="button" className="main-tab-switch" data-tab="botling/dispatch" aria-pressed="true"
-          aria-label={dispatchTitle} title={dispatchTitle} onClick={() => document.querySelector<HTMLInputElement>(".dispatch-filters input")?.focus()}>
-          <Icon name="chip" /></button> : !web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
+        tabBotMenu={!web && tab && tab.chat === "float" && bot.role !== "main" && !bot.maintainer && !bot.parent &&
           <TabBotMenu key={tabKey(tab)} client={client} owner={bot} tab={tab} child={tabChild(view.bots, bot.id, tab)}
             chinese={view.settings?.effectiveLanguage === "zh-Hant"} fail={fail} />} />
     </div>

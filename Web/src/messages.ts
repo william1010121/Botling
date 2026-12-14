@@ -1,7 +1,8 @@
 import { el, icon } from "./inline-card";
 import { post } from "./bridge";
 import { t } from "./i18n";
-import { acceptPictures, type Picture } from "./pictures";
+import { badChart } from "./html-render-card";
+import { openReportBox } from "./report-box";
 import { engineIcon, engineKey, ENGINE_NAMES } from "./engine-icons";
 import type { ComponentRender } from "./plugins";
 import { attachmentStrip, botBody, chevron, jumpTo } from "./message-body";
@@ -373,6 +374,24 @@ export function avatar(src: string | null): HTMLElement {
 }
 
 /**
+ * The reply tools a state asks for: developer mode's "not right" flag, the plugins' reply menus and a chart card's ⋯ (none
+ * while a subagent is watched). True when they changed, so every reply is drawn again with or without them.
+ */
+export function replyTools(state: ChatState): boolean {
+  const flagged = !!state.feedback && !state.subagent;
+  const charts = !!state.badChart && !state.subagent;
+  const menu = state.subagent ? [] : state.messageMenu ?? [];
+  const previews = state.subagent ? [] : state.previewMenu ?? [];
+  if (flagged === feedback.enabled && charts === badChart.enabled && JSON.stringify(menu) === JSON.stringify(messageMenu.items)
+    && JSON.stringify(previews) === JSON.stringify(messageMenu.previews)) return false;
+  feedback.enabled = flagged;
+  badChart.enabled = charts;
+  messageMenu.items = menu;
+  messageMenu.previews = previews;
+  return true;
+}
+
+/**
  * A bot reply's hover column: Reply, in
  * developer mode the "not right" flag, and the plugins' quick entries and "⋯".
  */
@@ -479,51 +498,6 @@ function openFeedback(anchor: HTMLElement, message: MessageView): void {
       requestAnimationFrame(() => post({ type: "feedback", messageID: message.id, text, images }));
     },
   });
-}
-
-/** The one small box that is open now; opening another puts this one away first (so its `onClose` runs). */
-let shutReportBox: (() => void) | null = null;
-
-/**
- * The small box beside a reply's button where you type a few words (and, if `pictures`, paste or drop pictures), then send.
- * `onClose` runs once when the box goes away (sent, a press outside it, or another box opening), so a caller can keep what it
- * hangs on (a card's hover tools) in place for as long as the box is open.
- */
-export function openReportBox(anchor: HTMLElement, spec: { question: string; placeholder: string; pictures: boolean; send: (text: string, images: Picture[]) => void; onClose?: () => void }): void {
-  shutReportBox?.();
-  document.querySelector(".report")?.remove();
-  const box = document.createElement("div");
-  box.className = "report";
-  box.innerHTML = `<div class="report-title">${escapeHTML(spec.question)}</div>
-<textarea rows="3" placeholder="${escapeHTML(spec.placeholder)}"></textarea>
-<div class="report-images" hidden></div>
-<div class="report-actions"><span></span><button class="primary send">${escapeHTML(t("composer.send"))}</button></div>`;
-  const textarea = box.querySelector("textarea")!;
-  const images = spec.pictures ? acceptPictures(box, textarea, box.querySelector<HTMLElement>(".report-images")!, () => place()) : [];
-  let shut = false;
-  const close = () => {
-    if (shut) return;
-    shut = true;
-    box.remove();
-    document.removeEventListener("mousedown", away);
-    if (shutReportBox === close) shutReportBox = null;
-    spec.onClose?.();
-  };
-  const away = (event: MouseEvent) => { if (!box.contains(event.target as Node)) close(); };
-  box.querySelector(".send")!.addEventListener("click", () => {
-    close();
-    spec.send(textarea.value.trim(), images);
-  });
-  document.body.append(box);
-  shutReportBox = close;
-  const rect = anchor.getBoundingClientRect();
-  const place = () => {
-    box.style.top = `${Math.max(12, Math.min(rect.top - 8, window.innerHeight - box.offsetHeight - 12))}px`;
-  };
-  place();
-  box.style.left = `${Math.max(12, Math.min(rect.left - 316, window.innerWidth - 316))}px`;
-  textarea.focus();
-  setTimeout(() => { if (!shut) document.addEventListener("mousedown", away); }, 0);
 }
 
 function replyButton(message: MessageView): HTMLElement {

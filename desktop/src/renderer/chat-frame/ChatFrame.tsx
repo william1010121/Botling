@@ -494,7 +494,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         case "choose": {
           if (!chat || typeof action.messageID !== "string" || typeof action.index !== "number") return;
           const notes = typeof action.text === "string" && action.text.trim() ? { text: action.text } : {};
-          void client.request({ type: "chat.choose", botId: chat.botId, messageId: action.messageID, index: action.index, ...notes }).catch(onError);
+          // A card gone by the time the pick arrives (answered in another window, or closed when its wait ended) was already
+          // answered: nothing to tell you, its row leaves the chat on its own.
+          void client.request({ type: "chat.choose", botId: chat.botId, messageId: action.messageID, index: action.index, ...notes })
+            .catch((failure) => { if (!(failure instanceof RequestFailed && failure.error.code === "not_found")) onError(failure); });
           return;
         }
         case "ignoreQuestion":
@@ -597,6 +600,13 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           const box = (placeholder.current ?? frame.current)?.getBoundingClientRect();
           const rect = box && box.width > 0 && box.height > 0 ? { x: box.left, y: box.top, width: box.width, height: box.height } : null;
           void client.request({ type: "chat.feedback", botId: chat.botId, messageId: action.messageID, text: action.text.slice(0, 20_000), images, rect }).catch(onError);
+          return;
+        }
+        // 「這張不好」 on a chart card: the core asks the chart's bot to redraw it and files a copy with the 「圖表」 sub bot.
+        case "badChart": {
+          // The contract's own schema checks what the page sent (ids, the chart id's form, the words' length).
+          const cmd = chat ? Command.safeParse({ type: "chat.badChart", botId: chat.botId, messageId: action.messageID, renderId: action.renderID, text: action.text }).data : undefined;
+          if (cmd?.type === "chat.badChart" && paced("badChart")) void client.request(cmd).catch(onError);
           return;
         }
         // "Make it a visual report" on a reply: the page's words (with your suggestion) go to this bot as your own line, quoting that reply.
