@@ -81,7 +81,7 @@ it('running Claude app workers (own processes) do not block the coordinator; the
  const [idle]=Bot.prototype.restartEntries.call(foreign<Bot>({...owner,turn:null}));
  expect(idle.blocked).toBeUndefined();expect(idle.continue).toBe(true);
  const words:string[]=[];
- const bot={queue:[] as unknown[],commandFolder:'/work',engine:'claude',newTurn:(_origin:string,text:string)=>{words.push(text);return {};},next:vi.fn(),
+ const bot={queue:[] as unknown[],commandFolder:'/work',engine:'claude',profile:{},newTurn:(_origin:string,text:string)=>{words.push(text);return {};},next:vi.fn(),
    restartedWorkers:()=>[
      {id:'worker-task',adapter:'claude-process',status:'interrupted',interruptedBy:'restart',engineData:{}},
      {id:'unsafe-task',adapter:'codex-thread',status:'interrupted',interruptedBy:'restart',engineData:{restartSafe:false}},

@@ -369,10 +369,11 @@ describe("the whole page with the plugin away", () => {
     expect(one.unavailable(BOT_PANEL_PLUGIN)).toBe(true);
     seenBy(one);
     localStorage.setItem("botling.mainWhiteboard", "0");
-    const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
+    const backingStore = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); });
+    const defaults = backingStore.getView();
     const bot = { ...projectBot, id: "B0000000-0000-4000-8000-000000000001" } as BotView;
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: fixturePlugins(), chat: { botId: bot.id, messages: [], running: null, live: [] } };
-    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {}, chatPane: () => backingStore.chatPane() });
     const page = await mount(createElement(App, { client, store }));
     expect(page.element.querySelector("#chat-frame")).not.toBeNull();
     expect(page.element.querySelector(".detail-panel .panel-unavailable")?.textContent).toBe(UNAVAILABLE);
