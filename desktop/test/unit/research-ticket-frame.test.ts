@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import type { Submission, Ticket } from "../../builtin-plugins/botling.tickets/src/store";
+import type { Reply, Review, Submission, Ticket } from "../../builtin-plugins/botling.tickets/src/store";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { chromeIconPaths } from "../../src/contract/chrome-icon-paths";
@@ -8,6 +8,7 @@ import { engineIcon } from "../../plugin-sdk/icons";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { declarations, parseCssRules } from "../helpers/css-rules";
 import { reportDocument, reportFrame } from "../../builtin-plugins/botling.tickets/src/report-frame";
+import { sectionTitles } from "../../builtin-plugins/botling.tickets/src/reply";
 import { desktop } from "../helpers";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
@@ -156,7 +157,7 @@ function row(id: string, values: Partial<Ticket> = {}): Ticket {
   };
 }
 
-type Params = { id?: string; submission?: Submission };
+type Params = { id?: string; submission?: Submission; reply?: Reply; requestId?: string };
 
 type Storage = { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> };
 
@@ -574,7 +575,8 @@ it("retains unresolved descendants, filter and folds, links all direct replies, 
     method === "workerCapacity" ? { limit: null, running: 7, queuedTaskIds: ["job", "other"] } : null);
   try {
     expect(find(".steps .worker").textContent).toBe("Codex");
-    expect(find(".tools").textContent).toContain("審視回覆");
+    expect(find(".tools").textContent).toContain("回覆");
+    expect(find(".tools").textContent).not.toContain("審視回覆");
     expect(find(".children").textContent).toContain("T-03");
     expect(find(".list").textContent).not.toContain("T-02");
     click("收合T-01 的接續工單");
@@ -591,6 +593,9 @@ it("retains unresolved descendants, filter and folds, links all direct replies, 
     expect(find("#pop").textContent).not.toContain("T-03");
     item("T-02");
     expect(find(".meta").textContent).toContain("T-02");
+    // A judgement child written before in-place replies still opens and says what it is.
+    expect(find(".no-report").textContent).toContain("這是你對 T-01 的審視回覆");
+    expect(root.querySelector(".strip")).toBeNull();
     find(".parent").click();
     expect(find(".meta .id").textContent).toBe("T-01");
     click("隱藏已解工單");
@@ -614,14 +619,14 @@ it("retains unresolved descendants, filter and folds, links all direct replies, 
 
 it("keeps drafts per target, respects IME and Shift, and deduplicates button and Enter retries", async () => {
   const rows = [row("T-01", { state: "待審視" })];
-  const sends: Submission[] = [];
-  const { input, type, enter, click, item, find, dispose } = await mountPanel(rows, (method, { submission }) => {
-    if (method !== "submit") return null;
-    sends.push(submission!);
+  const sends: Reply[] = [];
+  const { root, input, type, enter, click, item, find, dispose } = await mountPanel(rows, (method, { reply }) => {
+    if (method === "submit") throw new Error("a reply must not create a ticket");
+    if (method !== "reply") return null;
+    sends.push(reply!);
     if (sends.length === 1) throw new Error("送出失敗");
-    const child = row("T-02", submission);
-    rows.push(child);
-    return child;
+    rows[0] = { ...rows[0]!, reviews: [review({ requestId: reply!.requestId, text: reply!.text, delivery: "sending" })] };
+    return rows[0];
   });
   try {
     expect(input.maxLength).toBe(4000);
@@ -651,13 +656,250 @@ it("keeps drafts per target, respects IME and Shift, and deduplicates button and
     await vi.advanceTimersByTimeAsync(0);
     expect(sends).toHaveLength(2);
     expect(sends[1]).toEqual(sends[0]);
-    expect(sends[1]).toMatchObject({ parentId: "T-01", judgement: true, type: "想測的想法", text: "可以\n照這版" });
+    expect(sends[1]).toEqual({ requestId: expect.any(String), parentId: "T-01", text: "可以\n照這版" });
     expect(input.value).toBe("");
     expect(input.readOnly).toBe(false);
-    expect(find(".last-reply").textContent).toContain("T-02");
-    click("接續方式 · 審視回覆");
+    expect(find(".meta .id").textContent).toBe("T-01");
+    expect(root.querySelector(".last-reply")).toBeNull();
+    expect(find(".strip").textContent).toContain("照這版");
+    click("接續方式 · 回覆");
     item("子工單");
     expect(find(".tools").textContent).toContain("子工單");
+  } finally { dispose(); }
+});
+
+function review(values: Partial<Review> = {}): Review {
+  return {
+    requestId: crypto.randomUUID(), text: "那現在 μ 的估計還差哪裡了", at: "2026-12-12T00:03:00Z", delivery: "sent", stage: "sent",
+    from: "待審視", to: null, answer: null, added: [], changed: [], updatedAt: "2026-12-12T00:03:00Z", ...values,
+  };
+}
+
+it("answers a reply on the same ticket: the strip walks its stages, then shows the answer, the state change and the marked sections", async () => {
+  const report = '<h1>μ 估計仍偏高</h1><section id="s1"><h2>偏差從哪來</h2><p>暖機</p></section>'
+    + '<section id="s2"><h2>等你決定</h2><p>重跑？</p></section>';
+  const rows = [row("T-01", { state: "待審視", reportPath: ".bot/tickets/T-01/report.html",
+    steps: [{ step: "2/2", note: "建議先排除暖機樣本", at: "2026-12-12T00:02:00Z" }] })];
+  const { root, call, find, click, type, enter, dispose } = await mountPanel(rows, (method, { reply }) => {
+    if (method === "report") return report;
+    if (method !== "reply") return null;
+    rows[0] = { ...rows[0]!, reviews: [review({ requestId: reply!.requestId, text: reply!.text, delivery: "sending" })] };
+    return rows[0];
+  });
+  try {
+    expect(find(".tools").textContent).toContain("回覆");
+    expect(root.querySelector("textarea")!.placeholder).toContain("問題或判斷");
+    const frame = root.querySelector("iframe")!;
+    type("那現在 μ 的估計還差哪裡了");
+    enter();
+    enter();
+    await vi.advanceTimersByTimeAsync(0);
+    // Frame 2: no jump, no new ticket; a 「你的回覆」 strip above the report at 已送出.
+    expect(call.mock.calls.filter(([method]) => method === "reply")).toHaveLength(1);
+    expect(call.mock.calls.some(([method]) => method === "submit")).toBe(false);
+    expect(find(".meta .id").textContent).toBe("T-01");
+    expect(find(".bot-column").firstElementChild?.nextElementSibling).toBe(find(".reply"));
+    expect(find(".strip.live .you").textContent).toContain("你那現在 μ 的估計還差哪裡了");
+    expect(find(".flowline .on").textContent).toBe("已送出");
+    expect(find(".flowline").textContent).toContain("等待主 bot 接收");
+    expect(find(".steps").textContent).toContain("等待主 bot 處理你的回覆");
+    expect(root.querySelector("iframe")).toBe(frame);
+    expect(frame.srcdoc).not.toContain("data-ticket-marks");
+
+    rows[0] = { ...rows[0]!, reviews: [{ ...rows[0]!.reviews![0]!, delivery: "sent", stage: "received" }] };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".flowline .on").textContent).toBe("主 bot 收到");
+    expect(find(".flowline").textContent).not.toContain("等待主 bot 接收");
+    expect(find(".flowline .dot.done").nextElementSibling?.textContent).toBe("已送出");
+
+    // Frame 3: the coordinator works on it; state and steps update on T-01 itself, 「報告更新中」 shows, the report is not dimmed.
+    rows[0] = { ...rows[0]!, state: "執行中", steps: [...rows[0]!.steps, { step: "1/2", note: "拆解偏差來源", at: "2026-12-12T00:04:00Z" }],
+      reviews: [{ ...rows[0]!.reviews![0]!, stage: "working" }] };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(find(".flowline .on").textContent).toBe("回答／套用中");
+    expect(find(".steps").textContent).toContain("拆解偏差來源");
+    expect(find(".upd").textContent).toContain("報告更新中");
+    expect(find(".frame").classList.contains("dim")).toBe(false);
+
+    // Frame 4: the answer on the strip, the state change and the changed sections, marked in the report.
+    rows[0] = { ...rows[0]!, state: "待審視", reviews: [{ ...rows[0]!.reviews![0]!, stage: "done", from: "執行中", to: "待審視",
+      answer: "差在兩處：暖機前 200 步把均值拉高約 6 點。", added: ["s1"], changed: ["s2"] }] };
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(root.querySelector(".strip.live")).toBeNull();
+    expect(root.querySelector(".upd")).toBeNull();
+    expect(find(".frame").classList.contains("dim")).toBe(false);
+    expect(find(".strip.done .ans").textContent).toContain("答差在兩處：暖機前 200 步把均值拉高約 6 點。");
+    expect(find('.chip[data-section="s1"]').textContent).toBe("新段落 · 偏差從哪來");
+    expect(find('.chip[data-section="s2"]').textContent).toBe("已更新 · 等你決定");
+    expect(find(".chip.state-change").textContent).toBe("執行中待審視");
+    const marked = root.querySelector("iframe")!;
+    expect(marked).not.toBe(frame);
+    const doc = new DOMParser().parseFromString(marked.srcdoc, "text/html");
+    expect(doc.querySelector("style[data-ticket-marks]")?.textContent).toContain('[id="s1"]');
+    expect(doc.querySelector("style[data-ticket-marks]")?.textContent).toContain("新段落");
+    expect(doc.getElementById("s1")?.textContent).toContain("暖機");
+    expect(marked.getAttribute("sandbox")).toBe("");
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(root.querySelector("iframe")).toBe(marked);
+
+    click("審視紀錄 · 1 則回覆");
+    expect(find("#pop").textContent).toContain("審視紀錄 · T-01");
+    expect(find("#pop .review-entry").textContent).toContain("那現在 μ 的估計還差哪裡了");
+    expect(find("#pop .review-entry").textContent).toContain("答 差在兩處");
+    click("審視紀錄 · 1 則回覆");
+    click("收合回答");
+    expect(root.querySelector(".strip .ans")).toBeNull();
+    expect(find(".strip .you").textContent).toContain("那現在");
+    click("展開回答");
+    expect(find(".strip .ans")).not.toBeNull();
+    click("展開閱讀報告");
+    expect(find(".reply").hidden).toBe(true);
+    click("回到工單");
+    expect(find(".reply").hidden).toBe(false);
+  } finally { dispose(); }
+});
+
+it("stays on the parent after opening a child ticket, and retries an unsent reply once", async () => {
+  const rows = [row("T-01", { state: "執行中", reviews: [review({ delivery: "failed" })] })];
+  const { root, call, find, click, item, type, enter, dispose } = await mountPanel(rows, (method, params) => {
+    if (method === "submit") {
+      const child = row("T-02", { ...params.submission!, delivery: "sending" });
+      rows.push(child);
+      return child;
+    }
+    if (method === "retry") {
+      rows[0] = { ...rows[0]!, reviews: [{ ...rows[0]!.reviews![0]!, delivery: "uncertain" }] };
+      return rows[0];
+    }
+    return null;
+  });
+  try {
+    expect(find(".flowline").textContent).toContain("主 bot 尚未收到回覆");
+    click("重新傳送回覆");
+    click("重新傳送回覆");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.mock.calls.filter(([method]) => method === "retry")).toEqual([
+      ["retry", { botId: "project", id: "T-01", requestId: rows[0]!.reviews![0]!.requestId }],
+    ]);
+    expect(find(".flowline").textContent).toContain("傳送結果未確認");
+    expect(root.querySelector('[aria-label="重新傳送回覆"]')).toBeNull();
+
+    expect(find(".tools").textContent).toContain("子工單");
+    type("另開一張比較 EA");
+    enter();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.mock.calls.filter(([method]) => method === "submit")).toHaveLength(1);
+    expect(find(".meta .id").textContent).toBe("T-01");
+    expect(find("#notice").textContent).toBe("T-02 已儲存，等待主 bot 接收");
+    expect(find(".last-reply").textContent).toContain("T-02");
+    expect(find(".children").textContent).toContain("T-02");
+    item("T-02", ".ticket-row");
+    expect(find(".meta .id").textContent).toBe("T-02");
+  } finally { dispose(); }
+});
+
+it("marks only well-formed section ids in the report frame", () => {
+  const html = '<section id="s1"><h2>A</h2></section>';
+  const doc = new DOMParser().parseFromString(reportDocument(html, { added: ["s1"], changed: ['x"]{}body{display:none}', "s2"] }), "text/html");
+  const style = doc.querySelector("style[data-ticket-marks]")!.textContent!;
+  expect(style).toContain('[id="s1"]');
+  expect(style).toContain('[id="s2"]');
+  expect(style).not.toContain("display:none");
+  expect(reportDocument(html, { added: [], changed: [] })).toBe(reportDocument(html));
+});
+
+/** The elements the frame's 「＋ 新段落」/「已更新」 tags land on: the mark style's `::after` selectors, run in the document. */
+function taggedHeadings(html: string, marks: { added: string[]; changed: string[] }) {
+  const doc = new DOMParser().parseFromString(reportDocument(html, marks), "text/html");
+  const style = doc.querySelector("style[data-ticket-marks]")!.textContent!;
+  const selectors = style.split("}").filter(rule => rule.includes("::after")).map(rule => rule.slice(0, rule.indexOf("{")).replace(/::after/g, ""));
+  return selectors.map(selector => [...doc.querySelectorAll(selector)].map(node => node.closest("[id]")!.id + ":" + node.localName));
+}
+
+it("tags one heading per marked section, the same one the answer's chips are titled by", () => {
+  const template = readFileSync(join(desktop, "builtin-plugins", "botling.tickets", "skills", "research-tickets", "report.html"), "utf8");
+  // The template's sections hold an h2 and a nested <details><summary>: only the h2 is tagged and names the chip.
+  expect(template).toMatch(/<section id="s1">[\s\S]*?<summary>[\s\S]*?<\/section>/);
+  expect(taggedHeadings(template, { added: ["s1"], changed: ["s2", "s3"] })).toEqual([["s1:h2"], ["s2:h2", "s3:h2"]]);
+  const doc = new DOMParser().parseFromString(template, "text/html");
+  const titles = sectionTitles(template);
+  for (const id of ["s1", "s2", "s3"]) expect(titles.get(id)).toBe(doc.querySelector("#" + id + " > h2")!.textContent!.trim());
+  // First direct-child heading, whatever its tag; a nested one is never the title.
+  const html = '<section id="a"><div><h2>nested</h2></div><details><summary>evidence</summary></details><h3>A title</h3><h2>later</h2></section>'
+    + '<details id="d"><summary>D title</summary><h2>inside</h2></details>';
+  expect(taggedHeadings(html, { added: ["a"], changed: ["d"] })).toEqual([["a:h3"], ["d:summary"]]);
+  expect([...sectionTitles(html)]).toEqual([["a", "A title"], ["d", "D title"]]);
+});
+
+it("never dims the report and ends 「報告更新中」 when the reply is done, the ticket leaves 執行中 or a newer reply comes", async () => {
+  const working = review({ stage: "working", delivery: "sent" });
+  const rows = [row("T-01", { state: "執行中", reportPath: ".bot/tickets/T-01/report.html", reviews: [working] })];
+  const { root, find, dispose } = await mountPanel(rows, method => method === "report" ? '<section id="s1"><h2>A</h2></section>' : null);
+  const poll = async (values: Partial<Ticket>) => { rows[0] = { ...rows[0]!, ...values }; await vi.advanceTimersByTimeAsync(2500); };
+  const updating = () => !!root.querySelector(".upd");
+  try {
+    expect(updating()).toBe(true);
+    // A coordinator turn that failed after setting 待審視 leaves the reply at 回答／套用中, never a dim report.
+    await poll({ state: "待審視" });
+    expect(updating()).toBe(false);
+    expect(find(".flowline .on").textContent).toBe("回答／套用中");
+    expect(find(".frame").classList.contains("dim")).toBe(false);
+    await poll({ state: "執行中" });
+    expect(updating()).toBe(true);
+    await poll({ state: "已解" });
+    expect(updating()).toBe(false);
+    await poll({ state: "執行中", reviews: [working, review({ stage: "sent" })] });
+    expect(updating()).toBe(false);
+    await poll({ reviews: [working] });
+    expect(updating()).toBe(true);
+    await poll({ reviews: [{ ...working, stage: "done", answer: "好了", to: "執行中" }] });
+    expect(updating()).toBe(false);
+    expect(root.querySelector(".frame.dim, iframe[style]")).toBeNull();
+    const rules = parseCssRules(root.querySelector("style")!.textContent!);
+    expect(rules.some(rule => rule.selectors.some(selector => selector.includes(".dim")))).toBe(false);
+    // The section chips are labels, not links: no link colour.
+    expect(declarations(rules, ".chip").get("color")).not.toContain("--link");
+  } finally { dispose(); }
+});
+
+it("titles an answer's chips from the open ticket's own report only", async () => {
+  const rows = [
+    row("T-01", { reportPath: ".bot/tickets/T-01/report.html" }),
+    row("T-02", { reviews: [review({ stage: "done", answer: "見報告", added: ["s1"], changed: [] })] }),
+  ];
+  const { root, item, dispose } = await mountPanel(rows, (method, { id }) => method === "report" && id === "T-01"
+    ? '<section id="s1"><h2>T-01 的段落</h2></section>' : null);
+  try {
+    expect(root.querySelector("iframe")?.srcdoc).toContain("T-01 的段落");
+    item("T-02", ".ticket-row");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.querySelector<HTMLElement>('.chip[data-section="s1"]')!.textContent).toBe("新段落 · s1");
+  } finally { dispose(); }
+});
+
+it("marks the report by the ticket as it is after the report read, not as it was before", async () => {
+  const report = '<section id="s1"><h2>A</h2></section>';
+  const done = review({ stage: "done", answer: "加了 s1", added: ["s1"] });
+  const rows = [row("T-01", { state: "待審視", reportPath: ".bot/tickets/T-01/report.html", reviews: [done] })];
+  const reads: ((html: string) => void)[] = [];
+  const { root, call, type, enter, dispose } = await mountPanel(rows, (method, { reply }) => {
+    if (method === "report") return new Promise<string>(resolve => reads.push(resolve));
+    if (method !== "reply") return null;
+    rows[0] = { ...rows[0]!, reviews: [done, review({ requestId: reply!.requestId, text: reply!.text })] };
+    return rows[0];
+  });
+  try {
+    expect(reads).toHaveLength(1);
+    // While the first report read is out, a new reply lands on T-01: its latest reply is no longer an answer.
+    type("再看一次");
+    enter();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.mock.calls.filter(([method]) => method === "reply")).toHaveLength(1);
+    reads[0]!(report);
+    await vi.advanceTimersByTimeAsync(0);
+    const frame = root.querySelector("iframe")!;
+    expect(frame.srcdoc).toContain("<h2>A</h2>");
+    expect(frame.srcdoc).not.toContain("data-ticket-marks");
   } finally { dispose(); }
 });
 
