@@ -200,7 +200,7 @@ const rows: Row[] = [
   { type: "plugins.file", cmd: () => ({ type: "plugins.file", name: UNKNOWN, path: "web.js" }), err: ["not_found", "No such file."], events: [] },
   { type: "heads.set", cmd: () => ({ type: "heads.set", botId: MAIN, engines: ["claude"] }), ok: { engines: ["claude"] }, events: ["bot.updated", "heads.updated"] },
   { type: "usage.view", cmd: () => ({ type: "usage.view", localOnly: true }), pick: (r) => ({ keys: keys(r), spent: r.spent, tokens: r.tokens, byBot: r.byBot, history: r.history }), events: [],
-    ok: { keys: ["antigravity", "byBot", "claude", "codex", "day", "history", "quotaStatus", "spendingStatus", "spent", "tokens"], spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [], history: [] } },
+    ok: { keys: ["antigravity", "byBot", "claude", "codex", "day", "history", "quotaHistory", "quotaStatus", "spendingStatus", "spent", "tokens"], spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [], history: [] } },
   { type: "doctor.view", cmd: () => ({ type: "doctor.view" }), ok: { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false }, events: [] },
   { type: "doctor.run", cmd: () => ({ type: "doctor.run", includeLatest: false }), pick: (r) => ({ keys: keys(r), tools: r.checks.map((c: any) => c.tool), isRunning: r.isRunning, includedLatest: r.includedLatest }), events: ["doctor.updated"],
     ok: { keys: ["checkedAt", "checks", "includedLatest", "isRunning", "needsAttention"], tools: ["claude", "codex", "antigravity"], isRunning: false, includedLatest: false } },

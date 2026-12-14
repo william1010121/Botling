@@ -150,3 +150,14 @@ it("keeps an hour of minute readings from app start, apart from the tab's own cl
   expect(line.start).toHaveBeenCalledTimes(1);
   expect(await handle.mock.calls[0]![1]({ sender, senderFrame: frame })).toEqual({ cpu: 1, history: [{ at: 5, cpu: 10, pressure: "normal" }] });
 });
+
+it("never stacks minute readings behind a stalled memory probe", async () => {
+  let run: (() => void) | undefined;
+  const memory = vi.fn(() => new Promise<never>(() => {}));
+  const history = createResourceHistory({ cpu: () => [], memory }, { now: () => 1, every: (next) => { run = next; return { stop() {} }; } });
+  history.start();
+  run!(); run!(); run!();
+  await Promise.resolve();
+  expect(memory).toHaveBeenCalledTimes(1);
+  expect(history.points()).toEqual([]);
+});

@@ -115,6 +115,8 @@ describe("burn", () => {
   it("needs two readings within 15 minutes", () => {
     expect(burnOf([], NOW, reset)).toEqual({ kind: "few" });
     expect(burnOf([{ at: NOW - 40 * MIN, used: 0.2 }, { at: NOW - 5 * MIN, used: 0.3 }], NOW, reset)).toEqual({ kind: "few" });
+    // One reading in the last 15 minutes is still too few, however many came before.
+    expect(burnOf([{ at: NOW - 50 * MIN, used: 0.1 }, { at: NOW - 30 * MIN, used: 0.2 }, { at: NOW - 2 * MIN, used: 0.3 }], NOW, null)).toEqual({ kind: "few" });
   });
   it("projects the last hour's rate and warns when it runs out before the reset", () => {
     const fast = burnOf([{ at: NOW - 60 * MIN, used: 0.4 }, { at: NOW - 10 * MIN, used: 0.6 }, { at: NOW, used: 0.64 }], NOW, reset);
@@ -124,5 +126,7 @@ describe("burn", () => {
     const slow = burnOf([{ at: NOW - 10 * MIN, used: 0.4 }, { at: NOW, used: 0.41 }], NOW, reset);
     expect(slow).toMatchObject({ kind: "rate", outAt: null, beforeReset: false });
     expect(burnOf([{ at: NOW - 10 * MIN, used: 0.4 }, { at: NOW, used: 0.4 }], NOW, reset)).toEqual({ kind: "rate", perMs: 0, outAt: null, beforeReset: false });
+    // A flat line with no known reset never runs out.
+    expect(burnOf([{ at: NOW - 10 * MIN, used: 0.4 }, { at: NOW, used: 0.4 }], NOW, null)).toEqual({ kind: "rate", perMs: 0, outAt: null, beforeReset: false });
   });
 });

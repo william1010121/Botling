@@ -1,11 +1,19 @@
 // The account quota history behind the Resource dispatch tab's burn line: at most a point a minute, only changes, only
 // the current window, kept in quota-history.json (a broken file starts empty).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
 import { QUOTA_POINTS_KEPT, QUOTA_WINDOWS_KEPT, QuotaHistory } from "../../src/core/quota-history";
 import { UsageBook, usageView } from "../../src/core/usage";
+import type { AntigravityQuotaView } from "../../src/contract";
+
+// What the next Antigravity refresh answers (null: the real read).
+const agyNext = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock("../../src/core/antigravity-quota", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/core/antigravity-quota")>();
+  return { ...actual, refreshAntigravityQuota: (dir: string) => agyNext.value ? Promise.resolve(agyNext.value as AntigravityQuotaView) : actual.refreshAntigravityQuota(dir) };
+});
 
 const MIN = 60_000;
 const T = Date.UTC(2026, 11, 15, 6, 0);
@@ -65,6 +73,39 @@ describe("QuotaHistory", () => {
   });
 });
 
+describe("QuotaHistory guards (review of dispatch-b2)", () => {
+  it("never throws into the reading path when the file cannot be saved", () => {
+    // The folder is a plain file: every read and write of the state file fails.
+    const blocked = join(tempDir("quota-history-blocked"), "not-a-folder");
+    writeFileSync(blocked, "x");
+    const history = new QuotaHistory(blocked);
+    expect(() => history.note("claude.fiveHour", { used: 0.2, resetsAt: null }, T)).not.toThrow();
+    expect(history.view()).toHaveLength(1);
+  });
+
+  it("keeps a small dip (the provider's rounding) in the same window and refuses a reading at a non-finite time", () => {
+    const history = new QuotaHistory(tempDir("quota-history-dip"));
+    history.note("claude.fiveHour", { used: 0.5, resetsAt: null }, T);
+    history.note("claude.fiveHour", { used: 0.49, resetsAt: null }, T + MIN);
+    expect(history.view()[0]!.points).toEqual([{ at: T, used: 0.5 }, { at: T + MIN, used: 0.49 }]);
+    expect(history.note("codex.week", { used: 0.2, resetsAt: null }, Number.NaN)).toBe(false);
+    expect(history.view().map(series => series.key)).toEqual(["claude.fiveHour"]);
+  });
+
+  it("makes room for a new window by dropping the one read longest ago, never one read as recently", () => {
+    const history = new QuotaHistory(tempDir("quota-history-evict"));
+    for (let i = 0; i < QUOTA_WINDOWS_KEPT; i++) history.note(`agy.g.${i}`, { used: 0.1, resetsAt: null }, T + (i === 3 ? 0 : MIN));
+    expect(history.note("claude.fiveHour", { used: 0.2, resetsAt: null }, T + MIN)).toBe(true);
+    const keys = history.view().map(series => series.key);
+    expect(keys).toHaveLength(QUOTA_WINDOWS_KEPT);
+    expect(keys).not.toContain("agy.g.3");
+    expect(keys).toContain("claude.fiveHour");
+    // Every kept window was read at T + 1 min: a reading at that same time makes no room.
+    expect(history.note("codex.week", { used: 0.2, resetsAt: null }, T + MIN)).toBe(false);
+    expect(history.view().map(series => series.key)).not.toContain("codex.week");
+  });
+});
+
 describe("UsageBook", () => {
   it("records each limit's reading in ms and hands the windows to usage.view", () => {
     const book = new UsageBook(tempDir("quota-history-book"));
@@ -75,5 +116,21 @@ describe("UsageBook", () => {
       ["claude.fiveHour", RESET, [0.4]], ["claude.week", null, [0.1]],
     ]);
     expect(usageView({ ...book.view(), quotaHistory: undefined }).quotaHistory).toBeUndefined();
+  });
+
+  it("records a refresh snapshot, and the Antigravity buckets the tab draws (the first enabled ones with a fraction)", async () => {
+    agyNext.value = { status: "available", source: "antigravity_acp", seen: 1, buckets: [{ group: "pro", label: "5h", remainingFraction: 0.6 }] };
+    const book = new UsageBook(tempDir("quota-history-refresh"), undefined, undefined, async () => ({ week: { used: 0.3, seen: 1 } }));
+    try { await book.refresh(); } finally { agyNext.value = null; }
+    expect(usageView(book.view()).quotaHistory?.map(series => series.key).sort()).toEqual(["agy.pro.5h", "claude.week", "codex.week"]);
+    const agy = new UsageBook(tempDir("quota-history-agy"));
+    const bucket = (label: string, extra: object = {}) => ({ group: "pro", label, remainingFraction: 0.75, resetsAt: RESET, ...extra });
+    agy["trackAntigravity"]({ status: "unavailable", source: "antigravity_acp", reason: "busy" }, T);
+    expect(agy.view().quotaHistory).toEqual([]);
+    agy["trackAntigravity"]({ status: "available", source: "antigravity_acp", seen: 1, buckets: [
+      bucket("off", { disabled: true }), { group: "pro", label: "none", resetsAt: RESET }, bucket("a"), bucket("b"), bucket("c"), bucket("d"), bucket("e"),
+    ] }, T);
+    expect(agy.view().quotaHistory?.map(series => series.key)).toEqual(["agy.pro.a", "agy.pro.b", "agy.pro.c", "agy.pro.d"]);
+    expect(agy.view().quotaHistory?.[0]).toEqual({ key: "agy.pro.a", resetsAt: RESET, points: [{ at: T, used: 0.25 }] });
   });
 });

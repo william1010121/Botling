@@ -223,8 +223,11 @@ export class UsageBook {
   /** Antigravity's buckets on their history line, by group and label (the provider's names; the first few only). */
   private trackAntigravity(value: import("../contract").AntigravityQuotaView, at = Date.now()) {
     if (value.status !== "available") return;
-    for (const bucket of value.buckets.slice(0, 4)) {
+    // The same buckets the tab draws (the first enabled ones with a fraction), so each drawn line has its readings.
+    let drawn = 0;
+    for (const bucket of value.buckets) {
       if (bucket.disabled || bucket.remainingFraction === undefined) continue;
+      if (drawn++ >= 4) break;
       this.quotaHistory.note(`agy.${bucket.group}.${bucket.label}`.slice(0, 120), { used: 1 - bucket.remainingFraction, resetsAt: bucket.resetsAt ?? null }, at);
     }
   }

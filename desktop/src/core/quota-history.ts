@@ -45,7 +45,12 @@ export class QuotaHistory {
       || (resetsAt !== null && series.resetsAt !== null && Math.abs(resetsAt - series.resetsAt) > RESET_MOVED)
       || used < last.used - 0.02;
     if (!series || fresh) {
-      if (!series && this.windows.size >= QUOTA_WINDOWS_KEPT) return false;
+      // Full: the window read longest ago makes room (a provider's renamed bucket must not lock a new window out for good).
+      if (!series && this.windows.size >= QUOTA_WINDOWS_KEPT) {
+        const stalest = [...this.windows.values()].reduce((a, b) => (a.points.at(-1)?.at ?? 0) <= (b.points.at(-1)?.at ?? 0) ? a : b);
+        if ((stalest.points.at(-1)?.at ?? 0) >= at) return false;
+        this.windows.delete(stalest.key);
+      }
       series = { key, resetsAt, points: [{ at, used }] };
       this.windows.set(key, series);
       this.save();
