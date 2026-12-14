@@ -379,7 +379,8 @@ export const V2_FRAGMENTS: Fragment[] = [
       `Discuss changes in this chat and publish revisions using ${WORKFLOW_PLAN_TOOL}. Wait for the app's <workflow_confirmed_plan> before executing steps.`,
       "After confirmation, start independent steps in parallel with app_handoff as soon as their instructions are ready.",
       `Set group to ${JSON.stringify(ctx.input.profile.name)}, with at most ${WORKFLOW_WORKER_LIMIT} workers at a time.`,
-      "Choose each worker's engine, model and effort. Give each a self-contained task with the user's scope, authorization phase and owned files. State read-only constraints in the task.",
+      "Choose each worker's engine; omit model and effort to use the user's worker defaults unless a step clearly needs something else. " +
+        "Give each a self-contained task with the user's scope, authorization phase and owned files. State read-only constraints in the task.",
       "Give workers the artifacts folder named in <bot> for deliverables. End the turn while they run and verify evidence when their reports arrive.",
       `When the work is ready to close, call ${WORKFLOW_FINISH_TOOL} with the evidenced summary.`,
     ) },

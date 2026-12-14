@@ -5,6 +5,7 @@
 // is where news shows. Then "N more".
 import type { SubagentRowView } from "../contract";
 import { Icon } from "./icons";
+import { PickMark } from "./worker-pick";
 import { railJobMeta, railJobParts, railJobState, railStateWord, railWords, railWorkerTime, type RailEntry, type RailJob, type RailWorkerItem, type RailWorkerList as List } from "./rail-workers";
 
 export interface RailWorkerActions {
@@ -43,6 +44,8 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
           <span className="rail-wk-name">{name}</span>
           <span className="rail-wk-meta">
             <SubBotTag subBot={subBot} />
+            {/* Before the state text: an ellipsis on a narrow rail cuts the text, never the icon. */}
+            <PickMark pick={item.row.pick} lang={lang} className="rail-wk-pick" />
             <span className="rail-wk-state" title={waiting ? state : undefined}>{state}</span>{time && <>・{time}</>}
           </span>
         </span>

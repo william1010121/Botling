@@ -68,7 +68,7 @@
  },
  {
   "name": "app_handoff",
-  "description": "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Use a model and effort of the selected provider. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
+  "description": "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Omit model and effort to use the user's worker defaults for this bot unless the task clearly needs something else or the user asked for one. Use a model and effort of the selected provider. A receipt with usesDefault names the model and effort used and whether they are those defaults. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -210,7 +210,7 @@
  },
  {
   "name": "app_list_models",
-  "description": "Query the selected engine's current runtime model catalog for this account. Choose by display name, then pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
+  "description": "Query the selected engine's current runtime model catalog for this account, and workerDefault: the model and effort this bot's workers on that engine run with when app_handoff omits them (the user's setting). Keep that default unless the task clearly needs another model or the user asked; then choose by display name and pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   "inputSchema": {
    "type": "object",
    "properties": {

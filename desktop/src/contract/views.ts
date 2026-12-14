@@ -410,6 +410,9 @@ export type MessageView = z.infer<typeof MessageView>;
 export const SUBAGENT_ROW_PROMPT_CHARS = 200;
 export const rowPromptPreview = (prompt: string): string => prompt.slice(0, SUBAGENT_ROW_PROMPT_CHARS);
 
+/** A worker's model and effort (null: the engine's own default). */
+const WorkerChoiceView = z.strictObject({ model: z.string().max(200).nullable(), effort: z.string().max(40).nullable() });
+
 /** A subagent's row under its bot in the left column, or in the right panel's "Settled" (1.x's `Subagent`). Times are ms since 1970. */
 export const SubagentRowView = z.strictObject({
   /** Worker runtime metadata when reported. The owning head can use another engine. */
@@ -447,6 +450,8 @@ export const SubagentRowView = z.strictObject({
    * handed it off (id `t:<turn>`, titled by the user's message). The left column merges a bot's workers of one job.
    */
   group: z.strictObject({ id: z.string().max(300), title: z.string().max(200) }).optional(),
+  /** Its bot handed it off on a model or effort other than its default for that engine: what it ran with, and the default (the row's icon). */
+  pick: z.strictObject({ ...WorkerChoiceView.shape, default: WorkerChoiceView }).optional(),
 });
 export type SubagentRowView = z.infer<typeof SubagentRowView>;
 

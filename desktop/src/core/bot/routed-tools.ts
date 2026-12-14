@@ -2,6 +2,7 @@ import type { TabToolName } from "../app-tools/tab-tools";
 import type { Bot } from "../bot";
 import type { ToolCaller } from "../bot-tools";
 import { isEngine, type Engine } from "../heads";
+import type { WorkerChoice } from "../../contract/worker-default-model";
 
 export class RoutedWorkerTools {
   private readonly advertisedModels = new Map<Engine, Set<string>>();
@@ -11,7 +12,8 @@ export class RoutedWorkerTools {
     return this.advertisedModels.get(engine)?.has(id) === true;
   }
 
-  async models(args: Record<string, unknown>, caller: ToolCaller): Promise<unknown> {
+  /** app_list_models: the engine's catalog, with `workerDefault` (what app_handoff runs a worker there with when it names neither). */
+  async models(args: Record<string, unknown>, caller: ToolCaller, workerDefault?: (engine: Engine) => WorkerChoice): Promise<unknown> {
     if (caller !== "coordinator" || this.host.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
     const engine = args?.engine;
     if (!args || !Object.hasOwn(args, "engine") || Object.keys(args).length !== 1 || !isEngine(engine)) {
@@ -26,7 +28,7 @@ export class RoutedWorkerTools {
       throw new Error(`${engine} model discovery (${result.status}): ${result.message}`);
     }
     this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
-    return { engine, ...result };
+    return { engine, ...(workerDefault ? { workerDefault: workerDefault(engine) } : {}), ...result };
   }
 
   tab(name: TabToolName, args: Record<string, unknown>, caller: ToolCaller): Promise<unknown> {
