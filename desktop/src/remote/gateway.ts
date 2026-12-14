@@ -62,10 +62,10 @@ export interface DaemonPort {
   /** Whether the outbox holds this slot now. */
   holds(slot: string): boolean;
   /**
-   * Called with a slot's final outcome once botlingd gives it: the slot it moved from (only the last move is known) and
-   * the print of its command.
+   * Called with a slot's final outcome once botlingd gives it: the slot it moved from (only the last move is known), the
+   * print of its command and when the outbox first wrote it (kept across moves).
    */
-  onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null) => void): () => void;
+  onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void;
   /** Called when something may have changed: bot ids, or null for the bot list. */
   onChange(listener: (bots: string[] | null) => void): () => void;
 }
@@ -96,12 +96,12 @@ export class RemoteGateway {
       this.rev++;
       for (const listener of this.changeListeners) listener(this.rev, bots);
     });
-    options.daemon.onOutcome((slot, outcome, movedFrom, print) => {
+    options.daemon.onOutcome((slot, outcome, movedFrom, print, createdAt) => {
       let entries = [...options.journal.pendingBySlot(slot), ...(movedFrom ? options.journal.pendingBySlot(movedFrom) : [])];
       // Moved more than once since the journal last named its slot: the oldest pending entry with the same print whose
-      // slot the outbox no longer holds (its slot was moved away) is the one.
-      if (!entries.length && movedFrom && print) {
-        const moved = options.journal.pending().find((entry) => entry.print === print && entry.slot && !options.daemon.holds(entry.slot));
+      // slot the outbox no longer holds (its slot was moved away), and that began before the item was written, is the one.
+      if (!entries.length && movedFrom && print && createdAt !== null) {
+        const moved = options.journal.pending().find((entry) => entry.print === print && entry.slot && !options.daemon.holds(entry.slot) && createdAt >= entry.at);
         if (moved) entries = [moved];
       }
       for (const entry of entries) {
@@ -123,18 +123,24 @@ export class RemoteGateway {
    * - it never got a slot (the agent stopped between its two writes): the oldest unclaimed item with its print that has
    *   no outcome and never moved (nothing could have answered it while the agent was down);
    * - none: without a slot it never reached the outbox (failed, nothing went out); with one, an orphan (pending, unknown).
-   * Nothing is marked done here unless the outbox itself kept that slot's outcome.
+   * A print match only takes an item written after the entry began (`begin` comes before the outbox write; `createdAt`
+   * stays across moves), so an item left from an action the journal has since dropped is never taken for a new one.
+   * Nothing is marked done here unless the outbox itself kept that slot's outcome. Last, every item the outbox kept an
+   * outcome for whose entry is settled already is released (the journal has its receipt), so it cannot outlive that entry.
    */
   private reconcile(): void {
     const { journal, daemon } = this.options;
     const records = [...daemon.restored()].sort((a, b) => a.createdAt - b.createdAt || a.n - b.n);
     const bySlot = new Map(records.map((record) => [record.slot, record]));
     const byMoved = new Map(records.filter((record) => record.movedFrom).map((record) => [record.movedFrom!, record]));
+    // Taken: every slot an entry names, and an item moved from one of them.
     const claimed = new Set<string>(journal.slots());
+    for (const record of records) if (record.movedFrom !== null && claimed.has(record.movedFrom)) claimed.add(record.slot);
+    const released = new Set<string>();
     const apply = (entry: JournalEntry, record: OutboxRecord): void => {
       claimed.add(record.slot);
       if (entry.slot !== record.slot) journal.update(entry.k, { slot: record.slot });
-      if (record.outcome && journal.settle(entry.k, record.outcome)) daemon.release(record.slot);
+      if (record.outcome && journal.settle(entry.k, record.outcome)) { released.add(record.slot); daemon.release(record.slot); }
     };
     const rest: JournalEntry[] = [];
     for (const entry of journal.pending()) {
@@ -143,15 +149,21 @@ export class RemoteGateway {
       else rest.push(entry);
     }
     for (const entry of rest) {
+      const fits = (candidate: OutboxRecord): boolean => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.createdAt >= entry.at;
       const record = !entry.print ? undefined
-        : entry.slot ? records.find((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom !== null)
-          : records.find((candidate) => !claimed.has(candidate.slot) && candidate.print === entry.print && candidate.movedFrom === null && candidate.outcome === null);
+        : entry.slot ? records.find((candidate) => fits(candidate) && candidate.movedFrom !== null)
+          : records.find((candidate) => fits(candidate) && candidate.movedFrom === null && candidate.outcome === null);
       if (record) apply(entry, record);
       else if (!entry.slot) journal.settle(entry.k, { state: "failed", error: { code: "unavailable", message: "Not sent: the host agent stopped before it was stored." } });
       else if (!entry.orphan) {
         journal.update(entry.k, { orphan: true });
         this.options.log?.(`remote: ${entry.k.split(":")[0]} action ${entry.op} on slot ${entry.slot} is no longer in the outbox; its outcome is unknown`);
       }
+    }
+    const settled = new Set(journal.settledSlots());
+    for (const record of records) {
+      if (released.has(record.slot) || !record.outcome) continue;
+      if (settled.has(record.slot) || (record.movedFrom !== null && settled.has(record.movedFrom))) daemon.release(record.slot);
     }
   }
 
@@ -282,16 +294,17 @@ export class RemoteGateway {
         : op === "chat.choose" ? { op, botId, messageId: messageId!, index: args.index as number }
           : { op, botId, messageId: messageId!, picks: (args.picks as number[]).map((pick) => [pick]) };
       journal.begin({ ...base, print: actionPrint(action) });
-      let slot: string | null = null;
+      const held: { slot: string | null } = { slot: null };
       let outcome: DaemonOutcome;
       try {
-        outcome = await daemon.act(action, (stored) => { slot = stored; journal.update(k, { slot: stored }); });
+        outcome = await daemon.act(action, (stored) => { held.slot = stored; journal.update(k, { slot: stored }); });
       } catch (error) {
         this.options.log?.(`remote: ${op} failed: ${error instanceof Error ? error.message : String(error)}`);
         // Not in the outbox: nothing went out. In it: its outcome comes later (pending).
-        outcome = slot ? { state: "pending", slot } : { state: "failed", error: { code: "unavailable", message: "The Botling server did not take it; nothing was sent." } };
+        outcome = held.slot !== null ? { state: "pending", slot: held.slot }
+          : { state: "failed", error: { code: "unavailable", message: "The Botling server did not take it; nothing was sent." } };
       }
-      if (outcome.state !== "pending" && journal.settle(k, outcome) && slot) daemon.release(slot);
+      if (outcome.state !== "pending" && journal.settle(k, outcome) && held.slot !== null) daemon.release(held.slot);
       return { ok: true, result: journal.receipt(k, key) };
     } finally {
       if (lock && this.lineLocks.get(lock) === k) this.lineLocks.delete(lock);

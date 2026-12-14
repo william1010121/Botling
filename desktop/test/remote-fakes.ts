@@ -40,7 +40,7 @@ export class FakeDaemon implements DaemonPort {
   /** Throw from `act` before the outbox holds the action (its write failed). */
   failWrite = false;
   private slot = 0;
-  private readonly outcomeListeners = new Set<(slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null) => void>();
+  private readonly outcomeListeners = new Set<(slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null) => void>();
   private readonly held: string[] = [];
 
@@ -77,23 +77,26 @@ export class FakeDaemon implements DaemonPort {
 
   /** botlingd answers the held actions (done). */
   deliver(): void {
-    for (const slot of this.held.splice(0)) for (const listener of this.outcomeListeners) listener(slot, { state: "done" }, null, null);
+    for (const slot of this.held.splice(0)) for (const listener of this.outcomeListeners) listener(slot, { state: "done" }, null, null, Date.now());
   }
 
-  /** An outcome for any slot (also one moved from another), with its command's print. */
-  outcome(slot: string, outcome: DaemonFinal, movedFrom: string | null = null, print: string | null = null): void {
-    for (const listener of this.outcomeListeners) listener(slot, outcome, movedFrom, print);
+  /** An outcome for any slot (also one moved from another), with its command's print and when the outbox wrote it. */
+  outcome(slot: string, outcome: DaemonFinal, movedFrom: string | null = null, print: string | null = null, createdAt: number | null = Date.now()): void {
+    for (const listener of this.outcomeListeners) listener(slot, outcome, movedFrom, print, createdAt);
   }
 
   changed(bots: string[] | null): void { for (const listener of this.changeListeners) listener(bots); }
 
-  onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null) => void) { this.outcomeListeners.add(listener); return () => this.outcomeListeners.delete(listener); }
+  onOutcome(listener: (slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void) { this.outcomeListeners.add(listener); return () => this.outcomeListeners.delete(listener); }
   onChange(listener: (bots: string[] | null) => void) { this.changeListeners.add(listener); return () => this.changeListeners.delete(listener); }
 }
 
-/** An outbox record as `DaemonLink.restored` gives it. */
+/**
+ * An outbox record as `DaemonLink.restored` gives it, written now (after the journal entries a test began before it),
+ * or at `createdAt` (an item older than those entries).
+ */
 let order = 0;
-export function record(slot: string, action: RemoteAction, outcome: DaemonFinal | null = null, movedFrom: string | null = null): OutboxRecord {
+export function record(slot: string, action: RemoteAction, outcome: DaemonFinal | null = null, movedFrom: string | null = null, createdAt?: number): OutboxRecord {
   order++;
-  return { slot, movedFrom, print: actionPrint(action), outcome, createdAt: 1_000 + order, n: order };
+  return { slot, movedFrom, print: actionPrint(action), outcome, createdAt: createdAt ?? Date.now() + order, n: order };
 }

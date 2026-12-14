@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { RemoteApp, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
-import { localLock, MemoryKeyValue, PageStore, type LockFn } from "../../web-remote/src/store";
+import { localLock, MemoryKeyValue, PageStore, type KeyValue, type LockFn } from "../../web-remote/src/store";
 
 interface Sent { op: string; args: Record<string, unknown>; answer: (result: CallResult) => void }
 
@@ -38,7 +38,7 @@ const chat: RemoteChat = {
   lines: [{ id: "q1", role: "bot", text: "Which way?", time: "", state: "done", cut: false, choices: [{ label: "Fast", detail: null, recommended: false }, { label: "Slow", detail: null, recommended: false }], chosen: null, answerable: true }],
 };
 
-function mount(kv = new MemoryKeyValue()) {
+function mount(kv: KeyValue = new MemoryKeyValue()) {
   const root = document.createElement("div");
   document.body.append(root);
   let host!: ScriptedHost;
@@ -149,5 +149,31 @@ describe("remote v1 page: delivery", () => {
     expect(restored).toEqual(["words"]);
     expect(tabB.unconfirmed()).toEqual([]);
     expect(names).toEqual(["botling-remote.v1.unconfirmed.both-tabs-01", "botling-remote.v1.unconfirmed.both-tabs-01", "botling-remote.v1.unconfirmed.both-tabs-01"]);
+  });
+
+  it("without Web Locks, two tabs both settling one failed message put its words back once", async () => {
+    const kv = new MemoryKeyValue();
+    // Tab B read the record before tab A took it off (no lock across tabs): it still sees it afterwards.
+    const stale = new Map<string, string>();
+    const tabB: KeyValue = {
+      getItem: (key) => stale.get(key) ?? kv.getItem(key), setItem: (key, value) => kv.setItem(key, value),
+      removeItem: (key) => { stale.delete(key); kv.removeItem(key); },
+      key: (index) => [...new Set([...kv.map.keys(), ...stale.keys()])][index] ?? null,
+      get length() { return new Set([...kv.map.keys(), ...stale.keys()]).size; },
+    };
+    const a = mount(kv);
+    const b = mount(tabB);
+    a.store.addUnconfirmed({ key: "k-nolock-001", hostId: "H1", botId: "B1", op: "chat.send", text: "lost words", at: 1 });
+    a.store.setDraft("H1", "B1", "typed later");
+    for (const key of kv.map.keys()) if (key.includes("unconfirmed.")) stale.set(key, kv.getItem(key)!);
+    const failed = (op: string, args: Record<string, unknown>): CallResult | null =>
+      op === "receipt" ? { ok: true, result: { key: args.key, state: "failed", error: { code: "forbidden", message: "Refused." } } } : null;
+    a.host().auto = failed;
+    b.host().auto = failed;
+    await a.app.checkReceipts(a.app.hosts.get("H1")!);
+    await b.app.checkReceipts(b.app.hosts.get("H1")!);
+    expect(a.store.draft("H1", "B1")).toBe("lost words\ntyped later");
+    expect(a.store.unconfirmed()).toEqual([]);
+    expect([...a.host().sent, ...b.host().sent].filter((item) => item.op === "chat.send")).toEqual([]);
   });
 });

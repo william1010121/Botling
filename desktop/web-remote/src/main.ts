@@ -4,7 +4,8 @@ import { HostConnection, pair } from "./client";
 import { PageStore, type LockFn } from "./store";
 
 const url = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
-// One lock per unconfirmed action across this origin's tabs (Web Locks); a page without it falls back to its own lock.
+// One lock per unconfirmed action across this origin's tabs (Web Locks); a page without it falls back to its own lock,
+// which does not cover other tabs (what that allows: store.ts).
 const locks = (navigator as unknown as { locks?: { request<T>(name: string, fn: () => Promise<T> | T): Promise<T> } }).locks;
 const lock: LockFn | undefined = locks ? (name, fn) => locks.request(name, fn) : undefined;
 const app = new RemoteApp(document.getElementById("app")!, {

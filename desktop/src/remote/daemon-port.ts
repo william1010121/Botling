@@ -34,7 +34,7 @@ export interface DaemonLinkOptions {
 type Final = DaemonFinal;
 
 export class DaemonLink implements DaemonPort {
-  private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null) => void>();
+  private readonly outcomeListeners = new Set<(slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null) => void>();
   private readonly waiters = new Map<string, (outcome: Final) => void>();
   private readonly followed: string[] = [];
@@ -87,7 +87,7 @@ export class DaemonLink implements DaemonPort {
     return status.offline ? "offline" : "connecting";
   }
 
-  onOutcome(listener: (slot: string, outcome: Final, movedFrom: string | null, print: string | null) => void): () => void {
+  onOutcome(listener: (slot: string, outcome: Final, movedFrom: string | null, print: string | null, createdAt: number | null) => void): () => void {
     this.outcomeListeners.add(listener);
     return () => this.outcomeListeners.delete(listener);
   }
@@ -166,7 +166,7 @@ export class DaemonLink implements DaemonPort {
       // The journal first (the listeners write it synchronously), then the waiter; the gateway releases the item.
       const action = actionOf(event.item.cmd);
       const print = action ? actionPrint(action) : null;
-      for (const listener of this.outcomeListeners) listener(key, outcome, movedFrom, print);
+      for (const listener of this.outcomeListeners) listener(key, outcome, movedFrom, print, event.item.createdAt);
       const waiter = this.waiters.get(key) ?? (movedFrom ? this.waiters.get(movedFrom) : undefined);
       if (waiter) { this.waiters.delete(key); if (movedFrom) this.waiters.delete(movedFrom); waiter(outcome); }
       return;

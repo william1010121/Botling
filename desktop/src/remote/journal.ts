@@ -105,6 +105,11 @@ export class Journal {
     return [...this.entries.values()].flatMap((entry) => entry.slot ? [entry.slot] : []);
   }
 
+  /** The slots settled entries name (their outbox items may go: the journal holds their receipts). */
+  settledSlots(): string[] {
+    return [...this.entries.values()].flatMap((entry) => entry.state !== "pending" && entry.slot ? [entry.slot] : []);
+  }
+
   /** Every entry still pending, oldest first. */
   pending(): JournalEntry[] {
     return [...this.entries.values()].filter((entry) => entry.state === "pending").sort((a, b) => a.at - b.at);

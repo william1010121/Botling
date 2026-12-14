@@ -4,6 +4,10 @@
 // read-modify-write of a shared list). Reading an unconfirmed action and taking it off are two steps, which two tabs could
 // interleave (localStorage has no transactions): they run under a lock per action shared by every tab of the origin (the
 // Web Locks API in the page, `main.ts`), so its outcome is applied once, and a late "unknown" never brings it back.
+// Without Web Locks (an old browser) the lock covers one tab only: two tabs may then both apply one outcome (the notice
+// shows in both; a failed message's words are put back once, `RemoteApp.restore` skips words already there) or a late
+// "unknown" may mark an item another tab just settled (it stays listed until its receipt is checked again). Nothing is
+// ever sent again because of it: a resend is always the user's tap, under the same key.
 import type { Pairing } from "./client";
 
 const PREFIX = "botling-remote.v1.";

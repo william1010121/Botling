@@ -302,6 +302,8 @@ export class RemoteApp {
   private restore(item: Unconfirmed): void {
     if (item.op !== "chat.send") return;
     const draft = this.deps.store.draft(item.hostId, item.botId);
+    // Already back (another tab of a browser without Web Locks settled the same action too): not a second copy.
+    if (draft === item.text || draft.startsWith(`${item.text}\n`)) return;
     const text = draft ? `${item.text}\n${draft}` : item.text;
     this.deps.store.setDraft(item.hostId, item.botId, text);
     if (this.current?.pairing.hostId === item.hostId && this.botId === item.botId) this.composer.value = text;

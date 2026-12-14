@@ -259,12 +259,46 @@ describe("remote v1 delivery: receipts in flight and across restarts", () => {
       saved.settle(`${id}:settled-k-01`, { state: "done", replyId: "r-old" });
       // The same words again: the agent stopped before this one reached the outbox.
       saved.begin({ k: `${id}:unsent-k-01`, op: "chat.send", botId: "B1", print: actionPrint(send) });
-      fake.stored = [record("s-old", send, { state: "done", replyId: "r-old" }), record("s-gone", send, { state: "done", replyId: "r-gone" })];
+      fake.stored = [record("s-old", send, { state: "done", replyId: "r-old" }), record("s-gone", send, { state: "done", replyId: "r-gone" }, null, 1_000)];
     });
     expect(receipt(await gateway.call(device.id, "receipt", { key: "unsent-k-01" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
     expect(receipt(await gateway.call(device.id, "receipt", { key: "settled-k-01" }))).toEqual({ key: "settled-k-01", state: "done", messageId: "r-old" });
     expect(journal.get(`${device.id}:unsent-k-01`)!.slot).toBeUndefined();
-    expect(daemon.released).toEqual([]);
+    // The settled entry's item goes (the journal has its receipt); the one nobody names stays where it is.
+    expect(daemon.released).toEqual(["s-old"]);
+  });
+
+  it("releases settled entries' kept items on restart, and never gives an item older than an entry to it by print", async () => {
+    const send = { op: "chat.send", botId: "B1", text: "same again" } as const;
+    const { gateway, device, daemon, journal } = setup(undefined, (fake, saved, id) => {
+      saved.begin({ k: `${id}:done-k-0001`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.update(`${id}:done-k-0001`, { slot: "e1-1" });
+      saved.settle(`${id}:done-k-0001`, { state: "done", replyId: "r-1" });
+      // Its item moved away twice and is not in the outbox under e1-7 any more.
+      saved.begin({ k: `${id}:moved-k-0001`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      saved.update(`${id}:moved-k-0001`, { slot: "e1-7" });
+      // The agent stopped before this one reached the outbox.
+      saved.begin({ k: `${id}:unsent-k-001`, op: "chat.send", botId: "B1", print: actionPrint(send) });
+      fake.stored = [
+        // The settled entry's item, moved once, its outcome kept: claimed by that entry, then released.
+        record("e2-1", send, { state: "done", replyId: "r-1" }, "e1-1"),
+        // Items left from actions the journal dropped long ago (written before every entry here), the same words.
+        record("e3-5", send, { state: "done", replyId: "r-stale" }, "e2-5", 1_000),
+        record("e3-6", send, null, "e2-6", 1_000),
+        record("e1-4", send, null, null, 1_000),
+      ];
+    });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "done-k-0001" }))).toEqual({ key: "done-k-0001", state: "done", messageId: "r-1" });
+    expect(daemon.released).toEqual(["e2-1"]);
+    // No stale item is taken for the moved entry: it stays pending (unknown), never done.
+    expect(journal.get(`${device.id}:moved-k-0001`)).toMatchObject({ state: "pending", slot: "e1-7", orphan: true });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "moved-k-0001" }))).toEqual({ key: "moved-k-0001", state: "pending" });
+    expect(receipt(await gateway.call(device.id, "receipt", { key: "unsent-k-001" }))).toMatchObject({ state: "failed", error: { code: "unavailable" } });
+    // At run time a stale item's outcome (written before the entry began) is not given to it either.
+    daemon.outcome("e3-6", { state: "done", replyId: "r-late" }, "e2-6", actionPrint(send), 1_000);
+    expect(journal.get(`${device.id}:moved-k-0001`)).toMatchObject({ state: "pending" });
+    expect(daemon.released).toEqual(["e2-1"]);
+    expect(daemon.actions).toEqual([]);
   });
 
   it("follows a slot moved twice: on restart by its print among moved items, at run time by print once its slot is gone", async () => {
