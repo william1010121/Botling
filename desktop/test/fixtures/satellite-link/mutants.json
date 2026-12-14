@@ -186,6 +186,41 @@
    "find": "      if (!sameCursor(stored.cursor, expected)) return null;",
    "replace": "      if (false) return null;",
    "why": "CS-02: a reset is stored only over the cursor the link read"
+  },
+  {
+   "id": "m27-second-welcome",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (session.welcomed) { session.end({ kind: \"retry\", error: \"a second welcome\" }); return; }\n",
+   "replace": "",
+   "why": "a second welcome ends the session"
+  },
+  {
+   "id": "m28-before-welcome",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (!session.welcomed && message.t !== \"welcome\" && message.t !== \"bye\" && message.t !== \"ping\") {",
+   "replace": "if (false) {",
+   "why": "nothing of the stream is taken before the welcome"
+  },
+  {
+   "id": "m29-welcome-timeout",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (!session.welcomed && now - session.openedAt > (this.options.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS)) {",
+   "replace": "if (false) {",
+   "why": "a session with no welcome in time ends"
+  },
+  {
+   "id": "m30-stop-during-await",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (!this.wanted) return { kind: \"retry\", error: \"stopped\" };\n    const dial",
+   "replace": "    const dial",
+   "why": "CS-02: stop() during the connector's or the load's await opens no session"
+  },
+  {
+   "id": "m31-ping",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (now - session.lastSent >= (this.options.pingAfterMs ?? PING_AFTER_MS)) this.sendOn(session, { t: \"ping\", at: now });\n",
+   "replace": "",
+   "why": "a quiet session is pinged (the satellite ends one it does not hear from)"
   }
  ]
 }

@@ -302,7 +302,6 @@ export class PeerLink {
     } catch (error) {
       return { kind: "retry", error: clean(messageOf(error)) };
     }
-    if (!this.wanted) return { kind: "retry", error: "stopped" };
     let stored;
     try {
       stored = await this.options.cursors.load(this.satelliteId);
@@ -310,7 +309,7 @@ export class PeerLink {
       if (error instanceof PeerCursorError) return { kind: "stop", reason: "store", message: error.message };
       return { kind: "retry", error: clean(messageOf(error)) };
     }
-    // CS-02: stop() may have come during the load.
+    // CS-02: stop() may have come during the connector's or the load's await; no session after it.
     if (!this.wanted) return { kind: "retry", error: "stopped" };
     const dial = (this.options.dial ?? ((socketPath: string) => unixDial({ path: socketPath })))(path);
     return new Promise<Ended>((resolve) => {

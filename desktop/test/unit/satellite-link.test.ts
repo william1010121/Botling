@@ -487,6 +487,54 @@ describe("R09: the hello, the welcome and what is offered (fail closed)", () => 
     await r.sat.until(() => r.sat.conns.length === 2 && r.link.state.kind === "live", "the next session");
     expect(r.states).toContain("waiting");
   });
+
+  it("a second welcome, or a stream frame before the welcome, ends the session (retried)", async () => {
+    const r = await rig();
+    r.sat.log.add(1);
+    r.sat.onHello = (_hello, conn) => conn.send(r.sat.log.batch(1)); // a batch before any welcome
+    r.link.start();
+    await r.sat.until(() => r.sat.conns.length >= 2, "a second session after the batch before the welcome");
+    expect(r.applied()).toEqual([]);
+    r.sat.onHello = (_hello, conn) => conn.send(welcome());
+    await r.sat.until(() => r.link.state.kind === "live" && r.sat.frames("ack").length === 1, "live");
+    const sessions = r.sat.conns.length;
+    r.sat.conns.at(-1)!.send(welcome());
+    await r.sat.until(() => r.sat.conns.length === sessions + 1 && r.link.state.kind === "live", "a new session after a second welcome");
+  });
+
+  it("no welcome in time ends the session; a quiet live session is pinged", async () => {
+    const r = await rig({ welcomeTimeoutMs: 100, pingAfterMs: 150 });
+    r.sat.onHello = () => undefined; // never answers
+    r.link.start();
+    await r.sat.until(() => r.sat.conns.length >= 2, "a new session after the welcome timeout");
+    expect(r.logs.join("\n")).toContain("no welcome from the satellite");
+    r.sat.onHello = (_hello, conn) => conn.send(welcome());
+    r.sat.onSub = () => undefined;
+    await r.sat.until(() => r.link.state.kind === "live", "live");
+    await r.sat.until(() => r.sat.frames("ping").length >= 1, "a ping on the quiet session");
+  });
+
+  it("stop() during the connector's or the cursor load's await: no session is opened afterwards (CS-02)", async () => {
+    for (const where of ["connect", "load"] as const) {
+      const r = await rig();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let entered = false;
+      const cursors = Object.create(r.cursors) as PeerCursorStore;
+      cursors.load = async (id) => { if (where === "load") { entered = true; r.events.emit("progress"); await gate; } return r.cursors.load(id); };
+      const link = r.make({
+        cursors,
+        connect: async () => { if (where === "connect") { entered = true; r.events.emit("progress"); await gate; } return { path: r.sat.path, token: TOKEN }; },
+      });
+      link.start();
+      await whenEmitted(r.events, "progress", () => entered, { what: `the ${where} await` });
+      const stopping = link.stop();
+      release();
+      await stopping;
+      expect(link.state, where).toEqual({ kind: "off" });
+      expect(r.sat.conns.length, where).toBe(0);
+    }
+  });
 });
 
 describe("R09: the SSH connector and the links of a primary", () => {
