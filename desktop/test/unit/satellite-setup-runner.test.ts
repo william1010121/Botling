@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ContractError } from "../../src/contract";
 import type { SatelliteSetupRunView } from "../../src/contract/satellites";
 import { satelliteCommands, satelliteSetupRunner, SatelliteSetupRuns, SetupRunError, workersRunningSeam, type SatelliteCommands } from "../../src/server/satellites";
-import type { InstallHost, InstallResult } from "../../src/server/satellites/install";
+import { InstallError, type InstallHost, type InstallResult } from "../../src/server/satellites/install";
 import { NO_OFFERS, type PeerLink, type PeerLinkStatus } from "../../src/server/satellites/link";
 import type { SetupOptions, SetupResult, SetupStep } from "../../src/server/satellites/setup";
 import { sh, type ExecOptions, type MasterState, type RemoteCommand, type RunResult } from "../../src/server/satellites/ssh";
@@ -277,6 +277,17 @@ describe("review R-ship: guards the first tests left out", () => {
     await fresh.start();
     await fresh.own.setupRuns.settled(fresh.id);
     expect(fresh.run()).toMatchObject({ phase: "ready" });
+  });
+
+  it("a satellite that cannot download Node (no upload hook yet): the run fails as `download` with what to do, one clean line", async () => {
+    const t = await setup({ setUp: async () => { throw new InstallError("download", "Installing the pinned Node on buildbox failed: the satellite could not download the pinned Node (exit 69): curl: (6) Could not resolve host\nnodejs.org"); } });
+    await t.start();
+    await t.own.setupRuns.settled(t.id);
+    expect(t.run()).toMatchObject({ phase: "failed", error: { kind: "download" } });
+    const message = t.run().error!.message;
+    expect(message).toMatch(/^buildbox could not download Node .*https:\/\/nodejs\.org.*then retry\./);
+    expect(message).not.toMatch(/[\r\n]/);
+    expect(t.satellite().state).toBe("setup");
   });
 
   it("a preflight that throws refuses the start (fail closed), one clean line, nothing runs", async () => {

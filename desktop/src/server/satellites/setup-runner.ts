@@ -11,7 +11,7 @@
 //   anything else keeps the old service running (`waiting`).
 import type { SatelliteSetupStep } from "../../contract/satellites";
 import { loadSatelliteBundle } from "./bundle-source";
-import type { InstallHost } from "./install";
+import { InstallError, type InstallHost } from "./install";
 import type { PeerLinkStatus } from "./link";
 import type { Satellite } from "./registry";
 import { setUpSatelliteHost, type SetupOptions } from "./setup";
@@ -67,10 +67,19 @@ export function satelliteSetupRunner(host: SetupRunnerHost): SatelliteSetupRunne
       exec: (command, opts) => (host.allowed(id) ? transport.exec(command, opts) : Promise.reject(new SetupRunError("stopped", STOPPED))),
     };
     const config = { version: 1, primary: host.primary, folders: satellite.folders.map(({ id: folderId, label, path }) => ({ id: folderId, label, path })) };
-    const result = await setUp(guarded, {
-      ...host.setupOptions, bundle, config, onStep,
-      workersRunning: () => host.workersRunning(id),
-    });
+    let result: Awaited<ReturnType<typeof setUpSatelliteHost>>;
+    try {
+      result = await setUp(guarded, {
+        ...host.setupOptions, bundle, config, onStep,
+        workersRunning: () => host.workersRunning(id),
+      });
+    } catch (error) {
+      // No nodeTarball hook yet (the app cannot upload Node): a satellite that cannot download it is told what to do.
+      if (error instanceof InstallError && error.kind === "download") {
+        throw new InstallError("download", `${satellite.name} could not download Node and this app cannot upload it yet: let the satellite reach https://nodejs.org over HTTPS (curl or wget), then retry. ${error.message}`);
+      }
+      throw error;
+    }
     return result.outcome === "ready"
       ? { outcome: "ready", bundle: bundle.version }
       : { outcome: "waiting", bundle: bundle.version, workers: result.workers };
