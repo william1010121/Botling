@@ -89,6 +89,8 @@ describe("the whole app page, as the code before the move drew it", () => {
 // ---- the plugin's part (M7-07a) ----
 
 const bySlot = (slot: string) => rendererKernel.entries<{ kind?: string; region?: string; row?: { id?: string; plugin?: string } }>(slot);
+const expectedTabs = ["botling.note.tab", "botling.tickets.tab", "botling.whiteboard", "zed.tools.tab"];
+const slotTabIds = () => bySlot("main/tab").map(({ entry }) => entry.row?.id);
 const pressed = (page: Page) => { const one = page.host.querySelector('.board-switch button[aria-pressed="true"]'); return one ? one.getAttribute("data-tab") ?? "chat" : null; };
 const switches = (page: Page) => [...page.host.querySelectorAll(".tab-track button")].map((one) => one.getAttribute("data-tab") ?? "chat");
 const column = (page: Page) => [...page.host.querySelectorAll("section.chat-pane")].find((one) => !one.classList.contains("chat-unavailable")) ?? null;
@@ -134,7 +136,7 @@ describe("the chat plugin owns main/tab and claims app/main", () => {
     await vi.waitFor(() => { expect(rendererKernel.plugins().length).toBeGreaterThan(1); });
     expect(bySlot("main/tab")).toEqual([]);
     await host().start();
-    await vi.waitFor(() => { expect(bySlot("main/tab").map(({ entry }) => entry.row?.id)).toEqual(["botling.note.tab", "botling.whiteboard", "zed.tools.tab"]); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
   });
 
   it("holds the chat column as botling.chat's one claim on `app/main`, and no `:shell` contribution, under both names", async () => {
@@ -179,9 +181,9 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const shown = chatMainTabs(view)!;
-    expect(ids(shown)).toEqual(ids(view));
+    expect(ids(shown)).toEqual(expectedTabs);
     expect({ ...shown, mainTabs: null }).toEqual({ ...view, mainTabs: null });
   });
 
@@ -189,10 +191,10 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const late = { plugin: "late", id: "late.tab", title: "Late", forRole: "any" as const };
-    expect(ids(chatMainTabs({ ...view, mainTabs: [...view.mainTabs!, late] }))).toEqual(ids(view));
-    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.whiteboard"]);
+    expect(ids(chatMainTabs({ ...view, mainTabs: [...view.mainTabs!, late] }))).toEqual(expectedTabs);
+    expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.filter((tab) => tab.plugin !== "zed.tools") }))).toEqual(["botling.note.tab", "botling.tickets.tab", "botling.whiteboard"]);
     // A row the slot holds under another title is not the view's row either.
     expect(ids(chatMainTabs({ ...view, mainTabs: view.mainTabs!.map((tab) => (tab.plugin === "botling.note" ? { ...tab, title: "Renamed" } : tab)) }))).not.toContain("botling.note.tab");
   });
@@ -201,11 +203,11 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     await host().start();
     const view = fixtureView();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
     const changed: PluginsView = { ...view, plugins: view.plugins.map((plugin) => (plugin.name === "botling.note" ? { ...plugin, version: "9.9.9" } : plugin)) };
     reconcileView(changed);
-    await vi.waitFor(() => { expect(bySlot("main/tab").map(({ entry }) => entry.row?.id)).toEqual(["botling.whiteboard", "zed.tools.tab", "botling.note.tab"]); });
-    expect(ids(chatMainTabs(changed))).toEqual(["botling.note.tab", "botling.whiteboard", "zed.tools.tab"]);
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(["botling.tickets.tab", "botling.whiteboard", "zed.tools.tab", "botling.note.tab"]); });
+    expect(ids(chatMainTabs(changed))).toEqual(expectedTabs);
   });
 
   it("are none while the owner is away (refused, unloaded), and the view itself for a host that never touched it, null and undefined as they are", async () => {
@@ -221,8 +223,8 @@ describe("chatMainTabs: the tabs the switch offers", () => {
     const one = host();
     await one.start();
     reconcileView(view);
-    await vi.waitFor(() => { expect(bySlot("main/tab")).toHaveLength(3); });
-    expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual(ids(view));
+    await vi.waitFor(() => { expect(slotTabIds()).toEqual(expectedTabs); });
+    expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual(expectedTabs);
     one.unload(CHAT_PLUGIN);
     expect(ids(chatMainTabs(view, rendererKernel, one))).toEqual([]);
   });
