@@ -209,7 +209,7 @@ export interface SupervisorOptions {
 /** One start(): on until stop() or a stop state. Each loop checks its own run, so a later start() never revives it. */
 type Run = { on: boolean };
 
-type Attempt = { kind: "live"; since: number } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
+type Attempt = { kind: "live"; since: number; gone: Promise<void> } | { kind: "budget" } | { kind: "cancelled" } | { kind: "retry"; error: string } | { kind: "stop"; reason: StopReason };
 
 /** One satellite's master: connects, keeps it up within the budget and backoff, and stops on the stop states. */
 export class SshSupervisor {
@@ -348,10 +348,8 @@ export class SshSupervisor {
         continue;
       }
       if (attempt.kind === "live") {
-        await new Promise<void>((resolve) => {
-          this.masterGone = resolve;
-          if (this.transport.masterState !== "live") resolve(); // it went while the attempt returned
-        });
+        if (this.transport.masterState !== "live") this.masterGone?.(); // it went while the attempt returned
+        await attempt.gone;
         this.masterGone = undefined;
         if (!run.on) break;
         if (this.clock.now() - attempt.since >= CONNECT_WINDOW_MS) this.backoff.reset();
@@ -395,8 +393,10 @@ export class SshSupervisor {
       return { kind: "cancelled" };
     }
     const since = this.clock.now(); // when it came up, not when the loop got to wait on it
+    // The master-gone hook is in place before anyone sees "live": a wake right after it captures this master's.
+    const gone = new Promise<void>((resolve) => { this.masterGone = resolve; });
     this.set({ kind: "live" });
-    return { kind: "live", since };
+    return { kind: "live", since, gone };
   }
 }
 

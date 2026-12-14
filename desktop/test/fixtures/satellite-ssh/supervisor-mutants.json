@@ -169,7 +169,7 @@
     {
       "id": "s24",
       "file": "src/server/satellites/supervisor.ts",
-      "find": "if (this.transport.masterState !== \"live\") resolve(); // it went while the attempt returned",
+      "find": "if (this.transport.masterState !== \"live\") this.masterGone?.(); // it went while the attempt returned",
       "replace": "",
       "why": "a master gone before the wait is noticed"
     },
