@@ -29,7 +29,7 @@ class FakeSatellites implements SatelliteWorkersParts {
   satellites: Satellite[] = [];
   folders = new Map<string, Folder[]>();
   live = new Set<string>();
-  engines: string[] = ["claude"];
+  engines: ("claude" | "codex" | "agy")[] = ["claude"];
   add(id: string, name: string, folders: Folder[], over: Partial<Satellite> = {}): void {
     this.satellites.push({ id, alias: id, name, folders: [], bundle: "b", state: "ready", addedAt: 1, setupAt: 2, removedAt: null, ...over } as Satellite);
     this.folders.set(id, folders);
@@ -71,7 +71,7 @@ describe("CS-18: host and places reach only a head that may name a host", () => 
       for (const options of [{}, { workflow: true }, { projectWorkflow: true }, { workflow: true, workflowPlanning: true }]) {
         const tools = appTools(provider, options);
         expect(hasHost(handoff(tools)), `${provider} ${JSON.stringify(options)}`).toBe(false);
-        expect(JSON.stringify(tools)).not.toContain("places");
+        expect(JSON.stringify(tools)).not.toContain(PLACES_DESCRIPTION);
         expect(JSON.stringify(tools)).not.toContain(HOST_DESCRIPTION);
       }
     }
@@ -231,7 +231,6 @@ describe("the receipt names the place", () => {
     const route = core.route({ instructions: "Build it.", host: "box/repo", [HEAD_HANDOFF]: true });
     const receipt = await core.handoff(route.kind, route.args);
     expect(receipt).toMatchObject({ accepted: true, host: "box/repo" });
-    await core.close();
   });
 });
 
