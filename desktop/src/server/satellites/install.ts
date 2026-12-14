@@ -23,9 +23,11 @@
 // - One install at a time per satellite: the changing exec holds `install.lock` (flock, released by the kernel when the
 //   exec dies, so a killed run leaves no stale lock). The version comparison is made again under the lock (CS-02).
 // - The previous app folder is deleted only by removePrevious(), which R08 calls after the new service reports healthy;
-//   it re-checks under the lock that the folder is not what `current` points at.
+//   it re-checks under the lock that the folder is not what `current` points at. "Points at" is the same folder by
+//   dev:ino (`test -ef`), not the same link text, so `./app-…`, an absolute target or a chain of links is still current;
+//   installBundle never deletes an existing `app-<hash>` that `current` resolves to either (exit 68, conflict).
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { sh, type RemoteCommand, type RunResult, type ExecOptions } from "./ssh";
 import pinnedNode from "./node-pin.json";
@@ -261,7 +263,13 @@ export function parseBundleVersion(version: string): { pkg: string; hash: string
  */
 export function readBundle(dir: string): SatelliteBundle {
   const read = (name: string, max: number) => {
-    const fd = openSync(join(dir, name), "r");
+    // CS-17: O_NOFOLLOW refuses a symlink, O_NONBLOCK keeps a FIFO from blocking the open (fstat then refuses it).
+    let fd: number;
+    try {
+      fd = openSync(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      throw new InstallError("bundle", `${join(dir, name)} cannot be opened as a regular file (${(error as NodeJS.ErrnoException).code ?? "error"}).`);
+    }
     try {
       const st = fstatSync(fd);
       if (!st.isFile() || st.size > max) throw new InstallError("bundle", `${join(dir, name)} is not a regular file under ${max} bytes.`);
@@ -350,7 +358,7 @@ said=$("$node" "$stage/app/server/main.cjs" --version 2>&1) || { printf '%s\\n' 
 [ "$said" = "$pkg" ] || { echo 'try-run printed another version' >&2; exit 66; }
 previous=$(readlink current 2>/dev/null || true)
 if [ -e "$name" ] || [ -L "$name" ]; then
-  [ "$previous" = "$name" ] && exit 68
+  [ current -ef "$name" ] && exit 68
   rm -rf -- "$name" || exit 72
 fi
 mv -T -- "$stage/app" "$name" || exit 72
@@ -376,7 +384,7 @@ root=${root}; previous=${options.previous}; wait=${wait}
 [ -d "$root" ] && [ ! -L "$root" ] && cd -- "$root" || exit 72
 exec 9>>install.lock || exit 72
 if [ "$wait" = 0 ]; then flock -n 9; else flock -w "$wait" 9; fi || { echo 'install lock busy' >&2; exit 75; }
-[ "$(readlink current 2>/dev/null)" = "$previous" ] && { echo 'that folder is current' >&2; exit 68; }
+[ current -ef "$previous" ] && { echo 'that folder is current' >&2; exit 68; }
 if [ -d "$previous" ] && [ ! -L "$previous" ]; then rm -rf -- "$previous" || exit 72; fi
 exit 0`, { timeoutMs: STEP_TIMEOUT_MS, maxStdout: 4096 });
   if (result.code !== 0) fail(host, "Removing the previous bundle", result);
@@ -406,8 +414,13 @@ export interface InstallResult {
   node: NodeOutcome;
   bundle: BundleOutcome["outcome"];
   current?: string;
-  /** The previous app folder, still on disk (no health hook, or not healthy): pass it to removePrevious() later. */
+  /**
+   * The previous app folder, still on disk (no health hook, not healthy, or removePrevious() refused or failed, e.g.
+   * `current` points at it again or the lock is busy): pass it to removePrevious() later.
+   */
   kept?: string;
+  /** Why removePrevious() did not delete `kept` after a healthy report (its error text); absent otherwise. */
+  keptError?: string;
 }
 
 /** Steps 1–3 of setup. Never touches the running service; R08 restarts it and supplies `healthy`. */
@@ -423,7 +436,14 @@ export async function installSatellite(host: InstallHost, options: InstallOption
   result.current = bundle.current;
   if (!bundle.previous) return result;
   const ok = options.healthy ? await options.healthy().catch(() => false) : false;
-  if (ok === true) await removePrevious(host, { root, previous: bundle.previous, lockWaitSec: options.lockWaitSec });
-  else result.kept = bundle.previous;
+  if (ok !== true) { result.kept = bundle.previous; return result; }
+  // The install itself is done: a refused or failed removal (CS-02: `current` may point at the folder again after the
+  // healthy() await) keeps the folder and says why, instead of turning a finished install into a thrown error.
+  try {
+    await removePrevious(host, { root, previous: bundle.previous, lockWaitSec: options.lockWaitSec });
+  } catch (error) {
+    result.kept = bundle.previous;
+    result.keptError = oneLine(error instanceof Error ? error.message : String(error));
+  }
   return result;
 }

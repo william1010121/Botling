@@ -1,190 +1,274 @@
 {
- "tests": [
-  "test/unit/satellite-install.test.ts"
- ],
- "build": true,
- "mutants": [
-  {
-   "id": "m01-linux-only",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (system !== \"Linux\") throw",
-   "replace": "if (false) throw",
-   "why": "Linux only"
-  },
-  {
-   "id": "m02-arch",
-   "file": "src/server/satellites/install.ts",
-   "find": "machine === \"aarch64\" || machine === \"arm64\" ? \"linux-arm64\" : undefined;",
-   "replace": "machine === \"aarch64\" || machine === \"arm64\" ? \"linux-arm64\" : \"linux-x64\";",
-   "why": "x86_64/aarch64 only"
-  },
-  {
-   "id": "m03-musl",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (/musl/i.test(ldd)) throw",
-   "replace": "if (false) throw",
-   "why": "refuse musl"
-  },
-  {
-   "id": "m04-glibc-minor",
-   "file": "src/server/satellites/install.ts",
-   "find": "(major === MIN_GLIBC[0] && minor < MIN_GLIBC[1])",
-   "replace": "(major === MIN_GLIBC[0] && minor < 0)",
-   "why": "glibc >= 2.28"
-  },
-  {
-   "id": "m05-glibc-major",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (major < MIN_GLIBC[0] || ",
-   "replace": "if (",
-   "why": "glibc major"
-  },
-  {
-   "id": "m06-tools",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (missing.length) throw",
-   "replace": "if (false) throw",
-   "why": "required tools"
-  },
-  {
-   "id": "m07-home",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (!home.startsWith(\"/\") || ",
-   "replace": "if (",
-   "why": "absolute home"
-  },
-  {
-   "id": "m08-root-dotdot",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (!root.startsWith(\"/\") || root.split(\"/\").includes(\"..\") || ",
-   "replace": "if (!root.startsWith(\"/\") || ",
-   "why": "data folder without .."
-  },
-  {
-   "id": "m09-node-remote-hash",
-   "file": "src/server/satellites/install.ts",
-   "find": "\"$sha\" \"$stage/node.tar.xz\" | sha256sum -c --status -",
-   "replace": "\"$sha\" \"$stage/node.tar.xz\" | true",
-   "why": "Node tarball checked against the pin on the satellite"
-  },
-  {
-   "id": "m10-node-version",
-   "file": "src/server/satellites/install.ts",
-   "find": "[ \"$(\"$stage/node/bin/node\" --version 2>/dev/null)\" = \"$pin\" ] ||",
-   "replace": "true ||",
-   "why": "unpacked Node reports the pinned version"
-  },
-  {
-   "id": "m11-node-local-hash",
-   "file": "src/server/satellites/install.ts",
-   "find": " || sha256(bytes) !== entry.sha256)",
-   "replace": ")",
-   "why": "uploaded Node checked here before sending"
-  },
-  {
-   "id": "m12-bundle-local-hash",
-   "file": "src/server/satellites/install.ts",
-   "find": " || sha256(bundle.tgz) !== parts.hash)",
-   "replace": ")",
-   "why": "local tgz hashes to its version"
-  },
-  {
-   "id": "m13-cs19-full-version",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (await installedVersion(host, root) === options.bundle.version) return",
-   "replace": "if ((await installedVersion(host, root)).split(\"+\")[0] === pkg) return",
-   "why": "CS-19 skip only on the full version"
-  },
-  {
-   "id": "m14-bundle-remote-hash",
-   "file": "src/server/satellites/install.ts",
-   "find": "\"$hash\" \"$stage/upload.tgz\" | sha256sum -c --status -",
-   "replace": "\"$hash\" \"$stage/upload.tgz\" | true",
-   "why": "sha256sum -c of the upload"
-  },
-  {
-   "id": "m15-tryrun-exit",
-   "file": "src/server/satellites/install.ts",
-   "find": "said=$(\"$node\" \"$stage/app/server/main.cjs\" --version 2>&1) || {",
-   "replace": "said=$(\"$node\" \"$stage/app/server/main.cjs\" --version 2>&1); false && {",
-   "why": "try-run exit status"
-  },
-  {
-   "id": "m16-tryrun-version",
-   "file": "src/server/satellites/install.ts",
-   "find": "[ \"$said\" = \"$pkg\" ] ||",
-   "replace": "true ||",
-   "why": "try-run prints the package version"
-  },
-  {
-   "id": "m17-bundle-lock",
-   "file": "src/server/satellites/install.ts",
-   "find": "fi || { echo 'install lock busy' >&2; exit 75; }\nif [ -f current/version ]",
-   "replace": "fi || true\nif [ -f current/version ]",
-   "why": "install lock (bundle)"
-  },
-  {
-   "id": "m18-recheck-under-lock",
-   "file": "src/server/satellites/install.ts",
-   "find": "if [ -f current/version ] && [ \"$(cat current/version)\" = \"$version\" ]; then echo unchanged; exit 0; fi\n",
-   "replace": "",
-   "why": "CS-02 version compared again under the lock"
-  },
-  {
-   "id": "m19-stage-trap",
-   "file": "src/server/satellites/install.ts",
-   "find": "trap 'rm -rf -- \"$stage\"' EXIT\ncat > \"$stage/upload.tgz\"",
-   "replace": "cat > \"$stage/upload.tgz\"",
-   "why": "failed bundle leaves no stage"
-  },
-  {
-   "id": "m20-conflict-live",
-   "file": "src/server/satellites/install.ts",
-   "find": "  [ \"$previous\" = \"$name\" ] && exit 68\n",
-   "replace": "",
-   "why": "never replace the live folder"
-  },
-  {
-   "id": "m21-root-symlink",
-   "file": "src/server/satellites/install.ts",
-   "find": "wait=${wait}\nmkdir -p -m 700 -- \"$root\" && [ -d \"$root\" ] && [ ! -L \"$root\" ] && cd",
-   "replace": "wait=${wait}\nmkdir -p -m 700 -- \"$root\" && [ -d \"$root\" ] && cd",
-   "why": "data folder is not a symlink"
-  },
-  {
-   "id": "m22-nodebin-under-root",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (!options.nodeBin.startsWith(`${root}/`)) throw",
-   "replace": "if (false) throw",
-   "why": "try-run/rename only by the Node under the data folder"
-  },
-  {
-   "id": "m23-remove-not-current",
-   "file": "src/server/satellites/install.ts",
-   "find": "[ \"$(readlink current 2>/dev/null)\" = \"$previous\" ] && { echo 'that folder is current' >&2; exit 68; }\n",
-   "replace": "",
-   "why": "removePrevious re-checks current under the lock"
-  },
-  {
-   "id": "m24-remove-name",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (!APP_DIR.test(options.previous)) throw",
-   "replace": "if (false) throw",
-   "why": "removePrevious only app-<sha256>"
-  },
-  {
-   "id": "m25-delete-after-health",
-   "file": "src/server/satellites/install.ts",
-   "find": "if (ok === true) await removePrevious",
-   "replace": "if (true) await removePrevious",
-   "why": "previous deleted only after health"
-  },
-  {
-   "id": "m26-version-cmd",
-   "file": "src/server/main.ts",
-   "find": "  if (command === \"--version\" || command === \"version\") { out(BOTLINGD_VERSION); return; }\n",
-   "replace": "",
-   "why": "server --version for the try-run"
-  }
- ]
+  "tests": [
+    "test/unit/satellite-install.test.ts"
+  ],
+  "build": true,
+  "mutants": [
+    {
+      "id": "m01-linux-only",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (system !== \"Linux\") throw",
+      "replace": "if (false) throw",
+      "why": "Linux only"
+    },
+    {
+      "id": "m02-arch",
+      "file": "src/server/satellites/install.ts",
+      "find": "machine === \"aarch64\" || machine === \"arm64\" ? \"linux-arm64\" : undefined;",
+      "replace": "machine === \"aarch64\" || machine === \"arm64\" ? \"linux-arm64\" : \"linux-x64\";",
+      "why": "x86_64/aarch64 only"
+    },
+    {
+      "id": "m03-musl",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (/musl/i.test(ldd)) throw",
+      "replace": "if (false) throw",
+      "why": "refuse musl"
+    },
+    {
+      "id": "m04-glibc-minor",
+      "file": "src/server/satellites/install.ts",
+      "find": "(major === MIN_GLIBC[0] && minor < MIN_GLIBC[1])",
+      "replace": "(major === MIN_GLIBC[0] && minor < 0)",
+      "why": "glibc >= 2.28"
+    },
+    {
+      "id": "m05-glibc-major",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (major < MIN_GLIBC[0] || ",
+      "replace": "if (",
+      "why": "glibc major"
+    },
+    {
+      "id": "m06-tools",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (missing.length) throw",
+      "replace": "if (false) throw",
+      "why": "required tools"
+    },
+    {
+      "id": "m07-home",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!home.startsWith(\"/\") || ",
+      "replace": "if (",
+      "why": "absolute home"
+    },
+    {
+      "id": "m08-root-dotdot",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!root.startsWith(\"/\") || root.split(\"/\").includes(\"..\") || ",
+      "replace": "if (!root.startsWith(\"/\") || ",
+      "why": "data folder without .."
+    },
+    {
+      "id": "m09-node-remote-hash",
+      "file": "src/server/satellites/install.ts",
+      "find": "\"$sha\" \"$stage/node.tar.xz\" | sha256sum -c --status -",
+      "replace": "\"$sha\" \"$stage/node.tar.xz\" | true",
+      "why": "Node tarball checked against the pin on the satellite"
+    },
+    {
+      "id": "m10-node-version",
+      "file": "src/server/satellites/install.ts",
+      "find": "[ \"$(\"$stage/node/bin/node\" --version 2>/dev/null)\" = \"$pin\" ] ||",
+      "replace": "true ||",
+      "why": "unpacked Node reports the pinned version"
+    },
+    {
+      "id": "m11-node-local-hash",
+      "file": "src/server/satellites/install.ts",
+      "find": " || sha256(bytes) !== entry.sha256)",
+      "replace": ")",
+      "why": "uploaded Node checked here before sending"
+    },
+    {
+      "id": "m12-bundle-local-hash",
+      "file": "src/server/satellites/install.ts",
+      "find": " || sha256(bundle.tgz) !== parts.hash)",
+      "replace": ")",
+      "why": "local tgz hashes to its version"
+    },
+    {
+      "id": "m13-cs19-full-version",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (await installedVersion(host, root) === options.bundle.version) return",
+      "replace": "if ((await installedVersion(host, root)).split(\"+\")[0] === pkg) return",
+      "why": "CS-19 skip only on the full version"
+    },
+    {
+      "id": "m14-bundle-remote-hash",
+      "file": "src/server/satellites/install.ts",
+      "find": "\"$hash\" \"$stage/upload.tgz\" | sha256sum -c --status -",
+      "replace": "\"$hash\" \"$stage/upload.tgz\" | true",
+      "why": "sha256sum -c of the upload"
+    },
+    {
+      "id": "m15-tryrun-exit",
+      "file": "src/server/satellites/install.ts",
+      "find": "said=$(\"$node\" \"$stage/app/server/main.cjs\" --version 2>&1) || {",
+      "replace": "said=$(\"$node\" \"$stage/app/server/main.cjs\" --version 2>&1); false && {",
+      "why": "try-run exit status"
+    },
+    {
+      "id": "m16-tryrun-version",
+      "file": "src/server/satellites/install.ts",
+      "find": "[ \"$said\" = \"$pkg\" ] ||",
+      "replace": "true ||",
+      "why": "try-run prints the package version"
+    },
+    {
+      "id": "m17-bundle-lock",
+      "file": "src/server/satellites/install.ts",
+      "find": "fi || { echo 'install lock busy' >&2; exit 75; }\nif [ -f current/version ]",
+      "replace": "fi || true\nif [ -f current/version ]",
+      "why": "install lock (bundle)"
+    },
+    {
+      "id": "m18-recheck-under-lock",
+      "file": "src/server/satellites/install.ts",
+      "find": "if [ -f current/version ] && [ \"$(cat current/version)\" = \"$version\" ]; then echo unchanged; exit 0; fi\n",
+      "replace": "",
+      "why": "CS-02 version compared again under the lock"
+    },
+    {
+      "id": "m19-stage-trap",
+      "file": "src/server/satellites/install.ts",
+      "find": "trap 'rm -rf -- \"$stage\"' EXIT\ncat > \"$stage/upload.tgz\"",
+      "replace": "cat > \"$stage/upload.tgz\"",
+      "why": "failed bundle leaves no stage"
+    },
+    {
+      "id": "m20-conflict-live",
+      "file": "src/server/satellites/install.ts",
+      "find": "  [ current -ef \"$name\" ] && exit 68\n",
+      "replace": "",
+      "why": "never replace the live folder"
+    },
+    {
+      "id": "m21-root-symlink",
+      "file": "src/server/satellites/install.ts",
+      "find": "wait=${wait}\nmkdir -p -m 700 -- \"$root\" && [ -d \"$root\" ] && [ ! -L \"$root\" ] && cd",
+      "replace": "wait=${wait}\nmkdir -p -m 700 -- \"$root\" && [ -d \"$root\" ] && cd",
+      "why": "data folder is not a symlink"
+    },
+    {
+      "id": "m22-nodebin-under-root",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!options.nodeBin.startsWith(`${root}/`)) throw",
+      "replace": "if (false) throw",
+      "why": "try-run/rename only by the Node under the data folder"
+    },
+    {
+      "id": "m23-remove-not-current",
+      "file": "src/server/satellites/install.ts",
+      "find": "[ current -ef \"$previous\" ] && { echo 'that folder is current' >&2; exit 68; }\n",
+      "replace": "",
+      "why": "removePrevious re-checks current under the lock"
+    },
+    {
+      "id": "m24-remove-name",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!APP_DIR.test(options.previous)) throw",
+      "replace": "if (false) throw",
+      "why": "removePrevious only app-<sha256>"
+    },
+    {
+      "id": "m25-delete-after-health",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (ok !== true) { result.kept = bundle.previous; return result; }",
+      "replace": "if (false) { result.kept = bundle.previous; return result; }",
+      "why": "previous deleted only after health"
+    },
+    {
+      "id": "m26-version-cmd",
+      "file": "src/server/main.ts",
+      "find": "  if (command === \"--version\" || command === \"version\") { out(BOTLINGD_VERSION); return; }\n",
+      "replace": "",
+      "why": "server --version for the try-run"
+    },
+    {
+      "id": "m20b-conflict-by-link-text",
+      "file": "src/server/satellites/install.ts",
+      "find": "  [ current -ef \"$name\" ] && exit 68\n",
+      "replace": "  [ \"$previous\" = \"$name\" ] && exit 68\n",
+      "why": "review: live folder is found by dev:ino (-ef), not by the link text"
+    },
+    {
+      "id": "m23b-remove-by-link-text",
+      "file": "src/server/satellites/install.ts",
+      "find": "[ current -ef \"$previous\" ] && {",
+      "replace": "[ \"$(readlink current 2>/dev/null)\" = \"$previous\" ] && {",
+      "why": "review: removePrevious finds current by dev:ino, not link text"
+    },
+    {
+      "id": "m27-root-0700",
+      "file": "src/server/satellites/install.ts",
+      "find": "umask 077\nroot=${root}; dir=${dir}; pin=${pin.version}; sha=${entry.sha256}; url=${url}; wait=${wait}; mode=${mode}\nmkdir -p -m 700 --",
+      "replace": "root=${root}; dir=${dir}; pin=${pin.version}; sha=${entry.sha256}; url=${url}; wait=${wait}; mode=${mode}\nmkdir -p --",
+      "why": "review: data folder created 0700 (umask and -m both dropped; either alone is equivalent)"
+    },
+    {
+      "id": "m28-bundle-nofollow",
+      "file": "src/server/satellites/install.ts",
+      "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK",
+      "replace": "constants.O_RDONLY | constants.O_NONBLOCK",
+      "why": "review CS-17: a symlinked bundle file is refused"
+    },
+    {
+      "id": "m29-bundle-nonblock",
+      "file": "src/server/satellites/install.ts",
+      "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK",
+      "replace": "constants.O_RDONLY | constants.O_NOFOLLOW",
+      "why": "review CS-17: a FIFO is refused without blocking"
+    },
+    {
+      "id": "m30-curl-proto",
+      "file": "src/server/satellites/install.ts",
+      "find": "curl -fsSL --proto =https ",
+      "replace": "curl -fsSL ",
+      "why": "review: curl never follows a redirect to plain http"
+    },
+    {
+      "id": "m31-url-https",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!/^https:\\/\\/[A-Za-z0-9.-]+(:\\d+)?\\/[A-Za-z0-9._/-]+$/.test(url)) throw",
+      "replace": "if (false) throw",
+      "why": "review: Node download address must be https"
+    },
+    {
+      "id": "m32-removal-refused-kept",
+      "file": "src/server/satellites/install.ts",
+      "find": "  try {\n    await removePrevious(host, { root, previous: bundle.previous, lockWaitSec: options.lockWaitSec });\n  } catch (error) {\n    result.kept = bundle.previous;\n    result.keptError = oneLine(error instanceof Error ? error.message : String(error));\n  }",
+      "replace": "  await removePrevious(host, { root, previous: bundle.previous, lockWaitSec: options.lockWaitSec });",
+      "why": "review: a removal refused after the healthy() await keeps the folder and the finished install resolves"
+    },
+    {
+      "id": "m33-node-lock",
+      "file": "src/server/satellites/install.ts",
+      "find": "fi || { echo 'install lock busy' >&2; exit 75; }\nif [ -x \"$dir/bin/node\" ]",
+      "replace": "fi || true\nif [ -x \"$dir/bin/node\" ]",
+      "why": "review: ensureNode holds the install lock"
+    },
+    {
+      "id": "m34-remove-lock",
+      "file": "src/server/satellites/install.ts",
+      "find": "fi || { echo 'install lock busy' >&2; exit 75; }\n[ current -ef",
+      "replace": "fi || true\n[ current -ef",
+      "why": "review: removePrevious holds the install lock"
+    },
+    {
+      "id": "m35-stale-stage-cleanup",
+      "file": "src/server/satellites/install.ts",
+      "find": "if [ -f current/version ] && [ \"$(cat current/version)\" = \"$version\" ]; then echo unchanged; exit 0; fi\nfor old in .stage-*; do [ -d \"$old\" ] && rm -rf -- \"$old\"; done\n",
+      "replace": "if [ -f current/version ] && [ \"$(cat current/version)\" = \"$version\" ]; then echo unchanged; exit 0; fi\n",
+      "why": "review: a killed run's stage is removed under the lock"
+    },
+    {
+      "id": "m36-bundle-file-regular",
+      "file": "src/server/satellites/install.ts",
+      "find": "if (!st.isFile() || st.size > max) throw",
+      "replace": "if (st.size > max) throw",
+      "why": "review CS-17: a non-regular bundle file (folder, FIFO) is refused"
+    }
+  ]
 }
