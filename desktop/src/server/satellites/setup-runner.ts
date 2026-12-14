@@ -76,7 +76,8 @@ export function satelliteSetupRunner(host: SetupRunnerHost): SatelliteSetupRunne
     } catch (error) {
       // No nodeTarball hook yet (the app cannot upload Node): a satellite that cannot download it is told what to do.
       if (error instanceof InstallError && error.kind === "download") {
-        throw new InstallError("download", `${satellite.name} could not download Node and this app cannot upload it yet: let the satellite reach https://nodejs.org over HTTPS (curl or wget), then retry. ${error.message}`);
+        const todo = "let the satellite reach https://nodejs.org over HTTPS (curl or wget), then retry.";
+        throw new InstallError("download", `${satellite.name} could not download Node and this app cannot upload it yet: ${todo} ${error.message}`);
       }
       throw error;
     }
