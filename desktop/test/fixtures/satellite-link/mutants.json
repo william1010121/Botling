@@ -1,0 +1,254 @@
+{
+ "tests": [
+  "test/unit/satellite-link.test.ts",
+  "test/unit/server-store-durability.test.ts"
+ ],
+ "build": false,
+ "mutants": [
+  {
+   "id": "m01-ack-before-write",
+   "file": "src/server/satellites/link.ts",
+   "find": "    const expected = session.cursor;\n    let result;",
+   "replace": "    const expected = session.cursor;\n    this.sendOn(session, { t: \"ack\", stream: this.stream, cursor: { logId: decision.entries.at(-1)!.logId, seq: decision.entries.at(-1)!.seq } });\n    let result;",
+   "why": "ack only after the entries are durably written (crash before the write sends no ack)"
+  },
+  {
+   "id": "m02-commit-cas",
+   "file": "src/server/satellites/peer-cursors.ts",
+   "find": "if (!sameCursor(stored.cursor, expected)) return { ok: false, why: \"the stored position moved\" };",
+   "replace": "if (false) return { ok: false, why: \"the stored position moved\" };",
+   "why": "CS-02: the cursor read before the await is checked again inside the write transaction"
+  },
+  {
+   "id": "m03-commit-retired",
+   "file": "src/server/satellites/peer-cursors.ts",
+   "find": "if (stored.retired.some((old) => old.logId === first.logId)) return { ok: false, why: \"a retired logId\" };",
+   "replace": "if (false) return { ok: false, why: \"a retired logId\" };",
+   "why": "a retired logId is never written"
+  },
+  {
+   "id": "m04-commit-contiguous",
+   "file": "src/server/satellites/peer-cursors.ts",
+   "find": "if (expected !== null && (first.logId !== expected.logId || first.seq !== expected.seq + 1))",
+   "replace": "if (false && expected !== null && (first.logId !== expected.logId || first.seq !== expected.seq + 1))",
+   "why": "only the entries right after the cursor are written (each once)"
+  },
+  {
+   "id": "m05-decide-retired",
+   "file": "src/server/satellites/link.ts",
+   "find": "  if (retired.some((old) => old.logId === batch.logId)) return { kind: \"drop\", why: \"a retired logId\" };\n",
+   "replace": "",
+   "why": "a batch of a retired logId is dropped (no cursor after a reset)"
+  },
+  {
+   "id": "m06-decide-hash",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (cursor.hash !== null && before !== cursor.hash) return { kind: \"mismatch\", why: \"hash mismatch\" };",
+   "replace": "if (false) return { kind: \"mismatch\", why: \"hash mismatch\" };",
+   "why": "a stream whose hashes do not chain is not written"
+  },
+  {
+   "id": "m07-decide-gap",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (batch.from > cursor.seq + 1) return { kind: \"gap\" };",
+   "replace": "if (false) return { kind: \"gap\" };",
+   "why": "a gap re-subscribes from the cursor"
+  },
+  {
+   "id": "m08-decide-applied",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (batch.to <= cursor.seq) return { kind: \"drop\", why: \"already applied\" };",
+   "replace": "if (false) return { kind: \"drop\", why: \"already applied\" };",
+   "why": "a replayed batch is dropped (CS-11)"
+  },
+  {
+   "id": "m09-worker-start-version",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (!WORKER_START_VERSIONS.has(caps.workerStart)) return NO_OFFERS;",
+   "replace": "if (false) return NO_OFFERS;",
+   "why": "an unknown workerStart version offers nothing (fail closed)"
+  },
+  {
+   "id": "m10-engines-ready",
+   "file": "src/server/satellites/link.ts",
+   "find": ".filter((row) => row.found === true && row.signedIn === true)",
+   "replace": ".filter((row) => row.found === true)",
+   "why": "only engines found and signed in are offered"
+  },
+  {
+   "id": "m11-offers-live",
+   "file": "src/server/satellites/link.ts",
+   "find": "return this.current.kind === \"live\" && this.session?.welcomed === true ? offersOf(this.welcome) : NO_OFFERS;",
+   "replace": "return offersOf(this.welcome);",
+   "why": "nothing is offered while the link is down"
+  },
+  {
+   "id": "m12-role-stop",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (bye.reason === \"role\") {",
+   "replace": "if (false) {",
+   "why": "a refused peer hello (a primary) is a stop state, not a retry loop"
+  },
+  {
+   "id": "m13-token-stop",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (bye.reason === \"token\") {",
+   "replace": "if (false) {",
+   "why": "a refused token is a stop state"
+  },
+  {
+   "id": "m14-undecodable-welcome",
+   "file": "src/server/satellites/link.ts",
+   "find": "      if (!session.welcomed) {\n        session.end({ kind: \"stop\", reason: \"incompatible\"",
+   "replace": "      if (false) {\n        session.end({ kind: \"stop\", reason: \"incompatible\"",
+   "why": "a welcome this build cannot read (unknown capability) stops the link"
+  },
+  {
+   "id": "m15-protocol-range",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (welcome.protocol.min > PROTOCOL_VERSION || welcome.protocol.max < PROTOCOL_VERSION) {",
+   "replace": "if (false) {",
+   "why": "a protocol range without ours stops the link"
+  },
+  {
+   "id": "m16-self-loop",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (welcome.serverId === this.options.primary) {",
+   "replace": "if (false) {",
+   "why": "a forward that leads back to this primary stops the link"
+  },
+  {
+   "id": "m17-res-schema",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (!parsed.success) { pending.reject(new PeerLinkError(\"invalid\"",
+   "replace": "    if (false) { pending.reject(new PeerLinkError(\"invalid\"",
+   "why": "an answer outside the result schema is refused"
+  },
+  {
+   "id": "m18-lost-on-end",
+   "file": "src/server/satellites/link.ts",
+   "find": "          this.failPending(session, new PeerLinkError(\"lost\"",
+   "replace": "          void (session, new PeerLinkError(\"lost\"",
+   "why": "requests in flight are rejected when the session ends"
+  },
+  {
+   "id": "m19-req-peer-session",
+   "file": "src/server/satellites/link.ts",
+   "find": "const encoded = encodeFrame({ t: \"req\", req, cmd }, \"fe\", session.kind);",
+   "replace": "const encoded = encodeFrame({ t: \"req\", req, cmd }, \"fe\", { local: true });",
+   "why": "requests go through the codec as a peer session (only peer commands)"
+  },
+  {
+   "id": "m20-connector-recheck",
+   "file": "src/server/satellites/link.ts",
+   "find": "    forwarded = true;\n    requireLive();\n",
+   "replace": "    forwarded = true;\n",
+   "why": "CS-02: the master is checked again after the forward, before the token is read"
+  },
+  {
+   "id": "m21-connector-live",
+   "file": "src/server/satellites/link.ts",
+   "find": "  return async () => {\n    requireLive();\n",
+   "replace": "  return async () => {\n",
+   "why": "no forward without a live master"
+  },
+  {
+   "id": "m22-durable-table",
+   "file": "src/server/store/connection.ts",
+   "find": "  \"satellite_peer_cursors\",\n",
+   "replace": "",
+   "why": "the cursor table is flushed before its promise settles (ack after a durable write)"
+  },
+  {
+   "id": "m23-corrupt-cursor",
+   "file": "src/server/satellites/peer-cursors.ts",
+   "find": "    throw new PeerCursorError(`The stored peer stream position of satellite ${satelliteId} is damaged (retired logIds).`);",
+   "replace": "    return EMPTY;",
+   "why": "a damaged stored cursor stops the link (fail closed), never read from the start"
+  },
+  {
+   "id": "m24-reset-ours",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (current !== null && !reset.retired.some((old) => old.logId === current)) return;\n",
+   "replace": "",
+   "why": "a reset that does not retire our logId is not taken"
+  },
+  {
+   "id": "m25-sub-from-cursor",
+   "file": "src/server/satellites/link.ts",
+   "find": "    this.sendOn(session, { t: \"sub\", stream: this.stream, cursor: session.cursor === null ? null : { logId: session.cursor.logId, seq: session.cursor.seq } });\n    this.options.sink.reconcile?.(this.satelliteId, \"linked\");",
+   "replace": "    this.sendOn(session, { t: \"sub\", stream: this.stream, cursor: null });\n    this.options.sink.reconcile?.(this.satelliteId, \"linked\");",
+   "why": "the stream is read from the stored cursor after a drop"
+  },
+  {
+   "id": "m26-reset-cas",
+   "file": "src/server/satellites/peer-cursors.ts",
+   "find": "      if (!sameCursor(stored.cursor, expected)) return null;",
+   "replace": "      if (false) return null;",
+   "why": "CS-02: a reset is stored only over the cursor the link read"
+  },
+  {
+   "id": "m27-second-welcome",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (session.welcomed) { session.end({ kind: \"retry\", error: \"a second welcome\" }); return; }\n",
+   "replace": "",
+   "why": "a second welcome ends the session"
+  },
+  {
+   "id": "m28-before-welcome",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (!session.welcomed && message.t !== \"welcome\" && message.t !== \"bye\" && message.t !== \"ping\") {",
+   "replace": "if (false) {",
+   "why": "nothing of the stream is taken before the welcome"
+  },
+  {
+   "id": "m29-welcome-timeout",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (!session.welcomed && now - session.openedAt > (this.options.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS)) {",
+   "replace": "if (false) {",
+   "why": "a session with no welcome in time ends"
+  },
+  {
+   "id": "m30-stop-during-await",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (!run.on) return { kind: \"retry\", error: \"stopped\" };\n    const dial",
+   "replace": "    const dial",
+   "why": "CS-02: stop() during the connector's or the load's await opens no session"
+  },
+  {
+   "id": "m31-ping",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (now - session.lastSent >= (this.options.pingAfterMs ?? PING_AFTER_MS)) this.sendOn(session, { t: \"ping\", at: now });\n",
+   "replace": "",
+   "why": "a quiet session is pinged (the satellite ends one it does not hear from)"
+  },
+  {
+   "id": "m32-review-other-logid",
+   "file": "src/server/satellites/link.ts",
+   "find": "if (batch.logId !== cursor.logId) return { kind: \"mismatch\", why: \"another logId without a reset that retires ours\" };",
+   "replace": "if (batch.logId !== cursor.logId) return { kind: \"drop\", why: \"another logId without a reset\" };",
+   "why": "review: a batch of another logId with no reset that retires ours stops the link (diverged), never a silent live link"
+  },
+  {
+   "id": "m33-review-retry-running",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (this.run?.on) {\n      this.nudge();\n      return;\n    }\n",
+   "replace": "",
+   "why": "review: retry() on a running (waiting) link only cuts the wait short; it never waits for a loop that does not end"
+  },
+  {
+   "id": "m34-review-stop-awaits-own-loop",
+   "file": "src/server/satellites/link.ts",
+   "find": "    await ending;\n    await this.writes;",
+   "replace": "    await this.idle();\n    await this.writes;",
+   "why": "review: stop() waits for its own loop, not one a start() during the stop began"
+  },
+  {
+   "id": "m35-review-unsolicited-res-part",
+   "file": "src/server/satellites/link.ts",
+   "find": "    if (!pending) return; // parts of nothing we wait for are never buffered\n",
+   "replace": "",
+   "why": "review: a res.part of a request not asked (yet) is not buffered"
+  }
+ ]
+}

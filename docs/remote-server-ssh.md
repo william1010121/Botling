@@ -311,6 +311,27 @@ Code: `desktop/src/server/peer/content.ts`.
   `start`s and `send`s are refused with a clear error until the primary acks.
 - A `reset` of the stream (the satellite's data restored) makes the primary resubscribe from `null` and reconcile every
   record by `peer.worker.status { keys }`; entries of a retired `logId` are not applied again.
+- **What the primary's link expects of the satellite's stream (R09 `src/server/satellites/link.ts`; R11 serves it):**
+  - There is no `snap` on a peer session. `sub { cursor: null }` is answered with `batch`es from the oldest entry the
+    satellite still holds of its current `logId` (every unacked one is held, above); the primary takes the first batch
+    from wherever it starts.
+  - `sub { cursor }` of the current `logId` is answered from `cursor.seq + 1`; the cursor is the primary's durable
+    position, and `ack`s are cumulative (an ack of seq `n` covers every entry up to `n`).
+  - `sub { cursor }` naming a `logId` that is not current (restored data, a reinstall) is answered with a `reset` whose
+    `retired` list **names that `logId`** (keptSeq: the last seq kept of it, 0 when nothing is). Only such a reset is
+    taken (its retired list and a cleared cursor are stored, then `sub(null)`); a reset that does not retire the
+    primary's `logId` is ignored.
+  - A `batch` of a `logId` other than the cursor's, with no reset that retired ours before it, stops the link
+    (`diverged`, like a `prevHash` that does not continue the stored hash): the primary never skips such entries
+    silently, and waits for the user's retry. A batch of a retired `logId` is dropped.
+  - Stop states (no retry loop; `retry()` is a user action): `not-satellite` (`bye{role}` or a welcome from this
+    primary itself), `token` (`bye{token}`), `incompatible` (`bye{version}`, a welcome the codec refuses such as an
+    unknown capability key, no common protocol), `diverged`, `store` (the stored cursor is damaged). A `workerStart`
+    version the primary does not speak leaves the link live but offering nothing.
+  - Seam for the wiring (R08 and later): `SatelliteLinks.ensure(id, () => new PeerLink({ connect:
+    sshPeerConnector(transport, remotePaths, () => supervisor.state.kind === "live"), … }))`, and the supervisor's
+    `onState` calls `links.nudge(id)` when the state becomes `live`. The connector refuses unless the master is `live`
+    (an `unverified` master after a wake counts as not live) and checks again after each await.
 
 ### Approvals
 
