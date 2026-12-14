@@ -7,7 +7,7 @@ import { claimWorkflowStart, failWorkflow, finishWorkflow, isWorkflowProject, pr
 import { join } from "node:path";
 import { Bot } from "../bot";
 import { botName } from "../projects";
-import { launchSettings, readSettings, settingsView } from "../settings";
+import { launchSettings, readSettings, satellitesSwitchOn, settingsView } from "../settings";
 import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, agentStamp } from "../plugins/agent-contributions";
 import { pluginMcpServers } from "../agent/engine-layer";
@@ -93,6 +93,11 @@ export class CoreBotOptions {
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,
       workerAdmit: (kind, args, run, plugin) => this.host.plugins.admitWorker(profile.id, kind, args, run, plugin),
+      // R12-wire: the switch is read now, on every check (unreadable settings: off, fail closed).
+      ...(options.satelliteWorkers ? {
+        satelliteWorkers: options.satelliteWorkers,
+        satellitesEnabled: () => { try { return satellitesSwitchOn(readSettings(Layout.settings(options.dataDir))); } catch { return false; } },
+      } : {}),
       workerGate: (taskId, words, plugin, receiving) => this.host.plugins.gateWorkerMessage(plugin, taskId, words, receiving),
       codexConfig: codexConfig ? (p, session) => ({
         ...codexConfig(p, session, threads),
@@ -182,3 +187,4 @@ export class CoreBotOptions {
     return bot;
   }
 }
+

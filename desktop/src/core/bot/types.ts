@@ -92,6 +92,13 @@ export interface BotOptions {
   shotCommand?: () => string | null;
   /** M7-O05: the app_handoff hook, with the plugin the turn under way stems from (undefined: the user's, a shipped plugin's, or the bot's own). */
   workerAdmit?(...args: [...Parameters<NonNullable<WorkerCoreOptions["admit"]>>, plugin: string | undefined]): ReturnType<NonNullable<WorkerCoreOptions["admit"]>>;
+  /**
+   * R12-wire (botlingd, design P): workers on another machine (`host`). A Claude bot's worker core takes a satellite
+   * adapter only while `enabled()` (settings.json `experimentalSatellites`) when the core is made; absent: never.
+   */
+  satelliteWorkers?: import("../worker-core/satellite").SatelliteWorkersSource;
+  /** The experimental switch, read now (absent or unreadable: off). */
+  satellitesEnabled?(): boolean;
   /** M7-O05 (item 5): the app_send_message hook, with the plugin the turn under way stems from. */
   workerGate?(taskId: string, words: string, plugin: string | undefined, receiving?: (run: number) => boolean): Promise<{ run: number; how: string } | undefined>;
   /** A partner's: the bot whose chat it speaks in (set only on the other head of a two-head bot). */

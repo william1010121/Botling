@@ -59,6 +59,16 @@ export interface SatelliteWorkersHost {
   log(line: string): void;
 }
 
+/**
+ * R12-wire: what the server (botlingd) gives the core for satellite workers, shared by every bot (S4: no registry, link
+ * or routing object crosses into core/). A bot's adapter is the source plus that bot's own `bot()`,
+ * `bypassPermissions()` and the switch (`enabled`, read from settings by the core).
+ */
+export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled"> {
+  /** The adapter takes the satellites' `peer:` entries, relinks and removals from now on; the answer stops that. */
+  follow(adapter: SatelliteWorkerAdapter): () => void;
+}
+
 /** What the adapter needs of its core once both exist (`bind`). */
 export interface SatelliteCoreHost {
   all(): WorkerLedgerRecord[];
@@ -294,7 +304,14 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
   recover(): RecoverResult { return { state: "clean" }; }
   slotFree(): boolean { return true; }
   runtime(): { reasoningEffort: string | null; model?: string | null } { return { reasoningEffort: null }; }
-  async close(): Promise<void> { this.runs.clear(); }
+  /** Told once the adapter closed (its core closed): the routing stops handing it entries (R12-wire). */
+  onClosed: (() => void) | null = null;
+  async close(): Promise<void> {
+    this.runs.clear();
+    const closed = this.onClosed;
+    this.onClosed = null;
+    closed?.();
+  }
 
   /**
    * The satellite's `peer:` entries (R09 `PeerEntrySink.apply`, inside the transaction that moves the cursor; a throw

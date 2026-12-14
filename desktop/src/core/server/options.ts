@@ -132,6 +132,8 @@ export interface CoreOptions {
   separateHosts?: boolean;
   /** Botling 3's server only (2.x leaves it unset): a bot created or edited a plugin in `<data>/plugins`. */
   pluginWritten?: (name: string, botId: string) => void;
+  /** R12-wire, botlingd only (absent: no worker ever runs on another machine): the satellites' side of `host`. */
+  satelliteWorkers?: import("../worker-core/satellite").SatelliteWorkersSource;
   /** Botling 3's server only (2.x leaves it unset): the grant tier at this plugin's running hash. */
   pluginGrant?: (name: string) => "none" | "read" | "request" | "write" | null;
   /**
