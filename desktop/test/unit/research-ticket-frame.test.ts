@@ -220,6 +220,7 @@ it("remembers the folded question tree in the frame's shell storage across ticke
   const slow = { get: vi.fn(() => new Promise<unknown>(resolve => { answer = resolve; })), set: vi.fn(async () => {}) };
   const third = await mountPanel(rows, undefined, slow);
   try {
+    await vi.advanceTimersByTimeAsync(100);
     third.click("收合問題樹");
     third.click("展開問題樹");
     answer(true);
@@ -236,6 +237,68 @@ it("remembers the folded question tree in the frame's shell storage across ticke
     await vi.advanceTimersByTimeAsync(0);
     expect(fourth.find("nav").hidden).toBe(true);
   } finally { fourth.dispose(); }
+});
+
+it("waits briefly for the stored fold before the first draw and still folds on a late answer", async () => {
+  const rows = [row("T-01"), row("T-02")];
+  const slowStorage = () => {
+    let answer = (_value: unknown) => {};
+    return { answer: (value: unknown) => answer(value), get: vi.fn(() => new Promise<unknown>(resolve => { answer = resolve; })), set: vi.fn(async () => {}) };
+  };
+  // The list arrives first: the tree is not painted open while the storage has not answered yet.
+  const early = slowStorage();
+  const first = await mountPanel(rows, undefined, early);
+  try {
+    expect(first.root.textContent).toContain("正在載入研究工單");
+    expect(first.find("nav").hidden).toBe(true);
+    early.answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.root.textContent).not.toContain("正在載入研究工單");
+    expect(first.find(".meta .id").textContent).toBe("T-01");
+    expect(first.find("nav").hidden).toBe(true);
+  } finally { first.dispose(); }
+  document.body.replaceChildren();
+
+  // After the wait the list is drawn open; an answer that comes later, with no click in between, still folds it.
+  const late = slowStorage();
+  const second = await mountPanel(rows, undefined, late);
+  try {
+    await vi.advanceTimersByTimeAsync(100);
+    expect(second.find("nav").hidden).toBe(false);
+    late.answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.find("nav").hidden).toBe(true);
+    expect(late.set).not.toHaveBeenCalled();
+  } finally { second.dispose(); }
+});
+
+it("keeps the folded tree when the view is switched in a narrow window and the window is widened again", async () => {
+  const kept = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };
+  const { find, click, item, dispose } = await mountPanel([row("T-01"), row("T-02")], undefined, storage);
+  const resize = async (width: number) => {
+    vi.stubGlobal("innerWidth", width);
+    window.dispatchEvent(new Event("resize"));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  try {
+    click("收合問題樹");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(find("nav").hidden).toBe(true);
+    await resize(390);
+    click("返回工單列表");
+    expect(find("nav").hidden).toBe(false);
+    click("切換檢視 · 問題樹");
+    item("未解聚焦");
+    click("切換檢視 · 未解聚焦");
+    item("問題樹");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(find("nav").hidden).toBe(false);
+    await resize(1200);
+    expect(find("nav").hidden).toBe(true);
+    expect(storage.set.mock.calls).toEqual([["railCollapsed", true]]);
+    expect(kept.get("railCollapsed")).toBe(true);
+  } finally { dispose(); }
 });
 
 it("shows even exact engine names as worker text when assignments lack an engine field", async () => {
