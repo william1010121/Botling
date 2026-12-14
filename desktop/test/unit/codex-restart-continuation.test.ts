@@ -14,10 +14,10 @@ function fixture() {
   const input = join(dir, "codex-input.jsonl");
   mkdirSync(join(dir, "main"));
   writeFileSync(join(dir, "main", "bot.json"), JSON.stringify({ engine: "codex", heads: { engines: ["codex"], answerWith: "codex" } }));
-  const boot = () => {
+  const boot = (env: Record<string, string> = {}) => {
     const core = new CoreHarness(dir, {
       FAKE_CODEX_INPUT: input, FAKE_CODEX_THREAD_STATE: join(dir, "provider"),
-      BOTLING_ROUTINE_TICK_MS: "0", BOTLING_UPDATE_PENDING: "0", BOTLING_IMPORT_FROM: "", BOTLING_QUIT_TIDY_MS: "0",
+      BOTLING_ROUTINE_TICK_MS: "0", BOTLING_UPDATE_PENDING: "0", BOTLING_IMPORT_FROM: "", BOTLING_QUIT_TIDY_MS: "0", ...env,
     });
     running.push(core);
     return core;
@@ -101,6 +101,38 @@ it.each(["interrupted turn", "worker-only checkpoint"])("wakes in a fresh sessio
   expect(readFileSync(mapping, "utf8").trim()).toBe(original);
   expect(await notices()).toHaveLength(1);
   if (failure !== mappingError) expect(JSON.stringify(await b.chat())).not.toContain(mappingError);
+});
+
+// 2026-12-15 (head-events.ts onExit): the restart's strict resume passed the mapping check, the head started, and then Codex
+// refused `thread/resume`. The recovery stayed on, so every later message strict-resumed the same refused thread and failed.
+// The refusal ends the recovery as a refused mapping does: said in the chat, nothing replayed, the next message wakes a fresh session.
+it("ends the recovery when Codex refuses the strict resume after the head started", async () => {
+  const f = fixture();
+  const a = f.boot();
+  const prior = await send(a, "Earlier chat context");
+  await finished(a, prior.turnId);
+  await startRestart(a);
+  await a.kill();
+  const original = f.calls().find(call => call.kind === "coordinator-start")!.thread;
+  writeFileSync(join(f.dir, "main", "memory.md"), "Saved context from before the restart");
+
+  const b = f.boot({ FAKE_CODEX_FORGET: "1" });
+  const refusal = `no rollout found for thread id ${original}`;
+  await until(async () => JSON.stringify(await b.chat()).includes(refusal), { what: "refused strict resume in chat" });
+  expect(f.calls().filter(call => call.kind === "coordinator-start").map(call => call.thread)).toEqual([original]);
+
+  const next = await send(b, "/say Message after refused resume");
+  expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after refused resume" });
+  const starts = f.calls().filter(call => call.kind === "coordinator-start");
+  expect(starts).toHaveLength(2);
+  const fresh = starts[1]!.thread;
+  expect(fresh).not.toBe(original);
+  const sent = f.calls().filter(call => call.kind === "turn" && call.thread === fresh);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.text).toContain("Message after refused resume");
+  expect(sent[0]!.text).toContain("Saved context from before the restart");
+  expect(f.calls().filter(call => call.text.includes("explicitly approved restarting"))).toEqual([]);
+  expect(JSON.stringify(await b.chat()).split(refusal)).toHaveLength(2);
 });
 
 it.each(["/holdtool", "/holdapproval"])("isolates an unsafe worker (%s) and continues the head and queue exactly once", async (task) => {

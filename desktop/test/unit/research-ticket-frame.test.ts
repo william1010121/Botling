@@ -183,6 +183,92 @@ async function mountPanel(rows: Ticket[], respond: (method: string, params: Para
   return { root, call, find, click, item, input, type, enter, dispose };
 }
 
+it("moves through its menus by keyboard like the app's menus and gives focus back to their button", async () => {
+  const rows = [row("T-01"), row("T-02", { topic: "beta" }), row("T-03", { topic: "gamma" })];
+  const { root, find, dispose } = await mountPanel(rows);
+  const key = (name: string, init: KeyboardEventInit = {}) =>
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
+  const focused = () => document.activeElement as HTMLElement;
+  const pop = () => find("#pop");
+  const anchor = (label: string) => find('button[aria-label="' + label + '"]');
+  try {
+    // ArrowDown on a closed menu's button opens it on the checked choice; one item is in the tab order.
+    const filter = anchor("依主題篩選");
+    expect(filter.getAttribute("aria-haspopup")).toBe("menu");
+    expect(filter.getAttribute("aria-expanded")).toBe("false");
+    filter.focus();
+    key("ArrowDown");
+    expect(pop().hidden).toBe(false);
+    expect(pop().getAttribute("role")).toBe("menu");
+    expect(anchor("依主題篩選").getAttribute("aria-expanded")).toBe("true");
+    const items = () => [...pop().querySelectorAll<HTMLButtonElement>("button")];
+    expect(items().map(node => [node.getAttribute("role"), node.getAttribute("aria-checked")])).toEqual([
+      ["menuitemradio", "true"], ["menuitemradio", "false"], ["menuitemradio", "false"], ["menuitemradio", "false"]]);
+    expect(items().every(node => !node.hasAttribute("aria-pressed"))).toBe(true);
+    expect(pop().querySelector(".hr")!.getAttribute("role")).toBe("separator");
+    expect(focused().textContent).toContain("全部主題");
+    // Arrows wrap; Home / End; the focused item is the only one with tabindex 0.
+    key("ArrowUp");
+    expect(focused().textContent).toContain("gamma");
+    key("ArrowDown");
+    expect(focused().textContent).toContain("全部主題");
+    key("End");
+    expect(focused().textContent).toContain("gamma");
+    key("Home");
+    key("ArrowDown");
+    expect(focused().textContent).toContain("constructor");
+    key("ArrowDown");
+    expect(focused().textContent).toContain("beta");
+    expect(items().map(node => node.tabIndex)).toEqual([-1, -1, 0, -1]);
+    // Type-ahead finds the next item starting with the letter.
+    key("g");
+    expect(focused().textContent).toContain("gamma");
+    key("ArrowUp");
+    // A poll redraws the menu: the keyboard stays on the same item.
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(focused().textContent).toContain("beta");
+    expect(focused().closest("#pop")).not.toBeNull();
+    // Escape closes it and returns to its button.
+    key("Escape");
+    expect(pop().hidden).toBe(true);
+    expect(focused()).toBe(anchor("依主題篩選"));
+    expect(focused().getAttribute("aria-expanded")).toBe("false");
+    // ArrowUp opens on the last item; Enter chooses it once, and focus goes back to the redrawn button.
+    key("ArrowUp");
+    expect(focused().textContent).toContain("gamma");
+    key("Enter");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pop().hidden).toBe(true);
+    expect(find(".list").textContent).not.toContain("T-01");
+    expect(find(".list").textContent).toContain("T-03");
+    expect(focused().getAttribute("data-menu")).toBe("filter");
+    // Tab leaves a menu from its button (the browser then moves on from there).
+    focused().click();
+    expect(pop().hidden).toBe(false);
+    expect(focused().textContent).toContain("gamma");
+    key("Tab");
+    expect(pop().hidden).toBe(true);
+    expect(focused().getAttribute("data-menu")).toBe("filter");
+    // The topic editor is a dialog: its box first, arrows reach the topics, Tab cycles inside it.
+    anchor("變更主題").click();
+    expect(pop().getAttribute("role")).toBe("dialog");
+    expect(anchor("變更主題").getAttribute("aria-haspopup")).toBe("dialog");
+    expect(focused().getAttribute("aria-label")).toBe("工單主題");
+    key("Home");
+    expect(focused().getAttribute("aria-label")).toBe("工單主題");
+    key("ArrowDown");
+    expect(focused().getAttribute("aria-label")).toBe("儲存主題");
+    key("Tab", { shiftKey: true });
+    key("Tab", { shiftKey: true });
+    expect(focused().closest("#pop")).not.toBeNull();
+    expect(focused().textContent).toContain("gamma");
+    key("Escape");
+    expect(pop().hidden).toBe(true);
+    expect(focused().getAttribute("data-menu")).toBe("edit");
+    expect(root.querySelectorAll('#pop [role="menuitem"]')).toHaveLength(0);
+  } finally { dispose(); }
+});
+
 it("remembers the folded question tree in the frame's shell storage across tickets, remounts and an early click", async () => {
   const kept = new Map<string, unknown>();
   const storage = { get: vi.fn(async (key: string) => kept.get(key)), set: vi.fn(async (key: string, value: unknown) => { kept.set(key, value); }) };

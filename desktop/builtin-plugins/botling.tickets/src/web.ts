@@ -148,7 +148,9 @@ export function activate(ccb: Ccb) {
 
     function option(label: string, checked: boolean, select: () => void) {
       const item = button(label, () => { menu.close(); select(); }, "topic-choice");
+      // A menu shows it as a menuitemradio (`menu.ts`); the topic editor's dialog keeps the pressed state.
       item.setAttribute("aria-pressed", String(checked));
+      item.dataset.checked = String(checked);
       item.append(gap());
       if (checked) item.append(svgIcon("check"));
       return item;

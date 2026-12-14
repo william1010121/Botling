@@ -234,6 +234,8 @@ export interface HeadExit {
   silent: boolean;
   /** The exit notification is terminal, but the old group still owns its execution slot. */
   groupUnconfirmed?: true;
+  /** The engine refused the restart's strict resume of the session (Codex's `thread/resume`): retrying it would be refused again. */
+  resumeRefused?: true;
 }
 
 export interface HeadHandlers {

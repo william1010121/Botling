@@ -32,7 +32,7 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
                       └─ peer link (frames, role peer) ──┘   -O forward: local 0600 socket ─▶ botlingd.sock
                                                                       satellite botlingd (systemd user unit)
                                                                       ├─ workers (claude / codex / agy CLIs)
-                                                                      └─ content.read in allowed folders
+                                                                      └─ peer.content.read in allowed folders
 ```
 
 - **The window connects only to the primary**, exactly as today. It never dials a satellite. Satellites appear in the
@@ -42,8 +42,8 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
 - **Transport:** the user's own OpenSSH (`/usr/bin/ssh`) with Botling's own ControlPath, `-O forward` of the satellite's
   `botlingd.sock` to a 0600 Unix socket on the Mac. **No TCP port is opened on either side.** No new npm runtime
   dependency (`packages.md` §1).
-- **Protocol:** the existing frame protocol (`desktop/src/protocol/`), plus a `peer` role, `peer.worker.*` requests,
-  `content.read`, and a `peer:` stream (see "Protocol additions").
+- **Protocol:** the existing frame protocol (`desktop/src/protocol/`), plus a `peer` role, `peer.*` contract commands
+  sent as `req` (`peer.worker.*`, `peer.content.read`), and a `peer:` stream (see "Protocol additions").
 
 ## Decisions (2026-12-15)
 
@@ -53,7 +53,7 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
 | 1 | Which remotes | **Linux only.** The Mac remote is dropped for now (user decision); `launchd` `gui/<uid>`, TCC and Keychain over SSH (`packages.md` §4, T3 #17936) are not designed here. |
 | 2 | Node on the remote | **The app provides a pinned Node** (official Node 24 LTS tarball, `linux-x64` / `linux-arm64`, SHA-256 pinned in the app) under `~/.botling/node-<version>/`. A Node the user installed is never used. |
 | 3 | "Same version" | **`<package version>+<bundle sha256>`**, written as `version` in the install. Upload only when it differs. |
-| 4 | Byte path | **Frames**, not SSH exec: `content.read` requests with the existing `res.part` chunking. |
+| 4 | Byte path | **Frames**, not SSH exec: `peer.content.read` requests with the existing `res.part` chunking. |
 | 5 | Dev-server ports | **Forward only when the user asks** (a card button; `ssh -O forward -L 127.0.0.1:<free>:localhost:<port>` on the same master). Never automatic. Not in the phase 1 core cards. |
 | 6 | One remote or several | **Superseded by P.** The window has one link (the primary); any number of satellites are listed in `welcome.servers`. |
 | 7 | Where project folders live | **Only on the satellite** (cloned or created there). Nothing is pushed from the Mac; the removed git-bundle path is not revived. |
@@ -65,13 +65,13 @@ is today: the receipt comes back at once with a `task_id`, the report arrives la
 | Thing | Where |
 |---|---|
 | Bots, chats, heads, memory, Note, routines, plugin settings | Primary (Mac) |
-| Head turns (all bots, including a project bot whose folder is on a satellite) | Primary. The head works on a satellite folder only through workers it hands off there and through `content.read` previews. |
+| Head turns (all bots, including a project bot whose folder is on a satellite) | Primary. The head works on a satellite folder only through workers it hands off there and through `peer.content.read` previews. |
 | Worker started with `host` | Satellite `botlingd`, cwd = the chosen allowed folder, engine CLI run on the satellite |
 | Worker transcript | Satellite keeps the original; the primary mirrors it read-only in the existing worker log format (T3 `PeerThreadRelay`) |
 | Engine sign-in (`claude`, `codex login`, `agy`) | On the satellite, by the user. The app never copies credentials. |
 | Git, worktrees, `isolated_git` | Satellite |
-| File bytes for previews | Satellite `content.read`, relayed by the primary to the window |
-| Satellite list, allowed folders, names | Primary `server.db` (written at setup) and a copy of that satellite's own allowed folders in the satellite's config |
+| File bytes for previews | Satellite `peer.content.read`, relayed by the primary to the window |
+| Satellite list, allowed folders, names | Primary `server.db` (written at setup) and a copy of that satellite's own allowed folders in the satellite's config. **The satellite's copy is the one enforced**; the primary offers as places only the folders the satellite lists in its peer `welcome` (`peer.folders`), so the two lists cannot drift into a start the satellite refuses. Changing folders re-runs setup step 4 over SSH. |
 
 ## Setup and version match
 
@@ -89,8 +89,11 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    `~/.botling/app-<hash>/` under a no-clobber lock file, run `--version` from the new folder, then swap the `current`
    symlink with one `rename(2)` done by the pinned Node. A failed or cut upload leaves `current` untouched. The previous
    folder is deleted only after the new service reports healthy.
-4. **Satellite config:** write the satellite mode flag, its display name, and its allowed-folder list (absolute real paths)
-   into the satellite's config; mint `peer.token` (0600, separate from `botlingd.token`).
+4. **Satellite config:** write the satellite mode flag, its display name, the primary's `serverId` (the one primary this
+   satellite serves), and its allowed-folder list (absolute real paths) into the satellite's config; mint `peer.token`
+   (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
+   allowed folder that is, contains, or lies inside the satellite's data folder (`~/.botling`, the `botlingd` data
+   folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
 5. **Service:** `botlingd service install` writes the **systemd user unit** (`desktop/src/server/service/systemd.ts`,
    `Restart=on-failure`). The unit's environment is `PATH` read once from `"$SHELL" -lc 'printf %s "$PATH"'` (quoted by
    `quoteSystemdEnv`) and nothing else from the SSH session; no `SSH_AUTH_SOCK`, no `DISPLAY`, no session variables
@@ -103,21 +106,43 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    capabilities still overlap; otherwise the satellite shows "needs update, waiting for N workers" and new `host`
    handoffs to it are refused with that text.
 
+9. **Remove:** stop and disable the unit, delete `~/.botling/app-*`, `current`, the satellite config and `peer.token`;
+   keep the pinned Node only if another install uses it; never touch the engines' sign-ins or the user's folders. The
+   primary ends the satellite's pending and running tasks as `gone` with a report (CS-13).
+
 Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
-bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`
-and moves to the 4.x line with this work. Features are chosen by capability flags in the peer `welcome`, never by
-comparing version strings (T3 `05_remote.md`).
+bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
+P does not need it moved (the peer link chooses features by capability flags, and the window only ever talks to the
+primary of its own build), so it is left to its own card. Features are chosen by capability flags in the peer
+`welcome`, never by comparing version strings (T3 `05_remote.md`).
 
 ## SSH handling
 
 Fixed options on every `ssh` the app runs **(design)**:
 
 ```
--S <own ControlPath> -o ControlMaster=yes -o ControlPersist=no
--o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ForwardX11=no
+-S <own ControlPath> -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
+-o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o GatewayPorts=no -o Tunnel=no
 -o PermitLocalCommand=no -o RemoteCommand=none -o RequestTTY=no -o ExitOnForwardFailure=yes
+-o StreamLocalBindMask=0177 -o StreamLocalBindUnlink=yes
 -o ServerAliveInterval=15 -o ServerAliveCountMax=3      … -- <alias>
 ```
+
+plus, by kind:
+
+- **The master** (one per satellite, owned by the supervisor): `-M -N -o ControlMaster=yes -o ControlPersist=no`.
+- **Every other ssh** (each exec, `-O check|forward|cancel|exit`): `-o ControlMaster=no -o ProxyCommand=false`. A client
+  must ride the master or fail; it never opens its own TCP connection. With `ControlMaster=yes` a client finds the
+  control socket taken, disables multiplexing and connects on its own (a new TCP connection per exec, the T3 #11287
+  failure below); with `ControlMaster=no` and a dead master, ssh falls back to a direct connection, which
+  `ProxyCommand=false` turns into an immediate failure (the mux client runs before any proxy command)
+  **(unverified: R03 checks both against the real OpenSSH on a spike host)**.
+- `ClearAllForwardings=yes` drops any `LocalForward`, `RemoteForward` or `DynamicForward` the user's config has for that
+  host, so the master never opens a path from the satellite back to the Mac; the app never uses `-R`. The app's own
+  `-O forward` requests go through the control socket after start-up and are not affected **(unverified: R03 checks)**.
+  `StreamLocalBindMask=0177` makes the forwarded socket 0600 (the default, spike finding 8, now explicit);
+  `StreamLocalBindUnlink=yes` lets a relink replace a socket file a killed master left behind. `UpdateHostKeys=no`: the
+  app never writes the user's `known_hosts`.
 
 - The host list and every resolved option come from the user's `~/.ssh/config` through `ssh -G <alias>` (handles
   `Include`, `Match`, `ProxyJump`, `IdentityAgent`). The app's own lister only enumerates `Host` aliases.
@@ -159,44 +184,77 @@ user's own SSH. Rules **(design)**:
 
 ## Protocol additions
 
-All additions are to `desktop/src/protocol/` and are tested there; each is a protocol boundary (CS-03 mutation batch at
-review).
+The additions are to `desktop/src/protocol/` and, for the `peer` commands, `desktop/src/contract/peer.ts`; each is a
+protocol boundary (CS-03 mutation batch at review).
 
 ### Satellite mode and the `peer` role
 
 - A satellite `botlingd` runs in **satellite mode** (a flag in its config, written at setup). In satellite mode it has no
   window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining).
-- `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare); a `peer.token` hello
-  without `as: "peer"` is refused, and `as: "peer"` with `botlingd.token` is refused. **The primary refuses every
-  `as: "peer"` hello**, so the peer link is one-way: the primary is always the client.
-- `RoleRule` gains a `peer` column (`desktop/src/protocol/roles.ts`). A peer session may send `hello`, `ping`, `bye`, `sub`,
-  `unsub`, `ack` (only for its `peer:` stream) and `req` (only the names below). It may never send `cmd`, `admin`,
-  `content.find` / `content.open`, or receive any `shell.*`. A peer session is not `local` for `localOnly` rows.
+- `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare) **and** a `deviceId`
+  equal to the primary `serverId` in its config (one primary per satellite); a `peer.token` hello without `as: "peer"` is
+  refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
+  path) and name only its own `peer:` stream in `want` / `cursors`. **The primary refuses every `as: "peer"` hello**, so
+  the peer link is one-way: the primary is always the client.
+- `RoleRule` gains a `peer` column (`desktop/src/protocol/roles.ts`) and `SessionKind` a `peer` flag; the socket session
+  (`desktop/src/server/session/session.ts`, today a constant `{ local: true }`) sets it after the peer `hello`, and a peer
+  session is not `local` for `localOnly` rows. A peer may send `hello`, `ping`, `bye`, `req`, and `sub` / `unsub` / `ack`
+  for `peer:<its deviceId>` only. A satellite sends a peer only `welcome`, `batch`, `reset`, `res`, `res.part`, `ping`,
+  `bye`. Everything else is refused in both directions: `cmd`, `cancel`, `admin`, `history`, `live.resync`,
+  `content.find` / `content.open` / `content.file`, every `shell.*`.
+- **`peer` commands.** A `req` carries a contract `Command` (`desktop/src/protocol/messages.ts` `Req`), so the requests
+  below are contract commands in their own file (`desktop/src/contract/peer.ts`, spread into `BASE_COMMANDS` in
+  `desktop/src/contract/commands.ts` as `WORKFLOW_COMMANDS` is), classified in `COMMAND_SCOPES`
+  (`desktop/src/protocol/scopes.ts`) under a new scope **`peer`** and in `COMMAND_ROUTES`
+  (`desktop/src/server/intents/commands.ts`). A peer session's `req` may carry only `peer`-scope commands; a
+  `peer`-scope command is refused from every other session (the local window and `botlingd.token` clients included),
+  refused on a primary (satellite mode off), and never grantable to a plugin (`plugin.grant` `requests` lists
+  `CommandTypeEnum`, so the grant schema must reject them).
 - The SSH login is still the real boundary: whoever can log in can read `botlingd.token` too. The `peer` role limits what
   the **frame link** can do, so a bug or an injected instruction on the primary cannot use the link as an admin session.
 
-### `peer.worker.*` requests (primary → satellite)
+### `peer` requests (primary → satellite, as `req`)
 
-| Request | Body | Result |
+| Command `type` | Body | Result |
 |---|---|---|
-| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
-| `peer.worker.send` | `worker`, `run`, `message` | accepted / busy / ended |
-| `peer.worker.cancel` | `worker`, `run` | `cancel.noted` semantics: noted, idempotent |
-| `peer.worker.status` | `keys[]` or `workers[]` | each: `unknown`, `running`, `ended` (with outcome), `interrupted` |
-| `peer.worker.ack` | `worker`, `run`, through `seq` | the satellite may prune events and the report up to there |
-| `content.read` | `folder`, `path`, `offset`, `length` (≤ 256 KiB) | bytes as base64 in `res` / `res.part` |
+| `peer.worker.start` | `key`, `folder` (one of the satellite's allowed folders, by id), `engine`, `model?`, `effort?`, `bypassPermissions` (the starting bot's worker permission setting, as local workers get it), `name`, `instructions`, `bot` (display name, one clean line), `task` (the primary's `task_id`), `run` | `{ worker, created: boolean }` |
+| `peer.worker.send` | `key` (this run's), `worker`, `run`, `message` | accepted / busy / ended; a repeated `key` returns the first answer and starts nothing |
+| `peer.worker.cancel` | `key` (any run's key of that worker) | `cancel.noted` semantics: noted, idempotent; works before the primary ever learned the `worker` id |
+| `peer.worker.status` | `keys[]` | per key: `unknown`, or `{ worker, run, state: running \| ended (with outcome) \| interrupted }` |
+| `peer.worker.approve` | `key`, `approval` (the id from the `peer:` entry), `decision` (`allow` / `deny`), `reason?` | applied / unknown (an unknown or expired id is a deny on the satellite) |
+| `peer.content.read` | `folder` (id), `path` (relative, see below), `offset`, `length` (≤ 256 KiB) | bytes as base64 in `res` / `res.part` |
+
+Named `peer.content.read`, not `content.read`: the plugin API already has a `content.read` request
+(`desktop/src/core/plugins/requests.ts`), and one `peer.` prefix keeps the peer allowlist one rule. Pruning uses the
+stream's own `ack` (below); there is no separate ack request. `app_handoff` fields that change how a worker runs and
+that `start` does not carry (`isolated_git`, `role`, `subagent_type`, `artifact`) are refused together with `host` in
+phase 1, never dropped silently; `group` stays on the primary.
+
+`peer.content.read` `path`: relative, no empty, `.` or `..` segment, no NUL, at most 4 096 bytes. It is read through one
+descriptor opened `O_NOFOLLOW | O_NONBLOCK`, `fstat` a regular file, and the opened node's real path
+(`/proc/self/fd/<fd>`, satellites are Linux) inside the folder's root with the dev:ino checked at setup (CS-17); names
+`app_read` protects (`protectedName`, `desktop/src/core/app-tools/read.ts`) are refused. Reuse
+`desktop/src/server/content/serve-file.ts` where it fits (S1).
 
 ### Idempotent start keys (T3 #17051)
 
-- `key = sha256(primary serverId, bot id, task_id, run)` as 64 hex digits.
+- `key = sha256(JSON.stringify([primary serverId, bot id, task_id, run]))` as 64 lower-case hex digits (a JSON array,
+  so no two field lists hash the same text).
 - **The primary records the task as `pending` with its key in its own ledger before it sends `peer.worker.start`.** The
   receipt to the head is returned from that record. If the primary dies before the satellite answers, the record is still
   there on restart.
 - The satellite stores `key → worker` in its `server.db` in the same transaction that admits the worker. A start with a
   known key returns the same worker with `created: false` and starts nothing (CS-11).
+- The satellite admits starts **one key at a time**: the key column is unique, and a start whose key is still being
+  admitted waits for that admission and returns its result. A resend that overtakes the first start therefore cannot
+  start a second worker.
 - On every (re)link the primary sends `peer.worker.status { keys }` for its pending and running records:
-  `unknown` + still pending → resend `start` with the same key; known → adopt it; a record cancelled in the meantime is
-  never started (the cancel is checked again after every `await`, CS-02).
+  `unknown` + still pending → resend `start` (or `send`) with the same key; known → adopt it; `unknown` for a record the
+  primary had already seen `created` (the satellite lost its data, or was reinstalled) → the task ends `interrupted`
+  with that reason and is never started again; a record cancelled in the meantime is never started (the cancel is
+  checked again after every `await`, CS-02).
+- `send` follows the same rule: every run of a worker has its own key (the `run` in the hash), written `pending`
+  before the `send`, so a replayed follow-up starts that run at most once (CS-11).
 
 ### The `peer:` stream
 
@@ -205,14 +263,21 @@ review).
   in the normalized worker event form (`desktop/src/core/worker-core/events.ts`), with the existing log cursor
   `(logId, seq)` so the primary catches up from its cursor after a drop.
 - It carries worker events, approval requests (below), the final report and `interrupted` markers. It never carries
-  `shell.*` or anything addressed to the window.
-- Retention on the satellite: an entry stays until the primary acks it, or for 14 days, within a size cap (oldest acked
-  entries go first; unacked entries are never dropped silently: hitting the cap stops new `start`s with a clear error).
+  `shell.*` or anything addressed to the window. Only the peer session whose `deviceId` is that primary may subscribe;
+  a window session's `sub` to a `peer:` stream is refused.
+- **Ack:** the primary sends the stream's `ack { stream, cursor }` only after it has durably written the entries up to
+  that cursor into its own ledger and worker log (so a primary crash between receive and write replays them, CS-13).
+- Retention on the satellite: **an unacked entry is never dropped**, by age or by size. Acked entries are pruned after
+  14 days, or earlier, oldest first, when the stream passes its size cap. When unacked entries alone fill the cap, new
+  `start`s and `send`s are refused with a clear error until the primary acks.
+- A `reset` of the stream (the satellite's data restored) makes the primary resubscribe from `null` and reconcile every
+  record by `peer.worker.status { keys }`; entries of a retired `logId` are not applied again.
 
 ### Approvals
 
 A satellite worker whose engine asks for an approval sends it on the `peer:` stream; the primary shows it in the existing
-approval flow of the bot that started the worker and answers with a `req`. **Fail closed:** a lost link, a timeout or an
+approval flow of the bot that started the worker and answers with `peer.worker.approve`. Approvals appear only where
+the bot's own worker permission setting would ask for them locally; setting up a satellite adds none. **Fail closed:** a lost link, a timeout or an
 unknown request id is a deny (Core Contract item 4, L-009). This is the engine's per-tool approval the bot already uses
 locally, not a per-handoff approval.
 
@@ -220,15 +285,18 @@ locally, not a per-handoff approval.
 
 The primary's `welcome` to the window lists itself and each satellite:
 `{ id, name, state, since }` with `state` from the existing `ServerState` (`live`, `stale` = linked before but not now,
-`gone` = removed or failing setup). The window only displays them; it never dials them. `SERVER_NAME = "This Mac"`
+`gone` = removed or failing setup). `welcome` is sent once per attach, so a state change after it reaches the window as a
+row of the primary's `srv:` table stream, not a new `welcome`. Today nothing in the window reads `welcome.servers`;
+the display is new (Settings → Satellites and the worker host badge). The window never dials them. `SERVER_NAME = "This Mac"`
 (`desktop/src/server/botlingd-config.ts`) becomes the machine's host name or the name the user gave, on the primary and
 on satellites alike. Tests that assume one entry are found and fixed under CS-04. The array cap stays 64.
 
 ### Capabilities in the peer `welcome`
 
-The satellite's `welcome` to a peer carries `peer: { bundle, capabilities }`: per engine `found` / `signedIn` (checked in the
-**service's** environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a
-satellite as a `host` only for what it declares.
+The satellite's `welcome` to a peer carries `peer: { bundle, folders, capabilities }`: `folders` is the satellite's own
+enforced list (`id`, `label`, `path`); `capabilities` is per engine `found` / `signedIn` (checked in the **service's**
+environment, not the SSH shell), `contentRead`, `workerStart` version, approvals relay. The primary offers a satellite
+as a `host` only for what it declares, and only the folders it lists.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
 
@@ -236,30 +304,46 @@ T3 Code had two tools for "do this on the other machine" (delegate a task, move 
 Botling adds **no new tool** **(design)**:
 
 - One optional parameter, `host`, on the existing `app_handoff` in all three forms (`desktop/src/core/app-tools/registry.ts`).
-  Its value is a **place**: `<satellite name>/<folder label>`, e.g. `buildbox/api`. Omitted means "here", today's behavior.
-- The parameter and the places sentence appear only when the experimental switch is on **and** at least one satellite is
-  set up (CS-18). The list of places with their absolute paths is in the delegation prompt section
-  (`desktop/src/core/prompts/delegation.ts`), not in the JSON schema, so adding a satellite does not change a Codex
-  thread's tool inventory (Codex keeps dynamic tools from `thread/start`; `toolInventoryKeepsSession` is false for it).
+  Its value is a **place**: `<satellite name>/<folder label>`, e.g. `buildbox/api` (both parts match
+  `^[A-Za-z0-9_-]{1,64}$`). Omitted means "here", today's behavior.
+- **The parameter depends on the experimental switch only**, not on how many satellites exist. Its description is
+  conditional (CS-18): "only a place that `app_list_models` lists under `places`; omit it when none is listed". Turning
+  the switch on or off changes the tool inventory once (a new Codex / Antigravity thread, `toolInventoryKeepsSession`
+  is false for both), which is accepted for an experimental switch; adding, removing or renaming a satellite or folder
+  changes nothing in any head's tools or prompt.
+- **The places live in the result of `app_list_models`** (a coordinator query tool all three forms already have), as
+  `places: [{ place, path, engines }]` while the switch is on, with each satellite's live state and the engines it
+  declares. They are **not** in the delegation prompt: a head restarts its session when its prompt hash changes
+  (`desktop/src/core/bot/head.ts`, `promptHash`; `desktop/src/core/prompts/delegation.ts` says one changed character
+  gives every bot a new session), so a places list there would reset every head whenever a satellite came, went or
+  went offline. With the switch off the `places` field is absent and no sentence mentions it.
 - The description says only what limits the choice (CS-20): the worker runs on that machine in that folder; it cannot see
   this machine's files; this chat and its head stay here; the worker cannot hand off to another machine. There is no
   "move this chat" wording anywhere.
-- An unknown or stale place is refused with the list of valid places in the error; nothing is recorded.
+- An unknown or stale place is refused with the list of valid places in the error; nothing is recorded. The switch is
+  checked again where the start is sent (CS-02): turned off in between, the handoff is refused. Turning the switch
+  off refuses new `host` handoffs and every satellite command except remove; links stay up until the running satellite
+  workers have reported.
 - The receipt and `<app_task_result>` carry `host` so the head can tell local and satellite workers apart.
 - Workers never get `host`: a worker's `app_handoff` (where a worker has one) and every satellite worker's tool inventory
   omit it, and the primary refuses `host` from any caller that is not a head (no chaining).
-- Satellite workers get no `app_browser_*` tools: the browser is on the Mac and a satellite must not drive it.
+- Satellite workers get no `app_browser_*` tools: the browser is on the Mac and a satellite must not drive it. Their
+  prompt names no tool they lack (CS-18).
+- The primary's satellite worker adapter reports the remote engine's capabilities from `ENGINE_CAPABILITIES`
+  (`desktop/src/core/agent/capabilities.ts`) for the engine named in `start` (for example whether `app_send_message`
+  steers a busy run), never a fixed value and never an engine-name branch (`docs/engine-contract.md`).
 
 ## Failure modes
 
 | Failure | Behavior |
 |---|---|
-| Satellite drops mid-turn (network, Mac sleeps, lid) | The satellite `botlingd` is a service; the worker keeps running and its events stay in the `peer:` stream. The supervisor reconnects within the backoff rules, re-subscribes from the cursor, and the report reaches the head as usual. The worker row shows "satellite offline" meanwhile; the head is not blocked (it already ended its turn after the receipt). |
+| Satellite drops mid-turn (network, Mac sleeps, lid) | The satellite `botlingd` is a service; the worker keeps running and its events stay in the `peer:` stream. An approval open at the drop is denied by the satellite (fail closed). The supervisor reconnects within the backoff rules, re-subscribes from the cursor, and the report reaches the head as usual. The worker row shows "satellite offline" meanwhile; the head is not blocked (it already ended its turn after the receipt). |
 | Satellite reboots or `botlingd` crashes mid-turn | systemd restarts `botlingd`; the engine process is gone. On start the satellite marks every run whose process group is gone as `interrupted` (as `turn.interrupted` does today) and writes that to the `peer:` stream. **Nothing is re-run automatically.** The primary delivers an `<app_task_result>` with outcome `interrupted`; the head decides whether to `app_send_message` (same session, next run). |
 | The `start` reply is lost | The task is already `pending` on the primary. On relink, `peer.worker.status { keys }` finds it; a known key is adopted, an unknown one is resent with the same key. One worker at most. |
 | `app_cancel_task` while the satellite is offline | Recorded as cancelled on the primary at once; sent on relink; a pending start for it is never sent. |
 | Mac sleeps / wakes | Masters die by `ServerAlive*`; satellite workers continue. On wake: unverified → `-O check` → reconnect only what failed. Reports that finished during sleep arrive after relink. |
-| Primary off for days | Finished reports wait on the satellite until acked (14 days, size cap). Past the cap new starts are refused, nothing unacked is deleted. |
+| Primary off for days | Finished reports wait on the satellite until acked, however long that takes. When unacked entries fill the size cap, new starts are refused; nothing unacked is deleted. |
+| Satellite reinstalled or its data lost | `peer.worker.status` answers `unknown` for keys the primary had seen created: those tasks end `interrupted` with that reason, nothing is re-run. A `reset` of the `peer:` stream makes the primary resubscribe from `null`. |
 | Linger off | Setup refuses until linger is on (shows the command). If it is turned off later, logout stops the service: runs become `interrupted` on next start (row above) and the satellite row shows "linger is off". |
 | Version mismatch | Upload and stage the new bundle; restart onto it only with no running worker. Old version keeps serving while protocol ranges and capabilities overlap; otherwise new `host` handoffs are refused with "needs update, waiting for N workers". |
 | Host key changed | Refuse, show the new fingerprint, no retries until the user acts. |
@@ -276,7 +360,7 @@ risks, stated plainly:**
 1. **No human in the loop per handoff.** Any head on the Mac, including one following an injected instruction from a web
    page, a file or a worker report, can start an engine worker on any set-up satellite, in any allowed folder, with the
    same worker permission mode the bot uses locally, without a card.
-2. **The allowed-folder list limits where a worker starts and what `content.read` serves, not what the worker's shell can
+2. **The allowed-folder list limits where a worker starts and what `peer.content.read` serves, not what the worker's shell can
    touch.** A worker whose engine permissions allow shell commands can reach anything the satellite user can, including
    that user's other files, network and credentials (engine sign-ins, SSH keys, cloud tokens) on that machine.
 3. **The SSH login is the boundary.** Any process running as the user on the Mac can use the app's master and forwarded
@@ -287,17 +371,19 @@ risks, stated plainly:**
 
 **Limits kept, none of which asks the user anything:**
 
-- per-satellite **allowed-folder list** set at setup (real paths, checked again at start with dev:ino; `content.read` reads
-  through one checked descriptor, CS-17);
-- **no chaining:** satellites cannot have satellites, cannot open a link to the primary, and satellite workers never get
-  `host`;
-- the narrow **`peer` role** instead of a local admin session;
+- per-satellite **allowed-folder list** set at setup (real paths, checked again at start with dev:ino; never the
+  satellite's data folder or `~/.ssh`; `peer.content.read` reads through one checked descriptor, CS-17);
+- **no chaining:** satellites cannot have satellites, cannot open a link to the primary (no `-R`, the user's configured
+  forwards cleared), and satellite workers never get `host`;
+- the narrow **`peer` role** instead of a local admin session, bound to one primary's `serverId`, with `peer`-scope
+  commands accepted from nothing else;
 - **remote must not drive local `shell.*` or the browser** (`packages.md` §7, VS Code "Vibe Hacking"): no `shell.*` on the
   peer link, no `app_browser_*` for satellite workers, and the primary never turns satellite content into a `shell.*` ask;
 - per-tool engine approvals still work and fail closed (see "Approvals").
 
 The security review before general release covers: the SSH argv and alias handling, token reads, socket and folder
-permissions, the `peer` role table, `content.read` containment, the idempotency ledger, and this list of accepted risks.
+permissions, the `peer` role table and `peer` scope, `peer.content.read` containment, the idempotency ledger, and this
+list of accepted risks.
 
 ## Out of scope (phase 1)
 

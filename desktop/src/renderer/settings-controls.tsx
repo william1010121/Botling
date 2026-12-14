@@ -45,20 +45,37 @@ export function Toggle({ label, checked, onChange, disabled, hint }: { label: st
   );
 }
 
-export function Segmented<T extends string>({ label, options, value, onChange, disabled, className }: { label: string; options: readonly { id: T; label: string }[]; value: T | null; onChange: (value: T) => void; disabled?: boolean; className?: string }) {
+export function Segmented<T extends string>({ label, options, value, onChange, disabled, className, title }: { label: string; options: readonly { id: T; label: string }[]; value: T | null; onChange: (value: T) => void; disabled?: boolean; className?: string; title?: string }) {
   return (
-    <div className={`segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={label}>
+    <div className={`segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} title={title}>
       {options.map((option) => (
-        <button key={option.id} type="button" role="radio" aria-checked={value === option.id} disabled={disabled} className={value === option.id ? "on" : ""} onClick={() => onChange(option.id)}>{option.label}</button>
+        <button key={option.id} type="button" role="radio" aria-checked={value === option.id} disabled={disabled} title={title} className={value === option.id ? "on" : ""} onClick={() => onChange(option.id)}>{option.label}</button>
       ))}
     </div>
   );
 }
 
-/** An effort as a segmented control: `blank` first (null: the default, or the head's), then the engine's own levels. */
-export function EffortControl({ label, engine, value, blank, onChange, disabled }: { label: string; engine: EngineId; value: string | null; blank: string; onChange: (value: EffortId | null) => void; disabled?: boolean }) {
-  const options = [{ id: "", label: blank }, ...effortOptions(engine)];
-  return <Segmented label={label} className="effort-segmented" options={options} value={value ?? ""} disabled={disabled} onChange={(id) => onChange((id || null) as EffortId | null)} />;
+/**
+ * The effort levels the chosen model takes, as its engine reports them (`DiscoveredModel.efforts`): null when not
+ * reported (offer the engine's own, `EFFORTS_BY_ENGINE`), [] when it takes none (ACP Orchestrator models).
+ */
+export function modelEfforts(discovery: ModelDiscovery | null | undefined, model: string | null): readonly string[] | null {
+  if (discovery?.status !== "ready") return null;
+  return discovery.models.find((one) => (model ? one.id === model : one.isDefault))?.efforts ?? null;
+}
+/** The engine's levels narrowed to the model's (`modelEfforts`); empty when the model can apply none of them. */
+export const effortChoices = (engine: EngineId, levels: readonly string[] | null) => effortOptions(engine).filter((effort) => !levels || levels.includes(effort.id));
+
+/**
+ * An effort as a segmented control: `blank` first (null: the default, or the head's), then the engine's own levels,
+ * narrowed to the model's `levels`. A model that takes none shows it disabled, `unsupported` as its tooltip.
+ */
+export function EffortControl({ label, engine, value, blank, onChange, disabled, levels = null, unsupported }: { label: string; engine: EngineId; value: string | null; blank: string; onChange: (value: EffortId | null) => void; disabled?: boolean; levels?: readonly string[] | null; unsupported?: string }) {
+  const choices = effortChoices(engine, levels);
+  const none = choices.length === 0;
+  const options = [{ id: "", label: blank }, ...choices];
+  return <Segmented label={label} className="effort-segmented" options={options} value={value ?? ""} disabled={disabled || none}
+    title={none ? unsupported : undefined} onChange={(id) => onChange((id || null) as EffortId | null)} />;
 }
 
 /** What a picker needs to take a value typed in, beside its list: a check, a placeholder, and what to say about a value that fails. */
@@ -99,12 +116,12 @@ export function CustomModelBox({ label, customIdLabel = "custom model id", initi
  * have (an older setting, a model the CLI no longer lists, a custom id) stays as an extra option, so it is not lost.
  * With `custom`, a last option "Custom model…" opens a `CustomModelBox`.
  */
-export function SelectSetting({ label, options, value, onChange, blank, disabled, custom }: { label: string; options: readonly { id: string; label: string }[]; value: string | null; onChange: (value: string | null) => void; blank?: string; disabled?: boolean; custom?: CustomModelEntry }) {
+export function SelectSetting({ label, options, value, onChange, blank, disabled, custom, title }: { label: string; options: readonly { id: string; label: string }[]; value: string | null; onChange: (value: string | null) => void; blank?: string; disabled?: boolean; custom?: CustomModelEntry; title?: string }) {
   const extra = value !== null && value !== "" && !options.some((option) => option.id === value);
   const [typing, setTyping] = React.useState(false);
   return (
     <>
-      <select aria-label={label} value={typing ? CUSTOM_CHOICE : value ?? ""} disabled={disabled} onChange={(event) => {
+      <select aria-label={label} title={title} value={typing ? CUSTOM_CHOICE : value ?? ""} disabled={disabled} onChange={(event) => {
         if (event.target.value === CUSTOM_CHOICE) { setTyping(true); return; }
         setTyping(false);
         onChange(event.target.value || null);

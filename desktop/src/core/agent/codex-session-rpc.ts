@@ -361,8 +361,10 @@ export class CodexSessionRpc {
         return [this.startThread()];
       case "thread": {
         const thread = result?.thread?.id;
-        if (error || typeof thread !== "string") return [{ kind: "failed", message: message(error) }];
-        if(this.config.strictResume && thread!==this.config.resumeThread)return [{kind:"failed",message:"Restart resume returned a different thread. No prompt was sent."}];
+        // Only this answer says the restart's strict resume was refused: an exit before it (a crash, a failed start) is not one.
+        const refused = this.config.strictResume && this.config.resumeThread ? { resumeRefused: true as const } : {};
+        if (error || typeof thread !== "string") return [{ kind: "failed", message: message(error), ...refused }];
+        if(this.config.strictResume && thread!==this.config.resumeThread)return [{kind:"failed",message:"Restart resume returned a different thread. No prompt was sent.",...refused}];
         if (this.config.resumeThread && (this.managed || this.config.workerNotify)) return [this.refreshInstructions(this.config.instructions, thread, { kind: "coordinatorInstructions", thread })];
         return this.coordinatorReady(thread);
       }
