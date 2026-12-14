@@ -94,6 +94,7 @@ export const messages: Record<keyof typeof en, Word> = {
   "command.everySeconds": "每 {n} 秒",
   "command.everyMinutes": "每 {n} 分鐘",
   "command.ran": "{when} 執行",
+  "command.updating": "更新中…",
   "command.running": "執行中…",
   "command.runAgainLabel": "再執行一次指令",
   "command.runAgain": "再執行一次",

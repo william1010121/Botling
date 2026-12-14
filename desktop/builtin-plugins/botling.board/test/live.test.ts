@@ -5,7 +5,8 @@ import { componentElement, componentPage, keepFrames, refreshDueCards } from "..
 import { messageElement } from "../../../../Web/src/messages";
 import { FloatLayer } from "../src/float";
 import { PinArea } from "../src/pins";
-import { installBoard, sent } from "./support";
+import { page, sendPinAction, setChat } from "../src/kit";
+import { installBoard, pageCss, sent } from "./support";
 import type { ComponentInfo, DisplayView, MessageView } from "../../../../Web/src/types";
 import type { PinView, BoardState } from "../src/types";
 
@@ -166,15 +167,109 @@ describe("a pinned panel and a floating card given a new page or a failed run", 
     expect(next.style.height).toBe("60px");
   });
 
+  it("shows a cached shown pin through idle and running, issues one refresh, then clears the notice", () => {
+    const area = new PinArea(document.getElementById("pin-area")!);
+    const render = (status: "idle" | "running" | "done", ranAt = "10:42") => area.update(state([
+      pin('{"cpu":10}', { id: "cached", refresh: "shown", display: card({ status, every: null, ranAt }) }),
+    ]));
+    render("idle");
+    document.querySelector<HTMLElement>(".pin-chip:not(.add)")!.click();
+    const sheet = document.querySelector<HTMLElement>(".pin-sheet")!;
+    const [frame] = framesIn(sheet);
+    expect(frame?.srcdoc).toContain('{"cpu":10}');
+    expect(sheet.querySelector(".command-waiting")).toBeNull();
+    expect(sheet.querySelector(".command-updating")?.textContent).toMatch(/更新中|Updating/);
+    const notice = sheet.querySelector(".command-updating");
+    render("idle", "10:43"); // A real body redraw before the command result arrives.
+    expect(sheet.querySelector(".command-updating")).not.toBe(notice);
+    expect(sent.filter(action => action.type === "pinCommand")).toHaveLength(1);
+    render("running");
+    expect(framesIn(sheet)).toEqual([frame]);
+    expect(sheet.querySelector(".command-updating")).not.toBeNull();
+    render("done");
+    expect(sheet.querySelector(".command-updating")).toBeNull();
+    expect(sent.filter(action => action.type === "pinCommand")).toHaveLength(1);
+  });
+
+  it("reports command acceptance only after approval and a successful host reply", async () => {
+    setChat("b", [{ id: "approval", name: "cpu" }]);
+    const action = { type: "pinCommand" as const, id: "approval", command: "top -l 1", folder: "/p" };
+    const ask = { accepted: false, needsApproval: { command: action.command, folder: action.folder } };
+    const call = vi.spyOn(page(), "call").mockResolvedValue(ask);
+    const approve = vi.spyOn(page(), "requestApproval").mockResolvedValue(false);
+    await expect(sendPinAction({ ...action, live: true })).resolves.toBe(false);
+    expect(approve).not.toHaveBeenCalled();
+    await expect(sendPinAction(action)).resolves.toBe(false);
+    expect(call).toHaveBeenCalledTimes(2);
+    approve.mockResolvedValue(true);
+    call.mockResolvedValueOnce(ask).mockResolvedValueOnce({ accepted: true });
+    await expect(sendPinAction(action)).resolves.toBe(true);
+    expect(call).toHaveBeenCalledTimes(4);
+    call.mockResolvedValueOnce(ask).mockRejectedValueOnce(new Error("down"));
+    await expect(sendPinAction(action)).resolves.toBe(false);
+    call.mockResolvedValueOnce({ accepted: true });
+    await expect(sendPinAction(action)).resolves.toBe(true);
+    call.mockResolvedValueOnce({ accepted: false });
+    await expect(sendPinAction(action)).resolves.toBe(false);
+    call.mockRestore();
+    approve.mockRestore();
+  });
+
+  it.each([true, false])("ends the wait when the host refuses the initial command (cache: %s)", async (cached) => {
+    const area = new PinArea(document.getElementById("pin-area")!);
+    const data = cached ? '{"cpu":10}' : "null";
+    const render = (status: "idle" | "done", ranAt: string) => area.update(state([
+      pin(data, { id: `refused-${cached}`, refresh: "shown", display: card({ status, every: null, data, ranAt }) }),
+    ]));
+    const call = vi.spyOn(page(), "call").mockImplementation(async (_method, params) => {
+      if ((params as { action?: { type: string } })?.action?.type === "pinCommand") throw new Error("private failure");
+      return null;
+    });
+    render("idle", "10:42");
+    document.querySelector<HTMLElement>(".pin-chip:not(.add)")!.click();
+    const sheet = document.querySelector<HTMLElement>(".pin-sheet")!;
+    const [frame] = framesIn(sheet);
+    render("idle", "10:43");
+    // jsdom 27 caches a negative class selector match on a node whose class later changes.
+    // Wait for the live card's status, then inspect its children directly (as in Web/test/live.test.ts).
+    const command = sheet.querySelector<HTMLElement>(".command-card")!;
+    expect(command.dataset.status).toBe("idle");
+    await vi.waitFor(() => expect(command.dataset.status).toBe("failed"));
+    expect(sheet.contains(command)).toBe(true);
+    const children = [...command.children];
+    const failed = children.find(child => child.classList.contains(cached ? "command-stale" : "command-error"));
+    expect(failed?.getAttribute("role")).toBe("alert");
+    expect(failed?.textContent).toMatch(/失敗|failed/i);
+    expect(sheet.textContent).not.toContain("private");
+    expect(children.some(child => child.classList.contains("command-updating") || child.classList.contains("command-waiting"))).toBe(false);
+    if (cached) {
+      expect(frame.srcdoc).toContain(data);
+      expect(framesIn(sheet)).toEqual([frame]);
+    }
+    expect(call.mock.calls.filter(([, params]) => (params as { action?: { type: string } })?.action?.type === "pinCommand")).toHaveLength(1);
+    render("done", "10:44");
+    expect(sheet.contains(failed!)).toBe(false);
+    expect(sheet.querySelector<HTMLElement>(".command-card")?.dataset.status).toBe("done");
+    call.mockRestore();
+  });
+
   it("an opened pin that waits for its first result is as tall as it last was", () => {
     const area = new PinArea(document.getElementById("pin-area")!);
     area.update(state([pin(`{"cpu":1}`)]));
     document.querySelector<HTMLElement>(".pin-chip:not(.add)")!.click();
     const sheet = () => document.querySelector<HTMLElement>(".pin-sheet")!;
     const [frame] = framesIn(sheet());
-    say(frame, { ccb: "size", height: 150 });
+    say(frame, { ccb: "size", height: 1268 });
     area.update(state([pin("null", { display: card({ data: "null", every: null, status: "running" }) })]));
-    expect(sheet().querySelector<HTMLElement>(".command-waiting")?.style.minHeight).toBe("150px");
+    const waiting = sheet().querySelector<HTMLElement>(".command-waiting")!;
+    expect(waiting.style.minHeight).toBe("1268px");
+    const style = document.createElement("style");
+    style.textContent = pageCss();
+    document.head.append(style);
+    try {
+      expect(getComputedStyle(waiting).alignItems).toBe("flex-start");
+      expect(waiting.textContent).toBeTruthy();
+    } finally { style.remove(); }
   });
 
   it("a floating card whose template changes keeps its drawing until the new page is ready", () => {

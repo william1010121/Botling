@@ -1,5 +1,5 @@
 import {
-  commandCard, componentElement, detailTarget, keepFrames, language, markPinFrames, post, refreshWords, shared, t,
+  commandCard, componentElement, detailTarget, keepFrames, language, markPinFrames, post, refreshWords, sendPinAction, shared, t,
 } from "./kit";
 import type { ComponentInfo, PinRefresh, PinSize } from "../../../../Web/src/types";
 import type { BoardState, ChipStatus, PinView } from "./types";
@@ -113,7 +113,7 @@ export function pinBody(pin: PinView, size?: PinSize, fill = !!size, where: PinS
     return commandCard(pin.display, `pin:${pin.id}`, 0, draw, {
       bar: false,
       heightKey: `${key}/${pin.name}`,
-      send: (request) => post({ type: "pinCommand", id: pin.id, ...request }),
+      send: (request) => sendPinAction({ type: "pinCommand", id: pin.id, ...request }),
     });
   }
   const drawn = draw();

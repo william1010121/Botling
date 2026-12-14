@@ -41,6 +41,19 @@ function fixture() {
   return { client, hosts, first: hosts[0]!, log };
 }
 
+/** Stop with the last foreground load in flight, or with only its background timer left. */
+async function failLoads(host: ReturnType<typeof fixture>["first"], exhaust = true) {
+  host.receive({ method: "ready" });
+  for (const id of [1, 2]) {
+    host.receive({ id, error: { message: "private load error" } });
+    await vi.advanceTimersByTimeAsync(timing.restartDelay * id);
+  }
+  if (exhaust) {
+    host.receive({ id: 3, error: { message: "private load error" } });
+    await vi.advanceTimersByTimeAsync(0);
+  }
+}
+
 function nodeFixture(pid: number) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -292,6 +305,191 @@ describe("the plugin host connection scope", () => {
     await client.shutdown();
   });
 
+  it("retries a timed-out load with current settings and flushes startup events once", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { client, first, log } = fixture();
+    first.receive({ method: "ready" });
+    client.event("opened", { bot: "b" });
+    await vi.advanceTimersByTimeAsync(timing.load);
+    client.update([spec]);
+    expect(first.write).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    expect(first.write).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/loading failed.*100 ms.*example.*did not answer within 0.1 s/));
+    first.receive({ id: 1, result: {} });
+    first.receive({ method: "registered", params: { events: ["opened"], exposed: { example: ["ping"] } } });
+    first.receive({ id: 2, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.runs(spec.name)).toBe(true);
+    const call = client.webCall(spec.name, "ping", {}, "chat");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.write.mock.calls.map(([line]) => JSON.parse(line).method)).toEqual(["load", "load", "event", "web"]);
+    first.receive({ id: 3, result: "pong" });
+    await expect(call).resolves.toBe("pong");
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("bounds failed loads, refuses repeated web calls immediately and recovers on changed specs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    client.event("opened", "expired");
+    await failLoads(first);
+    first.receive({ method: "ready" }); // Duplicate notifications cannot reset the budget.
+    client.update([spec]);
+    for (const from of ["chat", "frame"] as const) {
+      const refused = vi.fn();
+      void client.webCall(spec.name, "ping", {}, from).catch(refused);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refused).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/load/i) }));
+    }
+    expect(first.write.mock.calls.map(([line]) => JSON.parse(line).method)).toEqual(["load", "load", "load"]);
+    client.update([{ ...spec, fingerprint: "2" }]);
+    expect(JSON.parse(first.write.mock.calls[3]![0]).params.plugins[0].fingerprint).toBe("2");
+    first.receive({ method: "registered", params: { events: ["opened"] } });
+    first.receive({ id: 4, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.runs(spec.name)).toBe(true);
+    expect(first.write).toHaveBeenCalledTimes(4); // No startup event from the exhausted load.
+    expect(vi.getTimerCount()).toBe(0);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("stops loading if grant refresh throws", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    first.stopped.release();
+    client.beforeRestart = vi.fn(() => { throw new Error("recheck failed"); });
+    first.receive({ method: "ready" });
+    first.receive({ id: 1, error: { message: "load failed" } });
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    expect(client.beforeRestart).toHaveBeenCalledOnce();
+    expect(first.write).toHaveBeenCalledTimes(1);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    await client.shutdown();
+  });
+
+  it("immediately loads changed specs if the last foreground attempt fails", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    await failLoads(first, false);
+    client.update([{ ...spec, fingerprint: "next" }]);
+    first.receive({ id: 3, error: { message: "load failed" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.write).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(first.write.mock.calls[3]![0]).params.plugins[0].fingerprint).toBe("next");
+    first.receive({ id: 4, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.runs(spec.name)).toBe(true);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("does not duplicate a reload started by the grant refresh", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    first.receive({ method: "ready" });
+    first.receive({ id: 1, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    client.update([{ ...spec, fingerprint: "2" }]);
+    client.beforeRestart = () => client.update([{ ...spec, fingerprint: "3" }]);
+    first.receive({ id: 2, error: { message: "load failed" } });
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    expect(first.write.mock.calls.map(([line]) => JSON.parse(line).params.plugins[0].fingerprint)).toEqual(["1", "2", "3"]);
+    first.receive({ id: 3, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("wakes readiness waiters on exhaustion but accepts startup events again immediately after a crash", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first, hosts } = fixture();
+    const ready = vi.fn();
+    void client.waitUntilReady(10_000).then(ready);
+    await failLoads(first);
+    await vi.advanceTimersByTimeAsync(20); // readiness poll
+    expect(ready).toHaveBeenCalledWith(false);
+    first.handlers.exit(1, null);
+    expect(vi.getTimerCount()).toBe(1); // Only the unconfirmed process's exit deadline.
+    client.event("opened", "next host");
+    first.stopped.release();
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    const next = hosts[1]!;
+    next.receive({ method: "ready" });
+    next.receive({ method: "registered", params: { events: ["opened"] } });
+    next.receive({ id: 4, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(next.write.mock.calls.map(([line]) => JSON.parse(line).method)).toEqual(["load", "event"]);
+    expect(JSON.parse(next.write.mock.calls[1]![0]).params.data).toBe("next host");
+    client.update([]);
+    next.stopped.release();
+    await client.shutdown();
+  });
+
+  it("probes once a minute after exhaustion without blocking web calls, until success", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    await failLoads(first);
+    client.beforeRestart = vi.fn();
+    for (const id of [4, 5]) {
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(first.write).toHaveBeenCalledTimes(id - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.beforeRestart).toHaveBeenCalledTimes(id - 3);
+      expect(first.write).toHaveBeenCalledTimes(id);
+      const refused = vi.fn();
+      void client.webCall(spec.name, "ping", {}, "chat").catch(refused);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(refused).toHaveBeenCalledOnce();
+      first.receive(id === 4 ? { id, error: { message: "still down" } } : { id, result: {} });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(await client.waitUntilReady()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    first.receive({ method: "ready" });
+    expect(first.write).toHaveBeenCalledTimes(6);
+    first.receive({ id: 6, result: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+  });
+
+  it("cancels background probes on disable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first } = fixture();
+    await failLoads(first);
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(first.write).toHaveBeenCalledTimes(3);
+  });
+
+  it("rechecks grants before retrying and cancels a retry on disable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const disable of [false, true]) {
+      const { client, first } = fixture();
+      client.beforeRestart = vi.fn(() => client.update([]));
+      first.receive({ method: "ready" });
+      first.receive({ id: 1, error: { message: "private load error" } });
+      await vi.advanceTimersByTimeAsync(0);
+      if (disable) client.update([]);
+      first.stopped.release();
+      await vi.advanceTimersByTimeAsync(timing.restartDelay);
+      expect(client.beforeRestart).toHaveBeenCalledTimes(disable ? 0 : 1);
+      expect(first.write).toHaveBeenCalledTimes(1);
+      await client.shutdown();
+    }
+  });
+
   it("redacts unknown cleanup names and remote load error messages", async () => {
     const { client, first, log } = fixture();
     first.receive({ method: "ready" });
@@ -307,7 +505,7 @@ describe("the plugin host connection scope", () => {
     first.receive({ method: "ready" });
     first.receive({ id: 2, error: { message: "private load error" } });
     await flush();
-    expect(log.mock.calls.map(([line]) => line)).toContain("plugin host: loading failed");
+    expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/loading failed.*example.*remote/i));
     expect(JSON.stringify(log.mock.calls)).not.toContain("private");
     client.update([]);
     first.stopped.release();

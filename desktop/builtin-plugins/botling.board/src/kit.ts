@@ -46,20 +46,28 @@ export function noteChat(botId: string, pins: { id: string; name: string }[]): v
  * command that is not allowed yet answers what the ApprovalSheet asks; the app page shows it and, once Allow was pressed, the command runs.
  */
 export function post(action: PinAction | Action): void {
-  if (PIN_ACTIONS.has(action.type)) void send(action as PinAction);
+  if (PIN_ACTIONS.has(action.type)) void sendPinAction(action as PinAction);
   else page().post(action as Action);
 }
 
-async function send(action: PinAction): Promise<void> {
+/** A refused request may never produce a state update. Tell the waiting pin without passing on RPC text. */
+export async function sendPinAction(action: PinAction): Promise<boolean> {
   const botId = shown.botId;
-  if (!botId) return;
-  const result = (await page().call("action", { botId, action }).catch(() => null)) as { needsApproval?: { command: string; folder: string } } | null;
-  if (action.type !== "pinCommand" || !result?.needsApproval || action.live === true) return;
-  const component = shown.componentOf.get(action.id);
-  if (!component) return;
-  const { command, folder } = result.needsApproval;
-  if (await page().requestApproval({ botId, command, folder, component, card: `pin/${action.id}` })) {
-    await page().call("action", { botId, action: { type: "pinCommand", id: action.id, command, folder } }).catch(() => null);
+  if (!botId) return false;
+  type Reply = { accepted?: boolean; needsApproval?: { command: string; folder: string } };
+  const ask = async (action: PinAction) => await page().call("action", { botId, action }) as Reply | null;
+  try {
+    const result = await ask(action);
+    if (action.type !== "pinCommand") return true;
+    if (!result?.needsApproval || action.live === true) return result?.accepted === true;
+    const component = shown.componentOf.get(action.id);
+    if (!component) return false;
+    const { command, folder } = result.needsApproval;
+    if (!await page().requestApproval({ botId, command, folder, component, card: `pin/${action.id}` })) return false;
+    const reply = await ask({ type: "pinCommand", id: action.id, command, folder });
+    return reply?.accepted === true;
+  } catch {
+    return false;
   }
 }
 

@@ -134,10 +134,10 @@ export function drawBehind(shown: ComponentFrame, next: ComponentFrame): void {
  * Where a card's command requests go instead of a chat card's (a pinned card's). A request only asks to run: one not
  * allowed yet is asked about on the app page's own sheet, which this page cannot press (plugin-platform.md §5.4, G2).
  */
-export type CommandSend = (request: { command: string; folder: string; detail?: string; force?: boolean; live?: boolean }) => void;
+export type CommandSend = (request: { command: string; folder: string; detail?: string; force?: boolean; live?: boolean }) => void | Promise<boolean>;
 
 /** Cards whose command was asked to run once allowed, so a redraw does not ask again. */
-const requestedRuns = new Set<string>();
+const requestedRuns = new Map<string, void | Promise<boolean>>();
 
 export const refreshIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
 
@@ -264,7 +264,8 @@ export function commandCard(
   if (display.detail) shown.detail = display.detail;
   const run = (extra: { force?: boolean; live?: boolean }) =>
     options.send ? options.send({ ...shown, ...extra }) : post({ type: "componentCommand", messageID, index, ...shown, ...extra });
-  const hasData = display.data !== "null" && display.data !== "";
+  const hasData = !!display.data && display.data !== "null";
+  const updatingPin = options.bar === false && hasData && (status === "idle" || status === "running");
   // The last run failed but its result is still there (the core keeps it): the card keeps showing it, as it was.
   const keptAfterFailure = status === "failed" && hasData;
   // Runs again by itself every so often while on screen (its about.md's Refresh line).
@@ -313,6 +314,7 @@ export function commandCard(
     card.append(bar);
   }
 
+  let runTarget = card;
   if (status === "approve") {
     const ask = document.createElement("div");
     ask.className = "command-approve";
@@ -358,36 +360,49 @@ export function commandCard(
     detail.textContent = display.error ?? "";
     problem.append(title, detail);
     card.append(problem);
-  } else if (status === "done" || ((status === "running" || status === "failed") && hasData)) {
+  } else if (status === "done" || updatingPin || (status === "running" && hasData) || keptAfterFailure) {
     const component = draw();
     if (component) card.append(component);
     // Without a bar (a pinned card's) the notice sits over the picture's corner, taking no room.
-    if (keptAfterFailure && !(display.command && options.bar !== false)) {
+    if (updatingPin || (keptAfterFailure && !(display.command && options.bar !== false))) {
       const notice = document.createElement("div");
-      notice.className = "command-stale";
+      notice.className = updatingPin ? "command-updating" : "command-stale";
       notice.setAttribute("role", "status");
-      notice.textContent = t("command.failedKept");
-      notice.title = display.error ?? "";
+      notice.textContent = updatingPin ? t("command.updating") : t("command.failedKept");
+      if (keptAfterFailure) notice.title = display.error ?? "";
       card.append(notice);
+      if (updatingPin) runTarget = notice;
     }
   } else {
-    // Allowed and not run yet (ask once per command and folder), or running for the first time.
-    // In the chat's history only once it comes near the visible chat: opening a long chat after
-    // a restart ran every card's command at once.
-    const key = JSON.stringify([messageID, index, shown.folder, shown.command]);
     const waiting = document.createElement("div");
-    waiting.className = "command-waiting";
+    waiting.className = options.bar === false ? "command-waiting pinned" : "command-waiting";
     waiting.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${escapeHTML(t("command.runningFirst"))}</span>`;
     // As tall as the component was when it was last drawn, so its first drawing takes the place without moving what is below.
     const remembered = options.heightKey ? rememberedHeight(options.heightKey) : 0;
     if (remembered > 0) waiting.style.minHeight = `${remembered}px`;
+    card.append(waiting);
+    runTarget = waiting;
+  }
+
+  // Drawing the cached pin must still trigger its first refresh. History cards remain lazy.
+  if (status === "idle") {
+    const key = JSON.stringify([messageID, index, shown.folder, shown.command]);
     const first = () => {
       if (requestedRuns.has(key)) return;
-      requestedRuns.add(key);
-      run({});
+      requestedRuns.set(key, undefined);
+      const sent = run({});
+      if (sent) requestedRuns.set(key, sent);
     };
-    if (status === "idle" && !requestedRuns.has(key) && !(options.lazy && whenNear(waiting, first))) first();
-    card.append(waiting);
+    if (!requestedRuns.has(key) && !(options.lazy && whenNear(runTarget, first))) first();
+    // keepFrames moves the fresh notice to the kept card. Follow that notice, never a stale card.
+    if (options.bar === false) void requestedRuns.get(key)?.then((accepted) => {
+      const owner = runTarget.parentElement;
+      if (accepted || owner?.dataset.status !== "idle") return;
+      owner.dataset.status = "failed";
+      runTarget.className = hasData ? "command-stale first-refresh" : "command-error";
+      runTarget.setAttribute("role", "alert");
+      runTarget.textContent = hasData ? t("command.failedKept") : t("command.failed");
+    });
   }
   return card;
 }
