@@ -11,6 +11,7 @@ import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
+import { serverName } from "../../src/server/botlingd-config";
 import { grantAllows, grantTierOf, pluginApproved } from "../../src/server/slots/grant-check";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
@@ -26,7 +27,8 @@ const BOT = "6A0B0000-0000-4000-8000-000000000002";
 const EPOCH = "0123456789abcdef0123456789abcdef";
 const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
-const NAME = "This Mac";
+// R15: the owner names itself by its host name (or the name the user gave), never "This Mac".
+const NAME = serverName();
 let folders = 0;
 
 const send = (text = "hi"): Command => ({ type: "chat.send", botId: BOT, text } as Command);
@@ -62,6 +64,10 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
     { type: "satellites.remove", satelliteId: "s1" },
     { type: "satellites.list" },
     { type: "satellites.wake" }, // R05: the window's wake hint is the window's alone too
+    // R19: Settings → Satellites' own commands are plugin-locked the same way.
+    { type: "satellites.setup", satelliteId: "s1" },
+    { type: "satellites.retry", satelliteId: "s1" },
+    { type: "satellites.aliases" },
   ] as Command[];
   const types = commands.map((command) => command.type);
   const declared = row({ requests: types, grants: { [H1]: grant("write", types) } });

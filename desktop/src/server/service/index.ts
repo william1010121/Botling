@@ -110,6 +110,51 @@ export function buildServiceSpec(
   return { program, args, env: serviceEnv(env, { packaged }), dataDir: resolve(paths.dataDir), label };
 }
 
+/** The login-shell probe's line (`env` output): the last line that starts with it is the PATH; profile output before it is ignored. */
+export const LOGIN_PATH_MARK = "PATH=";
+const LOGIN_PATH_MAX_BYTES = 8192;
+
+/**
+ * The PATH a satellite's login shell gives (`"$SHELL" -lc 'exec env'`, design P step 5), from the probe's output: the
+ * last line that starts with LOGIN_PATH_MARK. Refused (fail closed) when there is none, or the value is empty, over
+ * 8 KiB, has a control character, or has an entry that is not an absolute path (a relative entry would make the
+ * service's command lookup depend on its working folder).
+ */
+export function parseLoginPath(output: string): string {
+  const line = output.split("\n").reverse().find((row) => row.startsWith(LOGIN_PATH_MARK));
+  if (line === undefined) throw new ServiceError("The login shell printed no PATH.");
+  const value = line.slice(LOGIN_PATH_MARK.length).replace(/\r$/, "");
+  // eslint-disable-next-line no-control-regex
+  if (!value || Buffer.byteLength(value) > LOGIN_PATH_MAX_BYTES || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new ServiceError("The login shell's PATH is empty, too long or has control characters.");
+  }
+  if (value.split(":").some((entry) => !entry.startsWith("/"))) throw new ServiceError("The login shell's PATH has an entry that is not an absolute path.");
+  return value;
+}
+
+/**
+ * The systemd user unit of a satellite's `botlingd` (design P step 5): the pinned Node runs `<root>/current/server/
+ * main.cjs start` (through `current`, so a restart picks up a newly switched bundle; never the resolved `app-<hash>`).
+ * Its environment is the data folder (set by setup, not read from the SSH session), BOTLING_SERVICE=1, and the login
+ * shell's PATH, and nothing else: no SSH_AUTH_SOCK, no DISPLAY, no SSH_* or other session variables.
+ */
+export function satelliteServiceSpec(options: { root: string; nodeBin: string; loginPath: string }): ServiceSpec {
+  const root = options.root.replace(/\/+$/, "");
+  if (!root.startsWith("/") || root.split("/").includes("..")) throw new ServiceError("The satellite's data folder is not an absolute path.");
+  if (!options.nodeBin.startsWith(`${root}/`)) throw new ServiceError("The satellite's Node must be the pinned one under its data folder.");
+  // A line break would end the unit's ExecStart= or Environment= line and start a directive of its own (review R08).
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(root) || /[\u0000-\u001f\u007f]/.test(options.nodeBin)) throw new ServiceError("The satellite's data folder or Node path has a control character.");
+  const loginPath = parseLoginPath(`${LOGIN_PATH_MARK}${options.loginPath}`);
+  return {
+    program: options.nodeBin,
+    args: [`${root}/current/server/main.cjs`, "start"],
+    env: { BOTLING_SERVER_DATA_DIR: root, BOTLING_SERVICE: "1", PATH: loginPath },
+    dataDir: root,
+    label: SYSTEMD_UNIT_NAME,
+  };
+}
+
 function resolvePlatform(options: ServiceOptions): "darwin" | "linux" {
   const platform = options.platform ?? process.platform;
   if (platform === "darwin" || platform === "linux") return platform;

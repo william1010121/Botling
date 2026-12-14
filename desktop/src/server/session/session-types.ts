@@ -1,5 +1,5 @@
 // Types a local session shares with its host (`SessionHost`, `AdminHost`, `SessionTables`, `SessionOptions`).
-import type { AdminOp, Cursor, MessageOf, WireMessage } from "../../protocol";
+import type { AdminOp, Cursor, MessageOf, WelcomeServer, WireMessage } from "../../protocol";
 import type { TurnEngine } from "../effects";
 import type { IntentRuntime } from "../intents";
 import type { LiveChannel } from "../live";
@@ -23,9 +23,14 @@ export interface AdminHost {
 /** What every local session shares: botlingd's parts. */
 export interface SessionHost {
   serverId: string;
-  /** Shown in `welcome.servers` (this Mac). */
+  /** This server's entry in `welcome.servers`: the host name or the name the user gave (botlingd-config `serverName`). */
   serverName: string;
   startedAt: number;
+  /**
+   * R15: the primary's satellites, listed after this server in `welcome.servers` (display data only). Absent, or a
+   * satellite: none. Their changes after attach reach the window as `server:<id>` rows of the own `srv:` table.
+   */
+  satelliteServers?(): readonly WelcomeServer[];
   minFeVersion: string;
   /** The local token as it is now (§6.1). */
   token(): string;
@@ -51,17 +56,17 @@ export interface SessionHost {
   satellite?: Satellite | null;
 }
 
-/** Own table feed for `plugin:` rows pushed to local front ends beside the log stream. */
+/** Own table feed for `plugin:` and `server:` rows pushed to local front ends beside the log stream. */
 export interface SessionTables {
   isOwnTable?(stream: string): boolean;
   subscribe(stream: string, cursor: Cursor | null, sink: (message: WireMessage) => boolean): { close(): void };
 }
 
-/** The kinds of own-table rows a front end gets (`plugin:`). */
-const OWN_ROW_PREFIXES = ["plugin:"] as const;
+/** The kinds of own-table rows a front end gets (`plugin:`; `server:`, R15: a satellite's `welcome.servers` entry now). */
+const OWN_ROW_PREFIXES = ["plugin:", "server:"] as const;
 
 /**
- * What of the own table's feed a front end gets: `rows` frames cut to the `plugin:` rows (`after`/`to` stay, so the
+ * What of the own table's feed a front end gets: `rows` frames cut to the `plugin:` and `server:` rows (`after`/`to` stay, so the
  * reader's rev still moves); anything else of the feed (e.g. `reset`, which the log path sends itself) is dropped.
  */
 export function ownTableFrame(frame: WireMessage): WireMessage | null {

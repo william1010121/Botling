@@ -106,21 +106,65 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
    The list is at most 64 folders and `PEER_FOLDERS_BYTES` (192 KiB) of JSON (`desktop/src/contract/peer.ts`
    `PeerFolders`), so the peer `welcome` that carries it always fits one frame; setup refuses a longer list.
+   **(R08 decisions)** The data folder is `~/.botling` itself (beside `app-*`, `current`, `node-*`). The configuration
+   goes as JSON on stdin of the satellite's own `botlingd satellite setup` (from `current`), which checks every folder
+   again (an existing folder given as its real path, compared with `realpath`, and not overlapping the data folder or
+   `~/.ssh`, also through a symlinked `~/.ssh`) and records each folder's `root` (`dev`/`ino`, R17's `folderRoot`) from
+   the satellite, never the one the primary sent. The display name is not written there: it lives in the primary's
+   registry (R04); the mode flag is the presence of `satellite.json`. The primary checks the same shape first (strict
+   keys, `PeerFolders`: ids, 64 folders, `PEER_FOLDERS_BYTES` of UTF-8 JSON) and refuses with a `config` error before
+   anything is sent **(R08 review)**.
 5. **Service:** `botlingd service install` writes the **systemd user unit** (`desktop/src/server/service/systemd.ts`,
    `Restart=on-failure`). The unit's environment is `PATH` read once from `"$SHELL" -lc 'printf %s "$PATH"'` (quoted by
    `quoteSystemdEnv`) and nothing else from the SSH session; no `SSH_AUTH_SOCK`, no `DISPLAY`, no session variables
-   (T3 #11872).
+   (T3 #11872). **(R08 decisions)** The installer builds the unit on the Mac with the same `systemdUnit` builder
+   (`satelliteServiceSpec` in `service/index.ts`: the pinned Node runs `~/.botling/current/server/main.cjs start`, through
+   `current` so a restart picks up a switched bundle; the environment is `BOTLING_SERVER_DATA_DIR`, `BOTLING_SERVICE=1`
+   and `PATH`) and writes it beside its target with one rename, then `daemon-reload` and `enable`. `PATH` is the last
+   `PATH=` line of `"$SHELL" -lc 'exec env'` (works for fish, whose `"$PATH"` is space-joined; profile output before it
+   is ignored), refused when empty, relative or holding control characters. ssh hands every command to the user's login
+   shell, so every installer script is sent as `exec /bin/sh -c '<fixed>' botling-sh <base64>` (one line any of sh,
+   bash, zsh, fish and csh reads the same); the platform probe requires `base64`, `grep` and GNU `mv` (with `-T`).
 6. **Linger:** `loginctl show-user "$USER" -p Linger`. If `no` (both spike hosts **(measured)**), setup stops and shows the
    one command the user must run (`sudo loginctl enable-linger <user>`). The app never runs `sudo`.
 7. **Health:** wait for `botlingd status --json` to say it answers and give its socket path; then forward and link.
 8. **Upgrade with workers running:** the new bundle may be uploaded and staged, but the service is restarted on it only
    when `peer.worker.status` lists no running worker. Until then the old service keeps serving if the protocol ranges and
    capabilities still overlap; otherwise the satellite shows "needs update, waiting for N workers" and new `host`
-   handoffs to it are refused with that text.
+   handoffs to it are refused with that text. **(R08 decisions)** The worker count is asked last, right before the
+   restart; no answer, an error or anything but a count is unknown and keeps the old service (fail closed). An app
+   folder besides `current` means a staged bundle not yet run, so a later setup run restarts it under the same rule.
+   Health after a start or restart is `status --json` running and answering with a pid other than the old service's
+   that is also the unit's own `MainPID` (`systemctl --user show -p MainPID --value`), so a botlingd started some other
+   way for the same data folder does not pass **(R08 review)** (systemd starts the new process only after the old
+   control group has exited). There is no automatic rollback when
+   health fails: `current` stays on the new bundle (its `--version` try-run passed), the previous folders are kept and
+   setup fails with the reason; previous folders are deleted only after a healthy report.
 
 9. **Remove:** stop and disable the unit, delete `~/.botling/app-*`, `current`, the satellite config and `peer.token`;
    keep the pinned Node only if another install uses it; never touch the engines' sign-ins or the user's folders. The
-   primary ends the satellite's pending and running tasks as `gone` with a report (CS-13).
+   primary ends the satellite's pending and running tasks as `gone` with a report (CS-13). **(R08 decisions)** Nothing is
+   deleted unless systemd reports the unit inactive after `disable --now`. Removed: the unit file, `app-*`, `current`,
+   `node-*` (only this install uses it), `satellite.json`, `peer.token` and `botlingd.token`; kept: the rest of the data
+   folder (`server.db`), the engines' sign-ins and the user's folders. Only the names the installer makes are deleted
+   (`app-<64 hex>`, `node-v<x.y.z>`, `.stage-<mktemp>`, `.current-<pid>`), and the home folder or `/` given as the data
+   folder is refused, so a wrong data folder cannot reach the user's files **(R08 review)**. In `ExecStart` a `$` is
+   written `$$` (systemd expands `$NAME` there), and a control character in the data folder or Node path is refused.
+
+**(R19 decisions: Settings → Satellites)** The page shows only while `experimentalSatellites` is on (a switch on Settings →
+Developer). It starts setup with `satellites.setup { satelliteId }` (admin, plugin-locked like every `satellites.*`): a
+run in botlingd's memory (`src/server/satellites/setup-runs.ts`) that answers at once; progress (steps platform, linger,
+install, config, service, health, from `setUpSatelliteHost`'s `onStep`) is read from `satellites.list`'s `runs`, next to
+`statuses` (the SSH supervisor and the peer link). One run per satellite: a second `satellites.setup` while one runs is
+refused (double press, retried slot), and the window takes the action before sending (L-007). **While a run is running,
+`setupRuns.handoffRefusal(id)` answers a reason and the primary refuses new handoffs to that satellite (R12/R13 ask it
+right before they send).** Only a `ready` outcome is recorded (`recordSetup`, which re-checks the switch and that the
+satellite is still there in its write transaction); `waiting` keeps the satellite as it was. A linger failure shows its
+command verbatim for the user to copy (the app never runs sudo). The runner (this build's bundle over the app's SSH
+master) is not wired in botlingd yet, so `satellites.setup` refuses with "not in this build yet" until it is.
+`satellites.aliases` lists the ssh config's `Host` aliases (R03 lister) for the add picker; `satellites.retry` is the
+user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
+page says so in one plain line.
 
 Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
 bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
@@ -357,6 +401,18 @@ Code: `desktop/src/server/peer/content.ts`.
     sshPeerConnector(transport, remotePaths, () => supervisor.state.kind === "live"), … }))`, and the supervisor's
     `onState` calls `links.nudge(id)` when the state becomes `live`. The connector refuses unless the master is `live`
     (an `unverified` master after a wake counts as not live) and checks again after each await.
+  - Wiring at botlingd start (R-wire, `satellites/index.ts` `reconcile`/`watch`): while `experimentalSatellites` is on,
+    every registry satellite (not `gone`, not corrupt) gets exactly one supervisor (`supervisors.ensure`) and, when
+    the wiring has a `peerLink` factory, one link (`links.ensure`, the same `SatelliteLinks` R18's relay reads). The
+    switch and the registry are read again every 5 s; switch off or a removed satellite stops its link and supervisor.
+    The supervisor's `allowed()` (switch on, satellite still there, botlingd not stopping) is asked right before each
+    spawn (CS-02). A stop not confirmed gone is retried in the background (6 tries, 1 s doubling, logged), and no new
+    supervisor is made for that satellite meanwhile. botlingd stop closes every link and supervisor (finalizer
+    "satellite servers"); a group still alive is logged, and the next start's supervisor asks `SshTransport.released()`
+    (an earlier run's master on the control socket is told `-O exit` first) before any new master (CS-15). The
+    `powerMonitor` resume of botlingd's own Electron process is one `satellites.wake` (main-v3 `systemResumeSource`).
+    Not wired yet: botlingd passes no `peerLink` (no `peer:` entry sink, R12's ledger, and no stored socket/token paths
+    of the satellite), and no `setupRunner` (the satellite bundle is not shipped with the app).
 
 ### Approvals
 
@@ -369,12 +425,32 @@ locally, not a per-handoff approval.
 ### `welcome.servers` with several entries
 
 The primary's `welcome` to the window lists itself and each satellite:
-`{ id, name, state, since }` with `state` from the existing `ServerState` (`live`, `stale` = linked before but not now,
-`gone` = removed or failing setup). `welcome` is sent once per attach, so a state change after it reaches the window as a
-row of the primary's `srv:` table stream, not a new `welcome`. Today nothing in the window reads `welcome.servers`;
-the display is new (Settings → Satellites and the worker host badge). The window never dials them. `SERVER_NAME = "This Mac"`
-(`desktop/src/server/botlingd-config.ts`) becomes the machine's host name or the name the user gave, on the primary and
-on satellites alike. Tests that assume one entry are found and fixed under CS-04. The array cap stays 64.
+`{ id, name, state, since }` with `state` from the existing `ServerState` (R15, `desktop/src/server/satellites/servers.ts`):
+
+| state | when | `since` |
+|---|---|---|
+| `live` | the satellite's peer link is welcomed now | when that session was welcomed |
+| `stale` | linked before but not now, or never yet: no link made, connecting, waiting to retry | the last welcome, null if never |
+| `gone` | removed from the registry; a corrupt registry row; a link stopped for good (not a satellite, token refused, incompatible, diverged, store), i.e. failing setup | removedAt for a removal, else null |
+
+`welcome` is sent once per attach, so a state change after it reaches the window as a `server:<id>` row of the
+primary's `srv:` table stream (`ServerRow` in `protocol/table-rows.ts`), not a new `welcome`. A row is always the whole
+entry (an omitted row means "unchanged", CS-19); a `gone` row for a stopped link also says why in `stopped` (`diverged`:
+the remedy is a retry), which the strict `welcome` entries leave out. Rows are written when a link's status changes,
+after a `satellites.*` registry command, and on a 5 s poll (the switch is a setting without a change event); a
+removed satellite stays as a `gone` row and is no longer in a new `welcome`. With the experimental switch off there are
+no satellite entries at all: `welcome` lists this machine only and every `server:` row is deleted (a tombstone). A
+peer session's `welcome` lists the satellite itself only. A primary with the switch on loads the satellite module at
+start; switched on later, the list appears with the first `satellites.*` command (Settings → Satellites sends one).
+Display data only: nothing reads authority from an entry or a row. Today nothing in the window reads
+`welcome.servers`; the display is new (Settings → Satellites, R19, and the worker host badge, R16), and a window reads
+the `server:` rows over the `welcome` entries by id (a tombstone removes one). The window never dials them.
+
+`SERVER_NAME = "This Mac"` is gone (`desktop/src/server/botlingd-config.ts` `serverName()`): a server names itself by
+the name the user gave (settings.json `serverName`, no UI yet) or else its host name (a trailing `.local` dropped), on
+the primary and on satellites alike, chosen once per start; outside text is one clean line (control characters
+escaped, at most 200 UTF-16 units). The primary shows a satellite by its registry name. Tests that assumed one entry
+or "This Mac" were found and fixed under CS-04. The array cap stays 64 (this machine and at most 63 satellites).
 
 ### Capabilities in the peer `welcome`
 

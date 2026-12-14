@@ -1,4 +1,5 @@
 // botlingd single-machine configuration, constants, and plugin row helpers.
+import { hostname } from "node:os";
 import { relative, sep } from "node:path";
 import { CORE_EXIT_DATA_DIR_IN_USE } from "../core/store/data-dir-lock";
 import { PluginView } from "../contract";
@@ -11,6 +12,73 @@ import { grantTierOf, pluginApproved } from "./slots/grant-check";
 import type { CompactionOptions, Db } from "./store";
 
 export { BOTLINGD_VERSION } from "./botlingd-setup";
+
+/** `welcome.servers` caps a name at 200 UTF-16 units (protocol/messages.ts `WelcomeServer`). */
+export const SERVER_NAME_MAX = 200;
+/** The settings.json key of the name the user gave this machine (no UI sets it yet; absent: the host name). */
+export const SERVER_NAME_SETTING = "serverName";
+/** The name when neither a user-given name nor a host name is usable. */
+export const SERVER_NAME_FALLBACK = "Botling server";
+
+/**
+ * Outside text (a host name, a name the user typed) as one display line (L-004): control and line-separator characters
+ * escaped as `\uXXXX`, runs of white space made one space, trimmed, cut to `SERVER_NAME_MAX` units without splitting a
+ * character. null when nothing is left.
+ */
+export function cleanServerName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const line = value.trim().replace(/[\p{Cc}\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .replace(/\s+/gu, " ").trim();
+  if (line === "") return null;
+  let cut = "";
+  for (const char of line) {
+    if (cut.length + char.length > SERVER_NAME_MAX) break;
+    cut += char;
+  }
+  return cut;
+}
+
+/** This machine's host name as a display name (a trailing `.local` dropped), or the fallback. */
+export function hostServerName(host: () => string = hostname): string {
+  let raw = "";
+  try { raw = host(); } catch { raw = ""; }
+  return cleanServerName(String(raw ?? "").replace(/\.local\.?$/i, "")) ?? SERVER_NAME_FALLBACK;
+}
+
+/**
+ * How this server names itself (`welcome.servers`, grant refusals): the name the user gave (settings.json
+ * `serverName`, a non-empty string) or else the host name; never "This Mac" (a Linux primary or satellite is not a
+ * Mac). Chosen once per start (`chooseServerName`); a changed setting shows from the next start.
+ */
+export function serverNameFrom(settings: Readonly<Record<string, unknown>>, host: () => string = hostname): string {
+  const given = Object.hasOwn(settings, SERVER_NAME_SETTING) ? cleanServerName(settings[SERVER_NAME_SETTING]) : null;
+  return given ?? hostServerName(host);
+}
+
+let chosenName: string | null = null;
+
+/** Keeps the name for `serverName()` from the settings read at start (botlingd-start `startRuntime`) and returns it. */
+export function chooseServerName(settings: Readonly<Record<string, unknown>>): string {
+  chosenName = serverNameFrom(settings);
+  return chosenName;
+}
+
+/** This server's name: the one chosen at start, or the host name before that. */
+export function serverName(): string {
+  return chosenName ?? hostServerName();
+}
+/**
+ * R15 (CS-19): whether a primary loads the satellite module at start: the experimental switch is on, or `server:` rows
+ * an earlier run wrote (with the switch on) are still in its own table. Left alone with the switch off, those rows would
+ * outlive the `welcome` that no longer lists their satellites, and a window reading rows over `welcome` would show them
+ * as they were (even `live`); the module's first sync deletes them (a tombstone). Neither: nothing loads (start as before).
+ * A satellite never loads it (it has no satellites of its own).
+ */
+export function satellitesAtStart(start: { satellite: boolean; switchOn: boolean; reader: Db; ownStream: string }): boolean {
+  if (start.satellite) return false;
+  if (start.switchOn) return true;
+  return start.reader.prepare("SELECT 1 FROM rows WHERE stream = ? AND deleted = 0 AND substr(key, 1, 7) = 'server:' LIMIT 1").get(start.ownStream) !== undefined;
+}
 
 /**
  * A value loaded on first use and kept (one load at a time, callers share it). A load that fails is not kept: the next
@@ -26,9 +94,6 @@ export function lazyLoad<T>(load: () => Promise<T>): () => Promise<T> {
     return loading;
   };
 }
-
-/** How `welcome.servers` names this server (single machine, this Mac). */
-export const SERVER_NAME = "This Mac";
 /** Fallback poll interval (ms) for catching non-manifest plugin edits when plugins.updated does not fire. */
 export const PLUGIN_POLL_MS = 60_000;
 

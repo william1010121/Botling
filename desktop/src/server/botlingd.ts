@@ -29,7 +29,7 @@ import { openServerStore, startBackgroundPrune, type ServerStore } from "./store
 
 export {
   BOTLINGD_VERSION, DataDirInUseError, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant,
-  SERVER_NAME, storeKeyOf,
+  serverName, storeKeyOf,
 } from "./botlingd-config";
 export type { BotlingdOptions } from "./botlingd-config";
 export { outDirOf } from "./botlingd-setup";
@@ -43,6 +43,7 @@ export class Botlingd {
   static networkStopBudgetMs = NETWORK_STOP_BUDGET_MS;
   private stopping: Promise<void> | null = null;
   private tokenValue = "";
+  private wakeSatellitesNow: () => Promise<number> = async () => 0;
 
   private constructor(
     readonly paths: BotlingdPaths,
@@ -64,6 +65,9 @@ export class Botlingd {
   ) {}
 
   get token(): string { return this.tokenValue; }
+
+  /** R-wire: the system resumed (main-v3 `powerMonitor` "resume"): one `satellites.wake`; how many supervisors were told. */
+  wakeSatellites(): Promise<number> { return this.wakeSatellitesNow(); }
 
   /** Start retains its lifetime beyond this call. The daemon's own stop policy closes it. */
   static start(options: BotlingdOptions): Promise<Botlingd> {
@@ -158,6 +162,7 @@ export class Botlingd {
       s.core, s.runtime, s.content, s.shell, s.feeds, s.server, log, () => runPromise(lifetime.stop));
     later.daemon.set(daemon);
     daemon.tokenValue = writeToken(paths.token);
+    daemon.wakeSatellitesNow = s.wakeSatellites;
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
     return daemon;
   });

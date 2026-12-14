@@ -8,7 +8,7 @@
 //   its `peer` requests reach the dispatcher, which checks primary and token again on every request (CS-02);
 // - a primary refuses every peer hello and every `peer` command; a satellite takes no window and no `cmd`.
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,16 +44,17 @@ function tempDir(): string {
   return dir;
 }
 
-interface Folders { dataDir: string; outDir: string }
+interface Folders { dataDir: string; outDir: string; work: string }
 
 /** A satellite's data folder after one setup run for `primary`, and a bundle folder with its `version`. */
 function setUp(primary = PRIMARY, version: string | null = BUNDLE): Folders {
   const dataDir = tempDir();
   const outDir = tempDir();
-  mkdirSync(join(dataDir, "work"));
-  setUpSatellite(dataDir, { version: 1, primary, folders: [{ id: "work", label: "work", path: join(dataDir, "work") }] });
+  // R08: an allowed folder may not lie inside the data folder, so the work folder is a folder of its own.
+  const work = realpathSync(tempDir());
+  setUpSatellite(dataDir, { version: 1, primary, folders: [{ id: "work", label: "work", path: work }] });
   if (version !== null) writeFileSync(join(outDir, "version"), `${version}\n`);
-  return { dataDir, outDir };
+  return { dataDir, outDir, work };
 }
 
 class FakeSocket extends EventEmitter {
@@ -102,6 +103,8 @@ function open(satellite: Satellite | null, hello: object): { socket: FakeSocket;
     shell: { attach() {}, detach() {}, answer() {} },
     // A local origin has slots to continue; a peer session must not be given them (its welcome names no other stream).
     nextFor: () => ({ "bot:b1": 2 }), ensureBotStream: async () => false, log: () => undefined,
+    // R15: a primary's satellite list; a peer session's welcome must not carry it (this server only).
+    satelliteServers: () => [{ id: "s00000000000000a1", name: "other", state: "live", since: 1 }],
     satellite,
   });
   const session = new Session(socket as never, host, { helloTimeoutMs: 60_000, pingAfterMs: 60_000, deadAfterMs: 120_000 });
@@ -149,10 +152,11 @@ describe("R06: a satellite admits only its primary's peer hello with peer.token 
     const welcome = welcomeOf(socket, PEER)!;
     expect(welcome.peer).toEqual({
       bundle: BUNDLE,
-      folders: [{ id: "work", label: "work", path: join(folders.dataDir, "work") }],
+      folders: [{ id: "work", label: "work", path: folders.work }],
       capabilities: { engines: [], contentRead: true, workerStart: 1, approvals: false },
     } satisfies PeerWelcome);
     expect(welcome.next).toEqual({});
+    expect(welcome.servers.map((server) => server.id)).toEqual(["satellite-1"]);
     expect(byeOf(socket, PEER)).toBeUndefined();
     expect(session.isOpen).toBe(true);
     session.close();
@@ -623,7 +627,10 @@ describe("R06 review: no chaining, the largest welcome, setup's stdin", () => {
   it("CS-10: the largest folder list satellite.json takes is welcomed in one frame; one byte more is refused by setup", async () => {
     const folders = setUp();
     const largest = foldersOf(folders.dataDir, PEER_FOLDERS_BYTES);
-    setUpSatellite(folders.dataDir, { version: 1, primary: PRIMARY, folders: largest });
+    // Written as setup would (R08's setup also needs each folder to exist outside the data folder, which these
+    // control-character paths cannot); the satellite reads it at each hello.
+    expect(SatelliteConfig.safeParse({ version: 1, primary: PRIMARY, folders: largest }).success).toBe(true);
+    writeFileSync(satelliteConfigPath(folders.dataDir), JSON.stringify({ version: 1, primary: PRIMARY, folders: largest }), { mode: 0o600 });
     const { socket, session } = open(satelliteOf(folders), peerHello(peerToken(folders.dataDir)));
     await socket.until(() => welcomeOf(socket, PEER) !== undefined, "the largest peer welcome");
     expect(welcomeOf(socket, PEER)!.peer!.folders).toEqual(largest);
