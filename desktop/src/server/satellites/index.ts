@@ -283,6 +283,9 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     watchStop = clock.every(wiring.reconcileMs ?? RECONCILE_MS, () => { void reconcile(); });
   };
   const close = async (): Promise<boolean> => {
+    // Read before any await (review R-wire): a stop that ends while the links close still counts, and a master still
+    // being retried makes its own last try (it is not tried a second time below).
+    const entries = [...stopping.values()];
     if (!closed) {
       closed = true;
       closing.abort();
@@ -292,12 +295,13 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     }
     await reconciling;
     await links.close().catch((error: unknown) => log(`satellites: links: ${peerCleanLine(messageOf(error))}`));
-    // Masters whose stop retries already ran out get one more try here (those still retrying make their own last try).
-    const retrying = new Set([...stopping.values()].map((entry) => entry.supervisor));
+    for (const entry of stopping.values()) if (!entries.includes(entry)) entries.push(entry);
+    // Masters whose stop retries already ran out get one more try here.
+    const retrying = new Set(entries.map((entry) => entry.supervisor));
     const left = [...unconfirmed].filter(([, supervisor]) => !retrying.has(supervisor));
     const [all, retried, leftGone] = await Promise.all([
       supervisors.close(),
-      Promise.all([...stopping.values()].map((entry) => entry.all)),
+      Promise.all(entries.map((entry) => entry.all)),
       Promise.all(left.map(async ([alias, supervisor]) => {
         const ok = await supervisor.stop().catch(() => false);
         if (ok && unconfirmed.get(alias) === supervisor) unconfirmed.delete(alias);
