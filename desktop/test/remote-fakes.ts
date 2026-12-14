@@ -41,6 +41,8 @@ export class FakeDaemon implements DaemonPort {
   released: string[] = [];
   /** Throw from `act` before the outbox holds the action (its write failed). */
   failWrite = false;
+  /** Bots the gateway asked to follow (for change notices), in order. */
+  followed: string[] = [];
   private slot = 0;
   private readonly outcomeListeners = new Set<(slot: string, outcome: DaemonFinal, movedFrom: string | null, print: string | null, createdAt: number | null) => void>();
   private readonly changeListeners = new Set<(bots: string[] | null) => void>();
@@ -55,6 +57,7 @@ export class FakeDaemon implements DaemonPort {
   async bots() { await this.atGate(); return this.bots_; }
   async waiting() { return this.waiting_; }
   async chat(botId: string): Promise<DaemonChat> { await this.atGate(); return { messages: this.chats.get(botId) ?? [], running: null, live: [] }; }
+  follow(botId: string): void { this.followed.push(botId); }
 
   act(action: RemoteAction, stored: (slot: string) => void): Promise<DaemonOutcome> {
     if (this.failWrite) return Promise.reject(new Error("outbox write failed"));

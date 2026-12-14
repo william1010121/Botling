@@ -2,7 +2,8 @@
 // link (src/remote/daemon-port.ts) over botlingd's local socket, its gateway and relay link, the personal relay on
 // loopback, and the page's client (web-remote/src/client.ts) as a paired device. Nothing is mocked between the device
 // and botlingd. Checked: pairing; the bot list with the main bot; a message sent from the device gets the bot's reply
-// (a change notice, then a read); an ordinary choice is answered once (a repeated key gets the same receipt, another key
+// (read only when a change notice naming the bot came after the send, never by polling, the first read's own
+// subscription notice waited out first); an ordinary choice is answered once (a repeated key gets the same receipt, another key
 // is refused, botlingd shows one pick); revoking ends the device at once; botlingd never takes the agent for the window.
 // Capability boundary, from the frames on the agent's own botlingd socket: its hello names device `remote-v1`; a bot
 // asked (from the device) to read the window's browser is told no window is attached, and botlingd never sends the
@@ -15,6 +16,8 @@
 // locked until then, and nothing is sent again.
 // And an agent stopped after the journal had an action done but before the outbox item was released: the restarted
 // agent releases it before it connects (no dial yet), the receipt is done, and the same key sends nothing again.
+// And a device that sends to a bot no device has read (the agent follows no bot stream yet) still gets the change
+// notice of the reply: the agent follows the bot an action is for once its checks pass.
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../../relay/src/config";
@@ -90,6 +93,22 @@ const AGENT_COMMANDS = new Set(["req:chat.snapshot", "req:waiting.list", "req:ch
 /** What the agent may send botlingd: session frames only, never admin, content or shell answers. */
 const AGENT_SENDS = new Set(["hello", "sub", "unsub", "ack", "history", "live.resync", "cmd", "cancel", "req", "ping", "bye"]);
 
+/**
+ * Reads only after a change notice naming `botId` came in past `from` (an index into `notices`), until `read` finds what
+ * it waits for; never on a timer. The cursor moves before each read, so a notice that comes while a read is out starts
+ * the next round. One deadline for the whole wait.
+ */
+async function readOnNotices<T>(notices: Array<string[] | null>, from: number, botId: string, read: () => Promise<T | null>, what: string, timeout = 60_000): Promise<T> {
+  const deadline = Date.now() + timeout;
+  let seen = from;
+  for (;;) {
+    await until(() => notices.slice(seen).some((bots) => bots?.includes(botId)), { timeout: Math.max(1, deadline - Date.now()), what: `a change notice naming ${botId} (${what})` });
+    seen = notices.length;
+    const found = await read();
+    if (found) return found;
+  }
+}
+
 describe("remote v1 on a real botlingd", () => {
   it("pairs, lists bots, sends and gets the reply, answers a choice once, and revokes", async () => {
     const { daemon, MAIN } = await botlingd();
@@ -118,7 +137,8 @@ describe("remote v1 on a real botlingd", () => {
     await until(() => relay.relay.allows(roomOfKey(config.roomKey), secret), { what: "the pairing code in the relay's allow list" });
     const pairing = await pair(url, { v: 1, relayRoom: roomOfKey(config.roomKey), hostId: config.hostId, hostName: config.hostName, secret }, "phone");
     const notices: Array<string[] | null> = [];
-    const conn = new HostConnection(pairing, { url, onChanged: (bots) => notices.push(bots) });
+    let lastNoticeAt = 0;
+    const conn = new HostConnection(pairing, { url, onChanged: (bots) => { notices.push(bots); lastNoticeAt = Date.now(); } });
     closers.push(() => conn.stop());
     conn.start();
     await until(() => conn.connState === "live", { timeout: 10_000, what: "device live" });
@@ -128,20 +148,25 @@ describe("remote v1 on a real botlingd", () => {
     expect(list.ok && list.result.bots.map((bot) => bot.id)).toContain(MAIN);
     expect(JSON.stringify(list)).not.toMatch(/"folder"|botlingd\.token/);
 
-    // Send, then the reply arrives: a notice, and a read shows it.
-    const noticesBefore = notices.length; // only notices that come after the send count below
+    // Open the chat first: the agent follows MAIN's stream from this read on, and that first subscription's snapshot
+    // brings a notice of its own (gathered for 500 ms). Wait for it and for the notices to go quiet (none for a
+    // second), so it cannot stand in for the reply's notice below.
+    const opened = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
+    expect(opened.ok, JSON.stringify(opened)).toBe(true);
+    await until(() => notices.some((bots) => bots?.includes(MAIN)), { timeout: 10_000, what: "the first read's subscription notice" });
+    await until(() => Date.now() - lastNoticeAt >= 1_000, { timeout: 15_000, what: "no notice for a second" });
+
+    // Send, then the reply arrives: only a notice naming MAIN after the send leads to a read, until one shows it done.
+    const fromSend = notices.length;
     const sent = await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/say hello from the phone", key: "e2e-send-0001" });
     expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { state: "done" } });
     const replyId = sent.ok ? sent.result.messageId : undefined;
     expect(replyId).toBeTruthy();
-    const chat = await until(async () => {
+    const chat = await readOnNotices(notices, fromSend, MAIN, async () => {
       const read = await conn.call<RemoteChat>("chat.read", { botId: MAIN });
       return read.ok && read.result.lines.some((l) => l.id === replyId && l.text.includes("hello from the phone") && l.state === "done") ? read.result : null;
-    }, { timeout: 60_000, every: 300, what: "the reply" });
+    }, "the reply");
     expect(chat.lines.filter((l) => l.role === "user" && l.text === "/say hello from the phone")).toHaveLength(1);
-    // The agent hears of a bot's changes once a read follows its stream, and gathers them for 500 ms before telling
-    // devices: a reply already done at the first read is readable before its notice arrives, so wait for it (bounded).
-    await until(() => notices.slice(noticesBefore).some((bots) => bots?.includes(MAIN)), { timeout: 5_000, what: "a change notice naming the main bot" });
 
     // An ordinary choice, answered once.
     expect(await conn.call<ActionReceipt>("chat.send", { botId: MAIN, text: "/choices", key: "e2e-send-0002" })).toMatchObject({ ok: true, result: { state: "done" } });
@@ -330,5 +355,36 @@ describe("remote v1 on a real botlingd", () => {
     expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
     expect(wire.cmds).toBe(cmdsBefore);
     expect(second.holds(slot)).toBe(false);
+  }, 120_000);
+
+  it("follows the bot a device sends to without reading it first: the reply's change notice comes from an agent that followed nothing", async () => {
+    const { daemon, MAIN } = await botlingd();
+    const stateDir = join(root, "send-follow");
+    initHost(stateDir, { hostName: "send-mac", relay: "ws://127.0.0.1:1/ws" });
+    const devices = new DeviceStore(stateDir);
+    const offer = devices.createOffer({ bots: "*", project: null });
+    const device = devices.completePairing(sha256hex(offer.secret), "phone", "f".repeat(43))!;
+    // A fresh agent (its own botlingd session): no bot stream followed.
+    const port = await DaemonLink.open({ storage: new MemoryFeStorage(), dial: unixDial({ path: daemon.socket }), token: () => daemon.token, outcomeWaitMs: 30_000 });
+    closers.push(() => port.close());
+    const gateway = new RemoteGateway({ hostId: "HF", hostName: "send-mac", devices, journal: new Journal(stateDir), daemon: port });
+    const notices: Array<string[] | null> = [];
+    gateway.onChange((_rev, bots) => notices.push(bots));
+    port.start();
+    await until(() => port.state() === "live", { timeout: 30_000, what: "daemon link live" });
+    // The bot list only (it follows no stream), then a message: no read of the chat before the send.
+    expect(await gateway.call(device.id, "bots.list", {})).toMatchObject({ ok: true });
+    const fromSend = notices.length;
+    const text = "/say sent before any read";
+    const sent = await gateway.call(device.id, "chat.send", { botId: MAIN, text, key: "e2e-follow-0001" });
+    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { state: "done" } });
+    const replyId = sent.ok ? (sent.result as ActionReceipt).messageId : undefined;
+    expect(replyId).toBeTruthy();
+    const chat = await readOnNotices(notices, fromSend, MAIN, async () => {
+      const read = await gateway.call(device.id, "chat.read", { botId: MAIN, limit: 80 });
+      const result = read.ok ? read.result as RemoteChat : null;
+      return result && result.lines.some((l) => l.id === replyId && l.text.includes("sent before any read") && l.state === "done") ? result : null;
+    }, "the reply to a send with no read before it");
+    expect(chat.lines.filter((l) => l.role === "user" && l.text === text)).toHaveLength(1);
   }, 120_000);
 });

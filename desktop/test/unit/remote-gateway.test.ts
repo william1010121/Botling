@@ -4,7 +4,9 @@
 // agent keeps its receipts and never dispatches again; answers are paged to fit one relay frame. Delivery: a receipt asked
 // while the action is still being checked is pending (never unknown); a refusal is the key's outcome for good; the outbox
 // slot is journaled the moment the outbox holds it; a restart ties pending entries to the stored outbox by slot or print,
-// fails only what never reached the outbox, and never resends or unlocks a line by time.
+// fails only what never reached the outbox, and never resends or unlocks a line by time. Change notices: the bot an
+// action is for is followed only once every check passed (scope, the line, the last-moment device check), and again for
+// the same key asked while its outcome is pending (a resend), never for a refused or settled one.
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +137,34 @@ describe("remote v1 gateway", () => {
     expect(chat.more).toBe(true);
     expect(chat.lines.at(-1)).toMatchObject({ id: "l59", cut: true });
     expect(chat.lines.at(-1)!.text.length).toBe(MAX_LINE_CHARS);
+  });
+});
+
+describe("remote v1 change notices: following the bot an action is for", () => {
+  it("follows only after every check passed; a resend of a pending key follows again; a refused or settled key does not", async () => {
+    const { dir, devices, device, daemon, journal, gateway } = setup({ bots: ["B1"], project: null });
+    // Refused: out of scope, a decision on an approval: nothing followed.
+    expect(await gateway.call(device.id, "chat.send", { botId: "B2", text: "x", key: "fol-key-0001" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await gateway.call(device.id, "chat.choose", { botId: "B1", messageId: "a1", index: 0, key: "fol-key-0002" })).toMatchObject({ ok: false, error: { code: "not_answerable" } });
+    expect(daemon.followed).toEqual([]);
+    // Sent (its outcome pending): followed once.
+    daemon.hold = true;
+    expect(receipt(await gateway.call(device.id, "chat.send", { botId: "B1", text: "hi", key: "fol-key-0003" }))).toMatchObject({ state: "pending" });
+    expect(daemon.followed).toEqual(["B1"]);
+    // The same key again while pending (a resend from the page): followed again, nothing dispatched again.
+    expect(receipt(await gateway.call(device.id, "chat.send", { botId: "B1", text: "hi", key: "fol-key-0003" }))).toMatchObject({ state: "pending" });
+    expect(daemon.followed).toEqual(["B1", "B1"]);
+    expect(daemon.actions).toHaveLength(1);
+    // Settled, or the key's refusal: asked again, nothing followed.
+    daemon.deliver();
+    expect(receipt(await gateway.call(device.id, "chat.send", { botId: "B1", text: "hi", key: "fol-key-0003" }))).toMatchObject({ state: "done" });
+    expect(receipt(await gateway.call(device.id, "chat.send", { botId: "B2", text: "x", key: "fol-key-0001" }))).toMatchObject({ state: "failed" });
+    expect(daemon.followed).toEqual(["B1", "B1"]);
+    // Revoked after the checks, right before dispatch: nothing followed, nothing sent.
+    const late = new RemoteGateway({ hostId: "H1", hostName: "Mac", devices, journal, daemon, beforeDispatch: () => { new DeviceStore(dir).revoke(device.id); } });
+    expect(await late.call(device.id, "chat.send", { botId: "B1", text: "late", key: "fol-key-0004" })).toMatchObject({ ok: false, error: { code: "revoked" } });
+    expect(daemon.followed).toEqual(["B1", "B1"]);
+    expect(daemon.actions).toHaveLength(1);
   });
 });
 

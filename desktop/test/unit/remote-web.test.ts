@@ -7,7 +7,10 @@
 // own composer (a retired one's late events write and send nothing; words come back only to their own chat; a removed
 // host's never come back); composing blocks sending and says so; background reads at most once a second (fake clock);
 // unchanged lines are not rebuilt; a line in view stays put when lines above it go (laid-out rows of 100 px); the page
-// follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter.
+// follows the visual viewport; the shortcuts are Ctrl/Cmd+Enter. Without notices (a bot never opened, an open chat
+// the agent no longer follows): while the page is visible, each live host's bot list (and its open chat) is read again
+// every `syncMs` after its last list read, never while hidden, at once (once) when the page comes back, per host only,
+// and a removed or dropped host's timer goes with it (fake clock).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RemoteApp, type AppDeps, type RemoteChat } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
@@ -48,7 +51,7 @@ const defaultAuto = (op: string): CallResult | null => op === "bots.list" ? { ok
 
 interface MountOptions {
   pairings?: Pairing[]; fragment?: string; confirm?: (text: string) => boolean; auto?: (hostId: string) => ScriptedHost["auto"];
-  readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"];
+  readGapMs?: number; viewport?: AppDeps["viewport"]; frame?: AppDeps["frame"]; syncMs?: number; visible?: () => boolean;
 }
 
 function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) {
@@ -59,7 +62,8 @@ function mount(kv: KeyValue = new MemoryKeyValue(), options: MountOptions = {}) 
   for (const item of options.pairings ?? [pairing]) store.savePairing(item);
   const app = new RemoteApp(root, {
     store, url: "ws://relay.test/ws", pair: async () => pairing, takeFragment: () => options.fragment ?? "", listGapMs: 0,
-    readGapMs: options.readGapMs ?? 0, viewport: options.viewport ?? null,
+    readGapMs: options.readGapMs ?? 0, viewport: options.viewport ?? null, visible: options.visible ?? (() => true),
+    ...(options.syncMs !== undefined ? { syncMs: options.syncMs } : {}),
     ...(options.frame ? { frame: options.frame } : {}),
     ...(options.confirm ? { confirm: options.confirm } : {}),
     connect: (p, connOptions) => {
@@ -637,5 +641,100 @@ describe("remote v1 page: phone UI", () => {
     await flush();
     expect(cmd.defaultPrevented).toBe(true);
     expect(host().ops("chat.send").map((item) => item.args.text)).toEqual(["one", "two"]);
+  });
+});
+
+describe("remote v1 page: catching up without notices", () => {
+  const waitingB2 = { botId: "B2", messageId: "w2", text: "Beta asks", at: null, answerable: true };
+  const news = { id: "n1", role: "bot", text: "News", time: "", state: "done", cut: false };
+
+  it("reads a visible live host's bot list and open chat again 30 s after its last list read: a bot never opened, a chat no longer followed (fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      let waiting: unknown[] = [];
+      let lines = chat.lines;
+      const { app, root, host } = mount(undefined, { syncMs: 30_000, readGapMs: 1_000, auto: () => (op) => op === "bots.list" ? { ok: true, result: { bots: [bot("B1", "alpha"), bot("B2", "beta")], waiting } }
+        : op === "chat.read" ? { ok: true, result: { ...chat, lines } } : null });
+      const counts = () => [host().ops("bots.list").length, host().ops("chat.read").length];
+      await app.loadHost(app.hosts.get("H1")!);
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(counts()).toEqual([1, 1]);
+      // From here no notice comes: B2 was never opened (the agent does not follow it), and the agent dropped B1 from the
+      // streams it follows (more than 8 read since).
+      waiting = [waitingB2];
+      lines = [...chat.lines, news];
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(counts()).toEqual([1, 1]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(counts()).toEqual([2, 2]);
+      expect(root.querySelector(".tabs .badge")?.textContent).toBe("1");
+      expect(app.hosts.get("H1")!.waiting.map((item) => item.text)).toEqual(["Beta asks"]);
+      expect(root.querySelector("[data-line='n1']")?.textContent).toContain("News");
+      // A notice's list read counts as the catch-up: the next one is 30 s after it, not sooner.
+      await vi.advanceTimersByTimeAsync(10_000);
+      host().options.onChanged?.(["B2"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(counts()).toEqual([3, 2]);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(counts()).toEqual([3, 2]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(counts()).toEqual([4, 3]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("only while visible and live, per host; back in front once at once; removal and a reconnect leave no stray timer (fake clock)", async () => {
+    vi.useFakeTimers();
+    try {
+      let visible = true;
+      const h2: Pairing = { ...pairing, hostId: "H2", hostName: "Laptop", room: "q".repeat(43) };
+      const { app, hosts } = mount(undefined, { pairings: [pairing, h2], syncMs: 30_000, visible: () => visible });
+      const one = hosts.get("H1")!, two = hosts.get("H2")!;
+      const lists = () => [one.ops("bots.list").length, two.ops("bots.list").length];
+      await app.loadHost(app.hosts.get("H1")!);
+      await app.loadHost(app.hosts.get("H2")!);
+      app.selectHost("H1"); // loaded already: no read of its own
+      app.openChat("B1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toEqual([1, 1]);
+      // Laptop drops: only Studio is read again.
+      two.connState = "connecting";
+      two.options.onState?.("connecting");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(lists()).toEqual([2, 1]);
+      // Hidden: nothing, however long.
+      visible = false;
+      app.pause();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(lists()).toEqual([2, 1]);
+      const readsHidden = one.ops("chat.read").length;
+      // Back in front (focus, pageshow and visibilitychange together): one read now for the live host, none for the one
+      // still connecting, and the open chat read with it.
+      visible = true;
+      app.resume(); app.resume(); app.resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toEqual([3, 1]);
+      expect(one.ops("chat.read")).toHaveLength(readsHidden + 1);
+      // Laptop back: its catch-up after the reconnect reads it, and its own timer runs from then.
+      two.connState = "live";
+      two.options.onState?.("live");
+      two.options.onChanged?.(null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toEqual([3, 2]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(lists()).toEqual([4, 3]);
+      // Laptop's reads never touch Studio's open chat.
+      expect(two.ops("chat.read")).toHaveLength(0);
+      // Studio removed: its timer goes with it; Laptop goes on.
+      const studioReads = one.ops("chat.read").length;
+      app.removeHost("H1");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(lists()).toEqual([4, 5]);
+      expect(one.ops("chat.read")).toHaveLength(studioReads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
