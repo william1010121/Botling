@@ -104,6 +104,8 @@ All steps run over the app's own SSH master **(design; steps 2–6 measured in t
    (0600, separate from `botlingd.token`; a new one on every setup run, so re-running setup revokes the old one). An
    allowed folder that is, contains, or lies inside the satellite's data folder (`~/.botling`, the `botlingd` data
    folder) or `~/.ssh` is refused, so neither token can be served by `peer.content.read` or chosen as a worker's cwd.
+   The list is at most 64 folders and `PEER_FOLDERS_BYTES` (192 KiB) of JSON (`desktop/src/contract/peer.ts`
+   `PeerFolders`), so the peer `welcome` that carries it always fits one frame; setup refuses a longer list.
    **(R08 decisions)** The data folder is `~/.botling` itself (beside `app-*`, `current`, `node-*`). The configuration
    goes as JSON on stdin of the satellite's own `botlingd satellite setup` (from `current`), which checks every folder
    again (an existing folder given as its real path, compared with `realpath`, and not overlapping the data folder or
@@ -232,7 +234,8 @@ protocol boundary (CS-03 mutation batch at review).
 ### Satellite mode and the `peer` role
 
 - A satellite `botlingd` runs in **satellite mode** (a flag in its config, written at setup). In satellite mode it has no
-  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining).
+  window session, no heads, no routines and no satellites of its own; a request to add a satellite is refused (no chaining):
+  it takes no `cmd` at all, and refuses every `satellites.*` `req` (`satellites.list` included) from a local session.
 - `hello` gains `as: "peer"`. A satellite accepts it only with `peer.token` (constant-time compare) **and** a `deviceId`
   equal to the primary `serverId` in its config (one primary per satellite); a `peer.token` hello without `as: "peer"` is
   refused, and `as: "peer"` with `botlingd.token` is refused. A peer `hello` must carry an empty `outbox` (it is a `cmd`
