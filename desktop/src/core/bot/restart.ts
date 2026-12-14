@@ -136,8 +136,11 @@ export class BotRestart {
    * settings. `noticeId`: the chat card that says so.
    */
   settingsHold: { noticeId: string; timer: ReturnType<typeof setInterval> } | null = null;
-  /** The turns let go from that card, and how (`holdPicked`): a restart that stops its work first, or the current settings. */
-  private readonly holdExits = new WeakMap<Turn, HoldExit>();
+  /**
+   * The turns let go from that card, and how (`holdPicked`): a restart that stops its work first, or the current settings. Only for
+   * the restart that card was about: emptied when that restart is done (`consumed`, `release`), so a later change asks again.
+   */
+  private holdExits = new WeakMap<Turn, HoldExit>();
   /** Why it starts again before its next message (1.x's `RestartReason`): what it is told, what its divider says. */
   restartReason: { told: string; shown: string } | null = null;
   /** The restart waiting is only for plugins: when they changed back, it is not needed (1.x's `pendingRestartForPluginsOnly`). */
@@ -210,6 +213,7 @@ export class BotRestart {
     this.pluginsAfterSwitch = false;
     this.restartForPluginsOnly = false;
     this.restarting = old;
+    this.holdExits = new WeakMap();
     const reason = this.restartReason;
     this.restartReason = null;
     return reason;
@@ -235,6 +239,7 @@ export class BotRestart {
     this.modelSettingsPending = false;
     this.folderPending = false;
     this.restartForPluginsOnly = false;
+    this.holdExits = new WeakMap();
   }
 
   /** The running head took the new model/effort in place (`switchInPlace`): that change no longer waits. What it was for, to say so. */

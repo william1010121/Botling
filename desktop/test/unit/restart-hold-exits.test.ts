@@ -16,6 +16,8 @@ const fixture=vi.hoisted(()=>{
   endTurn(){this.handlers.onItem({kind:'result',ok:true,text:'Finished',subtype:'end_turn'});}
   finish(){this.stops++;this.running=false;this.handlers.onExit({code:0,signal:null,stderr:'',expected:true,silent:false});}
   async terminate(){this.finish();return {killed:[],forced:false};}
+  /** Its process group is gone once it stopped (a test keeps it alive by replacing this). */
+  gone():boolean|undefined{return !this.running;}
  }
  return {heads,Head};
 });
@@ -206,4 +208,42 @@ it('the app quitting with a message held leaves a plain notice with no buttons',
  expect(quit.text).toContain('the app quit first');
  expect(quit.choices).toBeUndefined();
  expect(b.appQuestions.has(notice.id)).toBe(false);
+ // Moved from `Bot.shutdown` into `abandonSettingsHold` (CS-20): the hold and its 15 s check end with it.
+ expect(b.settingsHold).toBeNull();
+});
+
+it('"Restart now" starts the new head only once the old process group is confirmed gone (CS-15)',async()=>{
+ const {b,first}=await held('claude','after the old group');
+ // The stopped work (the poller) still lives in the old group: no confirmation, even after the forced end.
+ let alive=true;
+ first.gone=()=>!alive;
+ first.terminate=async()=>({killed:[],forced:true,alive});
+ b.choose(card(b)!.id,0);
+ await until(()=>JSON.stringify(b.records).includes('have not exited yet'));
+ expect(fixture.heads).toHaveLength(1);
+ expect(deliveries('after the old group')).toBe(0);
+ // Once the group is gone the next message checks again and starts the new head on the new model.
+ alive=false;
+ b.send('now it is gone');
+ await until(()=>fixture.heads[1]?.sent.length);
+ expect(fixture.heads[1].config.model).toBe('new-model');
+ expect(deliveries('now it is gone')).toBe(1);
+ expect(deliveries('after the old group')).toBe(0);
+});
+
+it('a pick lets go only for the restart its card was about: a later change with new work asks again',async()=>{
+ const {b}=await held('claude','first of two');
+ b.send('second of two');await settle();
+ b.choose(card(b)!.id,0);
+ await until(()=>fixture.heads[1]?.sent.length);
+ const second=fixture.heads[1];
+ // The new head starts work of its own and the model changes again before the second message goes.
+ poller(b,'claude','poller-2');
+ b.configure({model:'newer-model'});
+ second.endTurn();
+ await until(()=>card(b));
+ expect(card(b)!.choices?.map(c=>c.label)).toEqual([HOLD_RESTART_NOW,HOLD_SEND_NOW]);
+ expect(second.stops).toBe(0);expect(fixture.heads).toHaveLength(2);
+ expect(deliveries('second of two')).toBe(0);
+ expect(deliveries('first of two')).toBe(1);
 });
