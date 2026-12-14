@@ -174,35 +174,52 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
   };
   const makeTransport = wiring.transport ?? ((alias: string, hooks: { onMasterGone: () => void }) =>
     new SshTransport({ alias, dataDir: wiring.dataDir, log, onMasterGone: hooks.onMasterGone }));
-  /** Stops still being retried (a master not confirmed gone); close() waits for them. */
-  const stopping = new Map<string, Promise<boolean>>();
+  /**
+   * Stops under way: `first` once the link and the supervisor's first stop ended (what a command or reconcile waits
+   * for), `all` once the master is confirmed gone or the retries ran out (what close() waits for). While an entry is
+   * here no new supervisor is made for that satellite.
+   */
+  const stopping = new Map<string, { first: Promise<void>; all: Promise<boolean> }>();
   /**
    * Ends a satellite's link and supervisor. A master whose group is not confirmed gone is stopped again, STOP_RETRIES
-   * times at most with a doubling wait, each logged (review R05: nobody retried before). True once confirmed.
+   * times at most with a doubling wait, each logged (review R05: nobody retried before), in the background.
    */
-  const stopSatellite = (satelliteId: string): Promise<boolean> => {
+  const stopSatellite = (satelliteId: string): { first: Promise<void>; all: Promise<boolean> } => {
     const already = stopping.get(satelliteId);
     if (already) return already;
     const supervisor = supervisors.get(satelliteId);
-    const run = (async () => {
-      await links.remove(satelliteId).catch((error: unknown) => log(`satellites: link ${satelliteId}: ${peerCleanLine(messageOf(error))}`));
-      if (await supervisors.remove(satelliteId)) return true;
-      if (!supervisor) return true;
+    let firstDone!: () => void;
+    const first = new Promise<void>((resolve) => { firstDone = resolve; });
+    const all = (async () => {
+      try {
+        await links.remove(satelliteId).catch((error: unknown) => log(`satellites: link ${satelliteId}: ${peerCleanLine(messageOf(error))}`));
+        const gone = await supervisors.remove(satelliteId);
+        firstDone();
+        if (gone || !supervisor) return true;
+        const tried = await stopAgain(satelliteId, supervisor);
+        stopping.delete(satelliteId); // before the outcome is logged or seen
+        if (tried > 0) log(`satellites: ${satelliteId}: the old ssh master is gone (try ${tried})`);
+        else log(`satellites: ${satelliteId}: the old ssh master was still not confirmed gone after its tries; a new one waits until it is`);
+        return tried > 0;
+      } finally {
+        stopping.delete(satelliteId); // before anyone awaiting this sees it end
+        firstDone();
+      }
+    })().catch(() => false);
+    const entry = { first, all };
+    stopping.set(satelliteId, entry);
+    return entry;
+  };
+  /** The try that confirmed the master gone, or 0 when none did (STOP_RETRIES, or one last try once close() began). */
+  const stopAgain = async (satelliteId: string, supervisor: SshSupervisor): Promise<number> => {
       for (let attempt = 1; attempt <= STOP_RETRIES; attempt++) {
         const wait = closing.signal.aborted ? 0 : STOP_RETRY_BASE_MS * 2 ** (attempt - 1);
         log(`satellites: ${satelliteId}: the old ssh master was not confirmed gone; stopping it again in ${wait} ms (${attempt}/${STOP_RETRIES})`);
         await clock.sleep(wait, closing.signal);
-        if (await supervisor.stop().catch(() => false)) {
-          log(`satellites: ${satelliteId}: the old ssh master is gone (try ${attempt})`);
-          return true;
-        }
+        if (await supervisor.stop().catch(() => false)) return attempt;
         if (closing.signal.aborted) break; // botlingd is stopping: one last try, then the next start checks the socket
       }
-      log(`satellites: ${satelliteId}: the old ssh master was still not confirmed gone after ${STOP_RETRIES} tries; a new one waits until it is`);
-      return false;
-    })().finally(() => { stopping.delete(satelliteId); });
-    stopping.set(satelliteId, run);
-    return run;
+    return 0;
   };
   const linkIds = () => links.statuses().map((status) => status.satelliteId);
   const reconcileOnce = async (): Promise<void> => {
@@ -211,7 +228,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     const wanted = on ? registry.list().filter((satellite) => satellite.state !== "gone" && !satellite.corrupt) : [];
     const keep = new Set(wanted.map((satellite) => satellite.id));
     const going = [...new Set([...supervisors.ids(), ...linkIds()])].filter((id) => !keep.has(id));
-    await Promise.all(going.map((id) => stopSatellite(id)));
+    await Promise.all(going.map((id) => stopSatellite(id).first));
     for (const satellite of wanted) {
       // CS-02: the stops above awaited; the switch and the satellite are read again before each one starts.
       if (closed || !allowedFor(satellite.id)() || stopping.has(satellite.id)) continue;
@@ -248,7 +265,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
     }
     await reconciling;
     await links.close().catch((error: unknown) => log(`satellites: links: ${peerCleanLine(messageOf(error))}`));
-    const [all, retried] = await Promise.all([supervisors.close(), Promise.all([...stopping.values()])]);
+    const [all, retried] = await Promise.all([supervisors.close(), Promise.all([...stopping.values()].map((entry) => entry.all))]);
     const gone = all && retried.every(Boolean);
     if (!gone) log("satellites: stop: an ssh master's processes were not confirmed gone; the next start checks its control socket first");
     return gone;
@@ -280,7 +297,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       case "satellites.remove": {
         const satellite = satelliteView(await registry.remove(cmd.satelliteId));
         // Its link, master and retries end with it; a master not confirmed gone is stopped again in the background.
-        void stopSatellite(cmd.satelliteId);
+        await stopSatellite(cmd.satelliteId).first;
         setupRuns.forget(cmd.satelliteId);
         return changed({ satellite });
       }

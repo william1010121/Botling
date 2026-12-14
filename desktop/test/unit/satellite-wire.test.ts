@@ -231,6 +231,40 @@ describe("satellite supervisors and links follow the switch and the registry (R-
     expect(t.transports.length).toBe(1);
   });
 
+  it("switch off then on while the old master is still being stopped: no second master for it until that stop ends", async () => {
+    const t = await setup();
+    await t.add("buildbox");
+    t.own.watch();
+    await t.own.reconcile();
+    const transport = t.transports[0]!;
+    await transport.started.promise;
+    transport.stopAnswers = [false, true];
+    t.settings(false);
+    await t.own.reconcile();
+    await t.clock.nextSleep(); // the stop is retried later
+    t.settings(true);
+    await t.own.reconcile();
+    expect(t.transports.length).toBe(1);
+    t.clock.flush();
+    await t.waitLog(/the old ssh master is gone \(try 1\)/);
+    await t.own.reconcile();
+    expect(t.transports.length).toBe(2);
+  });
+
+  it("botlingd stop while a stop is being retried: close() does not wait out the retry delays, and says not confirmed", async () => {
+    const t = await setup();
+    const id = await t.add("buildbox");
+    t.own.watch();
+    await t.own.reconcile();
+    const transport = t.transports[0]!;
+    await transport.started.promise;
+    transport.stopAnswers = [false, false, false, false, false, false, false, false];
+    await t.own.run({ type: "satellites.remove", satelliteId: id });
+    await t.clock.nextSleep();
+    expect(await t.own.close()).toBe(false); // the clock is never flushed: only the abort ends the wait
+    expect(transport.stops).toBe(2);
+  });
+
   it("botlingd stop: close() stops every supervisor and link; true once each group is confirmed gone", async () => {
     const t = await setup();
     await t.add("one");
