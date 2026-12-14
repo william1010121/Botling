@@ -175,10 +175,17 @@ describe("a plugin already installed with a dotted name", () => {
     const library = join(dir, "plugins");
     const retired = plugin(library, "botling.report");
     plugin(library, "botling.evil");
+    // only that exact name: a name that merely starts with it is an ordinary library plugin
+    plugin(library, "botling.reporter");
+    plugin(library, "botling.report-x");
     const registry = new PluginRegistry(library, join(dir, "plugins.json"), new MemorySecretStore());
     expect(registry.plugin("botling.report")).toBeUndefined();
     expect(registry.problems["botling.report"]).toEqual(["botling.report was removed from Botling; this library copy is not loaded."]);
     expect(registry.plugin("botling.evil")?.builtIn).toBe(false);
+    expect(registry.plugin("botling.reporter")).toMatchObject({ builtIn: false, manifest: { name: "botling.reporter" } });
+    expect(registry.plugin("botling.report-x")).toMatchObject({ builtIn: false, manifest: { name: "botling.report-x" } });
+    expect(registry.problems["botling.reporter"]).toBeUndefined();
+    expect(registry.problems["botling.report-x"]).toBeUndefined();
     expect(existsSync(join(retired, "package.json"))).toBe(true);
     // The folder name is not what decides: a renamed folder that claims the retired name is not loaded either.
     plugin(library, "botling.report", { folder: "report-copy" });

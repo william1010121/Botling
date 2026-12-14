@@ -45,6 +45,7 @@ describe("Store", () => {
       entry("mine", "devCopy", { installedVersion: "0.9.0" }),
       entry("future", "tooOld", { minAppVersion: "9.0.0" }),
       entry("later", "unreleased", { commit: "", page: null }),
+      entry("gone", "retired"),
     ]));
     const words = text(html);
     expect(html).toMatch(/data-plugin="fresh" data-state="available"[\s\S]*?<button[^>]*>Install<\/button>/);
@@ -57,6 +58,7 @@ describe("Store", () => {
     expect(html).toMatch(/data-plugin="mine"[\s\S]*?>Your library has its own copy</);
     expect(html).toMatch(/data-plugin="future"[\s\S]*?plugins-problem plugin-store-state">Needs Botling 9\.0\.0 or newer</);
     expect(html).toMatch(/data-plugin="later"[\s\S]*?>Not released yet</);
+    expect(html).toMatch(/data-plugin="gone" data-state="retired"[\s\S]*?plugin-meta plugin-store-state">Removed from Botling</);
     // Only available and update have a button (besides "Check again").
     expect((html.match(/<button/g) ?? []).length).toBe(3);
     expect(words).toContain("asks you on a card before anything is installed");
@@ -94,7 +96,8 @@ describe("Store", () => {
   });
 
   it("speaks Traditional Chinese when the app does, and both languages have every word", () => {
-    const words = text(list(store([entry("fresh", "available"), entry("future", "tooOld", { minAppVersion: "9.0.0" })]), "zh-Hant"));
+    const words = text(list(store([entry("fresh", "available"), entry("future", "tooOld", { minAppVersion: "9.0.0" }), entry("gone", "retired")]), "zh-Hant"));
+    expect(words).toContain("已從 Botling 移除");
     expect(words).toContain("安裝");
     expect(words).toContain("需要 Botling 9.0.0 以上");
     expect(words).toContain("它會：讀寫你電腦上的檔案");

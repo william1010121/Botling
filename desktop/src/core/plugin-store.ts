@@ -8,7 +8,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { PluginStoreEntryView, PluginStoreView } from "../contract";
-import { Catalog, catalogSource, isMigratedName, HashMismatch, OFFICIAL_INDEX_URL, type CatalogEntry, type CatalogSource, type Fetch } from "./plugins/catalog";
+import { Catalog, catalogSource, isMigratedName, isRetiredName, HashMismatch, OFFICIAL_INDEX_URL, type CatalogEntry, type CatalogSource, type Fetch } from "./plugins/catalog";
 import { compatible, title } from "./plugins/manifest";
 import { compareVersions } from "./plugins/versions";
 import type { PluginRegistry } from "./plugins/registry";
@@ -85,6 +85,8 @@ export class PluginStore {
 
   /** What one entry is to this Botling: installable, installed, an update, built in, the library's own copy, too new for it… */
   stateOf(entry: CatalogEntry): { state: PluginStoreEntryView["state"]; installedVersion: string | null } {
+    // A plugin whose feature the app removed (catalog.ts retiredNames): never offered, whatever the index says.
+    if (isRetiredName(entry.name)) return { state: "retired", installedVersion: null };
     const plugin = this.deps.registry()?.plugin(entry.name);
     const installedVersion = plugin?.manifest.version ?? null;
     if (!entry.commit) return { state: "unreleased", installedVersion };
@@ -130,6 +132,8 @@ export class PluginStore {
    * `direct` (the Update button): an update of a plugin already running is installed now, no card.
    */
   async install(name: string, options: { direct?: boolean } = {}): Promise<PluginStoreView> {
+    // Refused before the index entry, the checks or any download.
+    if (isRetiredName(name)) { this.setStatus(name, { kind: "failed", message: `"${name}" was removed from Botling and can't be installed.` }); return this.view(); }
     const catalog = this.catalog;
     const entry = catalog.entry(name);
     if (!entry) { this.setStatus(name, { kind: "failed", message: `"${name}" is not in the plugin index.` }); return this.view(); }

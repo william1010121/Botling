@@ -1,4 +1,4 @@
-import { createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
+import { chatVisualDir, createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
@@ -181,8 +181,8 @@ let mainWindow: BrowserWindow | null = null;
 const openingWindows = new WeakMap<BrowserWindow, Promise<boolean>>();
 const appContents = new Set<number>();
 // The chat diagram worker and its fonts, beside app.asar like the built-in plugins (electron-builder.config.cjs).
-const chatVisualDir = app.isPackaged ? join(process.resourcesPath, "chat-visual") : join(root, "out", "chat-visual");
-registerChatDiagramIpc(ipcMain, appContents, `${APP_ORIGIN}/index.html`, createChatDiagramRenderer(chatVisualDir));
+const chatVisual = chatVisualDir({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, root });
+registerChatDiagramIpc(ipcMain, appContents, `${APP_ORIGIN}/index.html`, createChatDiagramRenderer(chatVisual));
 
 // The application menu's accelerators follow Settings > Shortcuts; rebuilt whenever they change.
 let shortcutOverrides: unknown = {};

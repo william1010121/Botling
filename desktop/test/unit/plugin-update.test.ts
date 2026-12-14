@@ -90,8 +90,9 @@ function writeFolder(folder: string, files: Record<string, string>) {
     writeFileSync(join(folder, path), text);
   }
 }
-function fakeFetch(routes: Record<string, string | Buffer>, redirects: Map<string, string>): Fetch {
+function fakeFetch(routes: Record<string, string | Buffer>, redirects: Map<string, string>, fetched: string[] = []): Fetch {
   return (async (url: string) => {
+    fetched.push(url);
     const location = redirects.get(url);
     if (location) return new Response(null, { status: 302, headers: { location } });
     const route = routes[url];
@@ -128,7 +129,8 @@ function setup(from: Spec, to: Spec, options: { builtIn?: boolean; name?: string
   };
   if (options.override) routes[options.override] = routes[OFFICIAL_INDEX_URL]!;
   const redirects = new Map<string, string>();
-  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => options.override, appVersion: "2.7.0", fetcher: fakeFetch(routes, redirects), changed: () => {}, log: () => {} });
+  const fetched: string[] = [];
+  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => options.override, appVersion: "2.7.0", fetcher: fakeFetch(routes, redirects, fetched), changed: () => {}, log: () => {} });
   const entry = (view = store.view()) => view.entries.find((candidate) => candidate.name === name)!;
   /** The catalog moves on to 1.1.0. */
   const offer = async () => { routes[OFFICIAL_INDEX_URL] = index("1.1.0", v2, C2, to); return store.refresh(); };
@@ -143,7 +145,7 @@ function setup(from: Spec, to: Spec, options: { builtIn?: boolean; name?: string
   const reconcile = (now: number) => writer.submit((tx) => reconcilePluginRows(tx, stream, installedFromRegistry(registry.plugins), now, { log: () => {} }));
   const row = () => PluginRow.parse(readRowBody(db, stream, "plugin:demo"));
   const cards = () => notices.filter((notice) => notice.choices);
-  return { root, registry, desk, store, routes, redirects, notices, entry, offer, installV1, dataRoot, library, v1, v2, db, stream, reconcile, row, cards };
+  return { root, registry, desk, store, routes, redirects, fetched, notices, entry, offer, installV1, dataRoot, library, v1, v2, db, stream, reconcile, row, cards };
 }
 
 beforeEach(() => { vi.stubEnv("BOTLING_GIT_PATH", "/nonexistent/git"); });
@@ -168,8 +170,6 @@ describe("former shipped names from the official catalog", () => {
 
   it.each([
     { name: "botling.dev" },
-    // removed from Botling (catalog.ts retiredNames): the official catalog cannot bring it back
-    { name: "botling.report" },
     { name: "botling.usage", override: "https://raw.githubusercontent.com/other/botling-plugins/main/index.json" },
   ])("refuses an unapproved name or source (%o)", async options => {
     const t = setup(SAME, SAME, options);
@@ -192,6 +192,26 @@ describe("former shipped names from the official catalog", () => {
       await t.store.install(name);
       expect(t.entry().status?.kind).toBe(name === "demo" ? "asking" : "failed");
     }
+  });
+
+  it("never offers botling.report, removed from Botling, and refuses it before any download", async () => {
+    const name = "botling.report";
+    const t = setup(SAME, SAME, { name });
+    await t.store.refresh();
+    expect(t.entry().state).toBe("retired");
+    expect(t.entry().installedVersion).toBeNull();
+    for (const direct of [false, true]) {
+      t.fetched.length = 0;
+      await t.store.install(name, { direct });
+      expect(t.entry().status).toEqual({ kind: "failed", message: '"botling.report" was removed from Botling and can\'t be installed.' });
+      expect(t.fetched).toEqual([]);
+    }
+    expect(t.cards()).toHaveLength(0);
+    expect(existsSync(t.library)).toBe(false);
+    expect(existsSync(join(t.root, "install-staging"))).toBe(false);
+    // a newer release in the catalog changes nothing
+    await t.offer();
+    expect(t.entry().state).toBe("retired");
   });
 
   it("keeps a shipped copy even when the catalog version is newer", async () => {
