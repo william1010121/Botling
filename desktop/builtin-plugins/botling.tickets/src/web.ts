@@ -11,7 +11,14 @@ type Ccb = {
   context?: { botId?: string };
   panels: { register(id: string, mount: (root: HTMLElement) => () => void): void };
   host: { call(method: string, input: object): Promise<unknown> };
+  /** The frame's per-device shell storage (panel-page.ts `ccb.storage`, shell/storage.ts), this plugin's namespace only. */
+  storage?: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> };
 };
+
+/** Whether the question tree is folded: one layout for this device, like the app's own left column (`railCollapsed`). */
+const RAIL_KEY = "railCollapsed";
+/** How long the first draw waits for the stored fold, so an open tree does not flash and then fold. */
+const RAIL_WAIT_MS = 100;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cssClass = "", text = ""): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -266,6 +273,21 @@ export function activate(ccb: Ccb) {
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
     const draft = (): Draft => drafts.get(selected) ?? { text: "", type: TYPES[0], judgement: current()?.state === "待審視" };
+    // The fold survives tickets, tabs, chats and restarts. A click made before the storage answers wins; a failing storage keeps it open.
+    let touched = false;
+    function fold(next: boolean) {
+      touched = true;
+      if (collapsed === next) return;
+      collapsed = next;
+      Promise.resolve().then(() => ccb.storage?.set(RAIL_KEY, next)).catch(() => { /* kept for this mount only */ });
+    }
+    const railRead = Promise.resolve().then(() => ccb.storage?.get(RAIL_KEY)).then(value => {
+      if (disposed || touched || value !== true) return;
+      collapsed = true;
+      if (loaded) draw();
+    }, () => { /* not kept: the tree starts open */ });
+    // The first draw of the list waits for that answer, at most RAIL_WAIT_MS; a later answer still folds the tree.
+    const railReady = Promise.race([railRead, new Promise<void>(done => setTimeout(done, RAIL_WAIT_MS))]);
 
     const shell = el("div", "tickets");
     const rail = el("nav"), controls = el("header", "bar"), list = el("div", "list"), filter = el("div", "filter");
@@ -409,7 +431,6 @@ export function activate(ccb: Ccb) {
     function drawControls(target: HTMLElement, rows: TicketRow[]) {
       function view(board: boolean) {
         focus = board;
-        collapsed = false;
         topic = null;
         choose(board || narrow ? null : rows[0]?.id ?? null, true);
         draw();
@@ -472,7 +493,7 @@ export function activate(ccb: Ccb) {
       if (tickets.length) {
         if (narrow || focus) header.append(icon("chevronLeft", "返回工單列表", () => { choose(null, true); draw(); }));
         else header.append(icon("sidebarLeft", collapsed || reading ? "展開問題樹" : "收合問題樹", () => {
-          collapsed = !collapsed && !reading;
+          fold(!collapsed && !reading);
           reading = false;
           draw();
         }));
@@ -615,6 +636,7 @@ export function activate(ccb: Ccb) {
         const [rows, workers] = await Promise.all([
           call("list") as Promise<Ticket[]>,
           (call("workerCapacity") as Promise<TicketWorkerCapacity>).catch(() => null),
+          loaded || railReady,
         ]);
         // A submission or navigation may have overtaken this snapshot. Read again after it settles.
         if (disposed || refreshAgain) return;
