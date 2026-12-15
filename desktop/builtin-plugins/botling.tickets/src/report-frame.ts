@@ -1,6 +1,6 @@
 import { SECTION_ID } from "./model";
 
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'";
+export const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'";
 const removed = "script, base, meta, link, iframe, frame, frameset, object, embed, portal, fencedframe, template, noscript, form, animate, set";
 
 /**
@@ -21,7 +21,7 @@ const MARK_COLOR = "var(--link, #4C8DFF)";
 
 // Scriptless frame: the marks are plain CSS keyed by section id, appended after the report's own styles. A section the
 // host jumps to (the frame's #fragment, set from a citation chip) is outlined by `:target`.
-function markStyle(marks: ReportMarks) {
+export function markStyle(marks: ReportMarks) {
   let css = "html{scroll-behavior:smooth}"
     + `:target{outline:2px solid ${MARK_COLOR}!important;outline-offset:-2px;border-radius:8px;scroll-margin-top:10px;`
     + "animation:ticket-hit 1.8s ease-out both}"
@@ -41,8 +41,8 @@ function markStyle(marks: ReportMarks) {
   return `<style data-ticket-marks>${css}</style>`;
 }
 
-export function reportDocument(html: string, marks: ReportMarks = []) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+/** Takes scripts, frames, forms and every outside URL out of `doc` (a link to `#id` and a data: image stay). */
+export function cleanDocument(doc: Document) {
   for (const item of doc.querySelectorAll(removed)) item.remove();
   for (const element of doc.querySelectorAll("*")) {
     for (const attr of [...element.attributes]) {
@@ -55,17 +55,23 @@ export function reportDocument(html: string, marks: ReportMarks = []) {
       }
     }
   }
+}
+
+export function reportDocument(html: string, marks: ReportMarks = []) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  cleanDocument(doc);
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${doc.head.innerHTML}${markStyle(marks)}</head>${doc.body.outerHTML}</html>`;
 }
 
-export function reportFrame(html: string, marks?: ReportMarks) {
+/** The report in a frame with no permission at all (no script, no same origin): `srcdoc` is a whole document. */
+export function reportFrame(html: string, marks?: ReportMarks, srcdoc = reportDocument(html, marks)) {
   const frame = document.createElement("iframe");
   frame.title = "工單研究報告";
   frame.setAttribute("sandbox", "");
-  frame.srcdoc = reportDocument(html, marks);
+  frame.srcdoc = srcdoc;
   return frame;
 }
 

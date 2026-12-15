@@ -15,7 +15,8 @@ export const help = `Usage: node ticket.mjs [--project DIR] <command>
                                         Also show this HTML file (in the project) as
                                         the live progress; the app pushes each reading
                                         of --watch into it; --card off clears it
-  report T-01                           Attach .bot/tickets/T-01/report.html; prints the
+  report T-01                           Attach .bot/tickets/T-01/report.md (with its
+                                        cards/*.html; else report.html); prints the
                                         section ids it added, changed or removed
   answer T-01 --q 2 "One sentence." --cite s3,s1
                                         Answer question 2 (at most 120 characters)

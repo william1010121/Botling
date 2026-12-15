@@ -9,7 +9,7 @@ import { readFile } from "./files";
  * A worker's live progress card (`step … --card FILE`): an HTML file in the project, read whole and shown by the view. As
  * a report, it must fit a 256 KiB frame JSON-escaped, so it is capped at the report's size.
  */
-export const CARD_LIMIT = 128 * 1024;
+export const LIVE_CARD_LIMIT = 128 * 1024;
 const CARD_PATH_MAX = 1024;
 
 // Control characters other than tab and line breaks (store.ts refuses them in text the same way).
@@ -42,10 +42,10 @@ export function cardFile(root: string, text: string) {
 
 /**
  * A card file's text, through one opened descriptor (readFile: no symlink as the file itself, a regular file, at most
- * CARD_LIMIT, the same file the path names); its folder is checked to be inside the project before the open and again
+ * LIVE_CARD_LIMIT, the same file the path names); its folder is checked to be inside the project before the open and again
  * after it. Throws, saying why, when it is not there or not a file it may read.
  */
-export function readCardFile(root: string, path: string) {
+export function readLiveCardFile(root: string, path: string) {
   const full = join(root, cardPath.parse(path));
   const inside = () => {
     let folder: string;
@@ -53,7 +53,7 @@ export function readCardFile(root: string, path: string) {
     catch { throw new Error("The card's folder is not there."); }
     if (!within(root, folder)) throw new Error("The card file is outside the project folder.");
   };
-  const html = readFile(full, CARD_LIMIT, inside);
+  const html = readFile(full, LIVE_CARD_LIMIT, inside);
   if (html === null) throw new Error(`The card file ${path} is not there.`);
   return html;
 }
