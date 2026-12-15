@@ -22,7 +22,6 @@ import type { BackgroundKind, BackgroundTask } from "../background-tasks";
 import type { Bot, Status } from "../bot";
 import { archiveLine } from "../briefing";
 import type { CallInRelay } from "../call-in-work";
-import { keepLineMedia } from "../chat-media";
 import type { Event, MessageView } from "../../contract";
 import type { Engine } from "../heads";
 import { parseHeadTags } from "../heads";
@@ -74,7 +73,6 @@ export class HeadEvents {
   private get toolCalls(): Bot["toolCalls"] { return this.host.toolCalls; }
   private get unbegun(): Bot["unbegun"] { return this.host.unbegun; }
   private get inHeadSubagents(): SubagentRecord[] { return this.host.tasks.inHeadSubagents; }
-  private get lineMediaStore(): string { return this.host.delivery.lineMediaStore; }
   // Fields of `Bot` it writes (a setter for another owner's field: M7-S54 ... replace these by named transitions):
   // BotHead's transitions (M7-S57):
   private briefingDue() { this.host.headRun.briefingDue(); }
@@ -549,8 +547,6 @@ export class HeadEvents {
     if (status === "failed" && !text && error) text = error;
     record.text = text;
     record.state = status;
-    // The pictures it shows by path, as they are now: a later reply that rewrites the file leaves this one's alone (chat-media.ts).
-    keepLineMedia(this.lineMediaStore, record.id, text);
     record.session = this.session.sessionId.toUpperCase();
     if (turn.steps.length) record.steps = turn.steps;
     if (status !== "done") record.interrupted = true;

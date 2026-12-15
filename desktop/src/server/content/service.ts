@@ -1,32 +1,31 @@
-// The content path's local part on the owner (protocol v1 §9A.2–§9A.4, §9A.7, D44).
+// The content path's local part on the owner (protocol v1 §9A.2–§9A.4, §9A.7). User decision 2026-12-15: Botling keeps
+// no copy of a file posted in chat. A line links to the original file: it shows the file as it is now, and "File
+// deleted" once it is gone (source.ts; the move off the kept copies is no-pins.ts).
 //
 // When a chat line finishes, the files it names are indexed:
 //   1. `noteLine(tx, botId, line, entry)` (synchronous, inside the writer command that appended the line's entry: the
-//      event tap's `lineStored` hook, see `contentLineHook`): a `content` row per named file of an indexed kind, known as
-//      `pending:<hex>` (state `preparing`, `pin: path` on the source with its stat signature as it is now),
-//      `content_refs (id, stream, seq)` for the entry and `content_names` (which file of the line it is). Same
-//      transaction as the entry: neither exists without the other.
-//   2. `afterCommit(noted)`: each source is pinned (pin.ts: APFS clone, a copy ≤ 64 MiB, else it stays `pin: path`)
-//      and the pin is kept only if the source still has the signature noted in step 1 (else the row is `changed`: the
-//      line never shows bytes other than those it finished with). Then the pin is hashed in the worker thread
-//      (hasher.ts) and one command moves the line's rows from the pending id to the `sha256:` id and appends
-//      `content.ready{botId, lineId, url, ref}` (with its own `content_refs` row). The window may open the pending row
-//      meanwhile: served with the signature check of a `pin: path` file. The same command records
-//      `content_aliases (pending, id)`, so a pending id a front end got from `content.find` just before still opens
-//      (as the content id, whose `content_refs` now hold the line's entry).
+//      event tap's `lineStored` hook, see `contentLineHook`): per named file of an indexed kind that is a regular file
+//      and not on the protected list, the row of its source (`sourceContentId` of its real path, `pin: path`, state
+//      `ready`; one row per source, shared by every line that names it), `content_refs (id, stream, seq)` for the entry
+//      and `content_names` (which file of the line it is). Same transaction as the entry: neither exists without the
+//      other.
+//   2. `afterCommit(noted)`: one command appends `content.ready{botId, lineId, url, ref}` for each file the line names
+//      for the first time (with its own `content_refs` row).
 // `content.find` / `content.open` (local socket) are answered by `handle`. `recover` runs once at start.
 //
-// A reference serves the bytes of its hash or nothing (§9A.3): a `pin: path` file whose stat signature no longer matches
-// is marked `changed` (with `content.changed{id}` on each stream that references it) and answers `content.gone{changed}`.
-import { realpathSync, rmSync, statSync } from "node:fs";
+// `content.open` checks the source at every open, after the proof of reference: still a regular file, still not on the
+// protected list (its real path now), and answers its stat signature now. Electron main opens that path without
+// following a link and serves the opened file only when it has that signature (serve-file.ts). A source that is gone
+// answers `content.gone{deleted}`.
+import { realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CONTENT_CHUNK_BYTES, type ContentRef, type ContentVariant, type Entry, type MessageOf, type StreamId } from "../../protocol";
+import { type ContentRef, type ContentVariant, type Entry, type MessageOf, type StreamId } from "../../protocol";
 import { appendEntries, inRead, readStream } from "../log";
 import type { Command, Db, SqlRow } from "../store";
 import { contentTypeOf, isProtectedPath, namedFiles, pathOfFileRef, type LineLike, type NamedFile } from "./files";
-import { CHUNK_BYTES, Hasher, type HashResult } from "./hasher";
-import { newPendingHex, pinFile, pinsDir, sameSig, statSig, sweepPins, type Pin, type PinOptions, type StatSig } from "./pin";
+import { convertRows, pinsDir, removeCopies, type Converted, type Freed, type NoPinsHost } from "./no-pins";
+import { sourceContentId, type StatSig } from "./source";
 
 /** What the service needs of the store (`ServerStore` has it). */
 export interface ContentStore {
@@ -39,31 +38,37 @@ export interface ContentServiceOptions {
   dataDir: string;
   /** This server's id (`meta.serverId`): the `owner` of every reference it makes. */
   serverId: string;
-  hasher?: Hasher;
-  pin?: PinOptions;
   /** Called after a content command committed entries (step 9: `LogHub.committed`). */
   onCommitted?: (streams: StreamId[]) => void;
   audit?: (text: string) => void;
   now?: () => number;
+  /** Tests: how `recover` removes a kept copy (no-pins.ts; default `fs.rm`). */
+  remove?: NoPinsHost["remove"];
 }
 
 export interface NotedFile {
-  /** `pending:<hex>` until hashed. */
+  /** The content id of the file's source. */
   id: string;
   named: NamedFile;
 }
 
-/** What `noteLine` recorded: `afterCommit` pins and hashes it. */
+/** What `noteLine` recorded: `afterCommit` announces the files the line names for the first time. */
 export interface NotedLine {
   botId: string;
+  stream: StreamId;
   lineId: string;
   files: NotedFile[];
   /** Named files that are not readable regular files (missing, a folder): the line shows them through the 2.x path. */
   skipped: Array<{ path: string; reason: string }>;
 }
 
-/** The largest chunk-hash list sent in a `content.file` (the schema's limit). */
-const CHUNK_HASHES_TEXT_LIMIT = 240_000;
+/**
+ * What `recover` did at start: the rows it moved to their sources, and the promise of the kept copies it removes after
+ * (null when the rows' command failed: then nothing is removed).
+ */
+export interface Recovered extends Converted {
+  removing: Promise<Freed | null>;
+}
 
 export type ContentRequest = MessageOf<"content.find"> | MessageOf<"content.open">;
 export type ContentAnswer = MessageOf<"content.found"> | MessageOf<"content.file"> | MessageOf<"content.gone">;
@@ -87,10 +92,7 @@ interface ContentRow {
   id: string;
   size: number;
   type: string;
-  pin: Pin["pin"];
   path: string;
-  sig: StatSig | null;
-  chunkHashes: string | null;
   state: ContentRef["state"];
 }
 
@@ -99,32 +101,28 @@ function toRow(row: SqlRow): ContentRow {
     id: String(row.id),
     size: Number(row.size),
     type: String(row.type),
-    pin: String(row.pin) as Pin["pin"],
-    path: String(row.path),
-    sig: row.statSig == null ? null : (JSON.parse(String(row.statSig)) as StatSig),
-    chunkHashes: row.chunkHashes == null ? null : String(row.chunkHashes),
+    path: row.path == null ? "" : String(row.path),
     state: String(row.state) as ContentRef["state"],
   };
 }
 
 function readRow(db: Db, id: string): ContentRow | null {
-  const row = db.prepare("SELECT id, size, type, pin, path, statSig, chunkHashes, state FROM content WHERE id = ?").get(id);
+  const row = db.prepare("SELECT id, size, type, path, state FROM content WHERE id = ?").get(id);
   return row ? toRow(row) : null;
 }
 
+/** Why a source cannot be served now, or its real path and stat signature. */
+export type SourceNow = { path: string; sig: StatSig } | { refused: "deleted" | "denied" };
+
 export class ContentService {
-  readonly hasher: Hasher;
-  private readonly ownHasher: boolean;
   private reader: Db | null = null;
   private readonly inflight = new Set<Promise<unknown>>();
   private closed = false;
 
-  constructor(private readonly options: ContentServiceOptions) {
-    this.ownHasher = !options.hasher;
-    this.hasher = options.hasher ?? new Hasher();
-  }
+  constructor(private readonly options: ContentServiceOptions) {}
 
   get serverId(): string { return this.options.serverId; }
+  /** Where the kept copies were (no-pins.ts removes it at start). */
   get pinsDir(): string { return pinsDir(this.options.dataDir); }
   private realData: string | null = null;
   private realDataDir(): string {
@@ -153,50 +151,51 @@ export class ContentService {
     const named = namedFiles(line, { dataDir: this.options.dataDir });
     if (!named.length) return null;
     const createdAt = this.now();
-    const insertContent = db.prepare("INSERT INTO content (id, size, type, pin, path, statSig, chunkHashes, state, createdAt) VALUES (?, ?, ?, 'path', ?, ?, NULL, 'preparing', ?)");
+    // One row per source: a later line naming the same file takes it as it is now (its size and type).
+    const upsertContent = db.prepare(
+      "INSERT INTO content (id, size, type, pin, path, statSig, chunkHashes, state, createdAt) VALUES (?, ?, ?, 'path', ?, NULL, NULL, 'ready', ?) " +
+      "ON CONFLICT (id) DO UPDATE SET size = excluded.size, type = excluded.type, pin = 'path', path = excluded.path, statSig = NULL, chunkHashes = NULL, state = 'ready'",
+    );
     const insertRef = db.prepare("INSERT OR IGNORE INTO content_refs (id, stream, seq) VALUES (?, ?, ?)");
-    const insertName = db.prepare("INSERT OR REPLACE INTO content_names (stream, seq, line, path, id, sig) VALUES (?, ?, ?, ?, ?, ?)");
-    const knownName = db.prepare("SELECT n.id AS id, n.sig AS sig FROM content_names n JOIN content c ON c.id = n.id WHERE n.stream = ? AND n.line = ? AND n.path = ? AND c.state IN ('preparing', 'ready')");
+    const insertName = db.prepare("INSERT OR REPLACE INTO content_names (stream, seq, line, path, id, sig) VALUES (?, ?, ?, ?, ?, NULL)");
+    const knownName = db.prepare("SELECT id FROM content_names WHERE stream = ? AND line = ? AND path = ?");
     const files: NotedFile[] = [];
     const skipped: NotedLine["skipped"] = [];
     for (const file of named) {
       let source: string;
-      let sig: StatSig;
+      let size: number;
       try {
         source = realpathSync(file.path);
-        if (!statSync(source).isFile()) throw new Error("not a regular file");
+        const stat = statSync(source);
+        if (!stat.isFile()) throw new Error("not a regular file");
         // The protected list holds for the file a link leads to too (a link named `x.png` to `server.db` or a key), and
         // for the on-disk case of its path (M6-05 review: `<dataDir>/imported/` is exempt, a link inside it is not).
         if (isProtectedPath(realpathSync.native(source), { dataDir: this.realDataDir() })) throw new Error("protected");
-        sig = statSig(source);
+        size = stat.size;
       } catch (error) {
         skipped.push({ path: file.path, reason: String((error as NodeJS.ErrnoException)?.code ?? (error as Error)?.message ?? error) });
         continue;
       }
-      const sigText = JSON.stringify(sig);
-      // The line was updated again (an edit, a reaction) and names the same version: this entry references it too.
-      const known = knownName.get(entry.stream, line.id, file.path);
-      if (known && known.sig === sigText) {
-        insertRef.run(String(known.id), entry.stream, entry.seq);
-        continue;
-      }
-      const id = `pending:${newPendingHex()}`;
-      insertContent.run(id, sig.size, file.type, source, sigText, createdAt);
+      const id = sourceContentId(source);
+      upsertContent.run(id, size, file.type, source, createdAt);
       insertRef.run(id, entry.stream, entry.seq);
-      insertName.run(entry.stream, entry.seq, line.id, file.path, id, sigText);
+      // The line was updated again (an edit, a reaction) and names the same file: this entry references it too.
+      const known = knownName.get(entry.stream, line.id, file.path);
+      if (known && String(known.id) === id) continue;
+      insertName.run(entry.stream, entry.seq, line.id, file.path, id);
       files.push({ id, named: file });
     }
-    return files.length || skipped.length ? { botId, lineId: line.id, files, skipped } : null;
+    return files.length || skipped.length ? { botId, stream: entry.stream, lineId: line.id, files, skipped } : null;
   }
 
-  /** After the entry's command committed: pins and hashes each noted file, then records `content.ready`. */
+  /** After the entry's command committed: one `content.ready` per file the line names for the first time. */
   afterCommit(noted: NotedLine): Promise<Entry[]> {
-    return this.track(Promise.all(noted.files.map(({ id }) => this.pinAndHash(id))).then((lists) => lists.flat()));
+    return this.track(this.announce(noted));
   }
 
   /**
    * The whole sequence for a caller that appends the line's entry itself in one command: one command that appends
-   * `items` (the first one is the line's entry) and notes the line, then pinning and hashing. Resolves once the entry
+   * `items` (the first one is the line's entry) and notes the line, then `content.ready`. Resolves once the entry
    * committed, with the entries and the promise of the `content.ready` entries.
    */
   async appendLine(stream: StreamId, botId: string, line: LineLike, items: Parameters<typeof appendEntries>[2]): Promise<{ entries: Entry[]; ready: Promise<Entry[]> }> {
@@ -211,138 +210,32 @@ export class ContentService {
     return { entries, ready: done ? this.afterCommit(done) : Promise.resolve([]) };
   }
 
-  /**
-   * A noted row's pin: a clone or copy of its source in the content store when the source still has the signature it
-   * had when the line finished; the source itself (`pin: path`) when it cannot be cloned and is too large to copy;
-   * `changed` when the source is gone or was rewritten since. Then its hash.
-   */
-  private async pinAndHash(id: string): Promise<Entry[]> {
-    const row = readRow(this.db(), id);
-    if (!row || row.state !== "preparing") return [];
-    let file = row.path;
-    if (row.pin === "path" && !this.inPins(row.path)) {
-      let pin: Pin | null = null;
-      let same = false;
-      try {
-        same = sameSig(statSig(row.path), row.sig);
-        if (same) pin = await pinFile(row.path, this.pinsDir, this.options.pin);
-        same = same && sameSig(statSig(row.path), row.sig) && (!pin || pin.size === row.size);
-      } catch (error) {
-        this.audit(`content: pinning ${id} failed: ${String((error as Error)?.message ?? error)}`);
-        same = false;
-      }
-      const made = pin && pin.pin !== "path" ? pin : null;
-      if (this.closed) { if (made) rmSync(made.file, { force: true }); return []; }
-      // True when the row now names the pin (or stays `pin: path`); false when it is `changed` or no longer preparing.
-      const kept = await this.options.store.submit((db) => {
-        if (!same) {
-          db.prepare("UPDATE content SET state = 'changed' WHERE id = ? AND state = 'preparing'").run(id);
-          return false;
-        }
-        if (!made) return true;
-        return db.prepare("UPDATE content SET pin = ?, path = ?, statSig = ? WHERE id = ? AND state = 'preparing'")
-          .run(made.pin, made.file, JSON.stringify(made.sig), id).changes > 0;
-      });
-      if (made && !kept) rmSync(made.file, { force: true });
-      if (!kept) return [];
-      if (made) file = made.file;
-    }
-    return this.hashAndComplete(id, file);
+  private async announce(noted: NotedLine): Promise<Entry[]> {
+    if (this.closed || !noted.files.length) return [];
+    const entries = await this.options.store.submit((db) => this.readyEntries(db, noted));
+    if (entries.length) this.options.onCommitted?.([...new Set(entries.map((entry) => entry.stream))]);
+    return entries;
   }
 
-  private inPins(path: string): boolean {
-    return path.startsWith(`${this.pinsDir}/`);
-  }
-
-  private async hashAndComplete(pendingId: string, file: string): Promise<Entry[]> {
-    let result: HashResult;
-    try {
-      result = await this.hasher.hash(file);
-    } catch (error) {
-      if (this.closed) return [];
-      this.audit(`content: hashing ${pendingId} failed: ${String((error as Error)?.message ?? error)}`);
-      // A source that went away (a path pin) can never serve its version again.
-      await this.options.store.submit((db) => { db.prepare("UPDATE content SET state = 'changed' WHERE id = ? AND pin = 'path'").run(pendingId); });
-      return [];
-    }
-    if (this.closed) return [];
-    // D75: a file this commit stops naming is deleted right after it, so the commit is flushed first (a power loss must
-    // not bring back rows that name a deleted file).
-    const done = await this.options.store.submit((db, context) => {
-      const completed = this.complete(db, pendingId, result);
-      if (completed.drop) context.durable?.();
-      return completed;
-    });
-    if (done.drop) {
-      try { rmSync(done.drop, { force: true }); } catch { /* the next start sweeps it */ }
-    }
-    if (done.entries.length) this.options.onCommitted?.([...new Set(done.entries.map((entry) => entry.stream))]);
-    return done.entries;
-  }
-
-  /** The hash of a pending pin is known: one transaction moves its rows to the content id and appends `content.ready`. */
-  complete(db: Db, pendingId: string, result: HashResult): { entries: Entry[]; drop: string | null } {
-    const pending = readRow(db, pendingId);
-    if (!pending || pending.state !== "preparing") return { entries: [], drop: null };
-    // The bytes hashed must be the pinned bytes: a path pin rewritten (or replaced) since it was pinned is `changed`.
-    if (!sameSig(result.before, pending.sig) || !sameSig(result.after, pending.sig) || result.size !== pending.size) {
-      db.prepare("UPDATE content SET state = 'changed' WHERE id = ?").run(pendingId);
-      return { entries: [], drop: null };
-    }
-    const id = result.id;
-    let drop: string | null = null;
-    const existing = readRow(db, id);
-    if (existing && existing.state === "ready" && existing.pin !== "path") {
-      // The same bytes are already kept: this pin is not needed.
-      if (pending.pin !== "path") drop = pending.path;
-    } else {
-      if (existing && existing.pin !== "path" && existing.path !== pending.path) drop = existing.path;
-      db.prepare(
-        "INSERT INTO content (id, size, type, pin, path, statSig, chunkHashes, state, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?) " +
-        "ON CONFLICT (id) DO UPDATE SET size = excluded.size, type = excluded.type, pin = excluded.pin, path = excluded.path, " +
-        "statSig = excluded.statSig, chunkHashes = excluded.chunkHashes, state = 'ready'",
-      ).run(id, pending.size, pending.type, pending.pin, pending.path, JSON.stringify(pending.sig), result.chunkHashes, this.now());
-    }
-    db.prepare("DELETE FROM content WHERE id = ?").run(pendingId);
-    db.prepare("INSERT OR IGNORE INTO content_refs (id, stream, seq) SELECT ?, stream, seq FROM content_refs WHERE id = ?").run(id, pendingId);
-    db.prepare("DELETE FROM content_refs WHERE id = ?").run(pendingId);
-    const names = db.prepare("SELECT stream, seq, line, path FROM content_names WHERE id = ? ORDER BY stream, seq").all(pendingId);
-    db.prepare("UPDATE content_names SET id = ? WHERE id = ?").run(id, pendingId);
-    // A front end may still hold the pending id (`content.find` answered it a moment ago): it keeps resolving.
-    db.prepare("INSERT OR REPLACE INTO content_aliases (pending, id) VALUES (?, ?)").run(pendingId, id);
-    const kept = readRow(db, id)!;
-    const entries: Entry[] = [];
+  /** `content.ready` for each noted file the line still names (another update may have replaced it meanwhile). */
+  private readyEntries(db: Db, noted: NotedLine): Entry[] {
+    const stream = noted.stream;
+    if (!stream.startsWith("bot:") || readStream(db, stream)?.state !== "active") return [];
+    const name = db.prepare("SELECT 1 FROM content_names WHERE stream = ? AND line = ? AND path = ? AND id = ?");
     const insertRef = db.prepare("INSERT OR IGNORE INTO content_refs (id, stream, seq) VALUES (?, ?, ?)");
-    for (const name of names) {
-      const stream = String(name.stream) as StreamId;
-      if (!stream.startsWith("bot:") || readStream(db, stream)?.state !== "active") continue;
-      const path = String(name.path);
+    const entries: Entry[] = [];
+    for (const { id, named } of noted.files) {
+      const row = readRow(db, id);
+      if (!row || !name.get(stream, noted.lineId, named.path, id)) continue;
       const ref: ContentRef = {
-        owner: this.serverId, id, size: kept.size, type: kept.type, name: basename(path).slice(0, 1_000) || "file",
-        kind: contentTypeOf(path)?.kind ?? "file", pin: kept.pin, state: "ready",
+        owner: this.serverId, id, size: row.size, type: row.type, name: basename(named.path).slice(0, 1_000) || "file",
+        kind: contentTypeOf(named.path)?.kind ?? "file", pin: "path", state: "ready",
       };
-      const [entry] = appendEntries(db, stream, [{ kind: "content.ready", body: { botId: stream.slice(4), lineId: String(name.line), url: pathToFileURL(path).href, ref } }], { now: this.now() });
+      const [entry] = appendEntries(db, stream, [{ kind: "content.ready", body: { botId: noted.botId, lineId: noted.lineId, url: pathToFileURL(named.path).href, ref } }], { now: this.now() });
       insertRef.run(id, stream, entry!.seq);
       entries.push(entry!);
     }
-    return { entries, drop };
-  }
-
-  /** A path pin no longer matches: `changed`, with `content.changed{id}` on each stream that references it. */
-  async markChanged(id: string): Promise<void> {
-    const streams = await this.options.store.submit((db) => {
-      const { changes } = db.prepare("UPDATE content SET state = 'changed' WHERE id = ? AND state IN ('ready', 'preparing')").run(id);
-      if (!changes || !id.startsWith("sha256:")) return [];
-      const touched: StreamId[] = [];
-      for (const row of db.prepare("SELECT DISTINCT stream FROM content_refs WHERE id = ? ORDER BY stream").all(id)) {
-        const stream = String(row.stream) as StreamId;
-        if (readStream(db, stream)?.state !== "active") continue;
-        appendEntries(db, stream, [{ kind: "content.changed", body: { id } }], { now: this.now() });
-        touched.push(stream);
-      }
-      return touched;
-    });
-    if (streams.length) this.options.onCommitted?.(streams);
+    return entries;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -400,7 +293,7 @@ export class ContentService {
   }
 
   /**
-   * The pinned file of a reference, for an entry that references it (§9A.7); otherwise `content.gone`.
+   * The source of a reference as it is now, for an entry that references it (§9A.7); otherwise `content.gone`.
    * `remote`: a device's request (the tailnet path): only a content id (never a pending one), only in a readable stream.
    */
   async open(message: MessageOf<"content.open">, options: { remote?: boolean } = {}): Promise<MessageOf<"content.file"> | MessageOf<"content.gone">> {
@@ -408,7 +301,7 @@ export class ContentService {
     if (message.owner !== this.serverId) return gone("offline"); // M1: one server; another owner's content is M3
     if (options.remote && !message.id.startsWith("sha256:")) return gone("denied");
     const db = this.db();
-    // One read: the hash's command may move a pending id's rows to its content id between two statements.
+    // One read: the proof of reference and the row it leads to.
     const read = inRead(db, () => {
       const id = this.resolve(db, message.id);
       const referenced = !!db.prepare("SELECT 1 FROM content_refs WHERE id = ? AND stream = ? AND seq = ?").get(id, message.entry.stream, message.entry.seq)
@@ -417,37 +310,35 @@ export class ContentService {
     });
     if (!read.referenced) return gone("denied");
     const row = read.row;
-    if (!row) return gone("deleted");
-    if (row.state === "changed") return gone("changed");
-    if (row.state === "gone") return gone("deleted");
+    if (!row || row.state === "gone") return gone("deleted");
     if (message.variant !== "original") return gone("deleted");
-    let now: StatSig | null = null;
-    try { now = statSig(row.path); } catch { now = null; }
-    if (!sameSig(now, row.sig)) {
-      if (row.pin === "path") {
-        await this.markChanged(row.id);
-        return gone("changed");
-      }
-      return gone("deleted");
-    }
-    const chunks = row.pin === "path" && row.chunkHashes && row.chunkHashes.length <= CHUNK_HASHES_TEXT_LIMIT && CHUNK_BYTES === CONTENT_CHUNK_BYTES ? row.chunkHashes : undefined;
-    // `id` is the one asked for (as in `content.gone`), also when a pending id resolved to its content id.
-    return { t: "content.file", req: message.req, id: message.id, path: row.path, type: row.type, pin: row.pin, sig: row.sig!, ...(chunks ? { chunkHashes: chunks } : {}) };
+    const now = this.sourceNow(row.path);
+    if ("refused" in now) return gone(now.refused);
+    // `id` is the one asked for (as in `content.gone`), also when an old pending id resolved to its content id.
+    return { t: "content.file", req: message.req, id: message.id, path: now.path, type: row.type, pin: "path", sig: now.sig };
   }
 
   /**
-   * The chunk hashes (base64, one SHA-256 per MiB) of a ready content id, whatever its pin (M3 step 10: a peer server
-   * verifies every chunk it passes on against them); null when not known.
+   * The source as it is now: its real path (no link left in it) and stat signature. `deleted` when it is gone or not a
+   * regular file; `denied` when its real path is on the protected list now (a path that became a link to a key).
    */
-  chunkHashesOf(id: string): string | null {
-    const row = readRow(this.db(), this.resolve(this.db(), id));
-    return row && row.state === "ready" && row.chunkHashes != null ? row.chunkHashes : null;
+  sourceNow(path: string): SourceNow {
+    if (!path) return { refused: "deleted" };
+    let real: string;
+    try { real = realpathSync.native(path); } catch { return { refused: "deleted" }; }
+    if (isProtectedPath(real, { dataDir: this.realDataDir() })) return { refused: "denied" };
+    try {
+      const stat = statSync(real, { bigint: true });
+      if (!stat.isFile()) return { refused: "deleted" };
+      return { path: real, sig: { size: Number(stat.size), mtimeNs: String(stat.mtimeNs), ino: String(stat.ino) } };
+    } catch {
+      return { refused: "deleted" };
+    }
   }
 
   /**
-   * The id a request names, as stored now: a `pending:` id whose hash is ready (its row moved to the content id, in the
-   * same transaction as `content_aliases`) is its content id; any other id is itself. Opening the pending id then serves
-   * the content id's file, with the proof of reference the content id holds for the same entry.
+   * The id a request names, as stored now: a `pending:` id a server before 2026-12-15 handed out and whose hash was
+   * ready (`content_aliases`) is its content id; any other id is itself.
    */
   private resolve(db: Db, id: string): string {
     if (!id.startsWith("pending:")) return id;
@@ -459,26 +350,34 @@ export class ContentService {
   // Start and stop
 
   /**
-   * Once at start, before any line is indexed: removes pin files no content row names (a crash between a pin and the
-   * command that records it), then pins (if not yet) and hashes every row still `preparing`. Resolves when done.
+   * Once at start, before any line is indexed: every row not yet the row of its source becomes it (no-pins.ts, one
+   * flushed command); then, in the background (`idle` waits for it), the kept copies are removed. A failure of the rows'
+   * command is logged and removes nothing (the next start tries again); it never stops the server.
    */
-  async recover(): Promise<{ swept: number; rehashed: number }> {
-    const db = this.db();
-    const keep = new Set(db.prepare("SELECT path FROM content WHERE pin IN ('clone', 'copy')").all().map((row) => String(row.path)));
-    const swept = sweepPins(this.pinsDir, keep);
-    const pending = db.prepare("SELECT id FROM content WHERE id LIKE 'pending:%' AND state = 'preparing' ORDER BY createdAt").all();
-    await this.track(Promise.all(pending.map((row) => this.pinAndHash(String(row.id)))));
-    return { swept, rehashed: pending.length };
+  async recover(): Promise<Recovered> {
+    const host: NoPinsHost = {
+      store: this.options.store, db: () => this.db(), dataDir: this.options.dataDir, audit: (text) => this.audit(text),
+      remove: this.options.remove, stopped: () => this.closed,
+    };
+    let converted: Converted;
+    try {
+      converted = await convertRows(host);
+    } catch (error) {
+      this.audit(`no-pins: moving rows to their sources failed (${String((error as Error)?.message ?? error)}); nothing removed`);
+      return { converted: 0, gone: 0, removing: Promise.resolve(null) };
+    }
+    if (converted.converted || converted.gone) this.audit(`no-pins: ${converted.converted} rows now reference their sources, ${converted.gone} with no line are gone`);
+    const removing = this.track(removeCopies(host));
+    return { ...converted, removing };
   }
 
-  /** Resolves when every hashing job started so far has been recorded. */
+  /** Resolves when every job started so far (content.ready, the removal of kept copies) has finished. */
   async idle(): Promise<void> {
     while (this.inflight.size) await Promise.allSettled([...this.inflight]);
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    if (this.ownHasher) await this.hasher.close();
     await Promise.allSettled([...this.inflight]);
     this.reader?.close();
     this.reader = null;

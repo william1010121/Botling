@@ -1,7 +1,9 @@
 // A bot that redraws the same picture file and names it in each reply (DaFaJi's training plot at
-// .bot/artifacts/n46_wide_training.png): every reply shows the picture as it was when it was posted,
-// under a URL of its own, never the copy the page loaded for an earlier reply.
-import { readFileSync, writeFileSync } from "node:fs";
+// .bot/artifacts/n46_wide_training.png). User decision 2026-12-15: Botling keeps no copy of a posted
+// file, so every reply shows the file as it is now (an old line plays the new version), and no
+// `line-media` folder is made. Each reply still asks under a URL of its own, so the page never shows a
+// picture it loaded for another reply before the file changed.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
@@ -9,9 +11,8 @@ import { CoreHarness, MAIN } from "../core-harness";
 import { tempDir, until } from "../helpers";
 import { localMediaSource } from "../../src/contract/attachment-url";
 import { renderMarkdown, setMediaSource } from "../../../Web/src/markdown";
-import { keepLineMedia, lineMediaCopy, localMediaPaths } from "../../src/core/chat-media";
 
-it("serves each reply its own copy of a picture rewritten at the same path", async () => {
+it("serves every reply the picture as it is now, and keeps no copy", async () => {
   const dir = tempDir("chat-media-snapshot");
   const plot = join(dir, "n46_wide_training.png");
   const url = pathToFileURL(plot).href;
@@ -42,7 +43,7 @@ createInterface({input:process.stdin}).on('line', line => {
       return readFileSync(answer.path, "utf8");
     };
     expect(await served(second)).toBe("iteration 231");
-    expect(await served(first)).toBe("iteration 217");
+    expect(await served(first)).toBe("iteration 231");
     // Without a line (older pages), the file as it is now.
     expect(await served()).toBe("iteration 231");
     // The chat frame asks for each reply's picture by a URL of its own.
@@ -50,6 +51,10 @@ createInterface({input:process.stdin}).on('line', line => {
     // A path no line names stays refused, with or without a line.
     await expect(core.call({ type: "attachment.file", botId: MAIN, ref: pathToFileURL(join(dir, "other.png")).href, line: first! })).rejects.toThrow("not_found");
   } finally { await core.kill("SIGKILL"); }
+  // No copy anywhere under the app's data (the old store kept them in `line-media`).
+  const walk = (folder: string): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? [entry.name, ...walk(join(folder, entry.name))] : [entry.name]);
+  expect(walk(dir)).not.toContain("line-media");
 });
 
 it("renders a reply's pictures with its line, so two replies naming one path load different URLs", () => {
@@ -63,17 +68,4 @@ it("renders a reply's pictures with its line, so two replies naming one path loa
     // The bot's own URL stays on the element (open / reveal use it).
     expect(renderMarkdown(text, "LINE-A")).toContain('data-url="file:///Users/me/p/.bot/artifacts/n46_wide_training.png"');
   } finally { setMediaSource((url) => url); }
-});
-
-it("finds the local pictures a line shows and keeps a copy of each", () => {
-  const dir = tempDir("chat-media-keep");
-  const picture = join(dir, "圖 a.png");
-  writeFileSync(picture, "v1");
-  const text = `![a](${pathToFileURL(picture).href}) and ![b](/nowhere/b.jpg) [notes](file:///x/notes.txt) https://e.org/c.png`;
-  expect(localMediaPaths(text)).toEqual([picture, "/nowhere/b.jpg"]);
-  keepLineMedia(join(dir, "store"), "LINE-1", text);
-  writeFileSync(picture, "v2");
-  expect(readFileSync(lineMediaCopy(join(dir, "store"), "LINE-1", picture)!, "utf8")).toBe("v1");
-  expect(lineMediaCopy(join(dir, "store"), "LINE-1", "/nowhere/b.jpg")).toBeNull();
-  expect(lineMediaCopy(join(dir, "store"), "../escape", picture)).toBeNull();
 });

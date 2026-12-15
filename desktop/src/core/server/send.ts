@@ -132,8 +132,7 @@ export class CoreSend {
     return sent;
   }
 
-  /** A file the chat origin may serve for this bot: one of its lines' attachments, or one waiting in its input box. */
-  /** `line`: the line showing it, whose copy of the picture (as it was when the line was posted) is served when there is one. */
+  /** A file the chat origin may serve for this bot, as it is now: one of its lines' attachments, or one waiting in its input box. */
   attachmentFile(botId: string, ref: string, line?: string): ResultOf<"attachment.file"> {
     const bot = this.host.bot(botId);
     let path: string | null = null;

@@ -1,22 +1,23 @@
 // Botling 3's content path in main (M1 step 13, protocol v1 §9A.4, §9A.7): range answers identical to 2.x
-// previewResponse (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
-// wrapping of Electron's protocol calls, and no `file:` load for chat media or PDFs on the v3 path. No window, no Electron.
+// previewResponse (a shared property test), the entry as proof, a line's file served as it is now (no kept copy since
+// 2026-12-15) and only as the file the server checked, "File deleted" and its probe, the wrapping of Electron's protocol
+// calls, and no `file:` load for chat media or PDFs on the v3 path. No window, no Electron.
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { attachmentURL, localMediaSource } from "../../src/contract/attachment-url";
-import { ContentChangedError, previewResponse, serveContentFile } from "../../src/server/content/serve-file";
+import { attachmentURL, goneProbeURL, localMediaSource } from "../../src/contract/attachment-url";
+import { goneReason, previewResponse, serveContentFile } from "../../src/server/content/serve-file";
 import {
   CHAT_MEDIA_CSP, CONTENT_SCHEME, ContentProtocol, contentUrl, FileGrants, installContentProtocol,
   type ContentLink, type CustomSchemeLike, type ProtocolLike,
 } from "../../src/main-v3/content-protocol";
 import * as pdfV3 from "../../src/main-v3/browser-pdf-v3";
 import { CONTENT_CHUNK_BYTES, type MessageOf, type StreamId } from "../../src/protocol";
-import { ContentService, Hasher, statSig, type HashResult, type LineLike } from "../../src/server/content";
+import { ContentService, statSig, type LineLike } from "../../src/server/content";
 import { ensureStream } from "../../src/server/log";
 import { openServerStore, type ServerStore } from "../../src/server/store";
 import { seeded } from "../helpers/prng";
@@ -29,11 +30,6 @@ function bytes(seed: string, size: number): Buffer {
   let x = createHash("sha256").update(seed).digest();
   for (let at = 0; at < size; at += 32) { x.copy(out, at); x = createHash("sha256").update(x).digest(); }
   return out;
-}
-function chunkHashes(data: Buffer): string {
-  const digests: Buffer[] = [];
-  for (let at = 0; at < data.length; at += MiB) digests.push(createHash("sha256").update(data.subarray(at, at + MiB)).digest());
-  return Buffer.concat(digests).toString("base64");
 }
 async function answer(response: Response) {
   const headers: Record<string, string | null> = {};
@@ -55,8 +51,8 @@ async function drain(response: Response): Promise<{ bytes: Buffer; error: unknow
     return { bytes: Buffer.concat(parts), error };
   }
 }
-const fileOf = (path: string, pin: "clone" | "copy" | "path", type: string, hashes?: string): MessageOf<"content.file"> => ({
-  t: "content.file", req: "r", id: "sha256:" + "0".repeat(64), path, type, pin, sig: statSig(path), ...(hashes ? { chunkHashes: hashes } : {}),
+const fileOf = (path: string, type: string): MessageOf<"content.file"> => ({
+  t: "content.file", req: "r", id: "sha256:" + "0".repeat(64), path, type, pin: "path", sig: statSig(path),
 });
 
 let scratch: string;
@@ -78,7 +74,7 @@ describe("byte ranges: the content path answers exactly as previewResponse (shar
     return out;
   }
 
-  it("status, headers and bytes match for clones/copies, hashed `pin: path` files and unhashed ones (GET and HEAD)", async () => {
+  it("status, headers and bytes match for a line's source file (GET and HEAD)", async () => {
     const next = seeded(13);
     const sizes = [0, 1, 2, 31, MiB - 1, MiB, MiB + 1, 3 * MiB + 12_345, 1 + Math.floor(next() * 2 * MiB)];
     let compared = 0;
@@ -87,7 +83,7 @@ describe("byte ranges: the content path answers exactly as previewResponse (shar
       const path = join(scratch, `f-${size}.mp4`);
       const data = bytes(`s${size}`, size);
       writeFileSync(path, data);
-      const files = [fileOf(path, "copy", "video/mp4"), fileOf(path, "path", "video/mp4", size ? chunkHashes(data) : undefined), fileOf(path, "path", "video/mp4")];
+      const files = [fileOf(path, "video/mp4")];
       for (const range of ranges(size, next)) {
         for (const method of ["GET", "HEAD"]) {
           const request = () => new Request("botling-chat://chat/attachment/x", { method, headers: range ? { range } : {} });
@@ -96,83 +92,61 @@ describe("byte ranges: the content path answers exactly as previewResponse (shar
           statuses.add(expected.status);
           for (const file of files) {
             const got = await answer(await serveContentFile(file, request(), { csp: CHAT_MEDIA_CSP }));
-            expect(got, `size ${size}, ${method} ${range ?? "(no range)"}, pin ${file.pin}${file.chunkHashes ? " hashed" : ""}`).toEqual(expected);
+            expect(got, `size ${size}, ${method} ${range ?? "(no range)"}`).toEqual(expected);
             compared += 1;
           }
         }
       }
     }
     expect([...statuses].sort()).toEqual([200, 206, 416]);
-    expect(compared).toBeGreaterThan(sizes.length * 60);
+    expect(compared).toBeGreaterThan(sizes.length * 20);
   }, 60_000);
 });
 
 // -------------------------------------------------------------------------------------------------
-describe("a `pin: path` file never serves other bytes", () => {
-  it("a file replaced after its pin answers 410 changed (and calls onChanged)", async () => {
+describe("only the file the server checked is served", () => {
+  it("a file replaced after the server's check answers 410 changed, never its bytes", async () => {
     const path = join(scratch, "a.mp4");
     writeFileSync(path, bytes("old", 2 * MiB));
-    const file = fileOf(path, "path", "video/mp4");
-    writeFileSync(path, bytes("new", 2 * MiB));
-    let changed = 0;
-    const response = await serveContentFile(file, new Request("x:", { headers: { range: "bytes=0-" } }), { onChanged: () => { changed += 1; } });
+    const file = fileOf(path, "video/mp4");
+    const newer = bytes("new", 2 * MiB);
+    writeFileSync(path, newer);
+    const response = await serveContentFile(file, new Request("x:", { headers: { range: "bytes=0-" } }));
     expect(response.status).toBe(410);
-    expect(response.headers.get("x-botling-content")).toBe("gone; reason=changed");
-    expect(changed).toBe(1);
+    expect(goneReason(response)).toBe("changed");
+    expect(Buffer.from(await response.arrayBuffer()).includes(newer.subarray(0, 64))).toBe(false);
   });
 
-  it("bytes rewritten in place while streaming end the response with an error at the changed chunk, hashed or not", async () => {
-    for (const hashed of [true, false]) {
-      const path = join(scratch, `b-${hashed}.mp4`);
-      const old = bytes("old", 3 * MiB);
-      writeFileSync(path, old);
-      const file = fileOf(path, "path", "video/mp4", hashed ? chunkHashes(old) : undefined);
-      let changed = 0;
-      const response = await serveContentFile(file, new Request("x:"), { onChanged: () => { changed += 1; } });
-      expect(response.status).toBe(200);
-      const reader = response.body!.getReader();
-      const first = await reader.read();
-      expect(Buffer.from(first.value!).equals(old.subarray(0, MiB))).toBe(true);
-      // Same size, same inode: only the chunk hash (or the new mtime) can tell.
-      const fd = openSync(path, "r+");
-      writeSync(fd, Buffer.alloc(16, 0x42), 0, 16, 2 * MiB + 5);
-      closeSync(fd);
-      const rest: Buffer[] = [];
-      let error: unknown = null;
-      try {
-        for (;;) { const { value, done } = await reader.read(); if (done) break; rest.push(Buffer.from(value)); }
-      } catch (caught) { error = caught; }
-      expect(error, `hashed=${hashed}`).toBeInstanceOf(ContentChangedError);
-      const sent = Buffer.concat([Buffer.from(first.value!), ...rest]);
-      expect(sent.equals(old.subarray(0, sent.length)), "every byte sent is the pinned version").toBe(true);
-      expect(sent.length).toBeLessThan(old.length);
-      expect(changed).toBe(1);
-    }
-  });
-
-  it("a wrong chunk hash fails the range that reads it, before any of its bytes", async () => {
-    const path = join(scratch, "c.pdf");
-    const data = bytes("pdf", 2 * MiB + 100);
-    writeFileSync(path, data);
-    const hashes = Buffer.from(chunkHashes(data), "base64");
-    hashes[40] ^= 0xff; // chunk 1
-    const file = fileOf(path, "path", "application/pdf", hashes.toString("base64"));
-    const ok = await drain(await serveContentFile(file, new Request("x:", { headers: { range: "bytes=10-20" } })));
-    expect(ok.error).toBeNull();
-    expect(ok.bytes.equals(data.subarray(10, 21))).toBe(true);
-    const bad = await drain(await serveContentFile(file, new Request("x:", { headers: { range: `bytes=${MiB + 3}-${MiB + 9}` } })));
-    expect(bad.error).toBeInstanceOf(ContentChangedError);
-    expect(bad.bytes.length).toBe(0);
-  });
-
-  it("a clone or copy whose signature no longer matches answers 410 deleted", async () => {
+  it("a deleted file, or a folder now at its path, answers 410 deleted", async () => {
     const path = join(scratch, "d.png");
     writeFileSync(path, bytes("p", 1000));
-    const file = fileOf(path, "copy", "image/png");
-    writeFileSync(path, bytes("q", 1001));
-    expect((await serveContentFile(file, new Request("x:"))).status).toBe(410);
+    const file = fileOf(path, "image/png");
     rmSync(path);
-    expect((await serveContentFile(file, new Request("x:"))).status).toBe(410);
+    const deleted = await serveContentFile(file, new Request("x:"));
+    expect([deleted.status, goneReason(deleted), await deleted.text()]).toEqual([410, "deleted", "File deleted."]);
+    mkdirSync(path);
+    expect(goneReason(await serveContentFile(file, new Request("x:")))).toBe("deleted");
+  });
+
+  it("a link put at the checked path is never followed (O_NOFOLLOW): 410 changed", async () => {
+    const path = join(scratch, "l.png");
+    writeFileSync(path, bytes("p", 1000));
+    const file = fileOf(path, "image/png");
+    const secret = join(scratch, "secret.png");
+    writeFileSync(secret, "secret");
+    rmSync(path);
+    symlinkSync(secret, path);
+    const response = await serveContentFile({ ...file, sig: statSig(secret) }, new Request("x:"));
+    expect(response.status).toBe(410);
+    expect(await response.text()).not.toContain("secret");
+  });
+
+  it("goneReason reads only an exact gone header", () => {
+    const with_ = (value: string) => new Response(null, { headers: { "x-botling-content": value } });
+    expect(goneReason(with_("gone; reason=deleted"))).toBe("deleted");
+    expect(goneReason(with_("gone;reason=deleted"))).toBeNull();
+    expect(goneReason(with_("gone; reason=deleted; x"))).toBeNull();
+    expect(goneReason(new Response("bytes"))).toBeNull();
   });
 });
 
@@ -205,7 +179,7 @@ describe("chat media through the server's references (ContentProtocol + ContentS
   };
   afterEach(async () => { await service?.close(); await store?.close(); asked.length = 0; });
 
-  it("a finished line's video, picture and PDF are served from their pins; other requests are left to 2.x", async () => {
+  it("a finished line's video, picture and PDF are served as they are now; other requests are left to 2.x", async () => {
     await open();
     const media = join(scratch, "media");
     mkdirSync(media);
@@ -215,9 +189,9 @@ describe("chat media through the server's references (ContentProtocol + ContentS
     const { ready } = await post({ id: "m1", text: `![v](${pathToFileURL(video).href}) ![p](${picture}) [r](${pathToFileURL(pdf).href})` });
     const protocol = new ContentProtocol({ link: () => link, grants: new FileGrants() });
 
-    // While hashing may still run (pending id) and after it (content id): the same bytes.
-    for (const phase of ["posted", "hashed"]) {
-      if (phase === "hashed") await ready;
+    // Right after the line's commit and after its content.ready: the same file.
+    for (const phase of ["posted", "announced"]) {
+      if (phase === "announced") await ready;
       const v = chatRequest(pathToFileURL(video).href, "m1", `bytes=${MiB}-${MiB + 99}`);
       const response = (await protocol.chatAttachment(v.url, v.request))!;
       expect(response.status, phase).toBe(206);
@@ -232,10 +206,29 @@ describe("chat media through the server's references (ContentProtocol + ContentS
       expect(pdfResponse.headers.get("content-type")).toBe("application/pdf");
       expect(Buffer.from(await pdfResponse.arrayBuffer()).equals(data.pdf)).toBe(true);
     }
-    // The source rewritten: the line still shows what it was posted with (an APFS clone here, a copy elsewhere).
-    writeFileSync(video, bytes("newer", 1000));
+    // The source rewritten: the line shows the new version (no copy is kept).
+    const newer = bytes("newer", 1000);
+    writeFileSync(video, newer);
     const again = chatRequest(pathToFileURL(video).href, "m1", "bytes=0-9");
-    expect(Buffer.from(await (await protocol.chatAttachment(again.url, again.request))!.arrayBuffer()).equals(data.video.subarray(0, 10))).toBe(true);
+    const rewritten = (await protocol.chatAttachment(again.url, again.request))!;
+    expect(rewritten.headers.get("content-range")).toBe(`bytes 0-9/${newer.length}`);
+    expect(Buffer.from(await rewritten.arrayBuffer()).equals(newer.subarray(0, 10))).toBe(true);
+    // The probe of a file that is there: 404 (the page keeps its own "moved or deleted" handling).
+    const probe = (ref: string, line?: string) => {
+      const href = goneProbeURL(attachmentURL(BOT, ref, line))!;
+      return protocol.chatAttachment(new URL(href), new Request(href));
+    };
+    expect((await probe(pathToFileURL(video).href, "m1"))!.status).toBe(404);
+    // Deleted: 410 deleted, "File deleted."; its probe loads a picture (the page then shows 「檔案已刪除」).
+    unlinkSync(video);
+    const deleted = chatRequest(pathToFileURL(video).href, "m1");
+    const gone = (await protocol.chatAttachment(deleted.url, deleted.request))!;
+    expect([gone.status, gone.headers.get("x-botling-content"), await gone.text()]).toEqual([410, "gone; reason=deleted", "File deleted."]);
+    const deletedProbe = (await probe(pathToFileURL(video).href, "m1"))!;
+    expect([deletedProbe.status, deletedProbe.headers.get("content-type")]).toEqual([200, "image/gif"]);
+    expect(Buffer.from(await deletedProbe.arrayBuffer()).subarray(0, 6).toString("latin1")).toBe("GIF89a");
+    // A probe for a file the line did not name is the 2.x handler's (null), like the file itself.
+    expect(await probe(pathToFileURL(join(media, "other.mp4")).href, "m1")).toBeNull();
 
     // Left to the 2.x handler (null): no line, another line, a file the line did not name, not a file URL, no server.
     for (const [ref, line] of [[pathToFileURL(video).href, undefined], [pathToFileURL(video).href, "m2"], [pathToFileURL(join(media, "other.mp4")).href, "m1"], ["pending-file-1", "m1"]] as const) {
@@ -276,72 +269,29 @@ describe("chat media through the server's references (ContentProtocol + ContentS
     expect((await protocol.handle(new Request(contentUrl(owner, id, one.entry)), "pane")).status).toBe(404);
   });
 
-  /** A line whose hash waits for `release`, and a link that delivers the first open of its pending id just after the hash moved it. */
-  async function racingLine(name: string, refusePending: boolean) {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    class SlowHasher extends Hasher {
-      override async hash(path: string): Promise<HashResult> { await gate; return super.hash(path); }
-    }
-    const hasher = new SlowHasher();
-    await open({ hasher });
-    const file = join(scratch, name);
-    writeFileSync(file, bytes(name, 100_000));
-    const { ready } = await post({ id: "m1", text: `![v](${file})` });
+  it("a file rewritten between the server's check and main's open is asked for once more, and served as it is now", async () => {
+    await open();
+    const v = join(scratch, "race.mp4");
+    writeFileSync(v, bytes("first", 50_000));
+    const { ready } = await post({ id: "m1", text: `![v](${pathToFileURL(v).href})` });
+    await ready;
+    const newer = bytes("second", 70_000);
+    let opens = 0;
     const racing: ContentLink = {
       attachedServerId: link.attachedServerId,
       content: async (message) => {
-        if (message.t === "content.open" && message.id.startsWith("pending:")) {
-          release(); await ready;
-          // A server without the pending → content id alias (an older one, another owner) refuses the old pending id.
-          if (refusePending) { asked.push(message.t); return { t: "content.gone", req: "r0", id: message.id, reason: "denied" }; }
-        }
-        return link.content(message);
+        const answer = await link.content(message);
+        // The first open's file is rewritten just after the server checked it.
+        if (message.t === "content.open" && ++opens === 1) writeFileSync(v, newer);
+        return answer;
       },
     };
-    return { file, hasher, protocol: new ContentProtocol({ link: () => racing, grants: new FileGrants() }) };
-  }
-
-  it("the hash became ready between find and open: the server still opens the pending id", async () => {
-    const { file, hasher, protocol } = await racingLine("v.mp4", false);
-    const r = chatRequest(`file://${file}`, "m1");
+    const protocol = new ContentProtocol({ link: () => racing, grants: new FileGrants() });
+    const r = chatRequest(pathToFileURL(v).href, "m1");
     const response = (await protocol.chatAttachment(r.url, r.request))!;
     expect(response.status).toBe(200);
-    expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(file))).toBe(true);
-    expect(asked).toEqual(["content.find", "content.open"]);
-    await hasher.close();
-  });
-
-  it("asks again when a server refuses the pending id the hash replaced between find and open", async () => {
-    const { file, hasher, protocol } = await racingLine("w.mp4", true);
-    const r = chatRequest(`file://${file}`, "m1");
-    const response = (await protocol.chatAttachment(r.url, r.request))!;
-    expect(response.status).toBe(200);
-    expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(file))).toBe(true);
-    expect(asked).toEqual(["content.find", "content.open", "content.find", "content.open"]);
-    await hasher.close();
-  });
-
-  it("forced `pin: path`: after the file is rewritten the old line answers gone(changed), never the new bytes", async () => {
-    await open({ pin: { force: "path" } });
-    const v = join(scratch, "big.mp4");
-    const old = bytes("old", 2 * MiB + 3);
-    writeFileSync(v, old);
-    const { ready } = await post({ id: "m1", text: `![v](${pathToFileURL(v).href})` });
-    await ready;
-    const protocol = new ContentProtocol({ link: () => link, grants: new FileGrants() });
-    const before = chatRequest(pathToFileURL(v).href, "m1", "bytes=0-");
-    expect(Buffer.from(await (await protocol.chatAttachment(before.url, before.request))!.arrayBuffer()).equals(old)).toBe(true);
-    const newer = bytes("new", 2 * MiB + 3);
-    writeFileSync(v, newer);
-    for (const range of ["bytes=0-", "bytes=0-1", undefined]) {
-      const r = chatRequest(pathToFileURL(v).href, "m1", range);
-      const response = (await protocol.chatAttachment(r.url, r.request))!;
-      expect(response.status).toBe(410);
-      expect(response.headers.get("x-botling-content")).toBe("gone; reason=changed");
-      const body = Buffer.from(await response.arrayBuffer());
-      expect(body.includes(newer.subarray(0, 64))).toBe(false);
-    }
+    expect(Buffer.from(await response.arrayBuffer()).equals(newer)).toBe(true);
+    expect(asked).toEqual(["content.find", "content.open", "content.open"]);
   });
 });
 

@@ -1,18 +1,18 @@
 // Botling 3 plugin `content.read(ref, offset, length)` and `content.fetch(storageDir, ref)` on this server
 // (single-machine: reads up to 4 MiB or fetches up to 500 MiB of a chat-referenced content item by reference from
-// this server's `ContentService`).
-import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync } from "node:fs";
-import { copyFile, lstat, rename, rm } from "node:fs/promises";
+// this server's `ContentService`). A reference names a line's source file (source.ts): both read the file as it is now.
+import { randomBytes } from "node:crypto";
+import { constants, mkdirSync } from "node:fs";
+import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { serveContentFile } from "./serve-file";
+import { goneReason, serveContentFile } from "./serve-file";
 import type { EntryRef, MessageOf } from "../../protocol";
-import { pinFile, type PinOptions } from "./pin";
 import type { ContentService } from "./service";
 
 export const PLUGIN_READ_MAX_BYTES = 4 * 1024 * 1024;
 export const PLUGIN_FETCH_MAX_BYTES = 500 * 1024 * 1024;
 const CONTENT_ID_RE = /^sha256:([0-9a-f]{64})$/;
+const COPY_CHUNK_BYTES = 1024 * 1024;
 
 type ContentFailureReason = "denied" | "changed" | "deleted" | "corrupt" | "offline" | "too-large";
 
@@ -24,9 +24,7 @@ export interface PluginContentRef {
 
 export interface PluginContentReadOptions {
   serverId: string;
-  service: Pick<ContentService, "open" | "markChanged">;
-  /** Tests: force a pin kind in `fetch` (for exercising the `copyFile` fallback when `pinFile` answers `path`). */
-  pin?: PinOptions;
+  service: Pick<ContentService, "open">;
 }
 
 function messageForFailure(reason: ContentFailureReason): string {
@@ -45,35 +43,44 @@ function messageForFailure(reason: ContentFailureReason): string {
 }
 
 function failureFromResponse(response: Response): string {
-  const header = response.headers.get("x-botling-content")?.trim() ?? "";
-  if (response.status === 502 || header === "refused; reason=chunk-hash") {
-    return messageForFailure("corrupt");
-  }
-  const gone = /^gone;s*reason=(changed|deleted|denied|offline|too-large)$/.exec(header);
-  if (gone) return messageForFailure(gone[1] as ContentFailureReason);
+  const reason = goneReason(response);
+  if (reason) return messageForFailure(reason);
   if (response.status === 404) return messageForFailure("deleted");
   return messageForFailure("offline");
 }
 
-function mapStreamError(error: unknown): Error {
-  if (error instanceof Error && error.name === "ContentChangedError") return new Error(messageForFailure("changed"));
-  return new Error(messageForFailure("deleted"));
-}
+const sameSig = (a: { size: bigint; mtimeNs: bigint; ino: bigint }, b: MessageOf<"content.file">["sig"]) =>
+  Number(a.size) === b.size && String(a.mtimeNs) === b.mtimeNs && String(a.ino) === b.ino;
 
-async function fileMatchesHash(path: string, expectedSize: number, expectedHex: string): Promise<boolean> {
+/**
+ * Copies the file the server named to `partial` (created, never replaced) through one descriptor opened without
+ * following a link, only when it is the file the server checked (same signature) and only when it still has that
+ * signature after the copy: a file rewritten while it is copied is refused, never half old and half new.
+ */
+async function copyChecked(file: MessageOf<"content.file">, partial: string): Promise<void> {
+  const changed = () => new Error(messageForFailure("changed"));
+  let source: FileHandle;
+  try { source = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { throw changed(); }
   try {
-    const st = await lstat(path);
-    if (!st.isFile() || st.size !== expectedSize) return false;
-    const digest = await new Promise<string>((resolveHash, rejectHash) => {
-      const hash = createHash("sha256");
-      const stream = createReadStream(path, { highWaterMark: 1024 * 1024 });
-      stream.on("data", (chunk) => hash.update(chunk));
-      stream.on("error", rejectHash);
-      stream.on("end", () => resolveHash(hash.digest("hex")));
-    });
-    return digest === expectedHex;
-  } catch {
-    return false;
+    const before = await source.stat({ bigint: true });
+    if (!before.isFile() || !sameSig(before, file.sig)) throw changed();
+    const out = await open(partial, "wx", 0o600);
+    try {
+      const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+      let at = 0;
+      for (;;) {
+        const { bytesRead } = await source.read(buffer, 0, buffer.length, at);
+        if (bytesRead === 0) break;
+        await out.write(buffer, 0, bytesRead);
+        at += bytesRead;
+      }
+      if (at !== file.sig.size) throw changed();
+    } finally {
+      await out.close();
+    }
+    if (!sameSig(await source.stat({ bigint: true }), file.sig)) throw changed();
+  } finally {
+    await source.close();
   }
 }
 
@@ -136,11 +143,7 @@ export class PluginContentRead {
           })();
 
     const opened = await this.openLocal(ref, "plugin-read");
-    const response = await serveContentFile(opened, request, {
-      onChanged: () => {
-        void this.options.service.markChanged(opened.id).catch(() => undefined);
-      },
-    });
+    const response = await serveContentFile(opened, request);
     if (response.status !== 200 && response.status !== 206 && response.status !== 416) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(failureFromResponse(response));
@@ -153,15 +156,17 @@ export class PluginContentRead {
 
     try {
       return new Uint8Array(await response.arrayBuffer());
-    } catch (error) {
-      throw mapStreamError(error);
+    } catch {
+      throw new Error(messageForFailure("deleted"));
     }
   }
 
+  /**
+   * The file as it is now, copied to `<storageDir>/content/<id>` (replaced at each call: a reference names a file that
+   * may be rewritten, so an earlier copy is never taken for it).
+   */
   async fetch(storageDir: string, ref: PluginContentRef): Promise<string> {
-    const idMatch = CONTENT_ID_RE.exec(ref.id);
-    if (!idMatch) throw new Error(messageForFailure("denied"));
-    const expectedHex = idMatch[1]!;
+    if (!CONTENT_ID_RE.test(ref.id)) throw new Error(messageForFailure("denied"));
     if (ref.owner !== this.options.serverId) {
       throw new Error(messageForFailure("offline"));
     }
@@ -171,57 +176,20 @@ export class PluginContentRead {
     if (dirname(dest) !== contentDir) throw new Error(messageForFailure("denied"));
 
     const opened = await this.openLocal(ref, "plugin-fetch");
-    const size = opened.sig.size;
-    if (size > PLUGIN_FETCH_MAX_BYTES) {
+    if (opened.sig.size > PLUGIN_FETCH_MAX_BYTES) {
       throw new Error("That file is larger than 500 MB; read it in parts with content.read.");
     }
 
     return this.withDestLock(dest, async () => {
-      if (await fileMatchesHash(dest, size, expectedHex)) return dest;
       mkdirSync(contentDir, { recursive: true });
-
-      const failLocal = (error: unknown): never => {
-        if (opened.pin === "path") {
-          void this.options.service.markChanged(opened.id).catch(() => undefined);
-          throw new Error(messageForFailure("changed"));
-        }
-        if (error instanceof Error && error.message === messageForFailure("deleted")) throw error;
-        throw new Error(messageForFailure("deleted"));
-      };
-
-      let pinned;
+      const partial = `${dest}.${randomBytes(8).toString("hex")}.partial`;
       try {
-        pinned = await pinFile(opened.path, contentDir, this.options.pin);
-      } catch (error) {
-        return failLocal(error);
-      }
-
-      if (pinned.pin === "clone" || pinned.pin === "copy") {
-        try {
-          if (!(await fileMatchesHash(pinned.file, size, expectedHex))) {
-            await rm(pinned.file, { force: true }).catch(() => undefined);
-            return failLocal(new Error("hash mismatch"));
-          }
-          await rename(pinned.file, dest);
-          return dest;
-        } catch (error) {
-          await rm(pinned.file, { force: true }).catch(() => undefined);
-          throw error;
-        }
-      }
-
-      const partial = `${dest}.partial`;
-      try {
-        await copyFile(opened.path, partial);
-        if (!(await fileMatchesHash(partial, size, expectedHex))) {
-          await rm(partial, { force: true }).catch(() => undefined);
-          return failLocal(new Error("hash mismatch"));
-        }
+        await copyChecked(opened, partial);
         await rename(partial, dest);
         return dest;
       } catch (error) {
         await rm(partial, { force: true }).catch(() => undefined);
-        return failLocal(error);
+        throw error;
       }
     });
   }

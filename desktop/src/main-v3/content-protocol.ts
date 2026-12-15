@@ -3,9 +3,10 @@
 //
 // - Chat media: the renderer keeps its 2.x URLs, `botling-chat://chat/attachment/<bot>/<file URL>/<name>?line=<id>`.
 //   Main asks the server which reference that line holds for the file (`content.find`), opens it with the entry as
-//   proof (`content.open` → `content.file` | `content.gone`) and streams the pinned version with the 2.x range code
+//   proof (`content.open` → `content.file` | `content.gone`) and streams the file as it is now with the 2.x range code
 //   (server/content/serve-file.ts). A line's file that the server did not index (no `line`, a step's picture, a file waiting in
-//   the input box, an older line) is left to the 2.x handler (null here).
+//   the input box, an older line) is left to the 2.x handler (null here). A probe (`?gone-probe=1`, attachment-url.ts) is
+//   answered with a 1×1 GIF when the file is deleted, 404 otherwise: the chat page's only way to learn why media failed.
 // - `botling-content://c/<owner>/<id>/<variant>?e=<stream>.<seq>`: the §9A.4 URL of a reference (for the pdf.js viewer
 //   and later front ends).
 // - `botling-content://file/<token>/<name>`: a PDF the user handed to the browser pane (dropped, or a chat link they
@@ -19,18 +20,19 @@
 //   shortcut, CS-19: a rewrite that keeps the size is not seen). A response the reader drops (or a request it aborts)
 //   cancels that preview's reads on the primary (`satellites.content.cancel`), freeing their slots.
 //
-// A reference serves the bytes of its hash or nothing (§9A.3): the stat signature from the server is re-checked when the
-// file opens, and for a `pin: path` file every 1 MiB chunk streamed is checked against its chunk hash (or, before the
-// hash is ready, the signature after each read). A mismatch ends the response with an error, never with other bytes.
+// A reference serves its source as it is now (§9A.3 as of 2026-12-15: no copy is kept): the server checks the file at
+// every open and answers its stat signature; main opens the path without following a link and serves it only when the
+// opened file has that signature. A file rewritten between the two is asked for once more; a deleted one answers
+// `gone{deleted}` (the chat shows "File deleted").
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
-import { attachmentLine, attachmentTarget } from "../contract/attachment-url";
+import { attachmentLine, attachmentTarget, deletedProbeResponse, GONE_PROBE, isGoneProbe } from "../contract/attachment-url";
 import type { Command } from "../contract";
 import { PEER_READ_MAX_BYTES, PeerFolderId, PeerReadResult, PeerRelativePath } from "../contract/peer";
 import { PREVIEW_TYPES } from "../contract/preview-policy";
 import { SatelliteKey } from "../contract/satellites";
 import type { MessageOf, StreamId } from "../protocol";
-import { goneResponse, previewResponse, rangedResponse, serveContentFile } from "../server/content/serve-file";
+import { goneReason, goneResponse, previewResponse, rangedResponse, serveContentFile } from "../server/content/serve-file";
 
 export const CONTENT_SCHEME = "botling-content";
 /** Electron scheme privileges of `botling-content:` (`stream` lets `<video>` seek through a custom protocol). */
@@ -152,10 +154,17 @@ export class ContentProtocol {
   }
 
   /**
-   * A chat-origin attachment request (`/attachment/<bot>/<ref>/<name>?line=<id>`): the line's pinned version, or a
-   * gone answer. Null when the server holds no reference for it (the 2.x handler answers then).
+   * A chat-origin attachment request (`/attachment/<bot>/<ref>/<name>?line=<id>`): the line's file as it is now, or a
+   * gone answer. Null when the server holds no reference for it (the 2.x handler answers then). A probe
+   * (`isGoneProbe`) gets the GIF when the answer is `gone{deleted}`, else 404.
    */
   async chatAttachment(url: URL, request: Request): Promise<Response | null> {
+    if (isGoneProbe(url.searchParams)) {
+      const answer = await this.chatAttachment(withoutProbe(url), new Request(withoutProbe(url).href, { method: "HEAD" }));
+      if (!answer) return null;
+      await answer.body?.cancel().catch(() => undefined);
+      return goneReason(answer) === "deleted" ? deletedProbeResponse() : new Response("Not found", { status: 404 });
+    }
     const target = attachmentTarget(url.pathname);
     const line = attachmentLine(url.searchParams);
     if (!target || !line || !/^file:/i.test(target.ref)) return null;
@@ -173,7 +182,6 @@ export class ContentProtocol {
   }
 
   private async serveFound(link: ContentLink, ref: NonNullable<MessageOf<"content.found">["ref"]>, request: Request, again: { botId: string; line: string; url: string } | null, variant = "original"): Promise<Response> {
-    if (ref.state === "changed") return goneResponse("changed");
     if (ref.state === "gone") return goneResponse("deleted");
     if (ref.owner !== link.attachedServerId()) return goneResponse("offline");
     let opened: ContentAnswer;
@@ -182,10 +190,20 @@ export class ContentProtocol {
     } catch {
       return goneResponse("offline");
     }
-    if (opened.t === "content.file") return serveContentFile(opened, request, { csp: CHAT_MEDIA_CSP });
+    if (opened.t === "content.file") {
+      const served = await serveContentFile(opened, request, { csp: CHAT_MEDIA_CSP });
+      if (goneReason(served) !== "changed") return served;
+      // Rewritten or replaced between the server's check and this open: the server checks it once more.
+      try {
+        const reopened = await this.ask(link, { t: "content.open", owner: ref.owner, id: ref.id, variant, entry: ref.entry });
+        if (reopened.t === "content.file") return serveContentFile(reopened, request, { csp: CHAT_MEDIA_CSP });
+        if (reopened.t === "content.gone") return goneResponse(reopened.reason);
+      } catch { /* answered below */ }
+      return served;
+    }
     if (opened.t !== "content.gone") return goneResponse("deleted");
-    // The hash became ready between find and open and the server refused the old pending id (botlingd resolves it
-    // through content_aliases; a server without them does not): the line's rows moved to the content id. Ask once more.
+    // A server before 2026-12-15 refused an old pending id whose hash became ready between find and open (botlingd
+    // resolves it through content_aliases; a server without them does not): the line's rows moved. Ask once more.
     if (again && ref.id.startsWith("pending:") && (opened.reason === "denied" || opened.reason === "deleted")) {
       try {
         const found = await this.ask(link, { t: "content.find", ...again });
@@ -299,6 +317,13 @@ export class ContentProtocol {
     if (!streamed) cancelled = true; // nothing more is read (HEAD, an empty file, 416)
     return response;
   }
+}
+
+/** `url` without the probe flag (the request the probe stands for). */
+function withoutProbe(url: URL): URL {
+  const plain = new URL(url.href);
+  plain.searchParams.delete(GONE_PROBE);
+  return plain;
 }
 
 // ---------------------------------------------------------------------------------------------

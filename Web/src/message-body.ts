@@ -16,6 +16,7 @@ import { answerAction, answerImages, choicesData, choicesDrawGroups, commandCard
 import { groupSummary, questionGroupElement } from "./question-group";
 import type { ComponentAnswer } from "./components";
 import { mediaHTML, mediaSrc, renderMarkdown } from "./markdown";
+import { replaceFailedMedia } from "./media-gone";
 import { avatar, extensions, messageMenu, quickIcon } from "./messages";
 import { liveElement, stepsElement } from "./steps";
 import type { ChatState, ComponentInfo, DisplayView, FileView, MessageView, StepView } from "./types";
@@ -512,9 +513,12 @@ export function attachmentStrip(files: FileView[]): HTMLElement {
       strip.insertAdjacentHTML("beforeend", `<a class="file-chip" href="#" data-url="${escapeHTML(file.url)}" data-label="${escapeHTML(file.name)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>${escapeHTML(file.name)}</a>`);
     }
   }
-  // A picture or video that will not load (its original moved or deleted since): the missing chip.
+  // A picture or video that will not load: 「檔案已刪除」 when its file was deleted (media-gone.ts), else the missing chip.
   for (const media of strip.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img.thumb, video")) {
-    media.addEventListener("error", () => media.replaceWith(missingAttachment(media.getAttribute("alt") || media.getAttribute("aria-label") || "")), { once: true });
+    media.addEventListener("error", () => {
+      const name = media.getAttribute("alt") || media.getAttribute("aria-label") || "";
+      replaceFailedMedia(media, name, () => missingAttachment(name));
+    }, { once: true });
   }
   return strip;
 }

@@ -44,7 +44,7 @@ describe("Cards, Records and Questions with collaborator hosts", () => {
     const state = { shuttingDown: false };
     const host: RecordsHost = {
       get shuttingDown() { return state.shuttingDown; },
-      delivery: { lineMediaStore: "/unused" }, questions: { refuseIfClosed() {} },
+      questions: { refuseIfClosed() {} },
       emit: vi.fn(), updated: vi.fn(), deliverTo: vi.fn(() => ({ id: "turn", messageId: "reply" })),
     };
     const records = new BotRecords(host, context());

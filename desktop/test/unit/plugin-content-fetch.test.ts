@@ -1,7 +1,7 @@
 // M5-08b: Plugin API `content.fetch(ref)` across Web/host/src/api.ts, Core/Plugins, and
 // server/content/plugin-read.ts (reusing PluginContentRead, CoreOptions.content, and M5-08a errors, D74/Q-C7).
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,6 @@ import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-clie
 import { testSealer } from "../../src/core/plugins/secrets";
 import { Core, type CoreOptions } from "../../src/core/server";
 import { ContentService, type LineLike } from "../../src/server/content";
-import type { PinOptions } from "../../src/server/content/pin";
 import { PluginContentRead } from "../../src/server/content/plugin-read";
 import { ensureStream } from "../../src/server/log";
 import { openServerStore, type ServerStore } from "../../src/server/store";
@@ -86,8 +85,6 @@ interface Harness {
 
 async function createHarness(options: {
   contentMode?: "full" | "none" | "read-only";
-  forcePin?: "path" | "copy" | "clone";
-  pinFetch?: PinOptions;
 } = {}): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), "plugin-content-fetch-"));
   const dataA = join(root, "server-a");
@@ -101,10 +98,9 @@ async function createHarness(options: {
     store: storeA,
     dataDir: dataA,
     serverId: SERVER_A,
-    ...(options.forcePin ? { pin: { force: options.forcePin } } : {}),
   });
   let fakeLocalSize: number | null = null;
-  const serviceProxy: Pick<ContentService, "open" | "markChanged"> = {
+  const serviceProxy: Pick<ContentService, "open"> = {
     open: async (msg, opts) => {
       const opened = await serviceA.open(msg, opts);
       if (fakeLocalSize !== null && opened.t === "content.file") {
@@ -112,13 +108,11 @@ async function createHarness(options: {
       }
       return opened;
     },
-    markChanged: (id) => serviceA.markChanged(id),
   };
 
   const realRead = new PluginContentRead({
     serverId: SERVER_A,
     service: serviceProxy,
-    ...(options.pinFetch ? { pin: options.pinFetch } : {}),
   });
 
   writePlugin(coreDir, "fetcher");
@@ -229,31 +223,32 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
     expectSameBytes(readFileSync(fetched), data);
   });
 
-  it("1b. local copyFile fallback when pinFile answers path, plus path-pin mutation and wrong-entry checks", async () => {
-    const h = await createHarness({ forcePin: "path", pinFetch: { force: "path" } });
+  it("1b. the source rewritten: the next fetch copies the new bytes; a deleted one and a wrong entry are refused", async () => {
+    const h = await createHarness();
     cleanups.push(h.cleanup);
-    const data = makeBytes("local-fetch-path-fallback", 8192);
     const file = join(h.root, "big.mp4");
-    writeFileSync(file, data);
+    writeFileSync(file, makeBytes("v1", 8192));
     const { id, entry } = await postLine(h.serviceA, STREAM_LOCAL, BOT_LOCAL, "l-path", file);
     const ref = { owner: SERVER_A, id, entry };
+    const { readFileSync } = await import("node:fs");
+    expectSameBytes(readFileSync(await h.api.content.fetch(ref)), makeBytes("v1", 8192));
 
+    const v2 = makeBytes("v2", 100);
+    writeFileSync(file, v2);
     const fetched = await h.api.content.fetch(ref);
     expect(fetched).toBe(resolve(h.storageDir, "content", id));
-    const { readFileSync } = await import("node:fs");
-    expectSameBytes(readFileSync(fetched), data);
+    expectSameBytes(readFileSync(fetched), v2);
 
-    // Wrong entry still fails
     await expect(
       h.api.content.fetch({ owner: SERVER_A, id, entry: { stream: entry.stream, seq: entry.seq + 99 } }),
     ).rejects.toThrow("That content is not referenced there.");
-
-    // Mutated path-pinned source fails even if cached
-    truncateSync(file, 100);
+    unlinkSync(file);
     await expect(h.api.content.fetch(ref)).rejects.toThrow("That file changed or is no longer there.");
+    // No partial copy is left behind.
+    expect(readdirSync(resolve(h.storageDir, "content"))).toEqual([id]);
   });
 
-  it("2. a second call -> the same path, no second copy (mtime kept), and reference check still runs", async () => {
+  it("2. a second call -> the same path, copied again as the file is now (a tampered copy is replaced), reference check still runs", async () => {
     const h = await createHarness();
     cleanups.push(h.cleanup);
     const data = makeBytes("local-fetch-reuse", 16 * 1024);
@@ -263,20 +258,12 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
     const ref = { owner: SERVER_A, id, entry };
 
     const first = await h.api.content.fetch(ref);
-    const mtimeBefore = statSync(first, { bigint: true }).mtimeNs;
-
+    writeFileSync(first, makeBytes("tampered", 1024));
     const second = await h.api.content.fetch(ref);
     expect(second).toBe(first);
-    expect(statSync(second, { bigint: true }).mtimeNs).toBe(mtimeBefore);
-
-    // Tampered file at destination is detected and replaced cleanly
-    writeFileSync(first, makeBytes("tampered", 1024));
-    const repaired = await h.api.content.fetch(ref);
-    expect(repaired).toBe(first);
     const { readFileSync } = await import("node:fs");
-    expectSameBytes(readFileSync(repaired), data);
+    expectSameBytes(readFileSync(second), data);
 
-    // Reference check still runs even when cached file is present
     await expect(
       h.api.content.fetch({ owner: SERVER_A, id, entry: { stream: entry.stream, seq: entry.seq + 42 } }),
     ).rejects.toThrow("That content is not referenced there.");

@@ -23,10 +23,9 @@ function decode(text: string): string | null {
 }
 
 /**
- * `line`: the chat line that shows the picture. The origin then serves the picture as it was when that
- * line was posted (the core keeps a copy per line, chat-media.ts), and each line's picture has a URL of
- * its own: a file rewritten at the same path never shows as the copy the page already loaded for an
- * earlier line (the page reuses a loaded picture by its URL, whatever the response's Cache-Control).
+ * `line`: the chat line that shows the picture (the server finds the line's reference by it). Each line's
+ * picture has a URL of its own. Since 2026-12-15 no copy is kept: every line shows the file as it is now
+ * (a page that already loaded a line's picture shows it until it loads it again).
  */
 export function attachmentURL(botId: string, ref: string, line?: string): string {
   const url = `${ORIGIN}/attachment/${encodeURIComponent(botId)}/${encode(ref)}`;
@@ -34,6 +33,32 @@ export function attachmentURL(botId: string, ref: string, line?: string): string
   const name = ref.startsWith("file:") ? ref.split(/[?#]/)[0]!.split("/").pop() : "";
   const query = line ? `?line=${encodeURIComponent(line)}` : "";
   return (name && /^[^/\\]{1,400}$/.test(name) ? `${url}/${name}` : url) + query;
+}
+
+/**
+ * The chat page cannot read a response (its policy has `connect-src 'none'`) and a picture or video that fails to load
+ * says nothing of why. After one fails, the page loads its URL again with this flag as a picture: main answers the
+ * probe with a 1×1 GIF only when the file is deleted (a `gone; reason=deleted` answer, or a 2.x line's file that no
+ * longer exists), and 404 for anything else (offline, not part of the message, another error). The probe goes through
+ * the same handler and checks as the picture itself, so it tells the page nothing it could not load.
+ */
+export const GONE_PROBE = "gone-probe";
+
+/** The probe URL of a chat-origin attachment URL; null for any other URL. */
+export function goneProbeURL(url: string): string | null {
+  if (!url.startsWith(`${ORIGIN}/attachment/`) || url.includes("#")) return null;
+  return `${url}${url.includes("?") ? "&" : "?"}${GONE_PROBE}=1`;
+}
+
+/** Whether a chat-origin request is a probe (`goneProbeURL`). */
+export function isGoneProbe(search: URLSearchParams): boolean {
+  return search.get(GONE_PROBE) === "1";
+}
+
+/** The answer to a probe whose file is deleted: a transparent 1×1 GIF. */
+export function deletedProbeResponse(): Response {
+  const gif = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (char) => char.charCodeAt(0));
+  return new Response(gif, { status: 200, headers: { "Content-Type": "image/gif", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
 /** The line a chat-origin attachment URL's picture belongs to (`attachmentURL`'s `line`), if it names a valid one. */

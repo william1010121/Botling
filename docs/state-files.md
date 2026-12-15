@@ -92,7 +92,7 @@ Columns: **#** · **File** (dir) · **Owner module** · **Writer** (file:line) �
 | 40 | `import.json` | `core/store/workspace.ts:23` (`Layout.importRecord`) | importer | `importer.ts:67` (is an import needed?) | marker only | none |
 | 41 | `folders.json`, `approved-commands.json`, `plugins.json`, `component-editor.json`, spending/limits (copies) | `importer.ts:222-319` | importer writes the same files as rows 11, 19, 20, 22, 8-10 | the owners above | when `StateFile` replaces those readers, the importer's `write(...)` calls keep working (same format) | with the owner's batch |
 
-## 4. Own temp + rename sites (the C20g family, 21 files)
+## 4. Own temp + rename sites (the C20g family, 19 files)
 
 Only files whose rename publishes a **JSON state file** are state files (rows 37, 38 above and the lock holders). The rest rename
 **non-state artifacts**; they are listed so C20g does not touch the wrong ones.
@@ -105,8 +105,8 @@ Only files whose rename publishes a **JSON state file** are state files (rows 37
 | `core/store/data-dir-lock.ts:223` | the data-folder lock file (holder JSON) | lock, not state |
 | `server/session/paths.ts:78` | `botlingd.token` (0600) | secret file, not JSON state |
 | `server/restore.ts:90`, `server/store/backup.ts:71,181` | `server.db` copies | database files |
-| `server/content/{pin,plugin-bundle,plugin-read}.ts` | content/bundle staging | cache |
-| `core/{bot-note,note-assets,chat-media,shot-command}.ts` | note, asset, media, screenshot files | user content |
+| `server/content/{plugin-bundle,plugin-read}.ts` | content/bundle staging | cache |
+| `core/{bot-note,note-assets,shot-command}.ts` | note, asset, screenshot files | user content |
 | `core/plugins/{snapshot,app-command}.ts` | plugin snapshot folder, a link | plugin files |
 | `core/{agy-runtime-install,agy-quota-api,skills-service}.ts`, `core/agent/agy-acp.ts:76`, `core/maintainer.ts:483-527` | runtime install, token copy (`acp_token.json`), skills folder, plugin swap | engine/plugin files |
 
