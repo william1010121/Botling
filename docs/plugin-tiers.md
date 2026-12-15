@@ -11,7 +11,7 @@ Actively maintained, refined, and evolved alongside the Botling core.
 ### Core interactive plugins (6)
 | Plugin | Scope |
 |---|---|
-| `botling.tickets` | Project research tickets, typed review replies, worker progress, and offline HTML reports. |
+| `botling.tickets` | Project research tickets (one ticket, one report: questions with one-line answers citing report sections, sub-tickets), worker progress, and offline HTML reports. |
 | `botling.note` | Per-bot structured Note tab (`.bot/note.md`, `note.db`, cells/branches/routes, `note` skill). |
 | `botling.board` | Pinned component chips above composer, floating pins, and card pin/refresh toolbar. |
 | `botling.cards` | Built-in chat card templates (`網頁預覽卡片` web preview card). |

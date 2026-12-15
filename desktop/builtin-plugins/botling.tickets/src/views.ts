@@ -1,11 +1,12 @@
-// The ticket list, question tree, open-work board and the progress, follow-up and worker menus.
+// The ticket list, question tree, open-work board and the progress and worker menus.
 import type { TicketWorkerCapacity } from "../../../plugin-sdk/research-tickets";
 import type { Ticket } from "./store";
-import { STATES } from "./model";
+import { STATES, type State } from "./model";
 import { button, divider, el, heading, ident, stateLabel, svgIcon, updated } from "./dom";
-import { waitingReply } from "./reply";
+import { questionDelivery, questionsOf, stepsOf } from "./qa";
 
-export type TicketRow = Ticket & { queued?: boolean };
+/** A ticket as the page holds it: its state is derived (model.ts `ticketState`), `queued` comes from the worker queue. */
+export type TicketRow = Ticket & { state: State; queued?: boolean };
 export type Open = (id: string) => void;
 
 export function ticketRow(ticket: TicketRow, open: Open, lane = false) {
@@ -13,9 +14,7 @@ export function ticketRow(ticket: TicketRow, open: Open, lane = false) {
   const line = el("span", "subline");
   line.append(ident(ticket));
   if (!lane || ticket.queued) line.append(stateLabel(ticket.state, ticket.queued));
-  const progress = ticket.steps.at(-1);
-  const note = progress ? progress.step + " " + progress.note
-    : ticket.delivery === "failed" ? "尚未送達" : ticket.delivery === "uncertain" ? "傳送結果未確認" : "";
+  const note = rowNote(ticket);
   if (note) line.append(el("span", "clip progress-note", note));
   else if (lane) line.append(el("span", "clip", ticket.topic));
   node.title = ticket.text + (note ? "\n" + note : "");
@@ -101,32 +100,41 @@ export function board(tickets: TicketRow[], open: Open, showSolved: boolean) {
   return group;
 }
 
-export function delivery(ticket: Ticket) {
-  switch (ticket.delivery) {
-    case "sending": return "等待主 bot 接收";
-    case "uncertain": return "傳送結果未確認，請查閱主 bot 的會話";
-    case "pending":
-    case "failed": return "主 bot 尚未收到工單";
-    case "sent": return "";
+/** The list row's one line: where the open question is, or how many were answered. */
+export function rowNote(ticket: TicketRow) {
+  const questions = questionsOf(ticket), open = questions.find(question => !question.answer);
+  if (!open) return questions.length + " 題 · 都答了";
+  const problem = open.delivery === "uncertain" ? "傳送結果未確認" : open.delivery === "sent" || open.delivery === "sending" ? "" : "尚未送達";
+  const last = stepsOf(ticket, open.n).at(-1);
+  return "Q" + open.n + " " + (problem || (last ? "研究中 · " + last.step + " " + last.note
+    : ticket.queued ? "排隊中" : open.delivery === "sending" ? "傳送中" : ticket.assigned ? "已指派" : "等待主 bot"));
+}
+
+/** What the open question (or the ticket) is waiting for, when no step says it. */
+export function progressText(ticket: TicketRow, n?: number) {
+  const questions = questionsOf(ticket);
+  const open = n === undefined ? questions.find(question => !question.answer) : questions[n - 1];
+  if (open && !open.answer) {
+    const steps = stepsOf(ticket, open.n);
+    return questionDelivery(open) || steps.at(-1)?.note || (ticket.queued ? "已分派，等待 worker 空出名額"
+      : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派");
   }
+  return ticket.state === "已解" ? "工單已解決" : open ? "Q" + open.n + " 已答" : "每一題都答了";
 }
 
-export function progressText(ticket: TicketRow) {
-  return delivery(ticket) || (waitingReply(ticket) ? "等待主 bot 處理你的回覆" : "") || ticket.steps.at(-1)?.note || (ticket.queued ? "已分派，等待 worker 空出名額"
-    : ticket.judgement ? (ticket.state === "已解" ? "已套用審視回覆" : "等待主 bot 處理審視回覆")
-    : ticket.state === "已解" ? "工單已解決" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派");
-}
-
-export function historyItems(ticket: TicketRow) {
+/** The steps menu: one question's steps (`n`), or every step of the ticket (the report's 工作紀錄). */
+export function historyItems(ticket: TicketRow, n?: number) {
   const state = el("div", "step");
   state.append(stateLabel(ticket.state), updated(ticket, "更新於 "));
-  const items: HTMLElement[] = [heading("進度 · " + ticket.id), state];
+  const items: HTMLElement[] = [heading((n === undefined ? "工作紀錄 · " : "Q" + n + " 進度 · ") + ticket.id), state];
   if (ticket.assigned) items.push(el("div", "step", "主 bot 指派 " + ticket.assigned.worker + (ticket.queued ? " · 排隊中" : "")));
   items.push(divider());
-  if (!ticket.steps.length || delivery(ticket)) items.push(el("p", "caption", progressText(ticket)));
-  for (const step of ticket.steps) {
+  const steps = n === undefined ? ticket.steps : stepsOf(ticket, n);
+  if (!steps.length) items.push(el("p", "caption", progressText(ticket, n)));
+  const many = n === undefined && ticket.questions.length > 0;
+  for (const step of steps) {
     const item = el("div", "step");
-    item.append(el("span", "id", step.step), el("span", "", step.note));
+    item.append(el("span", "id", (many ? "Q" + (step.q ?? 1) + " " : "") + step.step), el("span", "", step.note));
     items.push(item);
   }
   if (ticket.assigned) {
@@ -135,16 +143,6 @@ export function historyItems(ticket: TicketRow) {
     items.push(divider(), task);
   }
   return items;
-}
-
-export function followUps(parent: Ticket, children: TicketRow[], open: Open) {
-  return [heading("接續 " + parent.id), ...children.map(child => {
-    const line = el("span", "line");
-    line.append(ident(child), child.judgement ? "你 · 審視回覆" : "你 · 子工單", stateLabel(child.state, child.queued), updated(child));
-    const row = button("", () => open(child.id), "child");
-    row.append(line, el("span", "words", child.text));
-    return row;
-  })];
 }
 
 export function capacityItems(capacity: TicketWorkerCapacity, tickets: TicketRow[], open: Open) {

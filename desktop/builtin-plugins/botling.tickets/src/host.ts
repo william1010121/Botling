@@ -1,18 +1,55 @@
 import type { ResearchTicketsApi } from "../../../plugin-sdk/research-tickets";
 import { join } from "node:path";
 import { z } from "zod";
+import { sectionLabel } from "./model";
 import {
-  claimDelivery, createReply, createTicket, finishDelivery, listTickets, readReport, replySchema, setTopic, submissionSchema,
-  topicName, type Ticket,
+  askQuestion, askSchema, claimDelivery, createTicket, finishDelivery, listTickets, readReport, reopenTicket, setTopic,
+  solveTicket, submissionSchema, topicName, type Ticket,
 } from "./store";
 
 const Bot = z.object({ botId: z.string().min(1).max(64) });
 const Detail = Bot.extend({ id: z.string() });
 const Submit = Bot.extend({ submission: submissionSchema });
-const Answer = Bot.extend({ reply: replySchema });
+const Ask = Bot.extend({ question: askSchema });
 const Retry = Detail.extend({ requestId: z.uuid().optional() });
-/** Unsent tickets and replies one list call reconciles; the rest wait for the next poll. */
+/** Unsent tickets and questions one list call reconciles; the rest wait for the next poll. */
 const RECONCILE = 10;
+
+/** One clean line of a ticket's text for the wake (the full text follows it as the user's own words). */
+const line = (text: string, limit = 80) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > limit ? flat.slice(0, limit) + "…" : flat;
+};
+
+/** Where a sub-ticket was opened from, said for the coordinator: the parent's question or report section, with its words. */
+export function originText(ticket: Ticket, parent: Ticket | undefined) {
+  if (!ticket.parentId) return "";
+  const origin = ticket.origin;
+  if (origin && "q" in origin) {
+    const text = origin.q === 1 ? parent?.text : parent?.questions[origin.q - 2]?.text;
+    return `從 ${ticket.parentId} Q${origin.q}${text ? `「${line(text)}」` : ""}分出`;
+  }
+  if (origin && "section" in origin) {
+    const title = parent?.sections.find(section => section.id === origin.section)?.title;
+    return `從 ${ticket.parentId} 報告 ${sectionLabel(origin.section)}${title ? `「${line(title)}」` : ""}（id ${origin.section}）分出`;
+  }
+  return `接續 ${ticket.parentId}`;
+}
+
+/** The wake's first lines for question `n` of `ticket` (1: the ticket's own text). */
+export function wakeContext(ticket: Ticket, n: number, parent: Ticket | undefined, guide: string, cli: string, folder: string) {
+  const where = originText(ticket, parent);
+  const head = n === 1
+    ? `〔研究工單 ${ticket.id} Q1${where ? `，${where}` : ""}〕使用者開了這張工單，原文在下方。`
+      + (where ? `它是 ${ticket.parentId} 的子工單，有自己的一份報告；報告可以引用 ${ticket.parentId} 的那一題或那一段。` : "")
+    : `〔研究工單 ${ticket.id} Q${n}〕使用者在 ${ticket.id} 再問一題，原文在下方；答案寫回 ${ticket.id}，`
+      + `報告就是 ${ticket.id} 的那一份：answer ${ticket.id} --q ${n} "一兩句" --cite <段落 id>。`;
+  return [
+    head,
+    `先讀工單指南 ${JSON.stringify(guide)}。CLI：${JSON.stringify(cli)}。專案：${JSON.stringify(folder)}。`,
+    "工單全文與報告留在分頁。Chat 通知依工單指南處理。",
+  ].join("\n");
+}
 
 export function activate(api: ResearchTicketsApi) {
   // The project coordinator is the owner. Sub bots can share the same folder, but aren't returned by bots.list.
@@ -25,31 +62,21 @@ export function activate(api: ResearchTicketsApi) {
     return folder;
   }
 
-  /** Sends a ticket, or its reply `requestId`, to the coordinator once; a repeat call polls the same receipt. */
+  /** Sends a ticket's question `requestId` (default: its first) to the coordinator once; a repeat call polls the same receipt. */
   async function deliver(botId: string, folder: string, id: string, retry = false, queued?: Ticket, requestId?: string) {
-    const queuedTarget = requestId === undefined ? queued : queued?.reviews?.find(row => row.requestId === requestId);
-    const { ticket, claimed } = queuedTarget?.deliveryVersion
-      ? { ticket: queued!, claimed: true } : await claimDelivery(folder, id, retry, requestId);
+    const target = (ticket: Ticket) => requestId === undefined || requestId === ticket.requestId
+      ? ticket : ticket.questions.find(row => row.requestId === requestId);
+    const { ticket, claimed } = queued && target(queued)?.deliveryVersion
+      ? { ticket: queued, claimed: true } : await claimDelivery(folder, id, retry, requestId);
     if (!claimed) return ticket;
+    const question = target(ticket)!;
+    const number = question === ticket ? 1 : ticket.questions.indexOf(question as Ticket["questions"][number]) + 2;
+    const parent = ticket.parentId ? listTickets(folder).find(row => row.id === ticket.parentId) : undefined;
     const guide = join(api.plugin.dir, "skills", "research-tickets", "SKILL.md");
     const cli = join(api.plugin.dir, "bin", "ticket.mjs");
-    const reviews = ticket.reviews ?? [];
-    const number = reviews.findIndex(row => row.requestId === requestId) + 1;
-    const review = reviews[number - 1];
-    const target = review ? `回覆 ${ticket.id} #${number}`
-      : ticket.judgement ? `審視 ${ticket.parentId}，留言記在 ${ticket.id}`
-      : `新工單 ${ticket.id}${ticket.parentId ? `，接續 ${ticket.parentId}` : ""}`;
-    const tabContext = [
-      review ? `〔研究工單 ${target}〕使用者在 ${ticket.id} 的頁面送出下方原文（問題或判斷），答案寫回 ${ticket.id}。`
-        // The exact command, so the answer lands on this reply even when an earlier one is still open.
-        + `這則回覆的每個 review 指令都帶 --reply ${number}：review ${ticket.id} received|working|done --reply ${number}。`
-        : `〔研究工單 ${target}〕使用者在研究工單分頁送出下方原文。`,
-      `先讀工單指南 ${JSON.stringify(guide)}。CLI：${JSON.stringify(cli)}。專案：${JSON.stringify(folder)}。`,
-      "工單全文與報告留在分頁。Chat 通知依工單指南處理。",
-    ].join("\n");
-    const text = review ? review.text : ticket.text, request = review ? review.requestId : ticket.requestId;
+    const context = wakeContext(ticket, number, parent, guide, cli, folder);
     // The core owns deduplication. Polling the same submission recovers an interrupted request.
-    const result = await api.tickets.deliver(botId, text, tabContext, request, retry);
+    const result = await api.tickets.deliver(botId, question.text, context, question.requestId, retry);
     return result === "sending" ? ticket : finishDelivery(folder, id, result, requestId);
   }
 
@@ -65,7 +92,7 @@ export function activate(api: ResearchTicketsApi) {
       const unsent = (delivery: Ticket["delivery"]) => delivery === "pending" || delivery === "sending";
       const due = rows.flatMap(row => [
         ...(unsent(row.delivery) ? [{ id: row.id, requestId: undefined }] : []),
-        ...(row.reviews ?? []).filter(review => unsent(review.delivery)).map(review => ({ id: row.id, requestId: review.requestId })),
+        ...row.questions.filter(question => unsent(question.delivery)).map(question => ({ id: row.id, requestId: question.requestId })),
       ]).slice(0, RECONCILE);
       for (const { id, requestId } of due) {
         const row = rows.find(ticket => ticket.id === id)!;
@@ -91,12 +118,20 @@ export function activate(api: ResearchTicketsApi) {
       try { return await deliver(botId, folder, ticket.id); }
       catch { return listTickets(folder).find(row => row.id === ticket.id) ?? ticket; }
     }),
-    api.ui.expose("reply", async input => {
-      const { botId, reply } = Answer.parse(input);
+    api.ui.expose("ask", async input => {
+      const { botId, question } = Ask.parse(input);
       const folder = await project(botId);
-      const ticket = await createReply(folder, reply);
-      try { return await deliver(botId, folder, ticket.id, false, undefined, reply.requestId); }
+      const ticket = await askQuestion(folder, question);
+      try { return await deliver(botId, folder, ticket.id, false, undefined, question.requestId); }
       catch { return listTickets(folder).find(row => row.id === ticket.id) ?? ticket; }
+    }),
+    api.ui.expose("solve", async input => {
+      const { botId, id } = Detail.parse(input);
+      return solveTicket(await project(botId), id);
+    }),
+    api.ui.expose("reopen", async input => {
+      const { botId, id } = Detail.parse(input);
+      return reopenTicket(await project(botId), id);
     }),
     api.ui.expose("retry", async input => {
       const { botId, id, requestId } = Retry.parse(input);
