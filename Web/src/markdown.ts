@@ -12,6 +12,7 @@ const taskPrefix = /^\[([ xX])\] /;
  */
 export function createMarkdown(): MarkdownIt {
   const md = new MarkdownIt({ html: false, linkify: false, breaks: true, typographer: false });
+  cjkFriendlyEmphasis(md);
 
   // Results and pictures are local files, so file: is allowed; script and data URLs are not
   // (except data: images).
@@ -116,6 +117,39 @@ export function createMarkdown(): MarkdownIt {
   };
 
   return md;
+}
+
+/** A CJK character, CJK punctuation or a full-width form (East Asian text puts no spaces between words). */
+const cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\u30FC\uFF00-\uFFEF]/u;
+
+/**
+ * `**說明：**可以空著`: CommonMark does not close the `**` after the full-width `：`, because a run preceded by
+ * punctuation must be followed by whitespace or punctuation to close, and Chinese has no spaces. As CJK-friendly
+ * renderers do (markdown-cjk-friendly's rule 2c), a run next to punctuation also flanks when the character on its
+ * other side is CJK. A run with no CJK character beside it scans exactly as markdown-it's own `scanDelims`.
+ */
+function cjkFriendlyEmphasis(md: MarkdownIt): void {
+  const { isWhiteSpace, isMdAsciiPunct, isPunctChar } = md.utils;
+  const punct = (ch: string) => isMdAsciiPunct(ch.codePointAt(0) ?? 0) || isPunctChar(ch);
+  md.inline.State = class extends md.inline.State {
+    override scanDelims(start: number, canSplitWord: boolean) {
+      const result = super.scanDelims(start, canSplitWord);
+      const end = start + result.length;
+      // Line start and end count as whitespace, as in markdown-it.
+      const last = start > 0 ? [...this.src.slice(Math.max(0, start - 2), start)].pop()! : " ";
+      const next = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)!) : " ";
+      if (!cjkChar.test(last) && !cjkChar.test(next)) return result;
+      const lastWhite = isWhiteSpace(last.codePointAt(0)!);
+      const nextWhite = isWhiteSpace(next.codePointAt(0)!);
+      const lastPunct = punct(last);
+      const nextPunct = punct(next);
+      const left = !nextWhite && (!nextPunct || lastWhite || lastPunct || cjkChar.test(last));
+      const right = !lastWhite && (!lastPunct || nextWhite || nextPunct || cjkChar.test(next));
+      result.can_open = left && (canSplitWord || !right || lastPunct);
+      result.can_close = right && (canSplitWord || !left || nextPunct);
+      return result;
+    }
+  };
 }
 
 export let md: MarkdownIt = createMarkdown();

@@ -10,6 +10,8 @@
 //   (`engine.userLine`, which leaves a line it has alone): the intent put it there, but the core's rows commit in the
 //   next transaction, so a crash in between would leave the log with a line the core's chat (chat.json, the history)
 //   never gets once the turn is interrupted.
+// - a turn the engine began in this process before recovery ran (`begunHere`: a restart continuation the core starts
+//   while it is made) is alive, not a leftover: its row and checkpoint stay, and its own `turn.finished` ends it.
 // The entry and the row's state commit together, so a second recovery finds nothing to do.
 import type { StreamId } from "../../protocol";
 import { listCheckpoints } from "../live";
@@ -43,7 +45,10 @@ function restoreUserLine(tx: Db, row: EffectRow, engine: Pick<TurnEngine, "userL
   }
 }
 
-export function recoverEffects(scope: TxScope, tx: Db, now: number, log?: (line: string) => void, engine?: Pick<TurnEngine, "userLine">): RecoveryReport {
+export function recoverEffects(
+  scope: TxScope, tx: Db, now: number, log?: (line: string) => void, engine?: Pick<TurnEngine, "userLine">,
+  begunHere: (botId: string, turnId: string) => boolean = () => false,
+): RecoveryReport {
   const report: RecoveryReport = { interrupted: [], requeued: 0 };
   if (engine?.userLine) for (const row of [...effectsIn(tx, "queued"), ...effectsIn(tx, "started")]) restoreUserLine(tx, row, engine, log);
   for (const row of effectsIn(tx, "started")) {
@@ -56,6 +61,7 @@ export function recoverEffects(scope: TxScope, tx: Db, now: number, log?: (line:
       continue;
     }
     const turnId = row.turnId!;
+    if (begunHere(row.botId, turnId)) continue;
     const text = clearLive(tx, row.botId, turnId) ?? "";
     const replyId = (row.payload as TurnPayload).replyId;
     ensureBot(tx, row.botId);
@@ -64,6 +70,7 @@ export function recoverEffects(scope: TxScope, tx: Db, now: number, log?: (line:
     report.interrupted.push(`${row.botId}/${turnId}`);
   }
   for (const checkpoint of listCheckpoints(tx)) {
+    if (begunHere(checkpoint.botId, checkpoint.turnId)) continue;
     const row = findTurnEffect(tx, checkpoint.botId, checkpoint.turnId);
     clearLive(tx, checkpoint.botId, checkpoint.turnId);
     if (row) continue; // its row ended (or was just interrupted above): only the stale checkpoint goes
