@@ -248,11 +248,10 @@ export const SettingsView = z.strictObject({
   /** The experimental SSH satellites (docs/remote-server-ssh.md, design P): present and true only when turned on; off by default. */
   experimentalSatellites: z.boolean().optional(),
   /**
-   * The Gemini app connection (core/outside-mcp): a loopback MCP endpoint for html_preview / html_render, off by default.
+   * The Gemini app connection (core/outside-mcp): a loopback MCP endpoint for html_preview / html_render, always started.
    * Filled by the core's settings answer (absent where only settings.json is read).
    */
   htmlMcp: z.strictObject({
-    enabled: z.boolean(),
     listening: z.boolean(),
     /** The absolute command pasted into the Gemini app's Local MCP "Command" field. */
     command: z.string().max(4096),
@@ -306,7 +305,6 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("developerMode"), value: z.boolean() }),
   z.strictObject({ key: z.literal("developerProject"), value: BotId.nullable() }),
   z.strictObject({ key: z.literal("experimentalSatellites"), value: z.boolean() }),
-  z.strictObject({ key: z.literal("htmlMcp"), value: z.boolean() }),
   /** An absolute folder (null: the default, ~/.local/share/botling/html-out). */
   z.strictObject({ key: z.literal("htmlMcpOutputDir"), value: z.string().max(4096).nullable() }),
   z.strictObject({ key: z.literal("railCollapsed"), value: z.boolean() }),
