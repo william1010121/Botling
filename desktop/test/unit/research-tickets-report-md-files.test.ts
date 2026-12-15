@@ -61,6 +61,20 @@ it("reads report.md, when it is there, in place of report.html, with a hash for 
   expect(next.cards[0]!.hash).not.toBe((read as { cards: { hash: string | null }[] }).cards[0]!.hash);
 });
 
+it("places no card for a card line whose name is not a card name, and keeps reportPath to the two report files", async () => {
+  const { folder, id, dir, write } = await project("report-md-names");
+  write("report.md", "## 一 {#s1}\n\n<render file=\"cards/a b.html\"/>\n\n<render file=\"cards/../x.html\"/>\n");
+  await expect(attachReport(folder, id)).resolves.toMatchObject({ added: ["s1"] });
+  expect(readReport(folder, id)).toEqual({ format: "md", md: expect.any(String), cards: [] });
+  const file = join(dir, "ticket.json");
+  const saved = JSON.parse(readFileSync(file, "utf8")) as { ticket: { reportPath: string } };
+  expect(saved.ticket.reportPath).toBe(`.bot/tickets/${id}/report.md`);
+  for (const path of ["../x", `.bot/tickets/${id}/notes.md`, `.bot/tickets/T-99/report.md`]) {
+    writeFileSync(file, JSON.stringify({ ...saved, ticket: { ...saved.ticket, reportPath: path } }));
+    expect(() => readReport(folder, id)).toThrow();
+  }
+});
+
 it("reads nothing before the report is attached", async () => {
   const { folder, id, write } = await project("report-md-unattached");
   write("report.md", REPORT);
@@ -135,16 +149,24 @@ it("refuses report.md past 128 KiB, a card past 128 KiB, and the report with its
   expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "big", hash: expect.any(String) }] });
   // The largest legal card fits one plugin reply: base64 of 128 KiB, well under the 256 KiB frame.
   expect(readReportCard(folder, id, "big")!.length).toBeLessThan(180 * KiB);
+  // A card past its limit is refused when attached; the tab draws it as missing and the rest of the report as it is.
   write("cards/big.html", "x".repeat(128 * KiB + 1));
-  expect(() => readReport(folder, id)).toThrow(/size limit/);
+  write("cards/ok.html", card("ok"));
+  write("report.md", "<render file=\"cards/big.html\"/>\n<render file=\"cards/ok.html\"/>\n");
+  expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "big", hash: null }, { name: "ok", hash: expect.any(String) }] });
   expect(() => readReportCard(folder, id, "big")).toThrow(/size limit/);
+  await expect(attachReport(folder, id)).rejects.toThrow(/size limit/);
   const names = ["a", "b", "c", "d"];
   for (const name of names) write(`cards/${name}.html`, "x".repeat(128 * KiB - 100));
   write("report.md", names.map(name => `<render file="cards/${name}.html"/>`).join("\n") + "\n");
   expect(readReport(folder, id)).toMatchObject({ cards: names.map(name => ({ name })) });
   write("cards/e.html", "x".repeat(1000));
-  write("report.md", [...names, "e"].map(name => `<render file="cards/${name}.html"/>`).join("\n") + "\n");
-  expect(() => readReport(folder, id)).toThrow("report.md and its cards exceed 512 KiB.");
+  write("cards/f.html", "x");
+  write("report.md", [...names, "e", "f"].map(name => `<render file="cards/${name}.html"/>`).join("\n") + "\n");
+  // The tab leaves out the card that would take the report past 512 KiB, and still draws one that fits after it.
+  expect(readReport(folder, id)).toMatchObject({
+    cards: [...names.map(name => ({ name, hash: expect.any(String) })), { name: "e", hash: null }, { name: "f", hash: expect.any(String) }],
+  });
   await expect(attachReport(folder, id)).rejects.toThrow("report.md and its cards exceed 512 KiB.");
   write("report.md", Array.from({ length: 61 }, (_, n) => `<render file="cards/n${n}.html"/>`).join("\n"));
   expect(() => readReport(folder, id)).toThrow("report.md places 61 cards; at most 60.");
@@ -160,16 +182,19 @@ it("refuses a card or a cards folder that is a symlink, or a folder swapped whil
   unlinkSync(join(dir, "cards", "a.html"));
   symlinkSync(join(outside, "secret.html"), join(dir, "cards", "a.html"));
   expect(() => readReportCard(folder, id, "a")).toThrow();
-  expect(() => readReport(folder, id)).toThrow();
+  expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "a", hash: null }] });
+  await expect(attachReport(folder, id)).rejects.toThrow();
   renameSync(join(dir, "cards"), join(outside, "old-cards"));
   mkdirSync(join(outside, "cards"));
   writeFileSync(join(outside, "cards", "a.html"), card("outside"));
   symlinkSync(join(outside, "cards"), join(dir, "cards"));
   expect(() => readReportCard(folder, id, "a")).toThrow(/real cards directory/);
+  expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "a", hash: null }] });
   // A card file under a folder of its name, or a FIFO, is not read (and does not block).
   unlinkSync(join(dir, "cards"));
   mkdirSync(join(dir, "cards", "a.html"), { recursive: true });
   expect(() => readReportCard(folder, id, "a")).toThrow(/not a regular file/);
+  expect(readReport(folder, id)).toMatchObject({ cards: [{ name: "a", hash: null }] });
   fs.rmdirSync(join(dir, "cards", "a.html"));
   execFileSync("mkfifo", [join(dir, "cards", "a.html")]);
   expect(() => readReportCard(folder, id, "a")).toThrow(/not a regular file/);

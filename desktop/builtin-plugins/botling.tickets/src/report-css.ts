@@ -109,17 +109,21 @@ export function frameTokens(tokens: string) {
       : `${prelude}{${body}}`).join("");
 }
 
-const DOCUMENT_ROOT = /(^|[\s>+~,(])(:root|html|body)(?![\w-])/gi;
+const DOCUMENT_ROOT = /(^|[\s>+~,(])(:root|:host-context|:host|html|body)(?![\w-])/gi;
 
 /**
- * A card's CSS inside its shadow root, where its document is a `.card-html` box holding a `.card-body` box: `:root` and
- * `html` select the first, `body` the second. `@import` is dropped (the frame loads nothing); keyframes, font faces and
- * other at-rules are kept as written.
+ * A card's CSS inside its shadow root, where its document is a `.card-html` box holding a `.card-body` box: `:root`,
+ * `html` and `:host` select the first, `body` the second (`:host(…)` and `:host-context(…)` become invalid selectors,
+ * so their rules drop). `@import` is dropped (the frame loads nothing); keyframes, font faces and other at-rules are kept
+ * as written. Every `<` is written as the CSS escape `\3c `: the text goes back into a `<style>` of the frame's HTML,
+ * where `</style>` (an SVG style's `&lt;` turns into one when read) would end the card's style and its shadow root.
  */
-export function scopeCardCss(css: string): string {
+export const scopeCardCss = (css: string) => scopeBlocks(css).replace(/</g, "\\3c ");
+
+function scopeBlocks(css: string): string {
   return cssBlocks(stripComments(css)).map(({ prelude, body }) => {
     if (body === null) return /^@import\b/i.test(prelude) ? "" : prelude + ";";
-    if (GROUPING.test(prelude)) return `${prelude}{${scopeCardCss(body)}}`;
+    if (GROUPING.test(prelude)) return `${prelude}{${scopeBlocks(body)}}`;
     if (prelude.startsWith("@")) return `${prelude}{${body}}`;
     const scoped = prelude.replace(DOCUMENT_ROOT, (_whole, before: string, name: string) =>
       before + (name.toLowerCase() === "body" ? ".card-body" : ".card-html"));

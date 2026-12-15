@@ -109,6 +109,8 @@ function missingNote(doc: Document, path: string, note = doc.createElement("p"))
 function cardRoot(doc: Document, html: string) {
   const card = new DOMParser().parseFromString(html, "text/html");
   cleanDocument(card);
+  // Its text would be written out as read, and read back it runs to the end of the frame's document.
+  for (const plain of card.querySelectorAll("plaintext")) plain.remove();
   const styles = [...card.querySelectorAll("style")].map(style => {
     style.remove();
     return scopeCardCss(style.textContent ?? "");
@@ -143,8 +145,13 @@ export function reportMdDocument(text: string, cards: ReadonlyMap<string, string
   for (const slot of doc.querySelectorAll<HTMLElement>(".report-card")) {
     const name = slot.dataset.card ?? "";
     const html = CARD_NAME.test(name) ? cards.get(name) : null;
-    if (html) slot.append(cardRoot(doc, html));
-    else slot.replaceWith(missingNote(doc, `cards/${name}.html`));
+    // The shadow host is a box inside the slot, whose `contain: paint` holds whatever the card's CSS does to its host.
+    if (html) {
+      const root = doc.createElement("div");
+      root.className = "report-card-root";
+      root.append(cardRoot(doc, html));
+      slot.append(root);
+    } else slot.replaceWith(missingNote(doc, `cards/${name}.html`));
   }
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
@@ -175,17 +182,16 @@ export async function loadReport(call: (method: string, input: object) => Promis
   if (typeof reply === "string") return { key: "html\0" + reply, source: reply, srcdoc: () => undefined };
   if (!isReportMd(reply)) throw new Error("Unknown report.");
   const text = fromBase64(reply.md);
-  const cards = new Map<string, string | null>();
-  for (const { name, hash } of reply.cards) {
-    if (!CARD_NAME.test(name)) continue;
+  // The host names valid cards only (store.ts `reportCards`), and its `reportCard` checks the name again.
+  const cards = new Map<string, string | null>(await Promise.all(reply.cards.map(async ({ name, hash }) => {
     const key = id + "/" + name, kept = cache.get(key);
-    if (hash === null) { cards.set(name, null); cache.delete(key); continue; }
-    if (kept?.hash === hash) { cards.set(name, kept.html); continue; }
+    if (hash === null) { cache.delete(key); return [name, null] as const; }
+    if (kept?.hash === hash) return [name, kept.html] as const;
     const body = await call("reportCard", { id, name });
     const html = typeof body === "string" ? fromBase64(body) : null;
-    cards.set(name, html);
     if (html !== null) cache.set(key, { hash, html });
-  }
+    return [name, html] as const;
+  })));
   const source = renderReportMd(text);
   return {
     key: "md\0" + JSON.stringify([text, reply.cards, [...cards.values()].map(html => html !== null)]),

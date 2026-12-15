@@ -29,7 +29,7 @@ beforeAll(async () => {
 
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
 /** Each card's shadow content (DOMParser keeps a declarative shadow root as its <template>). */
-const shadows = (doc: Document) => [...doc.querySelectorAll<HTMLTemplateElement>(".report-card > template")].map(template => {
+const shadows = (doc: Document) => [...doc.querySelectorAll<HTMLTemplateElement>(".report-card > .report-card-root > template")].map(template => {
   expect(template.getAttribute("shadowrootmode")).toBe("open");
   return template.content;
 });
@@ -83,13 +83,50 @@ it("keeps a card's CSS inside its <style> element", () => {
   expect(content!.querySelector("script")).toBeNull();
 });
 
+it("keeps a card's style and markup inside its shadow root when its text would end them", () => {
+  // An SVG style reads `&lt;` as `<`: written back as it is, `</style></template></div>` would close the card early.
+  const breakout = card(`<svg><style>&lt;/style&gt;&lt;/template&gt;&lt;/div&gt;&lt;/div&gt;&lt;style&gt;h2::after{content:none!important}&lt;/style&gt;`
+    + `&lt;a id=evil href="https://example.invalid/"&gt;click&lt;/a&gt;{}</style></svg><p>card</p>`);
+  // A plaintext element's text runs to the end of whatever document it is written into.
+  const plain = card("<p>前</p><plaintext></template></div></div><style>h2{display:none}</style>");
+  const text = "## 一 {#s1}\n\n<render file=\"cards/x.html\"/>\n\n<render file=\"cards/y.html\"/>\n\n## 二 {#s2}\n\n之後\n";
+  const doc = parse(frame.reportMdDocument(text, new Map([["x", breakout], ["y", plain]]), [{ id: "s1", text: "Q1 新增", latest: true }]));
+  const main = doc.querySelector("main")!;
+  expect(main.querySelectorAll("style, a, plaintext")).toHaveLength(0);
+  expect(doc.querySelectorAll("#evil")).toHaveLength(0);
+  expect(doc.getElementById("s2")?.textContent).toContain("之後");
+  const [first, second] = shadows(doc);
+  expect(first!.querySelectorAll("style")).toHaveLength(1);
+  expect(first!.querySelector("style")!.textContent).toContain("\\3c /style>");
+  expect(first!.querySelector("style")!.textContent).not.toContain("<");
+  expect(first!.querySelector(".card-body p")?.textContent).toBe("card");
+  expect(second!.querySelector(".card-body p")?.textContent).toBe("前");
+  expect(second!.querySelector("plaintext")).toBeNull();
+});
+
+it("keeps a card's :host rules off the report: its host sits in a box that holds it", () => {
+  const html = frame.reportMdDocument("<render file=\"cards/a.html\"/>\n",
+    new Map([["a", card("<p>x</p>", "<style>:host{position:fixed;inset:0} :host(.x) p{c:1} :host-context(body) p{c:2}</style>")]]));
+  const doc = parse(html);
+  const style = shadows(doc)[0]!.querySelector("style")!.textContent!;
+  expect(style).not.toContain(":host");
+  expect(style).toContain(".card-html{position:fixed;inset:0}");
+  expect(style).toContain(".card-html(.x) p{c:1}");
+  expect(style).toContain(".card-html(.card-body) p{c:2}");
+  const root = doc.querySelector(".report-card-root")!;
+  expect(root.parentElement?.className).toBe("report-card");
+  expect(root.children).toHaveLength(1);
+  expect(root.firstElementChild?.localName).toBe("template");
+  expect(frame.reportMdCss()).toContain(".report-card{display:block;margin:10px 0 14px;min-width:0;contain:paint}");
+});
+
 it("draws the chat's Markdown with sections, cards where their lines are, and notes for cards it cannot show", () => {
   const text = [
     "前言 **說明：**可以空著", "", "## 先講答案 {#s1}", "", "第一段。", "", "<render file=\"cards/s1-a.html\"/>", "",
     "### 細看 {#s1a}", "", "內層。", "", "## 沒有 id 的標題", "", "之後。", "",
     "```", "## 程式碼 {#code}", "<render file=\"cards/s1-a.html\"/>", "```", "",
     "- ## 清單裡 {#list}", "", "<render file=\"../escape.html\"/>", "", "<render file=\"cards/gone.html\"/>", "",
-    "[外部](https://example.invalid/)", "",
+    "[外部](https://example.invalid/)", "", "![圖](https://example.invalid/i.png)", "",
   ].join("\n");
   const doc = parse(frame.reportMdDocument(text, new Map([["s1-a", card("<p class='inside'>卡片</p>")]])));
   const main = doc.querySelector("main.markdown")!;
@@ -99,7 +136,7 @@ it("draws the chat's Markdown with sections, cards where their lines are, and no
   expect(s1.localName).toBe("section");
   expect(s1.firstElementChild?.outerHTML).toBe("<h2>先講答案</h2>");
   expect(doc.getElementById("s1a")?.parentElement).toBe(s1);
-  expect(s1.querySelector(":scope > .report-card > template")).not.toBeNull();
+  expect(s1.querySelector(":scope > .report-card > .report-card-root > template")).not.toBeNull();
   expect(shadows(doc)[0]!.querySelector(".inside")?.textContent).toBe("卡片");
   // A heading of the same level without an id ends the section.
   expect(s1.textContent).not.toContain("之後");
@@ -110,6 +147,9 @@ it("draws the chat's Markdown with sections, cards where their lines are, and no
     "../escape.html：無法載入這個視覺內容", "cards/gone.html：無法載入這個視覺內容",
   ]);
   expect(doc.querySelector("a.chip")?.hasAttribute("href")).toBe(false);
+  // The page itself is cleaned as a card is: a Markdown image loads nothing from outside.
+  expect(main.querySelector("img.media")?.getAttribute("alt")).toBe("圖");
+  expect(main.querySelector('[src*="example.invalid"], [href*="example.invalid"]')).toBeNull();
   expect(sectionTitles(frame.renderReportMd(text))).toEqual(new Map([["s1", "先講答案"], ["s1a", "細看"]]));
 });
 
@@ -152,6 +192,9 @@ it("scopes a card's document selectors to its box and leaves other rules as writ
   expect(scoped).toContain("htmlx{c:4}");
   expect(scoped).toContain("a[title=\"}\"]{c:5}");
   expect(scoped).not.toContain("c:6");
+  expect(scopeCardCss(":host{a:1}.x :host{b:2}@media (x){:host{c:3}}")).toBe(".card-html{a:1}\n.x .card-html{b:2}\n@media (x){.card-html{c:3}}");
+  expect(scopeCardCss("a::after{content:\"</style>\"}@media (x){b::after{content:\"<\"}}"))
+    .toBe("a::after{content:\"\\3c /style>\"}\n@media (x){b::after{content:\"\\3c \"}}");
   expect(cssBlocks("a{b:c}x;d{e:f}")).toEqual([{ prelude: "a", body: "b:c" }, { prelude: "x", body: null }, { prelude: "d", body: "e:f" }]);
   expect(pickRules(["body{a:1}.markdown p{b:2}.markdown-x{c:3}@media (x){.chip:hover{d:4}#y{e:5}}.chip, #z{f:6}"], [".markdown", ".chip"]))
     .toBe(".markdown p{b:2}@media (x){.chip:hover{d:4}}");

@@ -704,8 +704,12 @@ function readCardFile(root: string, id: string, name: string) {
   });
 }
 
-/** The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. */
-function readMdReport(root: string, id: string) {
+/**
+ * The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. `strict`
+ * (attaching) refuses a card file it cannot read; the tab (`strict` false) draws one as missing, and one that would take
+ * the report past its total.
+ */
+function readMdReport(root: string, id: string, strict = true) {
   const text = readReportFile(root, id, reportMdName, REPORT_MD_LIMIT);
   if (text === null) return null;
   const names = reportCards(text);
@@ -713,9 +717,17 @@ function readMdReport(root: string, id: string) {
   const cards = new Map<string, string | null>();
   let total = Buffer.byteLength(text);
   for (const name of names) {
-    const card = readCardFile(root, id, name);
+    let card: string | null;
+    try {
+      card = readCardFile(root, id, name);
+      if (card !== null && total + Buffer.byteLength(card) > REPORT_TOTAL_LIMIT) {
+        throw new Error(`report.md and its cards exceed ${REPORT_TOTAL_LIMIT / 1024} KiB.`);
+      }
+    } catch (error) {
+      if (strict) throw error;
+      card = null;
+    }
     total += card === null ? 0 : Buffer.byteLength(card);
-    if (total > REPORT_TOTAL_LIMIT) throw new Error(`report.md and its cards exceed ${REPORT_TOTAL_LIMIT / 1024} KiB.`);
     cards.set(name, card);
   }
   return { text, cards };
@@ -743,7 +755,7 @@ export function readReport(folder: string, id: string): string | ReportMd | null
   const root = projectRoot(folder);
   const ticket = ticketOf(root, id);
   if (ticket.reportPath === null) return null;
-  const md = readMdReport(root, ticket.id);
+  const md = readMdReport(root, ticket.id, false);
   if (md) {
     return { format: "md", md: base64(md.text), cards: [...md.cards].map(([name, card]) => ({ name, hash: card === null ? null : cardHash(card) })) };
   }
