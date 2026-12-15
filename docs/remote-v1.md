@@ -218,6 +218,34 @@ Node ≥ 22.13 for `node:sqlite`), writes them as absolute paths, and refuses un
 `<server data>/remote-v1/host.json`. Output goes to `~/Library/Logs/Botling/remote-agent.log` (0600, folder 0700).
 After a rebuild, `launchctl kickstart -k gui/$UID/com.botling.remote-agent` restarts the agent on the new file.
 
+### Deploy the relay
+
+The v1 relay replaces the old image at `relay.driseam.com` (the old notes in `docs/mobile-relay.md` are outdated).
+`relay/Dockerfile` is a generic container (Node 24 slim, no npm packages, user `node`, port 8787) that copies in build
+output, so build first:
+
+```sh
+cd desktop && npm run build                                   # out/relay/main.cjs and out/web-remote/
+docker build -f ../relay/Dockerfile -t botling-relay out      # context = desktop/out
+docker run -e RELAY_ROOMS=<room id>[,<room id>] -e RELAY_TRUST_PROXY=<proxy ip> -p 127.0.0.1:8787:8787 botling-relay
+```
+
+It runs `node out/relay/main.cjs` with `RELAY_HOST=0.0.0.0`, `RELAY_STATIC=out/web-remote`; rooms and the proxy come
+from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy`). `GET /healthz` answers `{"ok":true}`.
+
+- **TLS proxy in front.** The container speaks plain HTTP/WebSocket; only the proxy is reachable from outside (publish
+  the port to loopback or a private network, never to the internet). The proxy forwards `/` and `/ws` (WebSocket
+  upgrade), keeps the `Host` header (the page's WebSocket is accepted only from the relay's own origin, or list it in
+  `RELAY_ORIGINS`), appends the client address to `X-Forwarded-For`, and its IP goes in `RELAY_TRUST_PROXY`.
+- **WebSocket idle timeout ≥ 70 s** on the proxy (and any load balancer in between); the relay pings after 25 s quiet
+  and drops a connection silent for 70 s, so a shorter proxy timeout cuts working connections.
+- **Logs must not record frame contents.** Frames carry tokens, the room key and all chat text in clear (see the
+  threat model). The relay itself logs only its start line and errors; keep the proxy at access-log level (no request
+  or WebSocket body logging, no buffering of frames).
+- **Add a room:** on the host, `node out/remote/agent.cjs room --server-data <botlingd data>` prints its room id; add it
+  to `RELAY_ROOMS` (comma-separated, no spaces needed) and restart the container. Removing an id and restarting shuts
+  that host out.
+
 ## Tests
 
 | file | covers |
