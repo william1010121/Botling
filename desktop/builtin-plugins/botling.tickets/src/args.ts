@@ -55,8 +55,9 @@ oldest open one; the tab shows it as that question's progress. The coordinator a
   asks the user once to allow reading on that host). While the ticket is shown and the
   question is open, the app reads the file's last ${KB(LIVE_TAIL_BYTES)} about every 5 s and draws
   the progress it finds (steps x/y, a percent, a tqdm bar, JSON fields, line charts of
-  numbers the log repeats). A ticket has one --watch: naming another replaces it;
-  --watch off clears it.
+  numbers the log repeats). Each --watch adds a source that stays on the panel and is
+  read until cleared: repeat --watch for runs side by side, and for the next run in turn
+  give --watch off --watch NEW so the finished one stops being read.
   Each reading sees only that tail, so earlier lines of a long log are out of reach. To
   show a run's whole history, have the run also write a small JSON file with all its
   numbers so far and watch that file.
