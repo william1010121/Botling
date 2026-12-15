@@ -1,7 +1,7 @@
 // How the app reads progress from a source's tail (contract/live-source.ts): pure functions, no I/O.
 // Tried on the newest line first, and on each line in this order: a JSON object, a tqdm bar, steps `x/y`, a percent.
 // A whole file that is one JSON object is read as JSON. Nothing recognized: the last two lines.
-import { LIVE_TAIL_BYTES, type LiveProgress } from "../../contract/live-source";
+import type { LiveProgress } from "../../contract/live-source";
 
 /** Lines looked at, newest first. */
 const SCAN_LINES = 200;
@@ -19,23 +19,28 @@ export function cleanLine(text: string, max = LINE_MAX): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/** The most a tail may take in a watch's answer, JSON-escaped UTF-8 (LIVE_VIEW_TAILS): twice the bytes read. */
-export const TAIL_JSON_BYTES = 2 * LIVE_TAIL_BYTES;
-const jsonBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).length;
-
 /**
- * A source's tail as a card gets it (LiveReading.tail): escapes and control characters out; tab, line feed and carriage
- * return (tqdm redraws with \r) kept. Text that escapes to more than TAIL_JSON_BYTES (bytes that were not UTF-8 become
- * U+FFFD, three bytes each) loses its oldest lines until it fits.
+ * A read's lines as LiveReading.tail carries them, oldest first: escapes and control characters out (tab kept), split at
+ * \r\n, \r (tqdm redraws with it) or \n, without the empty line after the last break.
  */
-export function cleanTail(text: string): string {
-  let tail = text.replace(ANSI, "").replace(CONTROLS, "");
-  while (tail && jsonBytes(tail) > TAIL_JSON_BYTES) {
-    const cut = tail.slice(Math.ceil(tail.length / 8));
-    const line = cut.search(/\r\n|\r|\n/);
-    tail = line < 0 ? cut : cut.slice(line + 1);
+export function tailLines(text: string): string[] {
+  const lines = text.replace(ANSI, "").split(/\r\n|\r|\n/).map((line) => line.replace(CONTROLS, ""));
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+const encoder = new TextEncoder();
+
+/** The newest of `lines` whose JSON array takes at most `bytes` (UTF-8, escapes, quotes and commas counted). */
+export function fitLines(lines: readonly string[], bytes: number): string[] {
+  let used = 2, start = lines.length;
+  while (start > 0) {
+    const cost = encoder.encode(JSON.stringify(lines[start - 1])).length + (start < lines.length ? 1 : 0);
+    if (used + cost > bytes) break;
+    used += cost;
+    start--;
   }
-  return tail;
+  return lines.slice(start);
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;

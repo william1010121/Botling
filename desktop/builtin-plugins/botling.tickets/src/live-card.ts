@@ -8,8 +8,9 @@
 // any of the worker's markup. The app's frame guard refuses a frame navigating itself (main.ts `panelReportNavigation`).
 //
 // What the card gets (CardData, by postMessage; the injected `botling.onData(fn)` calls `fn` with it, now and on each
-// post): the source, its status, the last ≤ CARD_LINES lines of its tail, the last JSON value in it, the app's own parsed
-// progress, when it was read, and the app's theme (also set on its <html> as `data-theme` and the app's CSS variables).
+// post): the source, its status, the last ≤ CARD_LINES lines of its tail (LiveReading.tail), the last JSON value in all of
+// the tail, the app's own parsed progress, when it was read, and the app's theme (also set on its <html> as `data-theme`
+// and the app's CSS variables).
 // It answers its height (auto height, as a chat html_render card) and any uncaught error: an error, or a card file that is
 // gone or too large, makes the view draw the default live area instead.
 import type { LiveProgress, LiveReading } from "../../../plugin-sdk/live-source";
@@ -68,12 +69,11 @@ const parse = (text: string): { ok: true; value: unknown } | { ok: false } => {
 };
 
 /** The tail as JSON: the whole of it when it is one value (a metrics file), else its last line that is one (JSON lines). */
-export function lastJson(tail: string): unknown {
-  const whole = tail.trim();
+export function lastJson(rows: readonly string[]): unknown {
+  const whole = rows.join("\n").trim();
   if (!whole) return null;
   const all = parse(whole);
   if (all.ok) return all.value;
-  const rows = whole.split(/\r\n|\r|\n/);
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = rows[i]!.trim();
     if (!/^[[{]/.test(line)) continue;
@@ -85,9 +85,8 @@ export function lastJson(tail: string): unknown {
 
 /** What the card gets for `reading` (null: the ticket has no --watch, or no reading yet). */
 export function cardData(reading: LiveReading | null, theme: CardTheme): CardData {
-  const tail = typeof reading?.tail === "string" ? reading.tail : null;
-  const lines = tail === null ? [...(reading?.progress?.lines ?? [])]
-    : tail.split(/\r\n|\r|\n/).filter((line, index, all) => line !== "" || index < all.length - 1).slice(-CARD_LINES);
+  const tail = Array.isArray(reading?.tail) ? reading.tail : null;
+  const lines = tail === null ? [...(reading?.progress?.lines ?? [])] : tail.slice(-CARD_LINES);
   return {
     type: "botling.live", version: 1,
     source: reading?.source ?? null, status: reading?.status ?? "none", error: reading?.error ?? null, readAt: reading?.readAt ?? null,
@@ -101,7 +100,9 @@ const fns=[];let last=null;
 const up=m=>parent.postMessage(m,"*");
 const fail=e=>up({type:"botling.card-error",message:String((e&&e.message)||e).slice(0,300)});
 const run=(f,d)=>{try{f(d)}catch(e){fail(e)}};
-const paint=t=>{if(!t||typeof t!=="object")return;const r=document.documentElement;r.dataset.theme=t.mode==="light"?"light":"dark";r.style.colorScheme=r.dataset.theme;for(const k of Object.keys(t.vars||{}))if(/^--[a-z-]+$/.test(k))r.style.setProperty(k,String(t.vars[k]));};
+const paint=t=>{if(!t||typeof t!=="object")return;const r=document.documentElement;
+r.dataset.theme=t.mode==="light"?"light":"dark";r.style.colorScheme=r.dataset.theme;
+for(const k of Object.keys(t.vars||{}))if(/^--[a-z-]+$/.test(k))r.style.setProperty(k,String(t.vars[k]));};
 addEventListener("message",e=>{if(e.source!==parent)return;const d=e.data;if(!d||d.type!=="botling.live")return;last=d;paint(d.theme);for(const f of fns.slice())run(f,d);});
 addEventListener("error",e=>fail(e.error||e.message));
 addEventListener("unhandledrejection",e=>fail(e.reason));

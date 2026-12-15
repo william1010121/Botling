@@ -10,10 +10,10 @@ export const LIVE_SOURCE_MAX = 1024;
 /** Sources one view may watch at once. */
 export const LIVE_VIEW_SOURCES = 20;
 /**
- * Sources whose whole tail one watch answers (`tails`): a custom progress card draws from it. One, so the answer (a tail
- * of LIVE_TAIL_BYTES, at most twice that JSON-escaped, plus every reading) stays under a 256 KiB frame.
+ * What the `tail`s of one watch's answer take together, JSON-escaped UTF-8: shared evenly by its sources (one source gets
+ * all of its 64 KB read but for the escapes; twenty get the newest 6 KiB each), so the answer stays under a 256 KiB frame.
  */
-export const LIVE_VIEW_TAILS = 1;
+export const LIVE_TAILS_BYTES = 128 * 1024;
 
 /**
  * An ssh destination Botling passes to the system OpenSSH: a `Host` alias or host name, optionally `user@` first. Letters,
@@ -81,8 +81,9 @@ export interface LiveReading {
   /** status approve: what the view passes to `ccb.requestApproval` (the command and folder the app's sheet asks about). */
   approval: { host: string; command: string; folder: string } | null;
   /**
-   * Only for a source the watch asked `tails` for: the last good read's text (at most LIVE_TAIL_BYTES, from a line start),
-   * with terminal escapes and control characters other than tab and line breaks taken out; null before a good read.
+   * The last good read's lines, oldest first (from a line start; terminal escapes and control characters other than tab
+   * taken out): as many of the newest as fit this source's share of LIVE_TAILS_BYTES; empty before a good read. The
+   * default progress chart and a worker's own card draw from it.
    */
-  tail?: string | null;
+  tail?: string[];
 }

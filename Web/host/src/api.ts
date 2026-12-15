@@ -186,7 +186,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       run: async (botId, command, key, opts) => (await ask("approvals.run", { bot: botId, command, key, ...(opts?.minIntervalMs === undefined ? {} : { minIntervalMs: opts.minIntervalMs }) })) as CommandRun & { started: boolean },
     },
     live: {
-      watch: (botId, view, sources, options) => calls["live.watch"]({ bot: botId, view, sources, ...(options?.tails?.length ? { tails: options.tails } : {}) }),
+      watch: (botId, view, sources) => calls["live.watch"]({ bot: botId, view, sources }),
       unwatch: async (view) => { await calls["live.unwatch"]({ view }); },
     },
     cards: {

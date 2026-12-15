@@ -1,8 +1,5 @@
-import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
-  readdirSync, readSync, realpathSync, type Stats,
-} from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, type Stats } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
 import {
@@ -10,6 +7,8 @@ import {
   SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
 } from "./model";
 import { reportSections } from "./sections";
+import { errno, readFile, sameFile } from "./files";
+import { cardFile, cardPath, readCardFile } from "./card-file";
 import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
@@ -20,12 +19,7 @@ export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
-/**
- * A worker's live progress card (`step … --card FILE`): an HTML file in the project, read whole and shown by the view. As
- * a report, it must fit a 256 KiB frame JSON-escaped, so it is capped at the report's size.
- */
-export const CARD_LIMIT = reportLimit;
-const CARD_PATH_MAX = 1024;
+
 /**
  * Each ticket keeps its data in `.bot/tickets/T-xx/ticket.json`, and only one ticket's file is rewritten on a change, so the
  * project has no total limit. A ticket's file is capped here: its 100 largest legal CJK questions and their answers fit.
@@ -109,9 +103,7 @@ const liveSource = z.string().max(LIVE_SOURCE_MAX).refine(text => {
  * the ticket is shown. Kept until another `--watch` replaces it or `--watch off` clears it.
  */
 const watchSchema = z.strictObject({ source: liveSource, q: questionNumber, at: stamp });
-/** A card file as stored: relative to the project folder, `/`-separated, never `..`, absolute or holding a control character. */
-const cardPath = z.string().min(1).max(CARD_PATH_MAX)
-  .refine(path => !isAbsolute(path) && !path.split("/").some(part => part === ".." || part === "." || part === "") && !controls.test(path));
+
 /**
  * The live progress card a worker drew for question `q` (`step … --card FILE`): the view shows it in place of the default
  * live area and pushes the `--watch` readings into it. `at` changes on every `--card`, so the view loads the file again.
@@ -270,8 +262,6 @@ export type Origin = z.infer<typeof originSchema>;
 export type Submission = z.infer<typeof submissionSchema>;
 export type Ask = z.infer<typeof askSchema>;
 const now = () => new Date().toISOString();
-const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const sameFile = (a: Stats, b: Stats | undefined) => a.dev === b?.dev && a.ino === b.ino;
 
 function directory(path: string, create: boolean) {
   if (create) {
@@ -300,30 +290,6 @@ function ticketDir(root: string, id: string, create: boolean) {
   return identity ? { path, identity } : null;
 }
 
-function readFile(path: string, limit: number, checkParent: () => void) {
-  checkParent();
-  let fd: number;
-  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (error) { if (errno(error) === "ENOENT") return null; throw error; }
-  try {
-    const opened = fstatSync(fd);
-    checkParent();
-    if (!opened.isFile() || !sameFile(opened, lstatSync(path, { throwIfNoEntry: false }))) {
-      throw new Error("Ticket file changed during open, or is not a regular file.");
-    }
-    if (opened.size > limit) throw new Error("Ticket file exceeds the size limit.");
-    // One byte past the size seen at open shows a file that grew while it was read.
-    const buffer = Buffer.alloc(opened.size + 1);
-    let used = 0;
-    while (used < buffer.length) {
-      const count = readSync(fd, buffer, used, buffer.length - used, null);
-      if (!count) break;
-      used += count;
-    }
-    if (used > opened.size) throw new Error("Ticket file changed during read.");
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, used));
-  } finally { closeSync(fd); }
-}
 
 function sameDirectory(root: string, id: string, identity: Stats, message: string) {
   return () => {
@@ -708,44 +674,6 @@ function readReportFile(root: string, id: string) {
   return readFile(join(dir.path, reportName), reportLimit, sameDirectory(root, id, dir.identity, "Report directory changed."));
 }
 
-/** Whether `path` (a real path) is `root` (a real path) or inside it. */
-function within(root: string, path: string) {
-  const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel));
-}
-
-/**
- * The project-relative path of a card file named on the command line (absolute, or relative to the project folder):
- * its folder's real path must be inside the project's (`root`, real). Throws, saying why, for anything else.
- */
-function cardFile(root: string, text: string) {
-  if (!text.trim() || text.length > CARD_PATH_MAX || controls.test(text)) throw new Error("--card takes the path of an HTML file in the project.");
-  const full = isAbsolute(text) ? text : join(root, text);
-  let folder: string;
-  try { folder = realpathSync.native(dirname(full)); }
-  catch { throw new Error(`--card: ${text} is not there.`); }
-  const real = join(folder, basename(full));
-  if (!within(root, folder) || real === root) throw new Error("--card takes a file inside the project folder.");
-  return cardPath.parse(relative(root, real).split(sep).join("/"));
-}
-
-/**
- * A card file's text, through one opened descriptor (readFile: no symlink as the file itself, a regular file, at most
- * CARD_LIMIT, the same file the path names); its folder is checked to be inside the project before the open and again
- * after it. Null when it is not there.
- */
-function readCardFile(root: string, path: string) {
-  const full = join(root, cardPath.parse(path));
-  const inside = () => {
-    let folder: string;
-    try { folder = realpathSync.native(dirname(full)); }
-    catch { throw new Error("The card's folder is not there."); }
-    if (!within(root, folder)) throw new Error("The card file is outside the project folder.");
-  };
-  const html = readFile(full, CARD_LIMIT, inside);
-  if (html === null) throw new Error(`The card file ${path} is not there.`);
-  return html;
-}
 
 /**
  * The live progress card of ticket `id` (`step … --card`): its HTML, where it is and when it was named; null when the ticket

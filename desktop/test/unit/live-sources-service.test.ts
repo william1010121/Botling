@@ -183,7 +183,7 @@ describe("the host approval gate", () => {
     const { live, reads, approvalsAsked } = setup({ approved: false });
     expect(live.watch("p", "v1", "bot", [LOG])[0]).toEqual({
       source: LOG, status: "approve", progress: null, error: null, readAt: null,
-      approval: { host: "howard-32", command: liveApprovalCommand("howard-32"), folder: "/proj" },
+      approval: { host: "howard-32", command: liveApprovalCommand("howard-32"), folder: "/proj" }, tail: [],
     });
     await vi.advanceTimersByTimeAsync(5 * POLL_MS);
     expect(reads).toHaveLength(0);

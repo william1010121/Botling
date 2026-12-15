@@ -12,7 +12,7 @@ import {
 } from "../../builtin-plugins/botling.tickets/src/live-card";
 
 const THEME: CardTheme = { mode: "light", vars: { "--text": "#111", "--line": "rgba(0,0,0,.1)" } };
-const reading = (tail?: string | null, extra: Partial<LiveReading> = {}): LiveReading => ({
+const reading = (tail?: string[], extra: Partial<LiveReading> = {}): LiveReading => ({
   source: "ssh:h:/run.log", status: "ok", error: null, readAt: 1765760400000, approval: null,
   progress: { kind: "steps", current: 3, total: 5, percent: 60, detail: "page 3/5", lines: ["p2", "p3"] },
   ...(tail === undefined ? {} : { tail }), ...extra,
@@ -65,7 +65,7 @@ describe("the card's frame and document", () => {
 
 describe("what a post carries", () => {
   it("the tail's last lines, its JSON, the app's progress, status and theme", () => {
-    const tail = Array.from({ length: CARD_LINES + 100 }, (_, i) => `page ${i} cer=0.${i}`).join("\n") + "\n";
+    const tail = Array.from({ length: CARD_LINES + 100 }, (_, i) => `page ${i} cer=0.${i}`);
     const data = cardData(reading(tail), THEME);
     expect(data).toMatchObject({ type: "botling.live", version: 1, source: "ssh:h:/run.log", status: "ok", readAt: 1765760400000, theme: THEME });
     expect(data.lines).toHaveLength(CARD_LINES);
@@ -73,20 +73,24 @@ describe("what a post carries", () => {
     expect(data.lines.at(-1)).toBe(`page ${CARD_LINES + 99} cer=0.${CARD_LINES + 99}`);
     expect(data.json).toBeNull();
     expect(data.progress).toEqual(reading().progress);
-    expect(cardData(reading("{\"loss\": [1, 0.5]}\n"), THEME).json).toEqual({ loss: [1, 0.5] });
-    expect(cardData(reading(null), THEME).lines).toEqual([]);
+    expect(cardData(reading(["{\"loss\": [1, 0.5]}"]), THEME).json).toEqual({ loss: [1, 0.5] });
+    // A pretty-printed JSON file longer than CARD_LINES is still read whole.
+    const big = JSON.stringify({ history: Array.from({ length: 300 }, (_, step) => ({ step, loss: 1 / (step + 1) })) }, null, 2).split("\n");
+    expect(big.length).toBeGreaterThan(CARD_LINES);
+    expect((cardData(reading(big), THEME).json as { history: unknown[] }).history).toHaveLength(300);
+    expect(cardData(reading([]), THEME).lines).toEqual([]);
     expect(cardData(reading(), THEME).lines).toEqual(["p2", "p3"]);
     expect(cardData(null, THEME)).toMatchObject({ source: null, status: "none", lines: [], json: null, progress: null, readAt: null });
     expect(cardData(reading(undefined, { status: "error", error: "ssh failed" }), THEME)).toMatchObject({ status: "error", error: "ssh failed" });
   });
 
   it("JSON: the whole tail, else its last JSON line, else null", () => {
-    expect(lastJson('{"a":1}')).toEqual({ a: 1 });
-    expect(lastJson("[1,2]\n")).toEqual([1, 2]);
-    expect(lastJson('log\n{"step":1}\n{"step":2}\nnot json\n')).toEqual({ step: 2 });
-    expect(lastJson('{"step":1}\n{"step":2, broken\n')).toEqual({ step: 1 });
-    expect(lastJson("plain\n")).toBeNull();
-    expect(lastJson("")).toBeNull();
+    expect(lastJson(['{"a":1}'])).toEqual({ a: 1 });
+    expect(lastJson(["[1,", "2]"])).toEqual([1, 2]);
+    expect(lastJson(["log", '{"step":1}', '{"step":2}', "not json"])).toEqual({ step: 2 });
+    expect(lastJson(['{"step":1}', '{"step":2, broken'])).toEqual({ step: 1 });
+    expect(lastJson(["plain"])).toBeNull();
+    expect(lastJson([])).toBeNull();
   });
 
   it("the theme from the view's root: light only when it says so, with the app's variables", () => {
@@ -117,7 +121,7 @@ describe("the card's messages", () => {
     const { card, child, posted } = mounted();
     from(child, { type: "botling.card-ready" });
     expect(posted).not.toHaveBeenCalled();
-    card.push(reading("a\nb\n"));
+    card.push(reading(["a", "b"]));
     expect(posted).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls[0]![0]).toMatchObject({ type: "botling.live", lines: ["a", "b"] });
     expect(posted.mock.calls[0]![1]).toBe("*");
@@ -153,14 +157,15 @@ describe("the card's messages", () => {
     from(child, { type: "botling.card-error", message: "again" });
     expect(onFail).toHaveBeenCalledTimes(1);
     expect(onFail).toHaveBeenCalledWith("x is not defined");
-    card.push(reading("a\n"));
+    card.push(reading(["a"]));
     expect(posted).not.toHaveBeenCalled();
     card.dispose();
   });
 });
 
 describe("the view's cards", () => {
-  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  // The load's promise and its then: a few microtasks, no time.
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
   const named = { path: ".bot/tickets/T-01/progress.html", at: "2026-12-15T01:00:00.000Z" };
 
   it("load once per naming, keep the same frame across pushes and draws, and load again when named again", async () => {
@@ -168,7 +173,7 @@ describe("the view's cards", () => {
     const changed = vi.fn();
     const cards = new LiveCards(load, () => THEME, changed);
     expect(cards.element("T-01", named)).toBeNull();
-    cards.push("T-01", reading("a\n"));
+    cards.push("T-01", reading(["a"]));
     await flush();
     expect(changed).toHaveBeenCalledTimes(1);
     const frame = cards.element("T-01", named)!;
@@ -177,7 +182,7 @@ describe("the view's cards", () => {
     const posted = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
     from(frame.contentWindow, { type: "botling.card-ready" });
     expect(posted.mock.calls[0]![0]).toMatchObject({ lines: ["a"] });
-    cards.push("T-01", reading("a\nb\n"));
+    cards.push("T-01", reading(["a", "b"]));
     expect(cards.element("T-01", named)).toBe(frame);
     expect(load).toHaveBeenCalledTimes(1);
     expect(posted.mock.calls.at(-1)![0]).toMatchObject({ lines: ["a", "b"] });

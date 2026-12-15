@@ -1,20 +1,22 @@
 // A worker's live progress card, outside the browser: the CLI's --card, the ticket's card (a file that must stay inside the
-// project folder, at most CARD_LIMIT, read through one checked descriptor), the program part's "card" and "live" (the
-// whole tail only for the one shown ticket with a card), and the core's `tails` (cleaned, capped, one per watch, under a
-// frame). The path and size checks are a boundary: each has a test that fails when it is removed.
+// project folder, at most CARD_LIMIT, read through one checked descriptor), the program part's "card" and "live" (a
+// source's tail once per answer, a ticket with a card first), and the core's `tail` lines (cleaned, the newest that fit an
+// even share of LIVE_TAILS_BYTES, so the answer fits a frame). The path and size checks are a boundary: each has a test
+// that fails when it is removed.
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIVE_TAIL_BYTES, LIVE_VIEW_SOURCES, type LiveReading } from "../../src/contract/live-source";
+import { LIVE_TAILS_BYTES, LIVE_TAIL_BYTES, LIVE_VIEW_SOURCES, type LiveReading } from "../../src/contract/live-source";
 import { FRAME_LIMIT } from "../../src/protocol/frame";
-import { TAIL_JSON_BYTES, cleanTail } from "../../src/core/live-sources/progress";
+import { fitLines, tailLines } from "../../src/core/live-sources/progress";
 import { LiveSources } from "../../src/core/live-sources/service";
 import { TABLE_HANDLERS } from "../../src/core/plugins/handlers";
 import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, shownCard } from "../../builtin-plugins/botling.tickets/src/host";
-import { CARD_LIMIT, addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
+import { CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file";
+import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
 import { tempDir } from "../helpers";
 
 const LOG = "runs/train.log";
@@ -135,9 +137,9 @@ describe("the tab's program part: card and live", () => {
       bots: { list: async () => [{ id: "bot", role: "manager" }], folder: async () => folder },
       ui: { expose: (name: string, fn: (input: unknown) => Promise<unknown>) => { exposed.set(name, fn); return () => {}; } },
       live: {
-        watch: async (bot: string, view: string, sources: string[], options?: { tails?: string[] }) => {
-          watched.push([sources, options]);
-          return sources.map((source): LiveReading => ({ source, status: "ok", progress: null, error: null, readAt: 1, approval: null, ...(options?.tails?.includes(source) ? { tail: "a\nb\n" } : {}) }));
+        watch: async (bot: string, view: string, sources: string[]) => {
+          watched.push(sources);
+          return sources.map((source): LiveReading => ({ source, status: "ok", progress: null, error: null, readAt: 1, approval: null, tail: ["a", source] }));
         },
         unwatch: async () => {},
       },
@@ -158,70 +160,86 @@ describe("the tab's program part: card and live", () => {
     expect(await call("card", { id })).toBeNull();
   });
 
-  it("live asks the whole tail only for the shown ticket with a card, and gives it only to that ticket", async () => {
+  it("live gives a source's tail once per answer, to a ticket with a card first", async () => {
     const { folder, id, call, watched } = await host();
     const other = await createTicket(folder, { requestId: randomUUID(), text: "另一張", type: "想測的想法", parentId: null });
     await addStep(folder, id, "3/5", "n", { watch: LOG });
     await addStep(folder, other.id, "1/5", "n", { watch: LOG });
     const plain = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
-    expect(watched.at(-1)).toEqual([[LOG], undefined]);
-    expect(plain[id]).not.toHaveProperty("tail");
+    expect(watched.at(-1)).toEqual([LOG]);
+    expect(plain[id]!.tail).toEqual(["a", LOG]);
+    expect(plain[other.id]).not.toHaveProperty("tail");
+    expect(plain[other.id]).toMatchObject({ source: LOG, status: "ok" });
     await addStep(folder, other.id, "1/5", "n", { card: CARD });
     const carded = await call("live", { view: "v1", ids: [id, other.id] }) as Record<string, LiveReading>;
-    expect(watched.at(-1)).toEqual([[LOG], { tails: [LOG] }]);
-    expect(carded[other.id]!.tail).toBe("a\nb\n");
+    expect(carded[other.id]!.tail).toEqual(["a", LOG]);
     expect(carded[id]).not.toHaveProperty("tail");
   });
 });
 
-describe("the core's whole tails", () => {
+describe("the core's tail lines", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
   function service(text: () => string) {
     return new LiveSources({ approval: () => ({ folder: "/p", approved: true }), folder: () => "/p", read: async () => text() });
   }
+  const bytes = (lines: readonly string[]) => Buffer.byteLength(JSON.stringify(lines));
 
-  it("answer a cleaned tail only for a source in tails, null before a read, and at most one", async () => {
-    const live = service(() => "\u001b[32mstep 1/4\u001b[0m\u0007\tok\r\n{\"cer\": 0.2}\n");
-    expect(live.watch("p", "v", "bot", [LOG, "b.log"], [LOG]).map(reading => reading.tail)).toEqual([null, undefined]);
+  it("are the last read's lines, cleaned, on every reading; empty before a read", async () => {
+    const live = service(() => "\u001b[32mstep 1/4\u001b[0m\u0007\tok\r\n12%|██ | 3/25\r25%|███ | 6/25\n{\"cer\": 0.2}\n");
+    expect(live.watch("p", "v", "bot", [LOG, "b.log"]).map(reading => reading.tail)).toEqual([[], []]);
     await vi.advanceTimersByTimeAsync(0);
-    const [a, b] = live.watch("p", "v", "bot", [LOG, "b.log"], [LOG]);
-    expect(a!.tail).toBe("step 1/4\tok\r\n{\"cer\": 0.2}\n");
-    expect(b).not.toHaveProperty("tail");
-    expect(live.watch("p", "v", "bot", [LOG])[0]).not.toHaveProperty("tail");
-    expect(live.watch("p", "v", "bot", [LOG], ["other.log"])[0]).not.toHaveProperty("tail");
-    expect(() => live.watch("p", "v", "bot", [LOG, "b.log"], [LOG, "b.log"])).toThrow("at most 1 whole tail");
+    const [a, b] = live.watch("p", "v", "bot", [LOG, "b.log"]);
+    expect(a!.tail).toEqual(["step 1/4\tok", "12%|██ | 3/25", "25%|███ | 6/25", "{\"cer\": 0.2}"]);
+    expect(b!.tail).toEqual(a!.tail);
+    expect(live.watch("p", "v", "bot", ["ssh:-bad:/x"])[0]!.tail).toEqual([]);
     live.dispose();
   });
 
-  it("keep a tail under TAIL_JSON_BYTES escaped, dropping its oldest lines", () => {
-    const bytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
-    // 64 KiB less one of quotes escapes to just under the cap and is kept whole; one more is over and loses its start.
-    const quotes = "\"".repeat(LIVE_TAIL_BYTES - 1);
-    expect(cleanTail(quotes)).toBe(quotes);
-    expect(bytes(cleanTail(quotes + "\""))).toBeLessThanOrEqual(TAIL_JSON_BYTES);
-    const bad = Buffer.alloc(LIVE_TAIL_BYTES, 0xff).toString("utf8").replace(/(.{100})/g, "$1\n");
-    const cut = cleanTail(bad);
-    expect(bytes(cut)).toBeLessThanOrEqual(TAIL_JSON_BYTES);
-    expect(bad.endsWith(cut)).toBe(true);
-    expect(cut.length).toBeGreaterThan(LIVE_TAIL_BYTES / 4);
+  it("share LIVE_TAILS_BYTES evenly: one source gets its whole read, twenty the newest lines that fit", async () => {
+    const line = (i: number) => `page ${String(i).padStart(5, "0")} cer=0.${"1".repeat(40)}`;
+    const text = Array.from({ length: 1200 }, (_, i) => line(i)).join("\n") + "\n";
+    const live = service(() => text);
+    const sources = Array.from({ length: LIVE_VIEW_SOURCES }, (_, i) => `${i}.log`);
+    live.watch("p", "v", "bot", sources);
+    await vi.advanceTimersByTimeAsync(0);
+    const one = live.watch("p", "v", "bot", [sources[0]!])[0]!.tail!;
+    expect(one).toHaveLength(1200);
+    const many = live.watch("p", "v", "bot", sources).map(reading => reading.tail!);
+    const share = Math.floor(LIVE_TAILS_BYTES / LIVE_VIEW_SOURCES);
+    for (const tail of many) {
+      expect(bytes(tail)).toBeLessThanOrEqual(share);
+      expect(bytes([line(1200 - tail.length - 1), ...tail])).toBeGreaterThan(share);
+      expect(tail.at(-1)).toBe(line(1199));
+    }
+    live.dispose();
   });
 
-  it("the handler takes at most one tail, passes it on, and its largest answer fits a frame", async () => {
+  it("fitLines keeps the newest lines whose JSON fits, counting escapes and multibyte text", () => {
+    expect(fitLines(["a", "b", "c"], bytes(["b", "c"]))).toEqual(["b", "c"]);
+    expect(fitLines(["a", "b", "c"], bytes(["b", "c"]) - 1)).toEqual(["c"]);
+    expect(fitLines(["\"\"", "€€"], bytes(["€€"]))).toEqual(["€€"]);
+    expect(fitLines(["x".repeat(10)], 5)).toEqual([]);
+    expect(tailLines("a\r\nb\rc\n\nd")).toEqual(["a", "b", "c", "", "d"]);
+    const bad = tailLines(Buffer.alloc(LIVE_TAIL_BYTES, 0xff).toString("utf8"));
+    expect(bytes(fitLines(bad, LIVE_TAILS_BYTES))).toBeLessThanOrEqual(LIVE_TAILS_BYTES);
+  });
+
+  it("the handler's largest answer fits a frame", () => {
     const handler = TABLE_HANDLERS["live.watch"];
-    expect(handler.params.safeParse({ plugin: "p", bot: "b", view: "v", sources: [LOG], tails: [LOG] }).success).toBe(true);
-    expect(handler.params.safeParse({ plugin: "p", bot: "b", view: "v", sources: [LOG], tails: [LOG, "b"] }).success).toBe(false);
-    // Twenty readings at their longest (source, two lines, detail, error) and one tail at its JSON-escaped cap.
+    // Twenty readings at their longest (source, two lines, detail, error) and tails that fill LIVE_TAILS_BYTES.
+    const share = Math.floor(LIVE_TAILS_BYTES / LIVE_VIEW_SOURCES);
+    const quotes = fitLines(Array.from({ length: 2000 }, () => "\"".repeat(30)), share);
     const reading = (index: number): LiveReading => ({
-      source: `ssh:h:/${String(index).padStart(1022, "x")}`.slice(0, 1024), status: "error",
+      source: `ssh:h:/${String(index).padStart(1017, "x")}`, status: "error",
       progress: { kind: "tqdm", current: 1e12, total: 1e12, percent: 100, detail: "€".repeat(120), lines: ["€".repeat(200), "€".repeat(200)] },
       error: "€".repeat(300), readAt: Date.now(), approval: { host: "h".repeat(255), command: "c".repeat(200), folder: "/".repeat(1024) },
+      tail: quotes,
     });
     const answer = Array.from({ length: LIVE_VIEW_SOURCES }, (_, index) => reading(index));
-    answer[0] = { ...answer[0]!, tail: cleanTail("\"".repeat(LIVE_TAIL_BYTES - 1)) };
     expect(handler.result.safeParse(answer).success).toBe(true);
-    expect(handler.result.safeParse([{ ...answer[0]!, tail: "x".repeat(TAIL_JSON_BYTES + 1) }]).success).toBe(false);
-    expect(Buffer.byteLength(JSON.stringify({ id: "r".repeat(64), result: { result: answer } }))).toBeLessThan(FRAME_LIMIT - 4096);
+    const frame = JSON.stringify({ id: "r".repeat(64), result: { result: answer } });
+    expect(Buffer.byteLength(frame)).toBeLessThan(FRAME_LIMIT - 4096);
   });
 });

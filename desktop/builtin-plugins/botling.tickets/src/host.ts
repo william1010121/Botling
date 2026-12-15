@@ -158,24 +158,25 @@ export function activate(api: ResearchTicketsApi) {
     api.ui.expose("live", async input => {
       const { botId, view, ids } = Live.parse(input);
       const rows = listTickets(await project(botId));
+      const hasCard = (id: string) => { const ticket = rows.find(row => row.id === id); return !!ticket && shownCard(ticket) !== null; };
       const watched = ids.flatMap(id => {
         const ticket = rows.find(row => row.id === id);
         const source = ticket ? watchedSource(ticket) : null;
         return source ? [{ id, source }] : [];
       });
-      // The first shown ticket with a card gets its source's whole tail (one per call: the answer must fit a frame).
-      const carded = watched.find(row => {
-        const ticket = rows.find(item => item.id === row.id);
-        return !!ticket && shownCard(ticket) !== null;
-      });
-      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))], carded ? { tails: [carded.source] } : undefined);
+      const readings = await api.live.watch(botId, view, [...new Set(watched.map(row => row.source))]);
       const bySource = new Map(readings.map(reading => [reading.source, reading]));
       const out: Record<string, LiveReading> = {};
-      for (const { id, source } of watched) {
+      // A source two shown tickets watch carries its tail on the first only (the answer must fit a frame); a ticket with a
+      // card goes first, as its card draws from the tail.
+      const order = [...watched].sort((a, b) => Number(hasCard(b.id)) - Number(hasCard(a.id)));
+      const tailed = new Set<string>();
+      for (const { id, source } of order) {
         const reading = bySource.get(source);
         if (!reading) continue;
         const { tail, ...rest } = reading;
-        out[id] = id === carded?.id && tail !== undefined ? { ...rest, tail } : rest;
+        out[id] = tail && !tailed.has(source) ? { ...rest, tail } : rest;
+        tailed.add(source);
       }
       return out;
     }),
