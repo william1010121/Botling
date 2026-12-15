@@ -1,4 +1,5 @@
 // The ticket CLI's command line (bin/ticket.mjs, src/cli.ts), apart so a test reads it without running a command.
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { LIVE_TAIL_BYTES, parseLiveSource } from "../../../plugin-sdk/live-source";
 import { HTML_RENDER_BASE_STYLE } from "../../../src/contract/html-render-style";
@@ -10,6 +11,8 @@ import { PREVIEW_PAGE, PREVIEW_PAGES, PREVIEW_WIDTH } from "./preview";
 import { CARD_COUNT_LIMIT, CARD_LIMIT as REPORT_CARD_LIMIT, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
 
 const KiB = (bytes: number) => `${bytes / 1024} KiB`;
+/** The example report shipped beside the skill (bin/ and src/ are both one level under the plugin folder). */
+export const EXAMPLE_REPORT = join(__dirname, "..", "skills", "research-tickets", "example");
 const KB = (bytes: number) => `${bytes / 1024} KB`;
 /** Words on lines of at most 88 characters, each indented two spaces. */
 const wrap = (words: readonly string[]) => words.reduce<string[]>((lines, word) => {
@@ -145,6 +148,9 @@ ${renderVars}
 Limits: report.md ${KiB(REPORT_MD_LIMIT)}; each card ${KiB(REPORT_CARD_LIMIT)}; report.md and its cards together
 ${KiB(REPORT_TOTAL_LIMIT)}; ${CARD_COUNT_LIMIT} cards; ${SECTION_LIMIT} sections.
 Without report.md, an older report.html is read.
+
+An example report, from made-up data, with its cards beside it in cards/:
+  ${EXAMPLE_REPORT}/report.md
 `;
 
 const answerHelp = `Usage: node ticket.mjs [--project DIR] answer T-01 --q N "One or two sentences." --cite s3,s1
