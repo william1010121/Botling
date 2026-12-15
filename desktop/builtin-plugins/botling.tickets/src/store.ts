@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync,
   readdirSync, readSync, realpathSync, type Stats,
@@ -9,7 +10,9 @@ import {
   ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, LEGACY_REPLY_LIMIT, QUESTION_KEEP, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP,
   SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
 } from "./model";
-import { reportSections } from "./sections";
+import { type ParsedSection, reportSections } from "./sections";
+import { CARD_COUNT_LIMIT, CARD_LIMIT, CARD_NAME, REPORT_MD_LIMIT, REPORT_TOTAL_LIMIT } from "./report-md";
+import { reportCards, reportMdSections } from "./report-md-sections";
 import { LIVE_SOURCE_MAX, parseLiveSource } from "../../../plugin-sdk/live-source";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
@@ -20,6 +23,10 @@ export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
+/** The Markdown report and its card files (report-md.ts). When `report.md` is there it is the report, not report.html. */
+const reportMdName = "report.md";
+const cardsName = "cards";
+const reportPaths = (id: string) => [`.bot/tickets/${id}/${reportName}`, `.bot/tickets/${id}/${reportMdName}`];
 /**
  * Each ticket keeps its data in `.bot/tickets/T-xx/ticket.json`, and only one ticket's file is rewritten on a change, so the
  * project has no total limit. A ticket's file is capped here: its 100 largest legal CJK questions and their answers fit.
@@ -147,7 +154,7 @@ const ticketSchema = z.strictObject({
   untracked: z.literal(true).optional(),
   createdAt: stamp,
   updatedAt: stamp,
-}).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`)
+}).refine(ticket => ticket.reportPath === null || reportPaths(ticket.id).includes(ticket.reportPath))
   .refine(ticket => !ticket.origin || ticket.parentId !== null);
 
 // ---- The format before one ticket was one report (ticket files version 1, and the one-file store) ----
@@ -632,7 +639,7 @@ export function answerQuestion(folder: string, id: string, input: AnswerInput) {
     if (number > questionCount(ticket)) throw new Error(`${ticket.id} has no question ${number}.`);
     const cited = cites.map(section => {
       const found = liveSection(ticket, section);
-      if (!found) throw new Error(`${ticket.id} 的報告沒有 ${section} 這一段：先存好 report.html 並跑 report ${ticket.id}。`);
+      if (!found) throw new Error(`${ticket.id} 的報告沒有 ${section} 這一段：先存好 report.md（或 report.html）並跑 report ${ticket.id}。`);
       return { section, rev: found.rev };
     });
     const at = now();
@@ -674,24 +681,101 @@ export function setTopic(folder: string, id: string, topic: string) {
   });
 }
 
-function readReportFile(root: string, id: string) {
+function readReportFile(root: string, id: string, name = reportName, limit = reportLimit) {
   const dir = ticketDir(root, id, false);
   if (!dir) return null;
-  return readFile(join(dir.path, reportName), reportLimit, sameDirectory(root, id, dir.identity, "Report directory changed."));
+  return readFile(join(dir.path, name), limit, sameDirectory(root, id, dir.identity, "Report directory changed."));
 }
 
-export function readReport(folder: string, id: string) {
-  const root = projectRoot(folder);
+/** A card file of the Markdown report (`cards/<name>.html`), or null when it or the cards folder is missing. */
+function readCardFile(root: string, id: string, name: string) {
+  if (!CARD_NAME.test(name)) throw new Error("Expected a card name of letters, digits, _ or -.");
+  const dir = ticketDir(root, id, false);
+  if (!dir) return null;
+  const checkTicket = sameDirectory(root, id, dir.identity, "Report directory changed.");
+  checkTicket();
+  const path = join(dir.path, cardsName);
+  const cards = lstatSync(path, { throwIfNoEntry: false });
+  if (!cards) return null;
+  if (!cards.isDirectory()) throw new Error("Expected a real cards directory.");
+  return readFile(join(path, name + ".html"), CARD_LIMIT, () => {
+    checkTicket();
+    if (!sameFile(cards, lstatSync(path, { throwIfNoEntry: false }))) throw new Error("Cards directory changed.");
+  });
+}
+
+/**
+ * The Markdown report with every card it places (null: missing), refused past the limits of report-md.ts. `strict`
+ * (attaching) refuses a card file it cannot read; the tab (`strict` false) draws one as missing, and one that would take
+ * the report past its total.
+ */
+function readMdReport(root: string, id: string, strict = true) {
+  const text = readReportFile(root, id, reportMdName, REPORT_MD_LIMIT);
+  if (text === null) return null;
+  const names = reportCards(text);
+  if (names.length > CARD_COUNT_LIMIT) throw new Error(`report.md places ${names.length} cards; at most ${CARD_COUNT_LIMIT}.`);
+  const cards = new Map<string, string | null>();
+  let total = Buffer.byteLength(text);
+  for (const name of names) {
+    let card: string | null;
+    try {
+      card = readCardFile(root, id, name);
+      if (card !== null && total + Buffer.byteLength(card) > REPORT_TOTAL_LIMIT) {
+        throw new Error(`report.md and its cards exceed ${REPORT_TOTAL_LIMIT / 1024} KiB.`);
+      }
+    } catch (error) {
+      if (strict) throw error;
+      card = null;
+    }
+    total += card === null ? 0 : Buffer.byteLength(card);
+    cards.set(name, card);
+  }
+  return { text, cards };
+}
+
+const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+const cardHash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/**
+ * A Markdown report as the tab reads it: report.md in base64 (so its size in a reply is bounded whatever it holds) and
+ * each card it places with a hash of its file (null: missing); the tab asks for a card's text (`readReportCard`) only
+ * when its hash is new.
+ */
+export type ReportMd = { format: "md"; md: string; cards: { name: string; hash: string | null }[] };
+
+function ticketOf(root: string, id: string) {
   const tickets = readStore(root);
   const ticket = tickets ? findTicket(tickets, id) : readTicket(root, idSchema.parse(id));
   if (!ticket) throw new Error("Unknown ticket.");
-  return ticket.reportPath === null ? null : readReportFile(root, id);
+  return ticket;
+}
+
+/** The attached report: report.md with its cards when it is there, else report.html as text; null before `report`. */
+export function readReport(folder: string, id: string): string | ReportMd | null {
+  const root = projectRoot(folder);
+  const ticket = ticketOf(root, id);
+  if (ticket.reportPath === null) return null;
+  const md = readMdReport(root, ticket.id, false);
+  if (md) {
+    return { format: "md", md: base64(md.text), cards: [...md.cards].map(([name, card]) => ({ name, hash: card === null ? null : cardHash(card) })) };
+  }
+  return readReportFile(root, ticket.id);
+}
+
+/** One card file of an attached Markdown report, in base64 (null: missing). */
+export function readReportCard(folder: string, id: string, name: string) {
+  const root = projectRoot(folder);
+  const ticket = ticketOf(root, id);
+  if (ticket.reportPath === null) return null;
+  const card = readCardFile(root, ticket.id, name);
+  return card === null ? null : base64(card);
 }
 
 export type ReportChange = { id: string; q: number; added: string[]; changed: string[]; removed: string[]; sections: number };
 
 /**
- * Attaches `report.html` and records what changed in it for question `q` (default: the oldest open question, else the
+ * Attaches the report (`report.md` with its cards when it is there, else `report.html`) and records what changed in it
+ * for question `q` (default: the oldest open question, else the
  * last). Each section is compared by the hash of its content: a new id is added at revision 1, a changed or removed
  * one gets the next revision. A section changed again for the same open question keeps its revision (its answer is
  * not written yet), unless an answer already cites that revision. The first record of a report attached before sections
@@ -700,10 +784,21 @@ export type ReportChange = { id: string; q: number; added: string[]; changed: st
 export function attachReport(folder: string, id: string, options: { q?: number } = {}) {
   const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
   return changeTicket(folder, id, (ticket, root): ReportChange => {
-    const html = readReportFile(root, ticket.id);
-    if (!html?.trim()) throw new Error("Save a nonempty report.html in the ticket directory first.");
-    const parsed = reportSections(html);
-    if (parsed.length > SECTION_LIMIT) throw new Error(`report.html has ${parsed.length} sections; at most ${SECTION_LIMIT}.`);
+    // report.md, when it is there, is the report; its sections count each placed card's file too.
+    const md = readMdReport(root, ticket.id);
+    let parsed: ParsedSection[], file = reportMdName;
+    if (md) {
+      if (!md.text.trim()) throw new Error("Save a nonempty report.md in the ticket directory first.");
+      const missing = [...md.cards].filter(([, card]) => card === null).map(([name]) => `cards/${name}.html`);
+      if (missing.length) throw new Error(`report.md places missing card files: ${missing.join(", ")}.`);
+      parsed = reportMdSections(md.text, name => md.cards.get(name) ?? null);
+    } else {
+      file = reportName;
+      const html = readReportFile(root, ticket.id);
+      if (!html?.trim()) throw new Error("Save a nonempty report.md (or report.html) in the ticket directory first.");
+      parsed = reportSections(html);
+    }
+    if (parsed.length > SECTION_LIMIT) throw new Error(`${file} has ${parsed.length} sections; at most ${SECTION_LIMIT}.`);
     const number = workingQuestion(ticket, q);
     const owner = ticket.untracked ? null : number;
     delete ticket.untracked;
@@ -744,7 +839,7 @@ export function attachReport(folder: string, id: string, options: { q?: number }
       if (gone < 0) break;
       ticket.sections.splice(gone, 1);
     }
-    ticket.reportPath = `.bot/tickets/${ticket.id}/${reportName}`;
+    ticket.reportPath = `.bot/tickets/${ticket.id}/${file}`;
     ticket.updatedAt = now();
     return result;
   });
