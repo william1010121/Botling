@@ -33,7 +33,8 @@ const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export function reportSections(html: string): ParsedSection[] {
   const all: Candidate[] = [];
-  let top: Open | null = null;
+  // Asserted, not annotated: the parse loop reassigns it, and a plain `= null` narrows every read in the loop to null.
+  let top = null as Open | null;
   const nearest = (node: Open | null) => { for (let at = node; at; at = at.parent) if (at.candidate) return at.candidate; return null; };
   // The heading being read: whose title it is, its element, and its text so far.
   let reading: { owner: Candidate; node: Open; text: string } | null = null;
