@@ -605,7 +605,7 @@ export class WorkerCore implements WorkerHost {
    * (none recent, moved, its report not settled yet, or it cannot take words now).
    */
   private async continueReportWriter(args: HandoffArgs, instructions: string): Promise<HandoffResult | null> {
-    if (!isReportWriter(args) || this.options.workflow) return null;
+    if (this.options.workflow) return null;
     const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner && r.engine === args.engine).at(-1);
     if (!last) return null;
     const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
@@ -636,8 +636,12 @@ export class WorkerCore implements WorkerHost {
     // Not from `args` (the coordinator's own words): only the host that checked the plugin passes who it is.
     const by = startedBy ? readStartedBy(startedBy) : null;
     if (startedBy && !by) throw new Error("A worker's starter must be a plugin name and a hash. Nothing was started.");
-    const again = by ? null : await this.continueReportWriter(args, given);
-    if (again) return again;
+    // Only the report writer's handoff waits here: every other one makes its record before its first await (a Codex
+    // coordinator's receipt is read at once).
+    if (!by && isReportWriter(args)) {
+      const again = await this.continueReportWriter(args, given);
+      if (again) return again;
+    }
     // A plugin's instructions say who sent them, as its messages do (after the size check: the largest legal instructions stay legal).
     const instructions = by ? `${startedByLine(by)}\n\n${given}` : given;
     const named = firstText(args.name, args.description);

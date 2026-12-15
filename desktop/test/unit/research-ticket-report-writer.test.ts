@@ -37,10 +37,10 @@ class Adapter implements WorkerAdapter {
   end(id: string) { this.handles.get(id)!.emit({ type: "end", end: { how: "normal", finalText: "report", error: null, detail: "success" } }); }
 }
 
-function setup(writer: { engine: Engine; model: string | null; effort?: string | null } | undefined, ack: "none" | "checkpoint" = "none") {
+function setup(writer: { engine: Engine; model: string | null; effort?: string | null } | undefined, ack: "none" | "checkpoint" = "none", answer: "taken" | "busy" = "taken") {
   let time = 1_000_000;
   const adapters = { claude: new Adapter("claude"), agy: new Adapter("agy") };
-  const port: CoordinatorPort = { ack, deliver: () => "taken" };
+  const port: CoordinatorPort = { ack, deliver: () => answer };
   let n = 0;
   const core = new WorkerCore({
     store: { load: () => [], save() {} }, port, sink: { item() {} }, adapters: [adapters.claude, adapters.agy],
@@ -98,8 +98,13 @@ it("starts a new writer when the setting's engine changed or the last report is 
   expect(b.task_id).not.toBe(a.task_id);
   expect(b.continued).toBeUndefined();
   expect(moving.adapters.claude.runs).toMatchObject([{ id: b.task_id, words: "two" }]);
-  // Under the checkpoint policy a report the coordinator has not settled keeps that writer as it is.
-  const held = setup({ engine: "agy", model: null }, "checkpoint");
+  // Under the checkpoint policy a report the coordinator was not shown yet keeps that writer as it is (one it was shown is
+  // settled by the same-task follow-up, as app_send_message's is).
+  const shown = setup({ engine: "agy", model: null }, "checkpoint");
+  const e = await shown.handoff(writerJob("one"));
+  shown.adapters.agy.end(e.task_id);
+  expect(await shown.handoff(writerJob("two"))).toMatchObject({ task_id: e.task_id, continued: true });
+  const held = setup({ engine: "agy", model: null }, "checkpoint", "busy");
   const c = await held.handoff(writerJob("one"));
   held.adapters.agy.end(c.task_id);
   const d = await held.handoff(writerJob("two"));
