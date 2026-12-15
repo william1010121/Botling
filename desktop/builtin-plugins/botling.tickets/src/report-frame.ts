@@ -118,8 +118,10 @@ type FrameMessage = { type?: unknown; height?: unknown; id?: unknown; top?: unkn
  * frame's messages count, and only an answer to the jump asked for moves the page.
  */
 export function watchReport(frame: HTMLIFrameElement, page: HTMLElement, fitted: () => void = () => {}, win: Window = window) {
-  let height = 0, grew = 0, streak = 0, stuck = false, asked: string | null = null;
+  let height = 0, grew = 0, streak = 0, stuck = false, asked: string | null = null, width = -1;
   const fit = (next: number) => {
+    // A new width (the window or panel resized) rewraps the text: growths then are the report's own, so the count starts over.
+    if (frame.clientWidth !== width) { width = frame.clientWidth; grew = streak = 0; stuck = false; }
     if (next === height || stuck) return;
     if (next > height && height > 0) {
       streak = next - height >= grew ? streak + 1 : 1;
@@ -147,7 +149,7 @@ export function watchReport(frame: HTMLIFrameElement, page: HTMLElement, fitted:
   };
   win.addEventListener("message", onMessage);
   // A new document in the frame (it is not replaced on a poll, but a reload starts it over) is fitted afresh.
-  const load = () => { height = grew = streak = 0; stuck = false; asked = null; };
+  const load = () => { height = grew = streak = 0; stuck = false; asked = null; width = -1; };
   frame.addEventListener("load", load);
   return {
     /** Asks the frame for section `id`; the page scrolls when it answers. False when `id` is no section id or the frame is gone. */

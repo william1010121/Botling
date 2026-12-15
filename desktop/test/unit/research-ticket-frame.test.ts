@@ -132,10 +132,14 @@ it("keeps the report mounted through progress and topic edits and draws the app 
       expect(root.querySelector("iframe")).toBe(frame);
       expect(removed.some(node => node === frame || node.contains(frame))).toBe(false);
 
+      fromFrame(frame, { type: "botling.report-height", height: 1800 });
+      expect(frame.style.height).toBe("1800px");
       html = "<h1>Updated report</h1>";
       await vi.advanceTimersByTimeAsync(2500);
       expect(root.querySelector("iframe")).not.toBe(frame);
       expect(root.querySelector("iframe")?.srcdoc).toContain("Updated report");
+      // The new frame starts as tall as the old one, so the page keeps the reader's place until it is measured.
+      expect(root.querySelector("iframe")?.style.height).toBe("1800px");
     } finally { watch.disconnect(); }
   } finally { dispose(); }
 });
@@ -1236,6 +1240,13 @@ it("fits the frame to what its measurer says, stops content that grows with the 
   const stopped = parseInt(frame.style.height);
   expect(stopped).toBeGreaterThan(760);
   expect(stopped).toBeLessThan(1000);
+  // A new width (the window or panel resized) rewraps the text: the frame follows the report's growths again.
+  // (A narrowing drag: one more line at each width, as many steps as stopped the 100vh box.)
+  for (const next of [1400, 1440, 1480, 1520]) {
+    Object.defineProperty(frame, "clientWidth", { value: 2000 - next, configurable: true });
+    height(next);
+  }
+  expect(frame.style.height).toBe("1520px");
   // A new document in the frame is fitted afresh.
   frame.dispatchEvent(new Event("load"));
   height(300);

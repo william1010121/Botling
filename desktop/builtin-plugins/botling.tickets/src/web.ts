@@ -386,6 +386,9 @@ export function activate(ccb: Ccb) {
     /** The report's frame, as tall as its content (report-frame.ts `watchReport`): the page is the one scroll area. */
     function showFrame(frame: HTMLIFrameElement) {
       view?.stop();
+      // A redrawn report (a new answer's marks) starts as tall as the one it replaces: the page keeps the reader's place.
+      const old = report.querySelector("iframe")?.style.height;
+      if (old) frame.style.height = old;
       view = watchReport(frame, messages, () => { if (restoring !== null) messages.scrollTop = restoring; });
       report.replaceChildren(frame);
     }
