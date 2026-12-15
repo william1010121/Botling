@@ -16020,7 +16020,8 @@
           "ccb": {
             "permissions": [
               "bots",
-              "files"
+              "files",
+              "exec"
             ],
             "web": "dist/web.js",
             "host": "dist/host.mjs",
@@ -16036,7 +16037,8 @@
         "activation": "startup",
         "capabilities": [
           "bots",
-          "files"
+          "files",
+          "exec"
         ],
         "contributions": [
           {
@@ -16095,7 +16097,7 @@
       [],
       []
     ],
-    "cases": 75,
+    "cases": 78,
     "errors": [
       {
         "path": [
@@ -16486,6 +16488,42 @@
         "errors": [
           [
             "package.json is malformed: ccb.permissions.1 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          2
+        ],
+        "change": "wrong type",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.2 has the wrong type"
+          ],
+          [
+            "ccb.permissions has the wrong type."
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "path": [
+          "ccb",
+          "permissions",
+          2
+        ],
+        "change": "null",
+        "errors": [
+          [
+            "package.json is malformed: ccb.permissions.2 has the wrong type"
           ],
           [
             "ccb.permissions has the wrong type."

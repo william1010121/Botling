@@ -1,11 +1,16 @@
 // The ticket CLI's command line (bin/ticket.mjs, src/cli.ts), apart so a test reads it without running a command.
 import { parseArgs } from "node:util";
+import { parseLiveSource } from "../../../plugin-sdk/live-source";
 
 export const help = `Usage: node ticket.mjs [--project DIR] <command>
   list                                  List the project's tickets with their state
   step T-01 1/3 "Inspect baseline"       Record a progress step (on the open question,
                                         or --q N); the coordinator adds
                                         --worker NAME --task-id ID when it assigns one
+  step T-01 2/5 "Job 3537 sent" --watch ssh:HOST:~/runs/3537/train.log
+                                        Also name where the job writes its progress
+                                        (a log or JSON file: a path, or ssh:HOST:PATH);
+                                        the app shows it live; --watch off clears it
   report T-01                           Attach .bot/tickets/T-01/report.html; prints the
                                         section ids it added, changed or removed
   answer T-01 --q 2 "One sentence." --cite s3,s1
@@ -23,7 +28,7 @@ const removed: Record<string, string> = {
 
 export type Command =
   | { command: "list" }
-  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string } }
+  | { command: "step"; id: string; step: string; note: string; q?: number; assigned?: { worker: string; taskId: string }; watch?: string | null }
   | { command: "report"; id: string; q?: number }
   | { command: "answer"; id: string; q?: number; text: string; cites: string[] };
 
@@ -33,7 +38,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
     args, allowPositionals: true,
     options: {
       project: { type: "string" }, help: { type: "boolean" }, q: { type: "string" },
-      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true },
+      worker: { type: "string" }, "task-id": { type: "string" }, cite: { type: "string", multiple: true }, watch: { type: "string" },
     },
   });
   if (values.help) return { project: values.project, help: true };
@@ -44,6 +49,9 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
     throw new Error("--worker and --task-id go together, with step.");
   }
   if (cite !== undefined && command !== "answer") throw new Error("--cite goes with answer.");
+  if (values.watch !== undefined && command !== "step") throw new Error("--watch goes with step.");
+  if (values.watch !== undefined && values.watch !== "off") parseLiveSource(values.watch);
+  const watch = values.watch === undefined ? {} : { watch: values.watch === "off" ? null : values.watch };
   if (values.q !== undefined && !["step", "report", "answer"].includes(command)) throw new Error("--q goes with step, report or answer.");
   if (values.q !== undefined && !/^[1-9]\d{0,2}$/.test(values.q)) throw new Error("--q takes a question number such as 2.");
   const q = values.q === undefined ? {} : { q: Number(values.q) };
@@ -51,7 +59,7 @@ export function parseCommand(args: string[]): { project?: string; help: boolean;
   let run: Command | undefined;
   if (command === "list" && positionals.length === 1) run = { command };
   else if (command === "step" && id && rest.length === 2 && rest[0] && rest[1]) {
-    run = { command, id, step: rest[0], note: rest[1], ...q, ...(worker && taskId ? { assigned: { worker, taskId } } : {}) };
+    run = { command, id, step: rest[0], note: rest[1], ...q, ...(worker && taskId ? { assigned: { worker, taskId } } : {}), ...watch };
   } else if (command === "report" && id && rest.length === 0) run = { command, id, ...q };
   else if (command === "answer" && id && rest.length === 1 && rest[0]) run = { command, id, ...q, text: rest[0], cites: ids(cite) };
   if (!run) throw new Error(help);
