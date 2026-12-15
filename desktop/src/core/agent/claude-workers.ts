@@ -82,7 +82,7 @@ export interface ClaudeWorkersOptions {
   /** Plugin folders whose agents/ count as definitions. */
   pluginDirs?(): string[];
   processStarted?(pid: number): void;
-  /** How long a worker's process stays after a result for a quick follow-up (default 10 minutes). */
+  /** How long a worker's process stays after a result for a quick follow-up (default CLAUDE_WORKER_KEEP_ALIVE_MS, 50 minutes). */
   keepAliveMs?: number;
   /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
   settleMs?: number;
@@ -103,6 +103,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Workers at work at once in their own `claude` processes, unless settings.json says otherwise (each process is a few hundred MB). */
 export const DEFAULT_CLAUDE_WORKER_LIMIT = 4;
 export const CLAUDE_WORKER_LIMIT_MAX = 16;
+// Claude's prompt cache lasts 1 h, so a follow-up within the hour skips the process restart and finds the process still warm.
+export const CLAUDE_WORKER_KEEP_ALIVE_MS = 50 * 60_000;
 
 /** How many workers may be at work at once, from settings.json's `claudeWorkerLimit` (unset or invalid: the default; never above `CLAUDE_WORKER_LIMIT_MAX`). */
 export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
@@ -315,7 +317,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       proc.finishing = head;
       proc.finishingSince = now;
       head.finish();
-    }, this.options.keepAliveMs ?? 10 * 60_000);
+    }, this.options.keepAliveMs ?? CLAUDE_WORKER_KEEP_ALIVE_MS);
     proc.keepAlive.unref?.();
   }
 
