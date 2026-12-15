@@ -179,6 +179,16 @@ it("styles the frame with the chat's Markdown rules and the app's tokens in both
   expect(css).toContain("font:15px/1.65 -apple-system");
 });
 
+it("lets the report body use the panel's whole width, its text lined up with the panel head", async () => {
+  const { parseCssRules, declarations } = await import("../helpers/css-rules");
+  const rules = parseCssRules(frame.reportMdCss());
+  // A centred 780px column left wide empty bands beside the report in a wide panel.
+  expect(declarations(rules, "main.report-md").has("max-width")).toBe(false);
+  const padding = declarations(rules, "body").get("padding")!.split(/\s+/);
+  // No inset of its own on the sides: the panel's inset (the 「報告」 head's) is the report's.
+  expect(padding[1]).toBe("0");
+});
+
 it("scopes a card's document selectors to its box and leaves other rules as written", () => {
   const scoped = scopeCardCss(`@import url("https://example.invalid/a.css");:root{--x:1}html,body>p,.html,#body,[data-k="body"]{c:1}
     @media (prefers-color-scheme: dark){:root{--x:2}body.dark{c:2}}@keyframes body{from{c:0}to{c:1}}:is(html) p{c:3}htmlx{c:4}
