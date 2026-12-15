@@ -657,7 +657,8 @@ describe("Codex and Antigravity: a new session after idle, the same rule as Clau
         vi.useFakeTimers({ toFake: ["Date"] }); at(0);
         const r = rig(engine);
         await answered(r);
-        try { r.peek.onItem(fixture.heads[0], { kind: "assistantText", text: "the coordinator's own call" }); } catch { /* only the stamp matters */ }
+        // The live transition (an item with no turn open would be the head speaking on its own; onItem's stamp is tested above).
+        r.peek.headRun.modelCalled();
         expect(r.peek.headRun.lastModelAt).toBe(T0);
         const id = r.peek.session.sessionId;
         at(CACHE_TTL_MS / MIN + 1);
