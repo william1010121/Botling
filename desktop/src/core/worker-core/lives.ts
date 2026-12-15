@@ -14,7 +14,7 @@ import type { RunEnd, RunHandle, WorkerEvent } from "./events";
 import { MAX_PROCESSES, MAX_WORKER_RECORDS, trimRecords, type WorkerLedgerRecord } from "./ledger";
 import type { Maybe, WorkerOperations } from "./operations";
 import { RunPipeline, type ControlEvent } from "./pipeline";
-import { ownedWorkerReport, REPORT_LIMIT, reportTag, wireStatus, withDeniedNote, type ReportRef, type WorkerReport } from "./report";
+import { ownedWorkerReport, REPORT_LIMIT, reportTag, STILL_RUNNING_MS, wireStatus, withDeniedNote, type ReportRef, type WorkerReport } from "./report";
 import { reportOwed } from "./status";
 import { shownName } from "./started-by";
 import { SATELLITE_ADAPTER, satelliteRefOf } from "./satellite";
@@ -44,6 +44,13 @@ export interface Live {
   priorReport?: { run: number; completed?: boolean };
   /** The run is over (ended, stopped, interrupted): its events are dropped. */
   done: boolean;
+  /** When its start returned (the still-running note's elapsed time). */
+  since?: number;
+  /** When the run last sent any event, and the title of its last tool step (the still-running note's facts). */
+  activeAt?: number;
+  step?: string;
+  /** The still-running clock (`watch`): due `STILL_RUNNING_MS` after the start, the worker's own note or the last still-running note. */
+  still?: NodeJS.Timeout;
 }
 
 const then = <T, U>(value: Maybe<T>, next: (value: T) => Maybe<U>): Maybe<U> => (value instanceof Promise ? value.then(next) : next(value));
@@ -64,6 +71,8 @@ export interface LivesHost {
   signal(): void;
   now(): number;
   emit(item: HeadItem): void;
+  /** The run has gone `STILL_RUNNING_MS` since its start or its owner last heard of it: the owner gets the app's still-running note. */
+  stillRunning(r: WorkerLedgerRecord, live: Live): void;
   adapterOf(r: Pick<WorkerLedgerRecord, "adapter">): WorkerAdapter | undefined;
   visible(r: WorkerLedgerRecord | undefined): boolean;
   readonly operations: WorkerOperations;
@@ -339,6 +348,8 @@ export class WorkerLives {
       const held = live.held;
       live.held = [];
       if (this.closed || live.done) return null;
+      live.since = this.now();
+      this.watch(r, live);
       // Identity first (a Claude session known up front shows in the opening items), then the run's own events.
       for (const event of held) if (event.type === "session" || event.type === "process") live.pipeline.feed(event);
       if (opening) this.opening(r, adapter, words, interruptedRun);
@@ -395,6 +406,8 @@ export class WorkerLives {
 
   onEvent(id: string, live: Live, event: WorkerEvent) {
     if (this.closed || this.lives.get(id) !== live || live.done) return;
+    if (event.type !== "userText") live.activeAt = this.now();
+    if (event.type === "toolUse") live.step = event.title || event.tool;
     if (live.starting) { live.held.push(event); return; }
     live.pipeline.feed(event);
   }
@@ -425,6 +438,27 @@ export class WorkerLives {
     }
   }
 
+  /**
+   * (Re)starts the run's still-running clock: unless the run ends first, its owner gets the app's still-running note in
+   * `STILL_RUNNING_MS`, then again every `STILL_RUNNING_MS` while the same run goes on. Never keeps the app alive.
+   */
+  watch(r: WorkerLedgerRecord, live: Live) {
+    this.unwatch(live);
+    if (this.options.watchRuns === false) return;
+    live.still = setTimeout(() => {
+      live.still = undefined;
+      if (this.closed || this.records.get(r.id) !== r || this.lives.get(r.id) !== live || live.done || r.status !== "running" || r.run !== live.run) return;
+      try { this.host.stillRunning(r, live); } catch (error) { this.options.log(`worker ${r.id}: still-running note failed: ${(error as Error).message}`); }
+      this.watch(r, live);
+    }, STILL_RUNNING_MS);
+    live.still.unref?.();
+  }
+
+  unwatch(live: Live) {
+    if (live.still) clearTimeout(live.still);
+    live.still = undefined;
+  }
+
   cancelApprovals(r: WorkerLedgerRecord, live: Live) {
     for (const nativeId of live.approvals.keys()) this.emit({ kind: "permissionCancelled", requestId: workerRequestId(r.id, live.run, nativeId) });
     live.approvals.clear();
@@ -433,6 +467,7 @@ export class WorkerLives {
   /** The engine ended the run: classified once; its report goes out (after the adapter's cleanup, if it has one). */
   private ended(r: WorkerLedgerRecord, live: Live, end: RunEnd) {
     live.done = true;
+    this.unwatch(live);
     const verdict = classifyRun(live.pipeline.facts({ stoppedByApp: false, interruptedBy: null, requireReply: true }));
     const text = (verdict.status === "done" || verdict.status === "failed" ? withDeniedNote(verdict.report, live.denied) : verdict.report).slice(0, REPORT_LIMIT);
     this.cancelApprovals(r, live);
@@ -512,7 +547,7 @@ export class WorkerLives {
     const live = this.lives.get(r.id);
     const facts = live ? live.pipeline.facts({ stoppedByApp: true, interruptedBy: null, requireReply: true }) : { end: null, reply: "", stoppedByApp: true, interruptedBy: null, requireReply: true, failedTools: 0 };
     const verdict = classifyRun(facts);
-    if (live) { live.done = true; live.waiting = undefined; live.pipeline.flush(); this.cancelApprovals(r, live); }
+    if (live) { live.done = true; live.waiting = undefined; this.unwatch(live); live.pipeline.flush(); this.cancelApprovals(r, live); }
     // Stopped, but not over until its processes are: no next run starts while they may still be alive.
     Object.assign(r, { status: "stopped", endedAt: this.now(), cleanup: "pending", report: { ...noReport(), text: verdict.report, status: "stopped" } });
     this.save();

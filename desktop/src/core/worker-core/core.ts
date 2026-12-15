@@ -30,7 +30,7 @@ import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
 import { noReport, whenDone as then, WorkerLives, type Live } from "./lives";
 import { WorkerOperations, type Maybe } from "./operations";
 import type { LegacySources } from "./migrate";
-import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type ReportRef, type WorkerNote, type WorkerReport } from "./report";
+import { parseWorkerNote, stillRunningMessage, wireStatus, workerNoteText, type AckPolicy, type ReportRef, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
 import { readStartedBy, shownName, startedByLine, type StartedBy } from "./started-by";
 
@@ -109,6 +109,8 @@ export interface WorkerCoreOptions {
    * chat and woken with `text` (the <app_worker_note> message). False: it cannot take it now. Absent: notes go nowhere.
    */
   note?(note: WorkerNote, text: string): boolean;
+  /** False: no still-running notes (a satellite's own core: the origin's record of the run keeps that clock). Default: on. */
+  watchRuns?: boolean;
 }
 
 /**
@@ -180,6 +182,7 @@ export class WorkerCore implements WorkerHost {
       options, records: this.records, closingBy: () => this.closingBy, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
       cleanupWaitExpired: () => this.cleanupWaitExpired,
       emit: (item) => this.emit(item), adapterOf: (r) => this.adapterOf(r), visible: (r) => this.visible(r),
+      stillRunning: (r, live) => this.stillRunning(r, live),
       operations: this.ops,
     });
     const restarted = options.restarted?.() ?? new Set<string>();
@@ -438,7 +441,7 @@ export class WorkerCore implements WorkerHost {
         try { Object.assign(r.engineData, this.adapterOf(r)?.restartData?.(r) ?? {}); } catch (error) { this.options.log(`worker ${r.id}: restart data: ${(error as Error).message}`); }
       }
       const live = this.lives.get(r.id);
-      if (live) { live.done = true; live.waiting = undefined; live.pipeline.flush(); this.cancelApprovals(r, live); }
+      if (live) { live.done = true; live.waiting = undefined; this.runs.unwatch(live); live.pipeline.flush(); this.cancelApprovals(r, live); }
       const verdict = classifyRun({ end: null, reply: "", stoppedByApp: false, interruptedBy: by, requireReply: true, failedTools: 0 });
       Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: verdict.report, status: "interrupted" } });
       this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
@@ -681,16 +684,30 @@ export class WorkerCore implements WorkerHost {
     if (!r) throw new Error("Only an app-managed worker can notify its owner.");
     if (r.status !== "running" || !this.lives.has(r.id)) throw new Error("This worker's run is not under way: say it in your final report instead.");
     const note: WorkerNote = { id: r.id, run: r.run, engine: r.engine, name: r.name, ...parseWorkerNote(args) };
+    if (!this.toOwner(r, note)) throw new Error("Your owner cannot take a note right now. Nothing was sent; say it in your final report instead.");
+    // Its owner just heard from it: the still-running clock starts again.
+    const live = this.lives.get(r.id);
+    if (live?.still) this.runs.watch(r, live);
+    return { task_id: note.id, run: note.run, kind: note.kind, delivered: true, to: "owner" };
+  }
+
+  /** A note for worker `r`'s owner: another bot that owns it (through the app), else this coordinator. False: not taken. */
+  private toOwner(r: WorkerLedgerRecord, note: WorkerNote): boolean {
     if (r.owner) {
       // Another bot owns it: the app routes the note there (the coordinator never sees it).
-      this.emit({ kind: "workerNote", id: note.id, run: note.run, engine: note.engine, noteKind: note.kind, name: note.name, message: note.message, files: note.files });
-    } else {
-      let taken = false;
-      try { taken = this.options.note?.(note, workerNoteText(note)) ?? false; }
-      catch (error) { this.options.log(`worker ${r.id}: note not delivered: ${(error as Error).message}`); }
-      if (!taken) throw new Error("Your owner cannot take a note right now. Nothing was sent; say it in your final report instead.");
+      this.emit({ kind: "workerNote", id: note.id, run: note.run, engine: note.engine, noteKind: note.kind, name: note.name, message: note.message, files: note.files, ...(note.stillRunning ? { stillRunning: true as const } : {}) });
+      return true;
     }
-    return { task_id: note.id, run: note.run, kind: note.kind, delivered: true, to: "owner" };
+    try { return this.options.note?.(note, workerNoteText(note)) ?? false; }
+    catch (error) { this.options.log(`worker ${r.id}: note not delivered: ${(error as Error).message}`); return false; }
+  }
+
+  /** The run has gone `STILL_RUNNING_MS` with no report (lives.ts `watch`): its owner is woken to check on it. */
+  private stillRunning(r: WorkerLedgerRecord, live: Live): void {
+    const now = this.now();
+    const message = stillRunningMessage({ elapsedMs: now - (live.since ?? r.runStartedAt ?? now), idleMs: live.activeAt === undefined ? null : now - live.activeAt, step: live.step ?? null });
+    const note: WorkerNote = { id: r.id, run: r.run, engine: r.engine, name: r.name, kind: "report", message, files: [], stillRunning: true };
+    if (!this.toOwner(r, note)) this.options.log(`worker ${r.id} run ${r.run}: still-running note not taken by its owner`);
   }
 
   /** app_task_checkpoint: the coordinator's decision on a report it was shown. */
