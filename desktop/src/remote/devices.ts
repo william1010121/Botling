@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, w
 import { join, resolve } from "node:path";
 
 export const PAIR_TTL_MS = 5 * 60_000;
-export const DEVICE_TTL_MS = 30 * 24 * 60 * 60_000;
+export const DEVICE_TTL_MS = 180 * 24 * 60 * 60_000;
 export const MAX_OFFERS = 5;
 
 export const sha256hex = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");

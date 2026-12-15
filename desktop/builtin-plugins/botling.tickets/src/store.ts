@@ -5,7 +5,11 @@ import {
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeFileAtomic } from "../../../plugin-sdk/storage";
-import { ANSWER_LIMIT, REPLY_LIMIT, REVIEW_STAGES, SECTION_LIMIT, STATES, TEXT_LIMIT, TYPES, topicFor, type TopicRule } from "./model";
+import {
+  ANSWER_LIMIT, CITE_LIMIT, LEGACY_ANSWER_LIMIT, LEGACY_REPLY_LIMIT, QUESTION_KEEP, QUESTION_LIMIT, SECTION_ID, SECTION_KEEP,
+  SECTION_LIMIT, SECTION_LOG, STATES, TEXT_LIMIT, TYPES, sectionLabel, ticketState, topicFor, type TopicRule,
+} from "./model";
+import { reportSections } from "./sections";
 
 const idSchema = z.string().regex(/^T-(?:0[1-9]|[1-9][0-9]{1,8})$/);
 // Control characters other than tab and line breaks, refused in the user's text and the coordinator's answer alike.
@@ -13,15 +17,16 @@ const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const textSchema = z.string().trim().min(1).max(TEXT_LIMIT).refine(text => !controls.test(text));
 export const topicName = z.string().trim().min(1).max(100);
 const stamp = z.iso.datetime();
-const stateSchema = z.enum(STATES);
 const reportName = "report.html";
 const reportLimit = 128 * 1024;
 /**
  * Each ticket keeps its data in `.bot/tickets/T-xx/ticket.json`, and only one ticket's file is rewritten on a change, so the
- * project has no total limit. A ticket's file is capped here: its 100 largest legal CJK replies and their answers fit.
+ * project has no total limit. A ticket's file is capped here: its 100 largest legal CJK questions and their answers fit.
  */
 const ticketName = "ticket.json";
 const ticketLimit = 2 * 1024 * 1024;
+/** A ticket file of the format before one ticket was one report is kept beside it, once, when it is first rewritten. */
+const legacyBackup = (n: number) => n === 1 ? "ticket.v1.json" : `ticket.v1-${n}.json`;
 /**
  * `.bot/tickets.json` holds the project's topic rules. Before each ticket had its own file it held every ticket, and its
  * writer kept it under this size; such a file is moved into ticket files on the next change and kept as a backup.
@@ -30,37 +35,32 @@ const indexName = "tickets.json";
 const indexLimit = 512 * 1024;
 const backupName = (n: number) => n === 1 ? "tickets-backup.json" : `tickets-backup-${n}.json`;
 /**
- * Room each unanswered reply keeps free in its ticket's file for its answer: 600 characters at the 6 bytes a JSON-escaped
- * character can take, 20 section ids of 64 characters on their indented lines, and the final state (about 5.2 KiB), so a
- * stored reply can always be marked done.
+ * Room each unanswered question keeps free in its ticket's file for its answer: 120 characters at the 6 bytes a
+ * JSON-escaped character can take and 10 citations on their indented lines (under 2 KiB), so a stored question can always
+ * be answered.
  */
-const answerRoom = 6 * 1024;
-/** Room a reply leaves for the ticket's other changes: 40 steps of 400 escaped characters, the state and the assignment. */
+const answerRoom = 4 * 1024;
+/** Room a question leaves for the ticket's other changes: 40 steps of 400 escaped characters and the assignment. */
 const editRoom = 128 * 1024;
+/** Room for the report's sections: 100 of them with a 120-character title and 20 revisions each. */
+const sectionRoom = 256 * 1024;
 const assignment = z.strictObject({
   worker: z.string().trim().min(1).max(100),
   taskId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
 });
 const deliverySchema = z.enum(["pending", "sending", "sent", "failed", "uncertain"]);
 /** A report section the worker gave a stable `id` (the web page marks it in the sandboxed frame by this id). */
-export const sectionId = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
-const sections = z.array(sectionId).max(SECTION_LIMIT);
-const answerSchema = z.string().trim().min(1).max(ANSWER_LIMIT).refine(text => !controls.test(text));
-/** One reply the user wrote on a ticket (a question or a judgement), answered in place on that ticket. */
-const reviewSchema = z.strictObject({
-  requestId: z.uuid(),
-  text: textSchema,
+export const sectionId = z.string().regex(SECTION_ID);
+const rev = z.number().int().min(1).max(1_000_000);
+const questionNumber = z.number().int().min(1).max(QUESTION_KEEP);
+const answerText = (limit: number) => z.string().trim().min(1).max(limit).refine(text => !controls.test(text));
+/** A section an answer cites, at the revision it had when the answer was written (a later one shows 「已更新」). */
+const citeSchema = z.strictObject({ section: sectionId, rev });
+/** Answers converted from before one ticket was one report have no one-liner (`text: null`) or a longer one. */
+const answerSchema = z.strictObject({
+  text: answerText(LEGACY_ANSWER_LIMIT).nullable(),
   at: stamp,
-  delivery: deliverySchema,
-  deliveryVersion: z.literal(1).optional(),
-  stage: z.enum(REVIEW_STAGES),
-  /** The ticket's state when the user replied, and when the coordinator marked the reply done. */
-  from: z.enum(STATES),
-  to: z.enum(STATES).nullable(),
-  answer: answerSchema.nullable(),
-  added: sections,
-  changed: sections,
-  updatedAt: stamp,
+  cites: z.array(citeSchema).max(20),
 });
 const stepSchema = z.strictObject({
   step: z.string().regex(/^[1-9]\d{0,3}\/[1-9]\d{0,3}$/).refine(step => {
@@ -69,33 +69,142 @@ const stepSchema = z.strictObject({
   }),
   note: z.string().trim().min(1).max(400),
   at: stamp,
+  /** The question the step worked on. */
+  q: questionNumber.optional(),
 });
+/** Q2 onward: a question the user asked on the ticket. Q1 is the ticket's own text, request, delivery and answer. */
+const questionSchema = z.strictObject({
+  requestId: z.uuid(),
+  text: textSchema,
+  at: stamp,
+  delivery: deliverySchema,
+  deliveryVersion: z.literal(1).optional(),
+  answer: answerSchema.nullable(),
+});
+/**
+ * One section of the report as `report` last saw it. `hash` is null once the section left the report. Each change of
+ * its content after the first raises `rev`, and `log` names the question each revision was made for (null: before the
+ * ticket tracked sections).
+ */
+const sectionSchema = z.strictObject({
+  id: sectionId,
+  title: z.string().max(120),
+  hash: z.string().regex(/^[0-9a-f]{16}$/).nullable(),
+  rev,
+  log: z.array(z.strictObject({ rev, q: questionNumber.nullable() })).min(1).max(SECTION_LOG),
+});
+/** Where a sub-ticket was opened from on its parent: one of its questions, or one section of its report. */
+const originSchema = z.union([
+  z.strictObject({ q: questionNumber }),
+  z.strictObject({ section: sectionId }),
+]);
 
-export const replySchema = z.strictObject({ requestId: z.uuid(), text: textSchema, parentId: idSchema });
+export const askSchema = z.strictObject({ requestId: z.uuid(), text: textSchema, id: idSchema });
 
 export const submissionSchema = z.strictObject({
   requestId: z.uuid(),
   text: textSchema,
   type: z.enum(TYPES),
   parentId: idSchema.nullable(),
-  judgement: z.boolean(),
-}).refine(input => !input.judgement || input.parentId !== null);
+  origin: originSchema.nullable().optional(),
+}).refine(input => !input.origin || input.parentId !== null);
 
 const ticketSchema = z.strictObject({
   id: idSchema,
-  ...submissionSchema.shape,
+  requestId: z.uuid(),
+  text: textSchema,
+  type: z.enum(TYPES),
+  parentId: idSchema.nullable(),
+  /** A ticket written as the user's judgement on its parent, before replies were answered on the ticket itself. */
+  judgement: z.boolean(),
+  origin: originSchema.nullable(),
   topic: topicName,
-  state: stateSchema,
   steps: z.array(stepSchema).max(40),
   assigned: assignment.nullable(),
   reportPath: z.string().nullable(),
   delivery: deliverySchema,
   deliveryVersion: z.literal(1).optional(),
-  /** Absent on tickets written before in-place replies; never added to them until the user replies. */
-  reviews: z.array(reviewSchema).max(REPLY_LIMIT).optional(),
+  answer: answerSchema.nullable(),
+  questions: z.array(questionSchema).max(QUESTION_KEEP - 1),
+  sections: z.array(sectionSchema).max(SECTION_KEEP).refine(rows => new Set(rows.map(row => row.id)).size === rows.length),
+  /** When the user marked the ticket 已解; asking again or reopening clears it. */
+  solvedAt: stamp.nullable(),
+  /**
+   * A ticket converted from the format before, with a report attached before sections were tracked: its next `report`
+   * records the sections it finds without naming a question (no 「Qn 新增」 on what was there already).
+   */
+  untracked: z.literal(true).optional(),
+  createdAt: stamp,
+  updatedAt: stamp,
+}).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`)
+  .refine(ticket => !ticket.origin || ticket.parentId !== null);
+
+// ---- The format before one ticket was one report (ticket files version 1, and the one-file store) ----
+
+const LEGACY_STAGES = ["sent", "received", "working", "done"] as const;
+const legacySections = z.array(sectionId).max(20);
+const legacyReview = z.strictObject({
+  requestId: z.uuid(),
+  text: textSchema,
+  at: stamp,
+  delivery: deliverySchema,
+  deliveryVersion: z.literal(1).optional(),
+  stage: z.enum(LEGACY_STAGES),
+  from: z.enum(STATES),
+  to: z.enum(STATES).nullable(),
+  answer: answerText(LEGACY_ANSWER_LIMIT).nullable(),
+  added: legacySections,
+  changed: legacySections,
+  updatedAt: stamp,
+});
+const legacyTicket = z.strictObject({
+  id: idSchema,
+  requestId: z.uuid(),
+  text: textSchema,
+  type: z.enum(TYPES),
+  parentId: idSchema.nullable(),
+  judgement: z.boolean(),
+  topic: topicName,
+  state: z.enum(STATES),
+  steps: z.array(stepSchema.omit({ q: true })).max(40),
+  assigned: assignment.nullable(),
+  reportPath: z.string().nullable(),
+  delivery: deliverySchema,
+  deliveryVersion: z.literal(1).optional(),
+  reviews: z.array(legacyReview).max(LEGACY_REPLY_LIMIT).optional(),
   createdAt: stamp,
   updatedAt: stamp,
 }).refine(ticket => ticket.reportPath === null || ticket.reportPath === `.bot/tickets/${ticket.id}/${reportName}`);
+type LegacyTicket = z.infer<typeof legacyTicket>;
+
+/**
+ * Reads a ticket of the old format as one report. Its text is Q1 and each reply Q(n+1). A reply marked done is answered
+ * with its answer, and the sections it added or changed become its citations at revision 1. Q1 had no one-line answer:
+ * it counts as answered once the ticket left 規劃中 and a reply follows it or it was 待審視 or 已解. 已解 keeps its time
+ * as `solvedAt` when every reply was done. Each step goes to the question asked last before it. Sections start
+ * untracked: the next `report` records them.
+ */
+export function fromLegacy(old: LegacyTicket): Ticket {
+  const { state, reviews = [], steps, ...kept } = old;
+  const answered = state !== "規劃中" && (reviews.length > 0 || state === "待審視" || state === "已解");
+  return {
+    ...kept,
+    origin: null,
+    steps: steps.map(step => ({ ...step, q: 1 + reviews.filter(review => review.at <= step.at).length })),
+    answer: answered ? { text: null, at: reviews[0]?.at ?? old.updatedAt, cites: [] } : null,
+    questions: reviews.map(review => ({
+      requestId: review.requestId, text: review.text, at: review.at, delivery: review.delivery,
+      ...(review.deliveryVersion ? { deliveryVersion: review.deliveryVersion } : {}),
+      answer: review.stage === "done" ? {
+        text: review.answer, at: review.updatedAt,
+        cites: [...new Set([...review.added, ...review.changed])].slice(0, 20).map(section => ({ section, rev: 1 })),
+      } : null,
+    })),
+    sections: [],
+    solvedAt: state === "已解" && reviews.every(review => review.stage === "done") ? old.updatedAt : null,
+    ...(old.reportPath !== null ? { untracked: true as const } : {}),
+  };
+}
 
 const topicsSchema = z.array(z.strictObject({
   name: topicName, keywords: z.array(z.string().trim().min(1).max(100)).max(50),
@@ -104,12 +213,12 @@ const topicsSchema = z.array(z.strictObject({
 /** Tickets in id order: ids are unique, a parent comes before its children, and no request id is used twice. */
 function consistent(tickets: readonly Ticket[]) {
   const ids = new Set<string>();
-  // The core keys its delivery receipts by request id, so tickets and replies share one namespace.
+  // The core keys its delivery receipts by request id, so tickets and questions share one namespace.
   const requests = new Set<string>();
   for (const ticket of tickets) {
     if (ids.has(ticket.id) || (ticket.parentId !== null && !ids.has(ticket.parentId))) return false;
     ids.add(ticket.id);
-    for (const requestId of [ticket.requestId, ...(ticket.reviews ?? []).map(review => review.requestId)]) {
+    for (const requestId of [ticket.requestId, ...ticket.questions.map(question => question.requestId)]) {
       if (requests.has(requestId)) return false;
       requests.add(requestId);
     }
@@ -118,17 +227,22 @@ function consistent(tickets: readonly Ticket[]) {
 }
 
 /** `.bot/tickets.json` from before each ticket had its own file: every ticket of the project in one file. */
-const bookSchema = z.strictObject({ version: z.literal(1), tickets: z.array(ticketSchema), topics: topicsSchema })
+const bookSchema = z.strictObject({ version: z.literal(1), tickets: z.array(legacyTicket), topics: topicsSchema })
+  .transform(book => ({ ...book, tickets: book.tickets.map(fromLegacy) }))
   .refine(({ tickets }) => consistent(tickets));
 /** `.bot/tickets.json` now: the topic rules only. Its version makes a build from before ticket files refuse the project. */
 const indexSchema = z.strictObject({ version: z.literal(2), topics: topicsSchema });
-const ticketFileSchema = z.strictObject({ version: z.literal(1), ticket: ticketSchema });
+/** Version 2 makes a build from before one ticket was one report refuse the file (it reads only version 1). */
+const ticketFileSchema = z.strictObject({ version: z.literal(2), ticket: ticketSchema });
+const legacyFileSchema = z.strictObject({ version: z.literal(1), ticket: legacyTicket });
 
 export type Ticket = z.infer<typeof ticketSchema>;
+export type Question = z.infer<typeof questionSchema>;
+export type Answer = z.infer<typeof answerSchema>;
+export type Section = z.infer<typeof sectionSchema>;
+export type Origin = z.infer<typeof originSchema>;
 export type Submission = z.infer<typeof submissionSchema>;
-export type Reply = z.infer<typeof replySchema>;
-export type Review = z.infer<typeof reviewSchema>;
-export type ReviewStage = Review["stage"];
+export type Ask = z.infer<typeof askSchema>;
 const now = () => new Date().toISOString();
 const errno = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const sameFile = (a: Stats, b: Stats | undefined) => a.dev === b?.dev && a.ino === b.ino;
@@ -200,25 +314,47 @@ function ticketIds(root: string) {
   return readdirSync(tickets).filter(name => idSchema.safeParse(name).success).sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
 }
 
-function readTicket(root: string, id: string): Ticket | null {
+/** A ticket file, with the text it had when it is still of the old format (kept as a backup when it is rewritten). */
+function loadTicket(root: string, id: string): { ticket: Ticket; legacy: string | null } | null {
   const dir = ticketDir(root, id, false);
   if (!dir) return null;
   const raw = readFile(join(dir.path, ticketName), ticketLimit, sameDirectory(root, id, dir.identity, "Ticket directory changed."));
   if (raw === null) return null;
   try {
-    const { ticket } = ticketFileSchema.parse(JSON.parse(raw));
-    if (ticket.id === id) return ticket;
+    const data = JSON.parse(raw);
+    if (data?.version === 1) {
+      const { ticket } = legacyFileSchema.parse(data);
+      if (ticket.id === id) return { ticket: fromLegacy(ticket), legacy: raw };
+    } else {
+      const { ticket } = ticketFileSchema.parse(data);
+      if (ticket.id === id) return { ticket, legacy: null };
+    }
   } catch { /* refused below */ }
   throw new Error(`.bot/tickets/${id}/${ticketName} is invalid or uses an unsupported format.`);
 }
 
-const ticketText = (ticket: Ticket) => JSON.stringify({ version: 1, ticket }, null, 2) + "\n";
+const readTicket = (root: string, id: string) => loadTicket(root, id)?.ticket ?? null;
 
-function writeTicket(root: string, ticket: Ticket) {
+const ticketText = (ticket: Ticket) => JSON.stringify({ version: 2, ticket }, null, 2) + "\n";
+
+/** Keeps `raw` in the first free backup name of `folder`; a backup already holding other text is never replaced. */
+function keepBackup(folder: string, name: (n: number) => string, raw: string, limit: number, checkParent: () => void) {
+  for (let n = 1; ; n++) {
+    const path = join(folder, name(n));
+    const kept = readFile(path, limit, checkParent);
+    if (kept === raw) return;
+    if (kept === null) return writeFileAtomic(path, raw, checkParent);
+  }
+}
+
+/** Writes a ticket file; an old-format file it replaces is first kept as `ticket.v1.json` beside it. */
+function writeTicket(root: string, ticket: Ticket, legacy: string | null = null) {
   const text = ticketText(ticket);
   if (Buffer.byteLength(text) > ticketLimit) throw new Error(`${ticket.id} 的資料已達 2 MiB 上限，存不下這次變更。`);
   const dir = ticketDir(root, ticket.id, true)!;
-  writeFileAtomic(join(dir.path, ticketName), text, sameDirectory(root, ticket.id, dir.identity, "Ticket directory changed."));
+  const check = sameDirectory(root, ticket.id, dir.identity, "Ticket directory changed.");
+  if (legacy !== null) keepBackup(dir.path, legacyBackup, legacy, ticketLimit, check);
+  writeFileAtomic(join(dir.path, ticketName), text, check);
 }
 
 function readAll(root: string) {
@@ -243,16 +379,6 @@ function readIndex(bot: string, checkParent: () => void): Index {
   } catch { throw new Error("tickets.json is invalid or uses an unsupported format."); }
 }
 
-/** Keeps the one-file store's text beside it; a backup already holding other text is never replaced. */
-function keepBackup(bot: string, raw: string, checkParent: () => void) {
-  for (let n = 1; ; n++) {
-    const path = join(bot, backupName(n));
-    const kept = readFile(path, indexLimit, checkParent);
-    if (kept === raw) return;
-    if (kept === null) return writeFileAtomic(path, raw, checkParent);
-  }
-}
-
 /**
  * Brings the project to one file per ticket; runs under the lock before every change. A one-file store is moved in this
  * order: each ticket's file (one a cut-short move already wrote is kept, never replaced), a check of the whole set, a backup
@@ -264,10 +390,10 @@ function settle(root: string, bot: string, checkParent: () => void) {
   if (index.raw !== null && index.tickets === null) return index.topics ?? [];
   if (index.tickets) {
     for (const ticket of index.tickets) {
-      if (!readTicket(root, ticket.id)) writeTicket(root, ticket);
+      if (!loadTicket(root, ticket.id)) writeTicket(root, ticket);
     }
     readAll(root);
-    keepBackup(bot, index.raw!, checkParent);
+    keepBackup(bot, backupName, index.raw!, indexLimit, checkParent);
   }
   const text = JSON.stringify({ version: 2, ...(index.topics === undefined ? {} : { topics: index.topics }) }, null, 2) + "\n";
   writeFileAtomic(join(bot, indexName), text, checkParent);
@@ -292,14 +418,18 @@ async function change<T>(folder: string, edit: (store: Store) => T): Promise<T> 
   }, { checkDirectory: checkParent, staleMs: ticketLockStaleMs, timeoutMs: 1000 });
 }
 
-/** Changes one ticket and writes its file only when it changed. */
+/**
+ * Changes one ticket and writes its file only when it changed. An old-format file is rewritten in the new format on its
+ * first change, after its text is kept as `ticket.v1.json`; reading alone never rewrites it.
+ */
 function changeTicket<T>(folder: string, id: string, edit: (ticket: Ticket, root: string) => T): Promise<T> {
   return change(folder, store => {
-    const ticket = readTicket(store.root, idSchema.parse(id));
-    if (!ticket) throw new Error("Unknown ticket.");
+    const loaded = loadTicket(store.root, idSchema.parse(id));
+    if (!loaded) throw new Error("Unknown ticket.");
+    const { ticket, legacy } = loaded;
     const before = ticketText(ticket);
     const result = edit(ticket, store.root);
-    if (ticketText(ticket) !== before) store.save(ticket);
+    if (ticketText(ticket) !== before) writeTicket(store.root, ticket, legacy);
     return result;
   });
 }
@@ -325,36 +455,81 @@ function findTicket(tickets: readonly Ticket[], id: string) {
   return ticket;
 }
 
+const questionCount = (ticket: Ticket) => 1 + ticket.questions.length;
+/** The answer slot of question `n` (1 is the ticket's own text). */
+const answerOf = (ticket: Ticket, n: number) => n === 1 ? ticket.answer : ticket.questions[n - 2]!.answer;
+const openQuestions = (ticket: Ticket) =>
+  Array.from({ length: questionCount(ticket) }, (_, i) => i + 1).filter(n => answerOf(ticket, n) === null);
+const liveSection = (ticket: Ticket, id: string) => ticket.sections.find(section => section.id === id && section.hash !== null);
+
+function questionOwner(tickets: readonly Ticket[], requestId: string) {
+  return tickets.find(row => row.questions.some(question => question.requestId === requestId));
+}
+
+/** A new ticket. A sub-ticket names its parent and, when opened from there, the parent's question or report section. */
 export function createTicket(folder: string, input: Submission) {
   const data = submissionSchema.parse(input);
   return change(folder, store => {
     const tickets = store.all();
     const prior = tickets.find(row => row.requestId === data.requestId);
     if (prior) return prior;
-    if (replyOwner(tickets, data.requestId)) throw new Error("Request id already used by a reply.");
+    if (questionOwner(tickets, data.requestId)) throw new Error("Request id already used by a question.");
     const parent = data.parentId ? findTicket(tickets, data.parentId) : null;
+    const origin = data.origin ?? null;
+    if (parent && origin && "q" in origin && origin.q > questionCount(parent)) throw new Error(`${parent.id} has no question ${origin.q}.`);
+    if (parent && origin && "section" in origin && !liveSection(parent, origin.section)) {
+      throw new Error(`${parent.id} 的報告沒有 ${sectionLabel(origin.section)} 這一段。`);
+    }
     const number = Math.max(0, ...tickets.map(row => Number(row.id.slice(2)))) + 1;
     const id = idSchema.parse(`T-${String(number).padStart(2, "0")}`);
     const createdAt = now();
     const ticket: Ticket = {
-      ...data, id, state: "規劃中", topic: parent?.topic ?? topicFor(data.text, store.topics), steps: [], assigned: null,
-      reportPath: null, delivery: "pending", createdAt, updatedAt: createdAt,
+      id, requestId: data.requestId, text: data.text, type: data.type, parentId: data.parentId, judgement: false, origin,
+      topic: parent?.topic ?? topicFor(data.text, store.topics), steps: [], assigned: null, reportPath: null,
+      delivery: "pending", answer: null, questions: [], sections: [], solvedAt: null, createdAt, updatedAt: createdAt,
     };
     store.save(ticket);
     return ticket;
   });
 }
 
-function replyOwner(tickets: readonly Ticket[], requestId: string) {
-  return tickets.find(row => row.reviews?.some(review => review.requestId === requestId));
+/**
+ * Asks the next question on a ticket (no new ticket). A replayed request id returns the same ticket unchanged. A 已解
+ * ticket is opened again by it.
+ */
+export function askQuestion(folder: string, input: Ask) {
+  const data = askSchema.parse(input);
+  return change(folder, store => {
+    const tickets = store.all();
+    const owner = questionOwner(tickets, data.requestId);
+    if (owner) {
+      if (owner.id !== data.id) throw new Error("Request id already used by another ticket's question.");
+      return owner;
+    }
+    if (tickets.some(row => row.requestId === data.requestId)) throw new Error("Request id already used by a ticket.");
+    const found = findTicket(tickets, data.id);
+    // Rewrite the ticket as it is in its own file (an old-format file is kept as its backup first).
+    const { ticket, legacy } = loadTicket(store.root, found.id) ?? { ticket: found, legacy: null };
+    if (questionCount(ticket) >= QUESTION_LIMIT) throw new Error(`${ticket.id} 已有 ${QUESTION_LIMIT} 題，請改開子工單。`);
+    const at = now();
+    ticket.questions = [...ticket.questions, { requestId: data.requestId, text: data.text, at, delivery: "pending", answer: null }];
+    ticket.solvedAt = null;
+    ticket.updatedAt = at;
+    // Every question of this ticket not yet answered, this one included, keeps the room for its answer.
+    if (Buffer.byteLength(ticketText(ticket)) + openQuestions(ticket).length * answerRoom + editRoom + sectionRoom > ticketLimit) {
+      throw new Error(`${ticket.id} 的資料已近 2 MiB 上限，存不下這一題。請把問題寫短一點，或改開子工單接著問。`);
+    }
+    writeTicket(store.root, ticket, legacy);
+    return ticket;
+  });
 }
 
-/** The ticket, or one of its replies when `requestId` names a reply: both carry their own delivery. */
+/** The ticket (its first question), or one of its later questions when `requestId` names one: each has its own delivery. */
 function deliveryTarget(ticket: Ticket, requestId?: string): { delivery: Ticket["delivery"]; deliveryVersion?: 1 } {
-  if (requestId === undefined) return ticket;
-  const review = ticket.reviews?.find(row => row.requestId === requestId);
-  if (!review) throw new Error("Unknown reply.");
-  return review;
+  if (requestId === undefined || requestId === ticket.requestId) return ticket;
+  const question = ticket.questions.find(row => row.requestId === requestId);
+  if (!question) throw new Error("Unknown question.");
+  return question;
 }
 
 export function claimDelivery(folder: string, id: string, retry: boolean, requestId?: string) {
@@ -378,71 +553,91 @@ export function finishDelivery(folder: string, id: string, delivery: "sent" | "f
   });
 }
 
-/** Adds the user's reply to its ticket (no child ticket). A replayed request id returns the same ticket unchanged. */
-export function createReply(folder: string, input: Reply) {
-  const data = replySchema.parse(input);
-  return change(folder, store => {
-    const tickets = store.all();
-    const owner = replyOwner(tickets, data.requestId);
-    if (owner) {
-      if (owner.id !== data.parentId) throw new Error("Request id already used by another ticket's reply.");
-      return owner;
+/**
+ * The question a step or a report is for: `q` when given, else the oldest question not yet answered, else the last one.
+ */
+function workingQuestion(ticket: Ticket, q?: number) {
+  if (q !== undefined) {
+    if (q > questionCount(ticket)) throw new Error(`${ticket.id} has no question ${q}.`);
+    return q;
+  }
+  return openQuestions(ticket)[0] ?? questionCount(ticket);
+}
+
+export type StepOptions = { q?: number; assigned?: NonNullable<Ticket["assigned"]> };
+
+/** A progress step for a question; with `assigned`, also the worker and task the coordinator gave the ticket. */
+export function addStep(folder: string, id: string, step: string, note: string, options: StepOptions = {}) {
+  const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
+  const worker = options.assigned === undefined ? undefined : assignment.parse(options.assigned);
+  const entry = stepSchema.parse({ step, note, at: now() });
+  return changeTicket(folder, id, ticket => {
+    const number = workingQuestion(ticket, q);
+    const last = ticket.steps.at(-1);
+    if (entry.step !== last?.step || entry.note !== last.note || number !== last.q) {
+      ticket.steps = [...ticket.steps.slice(-39), { ...entry, q: number }];
+      ticket.updatedAt = entry.at;
     }
-    if (tickets.some(row => row.requestId === data.requestId)) throw new Error("Request id already used by a ticket.");
-    const ticket = findTicket(tickets, data.parentId);
-    const reviews = ticket.reviews ?? [];
-    if (reviews.length >= REPLY_LIMIT) throw new Error(`${ticket.id} 已有 ${REPLY_LIMIT} 則回覆，請改開子工單。`);
-    const at = now();
-    ticket.reviews = [...reviews, {
-      requestId: data.requestId, text: data.text, at, delivery: "pending", stage: "sent", from: ticket.state, to: null,
-      answer: null, added: [], changed: [], updatedAt: at,
-    }];
-    ticket.updatedAt = at;
-    // Every reply of this ticket not yet done, this one included, keeps the room for its answer.
-    const unanswered = ticket.reviews.filter(review => review.stage !== "done").length;
-    if (Buffer.byteLength(ticketText(ticket)) + unanswered * answerRoom + editRoom > ticketLimit) {
-      throw new Error(`${ticket.id} 的資料已近 2 MiB 上限，存不下這則回覆。請把回覆寫短一點，或改開子工單接著問。`);
+    if (worker && (worker.worker !== ticket.assigned?.worker || worker.taskId !== ticket.assigned.taskId)) {
+      ticket.assigned = worker;
+      ticket.updatedAt = entry.at;
     }
-    store.save(ticket);
     return ticket;
   });
 }
 
-export type ReviewUpdate = { reply?: number; answer?: string; added?: readonly string[]; changed?: readonly string[] };
+export type AnswerInput = { q?: number; text: string; cites?: readonly string[] };
 
 /**
- * The coordinator's progress on a reply: `received`, `working`, then `done` with the short answer and the report
- * sections it added or changed. Targets reply number `reply` (1-based), or else the one reply not yet done; with more
- * than one open it refuses rather than pick one.
+ * The coordinator's one-line answer to question `q` (or to the only open question), citing report sections at their
+ * current revision. With more than one question open and no `q`, it refuses rather than pick one. An answered question
+ * can be answered again (a correction).
  */
-export function updateReview(folder: string, id: string, stage: string, update: ReviewUpdate = {}) {
-  const next = z.enum(REVIEW_STAGES).parse(stage);
-  const done = next === "done";
-  if (!done && (update.answer !== undefined || update.added?.length || update.changed?.length)) {
-    throw new Error("--answer, --added and --changed go with done.");
-  }
-  if (done && !update.answer?.trim()) throw new Error("done needs --answer: two or three sentences that answer the reply.");
-  const answer = done ? answerSchema.parse(update.answer) : null;
-  const added = [...new Set(sections.parse(update.added ?? []))];
-  const changed = [...new Set(sections.parse(update.changed ?? []))].filter(section => !added.includes(section));
-  if (added.length + changed.length > SECTION_LIMIT) throw new Error(`At most ${SECTION_LIMIT} sections per reply.`);
-  const number = update.reply === undefined ? undefined : z.number().int().min(1).max(REPLY_LIMIT).parse(update.reply);
+export function answerQuestion(folder: string, id: string, input: AnswerInput) {
+  const q = input.q === undefined ? undefined : questionNumber.parse(input.q);
+  if (!input.text?.trim()) throw new Error("answer needs one or two sentences that answer the question.");
+  const text = answerText(ANSWER_LIMIT).parse(input.text);
+  const cites = [...new Set(z.array(sectionId).parse(input.cites ?? []))];
+  if (cites.length > CITE_LIMIT) throw new Error(`At most ${CITE_LIMIT} sections per answer.`);
   return changeTicket(folder, id, ticket => {
-    const reviews = ticket.reviews ?? [];
-    const open = reviews.filter(row => row.stage !== "done");
-    // Two open replies: guessing would write one reply's answer on the other. The wake names its own number.
-    if (number === undefined && open.length > 1) {
-      throw new Error(`${ticket.id} has ${open.length} open replies; pass --reply with the number from the wake (回覆 ${ticket.id} #N).`);
+    const open = openQuestions(ticket);
+    if (q === undefined && open.length > 1) {
+      throw new Error(`${ticket.id} has ${open.length} open questions (Q${open.join(", Q")}); pass --q with the number from the wake.`);
     }
-    const review = number === undefined ? open[0] : reviews[number - 1];
-    if (!review) throw new Error(number === undefined ? `${ticket.id} has no open reply.` : `${ticket.id} has no reply ${number}.`);
-    if (REVIEW_STAGES.indexOf(next) < REVIEW_STAGES.indexOf(review.stage)) {
-      throw new Error(`Reply ${reviews.indexOf(review) + 1} on ${ticket.id} is already ${review.stage}.`);
-    }
+    const number = q ?? open[0];
+    if (number === undefined) throw new Error(`${ticket.id} has no open question; pass --q to correct an answer.`);
+    if (number > questionCount(ticket)) throw new Error(`${ticket.id} has no question ${number}.`);
+    const cited = cites.map(section => {
+      const found = liveSection(ticket, section);
+      if (!found) throw new Error(`${ticket.id} 的報告沒有 ${section} 這一段：先存好 report.html 並跑 report ${ticket.id}。`);
+      return { section, rev: found.rev };
+    });
     const at = now();
-    review.stage = next;
-    if (done) Object.assign(review, { answer, added, changed, to: ticket.state });
-    review.updatedAt = ticket.updatedAt = at;
+    const answer = { text, at, cites: cited };
+    if (number === 1) ticket.answer = answer;
+    else ticket.questions[number - 2]!.answer = answer;
+    ticket.updatedAt = at;
+    return ticket;
+  });
+}
+
+/** The user marks the ticket 已解; refused while a question is still open. */
+export function solveTicket(folder: string, id: string) {
+  return changeTicket(folder, id, ticket => {
+    const open = openQuestions(ticket);
+    if (open.length) throw new Error(`${ticket.id} 的 Q${open[0]} 還在研究，答完才能標為已解。`);
+    if (!ticket.solvedAt) ticket.solvedAt = ticket.updatedAt = now();
+    return ticket;
+  });
+}
+
+/** The user opens a 已解 ticket again (back to 待審視). */
+export function reopenTicket(folder: string, id: string) {
+  return changeTicket(folder, id, ticket => {
+    if (ticket.solvedAt) {
+      ticket.solvedAt = null;
+      ticket.updatedAt = now();
+    }
     return ticket;
   });
 }
@@ -452,18 +647,6 @@ export function setTopic(folder: string, id: string, topic: string) {
   return changeTicket(folder, id, ticket => {
     ticket.topic = name;
     ticket.updatedAt = now();
-    return ticket;
-  });
-}
-
-export function addStep(folder: string, id: string, step: string, note: string) {
-  const entry = stepSchema.parse({ step, note, at: now() });
-  return changeTicket(folder, id, ticket => {
-    const last = ticket.steps.at(-1);
-    if (entry.step !== last?.step || entry.note !== last.note) {
-      ticket.steps = [...ticket.steps.slice(-39), entry];
-      ticket.updatedAt = entry.at;
-    }
     return ticket;
   });
 }
@@ -482,22 +665,67 @@ export function readReport(folder: string, id: string) {
   return ticket.reportPath === null ? null : readReportFile(root, id);
 }
 
-export function attachReport(folder: string, id: string) {
-  return changeTicket(folder, id, (ticket, root) => {
-    if (!readReportFile(root, ticket.id)?.trim()) throw new Error("Save a nonempty report.html in the ticket directory first.");
+export type ReportChange = { id: string; q: number; added: string[]; changed: string[]; removed: string[]; sections: number };
+
+/**
+ * Attaches `report.html` and records what changed in it for question `q` (default: the oldest open question, else the
+ * last). Each section is compared by the hash of its content: a new id is added at revision 1, a changed or removed
+ * one gets the next revision. A section changed again for the same open question keeps its revision (its answer is
+ * not written yet), unless an answer already cites that revision. The first record of a report attached before sections
+ * were tracked (a converted ticket, `untracked`) names no question.
+ */
+export function attachReport(folder: string, id: string, options: { q?: number } = {}) {
+  const q = options.q === undefined ? undefined : questionNumber.parse(options.q);
+  return changeTicket(folder, id, (ticket, root): ReportChange => {
+    const html = readReportFile(root, ticket.id);
+    if (!html?.trim()) throw new Error("Save a nonempty report.html in the ticket directory first.");
+    const parsed = reportSections(html);
+    if (parsed.length > SECTION_LIMIT) throw new Error(`report.html has ${parsed.length} sections; at most ${SECTION_LIMIT}.`);
+    const number = workingQuestion(ticket, q);
+    const owner = ticket.untracked ? null : number;
+    delete ticket.untracked;
+    const pending = answerOf(ticket, number) === null;
+    const result: ReportChange = { id: ticket.id, q: number, added: [], changed: [], removed: [], sections: parsed.length };
+    const answers = [ticket.answer, ...ticket.questions.map(question => question.answer)];
+    const cited = (section: Section) => answers.some(answer => answer?.cites.some(cite => cite.section === section.id && cite.rev === section.rev));
+    const bump = (section: Section) => {
+      const last = section.log.at(-1)!;
+      // Saved again while the same question is still being answered: one revision, unless an answer cites this one.
+      if (last.q === owner && owner !== null && pending && section.hash !== null && !cited(section)) return;
+      section.rev += 1;
+      section.log = [...section.log, { rev: section.rev, q: owner }].slice(-SECTION_LOG);
+    };
+    const seen = new Set<string>();
+    for (const { id: sectionKey, title, hash } of parsed) {
+      seen.add(sectionKey);
+      const known = ticket.sections.find(section => section.id === sectionKey);
+      if (!known) {
+        ticket.sections.push({ id: sectionKey, title, hash, rev: 1, log: [{ rev: 1, q: owner }] });
+        result.added.push(sectionKey);
+      } else if (known.hash !== hash) {
+        bump(known);
+        known.hash = hash;
+        known.title = title;
+        result.changed.push(sectionKey);
+      } else known.title = title;
+    }
+    for (const section of ticket.sections) {
+      if (section.hash === null || seen.has(section.id)) continue;
+      bump(section);
+      section.hash = null;
+      result.removed.push(section.id);
+    }
+    // Keep at most SECTION_KEEP: the sections removed longest ago go first.
+    while (ticket.sections.length > SECTION_KEEP) {
+      const gone = ticket.sections.findIndex(section => section.hash === null);
+      if (gone < 0) break;
+      ticket.sections.splice(gone, 1);
+    }
     ticket.reportPath = `.bot/tickets/${ticket.id}/${reportName}`;
     ticket.updatedAt = now();
-    return ticket;
+    return result;
   });
 }
 
-export function updateState(folder: string, id: string, state: string, assigned?: NonNullable<Ticket["assigned"]>) {
-  const validState = stateSchema.parse(state);
-  const worker = assigned === undefined ? undefined : assignment.parse(assigned);
-  return changeTicket(folder, id, ticket => {
-    ticket.state = validState;
-    if (worker) ticket.assigned = worker;
-    ticket.updatedAt = now();
-    return ticket;
-  });
-}
+/** The ticket as the CLI lists it: with its derived state. */
+export const withState = (ticket: Ticket) => ({ ...ticket, state: ticketState(ticket) });

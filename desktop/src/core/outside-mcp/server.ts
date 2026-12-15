@@ -5,6 +5,7 @@
 //   - Authorization must be `Bearer <token>` (the token in ~/.local/share/botling/html-mcp.json).
 // The tools behind it are `OutsideTools` (html-tools.ts); this file knows only the JSON-RPC wire.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { z } from "zod";
 
 export type McpContent =
   | { type: "text"; text: string }
@@ -17,8 +18,11 @@ export interface OutsideTools {
 }
 
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-type Rpc = { id?: unknown; method?: unknown; params?: unknown };
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const Params = z.record(z.string(), z.unknown());
+// A request needs a string method; params that are not an object count as none.
+const Request = z.object({ id: z.unknown(), method: z.string(), params: Params.optional().catch(undefined) });
+const Initialize = z.object({ protocolVersion: z.string().catch("") });
+const ToolCall = z.object({ name: z.string(), arguments: Params.nullish() });
 class MethodNotFound extends Error {}
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -76,13 +80,15 @@ export class OutsideMcpServer {
     if (req.method !== "POST") { res.setHeader("Allow", "POST"); return this.refuse(res, 405, "Only POST is supported (no event stream)."); }
     const body = await readBody(req).catch(() => undefined);
     if (body === undefined) return;
-    let rpc: Rpc;
-    try { rpc = JSON.parse(body) as Rpc; }
+    let json: unknown;
+    try { json = JSON.parse(body); }
     catch { return this.answer(res, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error." } }); }
     // A notification or a response from the client: accepted, nothing to answer.
-    if (!isRecord(rpc) || rpc.id === undefined || typeof rpc.method !== "string") { res.writeHead(202).end(); return; }
+    const parsed = Request.safeParse(json);
+    if (!parsed.success || parsed.data.id === undefined) { res.writeHead(202).end(); return; }
+    const rpc = parsed.data;
     try {
-      const result = await this.rpc(rpc.method, isRecord(rpc.params) ? rpc.params : {});
+      const result = await this.rpc(rpc.method, rpc.params ?? {});
       this.answer(res, { jsonrpc: "2.0", id: rpc.id, result });
     } catch (error) {
       const code = error instanceof MethodNotFound ? -32601 : -32602;
@@ -98,7 +104,7 @@ export class OutsideMcpServer {
 
   private async rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
     if (method === "initialize") {
-      const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+      const asked = Initialize.parse(params).protocolVersion;
       return {
         protocolVersion: VERSIONS.includes(asked) ? asked : "2025-03-26",
         capabilities: { tools: { listChanged: false } },
@@ -109,10 +115,9 @@ export class OutsideMcpServer {
     if (method === "ping") return {};
     if (method === "tools/list") return { tools: this.options.tools.list() };
     if (method === "tools/call") {
-      if (typeof params.name !== "string") throw new Error("tools/call needs a tool name.");
-      const args = params.arguments ?? {};
-      if (!isRecord(args)) throw new Error("Tool arguments must be an object.");
-      return this.options.tools.call(params.name, args);
+      const call = ToolCall.safeParse(params);
+      if (!call.success) throw new Error(call.error.issues.some((issue) => issue.path[0] === "name") ? "tools/call needs a tool name." : "Tool arguments must be an object.");
+      return this.options.tools.call(call.data.name, call.data.arguments ?? {});
     }
     throw new MethodNotFound(`Unsupported method: ${method.slice(0, 64)}`);
   }

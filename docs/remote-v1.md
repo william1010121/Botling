@@ -65,7 +65,7 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
 - `agent pair [--bots id,id] [--project <folder>]` prints a one-time link `https://<relay>/#pair=<…>` valid 5 minutes.
   The secret is in the URL fragment (never sent to the relay as a path or query); the relay sees only its SHA-256 on
   the allow list. Use spends the offer.
-- The device gets its own random token (stored hashed on the host, 30-day expiry), scoped to listed bots or one
+- The device gets its own random token (stored hashed on the host, 180-day expiry), scoped to listed bots or one
   project folder. Scope is checked per call, per bot.
 - `agent revoke <device>` takes effect at once: the device record is re-read (file stamp) and re-checked **right
   before** every dispatch, at the relay's allow list (peer closed 4403), and a revoked token stays out after host or
@@ -197,6 +197,55 @@ node out/remote/agent.cjs devices | revoke <device id>
 `init` accepts only `wss://` or `ws://` to loopback. Nothing starts the agent or the relay automatically; no
 setting enables them.
 
+### Start the agent on its own (macOS, launchd)
+
+`desktop/scripts/remote-agent.sh` keeps `agent.cjs run` going as a launchd user agent (`com.botling.remote-agent`,
+`~/Library/LaunchAgents/com.botling.remote-agent.plist`, `gui/$UID`, `RunAtLoad` + `KeepAlive`, restarts at most
+every 10 s). The app is not involved: it does not start, stop or watch the agent.
+
+```sh
+cd desktop && npm run build                       # out/remote/agent.cjs (the app's copy is inside app.asar; node can't read it)
+D="$HOME/Library/Application Support/Botling 3/server"   # the packaged app's botlingd folder
+node out/remote/agent.cjs init --server-data "$D" --name "Studio Mac" --relay wss://<relay>/ws   # once
+scripts/remote-agent.sh install                   # writes the plist and loads it (replaces an installed copy)
+scripts/remote-agent.sh status [--lines 50]       # loaded / running (pid, last exit) and the log's tail
+scripts/remote-agent.sh uninstall                 # unloads it and removes the plist; log and devices stay
+```
+
+`install` takes `--server-data <dir>` (`$BOTLING_SERVER_DATA_DIR`), `--agent <agent.cjs>` (`$BOTLING_REMOTE_AGENT`,
+default this checkout's `out/remote/agent.cjs`) and `--node <node>` (`$BOTLING_REMOTE_NODE`, default `node` on PATH;
+Node ≥ 22.13 for `node:sqlite`), writes them as absolute paths, and refuses until `init` has written
+`<server data>/remote-v1/host.json`. Output goes to `~/Library/Logs/Botling/remote-agent.log` (0600, folder 0700).
+After a rebuild, `launchctl kickstart -k gui/$UID/com.botling.remote-agent` restarts the agent on the new file.
+
+### Deploy the relay
+
+The v1 relay replaces the old image at `relay.driseam.com` (the old notes in `docs/mobile-relay.md` are outdated).
+`relay/Dockerfile` is a generic container (Node 24 slim, no npm packages, user `node`, port 8787) that copies in build
+output, so build first:
+
+```sh
+cd desktop && npm run build                                   # out/relay/main.cjs and out/web-remote/
+docker build -f ../relay/Dockerfile -t botling-relay out      # context = desktop/out
+docker run -e RELAY_ROOMS=<room id>[,<room id>] -e RELAY_TRUST_PROXY=<proxy ip> -p 127.0.0.1:8787:8787 botling-relay
+```
+
+It runs `node out/relay/main.cjs` with `RELAY_HOST=0.0.0.0`, `RELAY_STATIC=out/web-remote`; rooms and the proxy come
+from `RELAY_ROOMS` / `RELAY_TRUST_PROXY` (the same as `--rooms` / `--trust-proxy`). `GET /healthz` answers `{"ok":true}`.
+
+- **TLS proxy in front.** The container speaks plain HTTP/WebSocket; only the proxy is reachable from outside (publish
+  the port to loopback or a private network, never to the internet). The proxy forwards `/` and `/ws` (WebSocket
+  upgrade), keeps the `Host` header (the page's WebSocket is accepted only from the relay's own origin, or list it in
+  `RELAY_ORIGINS`), appends the client address to `X-Forwarded-For`, and its IP goes in `RELAY_TRUST_PROXY`.
+- **WebSocket idle timeout ≥ 70 s** on the proxy (and any load balancer in between); the relay pings after 25 s quiet
+  and drops a connection silent for 70 s, so a shorter proxy timeout cuts working connections.
+- **Logs must not record frame contents.** Frames carry tokens, the room key and all chat text in clear (see the
+  threat model). The relay itself logs only its start line and errors; keep the proxy at access-log level (no request
+  or WebSocket body logging, no buffering of frames).
+- **Add a room:** on the host, `node out/remote/agent.cjs room --server-data <botlingd data>` prints its room id; add it
+  to `RELAY_ROOMS` (comma-separated, no spaces needed) and restart the container. Removing an id and restarting shuts
+  that host out.
+
 ## Tests
 
 | file | covers |
@@ -205,7 +254,7 @@ setting enables them.
 | `desktop/test/unit/remote-gateway.test.ts` | whitelist (incl. `shell.done`, `turn.stop`, `component.approve`), approvals/multi-select refused, two tabs same key → one dispatch, two keys race → one wins, same text two keys → two messages, last-moment revoke, scope, receipts across restart, pending by slot, 0600 files, paging and line cut; the bot of an action followed only after every check (not out of scope, not an approval, not revoked at the last moment), again for a pending key sent again, never for a refused or settled key |
 | `desktop/test/unit/remote-hosts.test.ts` | two hosts with the same bot id over a real relay: isolated reads, sends, notices; spent pairing code; revoke on A while B works; A restart keeps the revoke; unconfirmed on drop then receipt, no resend; 4401 without a fight; `busy` over 4 calls and revoke ending calls out; per-device and whole-queue bounds (small bounds, slow pacing, waits on the queue and the relay's allow list, no fixed delays) close only the flooding device; a revocation goes ahead of queued answers and leaves nothing queued for that device; room frames piling up (a stand-in relay opening strangers) never kick a device, kicks are queued once each, and past their bound the agent reconnects; revoke kept across a relay restart on the same port; agent and page give up on a silent relay or no `ready`, page probe on resume |
 | `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): bots list, a real message and reply (the chat read first and its subscription notice waited out until quiet; after the send, a read only on a notice naming the bot, never polled, one deadline), a message to a bot nothing followed (a fresh agent, no read before) still brings the reply's notice, a choice taken once, revoke; the agent's hello is device `remote-v1`; a bot asked from the device to read the window's browser gets "no window is attached" and botlingd sends the agent no `shell.*`/`content.*` frame; forbidden ops, and other ops riding in a read's or action's arguments, are refused with nothing sent; the agent's commands are only the three reads and three actions; an action in flight across an agent restart applied once; an item the journal has done but never released is released on restart before any dial, its receipt done, the same key sending nothing again |
-| `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): unknown receipts stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect |
+| `desktop/test/unit/remote-web.test.ts` | the page over a scripted host (jsdom): unknown receipts stay unconfirmed, no receipt asked for a call still out, one decision per double tap, two tabs (with and without Web Locks); phone UI: the composer and pairing field kept through updates, one composer per chat (a retired one's late events write and send nothing, returned words go to their own chat, a removed host's never come back), no sending while composing (said, IME Enter kept), background reads at most once a second with notices merged and a left chat's read dropped (fake clock), unchanged lines not rebuilt, a line in view kept in place when lines above go (100 px rows: 230 → 130), a missing jump target said and the chat at its end, the visual viewport followed at scale 1 per frame, the composer up to 160 px, Ctrl/Cmd+Enter; without notices (fake clock): a bot never opened is read again 30 s after the host's last list read (a notice's read counts), an open chat no longer followed 30 s after its own last read; with another bot's notices every 5 s for 120 s the open chat still shows its new reply within about 30 s and is read every 30 s, also while the list keeps failing; failing reads back off 5/10/20/30 s; no two reads of a chat or a list out at once; only while visible and live, per host, once at once when back in front, no stray timer after a removal or a reconnect; relay refusals (fake socket, fake clock): the page treats itself as revoked only after ≥ 3 denials lasting ≥ 10 s (quick ones from a restarting relay only reconnect; a join in between starts the run over) |
 
 ## Not in v1 / next
 

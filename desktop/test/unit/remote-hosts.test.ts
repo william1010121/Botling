@@ -163,7 +163,7 @@ describe("remote v1 across two hosts", () => {
 
     // A reconnects to the relay: the revoked token is still refused.
     await hostA.restart();
-    const again = new HostConnection(pairingA, { url, backoffMs: [50, 50, 50, 50] });
+    const again = new HostConnection(pairingA, { url, backoffMs: [50, 50, 50, 50], liveness: { deniedMs: 300 } });
     cleanups.push(() => again.stop());
     again.start();
     await until(() => again.connState === "revoked", { timeout: 10_000, what: "revoked after reconnect" });
@@ -256,7 +256,7 @@ describe("remote v1 across two hosts", () => {
     const second = await startTestRelay({ ...DEFAULT_CONFIG, port, rooms });
     cleanups.push(() => second.close());
     await until(() => host.link.connected && second.relay.stats().rooms === 1, { timeout: 10_000, what: "agent back on the new relay" });
-    const revoked = new HostConnection(gone, { url, backoffMs: [50, 50, 50, 50] });
+    const revoked = new HostConnection(gone, { url, backoffMs: [50, 50, 50, 50], liveness: { deniedMs: 300 } });
     const kept = new HostConnection(keep, { url, backoffMs: [100] });
     cleanups.push(() => revoked.stop(), () => kept.stop());
     revoked.start(); kept.start();

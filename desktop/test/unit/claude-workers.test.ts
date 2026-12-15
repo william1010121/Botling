@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ClaudeWorkers, loadAgentDefinition } from "../../src/core/agent/claude-workers";
+import { CLAUDE_WORKER_KEEP_ALIVE_MS, ClaudeWorkers, loadAgentDefinition } from "../../src/core/agent/claude-workers";
 import { composeClaudeWorker } from "../../src/core/prompt-arch";
 import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
 import { claudeHarness } from "../claude-workers-fake";
@@ -590,6 +590,10 @@ describe("background work its process left running", () => {
   const pastCap = (h: ReturnType<typeof harness>, task_id: string) => {
     (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
   };
+
+  it("keeps an idle worker's process 50 minutes by default, inside Claude's 1 h prompt cache", () => {
+    expect(CLAUDE_WORKER_KEEP_ALIVE_MS).toBe(50 * 60_000);
+  });
 
   it("keeps its process past the keep-alive while a background command runs, so the next run goes in at once", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
