@@ -4,7 +4,8 @@
 // even share of LIVE_TAILS_BYTES, so the answer fits a frame). The path and size checks are a boundary: each has a test
 // that fails when it is removed.
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import * as fs from "node:fs";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -18,7 +19,7 @@ import { parseCommand } from "../../builtin-plugins/botling.tickets/src/args";
 import { activate, shownCard } from "../../builtin-plugins/botling.tickets/src/host";
 import { LIVE_CARD_LIMIT } from "../../builtin-plugins/botling.tickets/src/card-file";
 import { addStep, answerQuestion, createTicket, listTickets, readCard } from "../../builtin-plugins/botling.tickets/src/store";
-import { tempDir } from "../helpers";
+import { desktop, tempDir } from "../helpers";
 
 // openSync is spied on (a folder checked before the open); an ES module namespace cannot be, so a plain copy stands in.
 vi.mock("node:fs", async original => ({ ...await original<typeof fs>() }));
@@ -124,7 +125,10 @@ describe("a ticket's card", () => {
     mkdirSync(join(folder, "dir.html"));
     await expect(addStep(folder, id, "3/5", "n", { card: "dir.html" })).rejects.toThrow();
     execFileSync("mkfifo", [join(folder, "fifo.html")]);
-    await expect(addStep(folder, id, "3/5", "n", { card: "fifo.html" })).rejects.toThrow("not a regular file");
+    // Through the CLI in a child with a timeout: an open that blocked on the FIFO would hang this test's own process.
+    const cli = join(desktop, "out", "builtin-plugins", "botling.tickets", "bin", "ticket.mjs");
+    await expect(promisify(execFile)(process.execPath, [cli, "--project", folder, "step", id, "3/5", "n", "--card", "fifo.html"], { timeout: 3000 }))
+      .rejects.toThrow("not a regular file");
   });
 
   it("is checked again when read: a file swapped for a link, or its folder swapped for a link out, is refused", async () => {
