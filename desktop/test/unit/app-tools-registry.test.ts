@@ -36,9 +36,21 @@ describe("app tools, byte for byte", () => {
     const engines = ["claude", "codex", "agy"] as const;
     for (const tool of [name, preview]) {
       const descriptions = engines.map(engine => appTools(engine).find(entry => entry.name === tool)?.description);
-      expect(new Set(descriptions).size).toBe(1);
-      expect(descriptions[0]).not.toContain("KPI tiles");
-      expect(descriptions[0]).toContain("exactly one of html (inline) or file");
+      // html_render is one shared form; html_preview adds one engine-only sentence (how its image arrives, CS-18).
+      if (tool === name) expect(new Set(descriptions).size).toBe(1);
+      for (const description of descriptions) {
+        expect(description).not.toContain("KPI tiles");
+        expect(description).toContain("exactly one of html (inline) or file");
+      }
+    }
+    const previewOf = (engine: typeof engines[number]) => appTools(engine).find(entry => entry.name === preview)!.description;
+    for (const engine of engines) {
+      // Every engine: the width is fixed, so no model sends a width argument (agy did: width=780, refused twice).
+      expect(previewOf(engine)).toContain("The preview width is fixed at 728px; there is no width argument.");
+      // Only agy gets the PNG through a file (capabilities.ts toolResultImages: false).
+      expect(previewOf(engine).includes("offloaded PNG")).toBe(engine === "agy");
+      // Only Codex calls it as tools.html_preview inside exec code mode.
+      expect(previewOf(engine).includes("tools.html_preview")).toBe(engine === "codex");
     }
     for (const engine of engines) {
       expect(workerAppTools(engine).some(tool => tool.name === name || tool.name === preview)).toBe(false);
