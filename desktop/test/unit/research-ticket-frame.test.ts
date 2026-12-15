@@ -12,6 +12,7 @@ import { type ReportMarks, jumpTo, reportDocument, reportFrame } from "../../bui
 import { citeState, reportMarks, sectionTitles } from "../../builtin-plugins/botling.tickets/src/qa";
 import { LABEL_CHARS, LIVE_LINES, ago, drawProgress, left, patchLive, progressOf, shortNote, span } from "../../builtin-plugins/botling.tickets/src/progress";
 import { desktop } from "../helpers";
+import type { LiveReading } from "../../plugin-sdk/live-source";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -1448,5 +1449,64 @@ it("reads the shown ticket's --watch source while its questions are on screen, a
     dispose();
     vi.unstubAllGlobals();
     expect(observers.length).toBeGreaterThan(0);
+  }
+});
+
+it("draws the worker's own card in place of the live area, feeds it every reading's tail, keeps it across draws and themes, and falls back on a failure", async () => {
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const card = { path: ".bot/tickets/T-01/progress.html", q: 1, at: "2026-12-12T00:06:00Z" };
+  let rows = [row("T-01", {
+    assigned: { worker: "Codex", taskId: "job" }, steps: [{ step: "2/4", note: "評估", at: "2026-12-12T00:05:00Z", q: 1 }],
+    watch: { source: "/r/eval.log", q: 1, at: "2026-12-12T00:05:00Z" }, card,
+  })];
+  // The app reads the log's last 64 KB: the tail has every page so far, the parsed progress only the last two lines.
+  const tail = (n: number) => Array.from({ length: n }, (_, i) => `[page ${i + 1}/20] CER 1${i}.5%`);
+  let reading: LiveReading = { source: "/r/eval.log", status: "ok", error: null, readAt: Date.parse("2026-12-12T00:09:00Z"), approval: null,
+    progress: { kind: "steps", current: 4, total: 20, percent: 20, detail: "eval_cer.py", lines: tail(4).slice(-2) }, tail: tail(4) };
+  const html = vi.fn(() => ({ path: card.path, at: card.at, html: "<p id=own>card</p>" }));
+  const { root, call, dispose } = await mountPanel(rows, (method, params) => method === "live" ? { "T-01": reading }
+    : method === "card" && params.id === "T-01" ? html() : method === "list" ? [...rows] : null,
+    undefined, "project", "2026-12-12T00:10:00Z");
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(call).toHaveBeenCalledWith("card", expect.objectContaining({ botId: "project", id: "T-01" }));
+    const frame = root.querySelector<HTMLIFrameElement>(".pg-now.custom [data-live-card='T-01'] iframe.pg-card")!;
+    expect(frame.srcdoc).toContain("<p id=own>card</p>");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(root.querySelector(".pg-live")).toBeNull();
+    // The frame's window now (a frame moved without moveBefore, as in jsdom, gets a new one and says ready again).
+    const posts = () => vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+    const last = () => posts().mock.calls.at(-1)![0];
+    const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, origin: "null", source: frame.contentWindow }));
+    posts();
+    send({ type: "botling.card-ready" });
+    expect(last()).toMatchObject({ type: "botling.live", lines: tail(4), progress: { current: 4 } });
+    // Every reading is pushed to the same frame; a redraw (a new step) moves it into the new card, not a new frame.
+    reading = { ...reading, tail: tail(6), progress: { ...reading.progress!, current: 6, lines: tail(6).slice(-2) } };
+    rows = [{ ...rows[0]!, steps: [...rows[0]!.steps, { step: "3/4", note: "再評估", at: "2026-12-12T00:09:30Z", q: 1 }] }];
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(root.textContent).toContain("再評估");
+    expect(root.querySelector(".pg-now.custom iframe")).toBe(frame);
+    expect(html).toHaveBeenCalledTimes(1);
+    posts();
+    send({ type: "botling.card-ready" });
+    expect(last()).toMatchObject({ lines: tail(6) });
+    // The app's theme changes: the card gets its last data again with the new theme.
+    document.documentElement.setAttribute("data-theme", "light");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toMatchObject({ lines: tail(6), theme: { mode: "light" } });
+    // The card fails: the default live area comes back, drawn from the whole tail rather than its last two lines.
+    send({ type: "botling.card-error", message: "boom" });
+    expect(root.querySelector(".pg-now.custom")).toBeNull();
+    expect(frame.isConnected).toBe(false);
+    expect(root.querySelectorAll('.pg-chart[data-metric="CER"] .pg-hits i')).toHaveLength(6);
+  } finally {
+    dispose();
+    document.documentElement.removeAttribute("data-theme");
+    vi.unstubAllGlobals();
   }
 });

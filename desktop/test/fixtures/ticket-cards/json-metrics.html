@@ -1,0 +1,59 @@
+<!-- A worker's live progress card for a JSON metrics file (`--watch runs/42/metrics.json`): the app passes the parsed
+     file as `d.json` ({ step, total, history: [{ step, loss, val_cer }] }); draws loss and validation CER over steps. -->
+<style>
+  .wrap { padding: 10px 12px 8px; }
+  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+  .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--green); }
+  .muted { color: var(--muted); font-size: 11.5px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .chart h4 { margin: 0 0 2px; font-size: 11px; font-weight: 500; color: var(--muted); display: flex; justify-content: space-between; }
+  .chart h4 b { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  svg { display: block; width: 100%; height: 110px; }
+  .grid { stroke: var(--line); }
+  .tick { fill: var(--muted); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+  .s0 { fill: none; stroke: var(--purple); stroke-width: 1.7; }
+  .s1 { fill: none; stroke: var(--green); stroke-width: 1.7; }
+  .best { fill: var(--green); }
+</style>
+<div class="wrap">
+  <div class="head"><b id="step">—</b><div class="bar"><i id="fill" style="width:0"></i></div><span class="muted" id="pct"></span></div>
+  <div class="charts">
+    <div class="chart"><h4>train loss <b id="loss">—</b></h4><svg id="c0"></svg></div>
+    <div class="chart"><h4>val CER <b id="cer">—</b></h4><svg id="c1"></svg></div>
+  </div>
+</div>
+<script>
+  let metrics = null;
+  botling.onData((d) => { if (d.json && Array.isArray(d.json.history)) { metrics = d.json; draw(); } });
+  addEventListener("resize", draw);
+  function chart(svg, rows, key, cls, pct) {
+    const W = svg.clientWidth || 280, H = 110, L = 34, R = 6, T = 6, B = 16;
+    const pts = rows.filter((r) => typeof r[key] === "number");
+    if (!pts.length) { svg.innerHTML = ""; return; }
+    const vs = pts.map((r) => r[key]);
+    const lo = Math.min(...vs), hi = Math.max(...vs), pad = (hi - lo || 1) * 0.1;
+    const x = (s) => L + (W - L - R) * (s / metrics.total);
+    const y = (v) => T + (H - T - B) * (1 - (v - lo + pad) / (hi - lo + 2 * pad));
+    let out = "";
+    for (const v of [lo, (lo + hi) / 2, hi]) out += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${pct ? (v * 100).toFixed(1) + "%" : v.toFixed(2)}</text>`;
+    out += `<text class="tick" x="${L}" y="${H - 3}">0</text><text class="tick" x="${W - R}" y="${H - 3}" text-anchor="end">${metrics.total}</text>`;
+    out += `<path class="${cls}" d="${pts.map((r, i) => (i ? "L" : "M") + x(r.step).toFixed(1) + " " + y(r[key]).toFixed(1)).join("")}"/>`;
+    if (pct) { const b = pts.reduce((a, r) => (r[key] < a[key] ? r : a)); out += `<circle class="best" r="3.5" cx="${x(b.step)}" cy="${y(b[key])}"/>`; }
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = out;
+  }
+  function draw() {
+    if (!metrics) return;
+    const rows = metrics.history, lastRow = rows.at(-1) || {};
+    const pct = Math.min(100, (metrics.step / metrics.total) * 100);
+    document.getElementById("step").textContent = metrics.step + " / " + metrics.total;
+    document.getElementById("fill").style.width = pct + "%";
+    document.getElementById("pct").textContent = pct.toFixed(0) + "%";
+    document.getElementById("loss").textContent = lastRow.loss != null ? lastRow.loss.toFixed(3) : "—";
+    const cers = rows.filter((r) => typeof r.val_cer === "number");
+    document.getElementById("cer").textContent = cers.length ? (cers.at(-1).val_cer * 100).toFixed(2) + "%" : "—";
+    chart(document.getElementById("c0"), rows, "loss", "s0", false);
+    chart(document.getElementById("c1"), rows, "val_cer", "s1", true);
+  }
+</script>

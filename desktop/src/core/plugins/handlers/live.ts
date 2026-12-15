@@ -1,6 +1,6 @@
 // Core schemas and implementations for the live API descriptors (core/live-sources/service.ts does the work).
 import { z } from "zod";
-import { LIVE_SOURCE_MAX, LIVE_VIEW_SOURCES } from "../../../contract/live-source";
+import { LIVE_SOURCE_MAX, LIVE_TAIL_BYTES, LIVE_VIEW_SOURCES } from "../../../contract/live-source";
 import type { LIVE_API } from "../../../contract/plugin-api/live";
 import { str } from "../snapshot";
 import { handle, type Handlers } from "./types";
@@ -25,6 +25,7 @@ const LiveReading = z.object({
   error: z.string().nullable(),
   readAt: z.number().nullable(),
   approval: z.object({ host: z.string(), command: z.string(), folder: z.string() }).nullable(),
+  tail: z.array(z.string().max(LIVE_TAIL_BYTES)).max(LIVE_TAIL_BYTES).optional(),
 });
 
 const unavailable = () => new Error("Live sources are not available here.");

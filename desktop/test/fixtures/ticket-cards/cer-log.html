@@ -1,0 +1,72 @@
+<!-- A worker's live progress card, as a worker would write it (`step … --watch run.log --card progress.html`):
+     reads `page N/M … cer=X` lines from the tail and draws CER per page as a line chart; keeps every page it has seen. -->
+<style>
+  .wrap { padding: 10px 12px 8px; }
+  .top { display: flex; gap: 18px; align-items: flex-end; margin-bottom: 6px; }
+  .lbl { color: var(--muted); font-size: 11px; }
+  .big { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .big small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .side { margin-left: auto; text-align: right; color: var(--muted); font-size: 11px; }
+  svg { display: block; width: 100%; height: 150px; overflow: visible; }
+  .grid { stroke: var(--line); }
+  .tick { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .cer { fill: none; stroke: var(--blue); stroke-width: 1.7; stroke-linejoin: round; }
+  .area { fill: var(--blue); opacity: .12; }
+  .mean { stroke: var(--orange); stroke-dasharray: 4 3; }
+  .now { fill: var(--blue); stroke: var(--ground); stroke-width: 2; }
+  .meanlbl { fill: var(--orange); font-size: 10px; }
+</style>
+<div class="wrap">
+  <div class="top">
+    <div><div class="lbl">頁數</div><div class="big" id="page">—</div></div>
+    <div><div class="lbl">本頁 CER</div><div class="big" id="last">—</div></div>
+    <div><div class="lbl">平均 CER</div><div class="big" id="mean">—</div></div>
+    <div class="side"><div id="at"></div><div id="pushes"></div></div>
+  </div>
+  <svg id="chart" role="img" aria-label="CER per page"></svg>
+</div>
+<script>
+  const pages = new Map();
+  let total = 0, pushes = 0, last = null;
+  const fmt = (v) => (v * 100).toFixed(2) + "%";
+  botling.onData((d) => {
+    pushes += 1;
+    for (const line of d.lines) {
+      const m = /page (\d+)\/(\d+).*?cer=([\d.]+)/.exec(line);
+      if (m) { pages.set(Number(m[1]), Number(m[3])); total = Number(m[2]); }
+    }
+    last = d;
+    draw();
+  });
+  addEventListener("resize", draw);
+  function draw() {
+    const svg = document.getElementById("chart");
+    const pts = [...pages].sort((a, b) => a[0] - b[0]);
+    const values = pts.map((p) => p[1]);
+    const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+    document.getElementById("page").innerHTML = pts.length ? pts.at(-1)[0] + "<small> / " + total + "</small>" : "—";
+    document.getElementById("last").textContent = pts.length ? fmt(pts.at(-1)[1]) : "—";
+    document.getElementById("mean").textContent = pts.length ? fmt(mean) : "—";
+    document.getElementById("at").textContent = last && last.readAt ? new Date(last.readAt).toLocaleTimeString("zh-TW", { hour12: false }) + " 讀取" : last ? last.status : "";
+    document.getElementById("pushes").textContent = "已收到 " + pushes + " 次更新";
+    const W = svg.clientWidth || 600, H = 150, L = 38, R = 8, T = 6, B = 20;
+    const max = Math.max(0.05, ...values) * 1.1;
+    const x = (p) => L + (W - L - R) * (total > 1 ? (p - 1) / (total - 1) : 0);
+    const y = (v) => T + (H - T - B) * (1 - v / max);
+    let out = "";
+    for (let i = 0; i <= 4; i++) {
+      const v = (max / 4) * i;
+      out += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 5}" y="${y(v) + 3}" text-anchor="end">${(v * 100).toFixed(1)}%</text>`;
+    }
+    for (const p of [1, Math.round(total / 2), total]) if (total) out += `<text class="tick" x="${x(p)}" y="${H - 5}" text-anchor="middle">${p}</text>`;
+    if (pts.length) {
+      const line = pts.map(([p, v], i) => (i ? "L" : "M") + x(p).toFixed(1) + " " + y(v).toFixed(1)).join("");
+      out += `<path class="area" d="${line}L${x(pts.at(-1)[0])} ${y(0)}L${x(pts[0][0])} ${y(0)}Z"/>`;
+      out += `<path class="cer" d="${line}"/>`;
+      out += `<line class="mean" x1="${L}" x2="${W - R}" y1="${y(mean)}" y2="${y(mean)}"/><text class="meanlbl" x="${W - R}" y="${y(mean) - 4}" text-anchor="end">平均 ${fmt(mean)}</text>`;
+      out += `<circle class="now" r="4" cx="${x(pts.at(-1)[0])}" cy="${y(pts.at(-1)[1])}"/>`;
+    }
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = out;
+  }
+</script>
