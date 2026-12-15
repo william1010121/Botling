@@ -1040,6 +1040,63 @@ it("marks only well-formed section ids and tags in the report frame, and always 
   expect(style([])).not.toContain("[id=");
 });
 
+it("marks the latest question's sections with their tag alone: the section looks like every other section", () => {
+  const html = '<section id="s1"><h2>A</h2><p>x</p></section><section id="s2"><h2>B</h2></section>';
+  const css = new DOMParser().parseFromString(reportDocument(html, [{ id: "s1", text: "Q2 更新", latest: true }, { id: "s2", text: "Q1 新增", latest: false }]),
+    "text/html").querySelector("style[data-ticket-marks]")!.textContent!;
+  const rules = parseCssRules(css);
+  // The tag stays, in the link colour for the latest question.
+  expect(declarations(rules, '[id="s1"] > :is(h1,h2,h3,h4,summary):not(:is(h1,h2,h3,h4,summary) ~ :is(h1,h2,h3,h4,summary))::after').get("content")).toBe('"Q2 更新"');
+  // No box, left bar or tint on the section itself.
+  expect(rules.filter(rule => rule.selectors.includes('[id="s1"]'))).toEqual([]);
+  expect(css).not.toContain("box-shadow");
+});
+
+it("lets the page scroll into the report: the report is not a small box that takes the rest of the board", async () => {
+  const report = '<section id="s1"><h2>一</h2><p>內容</p></section><section id="s2"><h2>二</h2></section>';
+  const rows = [row("T-01", {
+    reportPath: ".bot/tickets/T-01/report.html", answer: answer("答", [{ section: "s2", rev: 1 }]),
+    sections: [section("s1", "一", [[1, 1]]), section("s2", "二", [[1, 1]])],
+  })];
+  const { root, find, dispose } = await mountPanel(rows, method => method === "report" ? report : null);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const rules = parseCssRules(root.querySelector("style")!.textContent!);
+    // The board grows with what it holds (the page scrolls); the report's frame is as tall as the page's view, not the rest.
+    expect(declarations(rules, ".board.has-report").get("flex")).toBe("none");
+    expect(declarations(rules, ".has-report .bot-column").get("flex")).toBe("none");
+    expect(declarations(rules, "#messages").get("container-type")).toBe("size");
+    expect(declarations(rules, ".frame").get("height")).toMatch(/100cqh/);
+    expect(declarations(rules, ".frame").get("flex")).toBe("none");
+    expect(declarations(rules, ".frame.held iframe").get("pointer-events")).toBe("none");
+
+    const messages = find("#messages"), frame = find(".frame"), iframe = find(".frame iframe");
+    let top = 0;
+    const box = (y: number, height: number) => ({ top: y, bottom: y + height, left: 0, right: 800, width: 800, height, x: 0, y, toJSON() {} }) as DOMRect;
+    Object.defineProperty(messages, "clientHeight", { value: 600, configurable: true });
+    Object.defineProperty(messages, "scrollHeight", { value: 1400, configurable: true });
+    Object.defineProperty(messages, "scrollTop", { get: () => top, set: value => { top = value; }, configurable: true });
+    messages.getBoundingClientRect = () => box(0, 600);
+    iframe.getBoundingClientRect = () => box(850 - top, 550);
+    const scrolls: unknown[] = [];
+    messages.scrollTo = ((options: ScrollToOptions) => { scrolls.push(options); top = options.top!; messages.dispatchEvent(new Event("scroll")); }) as typeof messages.scrollTo;
+    messages.dispatchEvent(new Event("scroll"));
+    // Below the view: a wheel over it scrolls the page, not the report inside it.
+    expect(frame.classList.contains("held")).toBe(true);
+    // A click on it brings the report up; at the page's end the report scrolls on its own.
+    frame.click();
+    expect(scrolls).toEqual([{ top: 1400, behavior: "smooth" }]);
+    expect(frame.classList.contains("held")).toBe(false);
+    top = 300;
+    messages.dispatchEvent(new Event("scroll"));
+    expect(frame.classList.contains("held")).toBe(true);
+    // A chip's jump brings the report into view too.
+    find('.chip[data-section="s2"]').click();
+    expect(scrolls).toHaveLength(2);
+    expect(frame.classList.contains("held")).toBe(false);
+  } finally { dispose(); }
+});
+
 /** The elements the frame's 「Qn 新增／更新」 tags land on: the mark style's `::after` selectors, run in the document. */
 function taggedHeadings(html: string, marks: ReportMarks) {
   const doc = new DOMParser().parseFromString(reportDocument(html, marks), "text/html");

@@ -5,7 +5,8 @@ const removed = "script, base, meta, link, iframe, frame, frameset, object, embe
 
 /**
  * The tag after each section's heading (「Q3 新增」/「Q4 更新」: the question that last changed it) and whether that was
- * the ticket's latest question (those sections are also shaded), by the `id` the worker gave each section.
+ * the ticket's latest question (its tag is in the link colour; the section itself is drawn as every other), by the `id`
+ * the worker gave each section.
  */
 export type ReportMark = { id: string; text: string; latest: boolean };
 export type ReportMarks = readonly ReportMark[];
@@ -33,10 +34,6 @@ export function markStyle(marks: ReportMarks) {
       + `border-radius:6px;vertical-align:1px;white-space:nowrap;`
       + (latest ? `color:${MARK_COLOR};background:color-mix(in srgb,${MARK_COLOR} 14%,transparent)}`
         : "color:var(--faint, #8E8E96);background:color-mix(in srgb,currentColor 8%,transparent)}");
-    if (latest) {
-      css += `[id="${id}"]{background:color-mix(in srgb,${MARK_COLOR} 9%,transparent);`
-        + `box-shadow:inset 2px 0 0 ${MARK_COLOR};border-radius:8px;padding-left:10px;padding-right:6px}`;
-    }
   }
   return `<style data-ticket-marks>${css}</style>`;
 }

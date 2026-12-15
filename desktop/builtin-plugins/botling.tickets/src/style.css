@@ -79,15 +79,15 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .icon.solve { color: var(--green); }
 
 #messages,#composer-slot { width: 100%; max-width: var(--chat-max); margin: 0 auto; padding-inline: var(--chat-gutter); }
-#messages { overflow: auto; display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 14px; padding-top: 16px; }
+#messages { overflow: auto; container-type: size; display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 14px; padding-top: 16px; }
 
 .board { background: var(--side); border-radius: var(--board-radius); padding: var(--board-pad); display: flex; flex-direction: column; min-height: 0; gap: 10px; }
-.board.has-report { min-height: 140px; flex: 1; }
+.board.has-report { flex: none; }
 .board:not(.has-report) .bot-column { flex: none; }
 .board { flex-shrink: 0; }
 #composer-slot { flex: none; }
 .bot-column { display: flex; min-height: 0; flex-direction: column; }
-.has-report .bot-column { flex: 1; }
+.has-report .bot-column { flex: none; }
 .bot-column { background: var(--bubble); border-radius: 18px; padding: 9px var(--chat-inset) 8px; }
 
 .note-by { gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; flex: none; min-height: 30px; }
@@ -100,8 +100,12 @@ main>.bar { padding: 0 18px; gap: 6px; }
 .engine-mark[data-engine=agy] { color: var(--agy); }
 .worker { flex-shrink: 0; max-width: 32%; }
 .note-by time { white-space: nowrap; font-size: 11.5px; color: var(--faint); }
-.frame { border: 0; width: 100%; display: block; min-height: 0; flex: 1; background: var(--bubble); }
+/* The report is one view tall (its head and the board's padding below it fit too): the page scrolls down to it, then
+   it scrolls on its own. Until the page is at its end the frame lets the wheel through to the page (web.ts `holdReport`). */
+.frame { border: 0; width: 100%; display: block; flex: none; height: max(240px,calc(100cqh - 44px)); background: var(--bubble); }
 .frame iframe { width: 100%; height: 100%; display: block; border: none; color-scheme: inherit; }
+.frame.held { cursor: pointer; }
+.frame.held iframe { pointer-events: none; }
 .meta .line { gap: 6px; min-width: 0; }
 .meta .type { flex: none; }
 #pop summary { cursor: pointer; }

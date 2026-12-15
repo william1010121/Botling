@@ -374,8 +374,24 @@ export function activate(ccb: Ccb) {
     }
 
     function jump(section: string) {
+      showReport();
       jumpTo(report.querySelector("iframe"), section);
     }
+
+    // The report frame is one view tall below the questions. Until the page is scrolled to its end (or the frame's top
+    // reached the view's top), a wheel over the frame scrolls the page, not the report inside it; a click brings it up.
+    function holdReport() {
+      const frame = report.querySelector("iframe");
+      if (!frame) return report.classList.remove("held");
+      const atEnd = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 2;
+      const atTop = frame.getBoundingClientRect().top <= messages.getBoundingClientRect().top + 1;
+      report.classList.toggle("held", !atEnd && !atTop);
+    }
+    function showReport() {
+      messages.scrollTo?.({ top: messages.scrollHeight, behavior: "smooth" });
+      holdReport();
+    }
+    report.onclick = () => { if (report.classList.contains("held")) showReport(); };
 
     function drawReportHead(ticket: TicketRow) {
       const title = el("span", "line report-title");
@@ -496,6 +512,7 @@ export function activate(ccb: Ccb) {
       else composer.prepend(status);
       drawComposer();
       menu.render();
+      holdReport();
       place.remember();
     }
 
@@ -533,6 +550,7 @@ export function activate(ccb: Ccb) {
           const marks = reportMarks(current() ?? ticket), marked = JSON.stringify(marks), key = loaded?.key ?? null;
           if (key !== reportKey || marked !== reportMarked) {
             report.replaceChildren(loaded ? reportFrame(loaded.source, marks, loaded.srcdoc(marks)) : el("p", "no-report", "找不到已附上的報告。"));
+            holdReport();
             const titled = key !== reportKey;
             reportSource = loaded?.source ?? null;
             reportKey = key;
@@ -673,7 +691,7 @@ export function activate(ccb: Ccb) {
 
     for (const type of ["pointerdown", "keydown", "wheel"]) shell.addEventListener(type, () => { if (loaded) navigated = true; }, true);
     // Only a scroll the user makes moves the kept offsets: a hidden or redrawn panel reads 0 and must not store that.
-    messages.onscroll = () => { scroll.top = messages.scrollTop; place.remember(); };
+    messages.onscroll = () => { scroll.top = messages.scrollTop; place.remember(); holdReport(); };
     input.oninput = () => { drafts.set(selected, { ...draft(), text: input.value }); resizeInput(); };
     input.onkeydown = event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -692,6 +710,7 @@ export function activate(ccb: Ccb) {
       }
       menu.place();
       resizeInput();
+      holdReport();
     }
     window.addEventListener("resize", resize);
     draw();
