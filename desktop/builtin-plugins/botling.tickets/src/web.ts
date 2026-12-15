@@ -4,6 +4,7 @@ import { TEXT_LIMIT, TYPES, VIEW, sectionLabel, ticketState } from "./model";
 import { menus } from "./menu";
 import { type Place, foldMemory, placeMemory, progressMemory } from "./memory";
 import { type LiveTail, patchLive, tickProgress } from "./progress";
+import { type History, feed } from "./metrics";
 import { jumpTo, reportFrame } from "./report-frame";
 import { button, divider, el, gap, heading, icon, ident, separator, stateLabel, stamp, svgIcon } from "./dom";
 import { drawQa, questionDelivery, questionsOf, reportMarks, sectionItems, stageOf, stateItems } from "./qa";
@@ -63,12 +64,19 @@ export function activate(ccb: Ccb) {
     // The live slot under an open question's steps, by `T-xx:n` (progress.ts `LiveTail`); a missing entry hides it. The
     // program part pushes it (`ui.emit("live", { key, tail })`), and the open card is patched in place, with no redraw.
     const live = new Map<string, LiveTail>();
+    // The points read from every push of a question's log (metrics.ts): a push carries only the newest lines.
+    const histories = new Map<string, History>();
     const stopLive = ccb.on?.("live", data => {
       const push = readLive(data);
       if (!push || disposed) return;
-      if (push.tail) live.set(push.key, push.tail);
-      else live.delete(push.key);
-      patchLive(qa, push.key, push.tail);
+      if (push.tail) {
+        live.set(push.key, push.tail);
+        histories.set(push.key, feed(histories.get(push.key) ?? null, push.tail.lines));
+      } else {
+        live.delete(push.key);
+        histories.delete(push.key);
+      }
+      patchLive(qa, push.key, push.tail, histories.get(push.key) ?? null);
     });
     const current = () => tickets.find(ticket => ticket.id === selected);
     const visible = () => showSolved ? tickets : tickets.filter(ticket => ticket.state !== "已解");
@@ -429,6 +437,7 @@ export function activate(ccb: Ccb) {
       drawQa({
         box: rows, report: reportTicket === ticket.id ? reportSource : undefined, toggled, full, older,
         progress: progressFolds, seen, live: (id, n) => live.get(id + ":" + n) ?? null,
+        history: (id, n) => histories.get(id + ":" + n) ?? null,
         redraw: draw, open, jump, fork,
         retry: (id, requestId) => void retry(id, requestId),
       }, ticket, children, parent);

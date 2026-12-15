@@ -5,6 +5,7 @@
 import type { Answer, Origin, Question, Section, Ticket } from "./store";
 import { type State, sectionLabel } from "./model";
 import { type LiveTail, drawProgress } from "./progress";
+import type { History } from "./metrics";
 import { type ReportMarks, sectionHeading } from "./report-frame";
 import { button, divider, el, heading, icon, stamp, stateLabel, svgIcon } from "./dom";
 
@@ -102,6 +103,8 @@ export type QaHost = Readonly<{
   seen: Map<string, number>;
   /** The live slot's content for question `n` of ticket `id`, or null (hidden). */
   live(id: string, n: number): LiveTail | null;
+  /** The points kept from every push of that live source (metrics.ts `feed`), or null. */
+  history(id: string, n: number): History | null;
   redraw(): void;
   open(id: string): void;
   jump(section: string): void;
@@ -166,6 +169,7 @@ function stepsBlock(host: QaHost, ticket: Row, question: Asked) {
     waiting: ticket.queued ? "已分派，等待 worker 空出名額" : ticket.assigned ? "已指派，等待首次回報" : "等待主 bot 分派",
     worker: done ? null : ticket.assigned?.worker ?? null, taskId: done ? null : ticket.assigned?.taskId ?? null,
     queued: !done && !!ticket.queued, live: done ? null : host.live(ticket.id, question.n),
+    history: done ? null : host.history(ticket.id, question.n),
   });
 }
 

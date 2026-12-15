@@ -6,6 +6,8 @@
 // `progressMemory`). The ages, the time used and the time left keep moving between polls (`tickProgress`).
 import type { Ticket } from "./store";
 import { el, stamp, svgIcon } from "./dom";
+import { type History, chartable, feed } from "./metrics";
+import { spark, syncCharts } from "./chart";
 
 export type Step = Ticket["steps"][number];
 
@@ -126,6 +128,8 @@ export type ProgressView = Readonly<{
   taskId: string | null;
   queued: boolean;
   live: LiveTail | null;
+  /** The points kept from every send of the live source (metrics.ts `feed`); absent, read from `live`'s lines alone. */
+  history?: History | null;
   /**
    * A card from elsewhere for a running question's live area (later: the worker's own live progress card, its HTML
    * shown by the app in a sandboxed frame). Given, it takes the place of the default area (the cells and the live tail)
@@ -204,11 +208,11 @@ function etaNode(state: Progress, now: number) {
   return node;
 }
 
-/** The live slot's content, or null when the live source says nothing. */
-function liveSlot(live: LiveTail | null, now: number) {
-  const lines = live?.lines.slice(-LIVE_LINES) ?? [];
-  if (!live || (!lines.length && !live.reading)) return null;
-  const slot = el("div", "pg-live");
+/** Questions (`T-xx:n`) whose live slot shows the raw log instead of its charts, for this mount. */
+const rawKeys = new Set<string>();
+
+/** The live slot's first row: 即時, what the worker runs, the newest line's age and, with charts, the raw-log toggle. */
+function liveHead(key: string, live: LiveTail, charts: boolean, now: number) {
   const head = el("div", "pg-live-head");
   head.append(el("i", "pg-dot"), el("span", "lbl", "即時"));
   if (live.reading) {
@@ -216,32 +220,101 @@ function liveSlot(live: LiveTail | null, now: number) {
     reading.title = live.reading;
     head.append(reading);
   }
-  if (live.at) head.append(el("span", "gap"), agoNode(live.at, now));
-  slot.append(head);
-  if (lines.length) slot.append(el("pre", "", lines.join("\n")));
-  return slot;
+  head.append(el("span", "gap"));
+  if (live.at) head.append(agoNode(live.at, now));
+  if (charts) {
+    const raw = rawKeys.has(key);
+    const toggle = el("button", "pg-raw");
+    toggle.type = "button";
+    toggle.append(svgIcon("doc", 14));
+    toggle.setAttribute("aria-label", "原始紀錄");
+    toggle.setAttribute("aria-pressed", String(raw));
+    toggle.title = raw ? "回到圖表" : "看原始紀錄";
+    toggle.onclick = () => {
+      const on = !rawKeys.delete(key);
+      if (on) rawKeys.add(key);
+      toggle.setAttribute("aria-pressed", String(on));
+      toggle.title = on ? "回到圖表" : "看原始紀錄";
+      toggle.closest(".pg-live")?.classList.toggle("raw", on);
+    };
+    head.append(toggle);
+  }
+  return head;
 }
 
 /**
- * Puts `live` into the open card of question `key` (`T-xx:n`) under `root` in place, without a redraw: the slot appears,
- * changes or goes. A folded or answered card, one with a custom live area, or none, is left alone (its next draw reads
- * the live map).
+ * Brings `slot` to what the live source says, in place: the head, one chart per repeated number (charts already drawn
+ * move to their new points), and the newest lines of the log, shown when nothing repeats or on the raw-log toggle.
  */
-export function patchLive(root: ParentNode, key: string, live: LiveTail | null, now = Date.now()) {
-  const card = [...root.querySelectorAll<HTMLElement>(".pg.open:not(.done)")].find(node => node.dataset.key === key);
-  const body = card?.querySelector(".pg-body");
+function fillLive(slot: HTMLElement, key: string, live: LiveTail, history: History | null, now: number) {
+  const series = chartable(history), lines = live.lines.slice(-LIVE_LINES);
+  const head = liveHead(key, live, series.length > 0, now), oldHead = slot.querySelector(".pg-live-head");
+  if (oldHead) oldHead.replaceWith(head);
+  else slot.prepend(head);
+  let box = slot.querySelector<HTMLElement>(".pg-charts");
+  if (series.length) {
+    if (!box) {
+      box = el("div", "pg-charts");
+      head.after(box);
+    }
+    syncCharts(box, series);
+  } else box?.remove();
+  let pre = slot.querySelector("pre");
+  if (lines.length) {
+    if (!pre) slot.append(pre = el("pre"));
+    pre.textContent = lines.join("\n");
+  } else pre?.remove();
+  slot.classList.toggle("raw", series.length > 0 && rawKeys.has(key));
+}
+
+/** The live slot, or null when the live source says nothing. */
+function liveSlot(key: string, live: LiveTail | null, history: History | null, now: number) {
+  if (!live || (!live.lines.length && !live.reading)) return null;
+  const slot = el("div", "pg-live");
+  fillLive(slot, key, live, history, now);
+  return slot;
+}
+
+/** The points of `live`'s lines alone, when no history was kept for it. */
+const historyOf = (live: LiveTail | null) => live ? feed(null, live.lines) : null;
+
+/** The folded line's sparkline of the first repeated number, or null. */
+const sparkOf = (history: History | null) => {
+  const first = chartable(history)[0];
+  return first ? spark(first) : null;
+};
+
+/**
+ * Puts `live` (and the points kept from it, `history`) into the card of question `key` (`T-xx:n`) under `root` in place,
+ * without a redraw: open, the live slot appears, changes (its charts move to the new points) or goes, and the 最新 cell
+ * follows; folded, its sparkline does. An answered card, one with a custom live area, or none, is left alone (its next
+ * draw reads the live map).
+ */
+export function patchLive(root: ParentNode, key: string, live: LiveTail | null, history = historyOf(live), now = Date.now()) {
+  const card = [...root.querySelectorAll<HTMLElement>(".pg:not(.done)")].find(node => node.dataset.key === key);
+  if (!card) return;
+  const put = (old: Element | null, next: HTMLElement | null, into: Element | null) => {
+    if (old && next) old.replaceWith(next);
+    else if (old) old.remove();
+    else if (next) into?.append(next);
+  };
+  if (!card.classList.contains("open")) {
+    const line = card.querySelector(".pg-line"), old = line?.querySelector(".pg-spark") ?? null, next = sparkOf(history);
+    if (old && next) old.replaceWith(next);
+    else if (old) old.remove();
+    else if (next) line?.querySelector(".pg-note")?.before(next);
+    return;
+  }
+  const body = card.querySelector(".pg-body");
   if (!body || body.querySelector(".pg-now.custom")) return;
   let area = body.querySelector(".pg-now");
   if (!area) {
     area = el("div", "pg-now");
     body.prepend(area);
   }
-  const put = (old: Element | null, next: HTMLElement | null, into: Element | null) => {
-    if (old && next) old.replaceWith(next);
-    else if (old) old.remove();
-    else if (next) into?.append(next);
-  };
-  put(area.querySelector(".pg-live"), liveSlot(live, now), area);
+  const slot = area.querySelector<HTMLElement>(".pg-live");
+  if (slot && live && (live.lines.length || live.reading)) fillLive(slot, key, live, history, now);
+  else put(slot, liveSlot(key, live, history, now), area);
   // The 最新 cell follows the push as well.
   put(area.querySelector(".pg-kv .c-best"), live?.best ? cell("c-best", "最新", live.best) : null, area.querySelector(".pg-kv"));
 }
@@ -293,6 +366,7 @@ export function drawProgress(view: ProgressView) {
   const steps = view.steps, last = steps.at(-1);
   const state = progressOf(steps, view.answeredAt);
   const stale = !state.done && !!last && now - time(last.at) > STALE_MS;
+  const history = state.done ? null : view.history ?? historyOf(view.live);
   const card = el("div", "pg" + (view.open ? " open" : "") + (state.done ? " done" : "") + (stale ? " stale" : ""));
   card.dataset.key = view.key;
   // The line is the toggle; its words are its name (no aria-label over them: the time left and the step are read).
@@ -313,6 +387,9 @@ export function drawProgress(view: ProgressView) {
       const eta = state.done ? null : etaNode(state, now);
       if (eta) head.append(eta);
       else if (state.took !== null) head.append(el("span", "pg-eta", "用時 " + span(state.took)));
+      // A live source's first repeated number, as a sparkline with its latest value.
+      const line = state.done ? null : sparkOf(history);
+      if (line) head.append(line);
       const note = el("span", "pg-note clip", shortNote(last.note));
       note.title = last.note;
       head.append(note);
@@ -359,7 +436,7 @@ export function drawProgress(view: ProgressView) {
     if (state.done) strip.append(cell("c-upd", "答於", stamp(view.answeredAt!)));
     area.append(strip);
   }
-  const slot = state.done || area.classList.contains("custom") ? null : liveSlot(view.live, now);
+  const slot = state.done || area.classList.contains("custom") ? null : liveSlot(view.key, view.live, history, now);
   if (slot) area.append(slot);
   if (!area.childElementCount) area.remove();
   const list = el("ol", "pg-steps");
