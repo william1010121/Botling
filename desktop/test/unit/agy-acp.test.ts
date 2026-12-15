@@ -11,6 +11,7 @@ import {AgyAcpProtocol} from '../../src/core/agent/agy-acp-protocol';
 import {AgyAcpHead, AGY_REPLY_REMINDER} from '../../src/core/agent/agy-acp-head';
 import {AGY_CONVERSATION_GONE, isAgyConversationGone, ACP_TOOLS} from '../../src/core/agent/agy-acp-wire';
 import {verifyAcpRuntime} from '../../src/core/agent/agy-acp-verify';
+import {reportTag} from '../../src/core/worker-core/report';
 const clients:AgyAcpProtocol[]=[];
 afterEach(()=>{gate.workers=true;clients.splice(0).forEach(c=>c.close());});
 const tick=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
@@ -73,13 +74,14 @@ it('interrupt while awaiting startup acknowledgements cannot release a queued ta
 it('worker reports wait for the Bot scheduler and cannot consume a queued user turn',async()=>{
  vi.useFakeTimers();let available=false;const sent:string[]=[],events:any[]=[];
  const head=new AgyAcpHead({command:'never-spawned',cwd:'/owned',sessionId:'s',resume:false,canStartReport:()=>available},{onItem:i=>events.push(i),onExit(){}});
- (head as any).workers={list:()=>[],beginReport:()=>true,finishReport(){},running:[],completionDependencies:[],hostedLive:[],async close(){}};
+ const report={id:'task',run:1,engine:'agy' as const,status:'done' as const,text:'worker report'};
+ (head as any).workers={list:()=>[],beginReportBatch:()=>[report],finishReport(){},running:[],completionDependencies:[],hostedLive:[],async close(){}};
  (head as any).protocol={send:async(text:string)=>{sent.push(text);return true;},close(){}};
  (head as any).queue.push({text:'worker report',uuid:'r',images:[],taskId:'task',taskRun:1});
  try{
   await (head as any).drain();expect(sent).toEqual([]);
   head.send('user message','u');await tick();expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`]);
-  available=true;await vi.advanceTimersByTimeAsync(100);expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`,'worker report']);
+  available=true;await vi.advanceTimersByTimeAsync(100);expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nuser message`,reportTag(report,'checkpoint')]);
   expect(events.filter(i=>i.kind==='backgroundTurn')).toEqual([{kind:'backgroundTurn',taskId:'task',run:1}]);
  }finally{await head.terminate();vi.useRealTimers();}
 });
@@ -198,7 +200,7 @@ it('stale report runs never submit a prompt or open a background turn',async()=>
  const sent:string[]=[],events:any[]=[];
  const head=new AgyAcpHead({command:'never-spawned',cwd:'/owned',sessionId:'s',resume:false},{onItem:i=>events.push(i),onExit(){}});
  (head as any).protocol={send:async(t:string)=>{sent.push(t);return true;},close(){}};
- (head as any).workers={beginReport:()=>false,async close(){}};
+ (head as any).workers={beginReportBatch:()=>[],async close(){}};
  (head as any).queue.push({text:'stale report',uuid:'r',images:[],taskId:'task',taskRun:1});
  await (head as any).drain();expect(sent).toEqual([]);expect(events.some(e=>e.kind==='backgroundTurn')).toBe(false);await head.terminate();
 });
