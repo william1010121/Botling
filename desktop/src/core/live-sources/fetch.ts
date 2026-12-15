@@ -128,11 +128,15 @@ export async function agentEnv(): Promise<NodeJS.ProcessEnv> {
   return (await masterEnv(new Map(), systemAgentSources)).env;
 }
 
+/** The ssh program and agent env a remote read uses (tests: a fake ssh). */
+export interface ReadSsh { program?: string; env?: () => Promise<NodeJS.ProcessEnv> }
+
 /**
  * Reads one source. A remote one first looks up the ssh agent (the only await), then asks `allowed` (the user's
  * approval of the host, and that a view still watches) right before the spawn: false refuses it, nothing runs.
+ * `signal` ends a remote run under way.
  */
-export async function readSource(source: LiveSource, folder: string, allowed: () => boolean, ssh: { program?: string; env?: () => Promise<NodeJS.ProcessEnv> } = {}, signal?: AbortSignal): Promise<string> {
+export async function readSource(source: LiveSource, folder: string, allowed: () => boolean, ssh: ReadSsh = {}, signal?: AbortSignal): Promise<string> {
   if (source.kind === "file") return readFileTail(localPath(source.path, folder));
   const env = await (ssh.env ?? agentEnv)();
   if (!allowed()) throw new Error(`Reading over ssh ${source.host} is not allowed now.`);
