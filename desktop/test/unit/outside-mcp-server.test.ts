@@ -52,3 +52,37 @@ it("answers 403 to any Origin and to a Host that is not this listener, even with
   expect(call).not.toHaveBeenCalled();
   expect((await send(port, { host: `localhost:${port}` })).status).toBe(200);
 });
+
+function post(port: number, body: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const headers = { host: `127.0.0.1:${port}`, "content-type": "application/json", authorization: `Bearer ${token}` };
+    const req = request({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers, agent: false, setHost: false }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => { text += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+it("reads the JSON-RPC body: 202 for notifications, parse/param/method errors, version fallback", async () => {
+  const { call, port } = await start();
+  const rpc = async (value: unknown) => { const res = await post(port, JSON.stringify(value)); return res.body ? JSON.parse(res.body) : res.status; };
+  expect((await post(port, "{not json")).body).toContain("-32700");
+  expect(await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).toBe(202);
+  expect(await rpc({ jsonrpc: "2.0", id: 1, result: {} })).toBe(202);
+  expect(await rpc({ jsonrpc: "2.0", id: 1, method: 5 })).toBe(202);
+  expect(await rpc([{ jsonrpc: "2.0", id: 1, method: "ping" }])).toBe(202);
+  expect(await rpc({ jsonrpc: "2.0", id: null, method: "ping", params: "x" })).toEqual({ jsonrpc: "2.0", id: null, result: {} });
+  expect((await rpc({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2024-11-05" } })).result.protocolVersion).toBe("2024-11-05");
+  expect((await rpc({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: 7 } })).result.protocolVersion).toBe("2025-03-26");
+  expect((await rpc({ jsonrpc: "2.0", id: 2, method: "initialize" })).result.protocolVersion).toBe("2025-03-26");
+  expect((await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { arguments: {} } })).error).toEqual({ code: -32602, message: "tools/call needs a tool name." });
+  expect((await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "x", arguments: [1] } })).error).toEqual({ code: -32602, message: "Tool arguments must be an object." });
+  expect((await rpc({ jsonrpc: "2.0", id: 4, method: "nope" })).error.code).toBe(-32601);
+  expect(call).not.toHaveBeenCalled();
+  expect((await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "html_render", arguments: null } })).result).toBeDefined();
+  expect(call).toHaveBeenCalledWith("html_render", {});
+});
